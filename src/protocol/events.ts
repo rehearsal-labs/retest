@@ -1,6 +1,7 @@
 import type { CaptureReference } from './evidence.ts'
 import type { NativeExecutionRecord } from './execution.ts'
-import { actionKindSchema, type ActionKind } from './commands.ts'
+import { actionKindSchema, keyStrokes, typedAs, type ActionKind, type KeyStroke, type TypedAs } from './commands.ts'
+import { loadStates, type LoadState } from './reads.ts'
 import {
   diagnosticLimitsSchema,
   diagnosticScopeSchema,
@@ -15,6 +16,7 @@ import { dialogTypeSchema, type DialogType } from './dialogs.ts'
 import { dragRecordSchema, type DragRecord } from './drag.ts'
 import { emulationSchema, type Emulation } from './emulation.ts'
 import { evaluationRecordSchema, hostEvaluationRecordSchema, type EvaluationRecord, type HostEvaluationRecord } from './evaluation.ts'
+import { testWarningSchema, type TestWarning } from './warnings.ts'
 import {
   bundleRecordSchema,
   cleanupRecordSchema,
@@ -52,6 +54,7 @@ import { locatorRecipeSchema, type LocatorRecipe } from './locator.ts'
 import { observedRecordSchema, type ObservedRecord } from './observation-record.ts'
 import { optionChoiceRecordSchema, type OptionChoiceRecord } from './option-choices.ts'
 import { navigationCauseSchema, navigationDocumentSchema, type NavigationCause, type NavigationDocument } from './page-facts.ts'
+import { pointerRecordSchema, type PointerRecord } from './pointer.ts'
 import {
   evidenceStatusSchema,
   leftoverRecordSchema,
@@ -64,6 +67,7 @@ import {
   type RecordingRecord,
   type RunEvidenceStatus,
 } from './recording.ts'
+import { rawAccessRecordSchema, type RawAccessRecord } from './raw-access.ts'
 import { routeAnswerSummarySchema, type RouteAnswerSummary } from './routes.ts'
 import { s, type Schema } from './schema.ts'
 import { attachmentSchema, screenshotRecordSchema, type Attachment, type ScreenshotRecord } from './screenshot.ts'
@@ -199,8 +203,18 @@ type ActionFields = StepScope & {
   changed?: boolean
   /** The wheel's delta a `scroll` sent, in CSS pixels. */
   scroll?: { x: number; y: number }
-  /** How the input reached the page when it was not real input: a `select` sets the choice from Retest's world. */
+  /**
+   * How the input reached the page when it was not real input: a `fill` of a date, time, range or colour field that the
+   * driver set by script, R7's named exception.
+   */
   input?: 'script'
+  /**
+   * How many input events the guard on input stopped before any listener of the page heard them, as a press another
+   * element took, which was then sent again until it landed (D46, D70). Absent when it stopped none.
+   */
+  stoppedEvents?: number
+  /** A document the input went to had no guard on input in place, as after `document.open()`, so it went unguarded (D28). */
+  unguarded?: true
   /** A `check` or `uncheck` that clicked the control's own label, because the control is hidden. */
   via?: 'label'
   /** A `check` or `uncheck` that tapped, on a page that emulates a touch screen. */
@@ -218,6 +232,23 @@ type ActionFields = StepScope & {
    * through mouse events alone or through the browser's drag events.
    */
   drag?: DragRecord
+  /**
+   * The pointer options a click, a tap, a hover, a check or an uncheck went with, each only when the test gave it: the
+   * button, the modifiers held, the point of the element, the presses in a row and the wait before each release, and
+   * `method: 'dblclick'` for a double click the test wrote as `dblclick()` (lane D3).
+   */
+  pointer?: PointerRecord
+  /** A key `keyboard.down` held down, or `keyboard.up` let up, on the page's keyboard (lane D3). */
+  stroke?: KeyStroke
+  /** Text the page's keyboard typed key by key (`keys`) or put in at once (`text`), recorded by `valueLength` alone (lane D3). */
+  typed?: TypedAs
+  /** A fill typed key by key at the caret, as `pressSequentially` types it (lane D3). */
+  sequentially?: true
+  /**
+   * The method the test called when it is not the kind's own (lane D3): `selectOption`, whose forms `choices` names, or
+   * `setChecked`, for a `check` or an `uncheck`.
+   */
+  method?: 'selectOption' | 'setChecked'
   /** What the input held once the page's own listeners ran, when that differs from `files`, as when a page clears it. */
   kept?: FileRecord[]
   /**
@@ -227,6 +258,12 @@ type ActionFields = StepScope & {
    */
   timeoutMs?: number
   callTimeoutMs?: number
+  /** The load state a `goto`, `reload`, `goBack` or `goForward` waited for, when the test named one other than `load` (C-065). */
+  waitUntil?: LoadState
+  /** The `Referer` a `goto` sent, as the test gave it (C-065). */
+  referer?: string
+  /** A `goBack` or `goForward` the page had no history entry for: it went nowhere and passed, as Playwright's do (C-065). */
+  stayed?: true
 }
 /** A check the parent ran after the test's body. `session` is the app whose page it read. */
 type HostCheckFields = AttemptScope & {
@@ -361,9 +398,13 @@ export type EventBody =
             rootDir: string
             files: string[]
             options: {
-              /** Milestone 1's mode: the base URL and the browser given on the command line. */
+              /**
+               * Milestone 1's mode: the base URL and the browser given on the command line, the Chromium at a path, or
+               * the engine `browser` names: `chromium`, `firefox` or `webkit`.
+               */
               baseUrl?: string
               browserPath?: string
+              browser?: string
               /** A run from a config: its path relative to the root, and the base URLs the command line replaced, by app. */
               config?: string
               baseUrls?: Record<string, string>
@@ -510,6 +551,8 @@ export type EventBody =
             cause?: NavigationCause
             document?: NavigationDocument
             location?: SourceLocation
+            /** The HTTP status of the response the new document came from, on a driver that tells it (C-065). */
+            status?: number
           })
         | (StepScope & {
             type: 'observation'
@@ -562,7 +605,7 @@ export type EventBody =
             fps: number
             width: number
             height: number
-            codec: 'h264' | 'vp8'
+            codec: 'h264' | 'vp8' | 'vp9'
             container: 'mp4' | 'webm'
             route: 'decoded' | 'encoded'
             keepFrames: boolean
@@ -721,17 +764,20 @@ export type EventBody =
           })
         /**
          * A change to an app's routes, once its page held it or refused it, or an answer of a route that Chrome refused.
-         * Always the parent's. `operation` is `add`, `remove` or `answer`, and `pattern` the route's pattern as the test
-         * wrote it, with every secret replaced, then cut to the message limit. An added route records its `answer`: its
-         * status, content type, header names and body size, or the error it refuses requests with. A removal records how
-         * many routes went in `removed`. An `answer` names the request in `url`, its origin and path, which Retest failed
-         * in its place. `failure` says why nothing changed or what Chrome refused, and `location` names the call.
+         * Always the parent's. `operation` is `add`, `remove`, `removeAll` or `answer`, and `pattern` the route's pattern
+         * as the test wrote it, with every secret replaced, then cut to the message limit, and empty for `removeAll`, which
+         * takes none. `scope` is `context` for a route of the page's browser context, which answers its popups too, and
+         * absent for one of the page. An added route records its `answer`: its status, content type, header names and body
+         * size, or the error it refuses requests with. A removal records how many routes went in `removed`. An `answer`
+         * names the request in `url`, its origin and path, which Retest failed in its place. `failure` says why nothing
+         * changed or what the browser refused, and `location` names the call.
          */
         | (StepScope & {
             type: 'route'
             sessionId: string
-            operation: 'add' | 'remove' | 'answer'
+            operation: 'add' | 'remove' | 'removeAll' | 'answer'
             pattern: string
+            scope?: 'context'
             url?: string
             answer?: RouteAnswerSummary
             removed?: number
@@ -744,6 +790,8 @@ export type EventBody =
             durationMs: number
             assertionCount: number
             failure?: Failure
+            /** Why a test that passed is not accepted as proof, as the result's `warning` says it. Only on a test that passed. */
+            warning?: TestWarning
             cleanupFailures?: Failure[]
             /** What ended the attempt. Absent in runs recorded before endings were. */
             ending?: Ending
@@ -757,6 +805,8 @@ export type EventBody =
             hostChecksNotRun?: { check: HostCheckRecord; app: string }[]
             /** The attempt's evidence, apart from its status. Absent in a run that records nothing, and in runs recorded before it. */
             evidenceStatus?: EvidenceStatus
+            /** Lane D9: the test used raw Playwright access, and this is what it lost. Absent otherwise, and in runs recorded before it. */
+            rawAccess?: RawAccessRecord
           })
         | {
             type: 'run.finished'
@@ -865,6 +915,8 @@ const actionFields = {
   changed: s.optional(s.boolean()),
   scroll: s.optional(s.object({ x: s.number(), y: s.number() })),
   input: s.optional(s.literal('script')),
+  stoppedEvents: s.optional(s.number({ integer: true, min: 1 })),
+  unguarded: s.optional(s.literal(true)),
   via: s.optional(s.literal('label')),
   touch: s.optional(s.literal(true)),
   direction: s.optional(s.enum(['up', 'down', 'left', 'right'])),
@@ -872,9 +924,18 @@ const actionFields = {
   button: s.optional(s.string()),
   files: s.optional(s.array(fileRecordSchema)),
   drag: s.optional(dragRecordSchema),
+  // Lane D3 (D127): a pointer action's button, modifiers, position, click count and delay, and a double click.
+  pointer: s.optional(pointerRecordSchema),
+  stroke: s.optional(s.enum(keyStrokes)),
+  typed: s.optional(s.enum(typedAs)),
+  sequentially: s.optional(s.literal(true)),
+  method: s.optional(s.enum(['selectOption', 'setChecked'])),
   kept: s.optional(s.array(fileRecordSchema)),
   timeoutMs: s.optional(count),
   callTimeoutMs: s.optional(s.number({ integer: true, min: 1 })),
+  waitUntil: s.optional(s.enum(loadStates)),
+  referer: s.optional(s.string()),
+  stayed: s.optional(s.literal(true)),
 }
 const assertionFields = {
   ...testScope,
@@ -960,6 +1021,7 @@ export const retestEventSchema: Schema<RetestEvent> = s.discriminatedUnion('type
     options: s.object({
       baseUrl: s.optional(s.string()),
       browserPath: s.optional(s.string()),
+      browser: s.optional(s.string()),
       config: s.optional(s.string()),
       baseUrls: s.optional(s.record(s.string())),
       timeouts: timeoutsSchema,
@@ -1086,6 +1148,7 @@ export const retestEventSchema: Schema<RetestEvent> = s.discriminatedUnion('type
     cause: s.optional(navigationCauseSchema),
     document: s.optional(navigationDocumentSchema),
     location: s.optional(sourceLocationSchema),
+    status: s.optional(s.number({ integer: true, min: 0 })),
   }),
   s.object({
     ...envelope,
@@ -1143,7 +1206,7 @@ export const retestEventSchema: Schema<RetestEvent> = s.discriminatedUnion('type
     fps: s.number({ integer: true, min: 1 }),
     width: s.number({ integer: true, min: 1 }),
     height: s.number({ integer: true, min: 1 }),
-    codec: s.enum(['h264', 'vp8']),
+    codec: s.enum(['h264', 'vp8', 'vp9']),
     container: s.enum(['mp4', 'webm']),
     route: s.enum(['decoded', 'encoded']),
     keepFrames: s.boolean(),
@@ -1250,8 +1313,9 @@ export const retestEventSchema: Schema<RetestEvent> = s.discriminatedUnion('type
     type: s.literal('route'),
     ...stepScope,
     sessionId: s.string(),
-    operation: s.enum(['add', 'remove', 'answer']),
+    operation: s.enum(['add', 'remove', 'removeAll', 'answer']),
     pattern: s.string(),
+    scope: s.optional(s.literal('context')),
     url: s.optional(s.string()),
     answer: s.optional(routeAnswerSummarySchema),
     removed: s.optional(count),
@@ -1266,11 +1330,13 @@ export const retestEventSchema: Schema<RetestEvent> = s.discriminatedUnion('type
     durationMs: duration,
     assertionCount: count,
     failure: s.optional(failureSchema),
+    warning: s.optional(testWarningSchema),
     cleanupFailures: s.optional(s.array(failureSchema)),
     ending: s.optional(endingSchema),
     bundle: s.optional(bundleRecordSchema),
     hostChecksNotRun: s.optional(s.array(s.object({ check: hostCheckRecordSchema, app: s.string() }))),
     evidenceStatus: s.optional(evidenceStatusSchema),
+    rawAccess: s.optional(rawAccessRecordSchema),
   }),
   s.object({
     ...envelope,

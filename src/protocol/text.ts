@@ -10,8 +10,19 @@ export function normalizeText(text: string): string {
   return text.trim().replace(/\s+/g, ' ')
 }
 
-/** How `toHaveText` compares, as `normalizeText` reads text, printed with every result so a reader never has to guess. */
-export const textComparison = 'whole text, ends trimmed, each run of spaces or line breaks read as one space'
+/**
+ * Reads text the way a check compares a string with it, as Playwright's checks do: drops zero-width spaces (U+200B)
+ * and soft hyphens (U+00AD), then trims both ends and turns each run of whitespace, line breaks included, into one
+ * space. Case and every other character count. A `RegExp` in a check meets the text as the page has it instead (C-045).
+ *
+ * @example checkText('  Re\u00adlease\n  checklist ') // 'Release checklist'
+ */
+export function checkText(text: string): string {
+  return text.replace(/[\u200b\u00ad]/g, '').trim().replace(/\s+/g, ' ')
+}
+
+/** How `toHaveText` compares, as `checkText` reads text, printed with every result so a reader never has to guess. */
+export const textComparison = 'whole text, zero-width spaces and soft hyphens dropped, ends trimmed, each run of spaces or line breaks read as one space'
 
 // Messages stay readable; the full values travel in the event, truncated only past the event limit.
 const messageLimit = 200

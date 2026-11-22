@@ -1,6 +1,7 @@
 import { failureSchema, type Failure } from './failures.ts'
 import { s, type Schema } from './schema.ts'
 import { quoteText } from './text.ts'
+import { ruleMessage } from './rules.ts'
 
 /** The kinds of JavaScript dialog a page can open. */
 export type DialogType = 'alert' | 'confirm' | 'prompt' | 'beforeunload'
@@ -15,9 +16,11 @@ export type DialogRecord = { id: string; type: DialogType; message: string; defa
 
 /**
  * What a test asks of an app's page about dialogs: to wait for the next one, to stop a wait whose action failed before
- * any dialog opened, naming the wait by its id, or to answer a dialog it was given, with the text a prompt takes.
+ * any dialog opened, naming the wait by its id, or to answer a dialog it was given, with the text a prompt takes. A wait
+ * with `waitForEvent` was set up by `page.waitForEvent('dialog')`, before an action of its own, which the Playwright
+ * driver serves; one without it wraps its action, as `page.dialog()` does.
  */
-export type DialogRequest = { kind: 'wait' } | { kind: 'stop'; wait: number } | { kind: 'answer'; dialog: string; accept: boolean; promptText?: string }
+export type DialogRequest = { kind: 'wait'; waitForEvent?: true } | { kind: 'stop'; wait: number } | { kind: 'answer'; dialog: string; accept: boolean; promptText?: string }
 
 /**
  * The parent's answers. A wait is first `armed`, once the page hands its next dialog to the test, then `opened` with that
@@ -36,7 +39,7 @@ export const dialogTypeSchema: Schema<DialogType> = s.enum(['alert', 'confirm', 
 export const dialogRecordSchema: Schema<DialogRecord> = s.object({ id: s.string(), type: dialogTypeSchema, message: s.string(), defaultValue: s.string() })
 
 export const dialogRequestSchema: Schema<DialogRequest> = s.discriminatedUnion('kind', [
-  s.object({ kind: s.literal('wait') }),
+  s.object({ kind: s.literal('wait'), waitForEvent: s.optional(s.literal(true)) }),
   s.object({ kind: s.literal('stop'), wait: s.number({ integer: true, min: 0 }) }),
   s.object({ kind: s.literal('answer'), dialog: s.string(), accept: s.boolean(), promptText: s.optional(s.string()) }),
 ])
@@ -93,7 +96,8 @@ export function unwaitedDialogMessage(parts: UnwaitedDialogParts): string {
   const opened = `${who} ${article(type)} ${type} dialog${says(parts.text)} ${when}.`
   if (agent) return `${opened} ${capitalize(answeredWords(parts))}.`
   const fix = popup === true ? 'To answer it, take that page with page.popup() and wrap its action in dialog().' : command === undefined ? 'To answer it, wrap the action that opens it in page.dialog().' : 'To answer it, wrap the action in page.dialog().'
-  return `${opened} ${capitalize(answeredWords(parts))}. ${fix}`
+  // R8's form for a test (lane C4); an agent reads the two sentences alone, and the rule in the failure's details.
+  return ruleMessage('R8', 'refused', { happened: `${opened} ${capitalize(answeredWords(parts))}.`, todo: fix })
 }
 
 /**
@@ -134,7 +138,7 @@ export function withDialogWords(failure: Failure, redact: (text: string) => stri
   if (typeof text !== 'string' || typeof type !== 'string' || !isDialogType(type) || answered === undefined) return failure
   const { dialogMessage: _text, command: _command, ...kept } = details ?? {}
   const parts = { type, answered, popup: details?.['popup'] === true, reader }
-  if (typeof command === 'string') return { ...failure, message: unwaitedDialogMessage({ ...parts, text: redact(text), command }), details: kept }
+  if (typeof command === 'string') return { ...failure, message: unwaitedDialogMessage({ ...parts, text: redact(text), command }), details: { ...kept, rule: 'R8' } }
   // The page wrote the dialog's sentence after the command's own message, for a test and without the text.
   const written = ` ${unwaitedDialogSentence({ type, answered, popup: parts.popup })}`
   const own = failure.message.endsWith(written) ? failure.message.slice(0, -written.length) : failure.message
