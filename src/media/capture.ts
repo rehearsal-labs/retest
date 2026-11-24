@@ -93,6 +93,8 @@ export type CaptureStats = {
   readonly delivered: number
   readonly superseded: number
   readonly dropped: number
+  /** For a stream, the frames that were pictures Retest took because the stream sent none after the page changed. */
+  readonly pictures?: number
   readonly skippedTicks?: number
   readonly withheldTicks?: number
   readonly captureMs?: CaptureLatency
