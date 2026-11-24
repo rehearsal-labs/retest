@@ -1,10 +1,10 @@
-import type { NativeKind } from '../browser/contract.ts'
+import type { NativeKind } from '../driver/contract.ts'
 import type { AriaRole } from '../protocol/aria-role.ts'
 import type { Failure } from '../protocol/failures.ts'
 import type { EmptyStep, LocatorPick, LocatorRecipe, LocatorStep, TextMatch } from '../protocol/locator.ts'
 import type { Rect } from './webdriver-client.ts'
-import { matchesText } from '../browser/text-match.ts'
-import { describeLocator, describeStep, locatorProblem, locatorSteps } from '../protocol/locator.ts'
+import { matchesText } from '../shared/text-match.ts'
+import { describeLocator, describeStep, locatorProblem, locatorSteps, newerFinder } from '../protocol/locator.ts'
 import { quoteText } from '../protocol/text.ts'
 
 // Native locators, read from the session's own scoped tree. A test id is the element's accessibility identifier, read
@@ -483,7 +483,7 @@ export function locate(tree: NativeTree, recipe: LocatorRecipe): Located {
   for (const [index, step] of steps.entries()) {
     const candidates = scope === undefined ? tree.elements : descendantsOf(scope)
     const found = findStep(candidates, step, tree.platform)
-    if (found.unverified > 0 && step.by === 'testId') unverified = { value: step.value, count: found.unverified }
+    if (found.unverified > 0 && step.by === 'testId' && typeof step.value === 'string') unverified = { value: step.value, count: found.unverified }
     const kept = pick(found.matches, step.pick)
     if (kept.length === 0) return { ok: true, matches: [], emptyStep: { step: index, matched: found.matches.length }, ...(unverified === undefined ? {} : { unverified }) }
     scope = kept
@@ -501,6 +501,8 @@ export function nativeLocatorProblem(recipe: LocatorRecipe, platform: NativeKind
   const shared = locatorProblem(recipe)
   if (shared !== undefined) return shared
   if (recipe.dialect === 'playwright') return unsupported(`${describeLocator(recipe)} follows Playwright's rules, which are for web pages. A native app takes Retest's own locators.`)
+  const newer = newerFinder(recipe)
+  if (newer !== undefined) return unsupported(`${describeLocator(recipe)} uses ${newer}, which Retest has for web pages only. Find the element by its test id, role, label or text.`)
   for (const step of locatorSteps(recipe)) {
     if (step.by === 'css') return unsupported(`${describeStep(step)} is a CSS selector, and a native app has no CSS. Find the element by its test id, role, label or text.`)
     if (step.by === 'placeholder') return unsupported(`${describeStep(step)} reads a placeholder, which Retest does not find native elements by. Find the field by its test id or label.`)
@@ -524,15 +526,18 @@ type StepMatches = { readonly matches: readonly NativeElement[]; readonly unveri
 function findStep(candidates: readonly NativeElement[], step: LocatorStep, platform: NativeKind): StepMatches {
   switch (step.by) {
     case 'testId': {
+      // A pattern is refused by name first (`nativeLocatorProblem`); a native element has test ids, not an attribute.
+      const id = step.value
+      if (typeof id !== 'string') return { matches: [], unverified: 0 }
       let unverified = 0
       const matches = candidates.filter((element) => {
         if (element.testIds !== undefined) {
-          if (element.testIds.unverifiable.includes(step.value) && !element.testIds.verified.includes(step.value)) unverified += 1
-          return element.testIds.verified.includes(step.value)
+          if (element.testIds.unverifiable.includes(id) && !element.testIds.verified.includes(id)) unverified += 1
+          return element.testIds.verified.includes(id)
         }
         const reading = identifierOf(element, platform)
-        if (reading.kind === 'unverifiable' && reading.candidate === step.value) unverified += 1
-        return reading.kind === 'verified' && reading.identifier === step.value
+        if (reading.kind === 'unverifiable' && reading.candidate === id) unverified += 1
+        return reading.kind === 'verified' && reading.identifier === id
       })
       return { matches, unverified }
     }

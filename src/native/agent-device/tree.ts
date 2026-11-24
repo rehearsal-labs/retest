@@ -1,4 +1,4 @@
-import type { NativeKind } from '../../browser/contract.ts'
+import type { NativeKind } from '../../driver/contract.ts'
 import type { NativeElement, NativeTree, TestIdReading } from '../locators.ts'
 import type { Rect } from '../webdriver-client.ts'
 import { fieldTypes, toggleTypes } from '../locators.ts'

@@ -1,4 +1,4 @@
-import type { DispatchedRequest, NativeKind } from '../browser/contract.ts'
+import type { DispatchedRequest, NativeKind } from '../driver/contract.ts'
 import type { Deadline } from '../protocol/deadline.ts'
 import type { Failure } from '../protocol/failures.ts'
 import type { ActionSubject, NativePort } from './actionability.ts'

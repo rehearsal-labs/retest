@@ -1,5 +1,5 @@
 import type { IncomingMessage } from 'node:http'
-import type { InputDispatch } from '../browser/contract.ts'
+import type { InputDispatch } from '../driver/contract.ts'
 import type { ExecutorName } from './executors.ts'
 import type { ScopedSource, SourceScope } from './source-scope.ts'
 import { request } from 'node:http'

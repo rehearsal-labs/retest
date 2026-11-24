@@ -1,4 +1,4 @@
-import type { NativeRuntimeIdentity } from '../browser/contract.ts'
+import type { NativeRuntimeIdentity } from '../driver/contract.ts'
 import type { Failure } from '../protocol/failures.ts'
 import type { ExecutorBuild } from './executors.ts'
 import type { NativeTools } from './processes.ts'

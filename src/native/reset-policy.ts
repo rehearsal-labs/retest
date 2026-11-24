@@ -1,4 +1,4 @@
-import type { ResetPolicy } from '../browser/contract.ts'
+import type { ResetPolicy } from '../driver/contract.ts'
 
 // What clean state means for a native app, per platform, as Retest arranges it and as far as it reaches. A relaunch
 // alone clears nothing: an app's defaults, files and keychain items outlive its process on both platforms.

@@ -1365,13 +1365,6 @@ fn finalize_within(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    // A media process started without a console would give the finalizer a console window of its own, which on a
-    // desktop opens at each recording's end and can take the focus from a browser under test.
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
-    }
     #[cfg(debug_assertions)]
     for name in [
         "RETEST_MEDIA_TEST_NO_HARD_LINKS",

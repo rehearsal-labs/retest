@@ -9,10 +9,7 @@
 use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::io::{self, Read};
-#[cfg(unix)]
 use std::os::unix::process::CommandExt;
-#[cfg(windows)]
-use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::{Arc, Mutex};
@@ -208,16 +205,10 @@ pub fn encode_arguments(
     arguments
 }
 
-/// The variables an encoder inherits: where programs and temporary files are. Windows programs also expect the
-/// system folder's variable, and name their temporary folder differently.
-#[cfg(unix)]
+/// The variables an encoder inherits: where programs and temporary files are.
 const ENCODER_VARIABLES: [&str; 2] = ["PATH", "TMPDIR"];
-#[cfg(windows)]
-const ENCODER_VARIABLES: [&str; 4] = ["PATH", "SystemRoot", "TEMP", "TMP"];
 
-/// Starts the encoder and the ownership that will record it. On Unix the encoder leads a process group of its own; on
-/// Windows it is created suspended and runs only once it is in a job of its own, so everything it starts is in that job
-/// from birth. A Windows encoder that cannot be put in a job is ended through its own handle before it ever ran.
+/// Starts the encoder and the ownership that will record it. The encoder leads a process group of its own.
 pub fn spawn_owned(
     ffmpeg: &Path,
     arguments: &[OsString],
@@ -225,10 +216,7 @@ pub fn spawn_owned(
     stdout: Stdio,
 ) -> io::Result<(Child, Ownership)> {
     let mut child = spawn_in_group(ffmpeg, arguments, stdin, stdout)?;
-    #[cfg(unix)]
     let held: io::Result<Ownership> = Ok(Ownership::new(child.id()));
-    #[cfg(windows)]
-    let held: io::Result<Ownership> = Ownership::hold(&mut child);
     match held {
         Ok(ownership) => Ok((child, ownership)),
         Err(error) => {
@@ -261,18 +249,7 @@ fn spawn_in_group(
         )
         .env("LC_ALL", "C")
         .args(arguments);
-    #[cfg(unix)]
     command.process_group(0);
-    // The encoder gets a console of its own without a window: nothing appears on screen, a Ctrl+C typed in another
-    // console never reaches it, so, as on Unix, only the media process ends it, and the programs a wrapper starts
-    // share that console and the wrapper's pipes. Without any console, a wrapper's child would get a new console in
-    // place of those pipes. Windows signals no process group; the encoder starts suspended instead, so `spawn_owned`
-    // can put it in a job before it runs.
-    #[cfg(windows)]
-    command.creation_flags(
-        windows_sys::Win32::System::Threading::CREATE_NO_WINDOW
-            | windows_sys::Win32::System::Threading::CREATE_SUSPENDED,
-    );
     command
         .stdin(stdin)
         .stdout(stdout)
@@ -556,15 +533,9 @@ pub fn wait_until(
     }
 }
 
-#[cfg(unix)]
 pub fn signal_of(status: ExitStatus) -> Option<i32> {
     use std::os::unix::process::ExitStatusExt;
     status.signal()
-}
-
-#[cfg(not(unix))]
-pub fn signal_of(_status: ExitStatus) -> Option<i32> {
-    None
 }
 
 pub fn describe_status(status: ExitStatus) -> String {
