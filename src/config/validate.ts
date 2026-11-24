@@ -7,12 +7,14 @@ import type { ConfigIssue } from './problems.ts'
 import type { BaseUrlHost, SecretDestinations } from './read-secrets.ts'
 import { dirname, resolve } from 'node:path'
 import { readDiagnostics } from '../diagnostics/policy.ts'
+import { defaultTestIdAttribute, testIdAttributeProblem } from '../protocol/locator.ts'
 import { tagOperators } from '../protocol/names.ts'
 import { describeChoices, describeValue, isPlainObject, s } from '../protocol/schema.ts'
 import { maxTimeout, partialTimeoutsSchema } from '../protocol/timeouts.ts'
 import { variantKey } from '../protocol/variant.ts'
 import { configKey, Problems } from './problems.ts'
 import { readApps } from './read-apps.ts'
+import { checkContextSecrets } from './read-context.ts'
 import { readEvaluation } from './read-evaluation.ts'
 import { readInboxes } from './read-inboxes.ts'
 import { readPixels, readRecording } from './read-recording.ts'
@@ -20,7 +22,7 @@ import { readSecrets } from './read-secrets.ts'
 
 export type ConfigResult = { ok: true; config: LoadedConfig } | { ok: false; failure: Failure }
 
-const configKeys = new Set(['apps', 'defaultApp', 'runs', 'secrets', 'secretOrigins', 'inboxes', 'testIds', 'tags', 'states', 'locks', 'timeouts', 'evaluation', 'diagnostics', 'recording', 'pixels'])
+const configKeys = new Set(['apps', 'defaultApp', 'runs', 'secrets', 'secretOrigins', 'inboxes', 'testIds', 'testIdAttribute', 'tags', 'states', 'locks', 'timeouts', 'evaluation', 'diagnostics', 'recording', 'pixels', 'strict'])
 const namesSchema = s.array(s.string())
 const runsSchema = s.array(s.record(s.string()))
 const testIdsSchema = s.union([s.record(s.string()), s.array(s.string())])
@@ -53,8 +55,10 @@ function readConfig(value: unknown, file: string, problems: Problems): LoadedCon
   const defaultApp = readDefaultApp(value['defaultApp'], declaredApps, problems)
   const runs = readRuns(value['runs'], { declaredApps, apps, problems })
   const secrets = readSecrets(value['secrets'], value['secretOrigins'], problems, secretDestinations(apps))
+  checkContextSecrets(apps, value['apps'], secrets, problems)
   const inboxes = readInboxes(value['inboxes'], problems)
   if (value['testIds'] !== undefined) problems.check(testIdsSchema, value['testIds'], ['testIds'])
+  const testIdAttribute = readTestIdAttribute(value['testIdAttribute'], problems)
   const tags = readNames(value['tags'], ['tags'], problems)
   for (const [index, tag] of (tags ?? []).entries()) {
     if (tagOperators.has(tag)) problems.add(['tags', index], `${JSON.stringify(tag)} cannot be a tag, because --tag reads it as a word`)
@@ -66,6 +70,7 @@ function readConfig(value: unknown, file: string, problems: Problems): LoadedCon
   const diagnostics = readDiagnostics(value['diagnostics'], problems)
   const pixels = readPixels(value['pixels'], problems, declaredApps)
   const recording = readRecording(value['recording'], problems, declaredApps, pixels ?? new Map())
+  const strict = value['strict'] === undefined ? undefined : problems.check(s.boolean(), value['strict'], ['strict'])
   return {
     file,
     apps,
@@ -73,6 +78,7 @@ function readConfig(value: unknown, file: string, problems: Problems): LoadedCon
     runs,
     secrets,
     ...(inboxes === undefined || inboxes.size === 0 ? {} : { inboxes }),
+    ...(testIdAttribute === undefined ? {} : { testIdAttribute }),
     ...(tags === undefined ? {} : { tags }),
     ...(states === undefined ? {} : { states }),
     ...(locks === undefined ? {} : { locks }),
@@ -81,7 +87,22 @@ function readConfig(value: unknown, file: string, problems: Problems): LoadedCon
     ...(diagnostics === undefined ? {} : { diagnostics }),
     ...(recording === undefined ? {} : { recording }),
     ...(pixels === undefined || pixels.size === 0 ? {} : { pixels }),
+    ...(strict === true ? { strict } : {}),
   }
+}
+
+// The attribute a web page's test ids are read from: a plain attribute name, since it goes into a selector (C-004).
+// The default attribute is left out, so only another one reaches the runner.
+function readTestIdAttribute(value: unknown, problems: Problems): string | undefined {
+  if (value === undefined) return undefined
+  const attribute = problems.check(s.string(), value, ['testIdAttribute'])
+  if (attribute === undefined) return undefined
+  const problem = testIdAttributeProblem(attribute)
+  if (problem !== undefined) {
+    problems.add(['testIdAttribute'], `expected a plain attribute name of letters, digits, - and _, such as 'data-test', received ${describeValue(attribute)}`)
+    return undefined
+  }
+  return attribute === defaultTestIdAttribute ? undefined : attribute
 }
 
 // An app that failed to read is still declared, so it is not reported again as unknown.

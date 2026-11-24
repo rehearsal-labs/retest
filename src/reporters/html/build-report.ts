@@ -11,7 +11,9 @@ import { folderView } from './folder-view.ts'
 import { dataBlock, html } from './markup.ts'
 import { page } from './page.ts'
 import { fileProblemView, overviewView, runStatusWord, runSummaryView } from './summary-view.ts'
-import { failingTestView, otherTestView } from './test-view.ts'
+import { passedWithRawAccess, rawPassedSentence } from '../../protocol/raw-access.ts'
+import { countRuleWarned, isWarned, proofNote } from '../../protocol/warnings.ts'
+import { failingTestView, otherTestView, rawPassedTestView, warnedTestView } from './test-view.ts'
 
 export type { ReportInput, ResultSource } from './report-context.ts'
 
@@ -55,11 +57,18 @@ export async function buildReport(input: ReportInput): Promise<string> {
   context.sourceFrames = sources
   const fileProblems = cards.filter((card) => card.fileProblem !== undefined).map((card, index) => fileProblemView(card, `file-${index + 1}`, context))
   const failing = entries.filter((entry) => entry.card !== undefined).map((entry) => failingTestView(entry, context))
-  const others = entries.filter((entry) => entry.card === undefined).map((entry) => otherTestView(entry, context))
+  const warnedEntries = entries.filter((entry) => isWarned(entry.test))
+  const rawEntries = entries.filter((entry) => passedWithRawAccess(entry.test))
+  const others = entries.filter((entry) => entry.card === undefined && !warnedEntries.includes(entry) && !rawEntries.includes(entry)).map((entry) => otherTestView(entry, context))
   const failures = fileProblems.length + failing.length === 0 ? undefined : html`<section aria-labelledby="failures"><h2 id="failures">Failures</h2>${fileProblems}${failing}</section>`
+  // A test that passed with a warning is shown open, under its own heading, never among the clean passes.
+  const note = proofNote({ ruleWarned: countRuleWarned(warnedEntries.map((entry) => entry.test)), warned: warnedEntries.length })
+  const warnings = warnedEntries.length === 0 ? undefined : html`<section aria-labelledby="warnings"><h2 id="warnings">Warnings</h2>${note === undefined ? undefined : html`<p>${note}</p>`}${warnedEntries.map((entry) => warnedTestView(entry, context))}</section>`
+  // Lane D9 (D151): a test that passed with raw access is shown open under its own heading too, with what it lost.
+  const raw = rawEntries.length === 0 ? undefined : html`<section aria-labelledby="raw-access"><h2 id="raw-access">Passed with raw access</h2><p>${rawPassedSentence(rawEntries.length)}</p>${rawEntries.map((entry) => rawPassedTestView(entry, context))}</section>`
   const rest = others.length === 0 ? undefined : html`<section aria-labelledby="other-tests"><h2 id="other-tests">Other tests</h2>${others}</section>`
   const { result } = input
-  const body = html`<main data-run-id="${result.runId}" data-status="${result.status}" data-exit-code="${result.exitCode}" data-complete="${String(result.complete)}" data-source="${input.source}">${runSummaryView(entries, context)}${failures}<section aria-labelledby="all-tests"><h2 id="all-tests">All tests</h2>${overviewView(entries, context)}</section>${rest}${folderView(context)}</main>`
+  const body = html`<main data-run-id="${result.runId}" data-status="${result.status}" data-exit-code="${result.exitCode}" data-complete="${String(result.complete)}" data-source="${input.source}">${runSummaryView(entries, context)}${failures}${warnings}${raw}<section aria-labelledby="all-tests"><h2 id="all-tests">All tests</h2>${overviewView(entries, context)}</section>${rest}${folderView(context)}</main>`
   return page({ title: `Retest run ${result.runId}: ${runStatusWord(result.status)}`, body, data: [dataBlock('retest-outcome', outcomeData(input, entries)), dataBlock('retest-recording-clocks', recordingClocks(entries))] })
 }
 
@@ -110,6 +119,8 @@ function outcomeData(input: ReportInput, entries: readonly TestEntry[]): JsonVal
       ...(test.variantKey === undefined ? {} : { variantKey: test.variantKey }),
       status: test.status,
       ...(test.failure === undefined ? {} : { failureClass: test.failure.class }),
+      ...(isWarned(test) ? { warned: true } : {}),
+      ...(test.warning === undefined ? {} : { warning: { rule: test.warning.rule, reason: test.warning.reason } }),
       evidence: evidence.status.state,
     })),
   }

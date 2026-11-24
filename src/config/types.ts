@@ -1,14 +1,17 @@
 import type { EvaluationLimits } from '../evaluation/budget.ts'
 import type { EvaluatorFactory, JsonValue } from '../evaluation/contract.ts'
+import type { ColorScheme, ForcedColorsMode, ReducedMotion, ServiceWorkerMode } from '../protocol/context-settings.ts'
 import type { DiagnosticLimits } from '../protocol/diagnostics.ts'
 import type { EvidenceKind } from '../protocol/evaluation.ts'
 import type { Timeouts } from '../protocol/timeouts.ts'
 import type { DeviceName } from './devices.ts'
+import type { PlaywrightDeviceName } from './playwright-devices.ts'
 
 // Optional keys are written `?: T | undefined` so a project's config type-checks with or without
 // exactOptionalPropertyTypes. The loader treats a key set to undefined as absent.
 
-export const browserNames = ['chromium', 'chrome', 'edge'] as const
+/** The browsers a target names with a function of its own, such as `firefox()`, and `retest init` offers. */
+export const browserNames = ['chromium', 'chrome', 'edge', 'firefox', 'webkit'] as const
 export const channels = ['stable', 'beta', 'dev', 'canary'] as const
 
 export type BrowserName = (typeof browserNames)[number]
@@ -57,26 +60,65 @@ export type ProxySettings = {
 /** A page's size in CSS pixels. */
 export type Viewport = { readonly width: number; readonly height: number }
 
+/** A secret of the config by its name, for a setting only a secret may give, such as a password. */
+export type NamedSecret = { readonly secret: string }
+
+/**
+ * The user name and password a site asks for with HTTP authentication. `password` is always a secret by name, and
+ * `username` is text or a secret. `origin` is the one origin they go to, the app's base URL's origin by default; the
+ * secret's own rule decides whether it may go there, as it decides where a secret is typed. The browser sends them once
+ * a site on that origin asks, and to no other site.
+ */
+export type HttpCredentialsSettings = {
+  readonly username: string | NamedSecret
+  readonly password: NamedSecret
+  readonly origin?: string | undefined
+}
+
+/**
+ * A browser context's settings beside its screen and proxy, by Playwright's names: the language, time zone and place
+ * the page reads, the permissions it holds, the media features it sees, the screen `window.screen` reads, whether it is
+ * offline, whether service workers register, and the HTTP credentials a site asks for.
+ */
+export type ContextSettingsConfig = {
+  readonly locale?: string | undefined
+  readonly timezoneId?: string | undefined
+  readonly geolocation?: { readonly latitude: number; readonly longitude: number; readonly accuracy?: number | undefined } | undefined
+  readonly permissions?: readonly string[] | undefined
+  readonly colorScheme?: ColorScheme | undefined
+  readonly reducedMotion?: ReducedMotion | undefined
+  readonly forcedColors?: ForcedColorsMode | undefined
+  readonly screen?: Viewport | undefined
+  readonly offline?: boolean | undefined
+  readonly serviceWorkers?: ServiceWorkerMode | undefined
+  readonly httpCredentials?: HttpCredentialsSettings | undefined
+}
+
+/**
+ * A device by name: any of Playwright's devices, such as 'Pixel 7', with Playwright's sizes. `DeviceName` keeps the
+ * four names Retest 0.5 had, each of which Playwright's table holds.
+ */
+export type EmulatedDevice = DeviceName | PlaywrightDeviceName
+
 /**
  * What every target takes. `headless` defaults to true; `emulate` names a device or describes a screen; `viewport`
  * only sizes the page, as a custom emulation with no touch screen and a pixel ratio of 1 does, and the loader refuses
- * it beside `emulate`, which already sets the size; `proxy` sends the pages' requests through a proxy.
+ * it beside `emulate`, which already sets the size; `proxy` sends the pages' requests through a proxy. The rest are
+ * the browser context's settings, `ContextSettingsConfig`.
  */
-export type TargetSettings = {
+export type TargetSettings = ContextSettingsConfig & {
   readonly headless?: boolean | undefined
-  readonly emulate?: DeviceName | CustomEmulation | undefined
+  readonly emulate?: EmulatedDevice | CustomEmulation | undefined
   readonly viewport?: Viewport | undefined
   readonly proxy?: ProxySettings | undefined
 }
 
 /**
- * Without `executablePath`, a headless run of the target starts Chrome's headless shell, the headless program Google
- * builds from the same Chromium release, from RETEST_HEADLESS_SHELL or Retest's cache; a shown run starts Chrome for
- * Testing, from RETEST_CHROMIUM or Retest's cache. `headlessShell: false` runs Chrome for Testing headless too.
- * `executablePath`, relative to the config's folder, runs what it names; with `headlessShell: true` it must name the
- * shell. The shell cannot show a window, so `headlessShell: true` takes no `headless: false`.
+ * Without `executablePath`, the target runs Playwright's own build of Chromium, which `retest install chromium`
+ * installs; Playwright picks its headless build for a headless run. `executablePath`, relative to the config's folder,
+ * runs what it names.
  */
-export type ChromiumOptions = TargetSettings & { readonly executablePath?: string | undefined; readonly headlessShell?: boolean | undefined }
+export type ChromiumOptions = TargetSettings & { readonly executablePath?: string | undefined }
 /** `channel` defaults to stable. */
 export type BrandedOptions = TargetSettings & { readonly channel?: Channel | undefined }
 /** `executablePath` is relative to the config's folder. */
@@ -86,16 +128,13 @@ export type ChromiumTarget = ChromiumOptions & { readonly browser: 'chromium' }
 export type ChromeTarget = BrandedOptions & { readonly browser: 'chrome' }
 export type EdgeTarget = BrandedOptions & { readonly browser: 'edge' }
 /**
- * Firefox, driven over WebDriver BiDi on macOS on Apple silicon. Without `executablePath` a run uses the pinned build in
- * Retest's cache, when one is there, or Firefox where macOS installs it. A Firefox target takes a viewport; a proxy, or
- * a device or emulation beyond a viewport at a pixel ratio of 1, fails the test's setup by name.
+ * Firefox: Playwright's own build, which `retest install firefox` installs, or the build at `executablePath`. Playwright
+ * lays no page out as a phone does on Firefox, so a screen with `isMobile` fails the test's setup by name.
  */
 export type FirefoxTarget = EngineOptions & { readonly browser: 'firefox' }
 /**
- * Playwright's WebKit build, driven over its inspector pipe on macOS. `executablePath` names the unpacked build's folder
- * or the executable inside it, and falls back to the RETEST_WEBKIT_BUILD environment variable; Retest looks nowhere
- * else. A WebKit target takes a viewport, or a screen with a pixel ratio and a user agent; a mobile layout, a touch screen
- * or a proxy fails the test's setup by name.
+ * WebKit: Playwright's own build, which `retest install webkit` installs, or the build at `executablePath`, on macOS,
+ * Linux and Windows. A proxy fails the test's setup by name on macOS, where WebKit puts it in place too late.
  */
 export type WebKitTarget = EngineOptions & { readonly browser: 'webkit' }
 export type WebTargetConfig = ChromiumTarget | ChromeTarget | EdgeTarget | FirefoxTarget | WebKitTarget
@@ -354,12 +393,18 @@ export type PixelsConfig = Readonly<Record<string, { readonly screenshots?: 'all
  * - `inboxes`: test mailboxes by name, each read by a function in Retest's own process. A code is typed, and a link
  *   opens, only on the origins of the test's apps' base URLs and the inbox's own `origins`.
  * - `testIds`, `tags` and `states` name what tests may use; each is optional, and without it any name type-checks.
+ * - `testIdAttribute`: the attribute `getByTestId` reads on a web page, a plain attribute name such as `data-test`,
+ *   `data-cy` or `data-qa`; `data-testid` by default. Another attribute needs the Playwright driver.
  * - `locks` names the shared state tests may hold with `locks`. Without it, a test may hold none.
  * - `evaluation` declares the judges `test.evaluate` uses. Without it, a run has no AI checks.
  * - `diagnostics` sets console and network capture, a strict policy and its limits. Without it, capture is on and
  *   nothing in it fails a test.
  * - `recording` records each app session as a video, and can require that evidence. Without it, nothing is recorded.
  * - `pixels` says, by app, whether screenshots and recordings may be taken at all.
+ * - `strict`: the run counts only clean proof. A test that passed with a rule's warning, as one that checked nothing on
+ *   the page does, stops the run with exit code 2, and a test that asks for raw Playwright access is refused before it
+ *   starts; an advisory AI check's warning stays advisory. False by default: a warned run passes, its warnings printed
+ *   under each test and at the end. It is not the diagnostics block's `strict`, which names what fails a test.
  */
 export type RetestConfig = {
   readonly apps: Readonly<Record<string, AppConfig | (WebTargetConfig & AppSettings) | ElectronApp | NativeApp>>
@@ -369,6 +414,7 @@ export type RetestConfig = {
   readonly secretOrigins?: Readonly<Record<string, readonly string[]>> | undefined
   readonly inboxes?: Readonly<Record<string, InboxSource>> | undefined
   readonly testIds?: Readonly<Record<string, string>> | readonly string[] | undefined
+  readonly testIdAttribute?: string | undefined
   readonly tags?: readonly string[] | undefined
   readonly states?: readonly string[] | undefined
   readonly locks?: readonly string[] | undefined
@@ -377,4 +423,5 @@ export type RetestConfig = {
   readonly diagnostics?: DiagnosticsConfig | undefined
   readonly recording?: RecordingConfig | undefined
   readonly pixels?: PixelsConfig | undefined
+  readonly strict?: boolean | undefined
 }

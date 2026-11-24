@@ -4,6 +4,7 @@ import type { Narrowed } from '../protocol/result.ts'
 import type { Variant } from '../protocol/variant.ts'
 import { truncateText, type FailureClass, type FailureDetail, type TruncatedText } from '../protocol/failures.ts'
 import { formatLine } from '../protocol/location.ts'
+import { rawPassWords } from '../protocol/raw-access.ts'
 import { describeLeaseParts } from '../runner/resources.ts'
 import { listWords } from '../shared/list-words.ts'
 
@@ -78,17 +79,26 @@ export function plural(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? '' : 's'}`
 }
 
+/** How many of the passed tests are counted apart: those with a warning, and those with raw access and no warning. */
+export type PassedApart = { readonly warned?: number; readonly raw?: number }
+
 /**
- * The non-zero counts, worst first.
+ * The non-zero counts, worst first. Of the passed tests, those with a warning and those with raw access are counted apart
+ * from the clean passes (lane D9, D151).
  *
  * @example countParts({ passed: 2, failed: 1, error: 0, notRun: 0, inconclusive: 0 }) // ['1 failed', '2 passed']
+ * @example countParts({ passed: 5, failed: 0, error: 0, notRun: 0, inconclusive: 0 }, { warned: 1, raw: 1 }) // ['3 passed', '1 passed with a warning', '1 passed with raw access']
  */
-export function countParts(counts: Counts): string[] {
+export function countParts(counts: Counts, apart: PassedApart = {}): string[] {
+  const warned = apart.warned ?? 0
+  const raw = apart.raw ?? 0
   const parts: [number, string][] = [
     [counts.failed, 'failed'],
     [counts.error, counts.error === 1 ? 'error' : 'errors'],
     [counts.inconclusive, 'inconclusive'],
-    [counts.passed, 'passed'],
+    [counts.passed - warned - raw, 'passed'],
+    [warned, 'passed with a warning'],
+    [raw, rawPassWords],
     [counts.notRun, 'not run'],
     [counts.skipped ?? 0, 'skipped'],
   ]

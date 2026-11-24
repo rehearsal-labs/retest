@@ -71,7 +71,7 @@ pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .status { font-weight: 600; white-space: nowrap; }
 .status-passed { color: var(--passed); }
 .status-failed { color: var(--failed); }
-.status-error { color: var(--error); }
+.status-error, .status-warned, .status-raw { color: var(--error); }
 .status-inconclusive { color: var(--undecided); }
 .status-skipped, .status-not-run { color: var(--quiet); }
 .evidence { white-space: nowrap; }
@@ -94,6 +94,8 @@ tr.row-failed td.what { color: var(--failed); }
 .test-title { font-weight: 600; overflow-wrap: anywhere; }
 .test-facts { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; margin-top: 4px; }
 .failing { border-color: var(--failed); }
+.warned, .raw-passed { border-color: var(--error); }
+.warning-name { font-weight: 600; color: var(--error); }
 .check { margin: 4px 0 0; padding: 12px 14px; background: var(--surface); border-radius: 4px; }
 .check-name { font-weight: 600; color: var(--failed); }
 .check-lines { display: grid; grid-template-columns: max-content 1fr; gap: 3px 14px; margin: 8px 0 0; font-size: 13px; }

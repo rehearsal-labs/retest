@@ -5,6 +5,7 @@ import type {
   BrowserName,
   ChromiumOptions,
   ElectronOptions,
+  EngineOptions,
   EnvSecret,
   RetestConfig,
   StartCommand,
@@ -45,12 +46,10 @@ export function app<const App extends AppConfig>(options: App & NoExtraKeys<App,
 }
 
 /**
- * Chromium: Chrome's headless shell for a headless run, Chrome for Testing for a shown one or with
- * `headlessShell: false`, each the pinned build `retest install chromium` puts in Retest's cache unless
- * RETEST_HEADLESS_SHELL or RETEST_CHROMIUM names another; or the browser at `executablePath`.
+ * Chromium: Playwright's own build, which `retest install chromium` installs, whose headless build Playwright picks for
+ * a headless run; or the browser at `executablePath`.
  *
  * @example chromium({ emulate: 'Pixel 9' })
- * @example chromium({ headlessShell: false })
  * @example chromium({ executablePath: '/opt/chromium/chrome' })
  */
 export function chromium<const Options extends ChromiumOptions & AppSettings = {}>(
@@ -79,6 +78,30 @@ export function edge<const Options extends BrandedOptions & AppSettings = {}>(
   options?: Options & NoExtraKeys<Options, BrandedOptions & AppSettings>,
 ): Options & { readonly browser: 'edge' } {
   return tagged(options, 'edge')
+}
+
+/**
+ * Firefox: Playwright's own Firefox build, on every system, or the build at `executablePath`. Install it with
+ * `npx retest install firefox`.
+ *
+ * @example firefox({ baseUrl: 'http://localhost:3000' })
+ */
+export function firefox<const Options extends EngineOptions & AppSettings = {}>(
+  options?: Options & NoExtraKeys<Options, EngineOptions & AppSettings>,
+): Options & { readonly browser: 'firefox' } {
+  return tagged(options, 'firefox')
+}
+
+/**
+ * WebKit: Playwright's own WebKit build, on every system, or the build at `executablePath`. Install it with
+ * `npx retest install webkit`.
+ *
+ * @example webkit({ emulate: 'iPhone 17' })
+ */
+export function webkit<const Options extends EngineOptions & AppSettings = {}>(
+  options?: Options & NoExtraKeys<Options, EngineOptions & AppSettings>,
+): Options & { readonly browser: 'webkit' } {
+  return tagged(options, 'webkit')
 }
 
 /** What an Electron app on its own may carry of its app's settings: a server to start, and never a base URL. */

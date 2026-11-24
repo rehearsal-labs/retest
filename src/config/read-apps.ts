@@ -1,5 +1,4 @@
 import type { Infer, Path } from '../protocol/schema.ts'
-import type { DeviceName } from './devices.ts'
 import type {
   LoadedApp,
   LoadedElectronTarget,
@@ -18,9 +17,13 @@ import { folderKey } from '../runner/resources.ts'
 import { errorMessage } from '../protocol/failures.ts'
 import { resolve } from 'node:path'
 import { describeValue, isPlainObject, parse, s } from '../protocol/schema.ts'
+import { rawAccessHas } from '../protocol/raw-access.ts'
 import { maxTimeout } from '../protocol/timeouts.ts'
-import { deviceNames } from './devices.ts'
+import { suggest } from '../cli/suggest.ts'
+import { playwrightDeviceNames } from './playwright-devices.ts'
 import { nativeRuntimeKey } from './native-targets.ts'
+import { colorSchemes, forcedColorsModes, reducedMotions, serviceWorkerModes } from '../protocol/context-settings.ts'
+import { loadContextSettings, withoutRefusedKeys } from './read-context.ts'
 import { channels } from './types.ts'
 
 /** Where problems go, and the config's folder, which relative paths start from. */
@@ -37,11 +40,28 @@ const customEmulationSchema = s.object({
 // A proxy written as its address alone may hold a password, which a schema issue would quote, so the schema
 // takes a string and `loadProxy` refuses it.
 const proxySchema = s.union([s.object({ server: s.string(), bypass: s.optional(s.array(s.string())) }), s.string()])
+// A browser target's context settings by Playwright's names, which read-context.ts checks further (lane D5).
+const namedSecret = s.object({ secret: s.string() })
+const contextSettingsShape = {
+  locale: s.optional(s.string()),
+  timezoneId: s.optional(s.string()),
+  geolocation: s.optional(s.object({ latitude: s.number(), longitude: s.number(), accuracy: s.optional(s.number({ min: 0 })) })),
+  permissions: s.optional(s.array(s.string())),
+  colorScheme: s.optional(s.enum(colorSchemes)),
+  reducedMotion: s.optional(s.enum(reducedMotions)),
+  forcedColors: s.optional(s.enum(forcedColorsModes)),
+  screen: s.optional(s.object({ width: pixels, height: pixels })),
+  offline: s.optional(s.boolean()),
+  serviceWorkers: s.optional(s.enum(serviceWorkerModes)),
+  httpCredentials: s.optional(s.object({ username: s.union([s.string(), namedSecret]), password: namedSecret, origin: s.optional(s.string()) })),
+}
+// A device's name is checked once the schema has read the target, against Playwright's table (`checkedDeviceName`).
 const targetSettings = {
   headless: s.optional(s.boolean()),
-  emulate: s.optional(s.union([s.enum(deviceNames), customEmulationSchema])),
+  emulate: s.optional(s.union([s.string(), customEmulationSchema])),
   viewport: s.optional(s.object({ width: pixels, height: pixels })),
   proxy: s.optional(proxySchema),
+  ...contextSettingsShape,
 }
 const proxySchemes: readonly string[] = ['http:', 'https:', 'socks4:', 'socks5:']
 const channel = s.optional(s.enum(channels))
@@ -55,7 +75,6 @@ const appSettings = { baseUrl: s.optional(s.string()), start: s.optional(startSc
 const appSettingsSchema = s.object(appSettings)
 
 const executablePath = s.optional(s.string())
-const headlessShell = s.optional(s.boolean())
 // An Electron app has no screen to emulate and no proxy of Retest's: its windows are its own.
 const electronShape = {
   browser: s.literal('electron'),
@@ -65,7 +84,7 @@ const electronShape = {
   userDataDir: s.optional(s.string()),
 }
 const targetSchema = s.discriminatedUnion('browser', [
-  s.object({ browser: s.literal('chromium'), executablePath, headlessShell, ...targetSettings }),
+  s.object({ browser: s.literal('chromium'), executablePath, ...targetSettings }),
   s.object({ browser: s.literal('chrome'), channel, ...targetSettings }),
   s.object({ browser: s.literal('edge'), channel, ...targetSettings }),
   s.object({ browser: s.literal('firefox'), executablePath, ...targetSettings }),
@@ -73,7 +92,7 @@ const targetSchema = s.discriminatedUnion('browser', [
   s.object(electronShape),
 ])
 const standaloneTargetSchema = s.discriminatedUnion('browser', [
-  s.object({ browser: s.literal('chromium'), executablePath, headlessShell, ...targetSettings, ...appSettings }),
+  s.object({ browser: s.literal('chromium'), executablePath, ...targetSettings, ...appSettings }),
   s.object({ browser: s.literal('chrome'), channel, ...targetSettings, ...appSettings }),
   s.object({ browser: s.literal('edge'), channel, ...targetSettings, ...appSettings }),
   s.object({ browser: s.literal('firefox'), executablePath, ...targetSettings, ...appSettings }),
@@ -215,8 +234,9 @@ function readStandaloneTarget(name: string, entry: unknown, path: Path, context:
     context.problems.check(standaloneTargetSchema, entry, path)
     return undefined
   }
-  const { baseUrl, start, ...shape } = entry
+  const { baseUrl, start, ...given } = entry
   const settings = readSettings({ ...(baseUrl === undefined ? {} : { baseUrl }), ...(start === undefined ? {} : { start }) }, path, context)
+  const shape = browserShape(given, path, context.problems)
   const target = readTargetKind(shape, path, context)
   if (settings === undefined || target === undefined) return undefined
   checkKinds(new Map([[target.name, target]]), settings, path, context.problems)
@@ -259,7 +279,57 @@ function readTargetShape(entry: unknown, path: Path, problems: Problems): Parsed
   for (const [key, value] of Object.entries({ baseUrl, start })) {
     if (value !== undefined) problems.add([...path, key], `${key} belongs to the app, not to one of its targets`)
   }
-  return Object.hasOwn(target, 'platform') ? readNativeShape(target, path, problems) : problems.check(targetSchema, target, path)
+  if (Object.hasOwn(target, 'platform')) return readNativeShape(target, path, problems)
+  return problems.check(targetSchema, browserShape(target, path, problems), path)
+}
+
+// A browser target's own keys as its schema reads them: each key Retest refuses by name, and a device name no driver
+// knows, taken out after its problem. A native or Electron target's keys are read as they are.
+function browserShape(shape: Record<string, unknown>, path: Path, problems: Problems): Record<string, unknown> {
+  if (Object.hasOwn(shape, 'platform') || shape['browser'] === 'electron') return shape
+  return checkedDeviceName(withoutProxySignIn(withoutRefusedKeys(shape, path, problems), path, problems), path, problems)
+}
+
+// Retest signs in to no proxy (C-081, which stays out): a proxy that asks for a sign-in gets no answer to its 407, and
+// the page's requests through it fail. Playwright's proxy option signs in with `username` and `password`, so each is refused by name where the
+// config names it, and taken out before the schema reads the proxy. No message quotes either value.
+const proxySignIn = `is refused: Retest does not sign in to a proxy, so every request through a proxy that asks for a sign-in fails. Give a proxy that needs no sign-in. ${rawAccessHas("a proxy's sign-in")}`
+
+/**
+ * A target's keys with a sign-in its proxy names taken out, after a problem for each, by name.
+ *
+ * @example withoutProxySignIn({ proxy: { server: 'http://p.local', username: 'ada' } }, ['apps', 'web'], problems) // { proxy: { server: 'http://p.local' } }
+ */
+export function withoutProxySignIn(shape: Record<string, unknown>, path: Path, problems: Problems): Record<string, unknown> {
+  const proxy = shape['proxy']
+  if (!isPlainObject(proxy)) return shape
+  const kept: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(proxy)) {
+    if (key === 'username' || key === 'password') problems.add([...path, 'proxy', key], proxySignIn)
+    else kept[key] = value
+  }
+  return { ...shape, proxy: kept }
+}
+
+/**
+ * A browser target's own keys, with a device name Playwright does not know taken out after its problem, which suggests
+ * the nearest name Playwright has.
+ */
+function checkedDeviceName(shape: Record<string, unknown>, path: Path, problems: Problems): Record<string, unknown> {
+  const { emulate, ...rest } = shape
+  if (emulate === undefined || isPlainObject(emulate)) return shape
+  if (typeof emulate === 'string' && isPlaywrightDevice(emulate)) return shape
+  if (typeof emulate !== 'string') {
+    problems.add([...path, 'emulate'], `expected one of Playwright's devices or object, received ${describeValue(emulate)}`)
+    return rest
+  }
+  const near = suggest(emulate, playwrightDeviceNames)
+  problems.add([...path, 'emulate'], `expected one of Playwright's devices, such as "Pixel 7", or an object, received ${describeValue(emulate)}${near === undefined ? '' : `. Did you mean ${JSON.stringify(near)}?`}`)
+  return rest
+}
+
+function isPlaywrightDevice(name: string): boolean {
+  return playwrightDeviceNames.some((known) => known === name)
 }
 
 function loadTarget(name: string, target: ParsedTarget, path: Path, context: ReadContext): LoadedWebTarget | LoadedElectronTarget {
@@ -270,13 +340,12 @@ function loadBrowserTarget(name: string, target: ParsedBrowserTarget, path: Path
   const screen = loadScreen(target, path, problems)
   const emulate = screen === undefined ? {} : { emulate: screen }
   const proxy = target.proxy === undefined ? undefined : loadProxy(target.proxy, [...path, 'proxy'], problems)
-  const base = { name, headless: target.headless ?? true, ...emulate, ...(proxy === undefined ? {} : { proxy }) }
+  const context = loadContextSettings(target, path, problems)
+  const base = { name, headless: target.headless ?? true, ...emulate, ...(proxy === undefined ? {} : { proxy }), ...(context === undefined ? {} : { context }) }
   if (target.browser === 'chrome' || target.browser === 'edge') return { ...base, browser: target.browser, channel: target.channel ?? 'stable' }
   if (target.executablePath !== undefined) problems.checkFilled([...path, 'executablePath'], target.executablePath, 'a path')
   const executable = target.executablePath === undefined ? {} : { executablePath: resolve(folder, target.executablePath) }
-  if (target.browser !== 'chromium' || target.headlessShell === undefined) return { ...base, browser: target.browser, ...executable }
-  if (target.headlessShell && target.headless === false) problems.add([...path, 'headless'], "Chrome's headless shell cannot show a window, so a target with headlessShell: true takes no headless: false")
-  return { ...base, browser: 'chromium', headlessShell: target.headlessShell, ...executable }
+  return { ...base, browser: target.browser, ...executable }
 }
 
 // Retest gives the app its debugging pipe and its data folder. Chromium reads the switches after the app's path too,
@@ -391,8 +460,11 @@ function viewportEmulation({ width, height }: Viewport): LoadedEmulation {
   return { viewport: { width, height }, deviceScaleFactor: 1, touch: false, isMobile: false }
 }
 
-function loadEmulation(emulate: DeviceName | CustomEmulation, path: Path, problems: Problems): LoadedEmulation {
-  if (typeof emulate === 'string') return emulate
+function loadEmulation(emulate: string | CustomEmulation, path: Path, problems: Problems): LoadedEmulation {
+  if (typeof emulate === 'string') {
+    problems.checkFilled(path, emulate, 'a device name such as "Pixel 9"')
+    return emulate
+  }
   const { viewport, deviceScaleFactor, touch, isMobile, userAgent } = emulate
   if (deviceScaleFactor === 0) problems.add([...path, 'deviceScaleFactor'], 'expected number > 0, received 0')
   if (userAgent !== undefined) problems.checkFilled([...path, 'userAgent'], userAgent, 'a user agent')
@@ -418,7 +490,7 @@ function loadProxy(proxy: ParsedProxy, path: Path, problems: Problems): LoadedPr
 function proxyServer(text: string, path: Path, problems: Problems): string | undefined {
   const url = URL.parse(text)
   if (url !== null && (url.username !== '' || url.password !== '')) {
-    problems.add(path, 'holds a user name or password, and Retest does not sign in to a proxy. Give the address alone')
+    problems.add(path, `holds a user name or password, and Retest does not sign in to a proxy. Give the address alone, of a proxy that needs no sign-in. ${rawAccessHas("a proxy's sign-in")}`)
     return undefined
   }
   const bare = url !== null && (url.pathname === '' || url.pathname === '/') && url.search === '' && url.hash === ''

@@ -361,7 +361,7 @@ export class SessionCapture implements DiagnosticSink {
       ...(observation.serviceWorker === undefined ? {} : { serviceWorker: observation.serviceWorker }),
       ...(observation.protocol === undefined ? {} : { protocol: this.#short(observation.protocol, protocolLength) }),
       ...(redirectedTo === undefined ? {} : { redirectedTo }),
-      ...this.#mocked(observation.route),
+      ...this.#mocked(observation.route, observation.routeScope),
     }
     hop.state = 'responded'
     hop.status = observation.status
@@ -397,7 +397,7 @@ export class SessionCapture implements DiagnosticSink {
       reason: this.#short(observation.reason, reasonLength),
       ...(observation.canceled === true ? { canceled: true as const } : {}),
       ...(observation.blocked === undefined ? {} : { blocked: this.#short(observation.blocked, blockedLength) }),
-      ...this.#mocked(observation.route),
+      ...this.#mocked(observation.route, observation.routeScope),
       ...(observation.routeRefused === undefined ? {} : { routeRefused: this.#short(observation.routeRefused, reasonLength) }),
     }
   }
@@ -463,8 +463,9 @@ export class SessionCapture implements DiagnosticSink {
   }
 
   // A route's pattern is the test's own text, redacted and with any address in it cleaned as an address is.
-  #mocked(route: string | undefined): { mocked?: true; route?: string } {
-    return route === undefined ? {} : { mocked: true, route: truncateText(sanitizeText(this.#redactor.redact(route)), routeLength).text }
+  #mocked(route: string | undefined, scope: 'context' | undefined): { mocked?: true; route?: string; routeScope?: 'context' } {
+    if (route === undefined) return {}
+    return { mocked: true, route: truncateText(sanitizeText(this.#redactor.redact(route)), routeLength).text, ...(scope === undefined ? {} : { routeScope: scope }) }
   }
 
   #short(text: string, limit: number): string {
@@ -512,35 +513,9 @@ export class SessionCapture implements DiagnosticSink {
   }
 }
 
-// The events each collector reads, by the kind of record they feed, in each engine's own names: Chrome's and WebKit's
-// protocol events and Firefox's WebDriver BiDi ones. A frame that leaves for another site's process ends the requests
-// it held, so Chrome's `Page.frameDetached` feeds the network records whatever its name says.
-const networkEvents: ReadonlySet<string> = new Set([
-  'Network.requestWillBeSent',
-  'Network.requestServedFromCache',
-  'Network.requestServedFromMemoryCache',
-  'Network.responseReceived',
-  'Network.dataReceived',
-  'Network.loadingFinished',
-  'Network.loadingFailed',
-  'Page.frameDetached',
-  'network.beforeRequestSent',
-  'network.responseStarted',
-  'network.responseCompleted',
-  'network.fetchError',
-])
-const consoleEvents: ReadonlySet<string> = new Set([
-  'Runtime.consoleAPICalled',
-  'Runtime.exceptionThrown',
-  'Runtime.exceptionRevoked',
-  'Runtime.executionContextCreated',
-  'Runtime.executionContextDestroyed',
-  'Runtime.executionContextsCleared',
-  'Log.entryAdded',
-  'Console.messageAdded',
-  'Console.messageRepeatCountUpdated',
-  'log.entryAdded',
-])
+// The page events the Playwright driver's collector reads, by the kind of record they feed, in Playwright's own names.
+const networkEvents: ReadonlySet<string> = new Set(['request', 'response', 'requestfinished', 'requestfailed'])
+const consoleEvents: ReadonlySet<string> = new Set(['console', 'pageerror'])
 
 // An event of a kind Retest does not know may have fed either, so neither kind can stay complete.
 function kindsFed(method: string): readonly ('console' | 'network')[] {
