@@ -1,4 +1,5 @@
 import type { CallOptions } from './call-options.ts'
+import type { SourceLocation } from '../protocol/failures.ts'
 import type { InputFileRecord } from '../protocol/files.ts'
 import type { LocatorRecipe } from '../protocol/locator.ts'
 import type { Download, FileChooser, InputFiles } from './page.ts'
@@ -10,6 +11,7 @@ import { inputFilesProblem } from '../protocol/files.ts'
 import { isArray, isPlainObject } from '../protocol/schema.ts'
 import { readCallOptions } from './call-options.ts'
 import { formatValue } from './format-value.ts'
+import { refuseLeftOut } from './left-out.ts'
 import { misuse } from './misuse.ts'
 
 /** The test, app and recipe behind a locator, as giving files to it needs them. */
@@ -74,7 +76,8 @@ class AppDownload implements Download {
     const location = run.location()
     const read = readCallOptions(method, options)
     if (!read.ok) throw misuse(read.problem, run)
-    const timeoutMs = Math.min(read.timeoutMs ?? run.timeouts.navigation, run.timeouts.navigation)
+    // Its own `{ timeout }`, or the page's default time, sets its time, inside the test's time (C-169).
+    const timeoutMs = read.timeoutMs ?? run.defaultTime(this.#page.app, 'action') ?? run.timeouts.navigation
     return run.awaitFiles({ label, request: { kind: 'saved', download: this.#download }, location, timeoutMs }, (answer) => {
       if (answer.kind !== 'saved') throw new Error(`Retest answered a wait for a saved download with ${answer.kind}`)
       return then(answer.path)
@@ -96,7 +99,7 @@ export function setInputFiles({ run, app, recipe }: InputTarget, files: unknown,
 
 /**
  * Arms the app's page for the next file picker it opens, runs `action`, and gives the picker that opened. The wait for
- * it starts before the action and lasts the action budget, or a shorter `{ timeout }`.
+ * it starts before the action and lasts the action budget, or the page's default time, or its own `{ timeout }`.
  *
  * @example const chooser = await fileChooser(page, () => button.click(), undefined)
  */
@@ -104,17 +107,13 @@ export function fileChooser(page: PageTarget, action: unknown, options: unknown)
   const { run } = page
   const location = run.location()
   if (typeof action !== 'function') throw misuse(`page.fileChooser() takes the action that opens the picker, such as () => upload.click(), received ${formatValue(action)}.`, run)
-  const timeoutMs = actionBudget(run, 'fileChooser', options)
-  const request = { kind: 'chooser' as const, app: page.app }
-  return run.awaitFiles({ label: 'page.fileChooser()', request, location, timeoutMs }, (answer) => {
-    if (answer.kind !== 'chooser') throw new Error(`Retest answered a wait for a file picker with ${answer.kind}`)
-    return new AppFileChooser(page, answer.chooser, answer.multiple)
-  }, () => action())
+  const timeoutMs = actionBudget(run, page.app, 'fileChooser', options)
+  return awaitChooser(page, { label: 'page.fileChooser()', location, timeoutMs }, () => action())
 }
 
 /**
  * Arms the app's page for the next download it begins, runs `action`, and gives the download that began. The wait for
- * it starts before the action and lasts the action budget, or a shorter `{ timeout }`.
+ * it starts before the action and lasts the action budget, or the page's default time, or its own `{ timeout }`.
  *
  * @example const download = await download(page, () => link.click(), undefined)
  */
@@ -122,18 +121,49 @@ export function download(page: PageTarget, action: unknown, options: unknown): P
   const { run } = page
   const location = run.location()
   if (typeof action !== 'function') throw misuse(`page.download() takes the action that starts the download, such as () => link.click(), received ${formatValue(action)}.`, run)
-  const timeoutMs = actionBudget(run, 'download', options)
-  const request = { kind: 'download' as const, app: page.app }
-  return run.awaitFiles({ label: 'page.download()', request, location, timeoutMs }, (answer) => {
-    if (answer.kind !== 'download') throw new Error(`Retest answered a wait for a download with ${answer.kind}`)
-    return new AppDownload(page, answer.download, answer.suggestedFilename)
-  }, () => action())
+  const timeoutMs = actionBudget(run, page.app, 'download', options)
+  return awaitDownload(page, { label: 'page.download()', location, timeoutMs }, () => action())
 }
 
-function actionBudget(run: TestRun, method: string, options: unknown): number {
+/** A wait for a picker or a download as the test asked for it: its call, where, and its time in milliseconds. */
+export type FilesWait = { readonly label: string; readonly location: SourceLocation | undefined; readonly timeoutMs: number }
+
+/**
+ * Arms the app's page for the next file picker it opens and gives the picker: with `action`, which it runs once the
+ * parent waits, as `page.fileChooser()` does; without one, set up before the action, as `page.waitForEvent('filechooser')`
+ * does, which only the Playwright driver serves (C-032).
+ *
+ * @example const chooser = await awaitChooser(page, { label: "page.waitForEvent('filechooser')", location, timeoutMs: 5000 })
+ */
+export function awaitChooser(page: PageTarget, wait: FilesWait, action?: () => unknown): Promise<FileChooser> {
+  const request = action === undefined ? { kind: 'chooser' as const, app: page.app, waitForEvent: true as const } : { kind: 'chooser' as const, app: page.app }
+  return page.run.awaitFiles({ ...wait, request }, (answer) => {
+    if (answer.kind !== 'chooser') throw new Error(`Retest answered a wait for a file picker with ${answer.kind}`)
+    return new AppFileChooser(page, answer.chooser, answer.multiple)
+  }, action)
+}
+
+/**
+ * Arms the app's page for the next download it begins and gives the download: with `action`, as `page.download()` does;
+ * without one, set up before the action, as `page.waitForEvent('download')` does, which only the Playwright driver
+ * serves (C-032).
+ *
+ * @example const download = await awaitDownload(page, { label: "page.waitForEvent('download')", location, timeoutMs: 5000 })
+ */
+export function awaitDownload(page: PageTarget, wait: FilesWait, action?: () => unknown): Promise<Download> {
+  const request = action === undefined ? { kind: 'download' as const, app: page.app, waitForEvent: true as const } : { kind: 'download' as const, app: page.app }
+  return page.run.awaitFiles({ ...wait, request }, (answer) => {
+    if (answer.kind !== 'download') throw new Error(`Retest answered a wait for a download with ${answer.kind}`)
+    return new AppDownload(page, answer.download, answer.suggestedFilename)
+  }, action)
+}
+
+// A wait's own `{ timeout }`, or the page's default time, sets its time, longer or shorter than the action budget, inside
+// the test's time (C-169).
+function actionBudget(run: TestRun, app: string, method: string, options: unknown): number {
   const read = readCallOptions(method, options)
   if (!read.ok) throw misuse(read.problem, run)
-  return Math.min(read.timeoutMs ?? run.timeouts.action, run.timeouts.action)
+  return read.timeoutMs ?? run.defaultTime(app, 'action') ?? run.timeouts.action
 }
 
 /** The files a test gave, as the parent takes them, and whether it gave a list. */
@@ -167,12 +197,20 @@ function readInputFile(item: unknown, folder: string): InputFileRecord | string 
   if (typeof item === 'string') return { path: item, folder }
   if (!isPlainObject(item)) return undefined
   const given = Object.entries(item).filter(([, entry]) => entry !== undefined)
-  const unknown = given.find(([key]) => key !== 'name' && key !== 'mimeType' && key !== 'content')
-  if (unknown !== undefined) return `has no file option ${JSON.stringify(unknown[0])}. A file by content takes name, mimeType and content.`
-  const { name, mimeType, content } = Object.fromEntries(given)
+  const unknown = given.find(([key]) => key !== 'name' && key !== 'mimeType' && key !== 'content' && key !== 'buffer')
+  if (unknown !== undefined) return `has no file option ${JSON.stringify(unknown[0])}. A file by content takes name, mimeType, and content or buffer.`
+  const { name, mimeType, content, buffer } = Object.fromEntries(given)
   if (typeof name !== 'string') return `takes a file's name as text, received ${formatValue(name)}.`
   if (mimeType !== undefined && typeof mimeType !== 'string') return `takes mimeType as text, such as 'text/plain', received ${formatValue(mimeType)}.`
+  // Lane D3 (C-029): `buffer` is Playwright's name for the bytes; a file takes one or the other.
+  if (content !== undefined && buffer !== undefined) return `takes a file's bytes as content or as buffer, not both, received both for ${JSON.stringify(name)}.`
+  if (buffer !== undefined) return buffer instanceof Uint8Array ? { name, ...(mimeType === undefined ? {} : { mimeType }), base64: Buffer.from(buffer.buffer, buffer.byteOffset, buffer.byteLength).toString('base64') } : `takes a file's buffer as bytes, such as Buffer.from('hello'), received ${formatValue(buffer)}.`
   const bytes = typeof content === 'string' ? Buffer.from(content, 'utf8') : content instanceof Uint8Array ? Buffer.from(content.buffer, content.byteOffset, content.byteLength) : undefined
   if (bytes === undefined) return `takes a file's content as text or bytes, received ${formatValue(content)}.`
   return { name, ...(mimeType === undefined ? {} : { mimeType }), base64: bytes.toString('base64') }
 }
+
+// Playwright's members of a download and a file picker that Retest leaves out fail by name where they are used, and
+// stay out of the types (left-out.ts, C-030).
+refuseLeftOut(AppDownload.prototype, 'download')
+refuseLeftOut(AppFileChooser.prototype, 'fileChooser')

@@ -22,19 +22,31 @@ export type {
   Download,
   ElectronPage,
   FileChooser,
+  BrowserContext,
+  ClickOptions,
+  DblclickOptions,
+  ElementPoint,
   FilePayload,
+  FilterOptions,
   Finders,
   Frame,
   InputFiles,
   Keyboard,
   Locator,
+  LocatorOptions,
   NativeKeyboard,
   NativeLocator,
   NativeLocatorStep,
   NativePage,
+  NativeRoleOptions,
   NativeStepPick,
+  LeftOutActionOptions,
   OptionChoice,
   Page,
+  PointOptions,
+  PositionOptions,
+  PressOptions,
+  SelectOptionValue,
   RoleOptions,
   RouteAbort,
   RouteAnswer,
@@ -43,7 +55,12 @@ export type {
   ScrollDelta,
   SwipeDirection,
   TextOptions,
+  UnrouteAllOptions,
+  WaitedEvent,
 } from './api/page.ts'
+export type { GotoOptions, HistoryOptions, ReadOptions, WaitForOptions, WaitForURLOptions } from './api/reads.ts'
+export type { ElementBox } from './protocol/look-facts.ts'
+export type { ElementState, LoadState, PageLoadState } from './protocol/reads.ts'
 export { secret } from './api/secret.ts'
 export type { Secret } from './api/secret.ts'
 export { test } from './api/test.ts'
@@ -66,7 +83,7 @@ export type {
   ScreenshotOptions,
   ValueAssertions,
 } from './assertions/expect.ts'
-export { app, chrome, chromium, defineConfig, edge, electron, env } from './config/define.ts'
+export { app, chrome, chromium, defineConfig, edge, electron, env, firefox, webkit } from './config/define.ts'
 export type { DeviceName } from './config/devices.ts'
 export type {
   AppKind,
@@ -90,11 +107,14 @@ export type {
   BrandedOptions,
   Channel,
   ChromiumOptions,
+  ContextSettingsConfig,
   CustomEmulation,
   ElectronOptions,
   ElectronTarget,
+  EmulatedDevice,
   EvaluationConfig,
   FirefoxTarget,
+  HttpCredentialsSettings,
   InboxContext,
   InboxMessage,
   InboxMessageLink,
@@ -103,6 +123,7 @@ export type {
   IosSimulatorTarget,
   JudgeConfig,
   MacosTarget,
+  NamedSecret,
   NativePlatform,
   ProxySettings,
   RetestConfig,

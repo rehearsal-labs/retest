@@ -1,134 +1,115 @@
-import type { TestRun } from '../api/test-run.ts'
-import type { Failure, SourceLocation, TruncatedText } from '../protocol/failures.ts'
 import type { LocatorRecipe } from '../protocol/locator.ts'
-import type { ScreenshotCheck, ScreenshotCheckRecord, ScreenshotLook } from '../protocol/screenshot.ts'
+import type { PictureOptions, ScreenshotCheckRecord } from '../protocol/screenshot.ts'
 import { formatValue } from '../api/format-value.ts'
-import { elapsedMs } from '../protocol/deadline.ts'
-import { failure, truncateText } from '../protocol/failures.ts'
-import { pictureWaits, screenshotCheck, screenshotNameRefusal, screenshotRequest, thresholdRefusal } from '../protocol/screenshot.ts'
+import { rawAccessHas } from '../protocol/raw-access.ts'
+import { isMaskColor, maskColorRefusal, maskLimit, maskLimitRefusal, screenshotNameRefusal, thresholdRefusal } from '../protocol/screenshot.ts'
 import { maxTimeout } from '../protocol/timeouts.ts'
-import { lookUntil } from './look-until.ts'
-import { assertionTime, lookOf, lookReference } from './poll-locator.ts'
-import { reportAssertion } from './report.ts'
 
 /** A screenshot check as the test called it: its record, and its own `timeout`, when it gave one. */
 export type ScreenshotCall = { record: ScreenshotCheckRecord; timeoutMs?: number }
 
-const optionNames = ['threshold', 'maxDiffPixels', 'maxDiffPixelRatio', 'timeout']
+/**
+ * Why `toHaveScreenshot` cannot take what the test passed: `misuse`, a value or an option it never takes, or
+ * `leftOut`, one of Playwright's options Retest leaves out on purpose, which raw Playwright access has.
+ */
+export type ScreenshotCallProblem = { kind: 'misuse' | 'leftOut'; message: string; option?: string }
 
 /**
- * Reads what a test passed `toHaveScreenshot`: the baseline's name, with a `.png` it ends in left off, and the options.
- * Answers with a sentence for anything else, which the caller throws as misuse.
- *
- * @example readScreenshotCall('dashboard.png', { maxDiffPixels: 50 }) // { record: { matcher: 'toHaveScreenshot', name: 'dashboard', maxDiffPixels: 50 } }
+ * How a mask's locator is read: its recipe, or the sentence that says why it cannot mask, such as a value that is not a
+ * locator or a locator of another page.
  */
-export function readScreenshotCall(name: unknown, options: unknown): ScreenshotCall | string {
-  if (typeof name !== 'string') return `toHaveScreenshot() takes the name of its baseline, such as 'dashboard', received ${formatValue(name)}.`
+export type MaskReader = (value: unknown) => LocatorRecipe | string
+
+const optionNames = ['threshold', 'maxDiffPixels', 'maxDiffPixelRatio', 'timeout', 'mask', 'maskColor', 'animations', 'caret', 'scale']
+
+// Playwright's options Retest leaves out (phase D, V13), each with what raw Playwright access has in its place.
+const leftOut: Readonly<Record<string, string>> = {
+  fullPage: 'page.screenshot({ fullPage })',
+  clip: 'page.screenshot({ clip })',
+  omitBackground: 'page.screenshot({ omitBackground })',
+  stylePath: 'page.screenshot({ style })',
+  signal: 'page.screenshot({ signal })',
+}
+
+/**
+ * Reads what a test passed `toHaveScreenshot`: the baseline's name, with a `.png` it ends in left off, and the options,
+ * each mask's locator read by `readMask`. Answers with the problem for anything else, which the caller throws: a misuse
+ * as `usage`, an option Retest leaves out as `unsupported`.
+ *
+ * @example readScreenshotCall('dashboard.png', { maxDiffPixels: 50 }, readMask) // { record: { matcher: 'toHaveScreenshot', name: 'dashboard', maxDiffPixels: 50 } }
+ */
+export function readScreenshotCall(name: unknown, options: unknown, readMask: MaskReader): ScreenshotCall | ScreenshotCallProblem {
+  const misuse = (message: string): ScreenshotCallProblem => ({ kind: 'misuse', message })
+  if (typeof name !== 'string') return misuse(`toHaveScreenshot() takes the name of its baseline, such as 'dashboard', received ${formatValue(name)}.`)
   const named = name.endsWith('.png') ? name.slice(0, -'.png'.length) : name
   const refused = screenshotNameRefusal(named)
-  if (refused !== undefined) return name === named ? refused : `${refused} A .png at the end of ${formatValue(name)} is left off.`
+  if (refused !== undefined) return misuse(name === named ? refused : `${refused} A .png at the end of ${formatValue(name)} is left off.`)
   if (options === undefined) return { record: { matcher: 'toHaveScreenshot', name: named } }
   const shape = `toHaveScreenshot() takes options such as { maxDiffPixels: 50 }, received ${formatValue(options)}.`
-  if (typeof options !== 'object' || options === null || Array.isArray(options)) return shape
+  if (typeof options !== 'object' || options === null || Array.isArray(options)) return misuse(shape)
   const given = Object.entries(options).filter(([, value]) => value !== undefined)
-  if (given.some(([key]) => !optionNames.includes(key))) return `${shape} Its options are threshold, maxDiffPixels, maxDiffPixelRatio and timeout.`
+  const rare = given.find(([key]) => Object.hasOwn(leftOut, key))
+  if (rare !== undefined) return { kind: 'leftOut', option: rare[0], message: `toHaveScreenshot({ ${rare[0]} }) is not in Retest. ${rawAccessHas(leftOut[rare[0]] ?? rare[0])}` }
+  if (given.some(([key]) => !optionNames.includes(key))) return misuse(`${shape} Its options are ${optionNames.slice(0, -1).join(', ')} and ${optionNames.at(-1)}.`)
   const read = (key: string): unknown => given.find(([option]) => option === key)?.[1]
   const threshold = read('threshold')
   const maxDiffPixels = read('maxDiffPixels')
   const maxDiffPixelRatio = read('maxDiffPixelRatio')
   const timeout = read('timeout')
-  if (threshold !== undefined && !isFraction(threshold)) return thresholdRefusal(formatValue(threshold))
-  if (maxDiffPixels !== undefined && !isCount(maxDiffPixels)) return `The maxDiffPixels option of toHaveScreenshot() is a whole number of pixels from 0, received ${formatValue(maxDiffPixels)}.`
-  if (maxDiffPixelRatio !== undefined && !isFraction(maxDiffPixelRatio)) return `The maxDiffPixelRatio option of toHaveScreenshot() is a part of the pixels from 0 to 1, received ${formatValue(maxDiffPixelRatio)}.`
-  if (timeout !== undefined && !(isCount(timeout) && timeout >= 1 && timeout <= maxTimeout)) return `The timeout option of toHaveScreenshot() must be a whole number of milliseconds from 1 to ${maxTimeout}, received ${formatValue(timeout)}.`
+  if (threshold !== undefined && !isFraction(threshold)) return misuse(thresholdRefusal(formatValue(threshold)))
+  if (maxDiffPixels !== undefined && !isCount(maxDiffPixels)) return misuse(`The maxDiffPixels option of toHaveScreenshot() is a whole number of pixels from 0, received ${formatValue(maxDiffPixels)}.`)
+  if (maxDiffPixelRatio !== undefined && !isFraction(maxDiffPixelRatio)) return misuse(`The maxDiffPixelRatio option of toHaveScreenshot() is a part of the pixels from 0 to 1, received ${formatValue(maxDiffPixelRatio)}.`)
+  if (timeout !== undefined && !(isCount(timeout) && timeout >= 1 && timeout <= maxTimeout)) return misuse(`The timeout option of toHaveScreenshot() must be a whole number of milliseconds from 1 to ${maxTimeout}, received ${formatValue(timeout)}.`)
+  const picture = readPictureOptions(read, readMask)
+  if (typeof picture === 'string') return misuse(picture)
   const record: ScreenshotCheckRecord = {
     matcher: 'toHaveScreenshot',
     name: named,
     ...(threshold === undefined ? {} : { threshold }),
     ...(maxDiffPixels === undefined ? {} : { maxDiffPixels }),
     ...(maxDiffPixelRatio === undefined ? {} : { maxDiffPixelRatio }),
+    ...picture,
   }
   return timeout === undefined ? { record } : { record, timeoutMs: timeout }
 }
 
-export type ScreenshotPollOptions = {
-  run: TestRun
-  stepId: string | undefined
-  app: string
-  /** The element the matcher was called on; absent for the page. */
-  recipe: LocatorRecipe | undefined
-  record: ScreenshotCheckRecord
-  location: SourceLocation | undefined
-  soft: boolean
-  timeoutMs?: number | undefined
-}
-
-/**
- * Takes pictures of an app's page, or of one element, at the waits `pictureWaits` lists, until a picture has settled
- * and passes against its baseline, the baseline is missing or cannot be read, or the assertion's time runs out, then
- * judges the last. It only reads, and never repeats the action before it, so a page still loading passes once it
- * shows its baseline, and a page that never stops moving fails as one that did not settle. The event names the look
- * its verdict rested on and carries the check whole; the parent records what the picture showed.
- */
-export async function pollScreenshot(options: ScreenshotPollOptions): Promise<void> {
-  const { run, app, recipe, record, location } = options
-  const check = screenshotCheck(record)
-  const request = screenshotRequest(record, recipe)
-  const timeoutMs = assertionTime(run, options.timeoutMs)
-  let previous: string | undefined
-  const looked = await lookUntil<ScreenshotLook>({
-    run,
-    timeoutMs,
-    location,
-    look: (lookMs) => run.observeScreenshot(app, request, previous, lookMs, location),
-    read: (result) => {
-      if (result.kind !== 'observeScreenshot') return undefined
-      previous = result.observationId
-      return lookOf(result.observation, result)
-    },
-    passes: check.done,
-    delays: pictureWaits,
-  })
-  const { stopped, attempts } = looked
-  const last = looked.last?.observation
-  const passed = stopped === undefined && last !== undefined && check.passes(last)
-  const fields = {
-    testId: run.testId,
-    attemptId: run.attemptId,
-    ...(options.stepId === undefined ? {} : { stepId: options.stepId }),
-    session: app,
-    matcher: check.matcher,
-    ...(recipe === undefined ? {} : { locator: recipe }),
-    expected: truncateText(check.expected),
-    actual: last === undefined ? null : nullableText(check.actual(last)),
-    comparison: check.comparison,
-    attempts,
-    timeoutMs,
-    durationMs: elapsedMs(looked.startedAt, run.time.now),
-    ...(location === undefined ? {} : { location }),
-    ...lookReference(looked.last),
-    check: record,
+// The options that say how the picture is taken (C-060, C-061), or the sentence for the first one Retest cannot take.
+function readPictureOptions(read: (key: string) => unknown, readMask: MaskReader): PictureOptions | string {
+  const options: PictureOptions = {}
+  const mask = read('mask')
+  if (mask !== undefined) {
+    if (!Array.isArray(mask)) return `The mask option of toHaveScreenshot() is a list of locators, such as [page.getByTestId('clock')], received ${formatValue(mask)}.`
+    if (mask.length > maskLimit) return maskLimitRefusal(mask.length)
+    const recipes: LocatorRecipe[] = []
+    for (const value of mask) {
+      const recipe = readMask(value)
+      if (typeof recipe === 'string') return recipe
+      recipes.push(recipe)
+    }
+    options.mask = recipes
   }
-  if (passed) return reportAssertion(run, fields, undefined, false)
-  // Only the check's own verdict is softened; a page that could not be pictured stops the test as usual.
-  if (stopped !== undefined) return reportAssertion(run, fields, stopped, false)
-  reportAssertion(run, fields, unmet({ check, recipe, last, attempts, timeoutMs, location }), options.soft)
+  const maskColor = read('maskColor')
+  if (maskColor !== undefined) {
+    if (typeof maskColor !== 'string' || !isMaskColor(maskColor)) return maskColorRefusal(formatValue(maskColor))
+    options.maskColor = maskColor
+  }
+  const animations = choiceOf('animations', read('animations'), ['disabled', 'allow'])
+  if (typeof animations === 'object') return animations.problem
+  if (animations !== undefined) options.animations = animations
+  const caret = choiceOf('caret', read('caret'), ['hide', 'initial'])
+  if (typeof caret === 'object') return caret.problem
+  if (caret !== undefined) options.caret = caret
+  const scale = choiceOf('scale', read('scale'), ['css', 'device'])
+  if (typeof scale === 'object') return scale.problem
+  if (scale !== undefined) options.scale = scale
+  return options
 }
 
-type Unmet = { check: ScreenshotCheck; recipe: LocatorRecipe | undefined; last: ScreenshotLook | undefined; attempts: number; timeoutMs: number; location: SourceLocation | undefined }
-
-function unmet({ check, recipe, last, attempts, timeoutMs, location }: Unmet): Failure {
-  if (last === undefined) return failure('timeout', `The page answered no look within ${timeoutMs} ms.`, location)
-  const looked = `Looked ${attempts} ${attempts === 1 ? 'time' : 'times'} in ${timeoutMs} ms.`
-  const details = { expected: truncateText(check.expected), received: nullableText(check.actual(last)), attempts, timeoutMs, comparison: check.comparison }
-  const reason = check.unmet(last, recipe)
-  // A picture or a baseline that cannot be read says all there is, as the parent's own judgement says it.
-  const message = reason.class === 'setup_failed' ? reason.message : `${reason.message} ${looked}`
-  return { ...failure(reason.class, message, location), details }
-}
-
-function nullableText(text: string | null): TruncatedText | null {
-  return text === null ? null : truncateText(text)
+// One of an option's two words, nothing when the test left it out, or the sentence for anything else.
+function choiceOf<const Word extends string>(key: string, value: unknown, allowed: readonly [Word, Word]): Word | undefined | { problem: string } {
+  if (value === undefined) return undefined
+  const found = allowed.find((word) => word === value)
+  return found ?? { problem: `The ${key} option of toHaveScreenshot() is '${allowed[0]}' or '${allowed[1]}', received ${formatValue(value)}.` }
 }
 
 function isFraction(value: unknown): value is number {

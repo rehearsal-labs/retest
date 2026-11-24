@@ -7,8 +7,9 @@ import { RetestError, thrownMessage } from '../api/failure.ts'
 import { formatValue } from '../api/format-value.ts'
 import { Deadline, elapsedMs, smallestBudget } from '../protocol/deadline.ts'
 import { failure, truncateText } from '../protocol/failures.ts'
-import { pollDelay } from './poll-locator.ts'
+import { pollDelay } from './look-until.ts'
 import { reportAssertion } from './report.ts'
+import { notComparedBy } from './value-checks.ts'
 
 export type ValuePoll = {
   run: TestRun
@@ -38,6 +39,8 @@ export async function pollValue(options: ValuePoll): Promise<void> {
   const deadline = new Deadline(timeoutMs, { startedAt, clock: now })
   let attempts = 0
   let last: Exclude<Look, { kind: 'late' }> | undefined
+  // A value the check does not compare at all ends the poll with its refusal by name (C-051).
+  let notCompared: string | undefined
   for (;;) {
     const waitToEndMs = deadline.waitToEndMs
     const delay = smallestBudget(waitBefore(attempts, options.intervals), waitToEndMs)
@@ -51,6 +54,8 @@ export async function pollValue(options: ValuePoll): Promise<void> {
     if (look.kind === 'late') break
     last = look
     if (look.kind === 'threw' && look.error instanceof RetestError) break
+    notCompared = look.kind === 'value' ? notComparedBy(check, look.value) : undefined
+    if (notCompared !== undefined) break
     if (look.kind === 'value' && check.mismatch(look.value) === undefined) break
     if (deadline.reached) break
   }
@@ -68,6 +73,7 @@ export async function pollValue(options: ValuePoll): Promise<void> {
     ...(location === undefined ? {} : { location }),
   }
   if (last?.kind === 'threw' && last.error instanceof RetestError) return stopWith(run, fields, last.error)
+  if (notCompared !== undefined) return reportAssertion(run, fields, { ...failure('unsupported', notCompared, location), details: { matcher: check.matcher } }, false)
   reportAssertion(run, fields, unmet({ check, last, attempts, timeoutMs, location }), false)
 }
 

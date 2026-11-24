@@ -1,4 +1,4 @@
-import type { TestRun } from '../api/test-run.ts'
+import type { RunTime } from '../api/run-time.ts'
 import type { CommandResult, ObserveAfter } from '../protocol/commands.ts'
 import type { Failure, SourceLocation } from '../protocol/failures.ts'
 import { Deadline, elapsedMs, smallestBudget } from '../protocol/deadline.ts'
@@ -13,7 +13,8 @@ export type Look<Observed> = {
 }
 
 export type LookOptions<Observed> = {
-  run: TestRun
+  /** The clock the looks are timed on, and the waits between them. */
+  time: RunTime
   timeoutMs: number
   location: SourceLocation | undefined
   /** Sends one look, within `timeoutMs`, first waiting for a change after `after` when given. */
@@ -60,8 +61,8 @@ const secondLookFloorMs = 0
  * looking with a failure that says so, whatever an earlier look read of the document being left.
  */
 export async function lookUntil<Observed>(options: LookOptions<Observed>): Promise<Looked<Observed>> {
-  const { run, timeoutMs, location } = options
-  const { now, sleep } = run.time
+  const { time, timeoutMs, location } = options
+  const { now, sleep } = time
   const startedAt = now()
   const deadline = new Deadline(timeoutMs, { startedAt, clock: now })
   let attempts = 0
@@ -106,15 +107,17 @@ export async function lookUntil<Observed>(options: LookOptions<Observed>): Promi
 /** Where the looks stood when one failed: whether the time is up, whether an earlier look read the page, and the check's own. */
 type FailedLook = { expired: boolean; looked: boolean; attempts: number; timeoutMs: number; location: SourceLocation | undefined }
 
-// What a failed look stops the looking with, or undefined when the loop looks once more. A look is given the whole
-// milliseconds left, so a timeout after using them all can come with part of one still left: that is the deadline, and
-// the loop looks once more when the end comes. A look the page could not take because it was still opening another
-// document read nothing, so once the time is up it ends the check as that, whatever an earlier look read of the
-// document being left.
+// What a failed look stops the looking with, or undefined when the loop looks once more. A look is given every whole
+// millisecond left, so a look that ran out of time ran out of the check's: that is the deadline, and the loop looks once
+// more while time is left and ends on the last look it read. Its timeout can come back with whole milliseconds still
+// left: the process that took the look reads its timers against a clock a busy event loop leaves behind, so a timer of a
+// few milliseconds can fire early (lane D7, a picture's look handed the last 4 ms answered in less). A look the page
+// could not take because it was still opening another document read nothing, so once the time is up it ends the check
+// as that, whatever an earlier look read of the document being left.
 function lookStopped(problem: Failure, { expired, looked, attempts, timeoutMs, location }: FailedLook): Failure | undefined {
   const opening = openingOf(problem)
   if (opening !== undefined) return expired ? stillOpening(opening, { attempts, timeoutMs, location }) : undefined
-  if (problem.class === 'timeout' && expired && looked) return undefined
+  if (problem.class === 'timeout' && looked) return undefined
   return withLocation(problem, location)
 }
 
