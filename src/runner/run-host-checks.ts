@@ -1,4 +1,4 @@
-import type { PageReading } from '../browser/contract.ts'
+import type { PageReading } from '../driver/contract.ts'
 import type { Failure } from '../protocol/failures.ts'
 import type { HostCheck, HostCheckActual, HostCheckResult, TextQuery } from '../protocol/host-check.ts'
 import type { TestHostCheck } from './host-checks.ts'
@@ -10,6 +10,7 @@ import { hostCheckRecord, matchesAddress } from '../protocol/host-check.ts'
 import { parse } from '../protocol/schema.ts'
 import { quoteText } from '../protocol/text.ts'
 import { readOrigin } from '../protocol/url.ts'
+import { awaitDocument } from './before-action.ts'
 import { bounded } from './bounded.ts'
 import { notRunHostChecks } from './host-checks.ts'
 import { isOurs } from './outcome.ts'
@@ -70,7 +71,7 @@ export async function runHostChecks(context: PagesContext, pages: readonly AppPa
 // Looks until the check passes or its time runs out, as `decideHostCheck` decides it, and writes what it decided.
 async function runCheck(context: PagesContext, page: AppPage | undefined, { check, app }: TestHostCheck): Promise<CheckOutcome> {
   const timeoutMs = check.timeoutMs ?? context.timeouts.assertion
-  const read = page === undefined ? undefined : { readPage: (queries: readonly TextQuery[], readMs: number) => page.page.readPage(queries, readMs), connected: () => context.connected(page.browser) }
+  const read = page === undefined ? undefined : { readPage: (queries: readonly TextQuery[], readMs: number) => page.page.readPage(queries, readMs), connected: () => context.connected(page.browser), opening: () => page.page.openingDocument?.() === true }
   const decided = await decideHostCheck({ check, app, page: read, timeoutMs, stopped: context.stopped, interruption: context.interruption, redact: context.redact })
   if (decided.kind === 'stopped') return decided
   const record = hostCheckRecord(check)
@@ -85,10 +86,14 @@ async function runCheck(context: PagesContext, page: AppPage | undefined, { chec
   return { kind: 'done', result: { check: record, app, status: 'failed', failure: decided.failure }, stops: decided.lost }
 }
 
-/** One read of an app's page for a host check, and whether its browser is still there, asked before every look. */
+/**
+ * One read of an app's page for a host check, whether its browser is still there, asked before every look, and, from a
+ * page that tells it, whether its main frame is on its way to another document, which holds the look (C-054).
+ */
 export type HostCheckPage = {
   readonly readPage: (queries: readonly TextQuery[], timeoutMs: number) => Promise<PageReading>
   readonly connected: () => boolean
+  readonly opening?: () => boolean
 }
 
 /**
@@ -159,6 +164,13 @@ async function readOnce(call: HostCheckCall, queries: readonly TextQuery[], dead
   if (call.interruption() !== undefined) return { status: 'stopped' }
   if (page === undefined) return { status: 'unread', failure: failure('test_error', `The host check reads the page of ${app}, which this test does not have.`) }
   if (!page.connected()) return { status: 'unread', failure: failure('session_lost', `The browser of ${app} was gone, so Retest could not run the host check.`) }
+  // A host check never reads the page an action is leaving: it waits while a document is on its way, as every look of
+  // the runner does, and a read once the time is up says the page was still opening (C-054, D97).
+  const opening = page.opening
+  if (opening !== undefined) {
+    const held = await bounded(awaitDocument({ openingDocument: opening }, deadline, undefined), timerMs(deadline.waitToEndMs + abortGraceMs), call.stopped)
+    if (held.status === 'stopped') return { status: 'stopped' }
+  }
   const timeoutMs = deadline.commandTimeoutMs
   const read = await bounded(page.readPage(queries, timeoutMs), timerMs(timeoutMs + abortGraceMs), call.stopped)
   if (read.status === 'stopped') return { status: 'stopped' }

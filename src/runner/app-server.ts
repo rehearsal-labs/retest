@@ -11,7 +11,8 @@ import { get as httpGet } from 'node:http'
 import { get as httpsGet } from 'node:https'
 import { dirname } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { closeGraceMs } from '../browser/contract.ts'
+import { closeGraceMs } from '../driver/contract.ts'
+import { watchGroup } from '../driver/playwright/runtime-watch.ts'
 import { Deadline, elapsedMs, monotonicClock, smallestBudget } from '../protocol/deadline.ts'
 import { errorMessage, failure, withAlso } from '../protocol/failures.ts'
 import { isWebUrl, withoutCredentials } from '../protocol/url.ts'
@@ -275,6 +276,10 @@ async function launch({ name, start, logFile, redactor, hiddenVariables }: AppSe
   const ownership = new ServerOwnership(child, pid)
   const ownershipProblems = ownership.group.capture()
   own(ownership)
+  // A process killed outright runs no exit handler, so on macOS and Linux a watcher of the server's process group stands
+  // beside Retest, as beside a browser (D94): when Retest is gone, however it went, the server's group ends. A session
+  // holder killed outright leaves no server on its port for a later run to reuse. On Windows the runner's job ends it.
+  const watcher = watchGroup(pid)
   let exit: ProcessExit | undefined
   child.on('exit', (code, signal) => (exit ??= { code, signal }))
   const closed = Promise.allSettled([copyTo(child.stdout, log, redactor), copyTo(child.stderr, log, redactor)]).then((outputs) => {
@@ -292,6 +297,7 @@ async function launch({ name, start, logFile, redactor, hiddenVariables }: AppSe
   const stop = (timeoutMs: number): Promise<void> => {
     stopping ??= (async () => {
       const problems = [...ownershipProblems, ...await stopGroup(ownership, timeoutMs)]
+      watcher.stop()
       const output = await bounded(closed, closeGraceMs)
       child.stdout?.destroy()
       child.stderr?.destroy()

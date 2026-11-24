@@ -1,16 +1,17 @@
-import type { OwnedPage } from '../browser/contract.ts'
-import type { OpenedDialog, UnwaitedDialog } from '../browser/dialogs.ts'
+import type { OwnedPage } from '../driver/contract.ts'
+import type { OpenedDialog, UnwaitedDialog } from '../driver/dialogs.ts'
 import type { CommandResult } from '../protocol/commands.ts'
 import type { DialogAnswer, DialogAnswered, DialogType } from '../protocol/dialogs.ts'
 import type { EventBody } from '../protocol/events.ts'
 import type { Failure, SourceLocation } from '../protocol/failures.ts'
 import type { ChildMessage, ParentMessage } from '../protocol/messages.ts'
 import type { Timeouts } from '../protocol/timeouts.ts'
+import { notSupported, undeclared } from '../driver/capabilities.ts'
 import { smallestBudget } from '../protocol/deadline.ts'
 import { dialogTextLimit, unwaitedDialogMessage, withDialogWords } from '../protocol/dialogs.ts'
 import { formatSessionId } from '../protocol/evidence.ts'
 import { errorMessage, failure, truncateText, withLocation } from '../protocol/failures.ts'
-import { NativePageAdapter } from './native-pool.ts'
+import { eventWaitRefused } from './event-waits.ts'
 
 /**
  * What the parent's handling of a test's dialogs and popups needs of the running test: its pages, its own and the
@@ -103,7 +104,11 @@ export class TestDialogs {
     if (refusal !== undefined) return this.#reply(id, { kind: 'failed', failure: withLocation(refusal, location) })
     const page = this.#host.page(app)
     if (page === undefined) return this.#host.violation(`sent a dialog request for the app ${JSON.stringify(app)}, which this test does not use`)
-    if (page.armDialog === undefined) return this.#refuse(id, failure('unsupported', noDialogs(app, page), location))
+    // A page whose driver did not declare dialogs is never asked; one that declared them and has no way to hand one over
+    // gives the same error, as does one that cannot wait for a dialog set up before its action.
+    const refused = undeclared(page.capabilities, ['dialogs'])
+    if (refused !== undefined || page.armDialog === undefined) return this.#refuse(id, withLocation(refused ?? notSupported(page.capabilities, { capability: 'dialogs' }), location))
+    if (message.request.kind === 'wait' && message.request.waitForEvent === true && page.waitsForEvents !== true) return this.#refuse(id, withLocation(eventWaitRefused('dialog', page.capabilities), location))
     const stop = new AbortController()
     const remaining = this.#host.remainingMs()
     const arming = page.armDialog(remaining === undefined ? message.timeoutMs : Math.max(1, smallestBudget(message.timeoutMs, remaining)), stop.signal)
@@ -166,7 +171,7 @@ export class TestDialogs {
     if (dialog.during || !this.#host.answerable() || !this.#host.commandsSent()) return
     const popup = dialog.popup === true
     const message = unwaitedDialogMessage({ type: dialog.type, text: this.#host.redact(dialog.message), answered: dialog.answered, popup })
-    this.#host.observe({ ...failure('not_actionable', message), details: { dialog: dialog.type, answered: dialog.answered, ...(popup ? { popup: true } : {}) } })
+    this.#host.observe({ ...failure('not_actionable', message), details: { dialog: dialog.type, answered: dialog.answered, ...(popup ? { popup: true } : {}), rule: 'R8' } })
   }
 
   /** Stops every wait still running, with `reason`, as the test is stopped or ends; none is answered. */
@@ -232,8 +237,3 @@ export function withDialogText(result: CommandResult, redact: (text: string) => 
   return failure === result.failure ? result : { ok: false, failure }
 }
 
-// A native app shows no JavaScript dialog; any other page without dialogs belongs to an engine that refuses them.
-function noDialogs(app: string, page: OwnedPage): string {
-  if (page instanceof NativePageAdapter) return `${app} is a native app, which shows no JavaScript dialog. Answer its alerts with page.alert.`
-  return `The page of ${app} cannot hand its dialogs to a test.`
-}

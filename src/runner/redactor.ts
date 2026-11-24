@@ -1,6 +1,7 @@
 import type { CommandResult, Observation, PageObservation } from '../protocol/commands.ts'
 import type { Failure, FailureDetail } from '../protocol/failures.ts'
 import type { LocatorCheckRecord } from '../protocol/locator-checks.ts'
+import type { ObservedFacts } from '../protocol/look-facts.ts'
 import type { PageFacts } from '../protocol/page-facts.ts'
 import type { Schema } from '../protocol/schema.ts'
 import { isNavigationKind } from '../protocol/commands.ts'
@@ -22,15 +23,16 @@ type Known = { value: string; placeholder: string }
 // a test asked an inbox for, are free text. Page titles are free text too, under `titleKeys`. Identifiers Retest makes
 // itself (ids, names, test ids, variants, file paths) are never rewritten. A config's lock names are written by a
 // person too, and travel with every attempt that holds them.
-const freeText: ReadonlySet<string> = new Set(['message', 'details', 'expected', 'actual', 'observed', 'url', 'pageUrl', 'ready', 'baseUrl', 'baseUrls', 'locks', 'subject', 'wanted'])
+const freeText: ReadonlySet<string> = new Set(['message', 'details', 'expected', 'actual', 'observed', 'url', 'pageUrl', 'ready', 'baseUrl', 'baseUrls', 'locks', 'subject', 'wanted', 'referer'])
 
 // A host writes a check's text, name and path itself, and holds the run's secrets, so each is free text wherever
 // a check is recorded. The page is still asked for the text, and the path still matched, as written. A locator's
-// text, name and CSS selector are matched against the page's own text and attributes, so a test could have copied a
-// value into one. Each step a locator is scoped to is a recipe of its own.
+// text, name, description, CSS or XPath selector and the text its filters read are matched against the page's own text
+// and attributes, so a test could have copied a value into one. Each step a locator is scoped to, and each step of a
+// locator it holds, is a recipe of its own.
 const writtenKeys: readonly { keys: ReadonlySet<string>; holds: (record: Record<string, unknown>) => boolean }[] = [
   { keys: new Set(['text', 'name', 'path']), holds: (record) => parse(hostCheckRecordSchema, record).ok },
-  { keys: new Set(['text', 'name', 'selector']), holds: (record) => parse(locatorRecipeSchema, record).ok },
+  { keys: new Set(['text', 'name', 'description', 'selector', 'hasText', 'hasNotText']), holds: (record) => parse(locatorRecipeSchema, record).ok },
   // An AI check's criteria, context and evidence text come from a test or a host, and its justification, reasons and
   // model names from a provider: each may hold a value.
   { keys: evaluationTextKeys, holds: isEvaluationPart },
@@ -167,14 +169,34 @@ export class Redactor {
     return mapLocatorCheckText(check, (text) => this.redact(text))
   }
 
-  /** An observation with the page text in it redacted, as the test process receives one. */
+  /** An observation with the page text in it redacted, as the test process receives one, a check's and a read's text facts included. */
   redactObservation(observation: Observation): Observation {
-    const { text, value, items } = observation
+    const { text, value, items, facts, textWithheld } = observation
     return {
       ...observation,
       text: text === null ? null : this.redact(text),
       value: value === null ? null : this.redact(value),
       items: items.map((item) => ({ ...item, text: this.redact(item.text) })),
+      ...(facts === undefined ? {} : { facts: this.#redactFacts(facts) }),
+      ...(textWithheld === undefined ? {} : { textWithheld: { text: textWithheld.text === null ? null : this.redact(textWithheld.text), items: textWithheld.items.map((each) => this.redact(each)) } }),
+    }
+  }
+
+  // An attribute, a style property, an id, a class attribute, an element's text and a field's value can hold what was
+  // typed, as any text of the page can.
+  #redactFacts(facts: ObservedFacts): ObservedFacts {
+    const redactOrNone = (text: string | null): string | null => (text === null ? null : this.redact(text))
+    const { attribute, css, id, classes, textContent, innerText, inputValue, texts } = facts
+    return {
+      ...facts,
+      ...(attribute === undefined ? {} : { attribute: redactOrNone(attribute) }),
+      ...(css === undefined ? {} : { css: this.redact(css) }),
+      ...(id === undefined ? {} : { id: this.redact(id) }),
+      ...(classes === undefined ? {} : { classes: classes.map((each) => this.redact(each)) }),
+      ...(textContent === undefined ? {} : { textContent: this.redact(textContent) }),
+      ...(innerText === undefined ? {} : { innerText: redactOrNone(innerText) }),
+      ...(inputValue === undefined ? {} : { inputValue: redactOrNone(inputValue) }),
+      ...(texts === undefined ? {} : { texts: texts.map((each) => this.redact(each)) }),
     }
   }
 

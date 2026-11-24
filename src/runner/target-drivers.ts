@@ -1,13 +1,13 @@
-import type { DriverName } from '../browser/contract.ts'
+import type { DriverName } from '../driver/contract.ts'
 import type { LoadedApp, LoadedChromiumTarget, LoadedElectronTarget, LoadedFirefoxTarget, LoadedNativeTarget, LoadedTarget, LoadedWebKitTarget } from '../config/loaded.ts'
 import type { Failure } from '../protocol/failures.ts'
 import type { Variant } from '../protocol/variant.ts'
 import { describeAndroidDevice, nativeRuntimeKey } from '../config/native-targets.ts'
 
 /**
- * A target and the driver that runs it, or the setup failure that refuses it by name. `electron` is the Chromium
- * driver on an Electron app's own debugging pipe: the app launches afresh for each test, and its first window is the
- * page.
+ * A target and the engine it runs on, or the setup failure that refuses it by name. Every web target runs on the
+ * Playwright driver; `electron` is its Electron launcher: the app launches afresh for each test, and its first window
+ * is the page.
  */
 export type WebTargetDriver =
   | { ok: true; driver: 'chromium'; target: LoadedChromiumTarget }
@@ -28,9 +28,8 @@ const driverNames: Readonly<Record<DriverName, string>> = {
 }
 
 /**
- * The driver a target needs. Chromium, Chrome and Edge run on Retest's Chromium driver, and an Electron app on the
- * same driver over the app's own debugging pipe. Firefox runs on Retest's Firefox driver over WebDriver BiDi, and WebKit
- * on Retest's WebKit driver over the inspector pipe. An iOS simulator or macOS target is accepted in the config and
+ * The driver a target needs. Chromium, Chrome, Edge, Firefox and WebKit run on the Playwright driver, and an Electron
+ * app on its Electron launcher. An iOS simulator or macOS target is accepted in the config and
  * refused here, naming its app and target, when its driver is not given, and on Windows, where its drivers do not run, by
  * its key. No other driver runs it in its place, and no browser stands in for an Electron app. `platform` is the host
  * the target would run on, this machine unless a caller asks as another would.

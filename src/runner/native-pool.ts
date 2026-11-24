@@ -1,4 +1,5 @@
-import type { AppStateReading, BrowserCommand, DispatchedRequest, LaunchSpec, NativeRuntime, NativeRuntimeIdentity, NewPageOptions, OwnedBrowser, OwnedPage, PageNavigation, SessionOwner } from '../browser/contract.ts'
+import type { DriverDeclaration } from '../driver/capabilities.ts'
+import type { AppStateReading, BrowserCommand, DispatchedRequest, LaunchSpec, NativeRuntime, NativeRuntimeIdentity, NewPageOptions, OwnedBrowser, OwnedPage, PageNavigation, SessionOwner } from '../driver/contract.ts'
 import type { LoadedAgentDeviceTarget, LoadedNativeTarget } from '../config/loaded.ts'
 import type { ExecutorBuild, ExecutorName } from '../native/executors.ts'
 import type { AppBundle, NativeExecutionIdentity } from '../native/identity.ts'
@@ -14,7 +15,7 @@ import type { NativeOutcomeRecord } from '../protocol/events.ts'
 import type { Failure } from '../protocol/failures.ts'
 import type { PageCommand } from '../protocol/commands.ts'
 import type { TextQuery } from '../protocol/host-check.ts'
-import type { PageReading } from '../browser/contract.ts'
+import type { PageReading } from '../driver/contract.ts'
 import type { FrameSource } from '../media/capture.ts'
 import type { RecordIdentity } from '../protocol/identity.ts'
 import type { StorageState } from '../protocol/storage-state.ts'
@@ -25,11 +26,13 @@ import { realpathSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
-import { BrowserError } from '../browser/browser-error.ts'
+import { BrowserError } from '../driver/browser-error.ts'
 import { endHolder, holdKernelLock } from '../native/desktop-lock.ts'
 import { readAppBundle } from '../native/identity.ts'
 import { ensureExecutorBuild } from '../native/executors.ts'
 import { IosSimulatorRuntime } from '../native/ios-simulator.ts'
+import { commandCapabilities, declares, notSupported } from '../driver/capabilities.ts'
+import { nativeCapabilities } from '../native/capabilities.ts'
 import { NativeInteractionSession } from '../native/interaction-session.ts'
 import { launchLoggedNativeApp } from '../native/logs.ts'
 import { MacosDesktop } from '../native/macos-app.ts'
@@ -63,7 +66,7 @@ export type NativePoolRuntime = Omit<NativeRuntime, 'openSession'> & {
 }
 export type NativeFactoryContext = { readonly tools: NativeTools; readonly logFolder: string; readonly timeoutMs: number; readonly signal: AbortSignal; readonly redact: (text: string) => string }
 export type StartNative = (target: LoadedNativeTarget, context: NativeFactoryContext) => Promise<{ readonly ok: true; readonly value: { readonly runtime: NativePoolRuntime; readonly close: (timeoutMs: number) => Promise<void> } } | { readonly ok: false; readonly failure: Failure; readonly idle?: true; readonly cleaned?: true }>
-export type ReadyNativeTarget = { readonly browser: NativeBrowserAdapter; readonly runtime: NativeRuntimeIdentity & { readonly execution: NativeExecutionIdentity }; readonly emulation?: never; readonly proxy?: never }
+export type ReadyNativeTarget = { readonly browser: NativeBrowserAdapter; readonly runtime: NativeRuntimeIdentity & { readonly execution: NativeExecutionIdentity }; readonly emulation?: never; readonly proxy?: never; readonly context?: never }
 /** Launches the app with a pipe on its standard output: `launchLoggedNativeApp` unless a test gives a stand-in. */
 export type LaunchWithLogs = (options: LoggedNativeLaunchOptions) => Promise<LoggedNativeLaunch>
 export type NativePoolOptions = {
@@ -266,6 +269,8 @@ export class NativeBrowserAdapter implements OwnedBrowser {
   constructor(options: NativeBrowserOptions) { this.#options = options }
   get page(): NativePageAdapter | undefined { return this.#page }
   get target(): LoadedNativeTarget { return this.#options.target }
+  /** What the driver of this target declares: agent-device's, WebDriverAgent's or the mac2 runner's. */
+  get capabilities(): DriverDeclaration { return nativeCapabilities(this.target.platform, throughAgentDevice(this.target)) }
   get owner(): SessionOwner { return this.#options.owner }
   get identity(): NativeRuntimeIdentity & { readonly execution: NativeExecutionIdentity } { return { ...this.#options.runtime.identity, execution: this.#options.runtime.execution } }
   get product(): string { return this.#options.runtime.bundle.displayName ?? this.#options.runtime.bundle.name ?? this.#options.runtime.bundle.executable }
@@ -299,7 +304,7 @@ export class NativeBrowserAdapter implements OwnedBrowser {
     const opened = await this.#options.interact(this.#options.runtime, { ...this.#options.options, launcher }, timeoutMs, this.#options.signal, this.#options.tools)
     if (!opened.ok) throw new NativeError(opened.failure)
     this.#page = new NativePageAdapter(opened.value)
-    if (this.target.platform === 'ios-simulator' || this.target.platform === 'android') {
+    if (declares(this.capabilities, 'install')) {
       const installed = await opened.value.install({ appPath: this.target.appPath }, timeoutMs, this.#options.signal)
       if (!installed.result.ok) throw new NativeError(installed.result.failure)
     }
@@ -398,6 +403,8 @@ export class NativePageAdapter implements OwnedPage {
       return { source, id: outcome.id, kind: outcome.kind, generation: outcome.generation, ...(source === 'input' && 'route' in outcome ? { route: outcome.route, input: outcome.input } : {}), ...(outcome.failure === undefined ? {} : { failure: outcome.failure }), ...reconciled }
     })
   }
+  /** What the session's driver declares it can do. */
+  get capabilities(): DriverDeclaration { return this.native.capabilities }
   /** The bundle id the installed app names: a native app's only secret destination. */
   get bundleId(): string { return this.native.bundleId }
   get url(): undefined { return undefined }
@@ -421,7 +428,7 @@ export class NativePageAdapter implements OwnedPage {
     if (command.kind === 'nativeKeyboard') {
       // The first-run keyboard card is an iOS screen. The types keep it off a macOS page; a caller that reaches it anyway
       // is refused here, before anything is read or pressed.
-      if (command.operation === 'dismissFirstRunCard' && this.native.platform === 'macos') return unsupported('The first-run keyboard card is an iOS screen, and a macOS app has none, so Retest sent nothing.')
+      if (command.operation === 'dismissFirstRunCard' && this.native.platform === 'macos') return { ok: false, failure: notSupported(this.capabilities, { capability: 'keyboard', cannot: 'dismiss the first-run keyboard card, an iOS screen a macOS app does not have' }) }
       if (command.operation === 'wait') {
         const read = await this.native.waitForKeyboard(timeoutMs, signal)
         return read.ok ? { ok: true, kind: 'nativeKeyboard' } : read
@@ -439,8 +446,8 @@ export class NativePageAdapter implements OwnedPage {
       if (command.kind === 'fill' && command.secret !== undefined && command.allowedOrigins?.includes(this.bundleId) !== true) return unsupported(`Retest typed no secret into ${this.bundleId}: a secret reaches a native app only after Retest has checked that secretOrigins names its bundle id.`)
       return (await this.native.dispatch(command, timeoutMs, signal)).result
     }
-    if (command.kind === 'observeLayout') return unsupported('Layout matchers measure a web page, and a native app has no page layout to measure, so Retest measured nothing.')
-    return unsupported(`${command.kind} is a web capability and is not available on a native app.`)
+    // The runner refuses what the driver did not declare before it calls, so these answer only a caller that skipped it.
+    return { ok: false, failure: notSupported(this.capabilities, { capability: commandCapabilities(command)[0] ?? 'navigate' }) }
   }
   capture(timeoutMs: number): Promise<{ readonly ok: true; readonly capture: NativeCapture } | { readonly ok: false; readonly failure: Failure }> { return this.native.capture(timeoutMs) }
   frameSource(identity: RecordIdentity): FrameSource { return this.native.frameSource(identity) }

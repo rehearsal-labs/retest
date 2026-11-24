@@ -1,16 +1,20 @@
-import type { DownloadEnd, FilesCapability, PageDownload } from '../browser/contract.ts'
+import type { DownloadEnd, FilesCapability, PageDownload } from '../driver/contract.ts'
+import type { DriverDeclaration } from '../driver/capabilities.ts'
 import type { EventBody } from '../protocol/events.ts'
 import type { Failure, SourceLocation } from '../protocol/failures.ts'
 import type { FilesAnswer, InputFileRecord } from '../protocol/files.ts'
 import type { Redactor } from './redactor.ts'
 import { closeSync, existsSync, mkdirSync, openSync, readSync, renameSync, rmdirSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, extname, join, resolve } from 'node:path'
-import { filesRefused } from '../browser/file-chooser.ts'
-import { originAndPath } from '../browser/page-url.ts'
+import { filesRefused } from '../driver/file-chooser.ts'
+import { originAndPath } from '../shared/page-url.ts'
+import { notSupported, undeclared } from '../driver/capabilities.ts'
 import { errorMessage, failure, failureSchema } from '../protocol/failures.ts'
+import { rawAccessHas } from '../protocol/raw-access.ts'
 import { parse } from '../protocol/schema.ts'
 import { downloadFileName } from '../store/artifacts.ts'
 import { bounded } from './bounded.ts'
+import { waitCall } from './event-waits.ts'
 
 /** The folder of a run where Retest writes the files a test gives an input by content, while their test runs. */
 export const uploadsFolder = 'uploads'
@@ -27,6 +31,8 @@ const pieceOverlap = 64 * 1024
  * main process can stop or hold a download where Retest cannot see it, so a failure says so.
  */
 export type FilesPage = {
+  /** What the page's driver declares, which the attempt reads before it waits for a file picker or a download. */
+  readonly capabilities: DriverDeclaration
   readonly files: FilesCapability | undefined
   readonly where: string
   readonly sessionId: string
@@ -49,7 +55,14 @@ export type AttemptFilesOptions = {
 }
 
 /** How long a request may wait, the signal that stops it, and the step and place of the call that made it. */
-export type FilesBudget = { readonly timeoutMs: number; readonly signal: AbortSignal; readonly stepId?: string | undefined; readonly location?: SourceLocation | undefined }
+export type FilesBudget = {
+  readonly timeoutMs: number
+  readonly signal: AbortSignal
+  readonly stepId?: string | undefined
+  readonly location?: SourceLocation | undefined
+  /** The wait was set up with `page.waitForEvent()`, which its messages name in place of the wrapping call. */
+  readonly waitForEvent?: boolean | undefined
+}
 
 /** The files of an input command, as the page takes them: absolute paths, and the type the test named for each, or null. */
 export type ResolvedFiles = { ok: true; paths: string[]; mimeTypes: (string | null)[] } | { ok: false; failure: Failure }
@@ -124,24 +137,35 @@ export class AttemptFiles {
   /** Waits for the next file picker the app's page opens, within the budget, and answers with it. */
   async chooser(app: string, budget: FilesBudget): Promise<FilesAnswer> {
     const page = this.#options.pages.get(app)
-    if (page?.files === undefined) return refused(filesRefused('chooser', page?.where ?? 'on this app'))
+    // A page the attempt does not keep files for, such as one a page opened, has none to give, as before the contract.
+    if (page === undefined) return refused(filesRefused('chooser', 'on this app'))
+    // A page whose driver did not declare file pickers is never asked, and one that declared them with none to give
+    // gives the same error.
+    const undeclaredPicker = undeclared(page.capabilities, ['filePicker'])
+    if (undeclaredPicker !== undefined || page.files === undefined) return refused(undeclaredPicker ?? notSupported(page.capabilities, { capability: 'filePicker' }))
     const arm = page.files.armFileChooser()
     const opened = await bounded(arm.opened, budget.timeoutMs, aborted(budget.signal))
     if (opened.status === 'done') return { ok: true, kind: 'chooser', chooser: opened.value.id, multiple: opened.value.multiple }
     arm.release()
     if (opened.status === 'failed') return refused(failureOf(opened.error))
     if (opened.status === 'stopped') return refused(stoppedBy(budget.signal, 'Retest stopped waiting for a file picker.'))
-    const message = `No file picker opened within ${budget.timeoutMs} ms of page.fileChooser(). Check that its action opens one, as a click on an upload button does.`
+    const message = `No file picker opened within ${budget.timeoutMs} ms of ${waitCall('filechooser', budget.waitForEvent === true)}. Check that its action opens one, as a click on an upload button does.`
     return refused({ ...failure('timeout', message), details: { timeoutMs: budget.timeoutMs } })
   }
 
   /** Waits for the next download the app's page begins, within the budget, and answers with it. */
   async download(app: string, budget: FilesBudget): Promise<FilesAnswer> {
     const page = this.#options.pages.get(app)
-    const refusal = page?.files?.downloadsRefused
+    if (page === undefined) return refused(filesRefused('download', 'on this app'))
+    const undeclaredDownloads = undeclared(page.capabilities, ['downloads'])
+    if (undeclaredDownloads !== undefined) return refused(undeclaredDownloads)
+    const refusal = page.files?.downloadsRefused
     if (refusal !== undefined) return refused(refusal)
-    if (page?.files?.onDownload === undefined || page.downloads === undefined) return refused(filesRefused('download', page?.where ?? 'on this app'))
-    if (this.#waiting.has(app)) return refused(failure('usage', 'page.download() is already waiting for a download on this app. Await it before you wait for the next.'))
+    // A run that gave the page no downloads folder keeps no download, whatever its driver can do, and its browser context
+    // then refuses them, so it tells of none.
+    if (page.downloads === undefined) return refused(filesRefused('download', page.where))
+    if (page.files?.onDownload === undefined) return refused(notSupported(page.capabilities, { capability: 'downloads' }))
+    if (this.#waiting.has(app)) return refused(failure('usage', `${waitCall('download', budget.waitForEvent === true)} is already waiting for a download on this app. Await it before you wait for the next.`))
     const began = Promise.withResolvers<Kept>()
     // The download is the test's as soon as it is taken, so its event says so even when it ends at once, before the
     // wait has handed it over, as a small file on WebKit does.
@@ -157,7 +181,7 @@ export class AttemptFiles {
       return { ok: true, kind: 'download', download: kept.id, suggestedFilename: this.#redact(kept.download.suggestedFilename) }
     }
     if (waited.status === 'stopped') return refused(stoppedBy(budget.signal, 'Retest stopped waiting for a download.'))
-    const message = `No download began within ${budget.timeoutMs} ms of page.download(). Check that its action starts one, as a link to a file does.${page.electron === true ? ` ${electronUnseen}` : ''}`
+    const message = `No download began within ${budget.timeoutMs} ms of ${waitCall('download', budget.waitForEvent === true)}. Check that its action starts one, as a link to a file does.${page.electron === true ? ` ${electronUnseen}` : ''}`
     return refused({ ...failure('timeout', message), details: { timeoutMs: budget.timeoutMs } })
   }
 
@@ -344,6 +368,8 @@ function describeProgress({ receivedBytes, totalBytes }: { receivedBytes: number
 function fileProblem(path: string): string | undefined {
   try {
     const stats = statSync(path)
+    // Lane D3 (C-029): a folder upload stays out of Retest's own API.
+    if (stats.isDirectory()) return `received ${path}, which is a folder. Retest gives an input files, never a folder. ${rawAccessHas('folder uploads')}`
     return stats.isFile() ? undefined : `received ${path}, which is not a file.`
   } catch {
     return `found no file at ${path}.`

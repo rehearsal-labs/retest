@@ -1,12 +1,14 @@
-import type { ResolvedFill } from '../browser/contract.ts'
+import type { ResolvedFill } from '../driver/contract.ts'
 import type { LoadedConfig, LoadedSecret } from '../config/loaded.ts'
 import type { Failure } from '../protocol/failures.ts'
+import type { RuleWords } from '../protocol/rules.ts'
 import type { LocatorRecipe } from '../protocol/locator.ts'
 import type { ResolvedSecret } from './contract.ts'
 import type { Redactor } from './redactor.ts'
 import { waitBeforeRead } from '../assertions/wait-before-read.ts'
 import { Deadline } from '../protocol/deadline.ts'
 import { errorMessage, failure, failureSchema } from '../protocol/failures.ts'
+import { ruleRefusal } from '../protocol/rules.ts'
 import { parse } from '../protocol/schema.ts'
 import { originOf } from '../protocol/url.ts'
 import { bounded } from './bounded.ts'
@@ -120,7 +122,7 @@ export class SecretFiller {
   async resolve(command: SecretFill, context: FillContext): Promise<FillResolution> {
     const name = command.value.secret
     const secret = this.#secrets.get(name)
-    if (secret === undefined) return refused('usage', `secret(${JSON.stringify(name)}) is not one of the config's secrets.`)
+    if (secret === undefined) return { ok: false, failure: failure('usage', `secret(${JSON.stringify(name)}) is not one of the config's secrets.`) }
     if (context.bundleId !== undefined) return this.#resolveNative(command, secret, context.bundleId, context)
     const declared = this.#declared.get(name)?.origins ?? []
     const electron = context.target === 'electron'
@@ -131,11 +133,29 @@ export class SecretFiller {
     const origin = originOf(pageUrl)
     if (origin === undefined || !allowedOrigins.includes(origin)) {
       const refusal = { name, origin, allowed: allowedOrigins, schemeless: schemelessHost(declared, pageUrl) }
-      return refused('not_actionable', electron ? wrongElectronOrigin(refusal) : wrongOrigin(refusal), { origin: origin ?? null })
+      return refusedR1(electron ? wrongElectronOrigin(refusal) : wrongOrigin(refusal), { origin: origin ?? null })
     }
     const value = await this.#read(name, secret, located.context)
     if (typeof value !== 'string') return { ok: false, failure: value }
     return { ok: true, command: { kind: 'fill', locator: command.locator, value, secret: name, allowedOrigins } }
+  }
+
+  /**
+   * The value of a secret a target's browser context setting names, such as the password of its HTTP credentials, for
+   * `origin`, the one origin the setting sends it to. The origin is checked first, as a fill's is: one of `appOrigins`,
+   * or one `secretOrigins` lists for the secret (R1). The value is read as a fill reads it, within `timeoutMs`, and
+   * taught to the redactor before it goes anywhere. A failure names the secret and never its value.
+   */
+  async settingValue(name: string, destination: { readonly origin: string; readonly appOrigins: readonly string[]; readonly setting: string }, call: { readonly timeoutMs: number; readonly signal: AbortSignal }): Promise<string | Failure> {
+    const secret = this.#secrets.get(name)
+    if (secret === undefined) return failure('usage', `${destination.setting} names secret(${JSON.stringify(name)}), which is not one of the config's secrets.`)
+    const allowed = [...new Set([...destination.appOrigins, ...(this.#declared.get(name)?.origins ?? [])])]
+    if (!allowed.includes(destination.origin)) {
+      const where = allowed.length === 0 ? 'no origin, since no app it uses has a base URL' : `only ${allowed.join(', ')}`
+      const happened = `Retest did not send the secret ${JSON.stringify(name)} of ${destination.setting} to ${destination.origin}: it may go to ${where}.`
+      return ruleRefusal('R1', { class: 'setup_failed', happened, todo: `Add ${destination.origin} to secretOrigins.${name} if it belongs there.`, details: { origin: destination.origin } })
+    }
+    return this.#read(name, secret, { pageUrl: undefined, appOrigins: destination.appOrigins, timeoutMs: call.timeoutMs, signal: call.signal })
   }
 
   // The bundle id is checked before the value is read, as an origin is. The fill carries the one id it was checked
@@ -143,7 +163,7 @@ export class SecretFiller {
   async #resolveNative(command: SecretFill, secret: ResolvedSecret, bundleId: string, context: FillContext): Promise<FillResolution> {
     const name = command.value.secret
     const declared = this.#declared.get(name)?.origins ?? []
-    if (!declared.includes(bundleId)) return refused('not_actionable', wrongBundle(name, bundleId, declared), { bundleId })
+    if (!declared.includes(bundleId)) return refusedR1(wrongBundle(name, bundleId, declared), { bundleId })
     const value = await this.#read(name, secret, context)
     if (typeof value !== 'string') return { ok: false, failure: value }
     return { ok: true, command: { kind: 'fill', locator: command.locator, value, secret: name, allowedOrigins: [bundleId] } }
@@ -228,23 +248,24 @@ function tooShort(name: string, variable?: string): string {
   return `The secret ${JSON.stringify(name)}${from} is shorter than ${minSecretLength} characters, too short to redact safely. Use a longer value.`
 }
 
-function refused(kind: Failure['class'], message: string, details?: Failure['details']): FillResolution {
-  return { ok: false, failure: { ...failure(kind, message), ...(details === undefined ? {} : { details }) } }
+// A secret fill refused for where it would go, in R1's form (lane C4), as it always was: not actionable, nothing read.
+function refusedR1(words: RuleWords, details: Failure['details']): FillResolution {
+  return { ok: false, failure: ruleRefusal('R1', { class: 'not_actionable', ...words, details }) }
 }
 
 type OriginRefusal = { name: string; origin: string | undefined; allowed: readonly string[]; schemeless: string | undefined }
 
-function wrongOrigin({ name, origin, allowed, schemeless }: OriginRefusal): string {
+function wrongOrigin({ name, origin, allowed, schemeless }: OriginRefusal): RuleWords {
   const where = origin === undefined ? 'the page has not opened a web address yet' : `the page is on ${origin}`
   const permitted = allowed.length === 0 ? 'no origin, since no app it uses has a base URL' : allowed.join(', ')
-  return `Retest did not type the secret ${JSON.stringify(name)}: ${where}, and it may be typed only on ${permitted}. ${originAdvice(origin, schemeless)}`
+  return { happened: `Retest did not type the secret ${JSON.stringify(name)}: ${where}, and it may be typed only on ${permitted}.`, todo: originAdvice(origin, schemeless) }
 }
 
-function wrongElectronOrigin({ name, origin, allowed, schemeless }: OriginRefusal): string {
+function wrongElectronOrigin({ name, origin, allowed, schemeless }: OriginRefusal): RuleWords {
   const where = origin === undefined ? 'the window has not opened a web address yet' : `the window is on ${origin}`
   const permitted = allowed.length === 0 ? 'an origin secretOrigins lists for it, and it lists none' : `${allowed.join(', ')}, the origins secretOrigins lists for it`
   const reason = 'An Electron app shows whatever origin it chooses, so no base URL counts there.'
-  return `Retest did not type the secret ${JSON.stringify(name)}: ${where}, and in an Electron app it may be typed only on ${permitted}. ${reason} ${originAdvice(origin, schemeless)}`
+  return { happened: `Retest did not type the secret ${JSON.stringify(name)}: ${where}, and in an Electron app it may be typed only on ${permitted}. ${reason}`, todo: originAdvice(origin, schemeless) }
 }
 
 function originAdvice(origin: string | undefined, schemeless: string | undefined): string {
@@ -265,8 +286,8 @@ function isWebOrigin(destination: string): boolean {
 }
 
 // Only the bundle ids among a secret's destinations are named: a web origin can never be a native app's.
-function wrongBundle(name: string, bundleId: string, declared: readonly string[]): string {
+function wrongBundle(name: string, bundleId: string, declared: readonly string[]): RuleWords {
   const bundles = declared.filter((destination) => !isWebOrigin(destination))
   const permitted = bundles.length === 0 ? 'no native app, since secretOrigins names no bundle id for it' : bundles.join(', ')
-  return `Retest did not type the secret ${JSON.stringify(name)}: the app is ${bundleId}, and it may be typed only into ${permitted}. Add the app's bundle id to secretOrigins if it belongs there.`
+  return { happened: `Retest did not type the secret ${JSON.stringify(name)}: the app is ${bundleId}, and it may be typed only into ${permitted}.`, todo: "Add the app's bundle id to secretOrigins if it belongs there." }
 }

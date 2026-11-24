@@ -1,4 +1,4 @@
-import type { PageNavigation } from '../browser/contract.ts'
+import type { PageNavigation } from '../driver/contract.ts'
 import type { SourceLocation } from '../protocol/failures.ts'
 import type { NavigationCause, NavigationDocument } from '../protocol/page-facts.ts'
 import { bounded } from './bounded.ts'
@@ -16,7 +16,7 @@ export type NavigationStamp = { stepId?: string; location?: SourceLocation }
  * A navigation ready to write: its app, its document, where it belongs in the test, what started it, and whether
  * it opened a new document or moved within the one the frame held.
  */
-export type NotedNavigation = { app: string; document: PageDocument; stamp: NavigationStamp; cause: NavigationCause; opened: NavigationDocument }
+export type NotedNavigation = { app: string; document: PageDocument; stamp: NavigationStamp; cause: NavigationCause; opened: NavigationDocument; status?: number }
 
 type Entry = NotedNavigation & { written: boolean }
 
@@ -44,7 +44,8 @@ export class PageNavigations {
 
   /** Notes a navigation as its page commits it, and returns its document, whose title comes once it is written. */
   note(app: string, navigation: PageNavigation, stamp: NavigationStamp): PageDocument {
-    const entry: Entry = { app, document: { url: navigation.url }, stamp, cause: navigation.cause, opened: navigation.document, written: false }
+    const status = navigation.status === undefined ? {} : { status: navigation.status }
+    const entry: Entry = { app, document: { url: navigation.url }, stamp, cause: navigation.cause, opened: navigation.document, ...status, written: false }
     this.#waiting.add(entry)
     const title = bounded(navigation.title, titleWaitMs).then((read) => (read.status === 'done' ? read.value : undefined))
     const earlier = this.#written.get(app) ?? Promise.resolve()
@@ -81,7 +82,7 @@ export class PageNavigations {
     entry.written = true
     this.#waiting.delete(entry)
     if (title !== undefined) entry.document.title = title
-    const { app, document, stamp, cause, opened } = entry
-    this.#write({ app, document, stamp, cause, opened })
+    const { app, document, stamp, cause, opened, status } = entry
+    this.#write({ app, document, stamp, cause, opened, ...(status === undefined ? {} : { status }) })
   }
 }
