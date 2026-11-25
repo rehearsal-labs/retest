@@ -6,8 +6,6 @@
  */
 import type { CliDependencies } from './command.ts'
 import process from 'node:process'
-import { resolveExecutable, systemHost } from '../browser/executables.ts'
-import { executableRequest } from '../runner/target-executable.ts'
 import { retestVersion } from '../version.ts'
 import { createCli } from './cli.ts'
 import { abortOnInterrupt } from './interrupt.ts'
@@ -21,7 +19,7 @@ const loadedWhenCalled: Pick<CliDependencies, 'runFiles' | 'collectFiles' | 'loa
   runFiles: async (options, reporters) => (await import('../runner/run.ts')).runFiles(options, reporters),
   collectFiles: async (options) => (await import('../runner/run.ts')).collectFiles(options),
   loadConfig: async (path) => (await import('../config/load.ts')).loadConfig(path),
-  launchBrowser: async (options, timeoutMs) => (await import('../browser/launch.ts')).launchBrowser(options, timeoutMs),
+  launchBrowser: async (options, timeoutMs) => (await import('../driver/playwright/index.ts')).launchPlaywright(options, timeoutMs),
   probeReady: async (url, timeoutMs) => (await import('../runner/app-server.ts')).probeReady(url, timeoutMs),
   startAppServer: async (options, timeoutMs) => (await import('../runner/app-server.ts')).startAppServer(options, timeoutMs),
   runInstall: async (request) => {
@@ -33,8 +31,6 @@ const loadedWhenCalled: Pick<CliDependencies, 'runFiles' | 'collectFiles' | 'loa
 
 const cli = createCli({
   ...loadedWhenCalled,
-  // Commands call it without awaiting it, so its module loads with the program.
-  resolveExecutable: (target) => resolveExecutable(executableRequest(target), systemHost()),
   version: retestVersion,
   stdout: stdout.terminal,
   stderr,

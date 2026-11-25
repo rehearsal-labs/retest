@@ -1,4 +1,3 @@
-import type { LoadedChromiumTarget } from '../../config/loaded.ts'
 import type { ExitCode } from '../../protocol/events.ts'
 import type { CliDependencies, Command } from '../command.ts'
 import type { AnswerDefaults, AnswerFlags } from '../init/answers.ts'
@@ -6,6 +5,7 @@ import type { InstallEnd } from '../init/package-install.ts'
 import type { InstallCommand, PackageManager } from '../init/package-manager.ts'
 import type { FileChange, PackageJson } from '../init/project-files.ts'
 import type { InitReport } from '../init/report.ts'
+import type { SkillFile } from '../init/skill.ts'
 import type { InitAnswers } from '../init/templates.ts'
 import { join } from 'node:path'
 import { browserNames } from '../../config/types.ts'
@@ -21,6 +21,7 @@ import { chooseInstall, gatherAnswers, readApp } from '../init/answers.ts'
 import { detectPackageManager, installCommand } from '../init/package-manager.ts'
 import { createFile, ignoreRunFolders, missingPackages, readPackageJson, updatePackageJson } from '../init/project-files.ts'
 import { renderChanges, renderInitReport } from '../init/report.ts'
+import { agentsSkillFolder, claudeSkillFolder, installSkill, readSkill, skillDestinations } from '../init/skill.ts'
 import { configSource, exampleTestFile, exampleTestSource, packageName, projectPackages, testTsconfigFile, testTsconfigSource, workflowFile, workflowSource } from '../init/templates.ts'
 import { shouldUseColor } from '../terminal.ts'
 
@@ -31,6 +32,7 @@ const options = {
   ci: value({ placeholder: '<name>', description: 'Also write a workflow for this CI. The one there is: github', choices: ['github'] }),
   install: flag("Run the package manager's install without asking"),
   'no-install': flag('Leave the install to you, and print its command'),
+  'no-skill': flag('Leave out the skill that teaches coding agents Retest'),
   yes: flag('Ask nothing, and take the default for each question without a flag'),
 }
 
@@ -43,6 +45,8 @@ export const initCommand: Command = {
     'scripts to package.json, and adds .retest/ to .gitignore. A file that is already there is left as is.',
     `It adds ${packageName}, typescript and @types/node to devDependencies when package.json does not list them,`,
     "creating package.json when there is none, and then runs the package manager's install, such as npm install.",
+    `It writes the skill that teaches coding agents Retest to ${agentsSkillFolder}, which Codex and Cursor read,`,
+    `and to ${claudeSkillFolder}, which Claude Code reads. A skill already there is brought up to date.`,
     'It asks questions only at a terminal where no coding agent is detected; each question has a flag.',
   ].join('\n'),
   options,
@@ -51,6 +55,8 @@ export const initCommand: Command = {
     const parsed = parseArguments(options, args)
     const flags = answerFlags(parsed)
     const installFlag = readInstallFlag(parsed)
+    // The skill is read before anything is written, so a package that lost it stops init with the project unchanged.
+    const skill = parsed.flag('no-skill') ? [] : readSkill()
     const { cwd, stdout } = dependencies
     const style = createStyle(shouldUseColor(stdout, dependencies.env))
     const packageJson = readPackageJson(cwd)
@@ -73,9 +79,10 @@ export const initCommand: Command = {
       config,
       createFile(cwd, exampleTestFile, exampleTestSource),
       createFile(cwd, testTsconfigFile, testTsconfigSource(projectTsconfig(cwd))),
-      ...(parsed.value('ci') === 'github' ? [workflowChange(createFile(cwd, workflowFile, workflowSource), manager)] : []),
+      ...(parsed.value('ci') === 'github' ? [workflowChange(createFile(cwd, workflowFile, workflowSource(answers?.browser)), manager)] : []),
       ...updatePackageJson(cwd, packageJson, packages),
       ignoreRunFolders(cwd),
+      ...skillChanges(cwd, skill),
     ]
     stdout.write(renderChanges(changes, style))
     const report: Omit<InitReport, 'install'> = { changes, unused: configExists ? unusedFlags(flags) : [], answers, packageJson, manager, style }
@@ -98,7 +105,7 @@ async function askAnswers(flags: AnswerFlags, context: AskContext): Promise<Init
   const defaults: AnswerDefaults = {
     url: 'http://localhost:3000',
     ...(start === undefined ? {} : { start }),
-    ...(flags.browser === undefined ? foundBrowser(dependencies) : { browser: flags.browser }),
+    browser: flags.browser ?? 'chrome',
   }
   return gatherAnswers({ flags, defaults, prompt: dependencies.prompt, interactive: context.interactive })
 }
@@ -138,25 +145,18 @@ function stopped(dependencies: CliDependencies): 2 | 130 | 143 {
   return 2
 }
 
-// The first browser installed where Retest looks, so the example runs as written.
-function foundBrowser(dependencies: CliDependencies): Pick<AnswerDefaults, 'browser' | 'browserPath'> {
-  const candidates: LoadedChromiumTarget[] = [
-    { name: 'chrome', browser: 'chrome', channel: 'stable', headless: true },
-    { name: 'edge', browser: 'edge', channel: 'stable', headless: true },
-    { name: 'chromium', browser: 'chromium', headless: true },
-  ]
-  for (const target of candidates) {
-    const found = dependencies.resolveExecutable(target)
-    if (found.ok) return { browser: target.browser, browserPath: found.path }
-  }
-  return { browser: 'chrome' }
-}
 
 function startCommand(packageJson: PackageJson | undefined, manager: PackageManager): string | undefined {
   const scripts = packageJson?.data['scripts']
   const has = (name: string): boolean => typeof scripts === 'object' && scripts !== null && Object.hasOwn(scripts, name)
   const script = ['dev', 'start'].find(has)
   return script === undefined ? undefined : `${manager.runScript} ${script}`
+}
+
+// One line for each place the skill goes. With --no-skill there are no files, and no line.
+function skillChanges(cwd: string, skill: readonly SkillFile[]): FileChange[] {
+  if (skill.length === 0) return []
+  return skillDestinations.map((destination) => installSkill(cwd, destination, skill))
 }
 
 function workflowChange(change: FileChange, manager: PackageManager): FileChange {

@@ -14,8 +14,8 @@ export type AppAddress = { app: string; url: string }
 /** The answers the command line gave. Each question has one. */
 export type AnswerFlags = { app?: AppAddress; start?: string; browser?: BrowserName; yes: boolean }
 
-/** What each question offers when nothing is typed. `browserPath` is where the default browser was found. */
-export type AnswerDefaults = { url: string; start?: string; browser: BrowserName; browserPath?: string }
+/** What each question offers when nothing is typed. */
+export type AnswerDefaults = { url: string; start?: string; browser: BrowserName }
 
 export type AnswerContext = { flags: AnswerFlags; defaults: AnswerDefaults; prompt: Prompt; interactive: boolean }
 
@@ -109,9 +109,8 @@ async function askStart(context: AnswerContext): Promise<string | undefined> {
 }
 
 async function askBrowser(context: AnswerContext): Promise<BrowserName | undefined> {
-  const { browser, browserPath } = context.defaults
-  const found = browserPath === undefined ? browser : `${browser}, found at ${browserPath}`
-  return ask(context.prompt, `Which browser: ${listWords(browserNames)}? (${found})`, (answer) => {
+  const { browser } = context.defaults
+  return ask(context.prompt, `Which browser: ${listWords(browserNames)}? (${browser})`, (answer) => {
     const name = answer === '' ? browser : answer.toLowerCase()
     const known = browserNames.find((candidate) => candidate === name)
     if (known !== undefined) return accept(known)
