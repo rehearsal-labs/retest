@@ -1,9 +1,8 @@
-import type { BuildEngine, BuildInspection, BuildPin, BuildPlatform, BuildSourceCode, CacheFolders, PinnedLicences, PinRefusal } from '../../browser/builds.ts'
+import type { BuildEngine, BuildInspection, BuildPin, BuildPlatform, CacheFolders, PinnedLicences, PinRefusal } from './builds.ts'
 import type { Style } from '../../reporters/style.ts'
 import type { InstallResult } from './install-archive.ts'
-import { dirname, join } from 'node:path'
-import { buildFolder, describePin, describePlatform, pinRefusal, treeFolder } from '../../browser/builds.ts'
-import { headlessShellVariable } from '../../browser/executables.ts'
+import { dirname } from 'node:path'
+import { describePin, describePlatform, pinRefusal } from './builds.ts'
 import { retestCommand } from '../../reporters/commands.ts'
 import { addressProblem } from './download.ts'
 
@@ -15,18 +14,10 @@ const engineColumn = 17
 /** Detailed notice events retained for verification and machine reports. The CLI prints its own short wording. */
 export function licenceLines(pin: BuildPin): string[] {
   if (!pin.licences.inspected) return []
-  const lines = pin.licences.files.map((file) => `Licence ${file.path}, ${file.licence}${file.sha256 === undefined ? '' : `, SHA-256 ${file.sha256}`}${file.bundled === undefined ? '' : ', supplied by Retest and retained with the build'}`)
-  if (pin.kind === 'archive' && pin.sourceCode !== undefined) {
-    lines.push(`Source ${pin.sourceCode.repository}/tree/${pin.sourceCode.revision}`, `Patches ${pin.sourceCode.patches}`)
-  }
-  return lines
+  return pin.licences.files.map((file) => `Licence ${file.path}, ${file.licence}${file.sha256 === undefined ? '' : `, SHA-256 ${file.sha256}`}`)
 }
 
 const licenceNames: Readonly<Record<BuildEngine, string>> = {
-  chromium: 'BSD and Widevine',
-  'headless-shell': 'BSD',
-  firefox: 'MPL 2.0',
-  webkit: 'LGPL 2.1 and BSD',
   electron: 'MIT and BSD',
   webdriveragent: 'BSD and Apache 2.0',
   mac2: 'Apache 2.0 and BSD',
@@ -35,18 +26,12 @@ const licenceNames: Readonly<Record<BuildEngine, string>> = {
 /** The project's licence names; component terms remain in the full notices and JSON pin. */
 export function licenceSummary(pin: BuildPin): string | undefined {
   if (!pin.licences.inspected || pin.licences.files.length === 0) return undefined
-  // Chrome for Testing carries Google's Widevine module on macOS and Linux, and not on Windows.
-  const names = pin.engine === 'chromium' && !pin.licences.files.some((file) => file.licence === 'LicenseRef-Widevine') ? 'BSD' : licenceNames[pin.engine]
-  return `${names}, notices kept with the build`
+  return `${licenceNames[pin.engine]}, notices kept with the build`
 }
 
 /** The one notice message printed for each engine named in an install. */
-export function installLicenceText(pin: BuildPin, folders: CacheFolders): string | undefined {
+export function installLicenceText(pin: BuildPin): string | undefined {
   if (licenceSummary(pin) === undefined) return undefined
-  if (pin.engine === 'webkit') {
-    const folder = join(buildFolder(folders, pin), treeFolder, 'licenses')
-    return `WebKit is open source. Its licence notices are kept with the build in ${folder}; \`retest licences webkit\` prints them.`
-  }
   const name = pin.engine === 'webdriveragent' ? 'WebDriverAgent' : pin.engine === 'mac2' ? 'The macOS executor' : pin.title
   return `${name} is open source; its licence notices are kept with the build, and \`retest licences ${pin.engine}\` prints them.`
 }
@@ -173,7 +158,6 @@ export type ListedBuild = {
   readonly installedAt?: string
   readonly problems: readonly string[]
   readonly licences: PinnedLicences
-  readonly sourceCode?: BuildSourceCode
   readonly install: { readonly command: string } | { readonly refused: string; readonly missingNotices?: readonly string[] }
 }
 
@@ -200,22 +184,14 @@ function inspectionsDocument(report: InspectionReport): { readonly schemaVersion
         ...(inspection.installedAt === undefined ? {} : { installedAt: inspection.installedAt }),
         problems: inspection.problems,
         licences: pin.licences,
-        ...(pin.kind === 'archive' && pin.sourceCode !== undefined ? { sourceCode: pin.sourceCode } : {}),
-        install: refusal === undefined ? { command: `${retestCommand} install ${pin.engine}` } : { refused: [refusal.message, ...(pin.licences.inspected && pin.licences.files.some(file => file.bundled !== undefined) ? licenceLines(pin) : [])].join('\n'), ...(refusal.missing.length === 0 ? {} : { missingNotices: refusal.missing.map((file) => file.path) }) },
+        install: refusal === undefined ? { command: `${retestCommand} install ${pin.engine}` } : { refused: refusal.message, ...(refusal.missing.length === 0 ? {} : { missingNotices: refusal.missing.map((file) => file.path) }) },
       }
     }),
   }
 }
 
-// How a target comes to run what was installed, as each engine's driver looks for a binary: a Firefox or Chromium target
-// with no path runs the installed pinned build (src/browser/firefox/executable.ts, src/browser/executables.ts), the
-// others run it once a path names it.
+// How a target comes to run what was installed: an Electron target runs it once its executablePath names it.
 function usageHint(engine: BuildEngine, inspection: BuildInspection): string | undefined {
   if (inspection.executablePath === undefined) return undefined
-  if (engine === 'chromium') return `A chromium() target runs it shown, or with headlessShell: false, unless its executablePath or RETEST_CHROMIUM names another browser.`
-  if (engine === 'headless-shell') return `A headless chromium() target runs it, unless its executablePath or ${headlessShellVariable} names another browser.`
-  if (engine === 'electron') return `An electron() target runs it once its executablePath names this path.`
-  if (engine === 'webkit') return `A WebKit target runs it once its executablePath, or RETEST_WEBKIT_BUILD, names this path.`
-  if (engine === 'firefox') return `A Firefox target that names no executablePath runs it.`
-  return undefined
+  return engine === 'electron' ? 'An electron() target runs it once its executablePath names this path.' : undefined
 }

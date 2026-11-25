@@ -10,12 +10,13 @@ import { describeCommand } from '../../native/processes.ts'
 import { errorMessage } from '../../protocol/failures.ts'
 import { Deadline } from '../../protocol/deadline.ts'
 import { openRegularFile, readFileSha256, readRecordText } from '../../shared/regular-file.ts'
+import { compilerErrorLines } from './compiler-errors.ts'
 import { downloadFile, mirroredUrl } from './download.ts'
 import { removePath, renamePath } from './file-changes.ts'
 import { takeInstallLock } from './lock.ts'
 import { mediaBuildFolder, notAnEncoder } from '../../media/host.ts'
 import { checkMediaSource, inspectMedia, mediaFolder, mediaLockPath, mediaNoticePins, mediaPackageRoot } from './media-record.ts'
-import { maximumMediaBinaryBytes, mediaExecutableName, mediaPrebuiltPins, mediaSourceDigest, mediaSourceFiles, mediaTarget, mediaVersion } from './media-pins.ts'
+import { maximumMediaBinaryBytes, mediaExecutable, mediaMachines, mediaPrebuiltPins, mediaSourceDigest, mediaSourceFiles, mediaTarget, mediaVersion } from './media-pins.ts'
 import { probeMediaBinary, readRustTools, runMediaTool } from './media-tools.ts'
 import { mirrorProblem } from './report.ts'
 
@@ -30,7 +31,7 @@ export type MediaInstallResult = { readonly ok: true; readonly action: 'installe
 export async function installMedia(options: MediaInstallOptions): Promise<MediaInstallResult> {
   const refuse = (message: string): MediaInstallResult => ({ ok: false, message, stopped: options.signal.aborted })
   const target = options.target ?? mediaTarget()
-  if (target === undefined) return refuse(`Retest builds retest-media for macOS arm64, Linux x64 and Windows x64, and this machine is ${process.platform} ${process.arch}.`)
+  if (target === undefined) return refuse(`${mediaMachines} This machine is ${process.platform} ${process.arch}.`)
   const pins = options.pins ?? mediaPrebuiltPins
   const prebuilt = options.binary !== undefined || options.mirror !== undefined
   const pin = prebuilt ? pins.find((candidate) => candidate.target === target && candidate.version === mediaVersion && candidate.protocol === MEDIA_PROTOCOL_VERSION && candidate.sourceDigest === mediaSourceDigest) : undefined
@@ -82,7 +83,7 @@ async function installLocked(options: MediaInstallOptions, target: MediaTarget, 
   if (options.signal.aborted) return refuse('Media install was stopped before it built or copied anything.')
   let rustcVersion: string | null = null
   await mkdir(staging, { recursive: true })
-  const executable = join(staging, mediaExecutableName(target))
+  const executable = join(staging, mediaExecutable)
   if (pin === undefined) {
     const run = options.run ?? runMediaTool
     const tools = await readRustTools(options.env, options.signal, run)
@@ -105,10 +106,12 @@ async function installLocked(options: MediaInstallOptions, target: MediaTarget, 
     const built = await run(tools.cargo, args, { env: options.env, signal: options.signal, cwd: source, timeoutMs: 30 * 60_000, environment: { RUSTC: tools.rustc, CARGO_TARGET_DIR: build } })
     const afterProblem = await checkMediaSource(source, { signal: options.signal })
     if (afterProblem !== undefined) return refuse(`The build changed the pinned source or Cargo.lock. ${afterProblem}`)
-    // Cargo's last line only says the build failed; its first error says why.
-    const cause = built.stderr.split('\n').find((line) => line.startsWith('error')) ?? ''
-    if (built.code !== 0 || built.stopped || built.timedOut || built.cleanupProblems.length > 0) return refuse(`${describeCommand('cargo build --release --locked', built)}.${cause === '' ? '' : ` ${cause.slice(0, 300)}`} Nothing was installed.`)
-    const placed = await copyRegularBinary(join(build, target, 'release', mediaExecutableName(target)), executable)
+    if (built.code !== 0 || built.stopped || built.timedOut || built.cleanupProblems.length > 0) {
+      // Cargo's last line only says the build failed; the compiler's errors above it say why.
+      for (const line of compilerErrorLines(built.stderr)) options.report(line)
+      return refuse(`${describeCommand('cargo build --release --locked', built)}. Nothing was installed.`)
+    }
+    const placed = await copyRegularBinary(join(build, target, 'release', mediaExecutable), executable)
     if (placed !== undefined) return refuse(placed)
     for (const path of [source, build]) {
       const removed = await removePath(path, changeOptions(options))

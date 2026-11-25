@@ -1,4 +1,4 @@
-import type { ArchiveEngine, ArchivePin, BuildInspection, BuildPin, BuildPlatform } from '../../browser/builds.ts'
+import type { ArchiveEngine, ArchivePin, BuildInspection, BuildPin, BuildPlatform } from './builds.ts'
 import type { LoadedAgentDeviceTarget, LoadedConfig, LoadedNativeTarget, LoadedTarget } from '../../config/loaded.ts'
 import type { AgentDeviceLoader } from '../../native/agent-device/package.ts'
 import type { ExecutorName } from '../../native/executors.ts'
@@ -7,17 +7,14 @@ import type { Check } from '../doctor/checks.ts'
 import type { Environment } from '../terminal.ts'
 import { existsSync } from 'node:fs'
 import { lstat, realpath } from 'node:fs/promises'
-import { isAbsolute, normalize, relative, sep } from 'node:path'
+import { isAbsolute, relative, sep } from 'node:path'
 import { agentDeviceTarget } from '../../config/native-targets.ts'
 import { agentDeviceVersion, loadAgentDevice } from '../../native/agent-device/package.ts'
-import { buildPlatform, cacheFolders, cacheVariable, describePin, describePlatform, findPin, inspectBuild, pinnedBuilds, pinRefusal, readBundledLicence } from '../../browser/builds.ts'
-import { headlessShellVariable } from '../../browser/executables.ts'
+import { buildPlatform, cacheFolders, cacheVariable, describePin, describePlatform, findPin, inspectBuild, pinnedBuilds } from './builds.ts'
 import { screenRecordingAllowed, screenRecordingGrant, screenRecordingHolder } from '../../native/macos-app.ts'
 import { systemTools } from '../../native/processes.ts'
 import { retestCommand } from '../../reporters/commands.ts'
 import { targetDriver } from '../../runner/target-drivers.ts'
-import { runsHeadlessShell } from '../../runner/target-executable.ts'
-import { licenceLines } from './report.ts'
 
 /**
  * What `checkBuilds` reads beyond the config: the pins, the platform, and which targets have a driver, the machine's
@@ -29,41 +26,18 @@ export type BuildRowOptions = {
   readonly driven?: (app: string, target: LoadedTarget) => boolean
 }
 
-/**
- * One target's need of a pinned build: the engine; the path its config, or the variable its driver reads, names for
- * the binary; and that variable, for engines whose driver reads one.
- */
-type BuildNeed = { readonly engine: ArchiveEngine; readonly configured?: string; readonly variable?: string }
+/** One target's need of a pinned build: the engine, and the path its config names for the binary. */
+type BuildNeed = { readonly engine: ArchiveEngine; readonly configured: string }
 
 const group = 'builds'
 
-// The variables a driver reads a binary's path from when its target names none.
-const pathVariables: Partial<Readonly<Record<ArchiveEngine, string>>> = { chromium: 'RETEST_CHROMIUM', 'headless-shell': headlessShellVariable, webkit: 'RETEST_WEBKIT_BUILD' }
-
-// The engines whose target has no binary at all when it names none and none is installed, so the row says how to get one.
-const needPath: ReadonlySet<ArchiveEngine> = new Set(['chromium', 'headless-shell', 'webkit'])
-
-// The engines whose driver runs the installed pinned build when a target names no path (Firefox, in
-// src/browser/firefox/executable.ts, and Chromium's two programs, in src/browser/executables.ts); the others run it
-// only once a path names it.
-const runWithoutPath: ReadonlySet<ArchiveEngine> = new Set(['firefox', 'chromium', 'headless-shell'])
-
-// The command that installs an engine's pinned build: Chromium's two programs install together.
-function installCommand(engine: ArchiveEngine): string {
-  return `${retestCommand} install ${engine === 'headless-shell' ? 'chromium' : engine}`
-}
-
 /**
  * The `builds` rows of `doctor`, one per pinned engine a checked target uses, read from the cache alone: nothing is
- * downloaded or installed. A target whose binary is a build Retest installed shows its version and checksum, or what
- * no longer matches its record; "installed by Retest" is said of nothing else. A configured path is named only where
- * it wins over an installed pinned build, or where it lies in the folder of a build Retest does not install, which the
- * row says Retest never checked. A target that names no binary is shown the installed build, which a Firefox target
- * then runs and the others run once a path names it, or the folder of a build Retest does not install, which no run
- * launches, with the reason; with none installed, a Chromium or WebKit target, which then has no binary at all, gets
- * the install command or the reason `retest install` refuses that build. Targets doctor
- * refuses for want of a driver get no row, nor do Chrome and Edge, which run the browser the machine has, nor does
- * anything without a home folder, which leaves no cache to read.
+ * downloaded or installed. An Electron target whose binary is the build Retest installed shows its version and
+ * checksum, or what no longer matches its record; "installed by Retest" is said of nothing else. A configured path is
+ * named only where it wins over an installed pinned build, or where it lies in the folder of a build Retest does not
+ * install, which the row says Retest never checked. Targets doctor refuses for want of a driver get no row, nor do
+ * browsers, which are Playwright's, nor does anything without a home folder, which leaves no cache to read.
  *
  * @example await checkBuilds(config, process.env)
  */
@@ -75,47 +49,18 @@ export async function checkBuilds(config: LoadedConfig, env: Environment, option
   for (const app of config.apps.values()) {
     for (const target of app.targets.values()) {
       if (!(options.driven ?? hasDriver)(app.name, target)) continue
-      const need = buildNeed(target, env)
+      const need = buildNeed(target)
       if (need === undefined) continue
-      const key = `${need.engine}\u0000${need.configured ?? ''}`
+      const key = `${need.engine}\u0000${need.configured}`
       if (rows.has(key)) continue
       const pin = findPin(need.engine, platform, options.pins ?? pinnedBuilds)
       if (pin?.kind !== 'archive') continue
       const inspection = await inspectBuild(pin, folders)
-      const row = await buildRow(need, pin, inspection)
-      const notices = pin.licences.inspected && pin.licences.files.some((file) => file.bundled !== undefined) ? licenceLines(pin) : []
-      const noticeText = notices.length === 0 ? undefined : checkedNoticeText(pin, inspection)
-      if (row !== undefined) {
-        rows.set(key, notices.length === 0 ? row : { ...row, detail: [row.detail, ...notices].filter((line) => line !== undefined).join('\n'), ...(noticeText === undefined ? {} : { noticeText }) })
-      } else if (notices.length > 0) {
-        // A configured build is checked by the target's own row. Its installer notice pin is still reported here.
-        const refusal = pinRefusal(pin)
-        const complete = refusal === undefined || refusal.missing.length === 0
-        rows.set(key, {
-          group, subject: need.engine, ok: complete,
-          text: `${describePin(pin)} supplied licence notices ${complete ? 'match their pin; the configured build is checked by its target row' : 'cannot be retained as pinned'}`,
-          detail: [...notices, ...(refusal === undefined ? [] : [`${retestCommand} install ${need.engine} refuses it: ${refusal.message}`])].join('\n'),
-          ...(noticeText === undefined ? {} : { noticeText }),
-        })
-      }
+      const row = await configuredRow(need.engine, need.configured, pin, inspection)
+      if (row !== undefined) rows.set(key, row)
     }
   }
   return [...rows.values()]
-}
-
-function checkedNoticeText(pin: ArchivePin, inspection: BuildInspection): string {
-  if (!pin.licences.inspected) return pin.licences.reason
-  for (const file of pin.licences.files) {
-    // A problem names the file by the pin's path, or by its path on disk, which Windows writes with backslashes.
-    const problem = inspection.problems.find(problem => problem.includes(file.path) || problem.includes(normalize(file.path)))
-    if (problem !== undefined && inspection.state === 'damaged') return problem
-  }
-  for (const file of pin.licences.files) {
-    if (file.bundled === undefined) continue
-    const reading = readBundledLicence(file)
-    if (!reading.ok) return `${file.path}: ${reading.problem.includes('SHA-256') ? 'notice checksum does not match' : reading.problem}`
-  }
-  return 'licence notices present and verified'
 }
 
 function hasDriver(app: string, target: LoadedTarget): boolean {
@@ -204,32 +149,10 @@ export async function checkScreenRecording(config: LoadedConfig, options: Screen
   return [{ ...check, ok: true, text: `on for ${screenRecordingHolder}, which the capture of a macOS app's window needs` }]
 }
 
-function buildNeed(target: LoadedTarget, env: Environment): BuildNeed | undefined {
-  if ('platform' in target) return undefined
-  if (target.browser === 'chrome' || target.browser === 'edge') return undefined
-  const engine = runsHeadlessShell(target) ? 'headless-shell' : target.browser
-  const variable = pathVariables[engine]
-  const fromVariable = variable === undefined ? undefined : env[variable]
-  const own = 'executablePath' in target ? target.executablePath : undefined
-  const configured = own ?? (fromVariable === '' ? undefined : fromVariable)
-  return { engine, ...(configured === undefined ? {} : { configured }), ...(variable === undefined ? {} : { variable }) }
-}
-
-async function buildRow(need: BuildNeed, pin: ArchivePin, inspection: BuildInspection): Promise<Check | undefined> {
-  const { engine, configured, variable } = need
-  if (configured !== undefined) return configuredRow(engine, configured, pin, inspection)
-  const names = `its executablePath${variable === undefined ? '' : `, or ${variable},`}`
-  if (inspection.state === 'installed') return installedRow(engine, pin, inspection, runWithoutPath.has(engine) ? '; the target runs it, since it names no executablePath' : `; the target runs it once ${names} names this path`)
-  if (inspection.state === 'damaged') return damagedRow(engine, pin, inspection)
-  const refusal = pinRefusal(pin)
-  const refused = refusal === undefined ? '' : `${retestCommand} install ${engine} refuses it: ${refusal.message} Give the target an executablePath instead.`
-  if (inspection.state === 'unverifiable') {
-    return { group, subject: engine, ok: false, text: `${describePin(pin)} is not installed: ${inspection.folder} holds a build Retest did not install or check, and no run launches it`, fix: `Remove ${inspection.folder}.${refused === '' ? '' : ` ${refused}`}` }
-  }
-  // A Firefox target with no path is left to its driver, which then looks where Firefox installs on the machine.
-  if (!needPath.has(engine)) return undefined
-  const fix = refusal !== undefined ? refused : runWithoutPath.has(engine) ? `Run ${installCommand(engine)}.` : `Run ${installCommand(engine)}, then give the target its executablePath${variable === undefined ? '' : ` or set ${variable}`}.`
-  return { group, subject: engine, ok: false, text: `${describePin(pin)} is not installed, and the target names no build`, fix }
+// An Electron target names its binary, which may be the build Retest installs; a browser is Playwright's.
+function buildNeed(target: LoadedTarget): BuildNeed | undefined {
+  if ('platform' in target || target.browser !== 'electron') return undefined
+  return { engine: 'electron', configured: target.executablePath }
 }
 
 // A configured path that is the installed build is reported as the build; one elsewhere only when an installed build
