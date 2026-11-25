@@ -13,8 +13,9 @@ import { defaultTimeouts, readRunFolder, resolveSecrets, runFiles, validateConfi
 //
 //   node host.ts <app url> <proxy url> <outbox file> <run folder>
 //
-// RETEST_CHROMIUM names the browser. HOST_PASSWORD holds the test account's password, and HOST_TOKEN stands for the
-// host's own credentials. The test process sees neither: it gets only the variables in testEnvironment.
+// The target runs Playwright's Chromium, which npx retest install chromium installs. HOST_PASSWORD holds the test
+// account's password, and HOST_TOKEN stands for the host's own credentials. The test process sees neither: it gets only
+// the variables in testEnvironment.
 
 const [appUrl = '', proxyUrl = '', outbox = '', outputDir = ''] = process.argv.slice(2)
 
