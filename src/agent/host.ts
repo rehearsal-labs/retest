@@ -1,6 +1,7 @@
-import type { NewPageOptions, OwnedBrowser, OwnedPage, SessionIdentity, WebEngine } from '../browser/contract.ts'
+import type { NewPageOptions, OwnedBrowser, OwnedPage, SessionIdentity, WebEngine } from '../driver/contract.ts'
 import type { LoadedSecret } from '../config/loaded.ts'
 import type { Failure } from '../protocol/failures.ts'
+import type { LeftOut } from '../protocol/left-out.ts'
 import type { ResolvedSecret } from '../runner/contract.ts'
 import type { ResourceLease, ResourceNeed } from '../runner/resources.ts'
 import type { SessionLease } from '../runner/sessions.ts'
@@ -8,7 +9,7 @@ import type { AgentLaunchers, AgentTarget } from './targets.ts'
 import type { AgentState, AgentTimeouts, SessionHost } from './session.ts'
 import { randomUUID } from 'node:crypto'
 import { isAbsolute, join } from 'node:path'
-import { LaunchError } from '../browser/contract.ts'
+import { closeGraceMs, LaunchError } from '../driver/contract.ts'
 import { formatSessionId } from '../protocol/evidence.ts'
 import { errorMessage, failure, failureSchema } from '../protocol/failures.ts'
 import { isName } from '../protocol/names.ts'
@@ -24,8 +25,9 @@ import { acquireResources, compareNeeds, hostResources } from '../runner/resourc
 import { SecretFiller, secretValuesProblem } from '../runner/secrets.ts'
 import { SessionBudget } from '../runner/sessions.ts'
 import { timerMs } from '../runner/timer.ts'
+import { leftOutLaunchKeys, leftOutLine, leftOutOpenKeys, targetOnlyKeys } from './left-out.ts'
 import { AgentSession } from './session.ts'
-import { driverLaunchers, runtimeIdentity, statedEngine } from './targets.ts'
+import { agentChannels, channelLauncher, driverLaunchers, runtimeIdentity, statedEngine } from './targets.ts'
 
 // An agent host: what an agent's sessions open in, as a run is what a test's attempts open in. It names the targets its
 // sessions may run on, launches each target's browser once with that engine's own driver and opens every session in a
@@ -41,8 +43,8 @@ export type AgentSecrets = { readonly values: Readonly<Record<string, ResolvedSe
 /**
  * How an agent host is made. `targets` are the browsers its sessions may run on, by name. `budget` is the session budget
  * its sessions count against, shared with any test run given the same one. `logFolder` is the absolute folder each
- * browser's output goes to. `launchers` replace an engine's own driver launcher, as a test of Retest does. Budgets left
- * out take `defaultAgentTimeouts`; `timeouts.hold` is also the most any open request may ask for, and `timeouts.lease`
+ * browser's output goes to. Every browser is Playwright's, started by the Playwright driver. Budgets left out take
+ * `defaultAgentTimeouts`; `timeouts.hold` is also the most any open request may ask for, and `timeouts.lease`
  * how long a session waits to hear from its caller. `hiddenVariables` are environment variables no browser may see.
  */
 export type AgentHostOptions = {
@@ -50,7 +52,6 @@ export type AgentHostOptions = {
   readonly budget: SessionBudget
   readonly logFolder: string
   readonly timeouts?: Partial<AgentTimeouts>
-  readonly launchers?: AgentLaunchers
   readonly secrets?: AgentSecrets
   readonly hiddenVariables?: readonly string[]
 }
@@ -89,11 +90,19 @@ export type AgentHostClosed = { readonly ok: true } | { readonly ok: false; read
  */
 export const defaultAgentTimeouts: Readonly<AgentTimeouts> = Object.freeze({ setup: 60_000, action: 10_000, navigation: 30_000, assertion: 5_000, cleanup: 10_000, hold: 600_000, lease: 60_000 })
 
+// The browsers Retest's own tests start in the Playwright driver's place, by host. `/agent` exports no way in.
+const standIns = new WeakMap<AgentHost, AgentLaunchers>()
+
 /**
- * How long a host waits after a browser is lost before it closes it: long enough for the processes the browser started
- * to go on their own, so its driver's close reaps only what is left and removes its profile.
+ * Gives a host stand-in browsers for its engines, started in the Playwright driver's place, as Retest's own tests do.
+ * Before the host's first session.
+ *
+ * @example const host = withStandInBrowsers(new AgentHost(options), { chromium: fake.launch })
  */
-export const lostBrowserGraceMs = 2000
+export function withStandInBrowsers(host: AgentHost, launchers: AgentLaunchers): AgentHost {
+  standIns.set(host, launchers)
+  return host
+}
 
 /** Thrown when an agent host is made with options it cannot use. `failure` says each problem. */
 export class AgentHostError extends Error {
@@ -126,7 +135,7 @@ const longestOwner = 200
  * An agent host. Sessions open through `open` and end through their own `end`. `stop` ends every session and refuses
  * new ones; `close` stops, then closes every browser the host launched, waiting a bounded time for any still starting.
  * A browser is launched for a target the first time a session asks for it and serves every later session of that
- * target in a context of its own; one that is lost is closed after `lostBrowserGraceMs` and launched afresh for the
+ * target in a context of its own; one that is lost is closed at once and launched afresh for the
  * next session that asks. A refusal for want of a session names only the holders of the asking owner, and counts the
  * rest.
  *
@@ -139,20 +148,22 @@ export class AgentHost {
   readonly #budget: SessionBudget
   readonly #logFolder: string
   readonly #timeouts: AgentTimeouts
-  readonly #launchers: AgentLaunchers
   readonly #hidden: readonly string[]
   readonly #redactor = new Redactor()
-  readonly #secrets: SecretFiller | undefined
+  readonly #declaredSecrets: AgentSecrets | undefined
+  // Each owner's own hiding (C-113): the values its sessions read and typed, and the host's, so a placeholder never
+  // tells one owner that a text is another owner's secret. The host's own redactor hides every owner's values in what
+  // no owner reads, such as the browsers' logs.
+  readonly #owners = new Map<string, { readonly redactor: Redactor; readonly secrets: SecretFiller | undefined }>()
   readonly #secretNames: ReadonlySet<string>
   readonly #locks = new SharedLocks()
   readonly #launches = new Map<string, Promise<Launched>>()
   readonly #gone = new Map<OwnedBrowser, Promise<void>>()
-  // Every browser the host launched and has not closed, lost ones included until their grace runs out.
+  // Every browser the host launched and has not closed, lost ones included until their close.
   readonly #launched = new Set<OwnedBrowser>()
   readonly #closings = new Set<Promise<string | undefined>>()
   // Browsers that started after the host stopped waiting for them, each closed as it arrives.
   readonly #late = new Set<Promise<string | undefined>>()
-  readonly #lostTimers = new Set<NodeJS.Timeout>()
   // Each owner's place in the resources table, so a refusal names only the holders of the owner that asked.
   readonly #scopes = new Map<string, string>()
   readonly #sessions = new Set<AgentSession>()
@@ -171,9 +182,8 @@ export class AgentHost {
     this.#budget = options.budget
     this.#logFolder = options.logFolder
     this.#timeouts = { ...defaultAgentTimeouts, ...definedTimeouts(options.timeouts) }
-    this.#launchers = options.launchers ?? {}
     this.#hidden = [...(options.hiddenVariables ?? [])]
-    this.#secrets = options.secrets === undefined ? undefined : secretFiller(options.secrets, this.#redactor)
+    this.#declaredSecrets = options.secrets
     this.#secretNames = new Set(Object.keys(options.secrets?.values ?? {}))
   }
 
@@ -189,7 +199,7 @@ export class AgentHost {
    * wrong in Retest itself are each the answer's failure, and nothing is left held.
    */
   open(request: AgentOpenRequest): Promise<AgentOpened> {
-    const opening = this.#open(request).catch((error: unknown): AgentOpened => ({ ok: false, failure: this.#redactor.redactFailure(failure('setup_failed', `Retest could not open the session: ${errorMessage(error)}`)) }))
+    const opening = this.#open(request).catch((error: unknown): AgentOpened => ({ ok: false, failure: this.#ownerOf(request.owner).redactor.redactFailure(failure('setup_failed', `Retest could not open the session: ${errorMessage(error)}`)) }))
     this.#opening.add(opening)
     void opening.then(() => this.#opening.delete(opening))
     return opening
@@ -225,8 +235,6 @@ export class AgentHost {
     if (late.status === 'done') problems.push(...late.value.filter((problem): problem is string => problem !== undefined))
     else problems.push(`A browser was still starting when the host closed and did not arrive within ${lateWithinMs} ms. Retest closes it if it arrives.`)
     for (const browser of [...this.#launched]) this.#closeBrowser(browser)
-    for (const timer of this.#lostTimers) clearTimeout(timer)
-    this.#lostTimers.clear()
     for (const closed of await Promise.allSettled([...this.#closings])) {
       if (closed.status === 'rejected') problems.push(`Closing a browser failed: ${errorMessage(closed.reason)}`)
       else if (closed.value !== undefined) problems.push(closed.value)
@@ -260,7 +268,7 @@ export class AgentHost {
       },
       this.#stopped.promise,
     )
-    if (!grant.ok) return { ok: false, failure: grant.stopped ? (this.#stopReason ?? grant.failure) : this.#redactor.redactFailure(grant.failure) }
+    if (!grant.ok) return { ok: false, failure: grant.stopped ? (this.#stopReason ?? grant.failure) : this.#ownerOf(request.owner).redactor.redactFailure(grant.failure) }
     const { lease } = grant
     // Every way past the grant ends here, so the grant goes back exactly once, whatever threw on the way.
     const outcome = await this.#openGranted({ request, target, attemptId, sessionId, lease }).catch(
@@ -268,7 +276,7 @@ export class AgentHost {
     )
     if (outcome.ok) return outcome
     await giveBack(lease, outcome.free)
-    return { ok: false, failure: this.#redactor.redactFailure(outcome.failure) }
+    return { ok: false, failure: this.#ownerOf(request.owner).redactor.redactFailure(outcome.failure) }
   }
 
   // Everything an open does once its session was granted. A failure says what, and `free` settles once nothing it
@@ -287,7 +295,7 @@ export class AgentHost {
     let session: AgentSession
     try {
       session = new AgentSession({
-        host: this.#sessionHost(),
+        host: this.#sessionHost(request.owner),
         identity,
         runtime,
         owner: request.owner,
@@ -338,10 +346,22 @@ export class AgentHost {
     return scope
   }
 
-  #sessionHost(): SessionHost {
+  // One owner's hiding, made the first time it opens a session: the config's values, and every value one of its sessions
+  // reads, taught to its own redactor and to the host's.
+  #ownerOf(owner: string): { readonly redactor: Redactor; readonly secrets: SecretFiller | undefined } {
+    const known = this.#owners.get(owner)
+    if (known !== undefined) return known
+    const redactor = new OwnerRedactor(this.#redactor)
+    const made = { redactor, secrets: this.#declaredSecrets === undefined ? undefined : secretFiller(this.#declaredSecrets, redactor) }
+    this.#owners.set(owner, made)
+    return made
+  }
+
+  #sessionHost(owner: string): SessionHost {
+    const own = this.#ownerOf(owner)
     return {
-      redactor: this.#redactor,
-      secrets: this.#secrets,
+      redactor: own.redactor,
+      secrets: own.secrets,
       timeouts: this.#timeouts,
       stopped: this.#stopped.promise,
       stopReason: () => this.#stopReason,
@@ -371,10 +391,11 @@ export class AgentHost {
   // Never rejects: a launcher that throws, at once or later, is a launch that failed.
   async #launch(name: string, target: AgentTarget, timeoutMs: number): Promise<Launched> {
     const { engine } = target
-    const launcher = this.#launchers[engine] ?? driverLaunchers[engine]
+    // A channel's browser is Playwright's to find, so its launcher takes no program and no stand-in starts it.
+    const launcher = 'channel' in target ? channelLauncher(target.channel) : (standIns.get(this)?.[engine] ?? driverLaunchers[engine])
     this.#logs += 1
     const logFile = join(this.#logFolder, `agent-${name}-${this.#logs}.log`)
-    const options = { executablePath: target.executablePath, logFile, headless: target.headless ?? true, hiddenVariables: this.#hidden, redact: (text: string) => this.#redactor.redact(text), redactStream: () => this.#redactor.stream() }
+    const options = { executablePath: 'channel' in target ? target.channel : target.executablePath, logFile, headless: target.headless ?? true, hiddenVariables: this.#hidden, redact: (text: string) => this.#redactor.redact(text), redactStream: () => this.#redactor.stream() }
     let starting: Promise<OwnedBrowser>
     try {
       starting = Promise.resolve(launcher(options, timeoutMs))
@@ -401,15 +422,10 @@ export class AgentHost {
     browser.onDisconnect(() => {
       gone.resolve()
       this.#gone.delete(browser)
-      // A browser the host is closing is closed already; one that was lost is closed through its own driver once the
-      // processes it started have had a moment to go on their own, so its close reaps only what is left of it, checking
-      // each is a process it launched, and removes its profile.
+      // A browser the host is closing is closed already; one that was lost is closed through its driver at once, which
+      // ends what is left of it and removes its profile.
       if (!this.#launched.has(browser)) return
-      const timer = setTimeout(() => {
-        this.#lostTimers.delete(timer)
-        this.#closeBrowser(browser)
-      }, lostBrowserGraceMs)
-      this.#lostTimers.add(timer)
+      this.#closeBrowser(browser)
     })
     return { ok: true, browser }
   }
@@ -438,10 +454,11 @@ export class AgentHost {
   }
 
   // Closes a browser within the cleanup budget and says what went wrong, if anything. Never rejects, even for a close
-  // that throws before it returns a promise.
+  // that throws before it returns a promise. A browser's close may wait `closeGraceMs` past its budget for its processes
+  // to go, so the host waits that and a grace of its own beyond it, as the run's browser pool does.
   async #closeNow(browser: OwnedBrowser): Promise<string | undefined> {
     const { cleanup } = this.#timeouts
-    const closed = await bounded(closing(browser, cleanup), timerMs(cleanup + graceMs))
+    const closed = await bounded(closing(browser, cleanup), timerMs(cleanup + closeGraceMs + graceMs))
     if (closed.status === 'failed') return `Closing a browser failed: ${errorMessage(closed.error)}`
     if (closed.status === 'timed_out') return `A browser did not close within the ${cleanup} ms cleanup budget.`
     return undefined
@@ -486,7 +503,7 @@ export class AgentHost {
 export function openProblem(request: unknown, targets: ReadonlyMap<string, AgentTarget>): Failure | undefined {
   if (!isPlainObject(request)) return failure('usage', `An open request is { owner, app, purpose, target, engine }, received ${describeValue(request)}.`)
   const problems: string[] = []
-  for (const key of Object.keys(request)) if (!openKeys.has(key) && request[key] !== undefined) problems.push(`${key}: unknown key`)
+  for (const key of Object.keys(request)) if (!openKeys.has(key) && request[key] !== undefined) problems.push(keyProblem(key, key, leftOutOpenKeys))
   const owner = request['owner']
   if (typeof owner !== 'string' || owner.trim() === '' || owner.length > longestOwner || /[\u0000-\u001f\u007f]/.test(owner)) {
     problems.push(`owner: expected the owner's name, up to ${longestOwner} characters on one line, received ${describeValue(owner)}`)
@@ -524,8 +541,8 @@ export function openProblem(request: unknown, targets: ReadonlyMap<string, Agent
 export function hostOptionsProblem(options: unknown): Failure | undefined {
   if (!isPlainObject(options)) return failure('usage', `An agent host takes { targets, budget, logFolder }, received ${describeValue(options)}.`)
   const problems: string[] = []
-  for (const key of Object.keys(options)) if (!['targets', 'budget', 'logFolder', 'timeouts', 'launchers', 'secrets', 'hiddenVariables'].includes(key) && options[key] !== undefined) problems.push(`${key}: unknown key`)
-  const { targets, budget, logFolder, timeouts, launchers, secrets, hiddenVariables } = options
+  for (const key of Object.keys(options)) if (!['targets', 'budget', 'logFolder', 'timeouts', 'secrets', 'hiddenVariables'].includes(key) && options[key] !== undefined) problems.push(hostKeyProblem(key))
+  const { targets, budget, logFolder, timeouts, secrets, hiddenVariables } = options
   if (!isPlainObject(targets) || Object.keys(targets).length === 0) problems.push(`targets: expected at least one target by name, received ${describeValue(targets)}`)
   else for (const [name, target] of Object.entries(targets)) problems.push(...targetProblems(name, target))
   if (!(budget instanceof SessionBudget)) problems.push(`budget: expected a SessionBudget, received ${describeValue(budget)}`)
@@ -537,7 +554,6 @@ export function hostOptionsProblem(options: unknown): Failure | undefined {
       else if (value !== undefined && !isBudget(value)) problems.push(`timeouts.${name}: expected a whole number of milliseconds from 1 to ${maxTimeout}, received ${describeValue(value)}`)
     }
   }
-  if (launchers !== undefined && (!isPlainObject(launchers) || Object.entries(launchers).some(([engine, launch]) => !engines.some((each) => each === engine) || typeof launch !== 'function'))) problems.push('launchers: expected a launcher function for chromium, firefox or webkit')
   if (secrets !== undefined) problems.push(...secretsProblems(secrets))
   if (hiddenVariables !== undefined && (!Array.isArray(hiddenVariables) || hiddenVariables.some((name) => typeof name !== 'string'))) problems.push('hiddenVariables: expected a list of environment variable names')
   if (problems.length === 0) return undefined
@@ -546,14 +562,31 @@ export function hostOptionsProblem(options: unknown): Failure | undefined {
 
 function targetProblems(name: string, target: unknown): string[] {
   if (!isName(name)) return [`targets.${name}: a target's name is letters, digits, "_" and "-", starting with a letter`]
-  if (!isPlainObject(target)) return [`targets.${name}: expected { engine, executablePath }, received ${describeValue(target)}`]
+  if (!isPlainObject(target)) return [`targets.${name}: expected { engine, executablePath } or { engine: 'chromium', channel }, received ${describeValue(target)}`]
   const problems: string[] = []
-  for (const key of Object.keys(target)) if (!['engine', 'executablePath', 'headless'].includes(key) && target[key] !== undefined) problems.push(`targets.${name}.${key}: unknown key`)
-  const { engine, executablePath, headless } = target
+  for (const key of Object.keys(target)) if (!targetOnlyKeys.has(key) && target[key] !== undefined) problems.push(keyProblem(`targets.${name}.${key}`, key, leftOutLaunchKeys))
+  const { engine, executablePath, channel, headless } = target
   if (typeof engine !== 'string' || !engines.some((each) => each === engine)) problems.push(`targets.${name}.engine: expected chromium, firefox or webkit, received ${describeValue(engine)}`)
-  if (typeof executablePath !== 'string' || executablePath === '') problems.push(`targets.${name}.executablePath: expected the path of the browser to start, received ${describeValue(executablePath)}`)
+  if (channel !== undefined) {
+    if (executablePath !== undefined) problems.push(`targets.${name}: a target names its browser by executablePath or by channel, not both`)
+    if (engine !== 'chromium') problems.push(`targets.${name}.channel: a channel is Chrome's or Edge's, so its engine is chromium, received ${describeValue(engine)}`)
+    if (typeof channel !== 'string' || !agentChannels.includes(channel)) problems.push(`targets.${name}.channel: expected one of ${agentChannels.join(', ')}, received ${describeValue(channel)}`)
+  } else if (typeof executablePath !== 'string' || executablePath === '') problems.push(`targets.${name}.executablePath: expected the path of the browser to start, received ${describeValue(executablePath)}`)
   if (headless !== undefined && typeof headless !== 'boolean') problems.push(`targets.${name}.headless: expected true or false, received ${describeValue(headless)}`)
   return problems
+}
+
+// An option an agent meets left out is named with why and what to use instead; "unknown key" is left for a name that
+// is nobody's (C-109, C-115, C-118).
+function keyProblem(label: string, key: string, leftOut: Readonly<Record<string, LeftOut>>): string {
+  const named = Object.hasOwn(leftOut, key) ? leftOut[key] : undefined
+  return named === undefined ? `${label}: unknown key` : leftOutLine(label, named)
+}
+
+// A host's own key: a launch option is left out, and a target's key belongs on each target.
+function hostKeyProblem(key: string): string {
+  if (targetOnlyKeys.has(key)) return `${key}: a target takes it, under targets.<name>.${key}`
+  return keyProblem(key, key, leftOutLaunchKeys)
 }
 
 function secretsProblems(secrets: unknown): string[] {
@@ -605,6 +638,21 @@ function definedTimeouts(timeouts: Partial<AgentTimeouts> | undefined): Partial<
 }
 
 // The host's secrets as the runner's filler takes them: a declared secret's origins are the only part it reads.
+/** One owner's redactor: what it learns it hides, and teaches the host's redactor too, which hides every owner's values. */
+class OwnerRedactor extends Redactor {
+  readonly #all: Redactor
+
+  constructor(all: Redactor) {
+    super()
+    this.#all = all
+  }
+
+  override learn(name: string, value: string): void {
+    super.learn(name, value)
+    this.#all.learn(name, value)
+  }
+}
+
 function secretFiller(secrets: AgentSecrets, redactor: Redactor): SecretFiller {
   const values = new Map(Object.entries(secrets.values))
   const declared = new Map<string, LoadedSecret>(
