@@ -1,4 +1,4 @@
-import type { WindowsRecord } from '../../src/browser/electron.ts'
+import type { WindowsRecord } from '../../src/driver/electron.ts'
 import type { FinishedRun } from './cli-harness.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -10,7 +10,7 @@ import { pathToFileURL } from 'node:url'
 import { slug, targetBrowserLogFile } from '../../src/protocol/run-folder.ts'
 import { parse, s } from '../../src/protocol/schema.ts'
 import { variantKey } from '../../src/protocol/variant.ts'
-import { budgets, eventsOf, filesHolding, repositoryRoot, runProject, testNamed, writeProject } from './cli-harness.ts'
+import { assertReleased, assertStdoutIsEvents, budgets, eventsOf, filesHolding, readFinishedRun, repositoryRoot, startRun, testNamed, writeProject } from './cli-harness.ts'
 
 // The windows an Electron app opens after its first, given to a test by page.popup() on a real Electron binary: a window
 // the first window's document opens by window.open, one a link with a target opens, a popup of that popup, and a
@@ -173,7 +173,9 @@ test("page.popup() gives a test the windows an Electron app opens, from its docu
     `No Electron binary at ${electronBinary}. Unpack the darwin-arm64 release of Electron ${electronVersion} into its dist folder with ditto -x -k, or set RETEST_TEST_ELECTRON to an Electron binary, such as the one retest install electron prints.`,
   )
   const root = await writeProject(t, { 'retest.config.ts': config, 'tests/windows.retest.ts': tests })
-  const run = await runProject(t, root, { env: { RETEST_ELECTRON_POPUP_PASSWORD: password }, timeouts: budgets({ action: 5000, assertion: 3000, test: 30_000 }) })
+  const started = await startRun(t, { cwd: root, browser: false, files: [], env: { RETEST_ELECTRON_POPUP_PASSWORD: password }, timeouts: budgets({ action: 5000, assertion: 3000, test: 30_000 }) })
+  const run = await readFinishedRun(started)
+  assertStdoutIsEvents(run)
   const outcome = (name: string) => [testNamed(run, name).status, testNamed(run, name).failure?.class ?? null, testNamed(run, name).failure?.message ?? null]
   const outcomes = Object.fromEntries(Object.values(names).map((name) => [name, outcome(name).slice(0, 2)]))
   assert.deepEqual(
@@ -186,7 +188,8 @@ test("page.popup() gives a test the windows an Electron app opens, from its docu
       [names.unwaited]: ['passed', null],
       [names.early]: ['passed', null],
       [names.secret]: ['failed', 'not_actionable'],
-      [names.goto]: ['error', 'unsupported'],
+      // On the Playwright driver a window opens an address as a browser's page does (C-090), and this one has no server.
+      [names.goto]: ['failed', 'not_actionable'],
     },
     JSON.stringify(Object.fromEntries(Object.values(names).map((name) => [name, outcome(name)])), null, 2),
   )
@@ -247,9 +250,9 @@ test("page.popup() gives a test the windows an Electron app opens, from its docu
   }
 
   // The Electron rule holds in a popup window: no base URL counts, and a file address has no origin.
-  assert.match(testNamed(run, names.secret).failure?.message ?? '', /^Retest did not type the secret "password": the window has not opened a web address yet, and in an Electron app it may be typed only on an origin secretOrigins lists for it/)
+  assert.match(testNamed(run, names.secret).failure?.message ?? '', /^Refused: R1 secret-stays-out\nRetest did not type the secret "password": the window has not opened a web address yet, and in an Electron app it may be typed only on an origin secretOrigins lists for it/)
   assert.deepEqual(filesHolding(run.output, password), [])
-  assert.match(testNamed(run, names.goto).failure?.message ?? '', /^goto\(\) is not available on a window of the Electron app desktop \(target electron\): the app has no address/)
+  assert.match(testNamed(run, names.goto).failure?.message ?? '', /^Could not open https:\/\/example\.test\/: net::ERR_NAME_NOT_RESOLVED/)
 
   // Every window is recorded with the window that opened it, or none for the main process's, and the page it became.
   const records = windowsRecords(run)
@@ -265,17 +268,23 @@ test("page.popup() gives a test the windows an Electron app opens, from its docu
     { window: 2, reachable: true, page: 'desktop/popup-1' },
     { window: 3, reachable: false, opener: 1 },
   ])
-  assert.deepEqual(windowsOf(4), [
-    { window: 1, reachable: true },
-    { window: 2, reachable: false },
-    { window: 3, reachable: false, opener: 1 },
-    { window: 4, reachable: true, opener: 1, page: 'desktop/popup-1' },
-  ])
-  assert.deepEqual(windowsOf(5), [
-    { window: 1, reachable: true },
-    { window: 2, reachable: false },
-    { window: 3, reachable: true, opener: 1, page: 'desktop/popup-1' },
-  ])
+  // The record numbers windows in the order Playwright told of them, which two windows opened close together need not
+  // keep: what each window is holds whatever its number.
+  const unordered = (index: number) => {
+    const [first, ...rest] = windowsOf(index) ?? []
+    const facts = rest.map(({ reachable, opener, page: name }) => JSON.stringify({ reachable, ...(opener === undefined ? {} : { opener }), ...(name === undefined ? {} : { page: name }) }))
+    return { first, numbers: rest.map(({ window }) => window).sort((left, right) => left - right), rest: facts.sort() }
+  }
+  assert.deepEqual(unordered(4), {
+    first: { window: 1, reachable: true },
+    numbers: [2, 3, 4],
+    rest: [{ reachable: false }, { reachable: false, opener: 1 }, { reachable: true, opener: 1, page: 'desktop/popup-1' }].map((facts) => JSON.stringify(facts)).sort(),
+  })
+  assert.deepEqual(unordered(5), {
+    first: { window: 1, reachable: true },
+    numbers: [2, 3],
+    rest: [{ reachable: false }, { reachable: true, opener: 1, page: 'desktop/popup-1' }].map((facts) => JSON.stringify(facts)).sort(),
+  })
   // Every window a test was given closed before the app quit: by close(), or by Retest as the test ended.
   for (const record of records) {
     for (const window of record.windows) if (window.page !== undefined) assert.notEqual(window.closedMs, undefined, `window ${window.window} of launch ${record.launch} closed`)
@@ -290,4 +299,6 @@ test("page.popup() gives a test the windows an Electron app opens, from its docu
     assert.throws(() => process.kill(pid, 0), (error: unknown) => error instanceof Error && 'code' in error && error.code === 'ESRCH', `launch ${pid} is gone`)
   }
   assert.equal(processesNaming(fixtureApp), '', 'no process of the app is left')
+  // What the run left behind is checked last, so a test of the run that went wrong is named before it.
+  await assertReleased(started.retest, run.events, started.output)
 })

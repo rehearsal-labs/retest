@@ -1,4 +1,4 @@
-import type { WindowsRecord } from '../../src/browser/electron.ts'
+import type { WindowsRecord } from '../../src/driver/electron.ts'
 import type { FinishedRun } from './cli-harness.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -8,7 +8,7 @@ import { basename, join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { launchElectron } from '../../src/browser/electron.ts'
+import { launchElectron } from '../../src/driver/playwright/index.ts'
 import { slug, targetBrowserLogFile } from '../../src/protocol/run-folder.ts'
 import { parse, s } from '../../src/protocol/schema.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
@@ -218,11 +218,12 @@ test('an Electron app is driven through the same locators, actions and checks as
     [names.fresh]: ['passed', null],
     [names.secondWindow]: ['passed', null],
     [names.wrong]: ['failed', 'check_failed'],
-    // An operation the target does not have is an error of the test, as it is on a browser.
-    [names.goto]: ['error', 'unsupported'],
+    // An operation the target does not have is an error of the test, as it is on a browser. On the Playwright driver an
+    // Electron window opens an address as a browser's page does (C-090), and this one has no server.
+    [names.goto]: ['failed', 'not_actionable'],
     [names.secret]: ['failed', 'not_actionable'],
     [names.closed]: ['error', 'session_lost'],
-  })
+  }, Object.values(names).map((name) => `${name}: ${testNamed(run, name).failure?.message ?? 'no failure'} (line ${testNamed(run, name).failure?.location?.line ?? '?'})`).join('\n'))
   assert.equal(run.exit.code, 1, `a failed check decides the exit code before the errors do. ${run.stderr}`)
 
   // Diagnostics are collected from the window as from a browser's page: the console lines the window wrote once capture
@@ -261,8 +262,8 @@ test('an Electron app is driven through the same locators, actions and checks as
   assert.ok(screenshot !== undefined, 'the failure has a screenshot of the window')
   assert.deepEqual([...readFileSync(join(run.output, screenshot.path)).subarray(0, 4)], [0x89, 0x50, 0x4e, 0x47])
 
-  assert.match(testNamed(run, names.goto).failure?.message ?? '', /^goto\(\) is not available on the Electron app desktop \(target electron\): the app has no address/)
-  assert.match(testNamed(run, names.secret).failure?.message ?? '', /^Retest did not type the secret "password"/)
+  assert.match(testNamed(run, names.goto).failure?.message ?? '', /^Could not open https:\/\/example\.test\/: net::ERR_NAME_NOT_RESOLVED/)
+  assert.match(testNamed(run, names.secret).failure?.message ?? '', /^Refused: R1 secret-stays-out\nRetest did not type the secret "password"/)
   assert.deepEqual(filesHolding(run.output, password), [], 'the secret reached no file of the run, the app data included')
   assert.match(testNamed(run, names.closed).failure?.message ?? '', /The Electron app closed its first window, which was the test's page; only a window page\.popup\(\) gave the test is still within its reach\.$/)
 
@@ -403,9 +404,13 @@ test('needs the app', async ({ page }) => {
   assert.equal(run.exit.code, 2, run.stderr)
   const needed = testNamed(run, 'needs the app')
   assert.equal(needed.status, 'not_run')
-  // Electron's own build names its binary electron.exe on Windows, and Electron inside Electron.app on macOS.
+  // Electron's own build names its binary electron.exe on Windows, and Electron inside Electron.app on macOS. On Linux the
+  // Playwright driver refuses an Electron target before it looks for the binary (D173).
   const give = process.platform === 'win32' ? "Give the Electron binary: electron.exe in Electron's own build." : 'Give the Electron binary, inside Electron.app on macOS: Electron.app/Contents/MacOS/Electron.'
-  assert.deepEqual(needed.failure, { class: 'setup_failed', message: `No Electron binary at ${missing}. ${give}` })
+  const refused = process.platform === 'linux'
+    ? 'Retest runs the Electron app desktop on macOS and Windows, and not yet on Linux, so it started nothing. Run this target on a Mac or a Windows machine.'
+    : `No Electron binary at ${missing}. ${give}`
+  assert.deepEqual(needed.failure, { class: 'setup_failed', message: refused })
   assert.deepEqual(eventsOf(run.events, 'browser.started'), [], 'nothing was launched in its place')
 })
 
