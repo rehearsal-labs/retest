@@ -1,22 +1,22 @@
-import type { ArchiveEngine, ArchivePin } from '../../src/browser/builds.ts'
+import type { ArchiveEngine, ArchivePin } from '../../src/cli/install/builds.ts'
 import { createHash } from 'node:crypto'
-import { findPin, pinRefusal } from '../../src/browser/builds.ts'
+import { findPin, pinRefusal } from '../../src/cli/install/builds.ts'
 
-// The pinned builds a Windows integration shard prepares, read from the product's own pins: the browser archives and
-// the key of the cache that keeps them. The key names exactly what the cache holds, so a changed pin starts a new
+// The pinned builds a Windows integration shard prepares, read from the product's own pins: the Electron archive and
+// the key of the cache that keeps it. The key names exactly what the cache holds, so a changed pin starts a new
 // cache and never restores an old archive; no version is written a second time in the workflow. Whether a cached
 // archive may be used is the macOS rule, `archiveMatchesPin` in macos-pins.ts.
 
 /** An engine Windows has an archive build of. */
-export type WindowsArchiveEngine = Extract<ArchiveEngine, 'chromium' | 'headless-shell' | 'firefox' | 'electron'>
+export type WindowsArchiveEngine = ArchiveEngine
 
-/** The archive builds each Windows integration shard downloads and installs. WebKit does not run on Windows. */
-export const windowsArchiveEngines: readonly WindowsArchiveEngine[] = ['chromium', 'headless-shell', 'firefox', 'electron']
+/** The archive builds each Windows integration shard downloads and installs. */
+export const windowsArchiveEngines: readonly WindowsArchiveEngine[] = ['electron']
 
 /**
  * The Windows x64 archive pin of `engine`, refused when it is missing or its notices are incomplete.
  *
- * @example windowsArchivePin('firefox').archive.format // 'exe'
+ * @example windowsArchivePin('electron').archive.format // 'zip'
  */
 export function windowsArchivePin(engine: ArchiveEngine): ArchivePin {
   const pin = findPin(engine, 'win-x64')

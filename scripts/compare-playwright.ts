@@ -1,4 +1,4 @@
-import type { CompatibilityCase, DeclaredOutcome } from '../fixtures/playwright-compat/cases.ts'
+import type { CompatibilityCase, DeclaredOutcome, Support } from '../fixtures/playwright-compat/cases.ts'
 import type { RecordedStep, RecordedTest } from '../fixtures/playwright-compat/operations-reporter.ts'
 import type { RetestEvent } from '../src/protocol/events.ts'
 import type { RunResult, TestResult } from '../src/protocol/result.ts'
@@ -232,7 +232,12 @@ export async function comparePlaywright(options: CompareOptions): Promise<Compar
  * what each case declares.
  */
 export function comparisonHolds(comparison: Comparison): boolean {
-  return runProblems(comparison).length === 0 && comparison.verdicts.every((verdict) => verdict.playwrightAsDeclared && verdict.equivalent === verdict.testCase.support.supported)
+  return runProblems(comparison).length === 0 && comparison.verdicts.every((verdict) => verdict.playwrightAsDeclared && verdict.equivalent === claimOf(verdict).supported)
+}
+
+/** What Retest claims for a verdict's case. */
+export function claimOf(verdict: CaseVerdict): Support {
+  return verdict.testCase.support
 }
 
 /**
@@ -481,7 +486,11 @@ function retestIdentity(result: RunResult): { version: string; commit: string; c
   const commit = spawnSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: repositoryRoot, encoding: 'utf8' })
   // Untracked files count: a new source file the run loaded is as much a change as an edited one.
   const status = spawnSync('git', ['status', '--porcelain'], { cwd: repositoryRoot, encoding: 'utf8' })
-  return { version: result.retestVersion, commit: commit.status === 0 ? commit.stdout.trim() : 'unknown', changed: status.status === 0 && status.stdout.trim() !== '' }
+  if (commit.status === 0) return { version: result.retestVersion, commit: commit.stdout.trim(), changed: status.status === 0 && status.stdout.trim() !== '' }
+  // docker/linux/run.sh's image holds no git folder, so the script names the commit, and any changes beyond it.
+  const named = process.env['RETEST_SOURCE_COMMIT'] ?? ''
+  const changes = ' with uncommitted changes'
+  return { version: result.retestVersion, commit: named === '' ? 'unknown' : named.replace(changes, ''), changed: named.endsWith(changes) }
 }
 
 // ---- Reading what each runner wrote ----
@@ -899,8 +908,9 @@ export function renderTable(comparison: Comparison): string {
   const { verdicts } = comparison
   const passing = verdicts.filter((verdict) => verdict.testCase.outcome.status === 'passed')
   const failing = verdicts.filter((verdict) => verdict.testCase.outcome.status === 'failed')
-  const claimed = verdicts.filter((verdict) => verdict.testCase.support.supported)
-  const gaps = verdicts.filter((verdict) => !verdict.testCase.support.supported)
+  const claimOn = (verdict: CaseVerdict): Support => claimOf(verdict)
+  const claimed = verdicts.filter((verdict) => claimOn(verdict).supported)
+  const gaps = verdicts.filter((verdict) => !claimOn(verdict).supported)
   const count = (list: readonly CaseVerdict[], test: (verdict: CaseVerdict) => boolean): string => `${list.filter(test).length} of ${list.length}`
   const total = verdicts.length + unavailableCases.length
   const starter = verdicts.filter((verdict) => verdict.testCase.file === corpusSources.starter.corpusFile).length
@@ -929,7 +939,7 @@ export function renderTable(comparison: Comparison): string {
     '',
     '## Summary',
     '',
-    `- The fixed list holds ${total} cases: ${starter} from the starter, ${total - starter - variants} workflow cases, and ${variants} of those written again in the form a Playwright test most often takes, which Retest refuses. The corpus holds ${verdicts.length}; ${unavailableCases.length} are not in it, and each is a declared gap.`,
+    `- The fixed list holds ${total} cases: ${starter} from the starter, ${total - starter - variants} workflow cases, and ${variants} of those written again in the form a Playwright test most often takes. The corpus holds ${verdicts.length}; ${unavailableCases.length} are not in it, and each is a declared gap.`,
     `- Collected: Playwright ${comparison.playwright.run.collected}, Retest ${comparison.retest.run.collected}.`,
     `- Playwright did what the case declares: ${count(verdicts, (verdict) => verdict.playwrightAsDeclared)}.`,
     `- Retest did what the case declares: ${count(verdicts, (verdict) => verdict.retestAsDeclared)}.`,
@@ -945,7 +955,7 @@ export function renderTable(comparison: Comparison): string {
     '',
     '| Case | Test | Declared | Playwright | Retest | Same file and operations | Failed at the intended check | Equivalent |',
     '| --- | --- | --- | --- | --- | --- | --- | --- |',
-    ...verdicts.map(caseRow),
+    ...verdicts.map((verdict) => caseRow(verdict, claimOn(verdict))),
     '',
     '## Not in the corpus',
     '',
@@ -954,11 +964,12 @@ export function renderTable(comparison: Comparison): string {
     ...unavailableCases.map((unavailable) => `| ${unavailable.id} | ${cell(unavailable.name)} | ${cell(unavailable.reason)} |`),
     '',
   ]
-  const notes = verdicts.filter((verdict) => !verdict.equivalent || !verdict.testCase.support.supported)
+  const notes = verdicts.filter((verdict) => !verdict.equivalent || !claimOn(verdict).supported)
   if (notes.length > 0) {
     lines.push('## Differences', '')
     for (const verdict of notes) {
-      const gap = verdict.testCase.support.supported ? '' : ` Declared gap: ${verdict.testCase.support.gap}`
+      const claim = claimOn(verdict)
+      const gap = claim.supported ? '' : ` Declared gap: ${claim.gap}`
       lines.push(`- ${verdict.testCase.id}, ${verdict.testCase.name}.${gap} ${verdict.problems.join(' ')}`.trimEnd())
     }
     lines.push('')
@@ -976,12 +987,12 @@ export function renderTable(comparison: Comparison): string {
   return `${lines.join('\n')}`
 }
 
-function caseRow(verdict: CaseVerdict): string {
+function caseRow(verdict: CaseVerdict, claim: Support): string {
   const declared = verdict.testCase.outcome.status === 'passed' ? 'passes' : `fails at line ${verdict.intendedLine ?? '?'} in "${verdict.testCase.outcome.step}"`
   const playwright = verdict.playwright === undefined ? 'did not run' : describeObserved(verdict.playwright)
   const retest = verdict.retest === undefined ? 'did not run' : describeObserved(verdict.retest)
   const same = verdict.retained.same ? 'yes' : 'no'
-  const equivalent = verdict.equivalent ? 'yes' : verdict.testCase.support.supported ? 'no' : 'no, declared gap'
+  const equivalent = verdict.equivalent ? 'yes' : claim.supported ? 'no' : 'no, declared gap'
   return `| ${verdict.testCase.id} | ${cell(verdict.testCase.name)} | ${cell(declared)} | ${cell(playwright)} | ${cell(retest)} | ${same} | ${atIntendedCheck(verdict)} | ${equivalent} |`
 }
 
@@ -1013,7 +1024,7 @@ async function main(): Promise<number> {
     process.stdout.write(`wrote ${relative(repositoryRoot, tablePath)}\n`)
   }
   for (const verdict of comparison.verdicts) {
-    const mark = verdict.equivalent ? 'same' : verdict.testCase.support.supported ? 'DIFFERS' : 'gap'
+    const mark = verdict.equivalent ? 'same' : claimOf(verdict).supported ? 'DIFFERS' : 'gap'
     process.stdout.write(`${mark.padEnd(8)}${verdict.testCase.id.padEnd(11)}${verdict.problems.join(' ')}\n`)
   }
   for (const problem of runProblems(comparison)) process.stdout.write(`run     ${problem}\n`)

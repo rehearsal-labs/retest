@@ -2,7 +2,7 @@ name: Ubuntu sandbox
 run-name: Chrome's sandbox on Ubuntu 24.04 at ${{ inputs.ref }}
 
 # On stock Ubuntu 24.04, outside a container, AppArmor refuses the user namespaces Chrome's sandbox needs to a browser
-# no profile names. This proves the way through that Retest prints: install the pinned browser as a user would, see a
+# no profile names. This proves the way through that Retest prints: install Playwright's Chromium as a user would, see a
 # run stop with the commands, apply exactly the commands the message printed, and need the same test to pass with the
 # sandbox on. The test itself reads from /proc that the page's renderers run sandboxed. Started by hand only.
 on:
@@ -19,7 +19,7 @@ permissions:
 
 jobs:
   sandbox:
-    name: Chrome for Testing with its sandbox on, outside a container
+    name: Playwright's Chromium with its sandbox on, outside a container
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -54,25 +54,21 @@ jobs:
           mkdir -p "$RUNNER_TEMP/pack"
           npm pack --pack-destination "$RUNNER_TEMP/pack"
 
-      - name: Install Retest and its pinned Chromium as a user would
+      - name: Install Retest and Playwright's Chromium as a user would
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/project/site"
+          mkdir -p "$RUNNER_TEMP/project/site" "$RUNNER_TEMP/project/tests"
           cd "$RUNNER_TEMP/project"
           npm init --yes > /dev/null
           # A Retest test file is an ES module, as the project `retest init` writes is.
           npm pkg set type=module
           npm install --no-audit --no-fund "$RUNNER_TEMP"/pack/*.tgz
-          npx retest install chromium
-          npx retest install --list --json > builds.json
-          browser="$(node -e '
-            const { builds } = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"))
-            const installed = builds.filter((build) => build.engine === "chromium" && build.state === "installed")
-            if (installed.length !== 1 || installed[0].executablePath === undefined) throw new Error(`Expected one installed Chromium, found ${installed.length}.`)
-            console.log(installed[0].executablePath)
-          ' builds.json)"
-          echo "The browser Retest installed: ${browser}"
-          echo "BROWSER=${browser}" >> "$GITHUB_ENV"
+          npx retest install --with-deps chromium
+          cat > retest.config.ts <<'CONFIG'
+          import { chromium, defineConfig } from '@rehearsal-labs/retest'
+
+          export default defineConfig({ apps: { web: chromium({ baseUrl: 'http://127.0.0.1:4173' }) } })
+          CONFIG
           echo '<!doctype html><title>Sandbox</title><p>A page in a sandboxed renderer</p>' > site/index.html
           cat > serve.mjs <<'SERVE'
           import { readFileSync } from 'node:fs'
@@ -81,7 +77,7 @@ jobs:
           const page = readFileSync(new URL('site/index.html', import.meta.url))
           createServer((request, response) => response.writeHead(200, { 'content-type': 'text/html' }).end(page)).listen(4173, '127.0.0.1')
           SERVE
-          cat > sandbox.retest.ts <<'TEST'
+          cat > tests/sandbox.retest.ts <<'TEST'
           import { readdirSync, readFileSync } from 'node:fs'
           import { expect, test } from '@rehearsal-labs/retest'
 
@@ -137,13 +133,14 @@ jobs:
           server=$!
           curl --silent --show-error --fail --retry 10 --retry-connrefused --retry-delay 1 --output /dev/null http://127.0.0.1:4173/
           status=0
-          npx retest run sandbox.retest.ts --browser "$BROWSER" --base-url http://127.0.0.1:4173 --output "$RUNNER_TEMP/refused" > refused.txt 2>&1 || status=$?
+          npx retest run --output "$RUNNER_TEMP/refused" > refused.txt 2>&1 || status=$?
           kill "$server"
           cat refused.txt
           echo "retest run exited ${status}"
           test "$status" = 2
           # The commands are the lines after the first of the failure's message, as Retest wrote it into the run's
-          # result. They are written to a file and run as they are, never typed again here.
+          # result. They are written to a file and run as they are, never typed again here. The program they name is
+          # the one Playwright started, its headless shell for a headless chromium(), from Playwright's own folder.
           node -e '
             const { readFileSync, realpathSync } = require("node:fs")
             const messages = new Set()
@@ -158,12 +155,14 @@ jobs:
             visit(JSON.parse(readFileSync(process.argv[1], "utf8")))
             if (messages.size !== 1) throw new Error(`Expected one AppArmor message in the result, found ${messages.size}.`)
             const [first, ...commands] = [...messages][0].split("\n")
-            const file = realpathSync(process.argv[2])
-            if (!first.includes(`the two commands below write one for ${file}`)) throw new Error(`The message does not name ${file}: ${first}`)
+            const named = /the two commands below write one for (\S+?)(?:,| and load it)/.exec(first)?.[1]
+            if (named === undefined) throw new Error(`The message names no program: ${first}`)
+            const file = realpathSync(named)
+            if (file !== named || !file.includes("/ms-playwright/")) throw new Error(`The message names ${named}, which is not a Playwright program: ${first}`)
             if (commands.length !== 2) throw new Error(`Expected two commands, found ${commands.length}.`)
             if (!commands[1].endsWith(`/etc/apparmor.d/${file.slice(1).replaceAll("/", ".")}`)) throw new Error(`The last command does not load the profile for ${file}.`)
             console.log(commands.join("\n"))
-          ' "$RUNNER_TEMP/refused/result.json" "$BROWSER" > "$RUNNER_TEMP/printed-commands.sh"
+          ' "$RUNNER_TEMP/refused/result.json" > "$RUNNER_TEMP/printed-commands.sh"
           echo "The commands the message printed:"
           cat "$RUNNER_TEMP/printed-commands.sh"
 
@@ -171,7 +170,7 @@ jobs:
         run: |
           set -euo pipefail
           sh -eux "$RUNNER_TEMP/printed-commands.sh"
-          sudo aa-status | grep -F "$(realpath "$BROWSER")"
+          sudo aa-status | grep -F '/ms-playwright/'
 
       - name: Run the same test again, which must pass with the sandbox on
         run: |
@@ -181,7 +180,7 @@ jobs:
           server=$!
           curl --silent --show-error --fail --retry 10 --retry-connrefused --retry-delay 1 --output /dev/null http://127.0.0.1:4173/
           status=0
-          npx retest run sandbox.retest.ts --browser "$BROWSER" --base-url http://127.0.0.1:4173 --output "$RUNNER_TEMP/passed" > passed.txt 2>&1 || status=$?
+          npx retest run --output "$RUNNER_TEMP/passed" > passed.txt 2>&1 || status=$?
           kill "$server"
           cat passed.txt
           echo "retest run exited ${status}"
