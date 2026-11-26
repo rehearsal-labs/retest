@@ -15,7 +15,7 @@ npm run build    # writes dist/, with the JSON Schemas of events and results
 
 Run the command line from source with `node --conditions=retest-source src/cli/main.ts`, or from the build with `node dist/cli/main.js`.
 
-You need Rust only to change `media/`, the process that records video. It builds with Rust 1.88 or later, and recording also needs ffmpeg on the machine. Run its tests with `cargo test` in that folder.
+You need Rust only to change `media/`, the process that records the screens of phone and Mac apps, or `supervisor/`, which holds what Retest starts on Windows. Both build with Rust 1.88 or later. `media/` runs on macOS and Linux, and needs ffmpeg on the machine. Run a crate's tests with `cargo test` in its folder.
 
 ## Run the checks
 
@@ -31,9 +31,9 @@ npm run test:integration  # real processes and real browsers, one file at a time
 The integration tests launch real browsers and never skip a missing one:
 
 - `RETEST_TEST_BROWSER` is the first browser, or Google Chrome where macOS installs it.
-- `RETEST_TEST_SECOND_BROWSER` is a second, different Chromium build, such as Chrome for Testing.
-- `RETEST_TEST_HEADLESS_SHELL` is Chrome's headless shell of the pinned release, which a headless `chromium()` target runs. `node dist/cli/main.js install chromium` fetches it beside Chrome for Testing and prints its path. The example projects need it. The shell's own comparison with Chrome runs only when `RETEST_TEST_CHROME_FOR_TESTING` is set too, to Chrome for Testing of the same release, which `install chromium` also prints. The Linux image and the macOS and Windows CI set both.
-- The Firefox files need Firefox 158.0.1, on macOS or Windows x64, and the WebKit files WebKit build 2359, on macOS. They read `RETEST_TEST_FIREFOX` and `RETEST_TEST_WEBKIT`, or look where each browser installs. On macOS, `node dist/cli/main.js install firefox webkit` fetches both and prints their paths. On Windows, `node dist/cli/main.js install supervisor firefox` builds the supervisor, then fetches Firefox and prints its path.
+- `RETEST_TEST_SECOND_BROWSER` is a second, different Chromium build, such as Playwright's Chromium.
+- `RETEST_TEST_HEADLESS_SHELL` is Playwright's headless shell, which a headless `chromium()` target runs, and `RETEST_TEST_PLAYWRIGHT_CHROMIUM` Playwright's Chromium of the same release; the shell's comparison with Chromium runs when both are set. `node dist/cli/main.js install chromium` installs both, and `node scripts/ci/playwright-paths.ts` names them in CI. The Linux image and the macOS and Windows CI set both.
+- The Firefox and WebKit files run Playwright's Firefox and WebKit, which `node dist/cli/main.js install firefox webkit` installs.
 - On Windows, the integration files also need the supervisor: run `node dist/cli/main.js install supervisor`, or set `RETEST_SUPERVISOR_BINARY` to a build of `supervisor/`.
 - The iOS simulator and macOS files need Xcode, the simulator runtime, Automation Mode and Screen Recording. They put windows on your screen, so leave the desktop alone while they run.
 
