@@ -139,7 +139,7 @@ test('a secret never reaches the test process, the run folder or the output, and
   const wrongOrigin = testNamed(run, 'a secret is never typed on an origin it is not bound to')
   assert.equal(
     wrongOrigin.failure?.message,
-    `Retest did not type the secret "password": the page is on ${elsewhere.url}, and it may be typed only on ${app.url}. Add the origin to secretOrigins if it belongs there.`,
+    `Refused: R1 secret-stays-out\nRetest did not type the secret "password": the page is on ${elsewhere.url}, and it may be typed only on ${app.url}.\nAdd the origin to secretOrigins if it belongs there.`,
   )
   const afterWrongOrigin = eventsOf(run.events, 'assertion.passed').filter((event) => event.testId === wrongOrigin.testId)
   assert.deepEqual(
@@ -152,7 +152,7 @@ test('a secret never reaches the test process, the run folder or the output, and
   assert.ok(fills.length >= 5)
   for (const fill of fills) assert.deepEqual([fill.valueLength, typeof fill.secret], [undefined, 'string'], 'a secret fill names its secret')
   const refused = eventsOf(run.events, 'action.failed').find((event) => event.testId === wrongOrigin.testId)
-  assert.deepEqual([refused?.secret, refused?.valueLength, refused?.failure.details], ['password', undefined, { origin: elsewhere.url }])
+  assert.deepEqual([refused?.secret, refused?.valueLength, refused?.failure.details], ['password', undefined, { origin: elsewhere.url, rule: 'R1' }])
 
   const log = childLog(run, 'tests/secrets.retest.ts')
   assert.match(log, /the variable in the test process is absent/)

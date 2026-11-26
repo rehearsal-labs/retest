@@ -53,9 +53,9 @@ test('Enter submits a form once, from a field or from the keyboard; Tab and Shif
   assert.deepEqual([covered.status, covered.failure?.class], ['failed', 'not_actionable'])
   assert.equal(
     covered.failure?.message,
-    `Could not press Enter on getByLabel('Note'): the keyboard focus moved to another element, <div data-testid="notice">, before the key arrived. Retest stopped the key before the page received it.`,
+    `Refused: R7 real-input\nCould not press Enter on getByLabel('Note'): the keyboard focus moved to another element, <div data-testid="notice">, before the key arrived. Retest stopped the key before the page received it.\nWait for what moved the keyboard focus, or find the element again.`,
   )
-  assert.deepEqual(covered.failure?.details, { check: 'focused', focus: '<div data-testid="notice">', event: 'keydown' })
+  assert.deepEqual(covered.failure?.details, { check: 'focused', focus: '<div data-testid="notice">', event: 'keydown', rule: 'R7' })
   // The afterEach hooks read the page after the stopped key: the notice holds the focus, and no listener heard a key.
   const afterwards = eventsOf(run.events, 'assertion.passed').filter((event) => event.testId === covered.testId)
   assert.deepEqual(

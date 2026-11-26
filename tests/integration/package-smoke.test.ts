@@ -11,6 +11,7 @@ import {
   exampleFile,
   installedRetest,
   installPacked,
+  linkNodeTypes,
   onlyTest,
   repositoryRoot,
   resultOf,
@@ -30,7 +31,8 @@ const consumerConfig = {
     strict: true,
     noEmit: true,
     skipLibCheck: false,
-    types: [],
+    // Playwright's own declarations, which page.raw() names, need Node's, as a project retest init writes has (D146).
+    types: ['node'],
   },
   include: ['tests'],
 }
@@ -63,6 +65,7 @@ describe('package smoke test', () => {
 
     await writeFile(join(consumer, 'package.json'), `${JSON.stringify({ name: 'retest-consumer', private: true, type: 'module' })}\n`)
     await installPacked(consumer, packed)
+    await linkNodeTypes(consumer)
     await writeFile(join(consumer, 'tsconfig.json'), `${JSON.stringify(consumerConfig, null, 2)}\n`)
     await copyFile(join(repositoryRoot, exampleFile), join(consumer, 'tests/task.retest.ts'))
   })
@@ -76,6 +79,7 @@ describe('package smoke test', () => {
     const outside = published.filter((path) => !path.startsWith('dist/'))
     assert.deepEqual(outside.sort(), [
       'LICENSE',
+      'NOTICE',
       'README.md',
       'media/Cargo.lock',
       'media/Cargo.toml',
@@ -89,7 +93,6 @@ describe('package smoke test', () => {
       'media/src/main.rs',
       'media/src/place.rs',
       'media/src/process_ownership.rs',
-      'media/src/process_ownership_windows.rs',
       'media/src/protocol.rs',
       'media/src/queue.rs',
       'media/src/recording.rs',
@@ -98,15 +101,13 @@ describe('package smoke test', () => {
       'media/src/store.rs',
       'media/src/timeline.rs',
       'package.json',
-      'src/cli/install/licences/webkit/ANGLE-LICENSE.txt',
-      'src/cli/install/licences/webkit/BoringSSL-LICENSE.txt',
-      'src/cli/install/licences/webkit/SOURCE.txt',
-      'src/cli/install/licences/webkit/WebKit-BSD-2-Clause.txt',
-      'src/cli/install/licences/webkit/WebKit-LGPL-2.1.txt',
-      'src/cli/install/licences/webkit/WebRTC-LICENSE.txt',
-      'src/cli/install/licences/webkit/abseil-cpp-LICENSE.txt',
-      'src/cli/install/licences/webkit/libvpx-LICENSE.txt',
-      'src/cli/install/licences/webkit/swiftCompatibilitySpan-LICENSE.txt',
+      'skill/SKILL.md',
+      'skill/references/fix.md',
+      'skill/references/playwright.md',
+      'skill/references/refused.md',
+      'skill/references/rules.md',
+      'skill/references/shape.md',
+      'skill/references/write.md',
       'src/cli/install/media-notices.txt',
       'supervisor/Cargo.lock',
       'supervisor/Cargo.toml',
@@ -125,6 +126,13 @@ describe('package smoke test', () => {
     for (const path of ['dist/index.js', 'dist/index.d.ts', 'dist/cli/main.js', 'dist/runner/child.js']) {
       assert.ok(published.includes(path), `${path} is published`)
     }
+    // Retest's own browser drivers are gone: no code of theirs, no client of Chrome's debugging protocol, of WebDriver
+    // BiDi or of WebKit's inspector, and no browser pins or licence texts of theirs. The Rust shipped is the media
+    // crate, which records phone and Mac apps on macOS and Linux, and the Windows supervisor; neither holds a part
+    // only a browser used, and no binary is shipped.
+    assert.deepEqual(published.filter((path) => /^dist\/browser\/|\/(cdp|firefox|webkit)\//.test(path)), [], "no code of Retest's own browser drivers is published")
+    assert.deepEqual(published.filter((path) => /windows/i.test(path) && path.startsWith('media/')), [], 'the media crate ships no Windows part')
+    assert.deepEqual(published.filter((path) => !path.startsWith('dist/') && !/\.(rs|toml|lock|txt|json|md)$|^(LICENSE|NOTICE|supervisor\/NOTICES)$/.test(path)), [], 'no binary is published')
     for (const path of published.filter((file) => file.endsWith('.js'))) {
       const source = join(repositoryRoot, 'src', path.slice('dist/'.length).replace(/\.js$/, '.ts'))
       assert.ok(existsSync(source), `${path} is built from a source file that still exists`)
@@ -133,13 +141,15 @@ describe('package smoke test', () => {
 
   test('installing it adds no other package', async () => {
     assert.deepEqual(readdirSync(join(consumer, 'node_modules/@rehearsal-labs')), ['retest'])
-    const installed = readdirSync(join(consumer, 'node_modules')).filter((name) => !name.startsWith('.'))
-    assert.deepEqual(installed, ['@rehearsal-labs'])
+    // Retest's one dependency is playwright, at the release the driver is built against, and playwright's own is
+    // playwright-core (D146); neither downloads a browser as it installs.
+    // The harness links Node's types in beside them for the type check (linkNodeTypes); npm installed none of them.
+    const installed = readdirSync(join(consumer, 'node_modules')).filter((name) => !name.startsWith('.') && name !== '@types')
+    assert.deepEqual(installed, ['@rehearsal-labs', 'playwright', 'playwright-core'])
     const manifest: unknown = JSON.parse(await readFile(join(consumer, 'node_modules', packageName, 'package.json'), 'utf8'))
     assert.ok(typeof manifest === 'object' && manifest !== null)
-    for (const key of ['dependencies', 'optionalDependencies']) {
-      assert.equal(Object.hasOwn(manifest, key), false, `the package declares no ${key}`)
-    }
+    assert.deepEqual(Reflect.get(manifest, 'dependencies'), { playwright: '1.65.1' }, 'the package declares playwright alone, pinned')
+    assert.equal(Object.hasOwn(manifest, 'optionalDependencies'), false, 'the package declares no optionalDependencies')
     // The AI SDK adapter's packages, and agent-device for phones driven through it, are peers a project installs only to
     // use them: each is optional, so installing Retest installs none of them, as the listing above shows.
     const peers: unknown = Reflect.get(manifest, 'peerDependencies')
@@ -147,6 +157,23 @@ describe('package smoke test', () => {
     assert.ok(typeof peers === 'object' && peers !== null && typeof meta === 'object' && meta !== null)
     assert.deepEqual(Object.keys(peers).sort(), ['@ai-sdk/anthropic', '@ai-sdk/azure', '@ai-sdk/openai', 'agent-device', 'ai'])
     for (const name of Object.keys(peers)) assert.deepEqual(Reflect.get(meta, name), { optional: true }, `${name} is an optional peer`)
+  })
+
+  test('the installed retest prints the skill it ships, and init copies that skill into a project', async () => {
+    const [retest, ...before] = installedRetest(consumer)
+    const overview = await runProgram(retest, [...before, 'guide'], consumer)
+    assertSucceeded(overview, 'retest guide')
+    assert.match(overview.stdout, /^# Retest\n/)
+    const fix = await runProgram(retest, [...before, 'guide', 'fix'], consumer)
+    assertSucceeded(fix, 'retest guide fix')
+    assert.equal(fix.stdout, await readFile(join(repositoryRoot, 'skill/references/fix.md'), 'utf8'))
+    const project = join(root, 'fresh-project')
+    await mkdir(project, { recursive: true })
+    assertSucceeded(await runProgram(retest, [...before, 'init', '--yes', '--no-install'], project), 'retest init')
+    const shipped = await readFile(join(repositoryRoot, 'skill/SKILL.md'), 'utf8')
+    for (const folder of ['.agents/skills/retest', '.claude/skills/retest']) {
+      assert.equal(await readFile(join(project, folder, 'SKILL.md'), 'utf8'), shipped, folder)
+    }
   })
 
   for (const [name, compiler] of Object.entries(compilers)) {

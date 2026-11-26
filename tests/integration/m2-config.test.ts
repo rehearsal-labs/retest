@@ -38,7 +38,7 @@ test('no config and no --browser is a usage error that says how to go on, and no
     assert.equal(run.stdout, '')
     assert.equal(
       run.stderr,
-      'error: No retest.config.ts here. Run npx retest init to write one, or pass --browser <path> to run without a config.\nSee retest help run.\n',
+      'error: No retest.config.ts here. Run npx retest init to write one, or pass --browser chromium, firefox, webkit or a path to run without a config.\nSee retest help run.\n',
     )
   }
   assert.equal(existsSync(join(root, '.retest')), false, 'nothing was written')
@@ -62,7 +62,8 @@ test('an invalid config is a usage error that names the file and each key at fau
   const named = /^error: (.+) has 4 problems:$/.exec(lines[0] ?? '')?.[1]
   assert.ok(named !== undefined && isAbsolute(named) && basename(named) === 'retest.config.ts', lines[0])
   assert.deepEqual(lines.slice(1, 5).sort(), [
-    '  apps.admin.emulate: expected one of "Pixel 9", "Galaxy S24", "iPhone 17", "iPad Pro 11" or object, received "Pixel 99"',
+    // Retest's own drivers know four phones; the Playwright driver knows Playwright's, and names the nearest (C-076).
+    `  apps.admin.emulate: expected one of Playwright's devices, such as "Pixel 7", or an object, received "Pixel 99". Did you mean "Pixel 9"?`,
     '  apps.web.baseUrl: expected an http or https URL, received "ftp://tasks.example"',
     '  defaultApp: expected one of "web", "admin", received "mobile"',
     '  retries: unknown key',

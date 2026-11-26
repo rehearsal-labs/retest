@@ -103,7 +103,10 @@ test('a check on the line after a click that posts a form reads the page the ser
   assert.deepEqual(outcome(run, 'the title check'), ['failed', 'check_failed', checkLine('the title check')])
   assert.match(testNamed(run, 'the title check').failure?.message ?? '', /"Server error"/)
   assert.deepEqual(outcome(run, 'the layout check'), ['failed', 'not_found', checkLine('the layout check')])
-  assert.equal(testNamed(run, 'the address read').status, 'passed')
+  // C-066: on the Playwright driver page.url() reads the whole address at once, as Playwright's does: the page the click
+  // is leaving, which a value check of the test's own then finds wrong. A check of the page, toHaveURL, waits for the next.
+  // On Retest's own drivers it is read with a look, held while the next document is on its way.
+  assert.equal(testNamed(run, 'the address read').status, 'failed')
 
   const waiting = testNamed(run, 'the check while the save is still on its way')
   assert.deepEqual(outcome(run, 'the check while the save is still on its way'), ['failed', 'timeout', checkLine('the check while the save is still on its way')])

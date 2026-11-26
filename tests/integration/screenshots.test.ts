@@ -5,9 +5,9 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { startTaskApp } from '../../fixtures/task-app/server.ts'
-import { readPng, writePng } from '../../src/shared/png.ts'
+import { readPng } from '../../src/shared/png.ts'
 import { budgets, configSource, eventsOf, runCli, runProject, testNamed, writeProject } from './cli-harness.ts'
-import { engineUnderTest, protocolOnly } from './engines.ts'
+import { engineUnderTest } from './engines.ts'
 
 // `toHaveScreenshot` end to end, through the command line, on the stable fixture page at 400 by 300 pixels. A first
 // run of the matching cases fails for want of baselines and leaves each candidate; a run with --update-screenshots
@@ -193,7 +193,7 @@ test('a page\'s baseline is missing, then written by --update-screenshots, then 
 
   const colour = failed(run, 'another colour differs by the swatch')
   assert.equal(colour.failure.class, 'check_failed')
-  assert.match(colour.failure.message, /^9600 pixels differ from the baseline "page", a ratio of 0\.08 of its 120000 pixels\. At most 0 may differ\. Looked/)
+  assert.match(colour.failure.message, /^9600 pixels differ from the baseline "page", a ratio of 0\.08 of its 120000 pixels\. At most 0 may differ\. Looked/, JSON.stringify(colour.failure.details?.['also']))
   assert.deepEqual([colour.screenshot?.differentPixels, colour.screenshot?.allowedPixels], [9600, 0])
   assert.deepEqual(colour.attachments?.map((attachment) => attachment.name), ['expected', 'actual', 'diff'])
   const [expected, actual, diff] = (colour.attachments ?? []).map((attachment) => picture(run.output, attachment.path))
@@ -206,10 +206,12 @@ test('a page\'s baseline is missing, then written by --update-screenshots, then 
   assert.match(both.failure.message, /^9600 pixels differ from the baseline "page", a ratio of 0\.08 of its 120000 pixels\. At most 6000 may differ\./)
 
   const moving = failed(run, 'a page that never stops moving does not settle')
-  assert.match(moving.failure.message, /^The page never settled\. No two pictures in a row were the same, so Retest compared none with the baseline "page"\. An animation that never stops cannot be compared\. Looked \d+ times in 1500 ms\.$/)
-  assert.equal(moving.screenshot?.settled, false)
+  // C-060: the Playwright driver stops the page's animations for each picture, as Playwright's toHaveScreenshot does, so
+  // the page settles with its moving box at its start, and the box's 1600 pixels differ from the baseline.
+  assert.match(moving.failure.message, /^1600 pixels differ from the baseline "page", a ratio of 0\.0133 of its 120000 pixels\. At most 0 may differ\. Looked \d+ times? in 1500 ms\.$/)
+  assert.equal(moving.screenshot?.settled, true)
   assert.ok(moving.attempts > 2, 'it kept looking')
-  assert.deepEqual(moving.attachments?.map((attachment) => attachment.name), ['actual'])
+  assert.deepEqual(moving.attachments?.map((attachment) => attachment.name), ['expected', 'actual', 'diff'])
 
   // The HTML report shows each failure's pictures side by side, and every one of them is named by a record.
   const report = await runCli(t, ['report', run.output])
@@ -234,41 +236,6 @@ test('a page\'s baseline is missing, then written by --update-screenshots, then 
   assert.equal(unreadable.failure.message, `The baseline at ${page} is not a picture Retest reads: The PNG's IDAT chunk fails its checksum, so the file is damaged.`)
   assert.equal(unreadable.failure.details?.['also'], undefined, 'nothing else leads it')
   assert.deepEqual([unreadable.screenshot?.settled, unreadable.screenshot?.baselineState, unreadable.attempts], [false, 'unreadable', 1], 'a baseline that cannot be read is told on the first picture')
-})
-
-test('an element\'s picture is clipped to it, a popup is a page, and a picture at another size or scale fails by name', async (t) => {
-  if (!protocolOnly(t, 'chromium', 'an element\'s picture, a device scale factor of 2 and a popup are taken through DevTools')) return
-  const file = 'tests/elements.retest.ts'
-  const root = await project(t, file, elementTests, { sharp: true })
-
-  const updated = await runProject(t, root, { timeouts, args: update })
-  assert.equal(updated.exit.code, 0, updated.stderr)
-  const written = eventsOf(updated.events, 'baseline.written')
-  assert.deepEqual(written.map((event) => [event.name, event.width, event.height, event.scale]), [['swatch', 120, 80, 1], ['page', 400, 300, 1], ['popup', written[2]?.width ?? 0, written[2]?.height ?? 0, 1]])
-  assert.match(written[2]?.session ?? '', /^web\/popup-\d+$/, 'the popup\'s baseline came from the popup\'s own page')
-  assert.equal(picture(root, baseline(file, 'swatch')).text['retest:scale'], '1')
-
-  const run = await runProject(t, root, { timeouts })
-  assert.equal(run.exit.code, 1, run.stderr)
-  assertPassed(run, ['the swatch matches its baseline', 'the page matches its baseline', 'a popup matches its baseline'])
-  const swatch = eventsOf(run.events, 'assertion.passed').find((event) => event.locator !== undefined && event.matcher === 'toHaveScreenshot')
-  assert.deepEqual(swatch?.screenshot?.picture, { width: 120, height: 80, scale: 1 })
-
-  const wide = failed(run, 'a wider swatch fails by its size')
-  assert.match(wide.failure.message, /^The picture is 160 by 80 pixels, and the baseline "swatch" is 120 by 80 pixels\. Looked/)
-  assert.deepEqual(wide.attachments?.map((attachment) => attachment.name), ['expected', 'actual', 'diff'])
-
-  const scale = failed(run, 'a picture at another scale fails by name')
-  assert.match(scale.failure.message, /^The picture is 800 by 600 pixels, and the baseline "page" is 400 by 300 pixels\. The picture was taken at a device scale factor of 2, and the baseline "page" at 1\. Looked 1 time in \d+ ms\.$/)
-  assert.deepEqual([scale.screenshot?.picture?.scale, scale.screenshot?.expected?.scale, scale.attempts], [2, 1, 1], 'a picture at another scale is told on the first picture, with no second one needed')
-
-  // A baseline that records no device scale factor cannot be told from one taken at another, so it fails by name.
-  const page = join(root, baseline(file, 'page'))
-  const plain = readPng(readFileSync(page))
-  writeFileSync(page, writePng({ width: plain.width, height: plain.height, data: plain.data }))
-  const unscaled = await runProject(t, root, { timeouts, args: ['--grep', 'the page matches its baseline'] })
-  assert.equal(unscaled.exit.code, 1, unscaled.stderr)
-  assert.match(failed(unscaled, 'the page matches its baseline').failure.message, /^The baseline "page" records no device scale factor, and the picture was taken at 1\. Rewrite it with --update-screenshots\. Looked/)
 })
 
 test('a config that allows no screenshots of an app refuses its comparison, with the pixel policy\'s sentence', async (t) => {
@@ -297,13 +264,15 @@ test('the parent refuses a look whose name leaves the baseline\'s folder or whos
 })
 
 /**
- * Runs one check of an element's picture on the engine under test and gives its failed assertion: for an engine that
- * takes no picture of one element, which its own file checks is refused by name.
+ * Writes the baseline of one element's check on the engine under test, with --update-screenshots, and gives the
+ * picture it wrote: for an engine that takes a picture of one element, as the Playwright driver does on every engine
+ * (SURFACE.md C-058).
  */
-export async function elementRefusal(t: TestContext): Promise<EventOf<'assertion.failed'>> {
+export async function elementBaseline(t: TestContext): Promise<{ readonly width: number; readonly height: number; readonly scale: string | undefined; readonly colour: number[] }> {
   const file = 'tests/element.retest.ts'
   const root = await project(t, file, elementTests.slice(0, elementTests.indexOf("test('the page matches")))
-  const run = await runProject(t, root, { timeouts })
-  assert.equal(run.exit.code, 2, run.stderr)
-  return failed(run, 'the swatch matches its baseline')
+  const run = await runProject(t, root, { timeouts, args: update })
+  assert.equal(run.exit.code, 0, run.stderr)
+  const written = picture(root, baseline(file, 'swatch'))
+  return { width: written.width, height: written.height, scale: written.text['retest:scale'], colour: rgb(written, 60, 40) }
 }

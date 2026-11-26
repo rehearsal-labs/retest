@@ -66,15 +66,32 @@ test('broken application: the same test fails its check on the wrong text, with 
   assert.equal(app.submissions(), 1)
 })
 
-test('zero assertions: a test that only acts fails, and the run cannot pass', async (t) => {
+test('zero assertions: a test that only acts passes with a warning, which fails the run only when asked', async (t) => {
   const app = await openApp(t)
   const run = await runRetest(t, { files: [scenario('zero-assertions')], baseUrl: app.url })
 
-  assert.equal(run.exit.code, 1)
+  assert.equal(run.exit.code, 0, 'a run with warnings and no failure stays green')
   const acted = onlyTest(run)
-  assert.deepEqual([acted.status, acted.assertionCount, acted.failure?.class], ['failed', 0, 'no_assertions'])
+  assert.deepEqual([acted.status, acted.assertionCount, acted.failure], ['passed', 0, undefined])
+  assert.deepEqual(acted.warning, {
+    rule: 'R2',
+    reason: 'no_checks',
+    message: 'Warning: R2 must-check\nThere are no checks in this test.\nAdd an expect() on the page for what the person should see at the end.',
+    location: acted.location,
+  })
+  const finished = onlyEvent(run.events, 'test.finished')
+  assert.deepEqual([finished.failure, finished.warning], [undefined, acted.warning], 'the event carries the warning the result does')
+  assert.deepEqual(resultOf(run).counts, { passed: 1, failed: 0, error: 0, notRun: 0, inconclusive: 0 })
+  assert.equal(resultOf(run).failure, undefined)
   assert.equal(eventsOf(run.events, 'action.completed').length, 3, 'every action still ran')
   assert.equal(app.submissions(), 1)
+
+  const strict = await runRetest(t, { files: [scenario('zero-assertions')], baseUrl: app.url, args: ['--strict'] })
+  assert.equal(strict.exit.code, 2)
+  const result = resultOf(strict)
+  assert.deepEqual([result.status, result.complete, onlyTest(strict).status], ['error', true, 'passed'])
+  assert.deepEqual([result.failure?.class, result.failure?.details], ['no_assertions', { rule: 'R2', warned: 1 }])
+  assert.equal(result.failure?.message, '1 test passed with a warning, and this run is strict. Retest does not accept these tests as proof.')
 })
 
 test('unawaited work: an assertion still looking when the test returns fails the test', async (t) => {

@@ -10,7 +10,6 @@ import { eventArtifactReferences, inventoryArtifacts, resultArtifactReferences }
 import { browserPath } from '../support/test-browser.ts'
 import { openApp } from './browser-harness.ts'
 import { budgets, configSource, eventsOf, filesHolding, readResult, resultOf, runCli, runProject, scratchFolder, testNamed, writeFiles, writeProject } from './cli-harness.ts'
-import { engineAbsence, firefoxPath, testFirefoxRoute, webKitPath } from './engines.ts'
 
 // Files through a whole run: a test file uploads by path and by content, catches a file picker, and waits for downloads,
 // against the task app's files page on Chrome. The events record each step, the run folder keeps each download where its
@@ -130,11 +129,13 @@ test('a run uploads, catches a picker and keeps downloads, and its events and re
   const picker = testNamed(run, names.picker)
   assert.equal(picker.status, 'failed')
   assert.equal(picker.failure?.class, 'not_actionable')
-  assert.equal(picker.failure?.message, "The page opened a file picker as Retest went to click getByRole('button', { name: 'Upload' }), and nothing was waiting for one. Retest closed the picker. To give a picker files, wrap the action that opens it in page.fileChooser(), or call setInputFiles() on the file input.")
+  assert.equal(picker.failure?.message, "Refused: R8 nothing-unasked\nThe page opened a file picker as Retest went to click getByRole('button', { name: 'Upload' }), and nothing was waiting for one. Retest closed the picker.\nTo give a picker files, wrap the action that opens it in page.fileChooser(), or call setInputFiles() on the file input.")
 
   const broken = testNamed(run, names.broken)
   assert.equal(broken.status, 'failed')
-  assert.match(broken.failure?.message ?? '', /^The browser stopped the download of broken\.csv after \d+ of 100000 bytes had arrived, and gives no reason\. Retest saved nothing\.$/)
+  // Playwright tells no bytes of a download, so on its driver the failure says it does not know how much arrived.
+  const stoppedWords = /^The browser stopped the download of broken\.csv(?:, and says neither why nor how much of it had arrived|: .+\. It does not say how much of it had arrived)\. Retest saved nothing\.$/
+  assert.match(broken.failure?.message ?? '', stoppedWords)
   assert.ok(downloads.some((event) => event.testId === broken.testId && event.state === 'canceled'))
 
   const missing = testNamed(run, names.missing)
@@ -158,7 +159,7 @@ test('a run uploads, catches a picker and keeps downloads, and its events and re
   const html = readFileSync(join(run.output, 'report.html'), 'utf8')
   assert.ok(html.includes(`<a href="${flowDownload.path}" download><code>${flowDownload.path}</code></a> · download tasks.csv, ${Buffer.byteLength(TASKS_CSV)} bytes`), 'the report links the download a passing test kept')
   assert.ok(html.includes(`<a href="${kept.path}" download><code>${kept.path}</code></a> · download tasks report.csv`), 'the report of a failing test still links what it downloaded')
-  assert.match(html, /download broken\.csv stopped after \d+ of 100000 bytes/)
+  assert.match(html, /download broken\.csv stopped/)
 })
 
 const engineTests = `import { expect, test } from '@rehearsal-labs/retest'
@@ -177,18 +178,16 @@ for (const app of ['fox', 'kit']) {
 
 `
 
-// Firefox and WebKit are pinned for macOS: elsewhere this case skips by name, as the per-engine suites do.
-const enginesAbsent = engineAbsence('firefox') ?? engineAbsence('webkit') ?? false
-
-// Both take uploads, the picker and downloads: firefox-files.test.ts, firefox-run-files.test.ts and webkit-files.test.ts run them.
-test('Firefox and WebKit find a field by its label beside a submit input, and a file input by its label alone', { skip: enginesAbsent }, async (t) => {
+// Firefox and WebKit run Playwright's own builds on every system, so a target names no program. Both take uploads, the
+// picker and downloads: firefox-run-files.test.ts and the firefox- and webkit-browser-files twins run them.
+test('Firefox and WebKit find a field by its label beside a submit input, and a file input by its label alone', async (t) => {
   const app = await openApp(t)
   const baseUrl = JSON.stringify(app.url)
   const root = await writeProject(t, {
-    'retest.config.ts': configSource(`{ apps: { fox: { browser: 'firefox', executablePath: ${JSON.stringify(firefoxPath())}, baseUrl: ${baseUrl} }, kit: { browser: 'webkit', executablePath: ${JSON.stringify(webKitPath())}, baseUrl: ${baseUrl} } } }`),
+    'retest.config.ts': configSource(`{ apps: { fox: { browser: 'firefox', baseUrl: ${baseUrl} }, kit: { browser: 'webkit', baseUrl: ${baseUrl} } } }`),
     'tests/engines.retest.ts': engineTests,
   })
-  const run = await runProject(t, root, { env: { RETEST_FIREFOX_ROUTE: testFirefoxRoute() } })
+  const run = await runProject(t, root)
   for (const app of ['fox', 'kit']) {
     const labelled = testNamed(run, `${app} finds a field by its label beside a submit input, and a file input by its label alone`)
     assert.equal(labelled.status, 'passed', JSON.stringify(labelled.failure))
@@ -248,7 +247,7 @@ test('a Playwright test file is told a picker was closed and that its uploads ar
   const result = readResult(readFileSync(join(output, resultFile), 'utf8'))
   const tests = result.files.flatMap((file) => file.tests)
   assert.deepEqual(tests.map((each) => [each.name, each.status, each.failure?.class, each.failure?.message]), [
-    ['a picker nobody waited for fails its click', 'failed', 'not_actionable', "The page opened a file picker as Retest went to click getByTestId('upload-button'), and nothing was waiting for one. Retest closed the picker. Retest's Playwright compatibility cannot give a page files yet."],
+    ['a picker nobody waited for fails its click', 'failed', 'not_actionable', "Refused: R8 nothing-unasked\nThe page opened a file picker as Retest went to click getByTestId('upload-button'), and nothing was waiting for one. Retest closed the picker.\nRetest's Playwright compatibility cannot give a page files yet."],
     ['setInputFiles is refused by name', 'error', 'unsupported', "locator.setInputFiles is not supported yet by Retest's Playwright compatibility. Retest reads a path against the test file's folder, and Playwright against the folder it runs in, so a Playwright test file gives no file input files yet."],
   ])
 })

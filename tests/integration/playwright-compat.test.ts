@@ -25,7 +25,7 @@ test.describe('tasks', () => {
   })
 
   test('uses a member Retest does not have yet', async ({ page }) => {
-    await page.getByAltText('Title').fill('x')
+    await page.dragAndDrop('#title', '#save')
   })
 })
 `
@@ -58,8 +58,8 @@ test('a Playwright test file runs unchanged from a bare folder, and what Retest 
   ])
   const [, unsupported] = tests
   assert.equal(unsupported?.failure?.class, 'unsupported')
-  assert.equal(unsupported?.failure?.message, "page.getByAltText is not supported yet by Retest's Playwright compatibility.")
-  const line = spec.split('\n').findIndex((text) => text.includes('getByAltText')) + 1
+  assert.equal(unsupported?.failure?.message, "page.dragAndDrop is not supported yet by Retest's Playwright compatibility.")
+  const line = spec.split('\n').findIndex((text) => text.includes('dragAndDrop')) + 1
   assert.deepEqual([unsupported?.failure?.location?.file, unsupported?.failure?.location?.line], ['tests/tasks.spec.ts', line])
   assert.equal(app.submissions(), 1, 'the passing test saved once, and the refused one sent nothing')
 })
@@ -94,8 +94,8 @@ test('finds inside a list, picks, hovers, moves through history and checks the p
   expect(await page.title()).toBe('Two')
 })
 
-test('a goto option Retest has no answer for fails by name', async ({ page }) => {
-  await page.goto('/lookup/find', { waitUntil: 'networkidle' })
+test('a page member Retest leaves out fails by name', async ({ page }) => {
+  await page.bringToFront()
 })
 
 test('a click option Retest has no answer for fails by name', async ({ page }) => {
@@ -125,7 +125,8 @@ test('a Playwright file using scoped lookups, picks, hover, history and the new 
     tests.map((each) => [each.name, each.status, each.failure?.message]),
     [
       ['finds inside a list, picks, hovers, moves through history and checks the page', 'passed', undefined],
-      ['a goto option Retest has no answer for fails by name', 'error', "page.goto(url, { waitUntil }) is not supported yet by Retest's Playwright compatibility."],
+      // C-157 stays out of 0.6.0 (phase-d-scope.md); goto's options are all Retest's own since lane D6.
+      ['a page member Retest leaves out fails by name', 'error', "page.bringToFront is not supported yet by Retest's Playwright compatibility."],
       ['a click option Retest has no answer for fails by name', 'error', "locator.click({ force }) is not supported yet by Retest's Playwright compatibility."],
       ['the options of a step fail by name', 'error', "test.step(title, body, options) is not supported yet by Retest's Playwright compatibility."],
     ],

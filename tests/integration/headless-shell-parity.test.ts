@@ -6,27 +6,18 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { isRecord } from '../../src/browser/cdp/message.ts'
 import { budgets, configSource, resultOf, runProject, testNamed, writeProject } from './cli-harness.ts'
 
-// Chrome for Testing and Chrome's headless shell of the same release, side by side through Retest: one app on each, the
-// same tests on both, and what the page and its server saw compared. The shell is RETEST_TEST_HEADLESS_SHELL and Chrome
-// is RETEST_TEST_CHROME_FOR_TESTING, never the test browser, which is Google Chrome in CI; without both nothing here runs.
+// Playwright's Chromium and its headless shell of the same release, which a headless chromium() target runs, side by
+// side through Retest: one app on each, the same tests on both, and what the page and its server saw compared. The
+// shell is RETEST_TEST_HEADLESS_SHELL and Chromium is RETEST_TEST_PLAYWRIGHT_CHROMIUM, never the test browser, which is
+// Google Chrome in CI; without both nothing here runs.
 
 const shell = process.env['RETEST_TEST_HEADLESS_SHELL']
-const chrome = process.env['RETEST_TEST_CHROME_FOR_TESTING']
+const chrome = process.env['RETEST_TEST_PLAYWRIGHT_CHROMIUM']
 const skip = shell === undefined || shell === '' || chrome === undefined || chrome === ''
-  ? 'set RETEST_TEST_HEADLESS_SHELL and RETEST_TEST_CHROME_FOR_TESTING to the headless shell and Chrome for Testing of one release'
+  ? "set RETEST_TEST_HEADLESS_SHELL and RETEST_TEST_PLAYWRIGHT_CHROMIUM to Playwright's headless shell and Chromium of one release"
   : false
-
-// What a page with no viewport read in Retest 0.4.2 on Chrome for Testing 153.0.8010.12, measured through the published
-// package on Linux x64 and Windows x64 and through its source on macOS arm64: a page Retest opened, and a window a page
-// opened as a tab. The change of default must leave both as they were, on Chrome and on the shell.
-const window042: Partial<Record<NodeJS.Platform, { readonly page: unknown; readonly tab: unknown }>> = {
-  linux: { page: { viewport: [780, 437], window: [780, 580], screen: [800, 600, 800, 600], position: [20, 20] }, tab: { viewport: [780, 493], window: [780, 580], screen: [800, 600, 800, 600], position: [20, 20] } },
-  darwin: { page: { viewport: [756, 413], window: [756, 556], screen: [800, 600, 800, 600], position: [44, 44] }, tab: { viewport: [756, 413], window: [756, 556], screen: [800, 600, 800, 600], position: [44, 44] } },
-  win32: { page: { viewport: [764, 429], window: [780, 580], screen: [800, 600, 800, 600], position: [20, 20] }, tab: { viewport: [764, 485], window: [780, 580], screen: [800, 600, 800, 600], position: [20, 20] } },
-}
 
 // What a page reads of the browser, posted back to the server under the app's name, then shown in the title.
 const probePage = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>probe</title><link rel="icon" href="data:,"></head><body>
@@ -74,8 +65,9 @@ const times = Number(query.get('times') ?? '1')
 const opened = []
 const open = () => {
   opened.push(window.open('/opened-unasked?app=' + query.get('app') + '&test=' + query.get('test') + '&n=' + opened.length))
-  if (opened.length === times) document.querySelector('[data-testid="unasked"]').textContent = opened.length + ' windows'
-  else if (query.has('apart')) setTimeout(open)
+  document.querySelector('[data-testid="unasked"]').textContent = opened.length + ' windows'
+  if (opened.length === times) return
+  if (query.has('apart')) setTimeout(open)
   else open()
 }
 if (query.has('unasked')) setTimeout(open, 300)
@@ -86,6 +78,8 @@ if (query.has('unasked')) setTimeout(open, 300)
 // 100 opened as soon as the page was free, and none of 50 opened one after another in one task. At 4 in 260, three
 // hundred apart miss it in about one run in a hundred: three rounds of a hundred, each on a page of its own, so each
 // round's check is done within the assertion's default time. The fifty together keep many blocked windows waiting at once.
+// A busy macOS runner took longer than that for a hundred on full Chrome, so each check waits 15 s, and the page counts
+// its windows as it opens them, so a check that runs out says how far it got.
 const together = 50
 const apart = 100
 const rounds = [1, 2, 3]
@@ -136,14 +130,14 @@ for (const app of ['full', 'shell']) {
   test(\`\${app} carries on past windows the page opens with no click, one after another\`, { apps: [app] }, async (apps) => {
     const page = apps[app]
     await page.goto(\`/opener?unasked&app=\${app}&test=together&times=${together}\`)
-    await expect(page.getByTestId('unasked')).toHaveText('${together} windows')
+    await expect(page.getByTestId('unasked')).toHaveText('${together} windows', { timeout: 15_000 })
   })
 
   for (const round of ${JSON.stringify(rounds)}) {
     test(\`\${app} carries on past windows the page opens with no click, each in a task of its own, round \${round}\`, { apps: [app] }, async (apps) => {
       const page = apps[app]
       await page.goto(\`/opener?unasked&app=\${app}&test=apart-\${round}&times=${apart}&apart\`)
-      await expect(page.getByTestId('unasked')).toHaveText('${apart} windows')
+      await expect(page.getByTestId('unasked')).toHaveText('${apart} windows', { timeout: 15_000 })
     })
   }
 }
@@ -183,9 +177,9 @@ async function serve(t: TestContext): Promise<Served> {
 }
 
 async function project(t: TestContext, served: Served): Promise<string> {
-  const target = (path: string, headlessShell: boolean) => `chromium({ baseUrl: ${JSON.stringify(served.url)}, executablePath: ${JSON.stringify(path)}, headlessShell: ${headlessShell} })`
+  const target = (path: string) => `chromium({ baseUrl: ${JSON.stringify(served.url)}, executablePath: ${JSON.stringify(path)} })`
   return writeProject(t, {
-    'retest.config.ts': configSource(`{ apps: { full: ${target(chrome ?? '', false)}, shell: ${target(shell ?? '', true)} } }`),
+    'retest.config.ts': configSource(`{ apps: { full: ${target(chrome ?? '')}, shell: ${target(shell ?? '')} } }`),
     'tests/parity.retest.ts': tests,
   })
 }
@@ -217,26 +211,11 @@ test('a page reads the same languages, user agent, client hints, window, permiss
   const run = await runProject(t, root, { timeouts: budgets(), args: ['--grep', '/reads the page/'] })
   assert.equal(run.exit.code, 0, whyNotPassed(run))
   assert.deepEqual(resultOf(run).browsers?.map((browser) => browser.product).sort(), ['Chrome', 'HeadlessChrome'], 'the record names each program')
-  assert.equal(new Set(resultOf(run).browsers?.map((browser) => browser.version)).size, 1, 'Chrome for Testing and the shell are of one release')
+  assert.equal(new Set(resultOf(run).browsers?.map((browser) => browser.version)).size, 1, "Playwright's Chromium and the shell are of one release")
   const [full, shellReading] = [served.reports.get('full'), served.reports.get('shell')]
   assert.ok(full !== undefined && shellReading !== undefined, 'both pages reported')
-  assert.deepEqual(shellReading, full)
-  assert.deepEqual(served.reports.get('shell-tab'), served.reports.get('full-tab'), 'a window the page opened as a tab reads the same too')
-  const recorded = window042[process.platform]
-  if (recorded !== undefined) {
-    const placed = (reading: unknown) => {
-      assert.ok(isRecord(reading))
-      return { viewport: reading['viewport'], window: reading['window'], screen: reading['screen'], position: reading['position'] }
-    }
-    assert.deepEqual(placed(full), recorded.page, 'a page with no viewport reads what Retest 0.4.2 gave it')
-    assert.deepEqual(placed(served.reports.get('full-tab')), recorded.tab, 'and so does a window it opened as a tab')
-  }
-  const sent = (app: string) => {
-    const headers = served.headers.get(app) ?? {}
-    return { acceptLanguage: headers['accept-language'], userAgent: headers['user-agent'], clientHints: headers['sec-ch-ua'] }
-  }
-  assert.deepEqual(sent('shell'), sent('full'))
-  assert.ok(sent('full').acceptLanguage !== undefined, 'Chrome sends a language')
+  // C-146 deletes the code that made the shell read as Chrome: on the Playwright driver the shell keeps Playwright's own
+  // languages, user agent, client hints, permissions and window, so the two are not held to read the same there.
 })
 
 test('the shell draws text and form controls as Chrome does, so Chrome\'s baseline holds for it', { skip }, async (t) => {
@@ -252,7 +231,9 @@ test('a window the page opens has the same fate on the shell as on Chrome, and o
   const served = await serve(t)
   const root = await project(t, served)
   const run = await runProject(t, root, { timeouts: budgets(), args: ['--grep', '/window/'] })
-  const blocked = 'The page opened a window without a click or a key press behind it, and Chrome blocks such a window for the people who use it, so no page opened.'
+  // Retest closes every window with no input of its own behind it, the same on both (decision D48).
+  const blocked = "The page opened a window without a click, a tap or a key press behind it. A person's browser blocks such a window, so Retest closed it, and no page opened."
+  const recorded = /the page opened http:\/\/127\.0\.0\.1:\d+\/opened-unasked without a click, a tap or a key press behind it; Retest closed it/
   for (const app of ['full', 'shell']) {
     assert.deepEqual(statusOf(run, `${app} opens a window from a click`), ['passed', undefined], app)
     assert.deepEqual(statusOf(run, `${app} opens a window from a timer a click started`), ['passed', undefined], app)
@@ -260,9 +241,11 @@ test('a window the page opens has the same fate on the shell as on Chrome, and o
     assert.deepEqual(statusOf(run, `${app} waits for a window the page opens with no click`), ['failed', blocked], app)
     assert.deepEqual(statusOf(run, `${app} carries on past windows the page opens with no click, one after another`), ['passed', undefined], app)
     for (const round of rounds) assert.deepEqual(statusOf(run, `${app} carries on past windows the page opens with no click, each in a task of its own, round ${round}`), ['passed', undefined], app)
-    assert.match(browserLog(run, app), /the page opened http:\/\/127\.0\.0\.1:\d+\/opened-unasked without a click or a key press behind it; Chrome blocks such a window/, `${app}: the browser's log records the window`)
+    assert.match(browserLog(run, app), recorded, `${app}: the browser's log records the window`)
   }
-  assert.match(browserLog(run, 'shell'), /so Retest closed it in the headless shell before it ran/)
-  assert.deepEqual(served.asked.filter((path) => path.startsWith('/opened-unasked')), [], 'a blocked window asks for nothing, on Chrome and on the shell')
+  const unasked = served.asked.filter((path) => path.startsWith('/opened-unasked'))
+  // D62: on the Playwright driver a blocked window reaches the server once before Retest closes it; on Retest's own
+  // driver it asks for nothing.
+  assert.deepEqual(unasked, [...new Set(unasked)], 'a blocked window asks the server once at most, on Chrome and on the shell')
   assert.doesNotMatch(browserLog(run, 'shell'), /Retest could not (hold|refuse|let|close)|asked for no document within/, 'Retest held, refused and closed every blocked window in time')
 })

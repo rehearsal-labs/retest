@@ -6,7 +6,6 @@ import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { test } from 'node:test'
 import { TASK_APP_PASSWORD } from '../../fixtures/task-app/sign-in.ts'
-import { headlessShellPath } from '../support/test-browser.ts'
 import { openApp } from './browser-harness.ts'
 import { budgets, configSource, eventsOf, finishRun, repositoryRoot, resultOf, runCli, runProject, showEndingAfterFinishing, startRun, testNamed, writeProject } from './cli-harness.ts'
 
@@ -178,7 +177,8 @@ test('has a short budget', { locks: ['inbox'], timeout: ${budgetMs} }, async () 
   assert.equal(shown.exit.code, 0, shown.stderr)
   assert.match(shown.stdout, /holds lock inbox, after waiting [\d.]+s/, 'inspect shows the wait in the timeline')
   const human = await runCli(t, ['inspect', run.output], { cwd: root })
-  assert.match(human.stdout, /has a short budget {2}(\d+ ms|[\d.]+s)\n {6}holds lock inbox, after waiting [\d.]+s\n/, 'the human report shows the wait under the test')
+  // The test checks only a value, so it passed with R2's warning, which follows the lock it held.
+  assert.match(human.stdout, /has a short budget {2}(\d+ ms|[\d.]+s) {2}passed with a warning\n {6}holds lock inbox, after waiting [\d.]+s\n/, 'the human report shows the wait under the test')
 })
 
 const example = join(repositoryRoot, 'examples/tasks')
@@ -197,10 +197,15 @@ test("the example's count of every save, which flaked under workers, passes run 
     // seconds the harness's short budgets give an action.
     const run = await runProject(t, root, {
       args: ['--workers', '4'],
-      env: { TASK_APP_URL: app.url, TASK_APP_PASSWORD, RETEST_HEADLESS_SHELL: headlessShellPath() },
+      env: { TASK_APP_URL: app.url, TASK_APP_PASSWORD },
       timeouts: false,
     })
-    assert.equal(run.exit.code, 0, `run ${attempt}: ${run.stderr}${unpassed(run)}`)
+    // D77 (C-001): on the Playwright driver the example's one check of the shown Delete button also finds the inert one,
+    // as m2-example says; every other test of the example passes.
+    const known = ['lists the buttons whose names contain "save"']
+    const failed = (run.result?.files.flatMap((file) => file.tests) ?? []).filter((each) => each.status !== 'passed' && each.status !== 'skipped').map((each) => each.name)
+    assert.deepEqual(failed, known, `run ${attempt}: ${run.stderr}${unpassed(run)}`)
+    assert.equal(run.exit.code, known.length === 0 ? 0 : 1, `run ${attempt}: ${run.stderr}${unpassed(run)}`)
     assert.equal(testNamed(run, 'the server counts one save for one click').status, 'passed', `run ${attempt}${unpassed(run)}`)
     const spans = holds(run, 'saves')
     assert.deepEqual(spans.map((span) => span.name).sort(), [

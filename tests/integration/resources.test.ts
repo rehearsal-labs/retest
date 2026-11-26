@@ -143,7 +143,8 @@ process.stdout.write(JSON.stringify({ exitCode: result.exitCode, peak: peak.host
   for (const each of testsOf(run)) assert.deepEqual(each.execution?.sessions.map((session) => session.resource).filter((resource) => resource !== 'browser-context'), [], 'every Chrome session is a browser context')
 
   const report = await inspect(t, root, run)
-  assert.match(report, /b has a short budget {2}(\d+ ms|[\d.]+s)\n {6}holds lock inbox, after waiting [\d.]+s\n {6}held by tests\/a\.retest\.ts > a holds the inbox\n/)
+  // b checks only a value, so it passed with R2's warning, which follows the lock it held and who held it.
+  assert.match(report, /b has a short budget {2}(\d+ ms|[\d.]+s) {2}passed with a warning\n {6}holds lock inbox, after waiting [\d.]+s\n {6}held by tests\/a\.retest\.ts > a holds the inbox\n/)
 })
 
 test('a test whose reservation runs out of time ends setup_failed, naming what it waited for and who held it', async (t) => {
@@ -169,7 +170,10 @@ process.stdout.write(JSON.stringify({ exitCode: result.exitCode, after: { host: 
   assert.match(refused.failure?.message ?? '', /^Not run: 1 session for "agent-1" did not come free within 800 ms\. When it gave up, "agent-1" held 1 of 1 and the host 1 of 1\.$/)
   assert.equal(refused.failure?.details?.['waitedFor'], '1 session of agent-1')
   assert.equal(refused.failure?.details?.['heldBy'], ran.testId)
-  assert.ok(Number(refused.failure?.details?.['waitedMs']) >= 800)
+  // The wait is Node's 800 ms timer, which runs on libuv's clock of whole milliseconds, so on performance.now()'s finer
+  // clock it can fire up to a millisecond early, and the rounded time then reads 799 (once on the build machine).
+  const waitedMs = Number(refused.failure?.details?.['waitedMs'])
+  assert.ok(waitedMs >= 799, `the session wait gave up after ${waitedMs} ms, where its time was 800 ms`)
   assert.equal(refused.durationMs, 0, 'a test that never got what it needed took no time of its own')
   assert.deepEqual(ofAttempt(run.events, 'session.reserved', refused.attemptId), [], 'it reserved nothing')
   assert.equal((await holders(app.url, 'only')).most, 1)

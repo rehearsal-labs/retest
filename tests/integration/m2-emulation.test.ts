@@ -1,16 +1,14 @@
+import type { Emulation } from '../../src/protocol/emulation.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { emulationFor } from '../../src/config/devices.ts'
+import { playwrightDevice } from '../../src/driver/playwright/browsers-context.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
-import { browserPath, openApp } from './browser-harness.ts'
+import { openApp } from './browser-harness.ts'
 import {
-  assertSucceeded,
-  browserVersion,
   budgets,
   configSource,
   eventsOf,
   runCli,
-  runProgram,
   runProject,
   secondBrowserPath,
   testNamed,
@@ -20,27 +18,29 @@ import {
 // Acceptance check 6: emulation sets the screen, the user agent and touch, tap() works, and every report says
 // the target is emulated. Emulation is desktop Chrome pretending, never a real device.
 
-async function chromeVersion(): Promise<string> {
-  // Chrome on Windows has no `--version`: it opens a browser that never exits, so there the version is the file's own.
-  if (process.platform === 'win32') return browserVersion(browserPath())
-  const printed = await runProgram(browserPath(), ['--version'], process.cwd())
-  assertSucceeded(printed, 'chrome --version')
-  const version = /(\d+\.\d+\.\d+\.\d+)/.exec(printed.stdout)?.[1]
-  assert.ok(version !== undefined, `a version in ${printed.stdout}`)
-  return version
+// Playwright's user agent option leaves the browser's client hints as Chromium tells them, and no rule of Retest's says
+// otherwise (design rule 1).
+const clientHints = '/Chromium/'
+
+// The Pixel 9 a target names, as Playwright's devices have it (C-076).
+async function pixelNine(): Promise<Emulation> {
+  const device = await playwrightDevice('Pixel 9')
+  assert.ok(device !== undefined, "Playwright's devices hold a Pixel 9")
+  return device.emulation
 }
 
-function deviceTests(pixelUserAgent: string): string {
+function deviceTests(pixel: Emulation): string {
+  const pixelUserAgent = pixel.userAgent ?? ''
   return `import { expect, test } from '@rehearsal-labs/retest'
 
 test('the phone has the screen, the user agent and the touch screen of a Pixel 9', { apps: ['phone'] }, async ({ phone }) => {
   await phone.goto('/device')
-  await expect(phone.getByTestId('width')).toHaveText('412')
-  await expect(phone.getByTestId('pixel-ratio')).toHaveText('2.625')
+  await expect(phone.getByTestId('width')).toHaveText('${pixel.viewport.width}')
+  await expect(phone.getByTestId('pixel-ratio')).toHaveText('${pixel.deviceScaleFactor}')
   await expect(phone.getByTestId('touch')).toHaveText('true')
   await expect(phone.getByTestId('user-agent')).toHaveText(${JSON.stringify(pixelUserAgent)})
   await expect(phone.getByTestId('user-agent-header')).toHaveText(${JSON.stringify(pixelUserAgent)})
-  await expect(phone.getByTestId('client-hints')).toHaveText('')
+  await expect(phone.getByTestId('client-hints')).toHaveText(${clientHints})
   await phone.getByRole('button', { name: 'Touch me' }).tap()
   await expect(phone.getByTestId('touch-events')).toHaveText('touchstart touchend click:touch')
 })
@@ -79,8 +79,7 @@ test('fails on the phone', { apps: ['phone'] }, async ({ phone }) => {
 
 test('emulation applies the screen, user agent and touch, tap works, and every report marks the target emulated', async (t) => {
   const app = await openApp(t)
-  const version = await chromeVersion()
-  const pixel = emulationFor('Pixel 9', version)
+  const pixel = await pixelNine()
   const baseUrl = JSON.stringify(app.url)
   const root = await writeProject(t, {
     'retest.config.ts': configSource(`{
@@ -95,7 +94,7 @@ test('emulation applies the screen, user agent and touch, tap works, and every r
   },
   defaultApp: 'desktop',
 }`),
-    'tests/devices.retest.ts': deviceTests(pixel.userAgent ?? ''),
+    'tests/devices.retest.ts': deviceTests(pixel),
     'tests/fails.retest.ts': failingTest,
   })
 

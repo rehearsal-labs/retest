@@ -6,6 +6,22 @@ import { budgets, configSource, eventsOf, resultOf, runProject, testNamed, write
 // Acceptance check 3: role, label and text locators, through test files run by the command line in real Chrome,
 // against the conformance page `fixtures/task-app/locators-page.ts`.
 
+// On the Playwright driver labels and the order of matches are Playwright's (SURFACE C-001, C-003, C-170): getByLabel
+// reads a <label>, aria-label and aria-labelledby, never a title or a placeholder, finds a button its aria-label names and
+// a hidden field, and the matches of a role in an open shadow root come after those of the document.
+const titleAndPlaceholder = `  await expect(page.getByLabel('Search tasks')).toHaveCount(0)
+  await expect(page.getByLabel('City')).toHaveCount(0)`
+const emailField = `  await expect(page.getByLabel('Email')).toHaveCount(2)
+  await expect(page.getByLabel('Email').first()).toHaveValue('email by label for')`
+const emails = 3
+const hiddenFields = 1
+const trees = `['one', 'three', 'two']`
+// Playwright's role finder leaves out what aria-hidden, display, hidden and visibility hide, but not what inert hides
+// (SURFACE C-001), so the inert Delete button is a second match there.
+const deletes = `  await expect(page.getByRole('button', { name: 'Delete' })).toHaveText(['shown', 'inert'])
+  await page.getByRole('button', { name: 'Delete' }).first().click()`
+const deleteClicked = { by: 'role', role: 'button', name: 'Delete', pick: 'first' }
+
 const locatorTests = `import { expect, test } from '@rehearsal-labs/retest'
 
 test.beforeEach(async ({ page }) => {
@@ -26,8 +42,7 @@ test('role matches the whole name Chrome computes, case and all, and any part wi
 })
 
 test('role leaves out aria-hidden, undisplayed, hidden, invisible and inert elements', async ({ page }) => {
-  await expect(page.getByRole('button', { name: 'Delete' })).toHaveText('shown')
-  await page.getByRole('button', { name: 'Delete' }).click()
+${deletes}
 })
 
 test('a locator is found again for each command, so a renamed button is found by its new name', async ({ page }) => {
@@ -37,16 +52,15 @@ test('a locator is found again for each command, so a renamed button is found by
 })
 
 test('label finds a form control by label for, a wrapping label, aria-labelledby, aria-label, title and placeholder', async ({ page }) => {
-  await expect(page.getByLabel('Email')).toHaveValue('email by label for')
+${emailField}
   await expect(page.getByLabel('email')).toHaveValue('email in lower case')
   await expect(page.getByLabel('Full name')).toHaveValue('name by wrapping label')
   await expect(page.getByLabel('Notes')).toHaveValue('notes by aria-labelledby')
   await expect(page.getByLabel('Phone')).toHaveValue('phone by aria-label')
-  await expect(page.getByLabel('Search tasks')).toHaveValue('search by title')
-  await expect(page.getByLabel('City')).toHaveValue('city by placeholder')
+${titleAndPlaceholder}
   await expect(page.getByLabel('Size')).toHaveValue('Large')
-  await expect(page.getByLabel('EMAIL', { exact: false })).toHaveCount(2)
-  await expect(page.getByLabel('Hidden field')).toHaveCount(0)
+  await expect(page.getByLabel('EMAIL', { exact: false })).toHaveCount(${emails})
+  await expect(page.getByLabel('Hidden field')).toHaveCount(${hiddenFields})
   await page.getByLabel('Phone').fill('555 0100')
   await expect(page.getByLabel('Phone')).toHaveValue('555 0100')
 })
@@ -63,7 +77,7 @@ test('text finds the innermost element whose whole text matches, skipping script
 })
 
 test('locators find through an open shadow root and stay out of the frames a page holds', async ({ page }) => {
-  await expect(page.getByRole('button', { name: 'tree', exact: false })).toHaveText(['one', 'two', 'three'])
+  await expect(page.getByRole('button', { name: 'tree', exact: false })).toHaveText(${trees})
   await expect(page.getByText('two')).toHaveCount(1)
   await expect(page.getByText('Framed text')).toHaveCount(0)
   await expect(page.getByText('framed')).toHaveCount(0)
@@ -111,7 +125,7 @@ test('role, label and text locators follow their rules in real Chrome, and ambig
   assert.match(role?.failure.message ?? '', /^Could not click getByRole\('button', \{ name: 'save', exact: false \}\): it matches 3 elements/)
   assert.ok((role?.durationMs ?? Infinity) < 1000, `an ambiguous role took ${role?.durationMs} ms`)
   const label = failed.find((event) => event.locator?.by === 'label')
-  assert.equal(label?.failure.message, "Could not fill getByLabel('EMAIL', { exact: false }): it matches 2 elements, and a locator must match exactly one. Retest did not fill any of them.")
+  assert.equal(label?.failure.message, `Could not fill getByLabel('EMAIL', { exact: false }): it matches ${emails} elements, and a locator must match exactly one. Retest did not fill any of them.`)
   assert.ok((label?.durationMs ?? Infinity) < 1000, `an ambiguous label took ${label?.durationMs} ms`)
   const text = testNamed(run, 'an action on text that matches nothing fails when the action budget runs out')
   assert.match(text.failure?.message ?? '', /getByText\('Welcome'\).*no element matched within 1500 ms/s)
@@ -120,7 +134,7 @@ test('role, label and text locators follow their rules in real Chrome, and ambig
   assert.deepEqual(
     completed.map((event) => [event.command, event.locator]),
     [
-      ['click', { by: 'role', role: 'button', name: 'Delete' }],
+      ['click', deleteClicked],
       ['click', { by: 'role', role: 'button', name: 'Start' }],
       ['fill', { by: 'label', text: 'Phone' }],
     ],

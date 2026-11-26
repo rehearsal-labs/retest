@@ -169,7 +169,8 @@ test('looks inside a frame of the window', async ({ page }) => {
   const root = await writeProject(t, { 'retest.config.ts': config, 'tests/frame.retest.ts': tests })
   const run = await runProject(t, root, { timeouts: budgets({ test: 20_000 }) })
   const refused = testNamed(run, 'looks inside a frame of the window')
-  assert.deepEqual([run.exit.code, refused.status, refused.failure?.class], [2, 'error', 'unsupported'], JSON.stringify(refused))
-  assert.equal(refused.failure?.message, "Retest looks inside frames on Chrome and Chromium only, and not on the window of the Electron app desktop yet, so it sent nothing for frame(locator('iframe')).getByRole('button', { name: 'Pay' }).")
-  assert.deepEqual(refused.failure?.details, { inputSent: false })
+  // On the Playwright driver an Electron window's frames are found as a browser page's are (C-036, filled), so a
+  // window with no frame finds none, and nothing is sent.
+  assert.deepEqual([run.exit.code, refused.status, refused.failure?.class], [1, 'failed', 'not_found'], JSON.stringify(refused))
+  assert.match(refused.failure?.message ?? '', /^Could not click frame\(locator\('iframe'\)\)\.getByRole\('button', \{ name: 'Pay' \}\): no element matched within \d+ ms\. frame\(locator\('iframe'\)\) found no frame\.$/)
 })

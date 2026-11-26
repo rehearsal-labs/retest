@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { compatibilityCases } from '../../fixtures/playwright-compat/cases.ts'
-import { comparePlaywright, pinnedPlaywright, renderTable, runProblems } from '../../scripts/compare-playwright.ts'
+import { claimOf, comparePlaywright, pinnedPlaywright, renderTable, runProblems } from '../../scripts/compare-playwright.ts'
 import { browserPath } from './browser-harness.ts'
 import { scratchFolder } from './cli-harness.ts'
 
@@ -33,7 +33,9 @@ test('every case the Playwright table declares supported runs under Retest as un
   assert.equal(comparison.retest.run.runFailure, undefined, "Retest's run did not fail outside a test")
   assert.equal(comparison.retest.run.exitCode, comparison.playwright.run.exitCode, 'Retest exits as Playwright does')
   for (const verdict of comparison.verdicts) {
-    const { id, support } = verdict.testCase
+    // Lane D3: a case may claim otherwise on Retest's own drivers until they go in this release.
+    const { id } = verdict.testCase
+    const support = claimOf(verdict)
     const why = verdict.problems.join(' ')
     assert.ok(verdict.playwrightAsDeclared, `${id}: Playwright did not do what the case declares, so the case is wrong. ${why}`)
     if (support.supported) assert.ok(verdict.equivalent, `${id} is declared supported, and the two runs differ. ${why}`)

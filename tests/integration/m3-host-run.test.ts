@@ -11,7 +11,6 @@ import { after, before, describe, test } from 'node:test'
 import { PROXY_HEADER, startProxy } from '../../fixtures/proxy/server.ts'
 import { TASK_APP_PASSWORD } from '../../fixtures/task-app/sign-in.ts'
 import { tempFolder } from '../support/temp-folder.ts'
-import { headlessShellPath } from '../support/test-browser.ts'
 import { openApp } from './browser-harness.ts'
 import {
   childLog,
@@ -73,7 +72,7 @@ describe('a host-style run', () => {
     const started = await startHost(t, {
       cwd: project,
       command: [process.execPath, 'host.ts', opened.url, proxy.url, outbox],
-      env: { HOST_PASSWORD: TASK_APP_PASSWORD, HOST_TOKEN: hostToken, RETEST_HEADLESS_SHELL: headlessShellPath() },
+      env: { HOST_PASSWORD: TASK_APP_PASSWORD, HOST_TOKEN: hostToken },
     })
     return { app: opened, proxy, project, started }
   }
@@ -116,13 +115,11 @@ describe('a host-style run', () => {
     assert.deepEqual(runStarted.files, [file])
     assertFolderReadBack(run)
 
-    // One app on the headless shell a headless chromium() target runs, through the fixture proxy, which the app
-    // requires for every request.
+    // One app on the headless shell Playwright picks for a headless chromium() target, through the fixture proxy, which
+    // the app requires for every request.
     const browsers = eventsOf(run.events, 'browser.started')
-    assert.deepEqual(
-      browsers.map((event) => [event.executablePath, event.target?.proxy]),
-      [[headlessShellPath(), { server: proxy.url, bypass: ['<-loopback>'] }]],
-    )
+    assert.deepEqual(browsers.map((event) => event.target?.proxy), [{ server: proxy.url, bypass: ['<-loopback>'] }])
+    assert.match(browsers[0]?.executablePath ?? '', /chromium_headless_shell-\d+/, "Playwright's headless shell ran")
     assert.equal(app.refused(), 0, 'the app refused no request, so every one came through the proxy')
     const carried = proxy.requests().map(({ method, target }) => `${method} ${target}`)
     for (const request of [`GET ${app.url}/code/sign-in`, `POST ${app.url}/code/send`, `POST ${app.url}/code/verify`, `GET ${app.url}/`, `POST ${app.url}/api/tasks`]) {

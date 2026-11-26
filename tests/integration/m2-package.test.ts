@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { TASK_APP_PASSWORD } from '../../fixtures/task-app/sign-in.ts'
+import { readSkill, skillDestinations } from '../../src/cli/init/skill.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { relativePosixPath } from '../../src/shared/posix-path.ts'
 import { openApp } from './browser-harness.ts'
@@ -221,7 +222,7 @@ describe('milestone 2 package: init and a registered consumer', () => {
     const [retest, ...before] = installedRetest(tools)
     const init = await runProgram(retest, [...before, 'init', '--yes', '--no-install'], empty, { ...process.env, NO_COLOR: '1' })
     assertSucceeded(init, 'retest init --yes --no-install')
-    assert.deepEqual(Object.keys(snapshot(empty)), ['.gitignore', 'package.json', 'retest.config.ts', 'tests/example.retest.ts', 'tests/tsconfig.json'])
+    assert.deepEqual(Object.keys(snapshot(empty)), [...skillDestinations.flatMap((folder) => readSkill().map((file) => `${folder}/${file.path}`)), '.gitignore', 'package.json', 'retest.config.ts', 'tests/example.retest.ts', 'tests/tsconfig.json'].sort())
     const written: unknown = JSON.parse(readFileSync(join(empty, 'package.json'), 'utf8'))
     // The packed checkout is 0.0.0, a version npm never had, so Retest is asked for at its latest.
     assert.deepEqual(written, {
@@ -276,7 +277,7 @@ describe('milestone 2 package: init and a registered consumer', () => {
     assertSucceeded(second, 'a second retest init')
     assert.deepEqual(snapshot(initialized), written, 'the second init changed no file')
     assert.doesNotMatch(second.stdout, /created|updated/)
-    assert.equal(second.stdout.match(/left as is/g)?.length, 6, second.stdout)
+    assert.equal(second.stdout.match(/left as is/g)?.length, 6 + skillDestinations.length, second.stdout)
 
     for (const [name, compiler] of Object.entries(compilers)) {
       assertSucceeded(await typecheck(compiler, initialized, 'tests/tsconfig.json'), `${name} on the project init wrote`)
