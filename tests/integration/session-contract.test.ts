@@ -1,11 +1,11 @@
 import type { TestContext } from 'node:test'
-import type { WebRuntime } from '../../src/browser/contract.ts'
+import type { WebRuntime } from '../../src/driver/contract.ts'
 import type { Failure } from '../../src/protocol/failures.ts'
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { signalGroup } from '../../src/browser/chromium-process.ts'
-import { launchBrowser } from '../../src/browser/launch.ts'
+import { launchPlaywright } from '../../src/driver/playwright/index.ts'
+import { endGroup } from '../../src/driver/playwright/runtime.ts'
 import { awaitPosts, browserPath, byTestId, closeMs, groupExists, openApp, scratchFolder, servePages, setupMs } from './browser-harness.ts'
 
 // Posts to /pressed with a synchronous request, so the server knows the press arrived, then never returns.
@@ -38,10 +38,10 @@ const BUSY_ON_PRESS = `<!doctype html><button data-testid="hold" style="width: 2
 
 const interrupted: Failure = { class: 'interrupted', message: 'The run was interrupted.' }
 
-// A browser launched as a web runtime, closed and its process group checked after the test.
+// A Chromium launched on the Playwright driver as a web runtime, closed and its process group checked after the test.
 async function runtime(t: TestContext): Promise<WebRuntime> {
   const folder = await scratchFolder(t)
-  const browser = await launchBrowser({ executablePath: browserPath(), logFile: join(folder, 'browser.log'), headless: true })
+  const browser = await launchPlaywright({ engine: 'chromium', executablePath: browserPath(), logFile: join(folder, 'browser.log'), headless: true }, setupMs)
   t.after(async () => {
     await browser.close(closeMs)
     assert.equal(groupExists(browser.pid), false, `process group ${browser.pid} should be gone`)
@@ -76,7 +76,7 @@ test('a Chromium page says how far each command’s input got: none for a look, 
   assert.deepEqual([saved.result.ok, saved.input], [true, 'sent'])
 })
 
-test('a click stopped while its press is unanswered leaves the input unknown, and is never released', async (t) => {
+test('a click stopped while its press is unanswered leaves the input unknown, and is not taken back', async (t) => {
   const site = await servePages(t, { '/': BUSY_ON_PRESS })
   const browser = await runtime(t)
   const page = await browser.newPage({ baseUrl: site.url }, setupMs)
@@ -91,11 +91,13 @@ test('a click stopped while its press is unanswered leaves the input unknown, an
   assert.ok(!result.ok)
   assert.equal(result.failure.class, 'interrupted')
   assert.match(result.failure.message, /Input it sent is not taken back, so it may have taken effect\.$/)
-  // The page answers once its press handler returns; a release sent before the stop would have been handled first.
+  // The page answers once its press handler returns. Playwright may already have sent the release, which the page then
+  // takes as a click; the press itself is never taken back, and a look sends nothing.
   for (const look of [1, 2]) {
     const status = await page.dispatch({ kind: 'observe', locator: byTestId('status') }, 5000)
     assert.ok(status.result.ok && status.result.kind === 'observe', `look ${look}`)
-    assert.equal(status.result.observation.text, 'pressed', `look ${look}`)
+    const shown = status.result.observation.text
+    assert.ok(shown === 'pressed' || shown === 'pressed released clicked', `look ${look}: the page shows ${shown}`)
     assert.equal(status.input, 'not_sent')
   }
 })
@@ -107,8 +109,8 @@ test('a browser killed after the press was sent answers outcome unknown, with th
   assert.equal((await page.dispatch({ kind: 'goto', url: '/' }, 5000)).result.ok, true)
   const clicking = page.dispatch({ kind: 'click', locator: byTestId('freeze') }, 10_000)
   await awaitPosts(site, '/pressed', 1)
-  // This process launched the browser, so its own launch record ends the group, each process checked first.
-  signalGroup(browser.pid, 'SIGKILL')
+  // Every process of the browser's group ends at once, as a crash would.
+  endGroup(browser.pid)
   const { result, input } = await clicking
   assert.equal(input, 'unknown')
   assert.ok(!result.ok)

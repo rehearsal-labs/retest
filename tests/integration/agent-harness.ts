@@ -1,19 +1,20 @@
 import type { TestContext } from 'node:test'
 import type { AgentHostOptions, AgentOpenRequest } from '../../src/agent/host.ts'
 import type { AgentSession } from '../../src/agent/session.ts'
-import type { AgentLauncher, AgentLaunchers, AgentTarget } from '../../src/agent/targets.ts'
-import type { WebEngine } from '../../src/browser/contract.ts'
+import type { AgentTarget } from '../../src/agent/targets.ts'
+import type { WebEngine } from '../../src/driver/contract.ts'
 import type { LocatorRecipe } from '../../src/protocol/locator.ts'
 import assert from 'node:assert/strict'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { AgentHost } from '../../src/agent/host.ts'
+import { playwrightExecutable } from '../../src/driver/playwright/index.ts'
 import { TASK_APP_PASSWORD } from '../../fixtures/task-app/sign-in.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { SessionBudget } from '../../src/runner/sessions.ts'
 import { browserPath } from '../support/test-browser.ts'
-import { engineUnderTest, firefoxPath, webKitPath } from './engines.ts'
+import { engineUnderTest } from './engines.ts'
 
 // What the agent session integration tests share: an agent host on the engine under test, as tests/integration/engines.ts
 // names it, with the task app's password as its one secret, and the steps an agent takes to sign in through looks and
@@ -22,11 +23,14 @@ import { engineUnderTest, firefoxPath, webKitPath } from './engines.ts'
 /** The password the task app takes for every account, which the host holds as the secret `password`. */
 export { TASK_APP_PASSWORD }
 
-/** The engine under test as an agent target: its engine, and the executable its driver starts. */
-export function agentTarget(): AgentTarget {
+/**
+ * The engine under test as an agent target: its engine, and the executable its driver starts. On the Playwright driver
+ * Firefox and WebKit are Playwright's own builds, as the driver starts them on every system.
+ */
+export async function agentTarget(): Promise<AgentTarget> {
   const engine = engineUnderTest().name
-  const executablePath = engine === 'chromium' ? browserPath() : engine === 'firefox' ? firefoxPath() : webKitPath()
-  return { engine, executablePath }
+  if (engine === 'chromium') return { engine, executablePath: browserPath() }
+  return { engine, executablePath: await playwrightExecutable(engine) }
 }
 
 /** The engine the agent tests run on. */
@@ -34,30 +38,13 @@ export function engineName(): WebEngine {
   return engineUnderTest().name
 }
 
-/** The engines whose driver tells one element from another (`ElementIdentity` in the browser contract): Chromium's and Firefox's. */
-export const pinningEngines: ReadonlySet<WebEngine> = new Set(['chromium', 'firefox', 'webkit'])
-
-/**
- * Whether the engine under test pins elements, asserted against what `session` says, so an engine that gains or loses
- * element identity fails here instead of moving quietly from the cases of one rule to the other's.
- */
-export function pinsOn(session: AgentSession): boolean {
-  const expected = pinningEngines.has(engineName())
-  assert.equal(session.pinsElements, expected, `the ${engineName()} driver ${expected ? 'pins elements' : 'pins no element yet'}`)
-  return expected
-}
-
 /** An agent host on the engine under test, with its own log folder, closed after the test. */
 export async function agentHost(t: TestContext, options: Partial<AgentHostOptions> = {}): Promise<{ host: AgentHost; logFolder: string }> {
   const folder = await mkdtemp(join(tmpdir(), 'retest-agent-test-'))
-  const engine = engineUnderTest()
-  const launch: AgentLauncher = (launchOptions, timeoutMs) => engine.launch(launchOptions, timeoutMs)
-  const launchers: AgentLaunchers = { [engine.name]: launch }
   const host = new AgentHost({
-    targets: { browser: agentTarget() },
+    targets: { browser: await agentTarget() },
     budget: new SessionBudget({ perOwner: 4, host: 8 }),
     logFolder: folder,
-    launchers,
     timeouts: { setup: defaultTimeouts.setup, action: defaultTimeouts.action, navigation: defaultTimeouts.navigation, assertion: defaultTimeouts.assertion, cleanup: defaultTimeouts.cleanup },
     secrets: { values: { password: { value: TASK_APP_PASSWORD } } },
     ...options,
