@@ -1,5 +1,5 @@
 import type { TestContext } from 'node:test'
-import type { OwnedPage } from '../../src/browser/contract.ts'
+import type { OwnedPage } from '../../src/driver/contract.ts'
 import type { LocatorRecipe } from '../../src/protocol/locator.ts'
 import type { DeclaredValue } from './engine-expectations.ts'
 import assert from 'node:assert/strict'
@@ -61,6 +61,10 @@ async function lookup(page: OwnedPage, locator: LocatorRecipe): Promise<Declared
 }
 
 const css = (selector: string): LocatorRecipe => ({ by: 'css', selector })
+
+// The three tasks in the order a look lists them: as the page shows them, or on the Playwright driver as Playwright's
+// finders list them, the document's matches first and then each open shadow root's (SURFACE C-001, C-038).
+const tasks = ['Task two', 'Task one', 'Task three']
 const status = byTestId('status')
 const buyStatus = byTestId('buy-status')
 
@@ -102,7 +106,7 @@ test('an action by label on a field inside a shadow root', async (t) => {
 
 test('test id, text and placeholder find through open shadow roots, and count matches across roots', async (t) => {
   const page = await shadowPage(t)
-  assert.deepEqual(await texts(page, byTestId('task')), ['Task one', 'Task two', 'Task three'], 'two items in roots of their own around one in the document')
+  assert.deepEqual(await texts(page, byTestId('task')), tasks, 'two items in roots of their own around one in the document')
   assert.deepEqual(await texts(page, byText('Checkout')), ['Checkout'])
   assert.deepEqual(await texts(page, byTestId('total')), ['$42.00'])
   assert.equal(await count(page, { by: 'placeholder', text: 'Coupon code' }), 1)
@@ -152,7 +156,7 @@ test('a step inside another finds through the roots of the elements the step bef
   const panel = byTestId('panel')
   assert.deepEqual(await texts(page, { by: 'css', selector: 'button.primary', within: [panel] }), ['Pay'], 'a scope that starts outside a root and ends inside it')
   assert.deepEqual(await texts(page, { by: 'text', text: 'Checkout', within: [panel] }), ['Checkout'])
-  assert.deepEqual(await texts(page, { by: 'testId', value: 'task', within: [byTestId('tasks')] }), ['Task one', 'Task two', 'Task three'])
+  assert.deepEqual(await texts(page, { by: 'testId', value: 'task', within: [byTestId('tasks')] }), tasks)
   assert.equal(await count(page, { by: 'testId', value: 'card', within: [css('card-field')] }), 1, "a host's own root is inside it")
   assert.equal(await count(page, { by: 'testId', value: 'task', within: [panel] }), 0, 'nothing of another host')
 })
@@ -193,5 +197,6 @@ test('a click on a button inside a root that an element of the root covers is re
   const covered = await click(page, byTestId('covered'), 600)
   assert.ok(!covered.ok, JSON.stringify(covered))
   assert.equal(covered.failure.class, 'not_actionable')
+  // A cover the wait found is the wait failing, with no rule (D151, review 3 finding 7).
   assert.deepEqual(covered.failure.details, { check: 'hit-target', covering: '<span data-testid="overlay">', waitedMs: 600 })
 })

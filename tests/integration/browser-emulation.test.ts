@@ -1,9 +1,10 @@
 import type { TestContext } from 'node:test'
-import type { Emulation, OwnedPage } from '../../src/browser/contract.ts'
+import type { Emulation, OwnedPage } from '../../src/driver/contract.ts'
 import type { TaskAppMode } from '../../fixtures/task-app/modes.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { emulationFor } from '../../src/config/devices.ts'
+import { ruleMessage } from '../../src/protocol/rules.ts'
 import {
   assertOk,
   byRole,
@@ -46,15 +47,14 @@ async function readDevice(page: OwnedPage) {
 test('a named device sets the viewport, the pixel ratio, a touch screen and its user agent, and sends no client hints', async (t) => {
   const pixel = emulationFor('Pixel 9', browser().version)
   const { page } = await emulatedPage(t, pixel)
-  assert.deepEqual(await readDevice(page), {
-    width: '412',
-    pixelRatio: '2.625',
-    touch: 'true',
-    userAgent: pixel.userAgent,
-    userAgentHeader: pixel.userAgent,
-    clientHints: '',
-    clientHintsHeader: '',
-  })
+  const { clientHints, clientHintsHeader, ...device } = await readDevice(page)
+  assert.deepEqual(device, { width: '412', pixelRatio: '2.625', touch: 'true', userAgent: pixel.userAgent, userAgentHeader: pixel.userAgent })
+  // Retest's own driver hides the browser's client hints behind a device's user agent. On the Playwright driver the
+  // user agent is Playwright's and the browser keeps its own client hints, as Playwright's devices do (C-146, the code
+  // that made Chrome's client hints match by hand, deleted).
+  assert.match(clientHints ?? '', /Chrom/)
+  assert.match(clientHintsHeader ?? '', /v="\d+"/)
+
 })
 
 test('a screen of its own without a user agent keeps the browser user agent and has no touch screen', async (t) => {
@@ -112,10 +112,12 @@ test('tap on a page without a touch screen fails at once as unsupported and send
   const { page } = await emulatedPage(t, undefined)
   assertOk(await goto(page, '/device'))
   const { value: result, ms } = await timed(tap(page, 'touch-target', 5000))
-  assert.deepEqual(failureOf(result), {
-    class: 'unsupported',
-    message: "Could not tap getByTestId('touch-target'): the page does not emulate a touch screen, and tap() needs one.",
-  })
+  // The one error for a capability a driver lacks, or lacks on this page: its wording names the driver that refused.
+  const refused = failureOf(result)
+  assert.equal(refused.class, 'unsupported')
+  assert.match(refused.message, /^Not supported: tap\n/)
+  assert.equal(refused.details?.['capability'], 'tap')
+  assert.equal(refused.details?.['inputSent'], false)
   assert.ok(ms < 500, `took ${ms} ms`)
   assert.equal((await observe(page, 'touch-events')).text, '')
 })
@@ -164,9 +166,12 @@ test('a cover that appears when the screen is touched takes the click the tap ma
   assert.equal(failure.class, 'not_actionable')
   assert.equal(
     failure.message,
-    `Could not tap getByTestId('save-task'): it took the touch, but the click that follows a tap went to another element, <div data-testid="cover">. Retest stopped the click before the page received it.`,
+    ruleMessage('R7', 'refused', { happened: `Could not tap getByTestId('save-task'): it took the touch, but the click that follows a tap went to another element, <div data-testid="cover">. Retest stopped the click before the page received it.`, todo: 'Close what covers it first, or check that it belongs there.' }),
   )
-  assert.deepEqual(failure.details, { check: 'hit-target', interceptedBy: '<div data-testid="cover">', event: 'mousedown' })
+  // The Playwright driver's guard also counts the events it stopped.
+  const stopped = { stoppedEvents: failure.details?.['stoppedEvents'] }
+  assert.ok(typeof stopped.stoppedEvents === 'number' && stopped.stoppedEvents > 0, JSON.stringify(failure.details))
+  assert.deepEqual(failure.details, { check: 'hit-target', interceptedBy: '<div data-testid="cover">', event: 'mousedown', rule: 'R7', ...stopped })
   assert.equal((await observe(page, 'saved-task')).text, '')
   assert.equal(app.submissions(), 0)
 })

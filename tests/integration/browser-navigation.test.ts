@@ -1,5 +1,5 @@
 import type { TestContext } from 'node:test'
-import type { OwnedPage, PageNavigation } from '../../src/browser/contract.ts'
+import type { OwnedPage, PageNavigation } from '../../src/driver/contract.ts'
 import type { Observation } from '../../src/protocol/commands.ts'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
@@ -26,7 +26,6 @@ import {
   timed,
 } from './browser-harness.ts'
 import { engineExpectations } from './engine-expectations.ts'
-import { engineUnderTest } from './engines.ts'
 
 const browser = sharedBrowser()
 
@@ -177,7 +176,7 @@ test('addresses other than http and https are refused before anything loads', as
   for (const url of ['data:text/html,<p>hi</p>', 'javascript:alert(1)', 'file:///etc/hosts']) {
     const failure = failureOf(await goto(page, url))
     assert.equal(failure.class, 'unsupported', url)
-    assert.match(failure.message, /^goto opens http and https addresses, not [a-z]+: ones\.$/)
+    assert.match(failure.message, /^goto\(\) to a [a-z]+: address is not in Retest: goto opens http and https addresses\. Raw Playwright access has goto\(\) to a [a-z]+: address: give the test \{ raw: true \} and call page\.raw\(\)\.$/)
   }
 })
 
@@ -192,8 +191,8 @@ test('a page that opens a dialog while loading fails its goto at once, naming th
   const observed = { class: failure.class, message: failure.message, details: failure.details ?? null }
   engineCase.assertOutcome(t, observed, {
     class: 'not_actionable',
-    message: `The page opened a confirm dialog while Retest tried to open ${site.url}/. Retest dismissed it. To answer it, wrap the action in page.dialog().`,
-    details: { dialog: 'confirm', dialogMessage: 'Leave?', answered: 'dismissed', command: `open ${site.url}/`, inputSent: true },
+    message: `Refused: R8 nothing-unasked\nThe page opened a confirm dialog while Retest tried to open ${site.url}/. Retest dismissed it.\nTo answer it, wrap the action in page.dialog().`,
+    details: { dialog: 'confirm', dialogMessage: 'Leave?', answered: 'dismissed', command: `open ${site.url}/`, inputSent: true, rule: 'R8' },
   }, { origin: site.url })
 })
 
@@ -392,11 +391,10 @@ const countryPage = `<!doctype html><title>Pick</title><select data-testid="coun
   select.addEventListener('change', () => { location.href = '/next?country=' + select.value })
 </script>`
 
-// Firefox first sends Escape to reset its select prefix. It is counted alongside the two choice keys.
-const resetKeys = engineUnderTest().name === 'firefox' ? 1 : 0
+// C-019: the keys go through Playwright's keyboard, on every engine.
 const leftAfterOneKey = {
   class: 'not_actionable',
-  message: `Could not select 'Chile' in getByTestId('country'): the page began to open another document after Retest typed ${1 + resetKeys} of the ${2 + resetKeys} keys that choose it, and the select held "Canada" as the last of them arrived. Retest typed no more.`,
+  message: `Could not select 'Chile' in getByTestId('country'): the page began to open another document after Retest typed 1 of the 2 keys that choose it, and the select held "Canada" as the last of them arrived. Retest typed no more.`,
   details: { check: 'selection', inputSent: true },
 }
 

@@ -1,6 +1,6 @@
 import type { TestContext } from 'node:test'
-import type { OwnedPage } from '../../src/browser/contract.ts'
-import type { DialogWait, OpenedDialog, UnwaitedDialog } from '../../src/browser/dialogs.ts'
+import type { OwnedPage } from '../../src/driver/contract.ts'
+import type { DialogWait, OpenedDialog, UnwaitedDialog } from '../../src/driver/dialogs.ts'
 import type { CommandResult } from '../../src/protocol/commands.ts'
 import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -8,10 +8,10 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import { launchElectron } from '../../src/browser/electron.ts'
+import { launchElectron } from '../../src/driver/playwright/index.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { assertOk, check, click, failureOf, goto, launch, observe, observeUntil, openApp, openPage, scratchFolder, sharedBrowser, timed, within } from './browser-harness.ts'
-import { engineAbsence } from './engines.ts'
+import { engineUnderTest } from './engines.ts'
 import { agentHost, assertActed, openOn, TASK_APP_PASSWORD, waitForText } from './agent-harness.ts'
 
 // JavaScript dialogs on Chrome, against the driver: a page armed for a dialog hands it over while the action that
@@ -126,8 +126,8 @@ test('a dialog nothing waited for fails its click at once, is dismissed, and the
   assert.ok(ms < 1500, `the click should fail at once, took ${ms} ms of its 5000`)
   assert.deepEqual(failureOf(result), {
     class: 'not_actionable',
-    message: "The page opened a confirm dialog while Retest tried to click getByTestId('confirm'). Retest dismissed it. To answer it, wrap the action in page.dialog().",
-    details: { dialog: 'confirm', dialogMessage: 'Delete this task?', answered: 'dismissed', command: "click getByTestId('confirm')", inputSent: true },
+    message: "Refused: R8 nothing-unasked\nThe page opened a confirm dialog while Retest tried to click getByTestId('confirm'). Retest dismissed it.\nTo answer it, wrap the action in page.dialog().",
+    details: { dialog: 'confirm', dialogMessage: 'Delete this task?', answered: 'dismissed', command: "click getByTestId('confirm')", inputSent: true, rule: 'R8' },
   })
   assert.deepEqual(heard, [{ type: 'confirm', message: 'Delete this task?', answered: 'dismissed', during: true }])
   const { value: status, ms: lookMs } = await timed(observe(page, 'status'))
@@ -181,7 +181,7 @@ test('an agent session hears every dialog Retest answered: one during an action 
   assert.equal(confirmed.input, 'sent')
   assert.deepEqual(confirmed.result, {
     ok: false,
-    failure: { class: 'not_actionable', message: "The page showed a confirm dialog that says \"Delete this task?\" while Retest tried to click getByTestId('confirm'). Retest answered no.", details: { dialog: 'confirm', answered: 'dismissed', inputSent: true } },
+    failure: { class: 'not_actionable', message: "The page showed a confirm dialog that says \"Delete this task?\" while Retest tried to click getByTestId('confirm'). Retest answered no.", details: { dialog: 'confirm', answered: 'dismissed', inputSent: true, rule: 'R8' } },
   })
   assert.equal(confirmed.dialogs, undefined, 'a dialog during an action is named in its failure, and not again')
   await waitForText(session, { by: 'testId', value: 'status' }, 'Kept')
@@ -230,6 +230,13 @@ test('two dialogs in a row are handed over by two waits, the second armed while 
   assert.equal((await observe(page, 'status')).text, 'Second accepted')
 })
 
+// A page cannot word its beforeunload dialog. Chrome and WebKit hand it over with no message; Playwright's Firefox gives
+// its own sentence, which the dialog carries as Playwright gives it (Firefox answered no dialog on Retest's own driver).
+function beforeunloadMessage(): string {
+  if (engineUnderTest().name !== 'firefox') return ''
+  return 'This page is asking you to confirm that you want to leave \u2014 information you\u2019ve entered may not be saved.'
+}
+
 test('a beforeunload dialog from goto is handed over; accepted, the page leaves, and dismissed, the page stays', async (t) => {
   const page = await dialogsPage(t)
   assertOk(await check(page, 'guard'))
@@ -238,7 +245,7 @@ test('a beforeunload dialog from goto is handed over; accepted, the page leaves,
   assert.ok(staying.ok)
   const leaving = goto(page, '/dialogs/next')
   const kept = await openedDialog(staying.opened)
-  assert.deepEqual([kept.type, kept.message, kept.defaultValue], ['beforeunload', '', ''])
+  assert.deepEqual([kept.type, kept.message, kept.defaultValue], ['beforeunload', beforeunloadMessage(), ''])
   await answer(page, kept, false)
   const refused = failureOf(await leaving)
   assert.equal(refused.class, 'not_actionable', JSON.stringify(refused))
@@ -260,7 +267,7 @@ test('a beforeunload dialog nothing waited for is accepted, so the goto leaves, 
   assertOk(await check(page, 'guard'))
   const failed = failureOf(await goto(page, '/dialogs/next'))
   assert.equal(failed.class, 'not_actionable')
-  assert.match(failed.message, /^The page opened a beforeunload dialog while Retest tried to open http:\/\/127\.0\.0\.1:\d+\/dialogs\/next\. Retest accepted it, so the page could leave\. To answer it, wrap the action in page\.dialog\(\)\.$/)
+  assert.match(failed.message, /^Refused: R8 nothing-unasked\nThe page opened a beforeunload dialog while Retest tried to open http:\/\/127\.0\.0\.1:\d+\/dialogs\/next\. Retest accepted it, so the page could leave\.\nTo answer it, wrap the action in page\.dialog\(\)\.$/)
   await observeUntil(page, 'arrived', (seen) => seen.text === 'Arrived')
 })
 
@@ -304,15 +311,10 @@ test('a second wait on a page that already waits is refused', async (t) => {
   assert.equal((await first.opened).ok, false)
 })
 
-// Both hand a test the pages a page opens and close them: firefox-popups.test.ts and webkit-popups.test.ts run that.
-test('Firefox and WebKit refuse page.dialog() by name, and send nothing', async (t) => {
+// Dialogs are handed to a test on every engine (SURFACE C-031); the shared suite runs on Firefox and WebKit too.
+test('Firefox and WebKit arm for a dialog (C-031)', async (t) => {
   for (const [engine, label] of [['firefox', 'Firefox'], ['webkit', 'WebKit']] as const) {
     await t.test(label, async (t) => {
-      const absent = engineAbsence(engine)
-      if (absent !== undefined) {
-        t.skip(absent)
-        return
-      }
       // The harness launches the engine RETEST_TEST_ENGINE names, read as it launches.
       const previous = process.env['RETEST_TEST_ENGINE']
       process.env['RETEST_TEST_ENGINE'] = engine
@@ -321,7 +323,9 @@ test('Firefox and WebKit refuse page.dialog() by name, and send nothing', async 
         else process.env['RETEST_TEST_ENGINE'] = previous
       })
       const page = await openPage(t, owned)
-      assert.deepEqual(page.armDialog?.(1000), { ok: false, failure: { class: 'unsupported', message: `Retest hands dialogs to a test on Chrome and Chromium only, and not on ${label} yet.` } })
+      const arming = page.armDialog?.(300)
+      assert.ok(arming?.ok === true, JSON.stringify(arming))
+      assert.deepEqual(await arming.opened, { ok: false, failure: { class: 'timeout', message: 'No dialog opened within 300 ms.' } })
     })
   }
 })
@@ -352,7 +356,7 @@ test("an Electron window hands its dialogs over and answers one nothing waited f
   writeFileSync(join(appPath, 'package.json'), JSON.stringify({ name: 'retest-dialogs-electron', private: true, main: 'main.mjs' }))
   writeFileSync(join(appPath, 'main.mjs'), ELECTRON_MAIN)
   writeFileSync(join(appPath, 'index.html'), ELECTRON_PAGE)
-  const electron = await launchElectron({ executablePath: electronBinary, appPath, args: [], windowsFile: join(folder, 'windows.json'), logFile: join(folder, 'electron.log'), app: 'desk', target: 'electron', launch: 1 })
+  const electron = await launchElectron({ executablePath: electronBinary, appPath, args: [], windowsFile: join(folder, 'windows.json'), logFile: join(folder, 'electron.log'), app: 'desk', target: 'electron', launch: 1 }, defaultTimeouts.setup)
   t.after(() => electron.close(defaultTimeouts.cleanup))
   const page = await electron.newPage({}, defaultTimeouts.setup)
   await observeUntil(page, 'status', (seen) => seen.text === 'Ready')

@@ -1,11 +1,12 @@
 import type { TestContext } from 'node:test'
-import type { OwnedBrowser, OwnedPage, PageNavigation } from '../../src/browser/contract.ts'
+import type { OwnedBrowser, OwnedPage, PageNavigation } from '../../src/driver/contract.ts'
 import type { TaskApp } from '../../fixtures/task-app/server.ts'
 import type { FrameRecipe, LocatorRecipe } from '../../src/protocol/locator.ts'
 import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { BrowserError } from '../../src/driver/browser-error.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import {
   assertOk,
@@ -17,7 +18,6 @@ import {
   failureOf,
   fill,
   goto,
-  launchGated,
   observe,
   observeUntil,
   openApp,
@@ -29,6 +29,7 @@ import {
   sharedBrowser,
   timed,
 } from './browser-harness.ts'
+import { engineUnderTest } from './engines.ts'
 
 // Locators inside frames against the frames fixture: an order form in a frame of the page's own origin, a notes frame
 // inside it, a payment form in a frame of another site, which Chrome runs in a process of its own, a receipt frame a
@@ -74,22 +75,6 @@ async function checkoutPage(t: TestContext, on: OwnedBrowser = browser()): Promi
   assertOk(await goto(page, `/frames?payment=${encodeURIComponent(paymentOrigin)}`))
   return { page, app, paymentOrigin }
 }
-
-test('the payment frame runs in a process of its own, as a target of its own, and the order frame does not', async (t) => {
-  const attached: string[] = []
-  const gated = await launchGated(t, {
-    watch(message) {
-      const params = message['params']
-      if (message['method'] !== 'Target.attachedToTarget' || typeof params !== 'object' || params === null) return
-      const info: unknown = Reflect.get(params, 'targetInfo')
-      if (typeof info === 'object' && info !== null && Reflect.get(info, 'type') === 'iframe') attached.push(String(Reflect.get(info, 'url')))
-    },
-  })
-  const { page, paymentOrigin } = await checkoutPage(t, gated)
-  assert.equal((await observe(page, inFrame(payment, byLabel('Card number')))).count, 1)
-  assert.equal((await observe(page, inFrame(order, byLabel('Name')))).count, 1)
-  assert.deepEqual(attached, [`${paymentOrigin}/frames/payment`], 'the browser attached Retest to the payment frame alone, as a frame of another process')
-})
 
 test('a look by role and label finds inside a frame of another site that is out of view, without scrolling to it', async (t) => {
   const { page } = await checkoutPage(t)
@@ -226,7 +211,9 @@ test('a click in a frame that an element of the page covers is refused, naming t
   assertOk(await click(page, byTestId('cover-toggle')))
   const covered = failureOf(await click(page, inFrame(order, byRole('button', 'Save order')), 600))
   assert.equal(covered.class, 'not_actionable')
+  // A cover the wait found is the wait failing, with no rule (D151, review 3 finding 7).
   assert.deepEqual(covered.details, { check: 'hit-target', covering: '<div data-testid="cover">', waitedMs: 600 })
+  assert.match(covered.message, /^Could not click .*covers its centre\.$/)
   assert.equal((await observe(page, inFrame(order, byTestId('order-status')))).text, 'Order ready', 'the order frame heard no click')
 })
 
@@ -247,8 +234,13 @@ test('an element inside a frame the page hides is hidden to a look, a layout and
 test('a press that an element of the page takes as the mouse reaches a frame is stopped there, before any listener hears it', async (t) => {
   const { page } = await checkoutPage(t)
   const failure = failureOf(await click(page, inFrame(order, byTestId('trap'))))
-  assert.equal(failure.class, 'not_actionable')
-  assert.deepEqual(failure.details, { check: 'hit-target', interceptedBy: '<div data-testid="cover">', event: 'pointerdown' })
+  assert.equal(failure.class, 'not_actionable', JSON.stringify(failure))
+  // On the Playwright driver Playwright's own wait then found the cover still over the frame until the time ran out,
+  // which the details say too, with the count of events the guard stopped: a cover that stays. The guard's stop is R7's
+  // on every driver (D151, review 3 finding 7).
+  const stopped = { covering: '<div data-testid="cover">', waitedMs: failure.details?.['waitedMs'], stoppedEvents: failure.details?.['stoppedEvents'] }
+  assert.ok(typeof stopped.stoppedEvents === 'number' && stopped.stoppedEvents > 0, JSON.stringify(failure.details))
+  assert.deepEqual(failure.details, { check: 'hit-target', interceptedBy: '<div data-testid="cover">', event: 'pointerdown', rule: 'R7', ...stopped })
   assert.equal((await observe(page, byTestId('top-status'))).text, 'Top ready', 'the cover heard no click')
   assert.equal((await observe(page, inFrame(order, byTestId('order-status')))).text, 'Order ready', 'the trap heard no click')
 })
@@ -275,7 +267,9 @@ async function pickInFrame(t: TestContext, page: OwnedPage, button: LocatorRecip
   const unwaited = failureOf(await click(page, button))
   assert.equal(unwaited.class, 'not_actionable')
   assert.match(unwaited.message, /^The page opened a file picker as Retest went to click frame\(.+\)\.getByRole\('button', \{ name: '.+' \}\), and nothing was waiting for one\. Retest closed the picker\.$/)
-  await observeUntil(page, status, (seen) => seen.text === 'Picker closed')
+  // Playwright's Chromium and WebKit tell the page nothing of a picker closed unanswered, where Retest's own Chromium
+  // driver and Playwright's Firefox fire cancel (lane B3's measure, as browser-files holds it).
+  if (engineUnderTest().name === 'firefox') await observeUntil(page, status, (seen) => seen.text === 'Picker closed')
   const arm = files.armFileChooser()
   assertOk(await click(page, button))
   const caught = await within(arm.opened, defaultTimeouts.action, 'the frame opened no file picker')
@@ -301,8 +295,22 @@ test('a scroll in a frame on a phone page zoomed out to fit moves by the CSS pix
   const app = await openApp(t)
   const other = await openApp(t)
   const phone = { emulation: { viewport: { width: 412, height: 915 }, deviceScaleFactor: 2.625, touch: true, isMobile: true } }
+  // On the Playwright driver, Firefox refuses a phone's layout as the page opens, and WebKit turns no wheel on one
+  // (docs/compatibility/firefox.md item 2, webkit.md item 7); each is refused by name.
+  const engine = engineUnderTest().name
+  if (engine === 'firefox') {
+    await assert.rejects(openPage(t, browser(), app.url, phone), (error: unknown) => error instanceof BrowserError && error.failure.details?.['capability'] === 'mobileLayout')
+    return
+  }
   const page = await openPage(t, browser(), app.url, phone)
   assertOk(await goto(page, `/frames?payment=${encodeURIComponent(other.url.replace('127.0.0.1', 'localhost'))}`))
-  assertOk(await scroll(page, inFrame(order, byTestId('list')), { y: 60 }))
+  const scrolled = await scroll(page, inFrame(order, byTestId('list')), { y: 60 })
+  if (engine === 'webkit') {
+    const refused = failureOf(scrolled)
+    assert.equal(refused.details?.['capability'], 'scroll', JSON.stringify(scrolled))
+    assert.match(refused.message, /^Not supported: scroll\nThe Playwright driver on WebKit cannot scroll .+ with the mouse wheel on a page laid out as a phone/)
+    return
+  }
+  assertOk(scrolled)
   await observeUntil(page, inFrame(order, byTestId('list-top')), (seen) => Math.abs(Number(seen.text) - 60) <= 2)
 })

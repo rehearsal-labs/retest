@@ -1,5 +1,5 @@
 import type { TestContext } from 'node:test'
-import type { OwnedPage } from '../../src/browser/contract.ts'
+import type { OwnedPage } from '../../src/driver/contract.ts'
 import type { StorageState } from '../../src/protocol/storage-state.ts'
 import type { ReceivedRequest } from '../../fixtures/task-app/received-requests.ts'
 import type { TaskApp } from '../../fixtures/task-app/server.ts'
@@ -9,13 +9,17 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { isDeepStrictEqual } from 'node:util'
 import { WORKER_ANSWERS_KEY } from '../../fixtures/task-app/service-worker.ts'
 import { REMEMBER_COOKIE, SESSION_COOKIE, STORED_USER_KEY, TASK_APP_PASSWORD } from '../../fixtures/task-app/sign-in.ts'
-import { BrowserError } from '../../src/browser/browser-error.ts'
+import { BrowserError } from '../../src/driver/browser-error.ts'
 import { parse } from '../../src/protocol/schema.ts'
 import { storageStateSchema } from '../../src/protocol/storage-state.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { assertOk, click, fill, goto, observe, observeUntil, openApp, openPage, setupMs, sharedBrowser } from './browser-harness.ts'
+import { engineExpectations } from './engine-expectations.ts'
 
 const browser = sharedBrowser()
+
+// Cases another engine ends otherwise assert through this, which holds Chrome's outcome or the engine's declared one.
+const engineCase = engineExpectations('browser-state')
 
 async function signIn(page: OwnedPage, user: string): Promise<void> {
   assertOk(await goto(page, '/login'))
@@ -72,19 +76,14 @@ test('capture saves the session cookies and the localStorage the sign-in wrote',
   const state = await signedInState(t, app)
   assert.equal(parse(storageStateSchema, state).ok, true)
   const session = state.cookies.find((cookie) => cookie.name === SESSION_COOKIE)
-  assert.deepEqual({ ...session, value: '<token>' }, {
-    name: SESSION_COOKIE,
-    value: '<token>',
-    domain: '127.0.0.1',
-    path: '/',
-    expires: -1,
-    httpOnly: true,
-    secure: false,
-    sameSite: 'Lax',
-  })
   const remember = state.cookies.find((cookie) => cookie.name === REMEMBER_COOKIE)
   assert.equal(remember?.value, 'alice')
-  assert.equal(remember?.sameSite, 'Strict')
+  const kept = session === undefined ? null : { name: session.name, value: '<token>', domain: session.domain, path: session.path, expires: session.expires, httpOnly: session.httpOnly, secure: session.secure, sameSite: session.sameSite ?? null }
+  const saved = { session: kept, rememberSameSite: remember?.sameSite ?? null }
+  engineCase.assertOutcome(t, saved, {
+    session: { name: SESSION_COOKIE, value: '<token>', domain: '127.0.0.1', path: '/', expires: -1, httpOnly: true, secure: false, sameSite: 'Lax' },
+    rememberSameSite: 'Strict',
+  })
   const inADay = Date.now() / 1000 + 86_400
   assert.ok(remember !== undefined && Math.abs(remember.expires - inADay) < 60, `expires ${remember?.expires}`)
   assert.deepEqual(state.origins, [{ origin: app.url, localStorage: [{ name: STORED_USER_KEY, value: 'alice' }] }])

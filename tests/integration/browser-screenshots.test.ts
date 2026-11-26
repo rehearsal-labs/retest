@@ -1,14 +1,12 @@
 import type { TestContext } from 'node:test'
-import type { OwnedPage } from '../../src/browser/contract.ts'
-import type { PictureRequest, TakenPicture } from '../../src/browser/screenshot.ts'
+import type { OwnedPage } from '../../src/driver/contract.ts'
+import type { PictureRequest, TakenPicture } from '../../src/driver/screenshot.ts'
 import type { Emulation } from '../../src/protocol/emulation.ts'
-import type { LocatorRecipe } from '../../src/protocol/locator.ts'
 import type { RgbaImage } from '../../src/shared/png.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { setTimeout as delay } from 'node:timers/promises'
 import { readPng } from '../../src/shared/png.ts'
-import { assertOk, byTestId, goto, openApp, openPage, scroll, sharedBrowser } from './browser-harness.ts'
+import { assertOk, byTestId, goto, openApp, openPage, sharedBrowser } from './browser-harness.ts'
 
 // The pictures a screenshot comparison takes on a Chromium page, against the driver: the viewport, one element clipped
 // to its box at the page's own scale, an element scrolled into view, whose clip is measured from the document, and
@@ -34,15 +32,6 @@ async function stablePage(t: TestContext, deviceScaleFactor = 1): Promise<OwnedP
 async function take(page: OwnedPage, request: PictureRequest): Promise<TakenPicture> {
   assert.ok(page.takePicture !== undefined)
   return page.takePicture(request, 5000)
-}
-
-async function takeOnceShown(page: OwnedPage, locator: LocatorRecipe): Promise<TakenPicture> {
-  const end = performance.now() + 3000
-  for (;;) {
-    const taken = await take(page, { locator })
-    if (!(taken.ok && 'target' in taken && taken.target.refused === 'outside') || performance.now() > end) return taken
-    await delay(50)
-  }
 }
 
 function pictureOf(taken: TakenPicture): { image: RgbaImage; taken: Extract<TakenPicture, { png: Uint8Array }> } {
@@ -86,9 +75,13 @@ test('an element is pictured clipped to its box, and at twice the pixels on a sc
   const sharp = await stablePage(t, 2)
   if (sharp === undefined) return
   assertOk(await goto(sharp, '/stable'))
-  const doubled = pictureOf(await take(sharp, { locator: byTestId('swatch') }))
+  // Retest's own drivers take every picture at the device's scale; the Playwright driver takes one when asked (C-060).
+  const doubled = pictureOf(await take(sharp, { locator: byTestId('swatch'), scale: 'device' }))
   assert.deepEqual([doubled.image.width, doubled.image.height, doubled.taken.scale], [240, 160, 2])
   assert.ok(allOf(doubled.image, swatch), 'every pixel is the swatch')
+  // C-060: left to its defaults, the driver takes it at CSS scale, as Playwright's toHaveScreenshot does.
+  const css = pictureOf(await take(sharp, { locator: byTestId('swatch') }))
+  assert.deepEqual([css.image.width, css.image.height, css.taken.scale], [120, 80, 1])
 })
 
 test('an element scrolled into view is pictured where it now is, measured from the document', async (t) => {
@@ -96,14 +89,12 @@ test('an element scrolled into view is pictured where it now is, measured from t
   if (page === undefined) return
   assertOk(await goto(page, '/stable?tall=1'))
   const below = await take(page, { locator: byTestId('far') })
-  assert.ok(below.ok && 'target' in below, JSON.stringify(below))
-  assert.deepEqual(below.target, { count: 1, refused: 'outside' }, 'a picture never scrolls the page to the element')
-  assertOk(await scroll(page, undefined, { y: 750 }))
-  // The wheel scrolls the page smoothly, so the box comes into view a moment after the wheel event.
-  const { image, taken } = pictureOf(await takeOnceShown(page, byTestId('far')))
-  assert.deepEqual([image.width, image.height], [100, 60])
-  assert.ok(taken.clip !== undefined && taken.clip.top < 300 && taken.clip.top >= 0, JSON.stringify(taken.clip))
-  assert.ok(allOf(image, far), 'every pixel is the box, not what lies above or below it in the document')
+  // C-059: the Playwright driver scrolls the element into view first, as Playwright's locator.screenshot() does.
+  const scrolled = pictureOf(below)
+  assert.equal(scrolled.taken.scrolled, true)
+  assert.deepEqual([scrolled.image.width, scrolled.image.height], [100, 60])
+  assert.ok(scrolled.taken.clip !== undefined && scrolled.taken.clip.top < 300 && scrolled.taken.clip.top >= 0, JSON.stringify(scrolled.taken.clip))
+  assert.ok(allOf(scrolled.image, far), 'every pixel is the box, not what lies above or below it in the document')
 })
 
 test('an element that is missing, hidden or one of several is not pictured, and says which', async (t) => {

@@ -1,5 +1,5 @@
 import type { TestContext } from 'node:test'
-import type { FilesCapability, OwnedPage, ResolvedInputFiles } from '../../src/browser/contract.ts'
+import type { FilesCapability, OwnedPage, ResolvedInputFiles } from '../../src/driver/contract.ts'
 import type { CommandResult } from '../../src/protocol/commands.ts'
 import type { EventBody } from '../../src/protocol/events.ts'
 import type { InputFileRecord } from '../../src/protocol/files.ts'
@@ -13,12 +13,13 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { ELECTRON_FILES_MAIN, ELECTRON_FILES_PAGE, TASKS_CSV } from '../../fixtures/task-app/files-page.ts'
-import { launchElectron } from '../../src/browser/electron.ts'
+import { launchElectron } from '../../src/driver/playwright/index.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { AttemptFiles } from '../../src/runner/files.ts'
 import { Redactor } from '../../src/runner/redactor.ts'
 import { agentHost, openOn } from './agent-harness.ts'
 import { assertOk, byLabel, byRole, byTestId, click, failureOf, goto, observe, observeUntil, openApp, openPage, scratchFolder, sharedBrowser, within } from './browser-harness.ts'
+import { engineUnderTest } from './engines.ts'
 
 // File inputs, the file picker and downloads on Chrome, driven at the driver: what reaches the page and the server, what
 // the page hears, and what the browser saves. The runner's half, the files given by content and the downloads it keeps,
@@ -57,6 +58,18 @@ function giveChooser(page: OwnedPage, chooser: string, paths: readonly string[])
   return page.execute({ kind: 'setChooserFiles', chooser, files, paths, mimeTypes: paths.map(() => null) }, defaultTimeouts.action)
 }
 
+// What the page hears of a picker Retest closed unanswered: Firefox's picker sends `cancel` as it closes, and Chromium's
+// and WebKit's tell the page nothing.
+function closedPickerHeard(input: string): string {
+  return engineUnderTest().name !== 'firefox' ? '' : `${input} cancel\n`
+}
+
+// What the page hears as a picker opens: Playwright's Firefox closes each picker as it opens, so a Firefox page hears
+// `cancel` before the files arrive.
+function pickerOpenHeard(input: string): string {
+  return engineUnderTest().name === 'firefox' ? `${input} cancel\n` : ''
+}
+
 async function writeReport(t: TestContext, name = 'report.pdf', bytes: Buffer = report): Promise<string> {
   const path = join(await scratchFolder(t), name)
   writeFileSync(path, bytes)
@@ -79,7 +92,7 @@ async function send(page: OwnedPage, files: number): Promise<void> {
 // The attempt's files on a page of this browser, writing what they make into `runFolder` and their events into `events`,
 // and hiding what `redactor` knows.
 function attemptFiles(page: OwnedPage, runFolder: string, events: EventBody[], downloads?: string, redactor?: Redactor): AttemptFiles {
-  const pages = new Map([['web', { files: page.files, where: 'on this browser', sessionId: 'attempt1:web', ...(downloads === undefined ? {} : { downloads: { folder: downloads, reference: 'artifacts/attempt1/web/downloads' } }) }]])
+  const pages = new Map([['web', { capabilities: page.capabilities, files: page.files, where: 'on this browser', sessionId: 'attempt1:web', ...(downloads === undefined ? {} : { downloads: { folder: downloads, reference: 'artifacts/attempt1/web/downloads' } }) }]])
   return new AttemptFiles({ pages, runFolder, testId: 'files', attemptId: 'attempt1', emit: (body) => events.push(body), ...(redactor === undefined ? {} : { redactor }) })
 }
 
@@ -177,7 +190,7 @@ test('a hidden input gets files, and a disabled one is waited for and refused', 
   const disabled = failureOf(await give(page, byLabel('Locked'), [path], 300))
   assert.ok(performance.now() - started >= 290, 'a disabled input is waited for until the time runs out')
   assert.equal(disabled.class, 'not_actionable')
-  assert.equal(disabled.message, "Could not set the files of getByLabel('Locked') within 300 ms: it is disabled.")
+  assert.equal(disabled.message, "Could not set the files of getByLabel('Locked') within 300 ms: it is disabled.", 'a wait for an enabled input names no rule (D151)')
 })
 
 test('an element that is not a file input fails at once by name, and a label stands for its input', async (t) => {
@@ -200,7 +213,19 @@ test('an armed picker is caught, never shown, and its input gets the files', asy
   const given = await giveChooser(page, caught.id, [await writeReport(t)])
   assert.ok(given.ok && given.kind === 'setChooserFiles', JSON.stringify(given))
   assert.deepEqual(given.files, [{ name: 'report.pdf', size: report.length, type: 'application/pdf' }])
-  assert.match(await heard(page), /^hidden-upload input: report\.pdf 24\nhidden-upload change: report\.pdf 24\n$/)
+  assert.equal(await heard(page), `${pickerOpenHeard('hidden-upload')}hidden-upload input: report.pdf 24\nhidden-upload change: report.pdf 24\n`)
+})
+
+// Retest's own Firefox and WebKit drivers proved this in their own files (firefox-files, webkit-files); every engine of
+// the Playwright driver runs it here.
+test('a picker caught before its page moved on gives no files to the document that replaced it', async (t) => {
+  const { page } = await filesPage(t)
+  const arm = filesOf(page).armFileChooser()
+  assertOk(await click(page, 'upload-button'))
+  const caught = await within(arm.opened, defaultTimeouts.action, 'the page opened no file picker')
+  assertOk(await goto(page, '/files'))
+  assert.deepEqual(failureOf(await giveChooser(page, caught.id, [await writeReport(t)])), { class: 'not_actionable', message: 'Could not give the file picker files: the input it opened for is gone from the page, so Retest gave it nothing.', details: { inputSent: false } })
+  assert.equal(await heard(page), '')
 })
 
 test('a picker for several files says so, and takes several', async (t) => {
@@ -220,7 +245,7 @@ test('a picker nobody waited for fails the click that opened it, is cancelled, a
   assert.equal(failure.class, 'not_actionable')
   assert.equal(failure.message, "The page opened a file picker as Retest went to click getByTestId('upload-button'), and nothing was waiting for one. Retest closed the picker.")
   assert.deepEqual(failure.details, { picker: 'file', inputSent: true })
-  await observeUntil(page, 'heard', (observation) => observation.text === 'hidden-upload cancel\n')
+  await observeUntil(page, 'heard', (observation) => observation.text === closedPickerHeard('hidden-upload'))
   const arm = filesOf(page).armFileChooser()
   assertOk(await click(page, 'upload-button'))
   const caught = await within(arm.opened, defaultTimeouts.action, 'the page opened no second file picker')
@@ -231,13 +256,15 @@ test('a picker nobody waited for fails the click that opened it, is cancelled, a
 test('a picker that opens after its action answered fails the next action before it sends anything', async (t) => {
   const { page } = await filesPage(t)
   assertOk(await click(page, 'late-picker'))
-  await observeUntil(page, 'heard', (observation) => observation.text === 'hidden-upload cancel\n')
+  const closedHeard = closedPickerHeard('hidden-upload')
+  if (closedHeard === '') await delay(600) // the page opens its picker 300 ms after the click, and tells the page nothing of it
+  else await observeUntil(page, 'heard', (observation) => observation.text === closedHeard)
   const next = failureOf(await click(page, 'add-photos'))
   assert.equal(next.class, 'not_actionable')
   assert.equal(next.message, "The page opened a file picker after the action before this one, and nothing was waiting for one. Retest closed the picker, and did not click getByTestId('add-photos').")
   assert.equal(next.details?.['inputSent'], false)
   await delay(100)
-  assert.equal(await heard(page), 'hidden-upload cancel\n')
+  assert.equal(await heard(page), closedHeard)
 })
 
 test('a page arms for one picker at a time, and a released arm catches nothing', async (t) => {
@@ -288,12 +315,15 @@ test('a download a script starts from a blob is saved too, under a name a file c
   const events: EventBody[] = []
   const files = attemptFiles(page, folder, events, folder)
   const signal = new AbortController().signal
-  for (const expected of ['tasks-report.csv', 'tasks-report-2.csv']) {
+  // Playwright's WebKit on Linux suggests the name with an underscore for its space; the page suggested "tasks report.csv",
+  // which WebKit on macOS keeps.
+  const webKitName = engineUnderTest().name === 'webkit' && process.platform === 'linux'
+  for (const expected of webKitName ? ['tasks_report.csv', 'tasks_report-2.csv'] : ['tasks-report.csv', 'tasks-report-2.csv']) {
     const waiting = files.download('web', { timeoutMs: defaultTimeouts.action, signal })
     assertOk(await click(page, 'export-script'))
     const began = await waiting
     assert.ok(began.ok && began.kind === 'download')
-    assert.equal(began.suggestedFilename, 'tasks report.csv')
+    assert.equal(began.suggestedFilename, webKitName ? 'tasks_report.csv' : 'tasks report.csv')
     const saved = await files.saved(began.download, { timeoutMs: defaultTimeouts.action, signal })
     assert.ok(saved.ok && saved.kind === 'saved', JSON.stringify(saved))
     assert.equal(saved.path, join(folder, expected))
@@ -315,10 +345,13 @@ test('a download the server breaks off fails, saying how much arrived, and leave
   const saved = await files.saved(began.download, { timeoutMs: 10_000, signal })
   assert.ok(!saved.ok, JSON.stringify(saved))
   assert.equal(saved.failure.class, 'not_actionable')
-  assert.match(saved.failure.message, /^The browser stopped the download of broken\.csv after \d+ of 100000 bytes had arrived, and gives no reason\. Retest saved nothing\.$/)
+  // Playwright tells no bytes of a download: on its driver the failure says the browser's own words, where it gives
+  // some, and that it does not say how much arrived.
+  const stoppedWords = /^The browser stopped the download of broken\.csv(?:, and says neither why nor how much of it had arrived|: .+\. It does not say how much of it had arrived)\. Retest saved nothing\.$/
+  assert.match(saved.failure.message, stoppedWords)
   const [event] = events
   assert.ok(event?.type === 'download' && event.state === 'canceled', JSON.stringify(event))
-  assert.equal(event.totalBytes, 100000)
+  assert.equal(event.totalBytes, undefined)
   assert.deepEqual(existsSync(folder) ? readdirSync(folder) : [], [])
 })
 
@@ -336,8 +369,11 @@ test('a download nobody waits for is still saved and written down, and one still
   assertOk(await click(page, 'export-broken'))
   await delay(100)
   files.close()
+  // The server breaks this download 50 ms in. Chrome still holds it when the test ends; Playwright's Firefox and WebKit
+  // may have given it up by then, and the record then says it was stopped. Neither is ever a saved file.
+  const ended = engineUnderTest().name !== 'chromium' ? ['unfinished', 'canceled'] : ['unfinished']
   const unfinished = events.at(-1)
-  assert.ok(unfinished?.type === 'download' && unfinished.state === 'unfinished', JSON.stringify(unfinished))
+  assert.ok(unfinished?.type === 'download' && ended.includes(unfinished.state), JSON.stringify(unfinished))
   assert.equal(unfinished.suggestedFilename, 'broken.csv')
   assert.equal(events.length, 2)
 })
@@ -400,7 +436,9 @@ test('a download a target=_blank link starts in a new tab is the page\'s, saved 
   assert.deepEqual(began, { ok: true, kind: 'download', download: 'download-1', suggestedFilename: 'tasks.csv' })
   assert.deepEqual(await files.saved('download-1', { timeoutMs: defaultTimeouts.action, signal }), { ok: true, kind: 'saved', path: join(folder, 'tasks.csv'), size: Buffer.byteLength(TASKS_CSV) })
   const [event] = await downloadEvents(events, 1)
-  assert.deepEqual([event?.state, event?.startedIn, event?.awaited], ['completed', 'popup', true])
+  // Playwright tells such a download as the page's own on every engine: the tab the link opened for it never becomes a
+  // page of its own.
+  assert.deepEqual([event?.state, event?.startedIn, event?.awaited], ['completed', undefined, true])
 })
 
 test('a download a frame of another site starts is the page\'s own, and one from a frame of a page it opened is taken as begun in a popup', async (t) => {
@@ -447,14 +485,14 @@ test('a download that holds the value of a secret is removed, recorded as withhe
   assert.deepEqual([event?.state, event?.path, event?.failure?.class], ['withheld', undefined, 'unsupported'])
 })
 
-test('an agent session told of a picker nobody waited for says the session cannot give a page files', async (t) => {
+test('an agent session told of a picker nobody waited for says how to give it files', async (t) => {
   const app = await openApp(t)
   const { host } = await agentHost(t)
   const session = await openOn(host, { app: 'web', purpose: 'discovery', baseUrl: app.url })
   assert.ok((await session.act({ kind: 'goto', url: '/files' })).result.ok)
   const { result } = await session.act({ kind: 'click', locator: byTestId('upload-button') })
   assert.ok(!result.ok)
-  assert.equal(result.failure.message, "The page opened a file picker as Retest went to click getByTestId('upload-button'), and nothing was waiting for one. Retest closed the picker. This agent session cannot give a page files.")
+  assert.equal(result.failure.message, "Refused: R8 nothing-unasked\nThe page opened a file picker as Retest went to click getByTestId('upload-button'), and nothing was waiting for one. Retest closed the picker.\nGive it files with { kind: \"chooseFiles\", locator, files }, which clicks and waits for the picker the click opens.")
 })
 
 // The official Electron release the Electron tests use, downloaded outside the repository. On macOS a missing binary
@@ -469,7 +507,7 @@ test('an Electron window takes files by label and through a caught picker, as a 
   writeFileSync(join(appPath, 'package.json'), JSON.stringify({ name: 'retest-files-electron', private: true, main: 'main.mjs' }))
   writeFileSync(join(appPath, 'main.mjs'), ELECTRON_FILES_MAIN)
   writeFileSync(join(appPath, 'index.html'), ELECTRON_FILES_PAGE)
-  const electron = await launchElectron({ executablePath: electronBinary, appPath, args: [], windowsFile: join(folder, 'windows.json'), logFile: join(folder, 'electron.log'), app: 'desk', target: 'electron', launch: 1 })
+  const electron = await launchElectron({ executablePath: electronBinary, appPath, args: [], windowsFile: join(folder, 'windows.json'), logFile: join(folder, 'electron.log'), app: 'desk', target: 'electron', launch: 1 }, defaultTimeouts.setup)
   t.after(() => electron.close(defaultTimeouts.cleanup))
   const page = await electron.newPage({}, defaultTimeouts.setup)
   const path = await writeReport(t)

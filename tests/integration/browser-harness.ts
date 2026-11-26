@@ -1,6 +1,5 @@
 import type { TestContext } from 'node:test'
-import type { OutgoingMessage, Transport } from '../../src/browser/cdp/transport.ts'
-import type { NewPageOptions, OwnedBrowser, OwnedPage } from '../../src/browser/contract.ts'
+import type { BrowserCommand, NewPageOptions, OwnedBrowser, OwnedPage } from '../../src/driver/contract.ts'
 import type { AriaRole } from '../../src/protocol/aria-role.ts'
 import type { CommandResult, Observation } from '../../src/protocol/commands.ts'
 import type { Failure } from '../../src/protocol/failures.ts'
@@ -18,12 +17,10 @@ import { after, before } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { startTaskApp } from '../../fixtures/task-app/server.ts'
+import { groupAlive } from '../../src/driver/playwright/runtime.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
-import { isRecord } from '../../src/browser/cdp/message.ts'
-import { PipeTransport } from '../../src/browser/cdp/transport.ts'
-import { signalGroup } from '../../src/browser/chromium-process.ts'
-import { launchBrowser } from '../../src/browser/launch.ts'
 import { describeLocator } from '../../src/protocol/locator.ts'
+import { sendAction } from '../../src/runner/before-action.ts'
 import { heldLaunches, launchesHeldByJob } from '../../src/shared/process-system.ts'
 import { engineUnderTest } from './engines.ts'
 
@@ -64,30 +61,8 @@ export async function scratchFolder(t: TestContext): Promise<string> {
 /** Launches a headless browser of the engine under test that is closed, and its process group checked, after the test. */
 export async function launch(t: TestContext): Promise<OwnedBrowser> {
   const engine = engineUnderTest()
-  if (engine.name === 'chromium') return launchThrough(t, (pipe) => new PipeTransport(pipe))
   const folder = await scratchFolder(t)
   return closedAfter(t, await engine.launch({ logFile: join(folder, 'browser.log'), headless: true }, setupMs))
-}
-
-/**
- * What a test may do to the messages between Retest and the browser: hold a command back, and watch everything
- * the browser sends. It lets a test put a message exactly where a race would.
- */
-export type Gate = {
-  /** A promise to hold the command back for, by method and parameters, or undefined to let it go at once. */
-  hold?: (method: string, params: unknown) => Promise<void> | undefined
-  /** Sees every message from the browser before Retest does. */
-  watch?: (message: Record<string, unknown>) => void
-}
-
-/** Launches a headless browser whose messages pass through `gate`, closed and checked after the test. */
-export function launchGated(t: TestContext, gate: Gate): Promise<OwnedBrowser> {
-  return launchThrough(t, (pipe) => gatedTransport(new PipeTransport(pipe), gate))
-}
-
-async function launchThrough(t: TestContext, transport: Parameters<typeof launchBrowser>[2]): Promise<OwnedBrowser> {
-  const folder = await scratchFolder(t)
-  return closedAfter(t, await launchBrowser({ executablePath: browserPath(), logFile: join(folder, 'browser.log'), headless: true }, undefined, transport))
 }
 
 function closedAfter(t: TestContext, browser: OwnedBrowser): OwnedBrowser {
@@ -97,48 +72,6 @@ function closedAfter(t: TestContext, browser: OwnedBrowser): OwnedBrowser {
     assert.equal(groupExists(browser.pid), false, `process group ${browser.pid} should be gone`)
   })
   return browser
-}
-
-function gatedTransport(inner: Transport, gate: Gate): Transport {
-  return {
-    listen(handlers) {
-      inner.listen({
-        ...handlers,
-        message(text) {
-          const message: unknown = JSON.parse(text)
-          if (!isRecord(message)) return handlers.message(text)
-          gate.watch?.(message)
-          handlers.message(text)
-        },
-      })
-    },
-    send(text) {
-      const message: unknown = JSON.parse(text)
-      const method = isRecord(message) ? message['method'] : undefined
-      const held = typeof method === 'string' && isRecord(message) ? gate.hold?.(method, message['params']) : undefined
-      if (held === undefined) return inner.send(text)
-      return heldMessage(held, () => inner.send(text))
-    },
-    close: () => inner.close(),
-  }
-}
-
-// A message that goes out once the hold ends, unless it was withdrawn by then.
-function heldMessage(held: Promise<void>, send: () => OutgoingMessage): OutgoingMessage {
-  let sent: OutgoingMessage | undefined
-  let withdrawn = false
-  void held.then(() => {
-    if (!withdrawn) sent = send()
-  })
-  return {
-    get written() {
-      return sent?.written ?? false
-    },
-    withdraw() {
-      withdrawn = true
-      sent?.withdraw()
-    },
-  }
 }
 
 /** One browser for every test in a file, as a run has, closed and checked after the last test. */
@@ -163,19 +96,23 @@ export function sharedBrowser(): () => OwnedBrowser {
 }
 
 /**
- * Launches a headless browser of the engine under test, as `sharedBrowser` and a file of its own launch one: Chromium at
- * the test browser's path, any other engine as its entry in `engines.ts` says.
+ * Launches a headless browser of the engine under test, as `sharedBrowser` and a file of its own launch one, as its
+ * entry in `engines.ts` says.
  */
 export function launchEngine(logFile: string): Promise<OwnedBrowser> {
-  const engine = engineUnderTest()
-  if (engine.name === 'chromium') return launchBrowser({ executablePath: browserPath(), logFile, headless: true })
-  return engine.launch({ logFile, headless: true }, setupMs)
+  return engineUnderTest().launch({ logFile, headless: true }, setupMs)
 }
 
 export async function openPage(t: TestContext, browser: OwnedBrowser, baseUrl?: string, options: Omit<NewPageOptions, 'baseUrl'> = {}): Promise<OwnedPage> {
   const page = await browser.newPage(baseUrl === undefined ? options : { ...options, baseUrl }, setupMs)
   t.after(() => page.dispose(closeMs))
   return page
+}
+
+// An action as the runner sends it: the look before it, and, on a page with a touch screen, a click as a tap, which the
+// runner asks of the page itself (R7, review finding 2).
+function act(page: OwnedPage, command: BrowserCommand, timeoutMs: number): Promise<CommandResult> {
+  return sendAction(page, command, timeoutMs)
 }
 
 export async function openApp(t: TestContext, options?: TaskAppOptions): Promise<TaskApp> {
@@ -250,42 +187,42 @@ export function goto(page: OwnedPage, url: string, timeoutMs: number = defaultTi
 }
 
 export function click(page: OwnedPage, target: Target, timeoutMs: number = defaultTimeouts.action): Promise<CommandResult> {
-  return page.execute({ kind: 'click', locator: locatorOf(target) }, timeoutMs)
+  return act(page, { kind: 'click', locator: locatorOf(target) }, timeoutMs)
 }
 
 export function tap(page: OwnedPage, target: Target, timeoutMs: number = defaultTimeouts.action): Promise<CommandResult> {
-  return page.execute({ kind: 'tap', locator: locatorOf(target) }, timeoutMs)
+  return act(page, { kind: 'tap', locator: locatorOf(target) }, timeoutMs)
 }
 
 export function fill(page: OwnedPage, target: Target, value: string, timeoutMs: number = defaultTimeouts.action): Promise<CommandResult> {
-  return page.execute({ kind: 'fill', locator: locatorOf(target), value }, timeoutMs)
+  return act(page, { kind: 'fill', locator: locatorOf(target), value }, timeoutMs)
 }
 
 /** Presses a key on the element `target` names, or, with none, on the page's keyboard. */
 export function press(page: OwnedPage, target: Target | undefined, key: string, timeoutMs: number = defaultTimeouts.action): Promise<CommandResult> {
   const locator = target === undefined ? {} : { locator: locatorOf(target) }
-  return page.execute({ kind: 'press', ...locator, key }, timeoutMs)
+  return act(page, { kind: 'press', ...locator, key }, timeoutMs)
 }
 
 /** Selects options by label, a string, or by `{ value }`. A list goes as the test's list, `multiple`. */
 export function select(page: OwnedPage, target: Target, choice: OptionChoice | readonly OptionChoice[], timeoutMs: number = defaultTimeouts.action): Promise<CommandResult> {
   const list = Array.isArray(choice)
   const choices = (list ? [...choice] : [choice]).map((item: OptionChoice) => (typeof item === 'string' ? { label: item } : item))
-  return page.execute({ kind: 'select', locator: locatorOf(target), choices, ...(list ? { multiple: true } : {}) }, timeoutMs)
+  return act(page, { kind: 'select', locator: locatorOf(target), choices, ...(list ? { multiple: true } : {}) }, timeoutMs)
 }
 
 export function check(page: OwnedPage, target: Target, timeoutMs: number = defaultTimeouts.action): Promise<CommandResult> {
-  return page.execute({ kind: 'check', locator: locatorOf(target) }, timeoutMs)
+  return act(page, { kind: 'check', locator: locatorOf(target) }, timeoutMs)
 }
 
 export function uncheck(page: OwnedPage, target: Target, timeoutMs: number = defaultTimeouts.action): Promise<CommandResult> {
-  return page.execute({ kind: 'uncheck', locator: locatorOf(target) }, timeoutMs)
+  return act(page, { kind: 'uncheck', locator: locatorOf(target) }, timeoutMs)
 }
 
 /** Turns the wheel on the element `target` names, or, with none, at the centre of the viewport. */
 export function scroll(page: OwnedPage, target: Target | undefined, delta: { x?: number; y?: number }, timeoutMs: number = defaultTimeouts.action): Promise<CommandResult> {
   const locator = target === undefined ? {} : { locator: locatorOf(target) }
-  return page.execute({ kind: 'scroll', ...locator, x: delta.x ?? 0, y: delta.y ?? 0 }, timeoutMs)
+  return act(page, { kind: 'scroll', ...locator, x: delta.x ?? 0, y: delta.y ?? 0 }, timeoutMs)
 }
 
 export async function observe(page: OwnedPage, target: Target): Promise<Observation> {
@@ -343,7 +280,7 @@ export async function timed<T>(work: Promise<T>): Promise<{ value: T; ms: number
  * reported, only as that one process: what it started is the command's own to confirm ended, and ends with its job.
  */
 export function groupExists(pgid: number): boolean {
-  return signalGroup(pgid, 0)
+  return groupAlive(pgid)
 }
 
 /** Waits until the server has counted `count` POST requests to `path`, which the page sends as a signal. */
