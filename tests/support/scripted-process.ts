@@ -1,3 +1,4 @@
+import type { OwnedPage } from '../../src/driver/contract.ts'
 import type { CommandResult, PageCommand } from '../../src/protocol/commands.ts'
 import type { ChildEvent, EventBody } from '../../src/protocol/events.ts'
 import type { ParentMessage } from '../../src/protocol/messages.ts'
@@ -51,6 +52,8 @@ export class ScriptedProcess implements TestProcess {
     this.sent.push(message)
     this.#onSend(message)
     if (message.type === 'command-result') this.#answer(message.id).resolve(message.result)
+    // As the real process does, it says back at once that it heard the end, after anything the test delivered before.
+    if (message.type === 'end-heard') queueMicrotask(() => this.deliver({ type: 'end-heard', testId: message.testId, attemptId: message.attemptId }))
   }
 
   kill(): Promise<ProcessExit> {
@@ -96,6 +99,12 @@ export type ScriptedTestOptions = {
   /** The page emulates a touch screen, as a phone's does. */
   touch?: boolean
   fillSecret?: RunningTestOptions['fillSecret']
+  /** Stands between the running test and the fake page, as a driver that answers otherwise would. */
+  wrap?: (page: FakePage) => OwnedPage
+  /** Lane D9: the browsers of a test with raw Playwright access. */
+  raw?: RunningTestOptions['raw']
+  /** C-004: the config's test id attribute. */
+  testIdAttribute?: string
 }
 
 // A phone's screen, as far as the fake page cares: it taps where it is asked to click.
@@ -135,7 +144,7 @@ export async function scriptedTest(options: ScriptedTestOptions = {}): Promise<S
   const attemptId = options.attemptId ?? 'attempt1'
   const running = new RunningTest({
     process,
-    pages: new Map([[scriptedApp, page]]),
+    pages: new Map([[scriptedApp, options.wrap?.(page) ?? page]]),
     testId,
     attemptId,
     timeouts: { ...quickTimeouts, ...options.timeouts },
@@ -146,6 +155,8 @@ export async function scriptedTest(options: ScriptedTestOptions = {}): Promise<S
     ...(options.redactor === undefined ? {} : { redactor: options.redactor }),
     ...(options.touch === true ? { touch: new Set([scriptedApp]) } : {}),
     ...(options.fillSecret === undefined ? {} : { fillSecret: options.fillSecret }),
+    ...(options.raw === undefined ? {} : { raw: options.raw }),
+    ...(options.testIdAttribute === undefined ? {} : { testIdAttribute: options.testIdAttribute }),
   })
   const report = running.run()
   return {

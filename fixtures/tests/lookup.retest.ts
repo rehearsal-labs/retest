@@ -75,7 +75,7 @@ test('state matchers and their negations pass on what the page shows', async ({ 
   await expect(page.getByTestId('enabled-again')).toBeEnabled()
   await expect(page.getByTestId('enabled-later')).toBeEnabled()
   await expect(page.getByTestId('status')).toContainText('3 tasks')
-  await expect(page.getByTestId('status')).toHaveText(/^Saved \d tasks$/)
+  await expect(page.getByTestId('status')).toHaveText(/^Saved\s+\d tasks$/) // a RegExp meets the text as the page has it, its three spaces included (C-045)
   await expect(page.getByTestId('status')).not.toHaveText('Saved')
   await expect(page.getByTestId('release')).toHaveValue(/^Release \d$/)
   await expect(page.getByTestId('missing')).not.toBeVisible()
@@ -152,12 +152,13 @@ test('toHaveTitle fails naming the title', async ({ page }) => {
   await expect(page).not.toHaveTitle(/^On/, { timeout: 300 })
 })
 
-test('toHaveURL compares the whole address, query and fragment included, and page.url() reads origin and path', async ({ page }) => {
+test('toHaveURL compares the whole address, query and fragment included, and page.url() reads the address', async ({ page }) => {
   await page.goto('/lookup/find?tab=notes#top')
   await expect(page).toHaveURL('/lookup/find?tab=notes#top')
   await expect(page).not.toHaveURL('/lookup/find')
   await expect(page).toHaveURL(/\?tab=notes#top$/)
-  expect(await page.url()).toMatch(/\/lookup\/find$/)
+  // C-066: page.url() gives the whole address, query and fragment included.
+  expect(await page.url()).toMatch(/\/lookup\/find\?tab=notes#top$/)
 })
 
 test('a negation of toHaveURL sees the query', async ({ page }) => {

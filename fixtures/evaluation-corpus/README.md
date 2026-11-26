@@ -66,7 +66,7 @@ The config's judge reads its key with `env('RETEST_EVALUATION_AZURE_KEY')` or an
 Browser evidence, under the heavy-gate lock since it starts real browsers:
 
 ```sh
-lockf -t 0 /tmp/retest-heavy-gate.lock env RETEST_FIREFOX_ROUTE=launch-services node --conditions=retest-source fixtures/evaluation-corpus/capture/capture-browsers.ts
+lockf -t 0 /tmp/retest-heavy-gate.lock node --conditions=retest-source fixtures/evaluation-corpus/capture/capture-browsers.ts
 ```
 
 The script replaces `captures/screenshots`, `captures/text`, `captures/frames` and `captures/diagnostics`, and writes `captures/capture-browsers.json`. A rebuilt capture can differ in pixels, frame times and frame counts from the checked-in one, so after a rebuild every label is read again against the new evidence before the corpus is run. The native captures in `captures/native/` were made by Retest's own native proofs; `captures/native/sources.json` names the proof, the command and the original file of each.

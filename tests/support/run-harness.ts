@@ -14,7 +14,7 @@ import { eventsFile, resultFile } from '../../src/protocol/run-folder.ts'
 import { parse } from '../../src/protocol/schema.ts'
 import { tempFolder } from './temp-folder.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
-import { runFiles } from '../../src/runner/run.ts'
+import { runFilesWith } from '../../src/runner/run.ts'
 import { fakeLauncher } from './fake-browser.ts'
 
 export const rootDir: string = fileURLToPath(new URL('../../', import.meta.url))
@@ -39,7 +39,7 @@ export type HarnessOptions = {
   baseUrl?: string
   /** Sees each chunk of the test files' output as it arrives. */
   onOutput?: (chunk: ChildOutput) => void
-} & Pick<RunOptions, 'hostChecks' | 'selection' | 'testEnvironment' | 'workers' | 'browsers'>
+} & Pick<RunOptions, 'hostChecks' | 'selection' | 'testEnvironment' | 'workers' | 'browsers' | 'strict'>
 
 export type RunRecord = {
   result: RunResult
@@ -67,7 +67,7 @@ export async function runSupportFiles(names: readonly string[], options: Harness
   const folder = newRunFolder()
   const { launch, browsers } = fakeLauncher(options.fake)
   const output: ChildOutput[] = []
-  const result = await runFiles(
+  const result = await runFilesWith(
     {
       files: names.map(supportFile),
       rootDir,
@@ -94,14 +94,15 @@ export async function runSupportFiles(names: readonly string[], options: Harness
 
 /** The options a harness passes on to the run as they are, each only when given. */
 export function runOptions(
-  options: Pick<RunOptions, 'hostChecks' | 'hostEvaluations' | 'selection' | 'testEnvironment'>,
-): Pick<RunOptions, 'hostChecks' | 'hostEvaluations' | 'selection' | 'testEnvironment'> {
-  const { hostChecks, hostEvaluations, selection, testEnvironment } = options
+  options: Pick<RunOptions, 'hostChecks' | 'hostEvaluations' | 'selection' | 'testEnvironment' | 'strict'>,
+): Pick<RunOptions, 'hostChecks' | 'hostEvaluations' | 'selection' | 'testEnvironment' | 'strict'> {
+  const { hostChecks, hostEvaluations, selection, testEnvironment, strict } = options
   return {
     ...(hostChecks === undefined ? {} : { hostChecks }),
     ...(hostEvaluations === undefined ? {} : { hostEvaluations }),
     ...(selection === undefined ? {} : { selection }),
     ...(testEnvironment === undefined ? {} : { testEnvironment }),
+    ...(strict === undefined ? {} : { strict }),
   }
 }
 

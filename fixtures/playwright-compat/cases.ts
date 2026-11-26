@@ -144,10 +144,7 @@ export const compatibilityCases: readonly CompatibilityCase[] = [
     file: 'tests/lists.spec.ts',
     name: 'reads the table row by row and finds a member by name',
     outcome: passes,
-    support: {
-      supported: false,
-      gap: "Retest refuses getByRole('row', { name }) by name: Chrome's accessibility tree gives a table row no name from its cells, where Playwright names it from them.",
-    },
+    support: supported,
   },
   { id: 'F8.2', file: 'tests/lists.spec.ts', name: 'sorts the table by name one way and then the other', outcome: passes, support: supported },
   { id: 'F8.3', file: 'tests/lists.spec.ts', name: 'finds an invoice far down a long list and opens it', outcome: passes, support: supported },
@@ -189,7 +186,8 @@ export const compatibilityCases: readonly CompatibilityCase[] = [
   },
 
   // The same cases as a Playwright test most often writes them, naming an option by its text alone. Playwright takes
-  // the text as a value or a label; Retest refuses the bare string by name.
+  // the text as a value or a label, and so does Retest's selectOption on the Playwright driver (lane D3). Retest's own
+  // drivers refuse it by name until they go in this release.
   ...(
     [
       ['F4.1', 'adds a task with a title, notes and a priority, naming the priority by its text'],
@@ -204,10 +202,7 @@ export const compatibilityCases: readonly CompatibilityCase[] = [
       file: 'tests/select-by-text.spec.ts',
       name,
       outcome: passes,
-      support: {
-        supported: false,
-        gap: "Retest refuses selectOption with a bare string by name: Playwright matches the text against each option's value and its label at once, and Retest has to know which.",
-      },
+      support: supported,
       variantOf: id,
     }),
   ),

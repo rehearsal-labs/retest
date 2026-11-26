@@ -1,3 +1,7 @@
+/* An element the app hides stays hidden whatever its class lays it out as: .columns and .bar would otherwise show the
+   task view and the session bar before sign-in, where a test could act on a page about to be replaced. */
+[hidden] { display: none !important; }
+
 :root {
   color-scheme: light dark;
   --text: #1d1f23;

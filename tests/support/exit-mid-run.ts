@@ -1,5 +1,5 @@
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
-import { runFiles } from '../../src/runner/run.ts'
+import { runFilesWith } from '../../src/runner/run.ts'
 import { fakeLauncher } from './fake-browser.ts'
 import { newRunFolder, rootDir, supportFile } from './run-harness.ts'
 
@@ -7,7 +7,7 @@ import { newRunFolder, rootDir, supportFile } from './run-harness.ts'
 // reports its id, so the caller can check that the exit took the child with it.
 
 const { launch } = fakeLauncher()
-void runFiles(
+void runFilesWith(
   {
     files: [supportFile('endless-loop.retest.ts')],
     rootDir,
