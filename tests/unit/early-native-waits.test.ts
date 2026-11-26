@@ -1,5 +1,5 @@
 import type { TestContext } from 'node:test'
-import type { NativeKind } from '../../src/browser/contract.ts'
+import type { NativeKind } from '../../src/driver/contract.ts'
 import type { NativePort, TreeLook } from '../../src/native/actionability.ts'
 import type { FieldRead } from '../../src/native/input.ts'
 import type { Failure } from '../../src/protocol/failures.ts'

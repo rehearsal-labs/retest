@@ -1,11 +1,13 @@
-import type { InputDispatch } from '../../src/browser/contract.ts'
+import type { InputDispatch } from '../../src/driver/contract.ts'
 import type { AgentDeviceInteractionOptions } from '../../src/native/agent-device/interaction.ts'
 import type { AgentDeviceAnswer, AgentDeviceMethod, AgentDevicePort } from '../../src/native/agent-device/package.ts'
 import type { SnapshotNode } from '../../src/native/agent-device/tree.ts'
 import type { NativeSecretField } from '../../src/native/input.ts'
+import type { Failure } from '../../src/protocol/failures.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { AgentDeviceInteraction } from '../../src/native/agent-device/interaction.ts'
+import { nativeCapabilities } from '../../src/native/capabilities.ts'
 
 // The agent-device interaction session against a stand-in for agent-device's client: what Retest sends, once, for each
 // action, how it waits for an element, what it records when agent-device says the action did or may have reached the
@@ -418,4 +420,31 @@ test('a message from agent-device is redacted before it reaches a failure', asyn
   assert.equal(tapped.input, 'not_sent')
   assert.doesNotMatch(tapped.result.failure.message, /hunter-2-secret/)
   assert.match(tapped.result.failure.message, /\{\{password\}\}/)
+})
+
+// What agent-device declares is what it does (SURFACE.md part 5): a tap, a fill, a key and a scroll reach it; a click, a
+// swipe, the software keyboard and the system's alerts, which it does not declare, are refused with the one error naming
+// each, and nothing reaches the device. On Android a secret is not declared either.
+test('agent-device declares what it does, and refuses what it does not with the one error, sending nothing', async () => {
+  for (const platform of ['ios-simulator', 'android'] as const) {
+    const device = new StandIn(signInScreen())
+    const { session } = await opened(device, platform === 'android' ? { platform, device: { platform: 'android', serial: 'emulator-5554' } } : {})
+    assert.equal(session.capabilities, nativeCapabilities(platform, true))
+    const before = device.calls.length
+    const refusals: (readonly [string, { readonly ok: true } | { readonly ok: false; readonly failure: Failure }])[] = [
+      ['click', (await session.dispatch({ kind: 'click', locator: { by: 'testId', value: 'sign-in-button' } }, 1000)).result],
+      ['swipe', (await session.gesture({ kind: 'swipe', direction: 'up' }, 1000)).result],
+      ['keyboard', await session.waitForKeyboard(1000)],
+      ['keyboard', (await session.dismissKeyboard(1000)).result],
+      ['alerts', (await session.answerAlert({ button: 'OK', route: 'accept' }, 1000)).result],
+    ]
+    if (platform === 'android') refusals.push(['secretFill', (await session.dispatch({ kind: 'fill', locator: { by: 'testId', value: 'password-field' }, value: 'hunter-2-secret', secret: 'password' }, 1000)).result])
+    for (const [capability, answer] of refusals) {
+      assert.ok(!answer.ok, `${platform} ${capability}`)
+      assert.equal(answer.failure.class, 'unsupported', `${platform} ${capability}`)
+      assert.match(answer.failure.message, new RegExp(`^Not supported: ${capability}\\nagent-device on `), `${platform} ${capability}`)
+      assert.deepEqual([answer.failure.details?.['capability'], answer.failure.details?.['driver']], [capability, 'agent-device'], `${platform} ${capability}`)
+    }
+    assert.equal(device.calls.length, before, `${platform}: nothing reached agent-device`)
+  }
 })

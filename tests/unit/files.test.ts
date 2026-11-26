@@ -1,4 +1,4 @@
-import type { DownloadEnd, FilesCapability, PageDownload } from '../../src/browser/contract.ts'
+import type { DownloadEnd, FilesCapability, PageDownload } from '../../src/driver/contract.ts'
 import type { EventBody } from '../../src/protocol/events.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { readInputFiles } from '../../src/api/files.ts'
+import { playwrightCapabilities } from '../../src/driver/playwright/capabilities.ts'
 import { describeCommand, pageCommandSchema } from '../../src/protocol/commands.ts'
 import { describeInputFiles, filesAnswerSchema, inputFilesProblem } from '../../src/protocol/files.ts'
 import { childMessageSchema } from '../../src/protocol/messages.ts'
@@ -92,7 +93,7 @@ test('the files argument is read whatever a JavaScript caller passed, and what i
   assert.deepEqual(readInputFiles([{ name: 'n.txt', mimeType: 'text/plain', content: 'hello', extra: undefined }], '/work', 'setFiles'), { files: [{ name: 'n.txt', mimeType: 'text/plain', base64: 'aGVsbG8=' }], list: true })
   assert.equal(readInputFiles(3, '/work', 'setInputFiles'), "setInputFiles() takes a path, a file such as { name: 'notes.txt', content: 'hello' }, or a list of them, received 3.")
   assert.equal(readInputFiles(['./a.png', 7], '/work', 'setInputFiles'), "setInputFiles() takes a path, a file such as { name: 'notes.txt', content: 'hello' }, or a list of them, received a list holding 7.")
-  assert.equal(readInputFiles({ name: 'a.txt', content: 'x', path: './b' }, '/work', 'setFiles'), 'setFiles() has no file option "path". A file by content takes name, mimeType and content.')
+  assert.equal(readInputFiles({ name: 'a.txt', content: 'x', path: './b' }, '/work', 'setFiles'), 'setFiles() has no file option "path". A file by content takes name, mimeType, and content or buffer.')
   assert.equal(readInputFiles({ name: 'a.txt' }, '/work', 'setFiles'), 'setFiles() takes a file\'s content as text or bytes, received undefined.')
   assert.equal(readInputFiles({ name: 'a/b.txt', content: '' }, '/work', 'setFiles'), `setFiles() takes a file's name without a folder, such as 'notes.txt', received "a/b.txt".`)
 })
@@ -128,7 +129,7 @@ test('a download whose browser tells no bytes is written down without a count, a
     }
     const files: FilesCapability = { armFileChooser: () => ({ opened: new Promise(() => {}), release: () => {} }), onDownload }
     const events: EventBody[] = []
-    const pages = new Map([['web', { files, where: 'on Firefox', sessionId: 'a1:web', downloads: { folder: join(runFolder, 'downloads'), reference: 'artifacts/a1/web/downloads' } }]])
+    const pages = new Map([['web', { capabilities: playwrightCapabilities('firefox', 'linux'), files, where: 'on Firefox', sessionId: 'a1:web', downloads: { folder: join(runFolder, 'downloads'), reference: 'artifacts/a1/web/downloads' } }]])
     const attempt = new AttemptFiles({ pages, runFolder, testId: 't', attemptId: 'a1', emit: (body) => events.push(body) })
     const begin = (name: string): void => {
       const ended = Promise.withResolvers<DownloadEnd>()

@@ -2,7 +2,7 @@ import type { DiagnosticCollection } from '../../src/diagnostics/observations.ts
 import type { LaunchBrowser } from '../../src/runner/browser-pool.ts'
 import type { EventBody, RetestEvent } from '../../src/protocol/events.ts'
 import type { PageCommand } from '../../src/protocol/commands.ts'
-import type { NewPageOptions } from '../../src/browser/contract.ts'
+import type { NewPageOptions } from '../../src/driver/contract.ts'
 import type { FakePage } from '../support/fake-browser.ts'
 import type { TestContext } from 'node:test'
 import type { LoadedNativeTarget } from '../../src/config/loaded.ts'
@@ -25,12 +25,12 @@ import { openPage, screenshotSource } from '../../src/runner/test-pages.ts'
 import { captureSourceNameSchema } from '../../src/protocol/identity.ts'
 import { NativeError } from '../../src/native/session.ts'
 import { RunStore } from '../../src/store/run-store.ts'
-import { runFiles } from '../../src/runner/run.ts'
+import { runFilesWith } from '../../src/runner/run.ts'
 import { RunningTest } from '../../src/runner/running-test.ts'
 import { resolveSecrets } from '../../src/runner/secrets.ts'
 import { SessionBudget } from '../../src/runner/sessions.ts'
 import { FakeBrowser } from '../support/fake-browser.ts'
-import { fakeExecutable, tempProject } from '../support/project.ts'
+import { tempProject } from '../support/project.ts'
 import { newRunFolder, quickTimeouts, readEvents, runSupportFiles } from '../support/run-harness.ts'
 import { ScriptedProcess, scriptedTest } from '../support/scripted-process.ts'
 import { tempFolder } from '../support/temp-folder.ts'
@@ -84,7 +84,7 @@ describe('the native page adapter', () => {
     const page = new NativePageAdapter(fake.interaction)
     const refused = await page.execute({ kind: 'nativeKeyboard', operation: 'dismissFirstRunCard' }, 2000)
     assert.deepEqual([refused.ok, refused.ok ? undefined : refused.failure.class], [false, 'unsupported'])
-    assert.match(refused.ok ? '' : refused.failure.message, /first-run keyboard card is an iOS screen/)
+    assert.match(refused.ok ? '' : refused.failure.message, /^Not supported: keyboard\nRetest's macOS app driver cannot dismiss the first-run keyboard card, an iOS screen a macOS app does not have\./)
     assert.deepEqual(fake.app.requests, [], 'nothing reached the executor')
   })
 })
@@ -158,7 +158,7 @@ export default defineConfig({ apps: { web: chromium({ baseUrl: 'http://127.0.0.1
     const watcher = { name: 'watcher', onEvent: (event: RetestEvent) => { if (event.type === 'session.released') openAtRelease.push(...pages.map((page) => !page.disposed)) }, onRunEnd: () => undefined }
     const folder = newRunFolder()
     const budget = new SessionBudget({ perOwner: 1, host: 1 })
-    const result = await runFiles({ files: ['tests/a.retest.ts'], rootDir: root, apps: { kind: 'config', config: loaded.config, secrets: secrets.secrets }, timeouts: { ...quickTimeouts, setup: 5000 }, outputDir: folder, headless: true, workers: 1, signal: stop.signal, lastRunFile: false, sessions: { owner: 'agent-1', budget, waitMs: 2000 } }, [watcher], launch, fakeExecutable)
+    const result = await runFilesWith({ files: ['tests/a.retest.ts'], rootDir: root, apps: { kind: 'config', config: loaded.config, secrets: secrets.secrets }, timeouts: { ...quickTimeouts, setup: 5000 }, outputDir: folder, headless: true, workers: 1, signal: stop.signal, lastRunFile: false, sessions: { owner: 'agent-1', budget, waitMs: 2000 } }, [watcher], launch)
     assert.equal(result.exitCode, 130)
     assert.equal(pages.length, 1)
     assert.deepEqual(openAtRelease, [false], 'the context was closed before its session went back')
@@ -331,32 +331,16 @@ describe('browser.started', () => {
   })
 })
 
-describe('a table row found by its name on a web page', () => {
+describe('a table row on a web page', () => {
   const namedRow = { by: 'role', role: 'row', name: 'Grace Hopper grace@example.com Engineer 3' } as const
-  const cases: { label: string; command: PageCommand }[] = [
-    { label: 'a look', command: { kind: 'observe', locator: namedRow } },
-    { label: 'a click', command: { kind: 'click', locator: namedRow } },
-    { label: 'a look inside the row', command: { kind: 'observe', locator: { by: 'testId', value: 'team', within: [namedRow] } } },
-  ]
-  for (const { label, command } of cases) {
-    test(`is refused before the page is asked, as unsupported, for ${label}`, { timeout: 60_000 }, async () => {
-      const seen: string[] = []
-      const run = await scriptedTest({ fake: { onCommand: (sent) => seen.push(sent.kind) } })
-      const answer = await run.command(1, command)
-      const report = await run.finish()
-      assert.equal(answer.ok ? undefined : answer.failure.class, 'unsupported')
-      assert.match(answer.ok ? '' : answer.failure.message, /gives a table row no name from its cells/)
-      assert.deepEqual(seen, [], 'nothing reached the page')
-      assert.deepEqual(report.observed?.map((each) => each.class), ['unsupported'], "the refusal is the parent's own failure, whatever the process claims")
-    })
-  }
 
-  test('a row found without a name, and a cell found by its name, reach the page', { timeout: 60_000 }, async () => {
+  test('a row found without a name or by its name, and a cell found by its name, reach the page (D163)', { timeout: 60_000 }, async () => {
     const seen: string[] = []
     const run = await scriptedTest({ fake: { onCommand: (sent) => seen.push(sent.kind) } })
     await run.command(1, { kind: 'observe', locator: { by: 'role', role: 'row' } })
     await run.command(2, { kind: 'observe', locator: { by: 'role', role: 'cell', name: 'Grace Hopper' } })
+    await run.command(3, { kind: 'observe', locator: namedRow })
     await run.finish()
-    assert.deepEqual(seen, ['observe', 'observe'], 'the parent sent both looks on')
+    assert.deepEqual(seen, ['observe', 'observe', 'observe'], 'the parent sent every look on')
   })
 })

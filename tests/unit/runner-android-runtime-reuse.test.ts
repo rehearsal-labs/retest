@@ -15,7 +15,7 @@ import { resolveSecrets } from '../../src/runner/secrets.ts'
 import { RunStore } from '../../src/store/run-store.ts'
 import { fakeLauncher } from '../support/fake-browser.ts'
 import { unixOnly } from '../support/platform-skip.ts'
-import { fakeExecutable, tempProject } from '../support/project.ts'
+import { tempProject } from '../support/project.ts'
 import { newRunFolder, quickTimeouts, readEvents } from '../support/run-harness.ts'
 
 // Whole runs of Android tests through the runner, the native pool and the agent-device runtime, against a stand-in
@@ -166,7 +166,7 @@ async function androidRun(t: TestContext, device: TaskDevice): Promise<{ readonl
   }
   let result: RunResult
   try {
-    result = await new RunSession({ options, reporters: [], launch: fakeLauncher().launch, findExecutable: fakeExecutable, store, native: { start } }).run()
+    result = await new RunSession({ options, reporters: [], launch: fakeLauncher().launch, store, native: { start } }).run()
   } finally {
     store.close()
   }

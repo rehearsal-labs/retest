@@ -1,45 +1,25 @@
-import type { Transport } from '../../src/browser/cdp/transport.ts'
-import type { BrowserCommand, DispatchedCommand, NewPageOptions, OwnedPage, PageNavigation, PageReading, SessionIdentity, WebRuntimeIdentity, WebSession } from '../../src/browser/contract.ts'
-import type { ElectronLaunchOptions, ElectronRuntime } from '../../src/browser/electron.ts'
+import type { DriverDeclaration } from '../../src/driver/capabilities.ts'
+import type { NewPageOptions, OwnedPage, SessionIdentity, WebRuntimeIdentity } from '../../src/driver/contract.ts'
+import type { ElectronLaunchOptions, ElectronRuntime } from '../../src/driver/electron.ts'
 import type { LoadedApp, LoadedElectronTarget, LoadedTarget } from '../../src/config/loaded.ts'
-import type { DiagnosticCollection } from '../../src/diagnostics/observations.ts'
-import type { CommandResult } from '../../src/protocol/commands.ts'
 import type { RetestEvent } from '../../src/protocol/events.ts'
-import type { StorageState } from '../../src/protocol/storage-state.ts'
 import type { StartedTarget } from '../../src/runner/browser-pool.ts'
 import type { PagesContext } from '../../src/runner/test-pages.ts'
 import type { TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync } from 'node:fs'
 import { chmod, mkdir, rm, writeFile } from 'node:fs/promises'
-import { basename, join, sep } from 'node:path'
+import { join, sep } from 'node:path'
 import { describe, test } from 'node:test'
-import { BrowserError } from '../../src/browser/browser-error.ts'
-import { CdpConnection } from '../../src/browser/cdp/connection.ts'
-import { LaunchError } from '../../src/browser/contract.ts'
-import {
-  AppWindows,
-  ElectronWindowSession,
-  ElectronLaunchError,
-  electronArguments,
-  electronPageRefusal,
-  electronScope,
-  launchElectron,
-  observeChanges,
-  readElectronVersion,
-} from '../../src/browser/electron.ts'
-import { profilePrefix } from '../../src/browser/profiles.ts'
+import { BrowserError } from '../../src/driver/browser-error.ts'
+import { LaunchError } from '../../src/driver/contract.ts'
+import { checkElectronFiles, ElectronLaunchError, readElectronVersion } from '../../src/driver/electron.ts'
 import { configFileName, loadConfig } from '../../src/config/load.ts'
-import { AttemptDiagnostics } from '../../src/diagnostics/attempt.ts'
-import { chromiumScope } from '../../src/diagnostics/chromium-collector.ts'
-import { defaultDiagnosticsPolicy } from '../../src/diagnostics/policy.ts'
-import { Deadline } from '../../src/protocol/deadline.ts'
+import { playwrightElectronCapabilities } from '../../src/driver/playwright/capabilities.ts'
 import { canonicalJson } from '../../src/protocol/execution.ts'
 import { slug } from '../../src/protocol/run-folder.ts'
 import { variantKey } from '../../src/protocol/variant.ts'
 import { describeBrowser, describeVariant, variantLabel } from '../../src/reporters/targets.ts'
 import { BrowserPool } from '../../src/runner/browser-pool.ts'
-import { Redactor } from '../../src/runner/redactor.ts'
 import { RunSession } from '../../src/runner/run-session.ts'
 import { resolveSecrets } from '../../src/runner/secrets.ts'
 import { attemptRefusal, targetDriver } from '../../src/runner/target-drivers.ts'
@@ -48,11 +28,9 @@ import { sha256Hex } from '../../src/shared/sha256.ts'
 import { RunStore } from '../../src/store/run-store.ts'
 import { FakeBrowser, fakeLauncher } from '../support/fake-browser.ts'
 import { unixOnly } from '../support/platform-skip.ts'
-import { fakeExecutable, tempProject } from '../support/project.ts'
+import { tempProject } from '../support/project.ts'
 import { newRunFolder, quickTimeouts, readEvents } from '../support/run-harness.ts'
-import { windowsStandIn } from '../support/stand-in-program.ts'
 import { tempFolder } from '../support/temp-folder.ts'
-import { mainFrame, protocolError, scriptedSession } from './browser-fixtures.ts'
 import { escapePattern } from './builds-fixtures.ts'
 
 const desktopTarget: LoadedElectronTarget = {
@@ -72,7 +50,7 @@ async function scratch(t: TestContext): Promise<string> {
 }
 
 describe('the driver an Electron target needs', () => {
-  test("an Electron target runs on the Chromium driver over the app's own pipe, and no attempt is refused for it", () => {
+  test("an Electron target runs on the Playwright driver's Electron launch, and no attempt is refused for it", () => {
     assert.deepEqual(targetDriver('desktop', desktopTarget), { ok: true, driver: 'electron', target: desktopTarget })
     const web: LoadedApp = { name: 'web', targets: new Map<string, LoadedTarget>([['chromium', { name: 'chromium', browser: 'chromium', headless: true }]]) }
     assert.equal(attemptRefusal({ desktop: 'electron', web: 'chromium' }, new Map([['desktop', desktop], ['web', web]])), undefined)
@@ -80,137 +58,6 @@ describe('the driver an Electron target needs', () => {
 })
 
 describe('launching an Electron binary', () => {
-  test("starts with Retest's pipe and the app's data folder, then the app's path and its own arguments", () => {
-    const options = { appPath: '/work/desktop', args: ['--tasks=3', '--theme', 'dark'], userDataDir: '/run/electron/1/user-data' }
-    assert.deepEqual(electronArguments(options, 'darwin'), [
-      '--remote-debugging-pipe',
-      '--user-data-dir=/run/electron/1/user-data',
-      '--use-mock-keychain',
-      '/work/desktop',
-      '--tasks=3',
-      '--theme',
-      'dark',
-    ])
-    assert.deepEqual(electronArguments(options, 'linux'), ['--remote-debugging-pipe', '--user-data-dir=/run/electron/1/user-data', '/work/desktop', '--tasks=3', '--theme', 'dark'])
-  })
-
-  // A shell script stands in for Electron: it gets the same group, pipes and environment, writes down what it was given,
-  // leaves a file in its data folder and ends without answering, as a binary that is not a browser would. Windows runs
-  // the same steps as a Node script behind a stand-in program, which waits a moment rather than for the launcher's
-  // first message, since the extra pipes do not reach the script.
-  async function standIn(folder: string): Promise<{ binary: string; record: string; app: string }> {
-    const record = join(folder, 'record.txt')
-    const app = join(folder, 'desktop')
-    await mkdir(app)
-    await writeFile(join(app, 'package.json'), '{ "main": "main.js" }\n')
-    if (process.platform === 'win32') {
-      const binary = join(folder, 'electron.exe')
-      windowsStandIn(binary, [
-        "const { mkdirSync, writeFileSync } = require('node:fs')",
-        "const { join } = require('node:path')",
-        'const args = process.argv.slice(2)',
-        "const variable = (name) => process.env[name] ?? 'absent'",
-        `writeFileSync(${JSON.stringify(record)}, [...args.map((argument) => 'arg ' + argument), 'hidden ' + variable('RETEST_UNIT_JUDGE_KEY'), 'run-as-node ' + variable('ELECTRON_RUN_AS_NODE'), 'logging ' + variable('ELECTRON_ENABLE_LOGGING') + ' ' + variable('ELECTRON_LOG_FILE'), 'kept ' + variable('RETEST_UNIT_VISIBLE')].join('\\n') + '\\n')`,
-        "console.log('typed: the-typed-secret-41')",
-        "console.error('also typed: the-typed-secret-41')",
-        "for (const argument of args) if (argument.startsWith('--user-data-dir=')) { const data = argument.slice('--user-data-dir='.length); mkdirSync(data, { recursive: true }); writeFileSync(join(data, 'Local State'), 'app-data\\n') }",
-        'setTimeout(() => {}, 500)',
-        '',
-      ].join('\n'))
-      return { binary, record, app }
-    }
-    const binary = join(folder, 'Electron')
-    const script = [
-      '#!/bin/sh',
-      // The launcher records ownership before sending CDP. An instant exit could finish before that reading.
-      'dd bs=1 count=1 <&3 >/dev/null 2>&1',
-      `{ printf 'arg %s\\n' "$@"; echo "hidden \${RETEST_UNIT_JUDGE_KEY-absent}"; echo "run-as-node \${ELECTRON_RUN_AS_NODE-absent}"; echo "logging \${ELECTRON_ENABLE_LOGGING-absent} \${ELECTRON_LOG_FILE-absent}"; echo "kept \${RETEST_UNIT_VISIBLE-absent}"; } > '${record}'`,
-      // What an app's main process prints of what it was given, on both of its outputs.
-      'echo "typed: the-typed-secret-41"',
-      'echo "also typed: the-typed-secret-41" >&2',
-      'for argument in "$@"; do case "$argument" in --user-data-dir=*) folder="${argument#--user-data-dir=}"; mkdir -p "$folder"; echo app-data > "$folder/Local State";; esac; done',
-      '',
-    ].join('\n')
-    await writeFile(binary, script)
-    await chmod(binary, 0o755)
-    return { binary, record, app }
-  }
-
-  function launchOptions(folder: string, binary: string, app: string, named: { userDataDir?: string } = {}): ElectronLaunchOptions {
-    return {
-      executablePath: binary,
-      appPath: app,
-      args: ['--tasks=3'],
-      ...named,
-      windowsFile: join(folder, 'run', 'electron', '1', 'windows.json'),
-      logFile: join(folder, 'run', 'logs', 'electron.log'),
-      hiddenVariables: ['RETEST_UNIT_JUDGE_KEY'],
-      app: 'desktop',
-      target: 'electron',
-      launch: 1,
-    }
-  }
-
-  async function failedLaunch(options: ElectronLaunchOptions): Promise<void> {
-    await assert.rejects(launchElectron(options, 5000), (error: unknown) => {
-      assert.ok(error instanceof LaunchError)
-      assert.equal(error.failure.class, 'setup_failed')
-      assert.match(error.message, new RegExp(`^${escapePattern(options.executablePath)} (exited with exit code 0|closed its debugging pipe) before the app opened a window\\. Its output is in `))
-      return true
-    })
-  }
-
-  test('gives the process those arguments, withholds the hidden variables and ELECTRON_RUN_AS_NODE, and removes the data folder it made', async (t) => {
-    const folder = await scratch(t)
-    const { binary, record, app } = await standIn(folder)
-    const names = ['RETEST_UNIT_JUDGE_KEY', 'ELECTRON_RUN_AS_NODE', 'ELECTRON_ENABLE_LOGGING', 'ELECTRON_LOG_FILE', 'RETEST_UNIT_VISIBLE'] as const
-    const saved = names.map((name) => [name, process.env[name]] as const)
-    Object.assign(process.env, { RETEST_UNIT_JUDGE_KEY: 'judge-key-value', ELECTRON_RUN_AS_NODE: '1', ELECTRON_ENABLE_LOGGING: '1', ELECTRON_LOG_FILE: '/tmp/electron.log', RETEST_UNIT_VISIBLE: 'yes' })
-    t.after(() => {
-      for (const [name, value] of saved) {
-        if (value === undefined) delete process.env[name]
-        else process.env[name] = value
-      }
-    })
-    const options = launchOptions(folder, binary, app)
-    await failedLaunch(options)
-    const lines = readFileSync(record, 'utf8').trim().split('\n')
-    const args = lines.filter((line) => line.startsWith('arg ')).map((line) => line.slice(4))
-    const dataFolder = args.find((argument) => argument.startsWith('--user-data-dir='))?.slice('--user-data-dir='.length) ?? ''
-    assert.ok(basename(dataFolder).startsWith(profilePrefix(process.pid)), `Retest made the data folder as a browser profile is made: ${dataFolder}`)
-    assert.deepEqual(args, electronArguments({ ...options, userDataDir: dataFolder }))
-    assert.deepEqual(lines.filter((line) => !line.startsWith('arg ')), ['hidden absent', 'run-as-node absent', 'logging absent absent', 'kept yes'])
-    assert.equal(existsSync(dataFolder), false, 'the folder Retest made, with what the app wrote in it, is gone with the app')
-    assert.equal(existsSync(options.windowsFile), false, 'an app that never ran opened no window to record')
-  })
-
-  test('leaves a data folder the config named as the app left it', async (t) => {
-    const folder = await scratch(t)
-    const { binary, record, app } = await standIn(folder)
-    const named = join(folder, 'kept', 'desktop-data')
-    await mkdir(named, { recursive: true })
-    await writeFile(join(named, 'mine.txt'), 'the tester put this here\n')
-    await failedLaunch(launchOptions(folder, binary, app, { userDataDir: named }))
-    assert.ok(readFileSync(record, 'utf8').includes(`arg --user-data-dir=${named}\n`), 'the app was given the folder the config named')
-    assert.equal(readFileSync(join(named, 'mine.txt'), 'utf8'), 'the tester put this here\n')
-    assert.equal(readFileSync(join(named, 'Local State'), 'utf8'), 'app-data\n', 'what the app wrote stays')
-  })
-
-  test("redacts every line of the app's output before it reaches the log, and writes the output raw only without a redactor", async (t) => {
-    const folder = await scratch(t)
-    const { binary, app } = await standIn(folder)
-    const redact = (text: string) => text.replaceAll('the-typed-secret-41', '{{password}}')
-    const redacted = { ...launchOptions(folder, binary, app), logFile: join(folder, 'redacted.log'), redact }
-    await failedLaunch(redacted)
-    const log = readFileSync(redacted.logFile, 'utf8')
-    assert.match(log, /^typed: \{\{password\}\}$/m)
-    assert.match(log, /^also typed: \{\{password\}\}$/m)
-    assert.equal(log.includes('the-typed-secret-41'), false, 'the value is in no line of the log')
-    const raw = { ...launchOptions(folder, binary, app), logFile: join(folder, 'raw.log') }
-    await failedLaunch(raw)
-    assert.match(readFileSync(raw.logFile, 'utf8'), /typed: the-typed-secret-41/, 'without a redactor the output is written as it came')
-  })
-
   test('a binary or app that is not there is refused before anything starts', async (t) => {
     const folder = await scratch(t)
     const app = join(folder, 'desktop')
@@ -243,11 +90,10 @@ describe('launching an Electron binary', () => {
       [options(executable, join(folder, 'nowhere')), new RegExp(`^No Electron app at .*${separator}nowhere: give the app's folder, which holds its package\\.json, or its entry file\\.$`)],
       [options(executable, empty), /empty holds no package\.json or index\.js, so Electron would not find an app in it\.$/],
     ]
+    // The driver's launch checks the files first, before it starts or makes anything.
     for (const [given, message] of refusals) {
-      await assert.rejects(launchElectron(given, 5000), (error: unknown) => error instanceof LaunchError && message.test(error.message))
+      await assert.rejects(checkElectronFiles(given.executablePath, given.appPath), (error: unknown) => error instanceof LaunchError && message.test(error.message))
     }
-    assert.equal(existsSync(join(folder, 'user-data')), false, 'nothing was started or made for a refused launch')
-    assert.equal(existsSync(join(folder, 'electron.log')), false)
   })
 
   test('a binary that may not run is refused before anything starts', { skip: unixOnly('a Windows file has no execute bits, so any file there may be started') }, async (t) => {
@@ -258,8 +104,7 @@ describe('launching an Electron binary', () => {
     const notExecutable = join(folder, 'plain')
     await writeFile(notExecutable, '')
     const given: ElectronLaunchOptions = { executablePath: notExecutable, appPath: app, args: [], userDataDir: join(folder, 'user-data'), windowsFile: join(folder, 'windows.json'), logFile: join(folder, 'electron.log'), app: 'desktop', target: 'electron', launch: 1 }
-    await assert.rejects(launchElectron(given, 5000), (error: unknown) => error instanceof LaunchError && /plain is not executable\. Allow it to run, or give another Electron binary\.$/.test(error.message))
-    assert.equal(existsSync(join(folder, 'user-data')), false, 'nothing was started or made for a refused launch')
+    await assert.rejects(checkElectronFiles(given.executablePath, given.appPath), (error: unknown) => error instanceof LaunchError && /plain is not executable\. Allow it to run, or give another Electron binary\.$/.test(error.message))
   })
 
   test("reads the release from the framework's bundle, the version file, or the user agent, and refuses a binary none of them names", async (t) => {
@@ -280,186 +125,9 @@ describe('launching an Electron binary', () => {
   })
 })
 
-/** A window that answers every command it gets with `answer`, and keeps each command. */
-class FakeWindow implements WebSession {
-  url: string | undefined = 'file:///work/desktop/index.html'
-  readonly commands: BrowserCommand[] = []
-  stops = 0
-  answer: DispatchedCommand = { result: { ok: true, kind: 'click', page: { url: 'file:///work/desktop/index.html' } }, input: 'sent' }
-  disposed = 0
-
-  async dispatch(command: BrowserCommand): Promise<DispatchedCommand> {
-    this.commands.push(command)
-    return this.answer
-  }
-
-  async execute(command: BrowserCommand): Promise<CommandResult> {
-    return (await this.dispatch(command)).result
-  }
-
-  async screenshot(): Promise<Uint8Array> {
-    return new Uint8Array([0x89])
-  }
-
-  async readPage(): Promise<PageReading> {
-    return { url: this.url, navigating: false, found: [] }
-  }
-
-  onNavigation(_listener: (navigation: PageNavigation) => void): () => void {
-    return () => undefined
-  }
-
-  async captureState(): Promise<StorageState> {
-    return { cookies: [], origins: [] }
-  }
-
-  async dispose(): Promise<void> {
-    this.disposed += 1
-  }
-
-  async collectDiagnostics(): Promise<DiagnosticCollection> {
-    return { scope: chromiumScope, stop: () => void (this.stops += 1) }
-  }
-}
-
-type Showing = { shows: boolean | 'unreadable' }
-
-function electronPage(options: { firstClosed?: boolean; showing?: Showing } = {}): { page: ElectronWindowSession; window: FakeWindow; quits: number[] } {
-  const window = new FakeWindow()
-  const quits: number[] = []
-  const showing = options.showing ?? { shows: true }
-  const page = new ElectronWindowSession({
-    window,
-    app: 'desktop',
-    target: 'electron',
-    targetId: 'T1',
-    waits: { wait: () => () => undefined, acted: () => undefined },
-    showsPage: async () => {
-      if (showing.shows === 'unreadable') throw new Error('the window did not answer')
-      return showing.shows
-    },
-    firstClosed: () => options.firstClosed === true,
-    quit: async (timeoutMs) => {
-      quits.push(timeoutMs)
-    },
-  })
-  return { page, window, quits }
-}
-
-describe('the page of an Electron app', () => {
-  test('goto is refused by name, naming the app and target, and nothing reaches the window', async () => {
-    const { page, window } = electronPage()
-    const answer = await page.dispatch({ kind: 'goto', url: 'https://example.test/' }, 1000)
-    assert.deepEqual(answer, {
-      input: 'not_sent',
-      result: {
-        ok: false,
-        failure: {
-          class: 'unsupported',
-          message: "goto() is not available on the Electron app desktop (target electron): the app has no address, and the test's page is the first window the app opened.",
-          details: { app: 'desktop', target: 'electron', command: 'goto' },
-        },
-      },
-    })
-    assert.deepEqual(await page.execute({ kind: 'goto', url: '/' }, 1000), answer.result)
-    assert.deepEqual(window.commands, [])
-  })
-
-  test('reload, goBack, goForward and every action go to the window as they go to a browser page', async () => {
-    const { page, window } = electronPage()
-    const commands: BrowserCommand[] = [
-      { kind: 'reload' },
-      { kind: 'goBack' },
-      { kind: 'goForward' },
-      { kind: 'click', locator: { by: 'testId', value: 'add-task' } },
-      { kind: 'fill', locator: { by: 'label', text: 'Title' }, value: 'Release checklist' },
-    ]
-    for (const command of commands) assert.deepEqual(await page.dispatch(command, 1000), window.answer)
-    assert.deepEqual(window.commands, commands)
-    assert.equal(page.url, window.url)
-  })
-
-  test('a sign-in state is not saved from the app, and closing the page quits the app instead of closing the window', async () => {
-    const { page, window, quits } = electronPage()
-    await assert.rejects(page.captureState(1000), (error: unknown) => {
-      assert.ok(error instanceof BrowserError)
-      assert.deepEqual(error.failure, {
-        class: 'unsupported',
-        message: "Retest cannot save a sign-in state from the Electron app desktop: the app keeps its own storage. Set userDataDir to keep the app's data from one launch to the next.",
-        details: { app: 'desktop', target: 'electron' },
-      })
-      return true
-    })
-    await page.dispose(4000)
-    assert.deepEqual(quits, [4000])
-    assert.equal(window.disposed, 0)
-  })
-
-  test('a window lost after the app closed it says only a popup is still reachable; any other failure is left as it is', async () => {
-    const lost = { class: 'session_lost' as const, message: 'Could not click getByTestId(\'add-task\'): the page is gone.' }
-    const closed = electronPage({ firstClosed: true })
-    closed.window.answer = { result: { ok: false, failure: lost }, input: 'not_sent' }
-    assert.deepEqual((await closed.page.dispatch({ kind: 'click', locator: { by: 'testId', value: 'add-task' } }, 1000)).result, {
-      ok: false,
-      failure: { ...lost, message: `${lost.message} The Electron app closed its first window, which was the test's page; only a window page.popup() gave the test is still within its reach.` },
-    })
-    const open = electronPage()
-    open.window.answer = { result: { ok: false, failure: lost }, input: 'not_sent' }
-    assert.deepEqual((await open.page.dispatch({ kind: 'click', locator: { by: 'testId', value: 'add-task' } }, 1000)).result, { ok: false, failure: lost })
-    const missing = { class: 'not_found' as const, message: 'No element matched.' }
-    closed.window.answer = { result: { ok: false, failure: missing }, input: 'not_sent' }
-    assert.deepEqual((await closed.page.dispatch({ kind: 'click', locator: { by: 'testId', value: 'add-task' } }, 1000)).result, { ok: false, failure: missing })
-  })
-
-  test("a window already showing its page when capture begins makes the session's capture partial, saying why", async () => {
-    const reason = "the app's window was already showing its page when capture began, so what the page logged or loaded before then was not captured"
-    const showing: Showing = { shows: true }
-    const { page, window } = electronPage({ showing })
-    const sink = { observe: () => undefined, unreadable: () => undefined, lost: () => undefined }
-    const collection = await page.collectDiagnostics(sink, 1000)
-    assert.equal(collection.startedLate, reason)
-    assert.deepEqual(collection.scope, electronScope)
-    for (const kind of [collection.scope.console, collection.scope.network]) assert.deepEqual(kind.notCovered.slice(-2), ['main_process', 'other_windows'])
-    assert.match(collection.scope.reason ?? '', /main process runs outside its windows, and Retest captures only the first window/)
-    collection.stop()
-    assert.equal(window.stops, 1, 'stopping goes to the window\'s own collector')
-    showing.shows = 'unreadable'
-    assert.match((await page.collectDiagnostics(sink, 1000)).startedLate ?? '', /^Retest could not read whether the app's window was already showing its page/, 'a window that cannot say is not taken as blank')
-    showing.shows = false
-    assert.equal((await page.collectDiagnostics(sink, 1000)).startedLate, undefined, 'a window still blank has done nothing to miss')
-    showing.shows = true
-
-    const events: string[] = []
-    const diagnostics = new AttemptDiagnostics({
-      policy: defaultDiagnosticsPolicy,
-      redactor: new Redactor(),
-      writeArtifact: () => undefined,
-      emit: (body) => void events.push(body.type),
-      testId: 'tests/desktop.retest.ts > adds a task',
-      attemptId: 'k3v9q0x2mb',
-      variant: { desktop: 'electron' },
-      named: true,
-    })
-    const session: SessionIdentity = { sessionId: 'k3v9q0x2mb:desktop', owner: { runId: 'run', testId: 'tests/desktop.retest.ts > adds a task', attemptId: 'k3v9q0x2mb', app: 'desktop' }, runtime: new FakeElectron(launchOptionsOf('desktop'), 7001).identity }
-    await diagnostics.start([{ app: 'desktop', page, session }], 1000)
-    const [summary] = diagnostics.finish('attempt_ended').summaries
-    assert.equal(summary?.console.state, 'partial')
-    assert.equal(summary?.network.state, 'partial')
-    assert.deepEqual([summary?.console, summary?.network].map((capture) => (capture?.state === 'partial' ? capture.reason : undefined)), [reason, reason])
-    assert.deepEqual(events, ['diagnostics.started', 'diagnostics.finished'])
-  })
-
-  test('the page takes no base URL, emulated screen, proxy or saved state, each refused by name', () => {
-    assert.equal(electronPageRefusal({}), undefined)
-    assert.match(electronPageRefusal({ baseUrl: 'http://127.0.0.1:4173' }) ?? '', /^has no address, so it takes no base URL/)
-    assert.match(electronPageRefusal({ emulation: { viewport: { width: 400, height: 800 }, deviceScaleFactor: 2, touch: true, isMobile: true } }) ?? '', /emulates no screen/)
-    assert.match(electronPageRefusal({ proxy: { server: 'http://127.0.0.1:8080', bypass: [] } }) ?? '', /gives it no proxy/)
-    assert.match(electronPageRefusal({ storageState: { cookies: [], origins: [] } }) ?? '', /cannot restore a saved sign-in state into it\. Set userDataDir/)
-  })
-})
-
 /** An Electron app as the pool holds it, which records how it was launched and can be lost. Its page is the fake task app. */
 class FakeElectron implements ElectronRuntime {
+  readonly capabilities: DriverDeclaration = playwrightElectronCapabilities
   readonly product = 'Electron'
   readonly version = versions.version
   readonly userAgent = `Mozilla/5.0 tasks/1.0.0 Chrome/${versions.chromium} Electron/${versions.version} Safari/537.36`
@@ -478,7 +146,7 @@ class FakeElectron implements ElectronRuntime {
     this.options = options
     this.pid = pid
     this.executablePath = options.executablePath
-    this.#window = new FakeBrowser({}, { executablePath: options.executablePath, logFile: options.logFile, headless: false }, pid)
+    this.#window = new FakeBrowser({ capabilities: playwrightElectronCapabilities }, { executablePath: options.executablePath, logFile: options.logFile, headless: false }, pid)
   }
 
   get identity(): WebRuntimeIdentity {
@@ -524,15 +192,10 @@ function electronPool(setup: PoolSetup = {}) {
   const announced: StartedTarget[] = []
   const lost: [FakeElectron | undefined, string][] = []
   const browsers = fakeLauncher()
-  const executables: string[] = []
   const target = setup.target ?? desktopTarget
   const app: LoadedApp = { name: 'desktop', targets: new Map<string, LoadedTarget>([[target.name, target]]) }
   const pool = new BrowserPool({
     launch: browsers.launch,
-    findExecutable: async (found) => {
-      executables.push(found.name)
-      return { ok: true, path: '/fake/chromium' }
-    },
     logFile: (appName, targetName) => `/run/logs/browser-${appName}-${targetName}.log`,
     headless: true,
     named: true,
@@ -552,7 +215,7 @@ function electronPool(setup: PoolSetup = {}) {
       return started
     },
   })
-  return { pool, app, target, apps, announced, lost, browsers: browsers.browsers, executables }
+  return { pool, app, target, apps, announced, lost, browsers: browsers.browsers }
 }
 
 describe('the pool and an Electron target', () => {
@@ -592,7 +255,7 @@ describe('the pool and an Electron target', () => {
     await pool.close()
   })
   test('the first launch is the setup, every later test gets a launch of its own, and each launch is told', async () => {
-    const { pool, app, target, apps, announced, browsers, executables } = electronPool()
+    const { pool, app, target, apps, announced, browsers } = electronPool()
     pool.warm(app, target)
     const first = await pool.ensure(app, target)
     assert.ok(first.ok)
@@ -624,7 +287,7 @@ describe('the pool and an Electron target', () => {
       { info, userAgent: apps[1]?.userAgent, pid: 7002, instance: 2, engine: 'chromium' },
     ])
     assert.deepEqual(pool.started, [announced[0]], 'the result lists the target once')
-    assert.deepEqual([browsers.length, executables.length], [0, 0], 'no browser stands in, and no browser executable is looked for')
+    assert.equal(browsers.length, 0, 'no browser stands in')
     assert.equal(pool.connected(first.value.browser), true)
   })
 
@@ -735,7 +398,7 @@ test('reads the app', async ({ page }) => {
     const options = { files: ['tests/desktop.retest.ts'], rootDir: root, apps: { kind: 'config' as const, config: loaded.config, secrets: secrets.secrets }, timeouts: quickTimeouts, outputDir: folder, headless: true, workers: 1, signal: new AbortController().signal }
     const launchApp = async (launched: ElectronLaunchOptions) => new FakeElectron(launched, 7000 + launched.launch)
     try {
-      const result = await new RunSession({ options, reporters: [], launch: fakeLauncher().launch, findExecutable: fakeExecutable, store, launchElectron: launchApp }).run()
+      const result = await new RunSession({ options, reporters: [], launch: fakeLauncher().launch, store, launchElectron: launchApp }).run()
       assert.equal(result.exitCode, 0, JSON.stringify(result.files))
     } finally {
       store.close()
@@ -761,55 +424,6 @@ test('reads the app', async ({ page }) => {
     const execution = executionOf(await recordedRun(`{ executablePath: '/opt/Electron', appPath: 'desktop' }`))
     assert.deepEqual(execution.startingState, [{ app: 'desktop', browserStorage: 'fresh', backendData: 'unavailable' }])
     assert.deepEqual(execution.configuration.settings.apps, { desktop: { target: 'electron', kind: 'web', browser: 'electron' } })
-  })
-})
-
-describe('what the driver records of an Electron app', () => {
-  // A transport that delivers what a test hands it, as the browser's messages.
-  function fedConnection(): { connection: CdpConnection; feed: (message: object) => void } {
-    let deliver: ((text: string) => void) | undefined
-    const transport: Transport = {
-      listen: (handlers) => {
-        deliver = handlers.message
-      },
-      send: () => ({ written: true, withdraw: () => {} }),
-      close: () => {},
-    }
-    const connection = new CdpConnection(transport, { timeoutMs: 1000, onDiagnostic: () => {} })
-    return { connection, feed: (message) => deliver?.(JSON.stringify(message)) }
-  }
-
-  const created = (targetId: string, type = 'page') => ({ method: 'Target.targetCreated', params: { targetInfo: { targetId, type, browserContextId: 'C1' } } })
-
-  test('windows are numbered as Retest learned of them, and those open before it watched are marked so', () => {
-    const { connection, feed } = fedConnection()
-    const windows = new AppWindows(connection, performance.now(), () => {})
-    windows.alreadyOpen(['T2', 'T1'])
-    feed(created('T2'))
-    feed(created('W1', 'service_worker'))
-    feed(created('T1'))
-    feed(created('T3'))
-    assert.deepEqual(
-      windows.records.map(({ window, reachable, existing }) => ({ window, reachable, existing })),
-      [
-        { window: 1, reachable: true, existing: true },
-        { window: 2, reachable: false, existing: true },
-        { window: 3, reachable: false, existing: undefined },
-      ],
-    )
-  })
-
-  test('a change observer the window refuses is noted, never passed over in silence', async () => {
-    const scripted = scriptedSession(async (method) => {
-      if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: mainFrame, url: 'file:///work/desktop/index.html' } } }
-      if (method === 'Page.createIsolatedWorld') return { executionContextId: 7 }
-      throw protocolError(method, 'Cannot find context with specified id')
-    })
-    const notes: string[] = []
-    await observeChanges(scripted.session, new Deadline(1000), (note) => notes.push(note))
-    assert.deepEqual(notes, [
-      "Retest could not start its change observer in the first window's document (Runtime.evaluate failed: Cannot find context with specified id (-32000)), so checks there wait out their timers until the window opens another document",
-    ])
   })
 })
 
@@ -843,15 +457,17 @@ describe('what an Electron app does not do is refused as unsupported', () => {
     const opened = await openPage(pagesContext(t), new RefusingElectron(launchOptionsOf('desktop'), 7001), { storageState: { cookies: [], origins: [] } })
     assert.ok(!opened.ok)
     assert.equal(opened.failure.class, 'unsupported')
-    assert.match(opened.failure.message, /^Retest could not open a page: The Electron app desktop keeps its own storage/)
+    // The driver does not declare a saved state, so the runner refuses it before the app is asked.
+    assert.equal(opened.failure.message, "Not supported: savedState\nThe Playwright driver on an Electron app cannot save or restore a sign-in state in an app that keeps its own storage.\nSet userDataDir to keep the app's data from one launch to the next.")
+    assert.deepEqual(opened.failure.details, { capability: 'savedState', driver: 'playwright', drives: 'electron', inputSent: false })
   })
 
   test("a setup's sign-in state the app cannot give", async (t) => {
-    const { page } = electronPage()
     const app = new FakeElectron(launchOptionsOf('desktop'), 7001)
+    const page = await app.newPage({}, 1000)
     const session: SessionIdentity = { sessionId: 'k3v9q0x2mb:desktop', owner: { runId: 'run', testId: 'tests/desktop.retest.ts > signs in', attemptId: 'k3v9q0x2mb', app: 'desktop' }, runtime: app.identity }
     const unsaved = await saveState(pagesContext(t), { app: 'desktop', page, browser: app, touch: false, session }, 'signed-in', 'electron')
     assert.equal(unsaved?.class, 'unsupported')
-    assert.match(unsaved?.message ?? '', /^Retest could not save the state "signed-in": Retest cannot save a sign-in state from the Electron app desktop/)
+    assert.equal(unsaved?.message, "Not supported: savedState\nThe Playwright driver on an Electron app cannot save or restore a sign-in state in an app that keeps its own storage.\nSet userDataDir to keep the app's data from one launch to the next.")
   })
 })

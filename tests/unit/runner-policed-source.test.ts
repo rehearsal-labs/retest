@@ -72,6 +72,44 @@ test('a stop report with problems cannot authorize new capture after a secret st
 })
 
 
+// Lane G1 (driver-playwright-capture on WebKit on macOS, two secrets 100 ms apart): a second stretch begins while the
+// restart after the first is still starting its new capture, which a loop of screenshots takes a while to do. That
+// stretch stops the new capture, and its own end starts the next one, so the recording goes on after both; the capture
+// is not ended, and nothing is let through while the second stretch lasts.
+test('a stretch that begins while the restart after another is starting gets a restart of its own after it', async () => {
+  let opens = 0
+  const ended: string[] = []
+  const suspension = new CaptureSuspension()
+  const open = (): FrameSource => {
+    opens += 1
+    if (opens === 1) return source(async () => ({ ok: true, mode: 'screenshot-loop' }), async () => stats)
+    // A loop whose first capture is still out answers its start only once it is stopped, as given up.
+    let answer: (start: CaptureStart) => void = () => undefined
+    const started = new Promise<CaptureStart>((resolve) => {
+      answer = resolve
+    })
+    return source(opens === 2 ? () => started : async () => ({ ok: true, mode: 'screenshot-loop' }), async () => {
+      answer({ ok: false, reason: 'The capture was stopped before it started.' })
+      return stats
+    })
+  }
+  const policed = new PolicedSource({ open, suspension, clock: capture.clock, stopTimeoutMs: 20 })
+  await policed.start({ ...capture, ended: (reason) => void ended.push(reason) })
+  policed.withhold()
+  const first = policed.resume()
+  for (let turn = 0; turn < 5 && opens < 2; turn += 1) await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(opens, 2, 'the restart after the first stretch opened a new capture')
+  policed.withhold()
+  assert.equal(suspension.suspended, true, 'the second stretch withholds')
+  const second = policed.resume()
+  assert.equal(await within(first), false, 'the first restart gave way to the second stretch')
+  assert.equal(await within(second), true, 'the second stretch ended with a capture running again')
+  assert.equal(opens, 3)
+  assert.equal(suspension.suspended, false)
+  assert.deepEqual(ended, [], 'the capture was not ended')
+  assert.notEqual(await within(policed.stop(20)), 'hung')
+})
+
 test('run abort stops every already-running screenshot loop before any new grab', async () => {
   const controller = new AbortController()
   const grabs = [0, 0]

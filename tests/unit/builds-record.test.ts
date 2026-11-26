@@ -1,16 +1,16 @@
-import type { BuildPin, SourcePin } from '../../src/browser/builds.ts'
+import type { BuildPin, SourcePin } from '../../src/cli/install/builds.ts'
 import type { ExecutorBuild } from '../../src/native/executors.ts'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { chmod, lstat, mkdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
-import { buildFolder, findPin, inspectBuild, inspectBuilds, installedExecutable, installedExecutablePath, readInstalledRecord, recordFile, treeFolder } from '../../src/browser/builds.ts'
+import { buildFolder, findPin, inspectBuild, inspectBuilds, installedExecutablePath, readInstalledRecord, recordFile, treeFolder } from '../../src/cli/install/builds.ts'
 import { folderChecksum } from '../../src/native/executors.ts'
 import { sha256Hex } from '../../src/shared/sha256.ts'
 import { unixOnly } from '../support/platform-skip.ts'
 import { tempFolder } from '../support/temp-folder.ts'
-import { escapePattern, homeEnvironment, installStandIn, standInLicence, standInPin, temporaryCache, writeEntries } from './builds-fixtures.ts'
+import { escapePattern, installStandIn, standInLicence, standInPin, temporaryCache, writeEntries } from './builds-fixtures.ts'
 
 const noFifos = unixOnly('a Windows file system has no FIFOs')
 
@@ -144,24 +144,11 @@ describe('inspecting the cache', () => {
     assert.deepEqual((await inspectBuilds('linux-x64', folders, {}, pins)).map((inspection) => [inspection.pin.platform, inspection.state]), [['linux-x64', 'missing']])
   })
 
-  test("names an installed build's executable for a driver, and nothing once it is missing or damaged", async () => {
-    const { home, folders } = temporaryCache()
-    const pin = standInPin({ sha256: sha256Hex('archive') })
-    const options = { platform: 'mac-arm64' as const, pins: [pin] }
-    assert.equal(await installedExecutable('electron', homeEnvironment(home), options), undefined)
-    const { folder } = await installStandIn(folders, pin)
-    const env = homeEnvironment(home)
-    assert.equal(await installedExecutable('electron', env, options), installedExecutablePath(folder, pin))
-    assert.equal(await installedExecutable('electron', {}, options), undefined, 'without a home folder there is no cache')
-    assert.equal(await installedExecutable('firefox', env, options), undefined, 'an engine with no pin has no build')
-    await rm(join(folder, 'build/LICENSE'))
-    assert.equal(await installedExecutable('electron', env, options), undefined)
-  })
 })
 
 describe('what inspection holds against the pin, not the record', () => {
   test('a folder for a pin retest install refuses is never installed, whatever its record and files say, and offers no executable', async () => {
-    const { home, folders } = temporaryCache()
+    const { folders } = temporaryCache()
     // Every file the record names is there as recorded; only the pin has no archive checksum, so no install of
     // Retest's could have put it there.
     const unpinned = standInPin()
@@ -173,7 +160,6 @@ describe('what inspection holds against the pin, not the record', () => {
       assert.equal(inspection.sha256, undefined)
       assert.match(inspection.problems.join('\n'), new RegExp(`^Retest does not install Stand-in 1\\.0\\.0, so nothing in .+ was installed or checked by Retest: No checksum is pinned for the archive`))
     }
-    assert.equal(await installedExecutable('electron', homeEnvironment(home), { platform: 'mac-arm64', pins: [unpinned] }), undefined, 'its executable is never handed to a run')
     const withoutNotices = standInPin({ sha256: sha256Hex('archive') }, { licences: { inspected: true, files: [{ path: 'LICENSE', title: 'the licence of the stand-in', licence: 'MIT', sha256: sha256Hex(standInLicence), published: false }] } })
     assert.equal((await inspectBuild(withoutNotices, folders)).state, 'unverifiable', 'nor is one published without its notices')
     await rm(join(folder, recordFile))
@@ -217,7 +203,7 @@ describe('what inspection holds against the pin, not the record', () => {
   })
 
   test('a FIFO where a licence belongs makes the build damaged at once, without waiting on it', { timeout: 10_000, skip: noFifos }, async () => {
-    const { home, folders } = temporaryCache()
+    const { folders } = temporaryCache()
     const pin = standInPin({ sha256: sha256Hex('archive') })
     const { folder } = await installStandIn(folders, pin)
     const licence = join(folder, 'build/LICENSE')
@@ -226,7 +212,6 @@ describe('what inspection holds against the pin, not the record', () => {
     const inspection = await inspectBuild(pin, folders)
     assert.equal(inspection.state, 'damaged')
     assert.deepEqual(inspection.problems, [`${licence} is a FIFO, not a file.`])
-    assert.equal(await installedExecutable('electron', homeEnvironment(home), { platform: 'mac-arm64', pins: [pin] }), undefined)
   })
 
   test('a link put where a pinned file was is never followed, even to a file with the same bytes', async () => {
@@ -264,7 +249,7 @@ describe('what inspection holds against the pin, not the record', () => {
   })
 
   test('a FIFO where the record belongs makes the build damaged at once, without waiting on it', { timeout: 10_000, skip: noFifos }, async () => {
-    const { home, folders } = temporaryCache()
+    const { folders } = temporaryCache()
     const pin = standInPin({ sha256: sha256Hex('archive') })
     const { folder } = await installStandIn(folders, pin)
     await rm(join(folder, recordFile))
@@ -272,7 +257,6 @@ describe('what inspection holds against the pin, not the record', () => {
     const inspection = await inspectBuild(pin, folders)
     assert.equal(inspection.state, 'damaged')
     assert.deepEqual(inspection.problems, ['Its build.json cannot be read: it is a FIFO, not a file.'])
-    assert.equal(await installedExecutable('electron', homeEnvironment(home), { platform: 'mac-arm64', pins: [pin] }), undefined)
   })
 })
 

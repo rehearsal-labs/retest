@@ -5,6 +5,7 @@ import { RetestError } from '../../src/api/failure.ts'
 import { expect as playwrightExpect, test as playwrightTest } from '../../src/playwright/index.ts'
 import { guard, unguarded } from '../../src/playwright/not-yet.ts'
 import { fixturesOf } from '../../src/playwright/test.ts'
+import { rawAccessHas } from '../../src/protocol/raw-access.ts'
 import { callLoosely } from '../support/api/call-loosely.ts'
 import { inProcessRun, pageWithText } from '../support/api/in-process-run.ts'
 
@@ -37,25 +38,43 @@ describe("a page under Retest's Playwright compatibility", () => {
   check('a member Retest does not have fails the test by name, as unsupported, at the line that used it', async () => {
     const { runPage } = inProcessRun(file, saved)
     const verdict = await runPage(({ page }) => {
-      Reflect.get(guard(page, 'page'), 'getByAltText')
+      Reflect.get(guard(page, 'page'), 'dragAndDrop')
     })
     assert.equal(verdict.failure?.class, 'unsupported')
-    assert.equal(verdict.failure?.message, notYet('page.getByAltText'))
+    assert.equal(verdict.failure?.message, notYet('page.dragAndDrop'))
     assert.equal(verdict.failure?.location?.file, file)
   })
 
   check('says what to use instead where Retest has an answer', async () => {
-    assert.equal(
-      await failureOf((page) => Reflect.get(guard(page, 'page').getByTestId('saved-task'), 'filter')),
-      `${notYet('locator.filter')} Find inside a locator with getByRole, getByText or locator(), or keep one match with first(), last() or nth().`,
-    )
-    assert.equal(
-      await failureOf((page) => Reflect.get(guard(page, 'page'), 'url')),
-      `${notYet('page.url')} Playwright reads it at once, and Retest has to ask the page. Check it with expect(page).toHaveURL().`,
-    )
-    assert.equal(
-      await failureOf((page) => Reflect.get(guard(page, 'page'), 'waitForTimeout')),
-      `${notYet('page.waitForTimeout')} Wait for what the page shows instead, with an assertion such as toBeVisible().`,
+    // page.url(), page.waitForURL() and page.waitForTimeout() are Retest's own since lane D6, as Playwright has them.
+    assert.equal(await failureOf((page) => Reflect.get(guard(page, 'page').getByTestId('saved-task'), 'type')), `${notYet('locator.type')} Use fill(), or pressSequentially() to type key by key.`)
+  })
+
+  check("phase D's finders take Playwright's options and its rules, a locator inside an option included", async () => {
+    const { runPage, commands } = inProcessRun(file, saved)
+    const verdict = await runPage(async ({ page }) => {
+      const guarded = guard(page, 'page')
+      const items = guarded.getByRole('listitem')
+      await playwrightExpect(items.filter({ hasText: 'milk', has: guarded.getByRole('button', { name: 'Remove' }) })).toHaveCount(1)
+      await playwrightExpect(guarded.getByAltText('logo')).toHaveCount(1)
+      await playwrightExpect(guarded.getByRole('heading', { level: 2, description: 'Intro' })).toHaveCount(1)
+      await playwrightExpect(guarded.getByRole('button').and(guarded.getByTitle('Join', { exact: true })).first().nth(0)).toHaveCount(1)
+      await playwrightExpect(guarded.locator('//li', { hasNotText: /done/ })).toHaveCount(1)
+      await playwrightExpect(guarded.getByTestId('save').filter({ visible: true })).toHaveCount(1)
+      await playwrightExpect(guarded.getByTestId(/^task-/)).toHaveCount(1)
+    })
+    assert.equal(verdict.failure, undefined)
+    assert.deepEqual(
+      commands.map((command) => ('locator' in command ? command.locator : undefined)),
+      [
+        { by: 'filter', has: [{ by: 'role', role: 'button', name: 'Remove', exact: false }], hasText: 'milk', within: [{ by: 'role', role: 'listitem' }] },
+        { by: 'altText', text: 'logo', exact: false },
+        { by: 'role', role: 'heading', description: 'Intro', exact: false, level: 2 },
+        { by: 'pick', pick: 0, within: [{ by: 'role', role: 'button' }, { by: 'and', locator: [{ by: 'title', text: 'Join', exact: true }], pick: 'first' }] },
+        { by: 'filter', hasNotText: { pattern: 'done', flags: '' }, within: [{ by: 'xpath', selector: '//li' }] },
+        { by: 'filter', visible: true, within: [{ by: 'testId', value: 'save' }] },
+        { by: 'testId', value: { pattern: '^task-', flags: '' } },
+      ],
     )
   })
 
@@ -73,13 +92,14 @@ describe("a page under Retest's Playwright compatibility", () => {
 
   check("Playwright's options Retest has no answer for fail by name, and a timeout goes to Retest's own", async () => {
     const cases: [string, (page: ReturnType<typeof guard<Parameters<Parameters<ReturnType<typeof inProcessRun>['runPage']>[0]>[0]['page']>>) => unknown][] = [
-      ['page.goto(url, { waitUntil })', (page) => callLoosely(page, 'goto', ['/', { waitUntil: 'load' }])],
+      // goto() takes waitUntil and referer since lane D6 (C-065); reload() takes no referer, as in Playwright.
+      ['page.reload({ referer })', (page) => callLoosely(page, 'reload', [{ referer: 'https://example.com/' }])],
       ['locator.click({ force })', (page) => callLoosely(page.getByTestId('save'), 'click', [{ force: true }])],
       ['locator.fill(value, { noWaitAfter })', (page) => callLoosely(page.getByTestId('title'), 'fill', ['x', { noWaitAfter: true }])],
-      ['locator.press(key, { delay })', (page) => callLoosely(page.getByTestId('title'), 'press', ['Enter', { delay: 10 }])],
-      ['page.keyboard.press(key, { delay })', (page) => callLoosely(page.keyboard, 'press', ['Enter', { delay: 10 }])],
-      ['page.getByRole(role, { level })', (page) => callLoosely(page, 'getByRole', ['heading', { level: 2 }])],
-      ['page.locator(selector, { hasText })', (page) => callLoosely(page, 'locator', ['li', { hasText: 'x' }])],
+      ['locator.press(key, { noWaitAfter })', (page) => callLoosely(page.getByTestId('title'), 'press', ['Enter', { noWaitAfter: true }])],
+      ['page.keyboard.type(text, { timeout })', (page) => callLoosely(page.keyboard, 'type', ['Ada', { timeout: 10 }])],
+      ['page.getByText(text, { ignoreCase })', (page) => callLoosely(page, 'getByText', ['Saved', { ignoreCase: true }])],
+      ['page.locator(selector, { visible })', (page) => callLoosely(page, 'locator', ['li', { visible: true }])],
       ['page.goto(url, options, …)', (page) => Reflect.apply(Reflect.get(page, 'goto'), page, ['/', {}, 'extra'])],
     ]
     for (const [member, use] of cases) {
@@ -130,31 +150,78 @@ describe("a page under Retest's Playwright compatibility", () => {
     )
   })
 
+  check("lane D3's members and options run under Playwright's names: a double click, a click's options, typing key by key and the keyboard's members", async () => {
+    const { runPage, sent } = inProcessRun(file, saved)
+    const verdict = await runPage(async ({ page }) => {
+      const guarded = guard(page, 'page')
+      await guarded.getByTestId('save').dblclick()
+      await guarded.getByTestId('save').click({ button: 'right', position: { x: 2, y: 3 } })
+      await guarded.getByTestId('title').pressSequentially('Ada', { delay: 10 })
+      await guarded.getByTestId('title').press('F2', { delay: 10 })
+      await guarded.keyboard.down('Shift')
+      await guarded.keyboard.up('Shift')
+      await guarded.keyboard.type('Ada', { delay: 10 })
+      await guarded.keyboard.insertText('é')
+    })
+    assert.equal(verdict.status, 'passed', verdict.failure?.message)
+    const save = { by: 'testId', value: 'save' }
+    const title = { by: 'testId', value: 'title' }
+    assert.deepEqual(
+      sent.map(({ command }) => command),
+      [
+        { kind: 'click', locator: save, method: 'dblclick', clickCount: 2 },
+        { kind: 'click', locator: save, button: 'right', position: { x: 2, y: 3 } },
+        { kind: 'fill', locator: title, value: 'Ada', sequentially: true, delay: 10 },
+        { kind: 'press', locator: title, key: 'F2', delay: 10 },
+        { kind: 'press', key: 'Shift', stroke: 'down' },
+        { kind: 'press', key: 'Shift', stroke: 'up' },
+        { kind: 'press', key: 'Ada', typed: 'keys', delay: 10 },
+        { kind: 'press', key: 'é', typed: 'text' },
+      ],
+    )
+  })
+
   check('the keyboard is guarded as page.keyboard', async () => {
     const { runPage } = inProcessRun(file, saved)
     const verdict = await runPage(({ page }) => {
-      Reflect.get(guard(page, 'page').keyboard, 'type')
+      // Lane D3 gave the keyboard every member of Playwright's (C-023), so a member of another library's stands in.
+      Reflect.get(guard(page, 'page').keyboard, 'sendCharacter')
     })
-    assert.equal(verdict.failure?.message, notYet('page.keyboard.type'))
+    assert.equal(verdict.failure?.message, notYet('page.keyboard.sendCharacter'))
   })
 })
 
 describe("expect under Retest's Playwright compatibility", () => {
-  check('an option other than timeout, .not on a value and a matcher Retest does not have each fail by name', async () => {
+  check('an option Retest leaves out and a matcher Retest does not have each fail by name, and .not on a value is taken', async () => {
     const options = await failureOf((page) => {
       const matchers = playwrightExpect(guard(page, 'page').getByTestId('saved-task'))
-      return Reflect.apply(Reflect.get(matchers, 'toHaveText'), matchers, ['Saved', { ignoreCase: true }])
+      return Reflect.apply(Reflect.get(matchers, 'toHaveText'), matchers, ['Saved', { useInnerText: true }])
     })
-    assert.equal(options, notYet('expect().toHaveText(…, { ignoreCase })'))
-    assert.equal(await failureOf(() => Reflect.get(playwrightExpect(3), 'not')), notYet('expect(value).not'))
+    assert.equal(options, `toHaveText(…, { useInnerText }) is not in Retest, which reads the element's text nodes. Leave it out, or read innerText with page.evaluate() and check it with toBe(), a check that does not count as a check of the page (R2). ${rawAccessHas('page.evaluate()')}`)
     assert.equal(
-      await failureOf((page) => Reflect.get(playwrightExpect(guard(page, 'page').getByTestId('saved-task')), 'toHaveAttribute')),
-      notYet('expect().toHaveAttribute'),
+      await failureOf((page) => callLoosely(playwrightExpect(guard(page, 'page').getByTestId('saved-task')), 'toHaveRole', ['heading'])),
+      'toHaveRole is not in Retest. Find the element by its role with getByRole() and check it with toBeVisible().',
     )
-    assert.equal(
-      await failureOf((page) => callLoosely(playwrightExpect(guard(page, 'page').getByTestId('saved-task')), 'toContainText', [['Sav']])),
-      notYet('expect().toContainText([…])'),
-    )
+    assert.equal(await failureOf((page) => Reflect.get(playwrightExpect(guard(page, 'page').getByTestId('saved-task')), 'toBeOK')), notYet('expect().toBeOK'))
+    assert.equal(await failureOf(() => callLoosely(playwrightExpect, 'objectContaining', [{}])), 'expect.objectContaining() is not in Retest. Use toMatchObject(), which checks the keys you name and leaves the others alone.')
+    assert.equal(await failureOf(() => playwrightExpect(3).not.toBe(4)), undefined)
+  })
+
+  check('ignoreCase, a list in toContainText and toHaveAttribute reach Retest as Playwright writes them', async () => {
+    const { runPage, messages } = inProcessRun(file, saved)
+    const verdict = await runPage(async ({ page }) => {
+      const task = playwrightExpect(guard(page, 'page').getByTestId('saved-task'))
+      await task.toHaveText('SAVED', { ignoreCase: true, timeout: 200 }).catch(() => undefined)
+      await task.toContainText(['Sav'], { timeout: 200 }).catch(() => undefined)
+      await task.toHaveAttribute('href', { timeout: 200 }).catch(() => undefined)
+    })
+    assert.equal(verdict.status === 'passed' || verdict.status === 'failed', true)
+    const sent = messages.flatMap((message) => (message.type === 'check' ? [message.check] : []))
+    assert.deepEqual(sent, [
+      { matcher: 'toHaveText', text: 'SAVED', ignoreCase: true },
+      { matcher: 'toContainText', texts: ['Sav'] },
+      { matcher: 'toHaveAttribute', name: 'href' },
+    ])
   })
 
   check('a locator and a page take the matchers this release added, .not and a timeout, as an unchanged file writes them', async () => {
@@ -217,7 +284,10 @@ describe("test under Retest's Playwright compatibility", () => {
       const inside: unknown = callLoosely(callLoosely(page, 'getByTestId', ['list']), 'getByPlaceholder', ['Name'])
       await callLoosely(callLoosely(inside, 'first', []), 'click', [])
       await callLoosely(callLoosely(page, 'locator', ['.task']), 'click', [])
-      playwrightExpect(sent.length).toBe(6)
+      const remove: unknown = callLoosely(page, 'getByRole', ['button', { name: 'Remove' }])
+      await callLoosely(callLoosely(callLoosely(page, 'getByRole', ['listitem']), 'filter', [{ hasText: 'milk', has: remove }]), 'click', [])
+      await callLoosely(callLoosely(page, 'getByTitle', ['close']), 'click', [])
+      playwrightExpect(sent.length).toBe(8)
     })
     assert.equal(verdict.status, 'passed', verdict.failure?.message)
     assert.deepEqual(
@@ -229,6 +299,8 @@ describe("test under Retest's Playwright compatibility", () => {
         { by: 'role', role: 'listitem', dialect: 'playwright' },
         { by: 'placeholder', text: 'Name', exact: false, pick: 'first', within: [{ by: 'testId', value: 'list' }], dialect: 'playwright' },
         { by: 'css', selector: '.task', dialect: 'playwright' },
+        { by: 'filter', has: [{ by: 'role', role: 'button', name: 'Remove', exact: false }], hasText: 'milk', within: [{ by: 'role', role: 'listitem' }], dialect: 'playwright' },
+        { by: 'title', text: 'close', exact: false, dialect: 'playwright' },
       ],
     )
   })

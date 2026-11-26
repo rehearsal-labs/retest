@@ -1,4 +1,4 @@
-import type { NativeKind } from '../../src/browser/contract.ts'
+import type { NativeKind } from '../../src/driver/contract.ts'
 import type { NativeCheckRecord, NativeLook } from '../../src/native/assertions.ts'
 import type { Failure } from '../../src/protocol/failures.ts'
 import type { LocatorRecipe } from '../../src/protocol/locator.ts'
@@ -43,7 +43,7 @@ test('text, contained text and patterns pass and fail as on the web, and a wrong
   assert.equal((await verdict(t, { matcher: 'toContainText', text: 'pe' })).passed, true)
   const wrong = await verdict(t, { matcher: 'toHaveText', text: 'Done' })
   assert.equal(wrong.failureClass, 'check_failed')
-  assert.match(wrong.message ?? '', /^getByTestId\('created-task-state'\) has text "Open", expected "Done"\. Compared whole text, ends trimmed, each run of spaces or line breaks read as one space\. Looked \d+ times in 300 ms\.$/)
+  assert.match(wrong.message ?? '', /^getByTestId\('created-task-state'\) has text "Open", expected "Done"\. Compared whole text, zero-width spaces and soft hyphens dropped, ends trimmed, each run of spaces or line breaks read as one space\. Looked \d+ times in 300 ms\.$/)
   assert.ok(wrong.attempts > 1, 'it looked again until the deadline')
   assert.equal((await verdict(t, { matcher: 'toHaveText', text: 'Done', not: true })).passed, true)
   assert.equal((await verdict(t, { matcher: 'toHaveText', text: 'Open', not: true })).failureClass, 'check_failed')

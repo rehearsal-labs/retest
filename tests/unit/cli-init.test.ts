@@ -5,31 +5,23 @@ import type { PackageJson } from '../../src/cli/init/project-files.ts'
 import type { Prompt } from '../../src/cli/prompt.ts'
 import type { Environment } from '../../src/cli/terminal.ts'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { runInstall } from '../../src/cli/init/package-install.ts'
 import { detectPackageManager, installCommand } from '../../src/cli/init/package-manager.ts'
 import { missingPackages } from '../../src/cli/init/project-files.ts'
+import { readSkill, skillDestinations } from '../../src/cli/init/skill.ts'
 import { projectPackages } from '../../src/cli/init/templates.ts'
 import { isPlainObject } from '../../src/protocol/schema.ts'
 import { unixOnly } from '../support/platform-skip.ts'
 import { answering, fakeCli } from './cli-fixtures.ts'
 import { plain, temporaryFolder } from './reporters-fixtures.ts'
 
-const chromePath = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
-
-// Chrome is installed; Edge and a Chromium from RETEST_CHROMIUM are not.
-const chromeOnly: CliDependencies['resolveExecutable'] = (target) =>
-  target.browser === 'chrome'
-    ? { ok: true, path: chromePath }
-    : { ok: false, failure: { class: 'setup_failed', message: `${target.browser} is not installed.` }, tried: [] }
-
 type InitOptions = {
   prompt?: Prompt
   isTTY?: boolean
   env?: Environment
-  resolveExecutable?: CliDependencies['resolveExecutable']
   signal?: AbortSignal
   version?: string
   /** How the install ends, or what it does as it runs; it exits 0 unless given. */
@@ -44,10 +36,13 @@ async function init(project: string, args: string[], options: InitOptions = {}) 
     installs.push({ command: request.command.text, cwd: request.cwd })
     return install(request)
   }
-  const fake = fakeCli({ cwd: project, resolveExecutable: chromeOnly, runInstall, ...rest })
+  const fake = fakeCli({ cwd: project, runInstall, ...rest })
   const code = await fake.cli(['init', ...args])
   return { code, stdout: fake.stdout.text, stderr: fake.stderr.text, installs }
 }
+
+// Every file the skill puts in a project, in both places it goes.
+const skillPaths = skillDestinations.flatMap((destination) => readSkill().map((file) => `${destination}/${file.path}`))
 
 function read(project: string, path: string): string {
   return readFileSync(join(project, path), 'utf8')
@@ -83,6 +78,8 @@ describe('init in a new project', () => {
         '  created  package.json   scripts: "test:e2e", "typecheck:e2e"',
         '  created  package.json   devDependencies: @rehearsal-labs/retest@latest, typescript@^7.0.2, @types/node@^24.12.0',
         '  created  .gitignore     .retest/',
+        '  created  .agents/skills/retest/',
+        '  created  .claude/skills/retest/',
         '',
         '  Running npm install',
         '',
@@ -101,7 +98,8 @@ describe('init in a new project', () => {
       'retest.config.ts',
       'tests/example.retest.ts',
       'tests/tsconfig.json',
-    ])
+      ...skillPaths,
+    ].sort())
   })
 
   test('the config registers its types, and the example uses the one app', async () => {
@@ -218,6 +216,8 @@ describe('init in a new project', () => {
         '  left as is  .github/workflows/retest.yml',
         '  left as is  package.json   scripts: "test:e2e", "typecheck:e2e"',
         '  left as is  .gitignore     .retest/',
+        '  left as is  .agents/skills/retest/',
+        '  left as is  .claude/skills/retest/',
       ].join('\n'),
     )
     assert.match(stdout, /npx retest run {11}run the tests\n$/)
@@ -242,6 +242,7 @@ describe('init --ci github', () => {
         '      - uses: actions/setup-node@v4',
         '        with: { node-version: 24 }',
         '      - run: npm ci',
+        '      - run: npx retest install --with-deps chrome',
         '      - run: npm run typecheck:e2e',
         '      - run: npm run test:e2e',
         '      - uses: actions/upload-artifact@v4',
@@ -278,9 +279,9 @@ describe('init without questions', () => {
     assert.equal(code, 0)
     const config = read(project, 'retest.config.ts')
     assert.match(config, /^import \{ chromium, defineConfig \} from '@rehearsal-labs\/retest'\n/)
-    assert.match(config, /\n {4}\/\/ chromium\(\) runs the browser RETEST_CHROMIUM points to, unless you add executablePath\.\n {4}admin: chromium\(\{\n/)
+    assert.match(config, /\n {4}\/\/ chromium\(\) runs Playwright's Chromium, which npx retest install chromium installs, unless you add executablePath\.\n {4}admin: chromium\(\{\n/)
     assert.match(config, /\n {6}baseUrl: 'http:\/\/localhost:4000',\n {6}start: \{ command: 'npm run dev', ready: 'http:\/\/localhost:4000' \},\n/)
-    assert.match(stdout, /\n\n {2}Set RETEST_CHROMIUM to the browser's path, here and in CI: chromium\(\) runs the browser it points to\.\n\n {2}Next\n/)
+    assert.match(stdout, /\n\n {2}chromium\(\) runs Playwright's Chromium\. Install it with npx retest install --with-deps chromium\.\n\n {2}Next\n/)
   })
 
   test('an address alone names the app web; quotes in a command are escaped', async () => {
@@ -313,15 +314,10 @@ describe('init without questions', () => {
     assert.match(read(defaults, 'retest.config.ts'), /start: \{ command: 'npm run dev', ready: 'http:\/\/localhost:3000' \}/)
   })
 
-  test('takes the first browser installed where Retest looks, and Chrome when none is', async () => {
-    const edgeOnly: CliDependencies['resolveExecutable'] = (target) =>
-      target.browser === 'edge' ? { ok: true, path: '/Applications/Microsoft Edge.app' } : { ok: false, failure: { class: 'setup_failed', message: 'no' }, tried: [] }
-    const withEdge = temporaryFolder()
-    await init(withEdge, ['--yes'], { resolveExecutable: edgeOnly })
-    assert.match(read(withEdge, 'retest.config.ts'), /web: edge\(\{/)
-    const none = temporaryFolder()
-    await init(none, ['--yes'], { resolveExecutable: () => ({ ok: false, failure: { class: 'setup_failed', message: 'no' }, tried: [] }) })
-    assert.match(read(none, 'retest.config.ts'), /web: chrome\(\{/)
+  test('takes Chrome unless a browser is named', async () => {
+    const project = temporaryFolder()
+    await init(project, ['--yes'])
+    assert.match(read(project, 'retest.config.ts'), /web: chrome\(\{/)
   })
 
   test('rejects an --app that is not an http or https address', async () => {
@@ -342,8 +338,8 @@ describe('init at a terminal', () => {
     assert.deepEqual(prompt.questions, [
       '  What should the tests open? (http://localhost:3000) › ',
       '  How do you start the app? (none) › ',
-      `  Which browser: chromium, chrome or edge? (chrome, found at ${chromePath}) › `,
-      `  Answer chromium, chrome or edge. Did you mean edge?\n  Which browser: chromium, chrome or edge? (chrome, found at ${chromePath}) › `,
+      '  Which browser: chromium, chrome, edge, firefox or webkit? (chrome) › ',
+      '  Answer chromium, chrome, edge, firefox or webkit. Did you mean edge?\n  Which browser: chromium, chrome, edge, firefox or webkit? (chrome) › ',
       '  Install @rehearsal-labs/retest, typescript and @types/node with npm install? (yes) › ',
     ])
     assert.deepEqual(installs, [{ command: 'npm install', cwd: project }], 'enter takes yes')
@@ -383,7 +379,7 @@ describe('init at a terminal', () => {
         return undefined
       },
     }
-    const fake = fakeCli({ cwd: project, resolveExecutable: chromeOnly, prompt, isTTY: true, signal: controller.signal })
+    const fake = fakeCli({ cwd: project, prompt, isTTY: true, signal: controller.signal })
     assert.equal(await fake.cli(['init']), 130)
     assert.equal(fake.stderr.text, 'Stopped. Nothing was written.\n')
     assert.deepEqual(snapshot(project), {})
@@ -464,6 +460,60 @@ describe('init beside existing files', () => {
     assert.deepEqual(installs, [{ command: 'yarn install', cwd: project }])
     assert.match(stdout, /\n {4}yarn retest doctor /)
     assert.match(read(project, 'retest.config.ts'), /start: \{ command: 'yarn start'/)
+  })
+})
+
+describe('init and the skill for coding agents', () => {
+  test('writes the skill where Codex and Cursor read it and where Claude Code reads it, as Retest ships it', async () => {
+    const project = temporaryFolder()
+    const { code, stderr } = await init(project, ['--yes', '--no-install'])
+    assert.equal(code, 0, stderr)
+    for (const destination of ['.agents/skills/retest', '.claude/skills/retest']) {
+      for (const file of readSkill()) assert.equal(read(project, `${destination}/${file.path}`), file.text, `${destination}/${file.path}`)
+    }
+    assert.match(read(project, '.claude/skills/retest/SKILL.md'), /^---\nname: retest\ndescription: \S/)
+  })
+
+  test("brings an older skill up to date, says so, and keeps the files in its folder that are not the skill's", async () => {
+    const project = temporaryFolder()
+    await init(project, ['--yes', '--no-install'])
+    writeFileSync(join(project, '.claude/skills/retest/SKILL.md'), '---\nname: retest\ndescription: An older skill.\n---\n')
+    rmSync(join(project, '.claude/skills/retest/references/fix.md'))
+    writeFileSync(join(project, '.claude/skills/retest/references/our-app.md'), '# Notes on our app\n')
+    const { code, stdout } = await init(project, ['--yes', '--no-install'])
+    assert.equal(code, 0)
+    assert.match(stdout, /\n {2}left as is {2}\.agents\/skills\/retest\/\n {2}updated {5}\.claude\/skills\/retest\/\n/)
+    for (const file of readSkill()) assert.equal(read(project, `.claude/skills/retest/${file.path}`), file.text, file.path)
+    assert.equal(read(project, '.claude/skills/retest/references/our-app.md'), '# Notes on our app\n')
+  })
+
+  test('a project set up before the skill gets it from the next init, beside a config left as is', async () => {
+    const project = temporaryFolder()
+    writeFileSync(join(project, 'retest.config.ts'), '// mine\n')
+    const { code, stdout, stderr } = await init(project, ['--no-install'])
+    assert.equal(code, 0, stderr)
+    assert.equal(read(project, 'retest.config.ts'), '// mine\n')
+    assert.match(stdout, /\n {2}created {5}\.agents\/skills\/retest\/\n {2}created {5}\.claude\/skills\/retest\/\n/)
+  })
+
+  test('--no-skill writes no skill and prints no line for it, and leaves a skill that is there as it is', async () => {
+    const fresh = temporaryFolder()
+    const { code, stdout } = await init(fresh, ['--yes', '--no-install', '--no-skill'])
+    assert.equal(code, 0)
+    assert.deepEqual(Object.keys(snapshot(fresh)).filter((path) => path.includes('skills')), [])
+    assert.doesNotMatch(stdout, /skills/)
+    const older = temporaryFolder()
+    mkdirSync(join(older, '.claude/skills/retest'), { recursive: true })
+    writeFileSync(join(older, '.claude/skills/retest/SKILL.md'), 'mine\n')
+    await init(older, ['--yes', '--no-install', '--no-skill'])
+    assert.equal(read(older, '.claude/skills/retest/SKILL.md'), 'mine\n')
+  })
+
+  test('its help names both places the skill goes, and --no-skill', async () => {
+    const fake = fakeCli({ cwd: temporaryFolder() })
+    assert.equal(await fake.cli(['help', 'init']), 0)
+    assert.match(fake.stdout.text, /It writes the skill that teaches coding agents Retest to \.agents\/skills\/retest, which Codex and Cursor read,\nand to \.claude\/skills\/retest, which Claude Code reads\. A skill already there is brought up to date\./)
+    assert.match(fake.stdout.text, /\n {2}--no-skill {16}Leave out the skill that teaches coding agents Retest\n/)
   })
 })
 
@@ -657,7 +707,7 @@ describe('an install that does not finish', () => {
     const { code, stdout, stderr } = await init(project, ['--yes'], { install: () => ({ kind: 'exited', code: 1 }) })
     assert.equal(code, 2)
     assert.equal(stderr, 'npm install failed with exit code 1. The files are written; run npm install yourself to install the packages.\n')
-    assert.deepEqual(Object.keys(snapshot(project)).sort(), ['.gitignore', 'package.json', 'retest.config.ts', 'tests/example.retest.ts', 'tests/tsconfig.json'])
+    assert.deepEqual(Object.keys(snapshot(project)).sort(), ['.gitignore', 'package.json', 'retest.config.ts', 'tests/example.retest.ts', 'tests/tsconfig.json', ...skillPaths].sort())
     assert.match(stdout, nextWithInstall)
     assert.doesNotMatch(stdout, /are installed/)
   })

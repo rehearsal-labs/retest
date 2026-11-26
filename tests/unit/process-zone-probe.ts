@@ -3,9 +3,6 @@ import { readFileSync } from 'node:fs'
 import { readMetadataProcess, readMetadataProcessAsync } from '../../src/shared/metadata-process.ts'
 import { OwnedProcessGroup } from '../../src/shared/process-ownership.ts'
 import { commandOf, listProcesses, readOwnStart, readProcessTable, systemTools } from '../../src/native/processes.ts'
-import { readProcessIdentity, readProcessIdentityAsync, readProcessTable as firefoxTable, readProcessTableAsync as firefoxTableAsync, readProcessLivenessAsync } from '../../src/browser/firefox/process-table.ts'
-import { processStartedAt } from '../../src/browser/webkit/process.ts'
-import { WebKitProcessTable } from '../../src/browser/webkit/process-table.ts'
 import { mediaOwnershipSystem } from '../../src/media/client.ts'
 import { ownStartTime } from '../../src/runner/media-leftovers.ts'
 import { startReader } from '../../src/cli/install/process-start.ts'
@@ -41,17 +38,6 @@ add('native command', presence.state === 'present' ? presence.startedAt : undefi
 add('native list', (await listProcesses(systemTools, 5000)).find((entry) => entry.pid === pid)?.startedAt)
 add('native table', (await readProcessTable()).find((entry) => entry.pid === pid)?.startedAt)
 add('native own', await readOwnStart(), ownExpected)
-add('firefox table', firefoxTable().find((entry) => entry.pid === pid)?.startedAt)
-add('firefox async table', (await firefoxTableAsync()).find((entry) => entry.pid === pid)?.startedAt)
-add('firefox liveness', (await readProcessLivenessAsync()).find((entry) => entry.pid === pid)?.startedAt)
-add('firefox individual', readProcessIdentity(pid)?.startedAt)
-add('firefox async individual', (await readProcessIdentityAsync(pid))?.startedAt)
-add('webkit start', processStartedAt(pid))
-const webkit = new WebKitProcessTable()
-add('webkit table', webkit.read().find((entry) => entry.pid === pid)?.startedAt)
-add('webkit async table', (await webkit.readAsync()).find((entry) => entry.pid === pid)?.startedAt)
-add('webkit individual', webkit.readProcess(pid)?.startedAt)
-add('webkit async individual', (await webkit.readProcessAsync(pid))?.startedAt)
 const media = mediaOwnershipSystem(pid)
 add('media table', media.read().find((entry) => entry.pid === pid)?.startedAt)
 add('media async table', (await media.readAsync?.())?.find((entry) => entry.pid === pid)?.startedAt)

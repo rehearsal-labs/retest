@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { createTemporaryProfile, profilePrefix, removeStaleProfiles } from '../../src/browser/profiles.ts'
+import { createTemporaryProfile, profilePrefix, removeStaleProfiles } from '../../src/driver/playwright/profiles.ts'
 import { isRunning } from '../support/run-harness.ts'
 
 /** The id of a process that has exited and been reaped. */

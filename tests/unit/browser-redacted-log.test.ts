@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { PassThrough } from 'node:stream'
 import { test } from 'node:test'
-import { writeRedactedLog } from '../../src/browser/redacted-log.ts'
+import { writeRedactedLog } from '../../src/driver/playwright/redacted-log.ts'
 import { Redactor, RedactedStream } from '../../src/runner/redactor.ts'
 
 function logFile() {

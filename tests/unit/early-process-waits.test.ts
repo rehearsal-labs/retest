@@ -1,53 +1,17 @@
 import type { ExecutorBuild } from '../../src/native/executors.ts'
-import type { OwnedProcessIdentity } from '../../src/shared/process-ownership.ts'
 import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
-import { syncBuiltinESMExports } from 'node:module'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { FirefoxProcess } from '../../src/browser/firefox/process.ts'
 import { freePort, startExecutor } from '../../src/native/executor-process.ts'
 import { OwnedProcess } from '../../src/native/processes.ts'
 import { ExecutorClient } from '../../src/native/webdriver-client.ts'
-import { Deadline } from '../../src/protocol/deadline.ts'
-import { OwnedProcessGroup } from '../../src/shared/process-ownership.ts'
-import { earlyClock, fullBudget } from './early-waits-clock.ts'
+import { earlyClock } from './early-waits-clock.ts'
 import { fakeTools, startedProcesses } from './native-fake-tools.ts'
 import { alive } from './native-fake-executor.ts'
 import { unixOnly } from '../support/platform-skip.ts'
-import { tempFolder } from '../support/temp-folder.ts'
 
 // No Firefox process is started. The fake ownership system never sends an OS signal.
-test('Firefox Remote Agent readiness sends the final address probe after early timers', async (t) => {
-  const folder = tempFolder('firefox-wait-')
-  const startedAt = 'Mon Oct  5 10:00:00 2026'
-  const entry: OwnedProcessIdentity = { pid: 4242, parentPid: 1, groupId: 4242, startedAt, command: '/fake/firefox', state: 'S' }
-  const launchd: OwnedProcessIdentity = { ...entry, pid: 1, parentPid: 0, groupId: 1, command: '/sbin/launchd' }
-  let alive = true
-  const entries = () => [launchd, ...(alive ? [entry] : [])]
-  const ownership = new OwnedProcessGroup(4242, 1, { read: entries, readProcess: (pid) => entries().find((item) => item.pid === pid), signal: () => { alive = false } })
-  assert.deepEqual(ownership.capture(), [])
-  const firefox = new FirefoxProcess({ pid: 4242, route: 'launch-services', folder, profile: join(folder, 'profile'), ownership, child: undefined, output: Promise.resolve([]), table: { readAsync: async () => entries(), watchAsync: async () => entries() }, startedAt })
-  const clock = earlyClock(t); const probes: number[] = []
-  const original = fs.readFile
-  t.mock.method(fs, 'readFile', async (file: Parameters<typeof fs.readFile>[0], encoding?: 'utf8'): Promise<string | Buffer> => {
-    if (file === join(folder, 'profile', 'WebDriverBiDiServer.json')) {
-      probes.push(clock.now()); clock.spend()
-      return probes.at(-1)! >= 120 ? JSON.stringify({ ws_host: '127.0.0.1', ws_port: 9999 }) : '{}'
-    }
-    return encoding === 'utf8' ? original(file, 'utf8') : original(file)
-  })
-  syncBuiltinESMExports()
-  try {
-    const result = await clock.run(firefox.waitForAddress(new Deadline(120)))
-    assert.equal(result, 'ws://127.0.0.1:9999')
-    fullBudget(probes, clock.now())
-  } finally {
-    alive = false; firefox.expectExit(); await clock.run(firefox.stop(0))
-    t.mock.restoreAll(); syncBuiltinESMExports()
-  }
-})
-
 test('native executor readiness sends its final status probe after early timers', { skip: unixOnly("the macOS driver's own machinery, whose fake tools are shell scripts, does not run on Windows") }, async (t) => {
   const fake = await fakeTools(t)
   await fake.configure({ executorStart: 'runner-not-ready' })

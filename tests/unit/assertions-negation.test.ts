@@ -4,10 +4,9 @@ import type { Responder } from '../support/api/in-process-run.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { expect } from '../../src/index.ts'
-import { checkRecordSchema, locatorCheck, pageAddress, pageCheck } from '../../src/protocol/locator-checks.ts'
+import { checkRecordSchema, locatorCheck, pageCheck } from '../../src/protocol/locator-checks.ts'
 import { textPatternOf } from '../../src/protocol/locator.ts'
 import { parse } from '../../src/protocol/schema.ts'
-import { originAndPath } from '../../src/browser/page-url.ts'
 import { callLoosely } from '../support/api/call-loosely.ts'
 import { inProcessRun } from '../support/api/in-process-run.ts'
 import { observationOf } from '../support/observation.ts'
@@ -73,15 +72,16 @@ describe('locator checks and their negations', () => {
 
   test('text checks: regex, contains, and negations that pass only on text that shows the opposite', () => {
     const saved = observationOf(one('  Saved   3 tasks '))
-    assert.equal(locatorCheck({ matcher: 'toHaveText', pattern: { pattern: '^Saved \\d tasks$', flags: '' } }).passes(saved), true, 'the pattern reads the trimmed text')
+    assert.equal(locatorCheck({ matcher: 'toHaveText', pattern: { pattern: '^Saved \\d tasks$', flags: '' } }).passes(saved), false, 'the pattern reads the text as the page has it (C-045)')
+    assert.equal(locatorCheck({ matcher: 'toHaveText', pattern: { pattern: '^\\s*Saved\\s+\\d tasks\\s*$', flags: '' } }).passes(saved), true)
     assert.equal(locatorCheck({ matcher: 'toHaveText', pattern: { pattern: '^saved', flags: '' } }).passes(saved), false)
-    assert.equal(locatorCheck({ matcher: 'toHaveText', pattern: { pattern: '^saved', flags: 'i' } }).passes(saved), true)
+    assert.equal(locatorCheck({ matcher: 'toHaveText', pattern: { pattern: '^\\s*saved', flags: 'i' } }).passes(saved), true)
     const contains = check({ matcher: 'toContainText', text: 'Saved 3' })
     assert.deepEqual([contains.plain.passes(saved), contains.negated.passes(saved), contains.negated.passes(none)], [true, false, false])
     assert.equal(locatorCheck({ matcher: 'toContainText', text: 'saved' }).passes(saved), false, 'case counts')
     const whole = check({ matcher: 'toHaveText', text: 'Saved' })
     assert.deepEqual([whole.negated.passes(saved), whole.negated.passes(observationOf(one('Saved'))), whole.negated.passes(none)], [true, false, false])
-    assert.equal(whole.negated.mismatch(observationOf(one('Saved')), locator), `${locator} has text "Saved", expected any other text. Compared whole text, ends trimmed, each run of spaces or line breaks read as one space.`)
+    assert.equal(whole.negated.mismatch(observationOf(one('Saved')), locator), `${locator} has text "Saved", expected any other text. Compared whole text, zero-width spaces and soft hyphens dropped, ends trimmed, each run of spaces or line breaks read as one space.`)
     assert.equal(contains.plain.expected, 'Saved 3')
     assert.equal(locatorCheck({ matcher: 'toContainText', pattern: { pattern: 'tasks?', flags: 'g' } }).expected, '/tasks?/g')
   })
@@ -180,13 +180,6 @@ describe('page checks', () => {
     assert.equal(plain.mismatch(at('http://x/', null)), 'The page was opening another document, so Retest could not read its title.')
     assert.equal(pageCheck({ matcher: 'toHaveTitle', pattern: { pattern: '^Tas', flags: '' } }).passes(at('http://x/', 'Tasks')), true)
   })
-
-  test("the address page.url() gives is the one the browser records for the page's own address", () => {
-    for (const address of ['https://app.test/tasks?page=2#top', 'http://ada:secret@127.0.0.1:4173/a/b/', 'about:blank', 'file:///tmp/x.html', 'data:text/html,hi']) {
-      const url = new URL(address)
-      assert.equal(pageAddress(url), originAndPath(url), address)
-    }
-  })
 })
 
 /** A page whose one locator match is this element, whose page is at `url` with `title`, and whose base URL is the task app's. */
@@ -236,14 +229,15 @@ describe('matchers in a test', () => {
     assert.match(verdict.failure?.message ?? '', /^getByLabel\('Agree'\) is unchecked\. Looked \d+ times in 120 ms\.$/)
   })
 
-  test('a timeout of its own shortens the assertion budget, and a longer one is cut to it', async () => {
+  // C-169: a check's own timeout sets its time, as Playwright's does, shorter or longer than the assertion budget.
+  test('a timeout of its own sets the assertion time of that check, shorter or longer than the budget', async () => {
     const run = inProcessRun(file, page(one('Draft')), { timeouts: { assertion: 400 } })
     await run.runPage(async ({ page: handle }) => {
       await expect.soft(handle.getByTestId('state')).toHaveText('Saved', { timeout: 100 })
-      await expect.soft(handle.getByTestId('state')).toHaveText('Saved', { timeout: 60_000 })
+      await expect.soft(handle.getByTestId('state')).toHaveText('Saved', { timeout: 700 })
     })
     const failed = run.events().flatMap((event) => (event.type === 'assertion.failed' ? [event.timeoutMs] : []))
-    assert.deepEqual(failed, [100, 400])
+    assert.deepEqual(failed, [100, 700])
   })
 
   test('page matchers look at the page and judge its address and title', async () => {
@@ -271,11 +265,11 @@ describe('matchers in a test', () => {
 
   test('page and negated matchers refuse what they cannot compare, and look at nothing', async () => {
     const cases: [string, (handle: Parameters<Parameters<ReturnType<typeof inProcessRun>['runPage']>[0]>[0]['page']) => unknown, string][] = [
-      ['an empty URL', (handle) => expect(handle).toHaveURL(' '), "toHaveURL() takes the address as a string, such as '/tasks', or a RegExp, received ' '."],
+      ['an empty URL', (handle) => expect(handle).toHaveURL(' '), "toHaveURL() takes the address as a string, such as '/tasks', a RegExp or a URLPattern, received ' '."],
       ['a title that is a number', (handle) => callLoosely(expect(handle), 'toHaveTitle', [3]), 'toHaveTitle() takes the title as a string or a RegExp, received 3.'],
-      ['options with more than a timeout', (handle) => callLoosely(expect(handle.getByRole('dialog')), 'toBeVisible', [{ timeout: 10, ignoreCase: true }]), "toBeVisible() takes options such as { timeout: 2000 }, in milliseconds, received { timeout: 10, ignoreCase: true }. Its only option is timeout."],
+      ['options with more than a timeout', (handle) => callLoosely(expect(handle.getByRole('dialog')), 'toBeVisible', [{ timeout: 10, ignoreCase: true }]), "toBeVisible() takes options such as { timeout: 2000 }, in milliseconds, received { timeout: 10, ignoreCase: true }. Its options are timeout and visible."],
       ['a timeout that is not whole', (handle) => callLoosely(expect(handle.getByRole('dialog')), 'toBeVisible', [{ timeout: 1.5 }]), 'The timeout option of toBeVisible() must be a whole number of milliseconds from 1 to 2147483647, received 1.5.'],
-      ['not on a value', (handle) => Reflect.get(expect(handle.url), 'not'), '.not is for locator and page matchers. Write the value matcher that says what you expect.'],
+      ['not twice on a value', (handle) => Reflect.get(Reflect.get(expect(handle.url), 'not'), 'not'), '.not is written once.'],
     ]
     for (const [what, call, message] of cases) {
       const run = inProcessRun(file, page([]))

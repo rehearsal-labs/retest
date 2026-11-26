@@ -1,4 +1,4 @@
-import type { NativeKind } from '../../src/browser/contract.ts'
+import type { NativeKind } from '../../src/driver/contract.ts'
 import type { NativeTree } from '../../src/native/locators.ts'
 import type { LocatorRecipe } from '../../src/protocol/locator.ts'
 import assert from 'node:assert/strict'
@@ -136,6 +136,16 @@ test('CSS, placeholders, Playwright\'s rules and unreadable patterns are refused
   assert.equal(nativeLocatorProblem({ by: 'testId', value: 'x', dialect: 'playwright' }, 'macos')?.class, 'unsupported')
   assert.equal(nativeLocatorProblem({ by: 'text', text: { pattern: '(', flags: '' } }, 'macos')?.class, 'usage')
   assert.equal(nativeLocatorProblem({ by: 'testId', value: 'x', within: [{ by: 'css', selector: 'li' }] }, 'macos')?.class, 'unsupported')
+})
+
+test("phase D's web finders are refused by name before any lookup, so none can read as no match", () => {
+  const cases: [Parameters<typeof nativeLocatorProblem>[0], string][] = [
+    [{ by: 'altText', text: 'Logo' }, "getByAltText('Logo') uses getByAltText(), which Retest has for web pages only. Find the element by its test id, role, label or text."],
+    [{ by: 'role', role: 'button', checked: true }, "getByRole('button', { checked: true }) uses getByRole()'s checked, which Retest has for web pages only. Find the element by its test id, role, label or text."],
+    [{ by: 'pick', pick: 1, within: [{ by: 'testId', value: 'row', pick: 'first' }] }, "getByTestId('row').first().nth(1) uses nth(1) after another choice, which Retest has for web pages only. Find the element by its test id, role, label or text."],
+    [{ by: 'filter', hasText: 'Milk', within: [{ by: 'role', role: 'button' }] }, "getByRole('button').filter({ hasText: 'Milk' }) uses filter(), which Retest has for web pages only. Find the element by its test id, role, label or text."],
+  ]
+  for (const [recipe, message] of cases) assert.deepEqual(nativeLocatorProblem(recipe, 'ios-simulator'), { class: 'unsupported', message }, JSON.stringify(recipe))
 })
 
 test('the executor is asked by an exact predicate in each executor\'s own attribute names, quoted literally, the label kept beside an identifier', () => {

@@ -1,4 +1,4 @@
-import type { BrowserCommand } from '../../src/browser/contract.ts'
+import type { BrowserCommand } from '../../src/driver/contract.ts'
 import type { ChildEvent, EventBody, RetestEvent } from '../../src/protocol/events.ts'
 import type { LocatorCheckRecord } from '../../src/protocol/locator-checks.ts'
 import type { LocatorRecipe } from '../../src/protocol/locator.ts'
@@ -228,6 +228,7 @@ describe("the parent's judgement", () => {
     await run.command(1, { kind: 'observe', locator: missing })
     run.event(claim(run, { locator: missing, observationId: 'o1', check: { matcher: 'toBeVisible' } }))
     await violated(run, /sent assertion\.passed for expect\(getByTestId\('missing'\)\)\.toBeVisible\(\), which fails on o1, the look it named, where nothing matched/)
+    assert.equal((await run.report).failure?.details?.['rule'], 'R6', 'a pass the runner cannot judge is refused under R6')
   })
 
   test('a value assertion is written as the test process judged it, and says so', async () => {
@@ -440,7 +441,8 @@ describe('a real test process that forges a pass', async () => {
   test('ends test_error, its process is gone, and no assertion.passed is written for it', async () => {
     const result = testNamed(record.result, 'claims a missing element is visible')
     assert.deepEqual([result.status, result.failure?.class], ['failed', 'test_error'])
-    assert.match(result.failure?.message ?? '', /^The process for this file sent assertion\.passed for expect\(getByTestId\('missing'\)\)\.toBeVisible\(\), which fails on o1, the look it named, where nothing matched\.$/)
+    assert.match(result.failure?.message ?? '', /^Refused: R6 runner-judges\nThe process for this file sent assertion\.passed for expect\(getByTestId\('missing'\)\)\.toBeVisible\(\), which fails on o1, the look it named, where nothing matched\.\nCheck the page with Retest's expect\(\), whose look Retest judges itself\.$/)
+    assert.equal(result.failure?.details?.['rule'], 'R6')
     assert.deepEqual(eventsOfType(record.events, 'assertion.passed'), [])
     assert.deepEqual(eventsOfType(record.events, 'observation').map((event) => [event.observationId, event.observed.count]), [['o1', 0]])
     const [pid] = printedPids(record.output)
@@ -459,7 +461,7 @@ test('a forged pass whose process answers the stop before it is killed still lea
   const record = await runSupportFiles(['forged-assertion.retest.ts'])
   const result = testNamed(record.result, 'claims a missing element is visible')
   assert.deepEqual([result.status, result.failure?.class], ['failed', 'test_error'])
-  assert.match(result.failure?.message ?? '', /^The process for this file sent assertion\.passed for expect\(getByTestId\('missing'\)\)\.toBeVisible\(\), which fails on o1/)
+  assert.match(result.failure?.message ?? '', /^Refused: R6 runner-judges\nThe process for this file sent assertion\.passed for expect\(getByTestId\('missing'\)\)\.toBeVisible\(\), which fails on o1/)
   const next = testNamed(record.result, 'never gets a turn')
   assert.deepEqual([next.status, next.failure?.class], ['not_run', 'test_error'], JSON.stringify(next.failure))
   assert.deepEqual(eventsOfType(record.events, 'test.started').map((event) => event.testId), [result.testId], 'the next test never started')

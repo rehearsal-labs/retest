@@ -141,7 +141,7 @@ describe('hooks', () => {
       body: () => expect(1).toBe(1),
     })
     assert.equal(verdict.failure?.class, 'not_awaited')
-    assert.match(verdict.failure?.message ?? '', /was still running when its beforeEach hook returned\. Add await before it\.$/)
+    assert.match(verdict.failure?.message ?? '', /^Refused: R2 must-check\n.*was still running when its beforeEach hook returned\.\nAdd await before it\.$/)
   })
 
   test('once the parent aborts, no hook runs after the one in flight', async () => {

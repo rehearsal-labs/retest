@@ -5,12 +5,10 @@ import { once } from 'node:events'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { PassThrough } from 'node:stream'
 import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { TextDecoder } from 'node:util'
 import { Worker } from 'node:worker_threads'
-import { ChromiumProcess } from '../../src/browser/chromium-process.ts'
 import { killRecordedNow, OwnedProcess, systemTools } from '../../src/native/processes.ts'
 import { metadataComplete, metadataSuccess } from '../../src/shared/metadata-process.ts'
 import { unixOnly } from '../support/platform-skip.ts'
@@ -84,26 +82,5 @@ test('the native exit reader ends only its recorded real child using the UTC0 st
     else process.env['TZ'] = zone
     child.kill('SIGKILL')
     await ended
-  }
-})
-
-test('Chromium ownership closes its recorded real process across a caller TZ change', { skip: zones }, async () => {
-  const child = spawn('/bin/sleep', ['60'], { detached: true, stdio: 'ignore', env: { TZ: 'Etc/GMT+12' } })
-  const ended = once(child, 'exit')
-  const zone = process.env['TZ']
-  let browser: ChromiumProcess | undefined
-  try {
-    process.env['TZ'] = 'Etc/GMT+12'
-    browser = new ChromiumProcess(child, undefined, { readable: new PassThrough(), writable: new PassThrough() })
-    process.env['TZ'] = 'Etc/GMT-14'
-    assert.deepEqual(await browser.stop(0), [])
-    await browser.gone()
-    assert.equal(child.signalCode, 'SIGKILL')
-  } finally {
-    if (zone === undefined) delete process.env['TZ']
-    else process.env['TZ'] = zone
-    child.kill('SIGKILL')
-    await ended
-    if (browser !== undefined) await browser.stop(0)
   }
 })

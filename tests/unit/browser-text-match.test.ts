@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { textMatchHelper } from '../../src/browser/page-scripts.ts'
-import { matchesText } from '../../src/browser/text-match.ts'
+import { textMatchHelper } from '../../src/driver/playwright/page-scripts.ts'
+import { matchesText } from '../../src/shared/text-match.ts'
 
 // [text, wanted, exact, matches]
 const cases: [string, string, boolean, boolean][] = [

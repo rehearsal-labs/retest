@@ -9,7 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { isDeepStrictEqual } from 'node:util'
 import { formatSessionId } from '../../src/protocol/evidence.ts'
 import { truncateText } from '../../src/protocol/failures.ts'
-import { runFiles } from '../../src/runner/run.ts'
+import { runFilesWith } from '../../src/runner/run.ts'
 import { abortGraceMs } from '../../src/runner/running-test.ts'
 import { fakeLauncher } from '../support/fake-browser.ts'
 import { tempProject } from '../support/project.ts'
@@ -81,7 +81,7 @@ describe('a browser lost while a check looks', () => {
     assert.equal(served.ok && served.kind === 'observe' ? served.observationId : undefined, 'o1')
     run.running.browserLost(lostReason)
     await settled()
-    assert.deepEqual(sentTypes(run), ['run', 'command-result', 'command-result'], 'the process is not asked to abort while its check may still report')
+    assert.deepEqual(sentTypes(run), ['run', 'page-address', 'command-result', 'command-result'], 'the process is not asked to abort while its check may still report')
 
     const lost: Failure = { class: 'session_lost', message: `The browser was lost: ${lostReason}`, location: at }
     assert.deepEqual(await look(run, 3), { ok: false, failure: lost }, "the check's next look is answered with the loss, at the check's place")
@@ -207,7 +207,7 @@ test('a test after the browser is lost does not run', async ({ page }) => {
     },
   })
   const folder = newRunFolder()
-  const result = await runFiles(
+  const result = await runFilesWith(
     {
       files: [file],
       rootDir: tempProject({ [file]: tests }),

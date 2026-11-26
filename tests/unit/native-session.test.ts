@@ -1,4 +1,4 @@
-import type { AppBuild, ResetPolicy } from '../../src/browser/contract.ts'
+import type { AppBuild, ResetPolicy } from '../../src/driver/contract.ts'
 import type { Failure } from '../../src/protocol/failures.ts'
 import type { AppBundle, NativeExecutionIdentity } from '../../src/native/identity.ts'
 import type { RecordedProcess } from '../../src/native/processes.ts'

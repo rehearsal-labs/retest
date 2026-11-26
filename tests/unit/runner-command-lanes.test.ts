@@ -1,4 +1,4 @@
-import type { BrowserCommand } from '../../src/browser/contract.ts'
+import type { BrowserCommand } from '../../src/driver/contract.ts'
 import type { EvaluationRequests } from '../../src/evaluation/attempt.ts'
 import type { CommandResult, PageCommand } from '../../src/protocol/commands.ts'
 import type { EvaluationAnswer, EvaluationCall } from '../../src/protocol/evaluation.ts'
@@ -121,7 +121,7 @@ describe('the parent sends one command at a time to each app, as the test fileâ€
     const second = await run.command(2, { kind: 'fill', locator: title, value: 'Two' })
     assert.deepEqual(refusal(second), {
       class: 'concurrent_commands',
-      message: `The test file's process sent getByTestId('task-title').fill() to page while getByTestId('save-task').click() was still running there, so Retest did not send it. Retest sends one command at a time to each app, and no action while a check looks at it.`,
+      message: `Refused: R2 must-check\nThe test file's process sent getByTestId('task-title').fill() to page while getByTestId('save-task').click() was still running there, so Retest did not send it. Retest sends one command at a time to each app, and no action while a check looks at it.\nAdd await before getByTestId('save-task').click().`,
     })
     assert.deepEqual(page.seen, ['click'], 'the refused command never reached the page')
     page.release()

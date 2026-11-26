@@ -34,6 +34,43 @@ const refused: SuiteDifference = {
   observed: 'Could not open {origin}/: Could not connect to the server.',
 }
 
+// Two conformance declarations as the mechanism reads them. The repository holds none, since the Playwright driver ends
+// every conformance case on Firefox and WebKit as on Chrome; these are the shapes such a declaration takes.
+const cellRefusal: ConformanceDifference = {
+  engine: 'webkit',
+  case: 'F8.1a',
+  reason: "WebKit's accessibility tree does not name a cell from its text, so the driver refuses a cell looked up by such a name.",
+  documented: webKitFirst,
+  outcome: {
+    status: 'error',
+    class: 'unsupported',
+    operation: 'toBeVisible',
+    at: { holding: "getByRole('cell', { name: 'Grace Hopper' })" },
+    message: "Could not look up getByRole('cell', { name: 'Grace Hopper' }): WebKit's accessibility tree does not name a cell from its text.",
+  },
+  facts: [
+    { kind: 'detail', key: 'role', value: 'cell' },
+    { kind: 'at-once', withinMs: 1000 },
+  ],
+}
+const keysRefusal: ConformanceDifference = {
+  engine: 'firefox',
+  case: 'A5',
+  reason: 'A driver refuses keyboard input to a multiple select before any key.',
+  documented: { item: 1, title: 'A title keeps what `document.title` keeps.' },
+  outcome: {
+    status: 'error',
+    class: 'unsupported',
+    operation: 'select',
+    at: { holding: "getByLabel('Toppings').select(['Olives', 'Basil'])" },
+    message: "Not supported: selectOption\nA driver cannot select ['Olives', 'Basil'] in getByLabel('Toppings') with keys.\nChoose one option at a time.",
+  },
+  facts: [
+    { kind: 'detail', key: 'inputSent', value: false },
+    { kind: 'at-once', withinMs: 1000 },
+  ],
+}
+
 const origin = 'http://127.0.0.1:61527'
 const chromeMessage = `Could not open ${origin}/: net::ERR_CONNECTION_REFUSED.`
 const webKitMessage = `Could not open ${origin}/: Could not connect to the server.`
@@ -88,8 +125,7 @@ test('Chrome declares nothing: a declaration for it is refused, it is always hel
   assert.equal(check('chromium', chromeMessage)(), undefined)
   const fCase = conformanceCases.find((each) => each.id === 'F8.1a')
   assert.ok(fCase?.kind === 'test')
-  const declared = conformanceDifferences.find((each) => each.engine === 'webkit')
-  assert.ok(declared !== undefined)
+  const declared = cellRefusal
   assert.equal(conformanceExpectation([declared], 'chrome', fCase).outcome, fCase.outcome)
   assert.equal(conformanceExpectation([declared], 'firefox', fCase).outcome, fCase.outcome)
   assert.equal(conformanceExpectation([declared], 'webkit', fCase).declaration, declared)
@@ -161,8 +197,7 @@ const wheel: ConformanceDifference = {
 }
 
 test('a conformance refusal holds its literal words and class; a count is exactly the failing event count', () => {
-  const refusal = conformanceDifferences.find((each) => each.case === 'A5')
-  assert.ok(refusal !== undefined)
+  const refusal = keysRefusal
   assert.deepEqual(conformanceMessageProblems(refusal, refusal.outcome.message, undefined), [])
   for (const message of [refusal.outcome.message.slice(1), `${refusal.outcome.message}\n`, 'passed']) {
     assert.equal(conformanceMessageProblems(refusal, message, undefined).length, 1)
@@ -178,7 +213,7 @@ test('a declaration that names systems holds on those alone, and one that names 
   assert.equal(declaredHere({}, 'win32'), true)
   const home = suiteDifferences.find((each) => each.engine === 'firefox' && each.case.at(-1) === 'Home then X')
   assert.deepEqual(home?.platforms, ['darwin'], "Home moves the caret on Windows, as Chrome's does")
-  const nowhere = { engine: 'firefox', suite: 'browser-actions', case: ['a case'], reason: 'A reason.', documented: { item: 1, title: 'Typing is key by key, so a stopped fill names `keydown`.' }, platforms: [] }
+  const nowhere = { engine: 'firefox', suite: 'browser-actions', case: ['a case'], reason: 'A reason.', documented: { item: 1, title: 'Home moves no caret in a text field on macOS.' }, platforms: [] }
   assert.deepEqual(declarationProblems([nowhere], readProofs()), ['firefox browser-actions › a case names no system it holds on; leave platforms out for every system.'])
 })
 

@@ -54,7 +54,7 @@ describe('locator assertions', () => {
     assert.ok(failed?.type === 'assertion.failed')
     assert.deepEqual(failed.expected, truncateText('Release checklist'))
     assert.deepEqual(failed.actual, truncateText('Saving…'))
-    assert.equal(failed.comparison, 'whole text, ends trimmed, each run of spaces or line breaks read as one space')
+    assert.equal(failed.comparison, 'whole text, zero-width spaces and soft hyphens dropped, ends trimmed, each run of spaces or line breaks read as one space')
     assert.equal(failed.attempts, page.looks())
     assert.ok(failed.attempts >= 3)
     // A budget is spent once less than a whole millisecond of it is left (see Deadline), so the rounded time can

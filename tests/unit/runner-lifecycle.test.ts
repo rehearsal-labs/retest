@@ -16,7 +16,7 @@ import { childLogFile, eventsFile, resultFile } from '../../src/protocol/run-fol
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { createAgentReporter } from '../../src/reporters/agent.ts'
 import { createHumanReporter } from '../../src/reporters/human.ts'
-import { RunFolderError, runFiles } from '../../src/runner/run.ts'
+import { runFilesWith, RunFolderError } from '../../src/runner/run.ts'
 import { readRunFolder } from '../../src/store/read-run-folder.ts'
 import { fakeLauncher } from '../support/fake-browser.ts'
 import { eventsOfType, isGoneWithin, isRunning, printedPids, rootDir, runSupportFiles, supportFile, testNamed } from '../support/run-harness.ts'
@@ -104,8 +104,8 @@ describe('deadlines', () => {
     assert.match(test.failure?.message ?? '', /was still running when the test returned/)
     const clicks = eventsOfType(record.events, 'action.failed').filter((event) => event.testId === test.testId)
     assert.deepEqual(
-      clicks.map((event) => [event.failure.class, event.failure.message]),
-      [['outcome_unknown', 'The browser had not answered when the test ended, so whether the action took effect is unknown.']],
+      clicks.map((event) => [event.failure.class, event.failure.message, event.failure.details?.['inputSent']]),
+      [['outcome_unknown', 'The browser had not answered when the test ended, so whether the action took effect is unknown.', true]],
     )
     const stopped = record.browsers[0]?.pages.flatMap((page) => page.stopped) ?? []
     assert.deepEqual(stopped, [{ kind: 'click', locator: { by: 'testId', value: 'missing' } }])
@@ -170,6 +170,7 @@ describe('the browser', () => {
     const failure = lostClick(record)
     assert.equal(failure.class, 'outcome_unknown')
     assert.match(failure.message, /^The browser was lost during getByTestId\('save-task'\)\.click\(\), which had not answered 1000 ms later, so whether it took effect is unknown\./)
+    assert.equal(failure.details?.['inputSent'], true, 'the click may have reached the page, and its failure says so')
     const [click] = eventsOfType(record.events, 'action.failed')
     // A timer can fire up to a millisecond before the clock agrees, as Deadline allows.
     assert.ok((click?.durationMs ?? 0) >= 999, `the page had its grace period, and the click was reported after ${click?.durationMs} ms`)
@@ -208,9 +209,9 @@ describe('the browser', () => {
   })
 
   test('a screenshot that fails is recorded beside the original failure', async () => {
-    const record = await runSupportFiles(['no-assertions.retest.ts'], { fake: { screenshotFails: true } })
-    const test = testNamed(record.result, 'only acts')
-    assert.equal(test.failure?.class, 'no_assertions')
+    const record = await runSupportFiles(['failing.retest.ts'], { fake: { screenshotFails: true } })
+    const test = testNamed(record.result, 'shows the wrong text')
+    assert.equal(test.failure?.class, 'check_failed')
     assert.deepEqual(test.evidence, [])
     assert.equal(eventsOfType(record.events, 'evidence.failed')[0]?.message, 'Retest could not take a screenshot: The page could not be captured.')
   })
@@ -296,8 +297,8 @@ describe('interruption', () => {
     })
     const clicks = eventsOfType(record.events, 'action.failed')
     assert.deepEqual(
-      clicks.map((event) => [event.failure.class, event.failure.message]),
-      [['outcome_unknown', 'The browser had not answered when the test ended, so whether the action took effect is unknown.']],
+      clicks.map((event) => [event.failure.class, event.failure.message, event.failure.details?.['inputSent']]),
+      [['outcome_unknown', 'The browser had not answered when the test ended, so whether the action took effect is unknown.', true]],
     )
     assert.equal(record.result.exitCode, 130)
   })
@@ -533,7 +534,7 @@ describe('a file process that fails outside its tests', () => {
     ]
     const record = await runSupportFiles([name], { fake: { disposeDelayMs: 200 }, reporters })
     assert.match(agent.text, new RegExp(`^error ${file(name).replaceAll('.', '\\.')}:5 failed outside its tests\n  test_error ${file(name).replaceAll('.', '\\.')} threw an error`, 'm'))
-    assert.match(human.text, /\n {4}✓ leaves a timer behind .*\n {2}✗ tests\/support\/files\/late-error\.retest\.ts {2}failed outside its tests\n/)
+    assert.match(human.text, /\n {4}! leaves a timer behind .* {2}passed with a warning\n(?: {6}.*\n)+ {2}✗ tests\/support\/files\/late-error\.retest\.ts {2}failed outside its tests\n/)
     assert.match(human.text, /✗ tests\/support\/files\/late-error\.retest\.ts {2}failed outside its tests\n\n {4}Test error\n/)
     // The fake browser collects no diagnostics, so the summary's Diagnostics row sets the label column's width.
     assert.match(human.text, /\n {2}Files {8}1 file failed outside its tests\n/)
@@ -693,7 +694,7 @@ describe('the base URL', () => {
     const stdout = capture()
     const reporter = createHumanReporter({ stdout, stderr: capture(), color: false, runFolder: 'run' })
     const baseUrl = 'http://ada:secret@127.0.0.1:4173'
-    const record = await runSupportFiles(['no-assertions.retest.ts'], { baseUrl, reporters: [reporter] })
+    const record = await runSupportFiles(['failing.retest.ts'], { baseUrl, reporters: [reporter] })
     assert.equal(record.browsers[0]?.pages[0]?.baseUrl, baseUrl)
     assert.equal(eventsOfType(record.events, 'run.started')[0]?.options.baseUrl, 'http://127.0.0.1:4173/')
     assert.match(stdout.text, /--base-url http:\/\/127\.0\.0\.1:4173\//)
@@ -733,7 +734,7 @@ describe('the run folder', () => {
       headless: true,
       signal: new AbortController().signal,
     }
-    await assert.rejects(runFiles(options, [], launch), RunFolderError)
+    await assert.rejects(runFilesWith(options, [], launch), RunFolderError)
     assert.equal(browsers.length, 0)
   })
 })

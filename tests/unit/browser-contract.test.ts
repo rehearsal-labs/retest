@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { LaunchError } from '../../src/browser/contract.ts'
+import { LaunchError } from '../../src/driver/contract.ts'
 import { failureSchema } from '../../src/protocol/failures.ts'
 import { parse } from '../../src/protocol/schema.ts'
 

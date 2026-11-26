@@ -9,7 +9,7 @@ import { mkdtemp } from 'node:fs/promises'
 import { test } from 'node:test'
 import { installMedia } from '../../src/cli/install/media-install.ts'
 import { checkMediaSource, inspectMedia, mediaFolder, mediaNoticePins, mediaPackageRoot } from '../../src/cli/install/media-record.ts'
-import { maximumMediaBinaryBytes, maximumMediaSourceBytes, mediaExecutableName, mediaSourceDigest, mediaTarget, mediaVersion } from '../../src/cli/install/media-pins.ts'
+import { maximumMediaBinaryBytes, maximumMediaSourceBytes, mediaExecutable, mediaSourceDigest, mediaTarget, mediaVersion } from '../../src/cli/install/media-pins.ts'
 import { rustAtLeast } from '../../src/cli/install/media-tools.ts'
 import { sha256Hex } from '../../src/shared/sha256.ts'
 import { readRecordText } from '../../src/shared/regular-file.ts'
@@ -30,7 +30,7 @@ function cacheHome(folder: string): { HOME: string; LOCALAPPDATA: string } {
 }
 
 const target = mediaTarget() ?? 'aarch64-apple-darwin'
-const executable = mediaExecutableName(target)
+const executable = mediaExecutable
 
 async function fixture(): Promise<{ home: string; folder: string; env: { HOME: string; LOCALAPPDATA: string; PATH: string } }> {
   const home = await mkdtemp(join(tmpdir(), 'retest-media-unit-'))
@@ -228,7 +228,7 @@ test('third-party notices name every registry crate and package checksum from th
   const root = mediaPackageRoot()
   const lock = await recordText(join(root, 'media/Cargo.lock'))
   const notices = await readFile(join(root, 'src/cli/install/media-notices.txt'), 'utf8')
-  assert.match(notices, /Lock SHA-256: 43c003fc9a5581ad5439490efd4353fadb3eddd72902d863aa8f3adafcf90f9b/)
+  assert.match(notices, /Lock SHA-256: ded3cee3c32d990f089b0e4fba70222b200d386482869dff46d9987854451ed5/)
   let registryCrates = 0
   for (const entry of lock.split('[[package]]')) {
     if (!entry.includes('source = "registry+')) continue

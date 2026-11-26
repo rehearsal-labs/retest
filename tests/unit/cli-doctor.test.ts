@@ -1,13 +1,13 @@
-import type { LaunchOptions } from '../../src/browser/contract.ts'
-import type { CliDependencies } from '../../src/cli/command.ts'
+import type { PlaywrightLaunch } from '../../src/driver/choice.ts'
 import type { LoadedConfig } from '../../src/config/loaded.ts'
 import type { AppServerOptions } from '../../src/runner/app-server.ts'
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, sep } from 'node:path'
 import { beforeEach, describe, test } from 'node:test'
-import { LaunchError } from '../../src/browser/contract.ts'
+import { LaunchError } from '../../src/driver/contract.ts'
 import { app, chrome, chromium, env } from '../../src/config/define.ts'
+import { installAdvice } from '../../src/driver/playwright/runtime.ts'
 import { AppServerError } from '../../src/runner/app-server.ts'
 import { escapePattern } from './builds-fixtures.ts'
 import { fakeBrowser, fakeCli, loadedConfig, type FakeOptions } from './cli-fixtures.ts'
@@ -18,7 +18,6 @@ const ready = 'http://localhost:3000'
 const project = temporaryFolder()
 writeFileSync(`${project}/retest.config.ts`, '')
 
-const found: CliDependencies['resolveExecutable'] = () => ({ ok: true, path: chromePath })
 const doctorLogs = join(project, '.retest', 'doctor')
 
 // A browser writes its log as it starts, which makes the folder the log is in.
@@ -27,17 +26,17 @@ function writeLog(logFile: string, text = 'browser output\n'): void {
   writeFileSync(logFile, text)
 }
 
-type Calls = { launches: LaunchOptions[]; starts: AppServerOptions[]; stops: number; probes: string[] }
+type Calls = { launches: PlaywrightLaunch[]; starts: AppServerOptions[]; stops: number; probes: string[] }
 
 function recorded(options: Partial<FakeOptions> & { config: LoadedConfig }) {
   const calls: Calls = { launches: [], starts: [], stops: 0, probes: [] }
   const fake = fakeCli({
     cwd: project,
-    resolveExecutable: found,
     launchBrowser: async (launch) => {
       calls.launches.push(launch)
       writeLog(launch.logFile)
-      return fakeBrowser(launch.executablePath)
+      // Playwright finds the program of Chrome's channel itself, and the browser reports where it was.
+      return fakeBrowser(launch.executablePath ?? (launch.channel === 'chrome' ? chromePath : undefined))
     },
     startAppServer: async (start) => {
       calls.starts.push(start)
@@ -78,7 +77,7 @@ describe('doctor', () => {
       ].join('\n'),
     )
     assert.equal(calls.launches.length, 1)
-    assert.deepEqual({ ...calls.launches[0], logFile: '' }, { executablePath: chromePath, headless: true, logFile: '' })
+    assert.deepEqual({ ...calls.launches[0], logFile: '' }, { engine: 'chromium', channel: 'chrome', headless: true, logFile: '' })
     assert.equal(calls.stops, 1)
     assert.deepEqual(calls.starts.map((start) => [start.name, start.start.command]), [['web', 'npm run dev']])
     const logFile = calls.launches[0]?.logFile ?? ''
@@ -93,26 +92,17 @@ describe('doctor', () => {
     assert.match(stdout, /\n {8}npm run dev {14}✓ already running, http:\/\/localhost:3000 answered\n/)
   })
 
-  test('a missing browser is reported with its fix, and nothing is launched for it', async () => {
-    const resolveExecutable: FakeOptions['resolveExecutable'] = () => ({
-      ok: false,
-      failure: { class: 'setup_failed', message: 'Google Chrome Beta is not installed. Retest looked in /Applications/Google Chrome Beta.app. Install it, or choose another target.' },
-      tried: ['/Applications/Google Chrome Beta.app'],
-    })
-    const config = loadedConfig(project, { apps: { web: chrome({ channel: 'beta' }) } })
-    const { code, stdout, calls } = await doctor({ config, resolveExecutable })
+  test("a browser that is not installed is reported in the driver's words, with the command that installs it", async () => {
+    const missing = `Chromium did not start on the Playwright driver: Executable doesn't exist at /home/ada/.cache/ms-playwright/chromium-1200/chrome-linux64/chrome. ${installAdvice('Chromium', undefined)}`
+    const launchBrowser: FakeOptions['launchBrowser'] = async (launch) => {
+      writeLog(launch.logFile)
+      throw new LaunchError(missing)
+    }
+    const config = loadedConfig(project, { apps: { web: chromium() } })
+    const { code, stdout } = await doctor({ config, launchBrowser })
     assert.equal(code, 2)
-    assert.equal(
-      stdout,
-      [
-        '',
-        "  web   chrome({ channel: 'beta' })   ✗ Google Chrome Beta is not installed. Retest looked in /Applications/Google Chrome Beta.app. Install it, or choose another target.",
-        '',
-        '  1 problem. Fix it and run npx retest doctor again.',
-        '',
-      ].join('\n'),
-    )
-    assert.equal(calls.launches.length, 0)
+    assert.ok(stdout.includes(`✗ ${missing}\n`), stdout)
+    assert.match(stdout, /Install it with npx retest install chromium\.\n/)
   })
 
   test('a browser that does not start points to its log, which is kept', async () => {
@@ -130,6 +120,16 @@ describe('doctor', () => {
     const separator = escapePattern(sep)
     assert.match(logFile, new RegExp(`^${escapePattern(doctorLogs)}${separator}\\d{4}-\\d\\d-\\d\\dT\\d\\d-\\d\\d-\\d\\d\\.\\d{3}Z${separator}logs${separator}browser-`))
     assert.equal(existsSync(logFile), true, 'the logs a fix points to are kept')
+  })
+
+  test('a launch that wrote no log names none', async () => {
+    const launchBrowser: FakeOptions['launchBrowser'] = async () => {
+      throw new LaunchError('No browser at /opt/missing/chrome. Pass the path to a Chromium or Chrome executable.')
+    }
+    const { code, stdout } = await doctor({ config: oneApp, launchBrowser })
+    assert.equal(code, 2)
+    assert.match(stdout, /✗ No browser at \/opt\/missing\/chrome\. Pass the path to a Chromium or Chrome executable\.\n/)
+    assert.doesNotMatch(stdout, /log is at/)
   })
 
   test('a problem whose fix names no log removes the logs all the same', async () => {
@@ -239,10 +239,10 @@ describe('doctor', () => {
     const { code, stdout, calls } = await doctor({
       config,
       env: { TEST_PASSWORD: password, API_TOKEN: token },
-      resolveExecutable: () => ({ ok: true, path: executablePath }),
+      // Playwright finds the program of Chrome's channel itself, and the browser reports where it was.
       launchBrowser: async (launch) => {
         writeLog(launch.logFile)
-        return fakeBrowser(launch.executablePath, `Chrome ${token}`)
+        return fakeBrowser(launch.executablePath ?? executablePath, `Chrome ${token}`)
       },
     })
     assert.equal(code, 0)

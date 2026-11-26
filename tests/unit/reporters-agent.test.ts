@@ -49,6 +49,15 @@ describe('agent reporter', () => {
     )
   })
 
+  test('an action that went unguarded is said under its test, though the test passed (review finding 11)', () => {
+    const events = passingRun(root).map((event) => (event.type === 'action.completed' && event.command === 'click' ? { ...event, unguarded: true as const } : event))
+    const lines = render(events).split('\n')
+    assert.equal(lines[0], 'retest: 2 passed (2) in 1.9s, exit 0')
+    assert.match(lines[1] ?? '', /^unguarded examples\/task\.retest\.ts:\d+ saves a task$/)
+    assert.match(lines[2] ?? '', /^ {2}click getByTestId\('save-task'\) went unguarded: Retest's guard on input was not in place in the page {2}examples\/task\.retest\.ts:\d+$/)
+    assert.match(lines[3] ?? '', /^next: /)
+  })
+
   test('a passing run is two lines', () => {
     assert.equal(
       render(passingRun(root)),

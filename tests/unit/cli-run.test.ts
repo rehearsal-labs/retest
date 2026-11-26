@@ -45,7 +45,7 @@ function resultWith(exitCode: RunResult['exitCode']): RunResult {
 
 describe('run options', () => {
   test('the command list includes licence reading without starting a run', () => {
-    assert.deepEqual(commands.map(command => command.name), ['init', 'doctor', 'install', 'licences', 'list', 'run', 'inspect', 'report'])
+    assert.deepEqual(commands.map(command => command.name), ['init', 'doctor', 'install', 'licences', 'list', 'run', 'inspect', 'report', 'guide', 'session', 'mcp'])
   })
   test('passes the files, folders, browser, base URL and budgets to the runner', async () => {
     const { runs, code } = await run([
@@ -69,6 +69,15 @@ describe('run options', () => {
     assert.deepEqual(options.timeouts, { ...defaultTimeouts, action: 500, test: 3000 })
     assert.equal(options.headless, true)
     assert.equal(options.signal.aborted, false)
+  })
+
+  test('takes chromium, firefox and webkit as an engine, and anything else, ./chromium among it, as a path (C-128)', async () => {
+    for (const engine of ['chromium', 'firefox', 'webkit'] as const) {
+      const { runs } = await run([file, '--browser', engine])
+      assert.deepEqual(runs[0]?.options.apps, { kind: 'browser', browserName: engine })
+    }
+    const { runs } = await run([file, '--browser', './chromium'])
+    assert.deepEqual(runs[0]?.options.apps, { kind: 'browser', browserPath: join(root, 'chromium') })
   })
 
   test('resolves a relative browser path, leaves out an absent base URL and shows the browser when headed', async () => {
@@ -126,7 +135,7 @@ describe('run usage errors', () => {
   test('needs a config, or a browser without one', async () => {
     assert.match(
       await rejected([file]),
-      /No retest\.config\.ts here\. Run npx retest init to write one, or pass --browser <path> to run without a config\./,
+      /No retest\.config\.ts here\. Run npx retest init to write one, or pass --browser chromium, firefox, webkit or a path to run without a config\./,
     )
     assert.match(await rejected([file, '--browser']), /--browser needs a value/)
   })

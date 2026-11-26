@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
 import { exportedSpecifiers, ownPackageResolver } from '../../src/runner/own-package.ts'
-import { runFiles } from '../../src/runner/run.ts'
+import { runFilesWith } from '../../src/runner/run.ts'
 import { fakeLauncher } from '../support/fake-browser.ts'
 import { newRunFolder, quickTimeouts, rootDir } from '../support/run-harness.ts'
 import { tempFolder } from '../support/temp-folder.ts'
@@ -39,7 +39,7 @@ function write(root: string, files: Readonly<Record<string, string>>): void {
 async function runIn(root: string) {
   const { launch } = fakeLauncher()
   const output: ChildOutput[] = []
-  const result = await runFiles(
+  const result = await runFilesWith(
     {
       files: ['a.retest.ts'],
       rootDir: root,

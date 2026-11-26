@@ -3,10 +3,10 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { describe, test } from 'node:test'
+import { playwrightDevice } from '../../src/driver/playwright/browsers-context.ts'
 import { lastRunFile, lastRunSchema } from '../../src/protocol/last-run.ts'
 import { targetBrowserLogFile } from '../../src/protocol/run-folder.ts'
 import { parse } from '../../src/protocol/schema.ts'
-import { findTargetExecutable } from '../../src/runner/target-executable.ts'
 import { runProject, tempProject } from '../support/project.ts'
 import { eventsOfType } from '../support/run-harness.ts'
 
@@ -63,8 +63,11 @@ describe('a test whose app has two targets', async () => {
     for (const event of attempts) {
       assert.ok('variantKey' in event && (event.variantKey === 'web=stable' || event.variantKey === 'web=beta'), `${event.type} has its variant`)
     }
+    // The runner makes every check of the page and writes its assertion; the process writes only its steps and values.
     const fromChild = record.events.filter((event) => event.origin === 'child')
-    assert.ok(fromChild.length > 0 && fromChild.every((event) => event.type.startsWith('assertion.') || event.type.startsWith('step.')))
+    assert.ok(fromChild.every((event) => event.type.startsWith('assertion.') || event.type.startsWith('step.')))
+    const checked = record.events.filter((event) => event.type === 'assertion.passed' || event.type === 'assertion.failed')
+    assert.ok(checked.length > 0 && checked.every((event) => event.origin === 'parent'), 'every check of the page is the runner\'s')
     assert.equal(eventsOfType(record.events, 'action.completed')[0]?.session, 'web')
   })
 
@@ -181,7 +184,7 @@ test('shares a task', { apps: ['owner', 'member'] }, async ({ owner, member }) =
 })
 
 describe('targets that emulate a device', () => {
-  test('the page gets the emulation, its user agent carries the browser version, and events say it is emulated', async () => {
+  test("the page gets the emulation of Playwright's device, and events say it is emulated", async () => {
     const config = `${imports}
 export default defineConfig({
   apps: {
@@ -211,10 +214,10 @@ test('misses', async ({ page }) => {
     const recorded = eventsOfType(record.events, 'action.completed').filter((event) => event.command !== 'goto')
     assert.deepEqual(recorded.map((event) => [event.session, event.command]), [['phone', 'tap'], ['desk', 'click']], 'a click on a touch screen is recorded as a tap')
     assert.deepEqual(eventsOfType(record.events, 'action.failed').map((event) => [event.session, event.command, event.failure.class]), [['phone', 'tap', 'not_found']])
-    const emulation = record.browsers[0]?.pages[0]?.options.emulation
-    assert.deepEqual(emulation?.viewport, { width: 412, height: 923 })
-    assert.match(emulation?.userAgent ?? '', /Chrome\/154\.0\.0\.0 Mobile/)
-    assert.equal(record.browsers[1]?.pages[0]?.options.emulation, undefined)
+    const emulated = record.browsers.filter((browser) => browser.pages[0]?.options.emulation !== undefined)
+    assert.equal(emulated.length, 1, 'one browser emulates the phone, and the other none')
+    const emulation = emulated[0]?.pages[0]?.options.emulation
+    assert.deepEqual(emulation, (await playwrightDevice('Pixel 9'))?.emulation)
     const [phone, desk] = eventsOfType(record.events, 'browser.started')
     assert.equal(phone?.target?.device, 'Pixel 9')
     assert.deepEqual(phone?.target?.emulation, emulation)
@@ -245,16 +248,18 @@ describe('the command line', () => {
   })
 })
 
-describe('a target whose browser cannot be found', () => {
+describe('a target whose browser does not start', () => {
   test('keeps the tests that need it from running, with the reason, and the run exits 2', async () => {
     const config = `${imports}
 export default defineConfig({ apps: { web: chromium({ baseUrl: 'http://127.0.0.1:4173', executablePath: '/nowhere/chromium' }) } })
 `
+    // The driver checks the program before it starts it (src/driver/playwright/executable.ts); the fake says what it says.
+    const missing = (path: string): string => `No browser at ${path}. Pass the path to a Chromium or Chrome executable.`
     const record = await runProject(tempProject({ 'retest.config.ts': config, 'tests/matrix.retest.ts': matrixTests }), {
       files: ['tests/matrix.retest.ts'],
-      findExecutable: findTargetExecutable,
+      fake: { launchFailsAt: (path) => (/[\\/]nowhere[\\/]chromium$/.test(path) ? missing(path) : undefined) },
     })
-    const reason = { class: 'setup_failed', message: `No browser at ${resolve(record.root, '/nowhere/chromium')}, the path executablePath gives. Install one there, or change the path.` }
+    const reason = { class: 'setup_failed', message: missing(resolve(record.root, '/nowhere/chromium')) }
     assert.deepEqual(record.result.files[0]?.tests.map((result) => [result.status, result.failure]), [['not_run', reason], ['not_run', reason]])
     assert.deepEqual([record.result.exitCode, record.result.failure], [2, reason])
     assert.equal(record.browsers.length, 0)

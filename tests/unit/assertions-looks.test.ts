@@ -3,7 +3,7 @@ import type { ManualTime } from '../support/manual-time.ts'
 import assert from 'node:assert/strict'
 import { describe, test as check } from 'node:test'
 import { expect } from '../../src/index.ts'
-import { lookFloorMs } from '../../src/assertions/poll-locator.ts'
+import { lookFloorMs } from '../../src/assertions/look-until.ts'
 import { inProcessRun, pageWithText } from '../support/api/in-process-run.ts'
 import { manualTime } from '../support/manual-time.ts'
 import { observationOf } from '../support/observation.ts'
@@ -189,6 +189,27 @@ check('a non-time failure after an earlier look returns at once, including in th
   assert.equal(verdict.failure?.class, refusal.class)
   assert.equal(verdict.failure?.message, refusal.message)
   assert.equal(time.now(), 119.5)
+})
+
+// Lane D7: a busy event loop reads its timers late, so the look handed the last few milliseconds can run out of them
+// early, and its timeout comes back with whole milliseconds still left. That is the check's own deadline: the loop looks
+// again while time is left, and the check ends on what its last look read, as one that ran out of time.
+check('a look that runs out of its time early, after an earlier look, ends the check on what that look read', async () => {
+  const clock = manualTime()
+  let spent = 0
+  let looks = 0
+  const time = { now: () => clock.now() + spent, sleep: clock.sleep }
+  const { runPage } = inProcessRun(file, () => {
+    looks++
+    if (looks === 1) return { ok: true, kind: 'observe', observation: observationOf([{ text: 'Saving', visible: true }]) }
+    // The look comes back with 4 ms of the check's 120 left, as one handed the last 6 ms whose timer fired early.
+    spent = Math.max(spent, 116 - clock.now())
+    return { ok: false, failure: { class: 'timeout', message: 'The page did not answer within 6 ms while Retest tried to read the page.', details: { inputSent: false } } }
+  }, { time, timeouts: { assertion: 120 } })
+  const verdict = await clock.runUntil(runPage(({ page }) => expect(page.getByTestId('saved-task')).toHaveText('Saved')))
+  assert.equal(verdict.failure?.class, 'check_failed', JSON.stringify(verdict.failure))
+  assert.match(verdict.failure?.message ?? '', /Saving/)
+  assert.ok(time.now() >= 120, `the check looked until its time was up, ${time.now()} ms of 120`)
 })
 
 // While the page is opening another document, a Chromium page takes no look: it waits for that document, and once the

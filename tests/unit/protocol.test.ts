@@ -19,6 +19,7 @@ import {
 import { truncateText, type Failure, type SourceLocation } from '../../src/protocol/failures.ts'
 import type { LocatorRecipe } from '../../src/protocol/locator.ts'
 import { observedRecord } from '../../src/protocol/observation-record.ts'
+import { selectCommandProblem } from '../../src/protocol/option-choices.ts'
 import {
   childMessageSchema,
   parentMessageSchema,
@@ -326,6 +327,7 @@ const parentEvents: EventBody[] = [
   { type: 'action.completed', ...scope, command: 'uncheck', locator: { by: 'label', text: 'Newsletter' }, changed: false, durationMs: 3, session: 'page' },
   { type: 'action.completed', ...scope, command: 'scroll', scroll: { x: 0, y: 600 }, pageUrl, pageTitle: 'Tasks', durationMs: 5, session: 'page' },
   { type: 'action.completed', ...scope, command: 'dragTo', locator: { by: 'text', text: 'Write release notes' }, drag: { target: { by: 'testId', value: 'done-column' }, steps: 10, through: 'drag-events' }, pageUrl, durationMs: 120, session: 'page' },
+  { type: 'action.completed', ...scope, command: 'click', locator, pointer: { method: 'dblclick', clickCount: 2, button: 'left', modifiers: ['Shift', 'ControlOrMeta'], position: { x: 4, y: 2.5 }, delay: 20 }, pageUrl, durationMs: 40, session: 'page' },
   {
     type: 'action.failed',
     ...scope,
@@ -811,8 +813,8 @@ describe('events', () => {
     assert.deepEqual(issues(retestEventSchema, { ...sample('action.completed'), value: 'Release checklist' }), [
       { path: '$.value', message: 'unknown key' },
     ])
-    assert.deepEqual(issues(retestEventSchema, { ...sample('action.failed'), locator: { by: 'xpath', value: '//button' } }), [
-      { path: '$.locator.by', message: 'expected one of "testId", "role", "label", "text", "placeholder", "css", received "xpath"' },
+    assert.deepEqual(issues(retestEventSchema, { ...sample('action.failed'), locator: { by: 'sizzle', value: '//button' } }), [
+      { path: '$.locator.by', message: 'expected one of "testId", "role", "label", "text", "placeholder", "altText", "title", "css", "xpath", "pick", "filter", "and", "or", received "sizzle"' },
     ])
     assert.deepEqual(issues(retestEventSchema, { ...sample('action.failed'), locator: { by: 'css', selector: 'li', within: [{ by: 'css', selector: 'ul', within: [] }] } }), [
       { path: '$.locator.within[0].within', message: 'unknown key' },
@@ -838,7 +840,7 @@ describe('events', () => {
     assert.deepEqual(issues(retestEventSchema, { ...sample('action.completed'), command: 'drag' }), [
       {
         path: '$.command',
-        message: 'expected one of "goto", "reload", "goBack", "goForward", "fill", "click", "tap", "hover", "press", "select", "check", "uncheck", "scroll", "swipe", "nativeKeyboard", "nativeAlert", "close", "setInputFiles", "setChooserFiles", "dragTo", received "drag"',
+        message: 'expected one of "goto", "reload", "goBack", "goForward", "fill", "click", "tap", "hover", "press", "select", "check", "uncheck", "scroll", "swipe", "nativeKeyboard", "nativeAlert", "close", "setInputFiles", "setChooserFiles", "dragTo", "setViewportSize", "clear", "focus", "blur", "scrollIntoView", received "drag"',
       },
     ])
     assert.deepEqual(issues(retestEventSchema, { ...sample('action.completed'), input: 'keyboard', via: 'control', touch: false }), [
@@ -1062,7 +1064,7 @@ describe('commands', () => {
       {
         path: '$.kind',
         message:
-          'expected one of "goto", "reload", "goBack", "goForward", "fill", "click", "tap", "hover", "press", "select", "check", "uncheck", "scroll", "setInputFiles", "setChooserFiles", "dragTo", "swipe", "nativeKeyboard", "nativeAlert", "close", "observe", "observePage", "observeLayout", "observeScreenshot", received "drag"',
+          'expected one of "goto", "reload", "goBack", "goForward", "fill", "click", "tap", "hover", "press", "select", "check", "uncheck", "scroll", "setInputFiles", "setChooserFiles", "dragTo", "swipe", "nativeKeyboard", "nativeAlert", "close", "setViewportSize", "clear", "focus", "blur", "scrollIntoView", "observe", "observePage", "observeLayout", "observeScreenshot", "observeLoadState", received "drag"',
       },
     ])
     assert.deepEqual(issues(pageCommandSchema, { kind: 'reload', url: '/' }), [{ path: '$.url', message: 'unknown key' }])
@@ -1071,13 +1073,14 @@ describe('commands', () => {
     assert.deepEqual(issues(commandResultSchema, { ok: true, kind: 'goBack' }), [{ path: '$.url', message: 'missing required key' }])
     assert.deepEqual(issues(commandResultSchema, { ok: true, kind: 'observePage', observation: { url: null } }).map((issue) => issue.path), ['$.observation.title'])
     assert.deepEqual(issues(pageCommandSchema, { kind: 'select', locator, choices: 'Canada' }), [{ path: '$.choices', message: 'expected array, received "Canada"' }])
-    assert.deepEqual(issues(pageCommandSchema, { kind: 'select', locator, choices: [{ label: 'Canada', value: 'ca' }] }).map((issue) => issue.path), [
-      '$.choices[0].value',
-    ])
-    assert.deepEqual(issues(pageCommandSchema, { kind: 'select', locator, choices: [{ text: 'Canada' }] }).map((issue) => issue.path), [
-      '$.choices[0].label',
-      '$.choices[0].text',
-    ])
+    // Lane D3 (C-020): the schema carries selectOption's forms; select() without that method is held to a label or a
+    // value by selectCommandProblem, in the parent.
+    for (const choice of [{ label: 'Canada', value: 'ca' }, { text: 'Canada' }, { index: 1 }]) {
+      assert.equal(parse(pageCommandSchema, { kind: 'select', locator, choices: [choice] }).ok, true, JSON.stringify(choice))
+      assert.equal(selectCommandProblem({ choices: [choice] })?.class, 'usage', JSON.stringify(choice))
+    }
+    assert.equal(parse(pageCommandSchema, { kind: 'select', locator, choices: [{ label: 'Canada', name: 'ca' }] }).ok, false)
+    assert.equal(parse(pageCommandSchema, { kind: 'select', locator, choices: [{ text: 'Canada', index: 1 }] }).ok, false)
     assert.deepEqual(issues(pageCommandSchema, { kind: 'select', locator, choices: [{ label: 'Red' }], multiple: false }), [
       { path: '$.multiple', message: 'expected true, received false' },
     ])
@@ -1136,8 +1139,12 @@ describe('commands', () => {
     assert.equal(describeCommand({ kind: 'tap', locator: quoted }), "getByTestId('it\\'s').tap()")
     assert.equal(describeCommand({ kind: 'press', locator: { by: 'label', text: 'Search' }, key: 'Enter' }), "getByLabel('Search').press('Enter')")
     assert.equal(describeCommand({ kind: 'press', key: 'Enter' }), "page.keyboard.press('Enter')")
+    assert.equal(describeCommand({ kind: 'setViewportSize', width: 390, height: 844 }), 'page.setViewportSize({ width: 390, height: 844 })')
     assert.equal(describeCommand({ kind: 'press', key: "'" }), "page.keyboard.press('\\'')")
     assert.equal(describeCommand({ kind: 'press', key: 'x'.repeat(500) }), `page.keyboard.press('${'x'.repeat(200)}…')`)
+    // Review 3, finding 9: typed text is named by its length, as its record names it.
+    assert.equal(describeCommand({ kind: 'press', key: 'Sup3r-s3cret!!', typed: 'keys', delay: 200 }), 'page.keyboard.type(text of 14 characters, { delay: 200 })')
+    assert.equal(describeCommand({ kind: 'press', key: 'é', typed: 'text' }), 'page.keyboard.insertText(text of 1 character)')
     assert.equal(
       describeCommand({ kind: 'fill', locator: { by: 'label', text: 'Password' }, value: { secret: 'password' } }),
       `getByLabel('Password').fill(secret("password"))`,
@@ -1256,6 +1263,9 @@ describe('messages', () => {
     { type: 'popup', ...scope, id: 12, app: 'web', request: { kind: 'stop', wait: 11 }, timeoutMs: 1 },
     { type: 'command', ...scope, id: 13, app: 'web/popup-1', command: { kind: 'close' }, timeoutMs: 300 },
     { type: 'command', ...scope, id: 14, app: 'page', command: { kind: 'dragTo', locator, target: { by: 'testId', value: 'done-column' }, steps: 10 }, timeoutMs: 300 },
+    { type: 'command', ...scope, id: 14, app: 'page', command: { kind: 'click', locator, method: 'dblclick', clickCount: 2, button: 'middle', modifiers: ['Alt'], position: { x: 0, y: 3 }, delay: 0 }, timeoutMs: 300 },
+    { type: 'command', ...scope, id: 14, app: 'page', command: { kind: 'hover', locator, modifiers: ['Meta'], position: { x: 1, y: 1 } }, timeoutMs: 300 },
+    { type: 'command', ...scope, id: 14, app: 'page', command: { kind: 'uncheck', locator, position: { x: 1, y: 1 } }, timeoutMs: 300 },
     { type: 'route', ...scope, id: 15, app: 'page', request: { kind: 'add', pattern: '**/api/tasks', answer: { status: 200, contentType: 'application/json', body: '[]' } }, timeoutMs: 5000, location, stepId: 'step-1' },
     { type: 'route', ...scope, id: 16, app: 'page', request: { kind: 'add', pattern: { pattern: '\\/tasks\\/\\d+$', flags: 'i' }, answer: { base64: 'iVBORw==' } }, timeoutMs: 5000 },
     { type: 'route', ...scope, id: 17, app: 'page', request: { kind: 'add', pattern: '**/api/slow', answer: { abort: 'connectionrefused' } }, timeoutMs: 5000 },
@@ -1447,4 +1457,23 @@ test('native secret pixel branches and masked proof are additive version 1 recor
       assert.ok(issues(retestEventSchema, { ...event, nativeField: 'assumed-secure' }).length > 0)
     }
   }
+})
+
+test('a session names the parts of R7 and R8 its driver does not enforce, in an optional list with closed values', () => {
+  const started = sample('test.started')
+  const execution = started.execution
+  assert.ok(execution !== undefined)
+  const [session] = execution.sessions
+  assert.ok(session !== undefined)
+  assert.equal('notEnforced' in session, false)
+  const withParts = (notEnforced: unknown): Record<string, unknown> => ({ ...started, execution: { ...execution, sessions: [{ ...session, notEnforced }] } })
+  roundTrips(retestEventSchema, withParts([{ rule: 'R8', part: 'dialog', capability: 'alerts' }, { rule: 'R7', part: 'key', capability: 'keyGuard' }]))
+  const wrong = [
+    [{ rule: 'R9', part: 'dialog', capability: 'alerts' }],
+    [{ rule: 'R8', part: 'popup', capability: 'popupBlocker' }],
+    [{ rule: 'R8', part: 'window' }],
+    [{ rule: 'R8', part: 'window', capability: 'popupBlocker', why: 'no blocker' }],
+    'R8 window',
+  ]
+  for (const notEnforced of wrong) assert.ok(issues(retestEventSchema, withParts(notEnforced)).length > 0, JSON.stringify(notEnforced))
 })

@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process'
 import { describe, test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
-import { AgentHost, AgentHostError, lostBrowserGraceMs } from '../../src/agent/host.ts'
+import { AgentHost, AgentHostError, withStandInBrowsers } from '../../src/agent/host.ts'
 import { SessionBudget } from '../../src/runner/sessions.ts'
 import { agentFakeLauncher, settle } from './agent-fakes.ts'
 
@@ -21,14 +21,13 @@ type Made = { host: AgentHost; browsers: ReturnType<typeof agentFakeLauncher>['b
 function makeHost(t: TestContext, options: { fake?: AgentFakeOptions; budget?: SessionBudget; host?: Partial<AgentHostOptions> } = {}): Made {
   const { launch, browsers } = agentFakeLauncher(options.fake)
   const budget = options.budget ?? new SessionBudget({ perOwner: 4, host: 8 })
-  const host = new AgentHost({
+  const host = withStandInBrowsers(new AgentHost({
     targets: { chrome: { engine: 'chromium', executablePath: '/fake/chrome' }, firefox: { engine: 'firefox', executablePath: '/fake/firefox' } },
     budget,
     logFolder: '/tmp/retest-agent-unit-logs',
-    launchers: { chromium: launch, firefox: launch, webkit: launch },
     timeouts: { setup: 2000, action: 1000, navigation: 1000, assertion: 300, cleanup: 300 },
     ...options.host,
-  })
+  }), { chromium: launch, firefox: launch, webkit: launch })
   t.after(() => host.close())
   return { host, browsers, budget }
 }
@@ -305,7 +304,7 @@ describe('opening never throws, and every grant goes back once', () => {
 
   test('a launcher that throws before it returns is asked again by each open', async (t) => {
     const fake = agentFakeLauncher({ launchThrows: 'not today' })
-    const host = new AgentHost({ targets: { chrome: { engine: 'chromium', executablePath: '/fake/chrome' } }, budget: new SessionBudget({ perOwner: 2, host: 2 }), logFolder: '/tmp/retest-agent-unit-logs', launchers: { chromium: fake.launch } })
+    const host = withStandInBrowsers(new AgentHost({ targets: { chrome: { engine: 'chromium', executablePath: '/fake/chrome' } }, budget: new SessionBudget({ perOwner: 2, host: 2 }), logFolder: '/tmp/retest-agent-unit-logs' }), { chromium: fake.launch })
     t.after(() => host.close())
     for (let attempt = 0; attempt < 3; attempt++) assert.equal((await host.open(request())).ok, false)
     assert.equal(fake.calls.count, 3, 'a failed launch is forgotten, so every open launches again')
@@ -315,7 +314,7 @@ describe('opening never throws, and every grant goes back once', () => {
     const failing = Promise.withResolvers<void>()
     const fake = agentFakeLauncher({ launchAfter: failing.promise })
     const budget = new SessionBudget({ perOwner: 2, host: 2 })
-    const host = new AgentHost({ targets: { chrome: { engine: 'chromium', executablePath: '/fake/chrome' } }, budget, logFolder: '/tmp/retest-agent-unit-logs', launchers: { chromium: fake.launch }, timeouts: { setup: 30, cleanup: 300 } })
+    const host = withStandInBrowsers(new AgentHost({ targets: { chrome: { engine: 'chromium', executablePath: '/fake/chrome' } }, budget, logFolder: '/tmp/retest-agent-unit-logs', timeouts: { setup: 30, cleanup: 300 } }), { chromium: fake.launch })
     t.after(() => host.close())
     const opened = await host.open(request())
     assert.ok(!opened.ok)
@@ -368,7 +367,7 @@ describe('opening never throws, and every grant goes back once', () => {
       }
       return browser
     }
-    const host = new AgentHost({ targets: { chrome: { engine: 'chromium', executablePath: '/fake/chrome' } }, budget: new SessionBudget({ perOwner: 2, host: 2 }), logFolder: '/tmp/retest-agent-unit-logs', launchers: { chromium: throwing } })
+    const host = withStandInBrowsers(new AgentHost({ targets: { chrome: { engine: 'chromium', executablePath: '/fake/chrome' } }, budget: new SessionBudget({ perOwner: 2, host: 2 }), logFolder: '/tmp/retest-agent-unit-logs' }), { chromium: throwing })
     t.after(() => host.close())
     assert.ok((await host.open(request())).ok)
     const closed = await host.close()
@@ -409,14 +408,13 @@ describe('capacity refusals and lost browsers', () => {
     assert.doesNotMatch(JSON.stringify(full.failure), /acme|globex|initech/)
   })
 
-  test('a lost browser is closed after a short grace, without waiting for the host to close', async (t) => {
+  test('a lost browser is closed at once, without waiting for the host to close', async (t) => {
     const { host, browsers } = makeHost(t)
     const opened = await host.open(request())
     assert.ok(opened.ok)
     browsers[0]?.disconnect('the browser process ended with signal SIGKILL')
     await opened.session.ended
-    assert.equal(browsers[0]?.closed, false, 'the processes it started get a moment to go on their own')
-    await sleep(lostBrowserGraceMs + 200)
+    await sleep(50)
     assert.equal(browsers[0]?.closed, true, "the lost browser was closed through its own driver's close")
     assert.deepEqual(await host.close(), { ok: true })
   })

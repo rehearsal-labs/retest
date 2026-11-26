@@ -61,7 +61,7 @@ describe('collectFiles', () => {
   test('an unknown test option is a usage failure', async () => {
     const file = await collectOne('unknown-option.retest.js')
     assert.equal(file.failure?.class, 'usage')
-    assert.equal(file.failure?.message, 'Unknown test option "retries". Test options are apps, tags, state, locks and timeout.')
+    assert.equal(file.failure?.message, 'Unknown test option "retries". Test options are apps, tags, state, locks, timeout and raw.')
     assert.equal(file.failure?.location?.line, 3)
   })
 
@@ -171,7 +171,7 @@ describe('collection in a run', () => {
   })
 
   test('a failed collection beside a failed test exits 1', async () => {
-    const record = await runSupportFiles(['duplicate-names.retest.ts', 'no-assertions.retest.ts'])
+    const record = await runSupportFiles(['duplicate-names.retest.ts', 'failing.retest.ts'])
     assert.equal(record.result.exitCode, 1)
     assert.equal(record.result.complete, false)
   })

@@ -40,12 +40,13 @@ describe('TestRun', () => {
     assert.equal(verdict.failure?.location?.file, file)
     assert.equal(
       verdict.failure?.message,
-      `Line ${line - 1} (getByTestId('save-task').click()) was still running when line ${line} (getByTestId('task-title').fill()) sent the next command to page. Retest sends one command at a time to each app. Add await on line ${line - 1}.`,
+      `Refused: R2 must-check\nLine ${line - 1} (getByTestId('save-task').click()) was still running when line ${line} (getByTestId('task-title').fill()) sent the next command to page. Retest sends one command at a time to each app.\nAdd await on line ${line - 1}.`,
     )
     assert.deepEqual(verdict.failure?.details, {
       running: `${file}:${line - 1}`,
       next: `${file}:${line}`,
-      also: `not_awaited: getByTestId('save-task').click() on line ${line - 1} was never awaited. Add await before it.`,
+      rule: 'R2',
+      also: `not_awaited: Refused: R2 must-check\ngetByTestId('save-task').click() on line ${line - 1} was never awaited.\nAdd await before it.`,
     })
   })
 
@@ -111,13 +112,12 @@ describe('TestRun', () => {
     assert.equal(verdict.assertionCount, 2)
   })
 
-  check('a test with no assertion fails with no_assertions at its own location', async () => {
+  check('a test with no assertion is not failed by its own process: the runner decides what its pass proved', async () => {
     const { runPage } = inProcessRun(file, visible)
     const verdict = await runPage(async ({ page }) => {
       await page.getByTestId('save-task').click()
     })
-    assert.equal(verdict.failure?.class, 'no_assertions')
-    assert.deepEqual(verdict.failure?.location, { file, line: 1, column: 1 })
+    assert.deepEqual([verdict.status, verdict.failure, verdict.assertionCount], ['passed', undefined, 0])
   })
 
   check('errors thrown by test code become test_error with their location, and a recorded one is not repeated', async () => {
@@ -181,13 +181,14 @@ describe('TestRun', () => {
       await expect(page.getByTestId('saved-task')).toHaveText('Release checklist')
     })
     assert.equal(verdict.status, 'passed')
-    const commands = messages.flatMap((message) => (message.type === 'command' ? [[message.command.kind, message.stepId ?? null]] : []))
-    assert.deepEqual(commands, [
+    // A check of the page is one message to the runner, which looks itself; it names its step as a command does.
+    const sent = messages.flatMap((message) => (message.type === 'command' ? [[message.command.kind, message.stepId ?? null]] : message.type === 'check' ? [[`check ${message.check.matcher}`, message.stepId ?? null]] : []))
+    assert.deepEqual(sent, [
       ['goto', null],
       ['fill', 'step-1'],
-      ['observe', 'step-2'],
+      ['check toBeVisible', 'step-2'],
       ['click', 'step-1'],
-      ['observe', null],
+      ['check toHaveText', null],
     ])
   })
 

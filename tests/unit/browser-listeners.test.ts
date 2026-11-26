@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { Listeners } from '../../src/browser/listeners.ts'
+import { Listeners } from '../../src/driver/playwright/listeners.ts'
 
 function unexpected(error: unknown): never {
   throw new Error('no listener should fail here', { cause: error })
