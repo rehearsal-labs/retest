@@ -9,7 +9,6 @@ import type { RecordIdentity } from '../protocol/identity.ts'
 import type { LocatorRecipe, LocatorStep, TextMatch } from '../protocol/locator.ts'
 import type { OptionChoiceRecord } from '../protocol/option-choices.ts'
 import type { PageFacts } from '../protocol/page-facts.ts'
-import type { TreeNodeHandle } from '../protocol/page-tree.ts'
 import type { SecretRef } from '../protocol/secret.ts'
 import type { StorageState } from '../protocol/storage-state.ts'
 import type { Requirement } from '../runner/fingerprint.ts'
@@ -687,9 +686,10 @@ export class AgentSession {
     return { ...failure('usage', this.#host.redactor.redact(message)), details: { refused: 'unpinned', ref: `${ref.observationId}.e${ref.element}`, sessionId: ref.sessionId, engine: this.engine } }
   }
 
-  // Where a reference of a look at the whole page acts: the node the look listed, found again in its document through the
-  // first recipe whose matches list it, its role and name, or else every element, kept at the node's place among them
-  // and inside the frames on its way. The action is pinned to the node, so another element in that place is refused.
+  // Where a reference of a look at the whole page acts: the very element the look listed, which the page finds again in
+  // the very documents the look read, and pins the action to. Its role and name, or else every element, only make the
+  // recipe the pinned action goes through: the first whose matches list the element, at its place among them, inside the
+  // frames on its way.
   async #treeTarget(tree: ServedTree, element: number, deadline: Deadline, signal: AbortSignal): Promise<{ ok: true; locator: LocatorRecipe; key: string } | { ok: false; failure: Failure }> {
     const ref: ElementRef = { sessionId: this.sessionId, observationId: tree.observationId, element }
     const listed = tree.elements[element]
@@ -698,7 +698,7 @@ export class AgentSession {
       const placed = await this.#placeTreeNode(listed.node, [recipe], deadline, signal)
       if (!placed.ok) return placed
       if (this.#looks.generation !== tree.generation) return { ok: false, failure: newDocument(ref) }
-      if (!placed.found) return { ok: false, failure: this.#treeGone(ref) }
+      if (!placed.found) return { ok: false, failure: this.#treeGone(ref, placed.gone) }
       const place = placed.places[0]?.place ?? -1
       if (place < 0) continue
       const frame = placed.frame.length === 0 ? {} : { frame: [...placed.frame] }
@@ -708,9 +708,9 @@ export class AgentSession {
     return { ok: false, failure: { ...failure('usage', message), details: { refused: 'unlocated', ref: `${ref.observationId}.e${ref.element}`, sessionId: ref.sessionId } } }
   }
 
-  // The recipes an element of a look at the whole page is found again by, most telling first: its role and its name, as
-  // Chrome computed them, when a role locator finds it by that role, then every element. A name that is empty, that the
-  // look cut short or that holds a secret's value is left out, since the recipe goes to the page.
+  // The recipes an action on an element of a look at the whole page may go through, most telling first: its role and its
+  // name, as Chrome computed them, when a role locator finds it by that role, then every element. A name that is empty,
+  // that the look cut short or withheld, or that holds a secret's value is left out, since the recipe goes to the page.
   #treeRecipes({ role, name }: TreeElement): LocatorRecipe[] {
     const everyElement: LocatorRecipe = { by: 'css', selector: '*' }
     if (!isAriaRole(role)) return [everyElement]
@@ -725,26 +725,32 @@ export class AgentSession {
     const ref: ElementRef = { sessionId: this.sessionId, observationId: tree.observationId, element }
     const listed = tree.elements[element]
     if (listed === undefined) return failure('test_error', `${describeElementRef(ref)} names no element its look kept.`)
-    if (listed.node.frames.length > 0 || (locator.frame?.length ?? 0) > 0) {
-      const message = `Retest proves a recipe for an element of a look at the whole page in the page's own document only, and ${listed.node.frames.length > 0 ? `${describeElementRef(ref)} is inside a frame` : `${describeLocator(locator)} looks inside a frame`}.`
-      return { ...failure('unsupported', message), details: { refused: 'framed' } }
-    }
+    const framed = (inside: string): Failure => ({ ...failure('unsupported', `Retest proves a recipe for an element of a look at the whole page in the page's own document only, and ${inside}.`), details: { refused: 'framed' } })
+    if ((locator.frame?.length ?? 0) > 0) return framed(`${describeLocator(locator)} looks inside a frame`)
     const placed = await this.#placeTreeNode(listed.node, [locator], deadline, signal)
     if (!placed.ok) return placed.failure
     if (this.#looks.generation !== tree.generation) return newDocument(ref)
-    if (!placed.found) return this.#treeGone(ref)
+    if (!placed.found) return this.#treeGone(ref, placed.gone)
+    if (placed.frame.length > 0) return framed(`${describeElementRef(ref)} is inside a frame`)
     const [place] = placed.places
     if (place === undefined) return failure('test_error', 'The page answered a read of a recipe with no place.')
     return treeRecipeProblem({ observationId: tree.observationId, element, place, locator })
   }
 
-  #treeGone(ref: ElementRef): Failure {
+  // A reference whose element is no longer there, or whose document, the page's or a frame's, is no longer the one its
+  // look read, which another element could share an id with.
+  #treeGone(ref: ElementRef, gone: 'document' | 'element'): Failure {
+    const named = { ref: `${ref.observationId}.e${ref.element}`, sessionId: ref.sessionId }
+    if (gone === 'document') {
+      const message = `${describeElementRef(ref)} is stale: the frame it is in, or the page, opened another document since ${ref.observationId} was taken. Look again.`
+      return { ...failure('usage', message), details: { refused: 'new-document', ...named } }
+    }
     const message = `${describeElementRef(ref)} is stale: the element ${ref.observationId} listed is no longer on the page. Look again.`
-    return { ...failure('usage', message), details: { refused: 'changed', ref: `${ref.observationId}.e${ref.element}`, sessionId: ref.sessionId } }
+    return { ...failure('usage', message), details: { refused: 'changed', ...named } }
   }
 
   // The driver's call that finds a node of a look at the whole page again, with a throw read as a lost page.
-  async #placeTreeNode(node: TreeNodeHandle, locators: readonly LocatorRecipe[], deadline: Deadline, signal: AbortSignal): Promise<NodePlacing> {
+  async #placeTreeNode(node: string, locators: readonly LocatorRecipe[], deadline: Deadline, signal: AbortSignal): Promise<NodePlacing> {
     const trees = this.#trees
     if (trees === undefined) return { ok: false, failure: wholePageUnread(this.engine) }
     try {

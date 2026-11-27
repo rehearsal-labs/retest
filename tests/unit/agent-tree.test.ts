@@ -137,6 +137,21 @@ describe('a look at the whole page', () => {
     assert.deepEqual(page.commands.map((command) => command.kind), ['observeTree'])
   })
 
+  test('a reference whose frame, or page, opened another document is refused as new-document, and nothing is sent', async (t) => {
+    const { session, page } = await openTree(t)
+    page.show(toolbar)
+    const [save] = await lookAt(session)
+    const ref = save?.ref
+    assert.ok(ref !== undefined)
+    page.documentGone = true
+    const action = await session.act({ kind: 'click', ref })
+    assert.ok(!action.result.ok)
+    assert.equal(action.input, 'not_sent')
+    assert.equal(action.result.failure.details?.['refused'], 'new-document')
+    assert.match(action.result.failure.message, /^o1\.e0 of [a-z0-9]{10}:owner is stale: the frame it is in, or the page, opened another document since o1 was taken\. Look again\.$/)
+    assert.deepEqual(page.commands.map((command) => command.kind), ['observeTree'])
+  })
+
   test('an element no locator finds is refused by name, and nothing is sent', async (t) => {
     const { session, page } = await openTree(t)
     page.show([{ role: 'DisclosureTriangle', name: 'Details', text: 'Details' }])
@@ -198,7 +213,7 @@ describe('a recipe from a reference of a look at the whole page', () => {
 })
 
 describe('the references of a look at the whole page', () => {
-  const element = { node: { node: 7, frames: [] }, role: 'button', name: 'Save' }
+  const element = { node: '7', role: 'button', name: 'Save' }
 
   test('are good on the document the look read, for a place its list has, and are no locator look’s', () => {
     const looks = new SessionLooks('k3v9q0x2mb:owner')

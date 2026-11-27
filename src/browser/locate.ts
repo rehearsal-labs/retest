@@ -86,18 +86,18 @@ export function locatorsArguments(locators: readonly LocatorRecipe[], values: re
 
 /**
  * The arguments of a page function that takes the node Chrome's id names and the elements of several locators in one
- * call: whether the node is in the document the call reaches, the locators' queries as one list, then the node, when it
- * is there, and the elements Chrome names for every role and label step after it.
+ * call: `values`, whether the node is in the document the call reaches, the locators' queries as one list, then the
+ * node, when it is there, and the elements Chrome names for every role and label step after it.
  *
- * @example await world.call(placeNodeFunction, nodeArguments(311, [{ by: 'role', role: 'button', name: 'Save' }]), schema, deadline)
+ * @example await world.call(placeNodeFunction, nodeArguments(311, [{ by: 'role', role: 'button', name: 'Save' }], [token]), schema, deadline)
  */
-export function nodeArguments(node: number, locators: readonly LocatorRecipe[]): WorldArguments {
+export function nodeArguments(node: number, locators: readonly LocatorRecipe[], values: readonly unknown[]): WorldArguments {
   return async (scope, deadline) => {
     const [objectId] = await resolveNodes(scope, [node], deadline)
     const elements: WorldArgument[] = objectId === undefined ? [] : [{ objectId }]
     const queries: PageQuery[] = []
     for (const locator of locators) queries.push(await queryIn(locator, scope, deadline, elements))
-    return [{ value: objectId !== undefined }, { value: queries }, ...elements]
+    return [...[...values, objectId !== undefined, queries].map((value) => ({ value })), ...elements]
   }
 }
 

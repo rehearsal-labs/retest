@@ -931,30 +931,47 @@ export const keyedObserveFunction: string = `function observeKeyed(limit, querie
 }`
 
 /**
- * Keys the node a look at the whole page listed, the first element after the queries when `held` says the document
+ * Keys the element a look at the whole page listed, the first element after the queries when `held` says the document
  * holds it, as a keyed look keys the elements it lists, and says for each query how many elements it matches and where
- * the node is among them, or -1. A node that is not an element, or not in this document, has no key. Never waits, and
- * sends no input.
+ * the element is among them, or -1. Answers `document` when this document is not the one the look read, whose world
+ * drew the token `expected` for its keys, and `gone` when the element is not an element still in this document. A
+ * CSS selector the page cannot read, or an open shadow root a role step refuses to look past, is named with its query's
+ * place. Never waits, and sends no input.
  */
-export const placeNodeFunction: string = `function placeNode(held, queries, ...elements) {
+export const placeNodeFunction: string = `function placeNode(expected, held, queries, ...elements) {
   ${helpers}
   ${keysHelper}
+  if (elementKeys().token !== expected) return { status: 'document' }
   const node = held ? elements[0] : undefined
-  if (!(node instanceof Element)) return { key: null, places: [] }
-  const places = queries.map((query) => {
+  if (!(node instanceof Element) || !node.isConnected) return { status: 'gone' }
+  const places = []
+  for (const [place, query] of queries.entries()) {
     const resolved = resolve(query, elements)
-    if (resolved.invalid !== null || resolved.shadow !== null) return { place: -1, count: 0 }
-    return { place: resolved.found.indexOf(node), count: resolved.found.length }
-  })
-  return { key: keyOf(node), places }
+    if (resolved.invalid !== null) return { status: 'invalid', query: place, ...resolved.invalid }
+    if (resolved.shadow !== null) return { status: 'shadow', query: place, host: resolved.shadow }
+    places.push({ place: resolved.found.indexOf(node), count: resolved.found.length })
+  }
+  return { status: 'placed', key: keyOf(node), places }
 }`
 
 /**
  * Says what each field a look at the whole page found is: a password field, another field, or, for one no longer in
- * the document, which comes as null, gone. It reads each field's type alone, never what the field holds. Sends no input.
+ * the document, which comes as null, gone. It reads each field's type alone, never what the field holds. Also gives the
+ * token this document's world drew for its keys, which names the document. Sends no input.
  */
 export const fieldKindsFunction: string = `function fieldKinds(...fields) {
-  return fields.map((field) => (field === null ? 'gone' : field instanceof HTMLInputElement && field.type === 'password' ? 'password' : 'other'))
+  ${keysHelper}
+  const kinds = fields.map((field) => (field === null ? 'gone' : field instanceof HTMLInputElement && field.type === 'password' ? 'password' : 'other'))
+  return { document: elementKeys().token, kinds }
+}`
+
+/**
+ * The elements of this document that can hold a document of their own, through open shadow roots: every iframe, frame,
+ * object and embed element, as objects, for the browser to say which of them holds a frame. Sends no input.
+ */
+export const frameOwnersFunction: string = `function frameOwners() {
+  ${helpers}
+  return under(null, 'iframe, frame, object, embed')
 }`
 
 /**

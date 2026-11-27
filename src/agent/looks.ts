@@ -1,7 +1,6 @@
 import type { Observation } from '../protocol/commands.ts'
 import type { Failure } from '../protocol/failures.ts'
 import type { LocatorRecipe } from '../protocol/locator.ts'
-import type { TreeNodeHandle } from '../protocol/page-tree.ts'
 import { isDeepStrictEqual } from 'node:util'
 import { failure } from '../protocol/failures.ts'
 import { describeLocator } from '../protocol/locator.ts'
@@ -50,11 +49,11 @@ export type ServedLook = {
 export type ResolvedRef = { readonly ok: true; readonly look: ServedLook; readonly element: number } | { readonly ok: false; readonly failure: Failure }
 
 /**
- * An element a look at the whole page listed, as the session keeps it: where the page finds it again, its role as the
- * look wrote it, and its name as Chrome computed it, unredacted, when the look kept it whole. None of it leaves the
- * session.
+ * An element a look at the whole page listed, as the session keeps it: where the page finds it again, as the driver
+ * wrote it, its role as the look wrote it, and its name as Chrome computed it, unredacted, when the look kept it whole.
+ * None of it leaves the session.
  */
-export type TreeElement = { readonly node: TreeNodeHandle; readonly role: string; readonly name?: string }
+export type TreeElement = { readonly node: string; readonly role: string; readonly name?: string }
 
 /** A look at the whole page a session served: its id, the document it read, and the elements it listed, in order. */
 export type ServedTree = { readonly observationId: string; readonly generation: number; readonly elements: readonly TreeElement[] }

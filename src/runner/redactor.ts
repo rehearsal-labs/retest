@@ -255,7 +255,7 @@ export class Redactor {
   /**
    * A look at the whole page with every value in each node's name and value redacted, and in a frame's reason for not
    * being read. A name or value the page held more of than the look kept, `cut`, keeps back a tail that may begin a
-   * value. `hidden` names each part of a node that holds a placeholder.
+   * value. `hidden` names each part of a node that holds a placeholder, beside a name the look withheld already.
    *
    * @example redactor.redactTree(look).nodes[2] // { depth: 2, role: 'StaticText', name: 'Your code is {{password}}', hidden: ['name'] }
    */
@@ -264,11 +264,13 @@ export class Redactor {
   }
 
   #redactTreeNode(node: TreeNode): TreeNode {
-    const { value, unread, hidden: _hidden, ...rest } = node
+    const { value, unread, hidden: withheld = [], ...rest } = node
     const cut = node.cut ?? []
     const name = this.scan(node.name, cut.includes('name')).text
     const kept = value === undefined ? undefined : this.scan(value, cut.includes('value')).text
-    const hidden = [...(this.#holdsPlaceholder(name) ? ['name' as const] : []), ...(kept !== undefined && this.#holdsPlaceholder(kept) ? ['value' as const] : [])]
+    const nameHidden = withheld.includes('name') || this.#holdsPlaceholder(name)
+    const valueHidden = withheld.includes('value') || (kept !== undefined && this.#holdsPlaceholder(kept))
+    const hidden = [...(nameHidden ? ['name' as const] : []), ...(valueHidden ? ['value' as const] : [])]
     return { ...rest, name, ...(kept === undefined ? {} : { value: kept }), ...(unread === undefined ? {} : { unread: this.redact(unread) }), ...(hidden.length === 0 ? {} : { hidden }) }
   }
 

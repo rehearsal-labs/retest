@@ -4,7 +4,7 @@ import type { CommandResult, Observation } from '../../src/protocol/commands.ts'
 import type { Failure } from '../../src/protocol/failures.ts'
 import type { RecordIdentity } from '../../src/protocol/identity.ts'
 import type { LocatorRecipe } from '../../src/protocol/locator.ts'
-import type { TreeNode, TreeNodeHandle } from '../../src/protocol/page-tree.ts'
+import type { TreeNode } from '../../src/protocol/page-tree.ts'
 import type { StorageState } from '../../src/protocol/storage-state.ts'
 import type { ElementIdentity, KeyedReading } from '../../src/agent/identity.ts'
 import type { AgentLauncher } from '../../src/agent/targets.ts'
@@ -281,11 +281,13 @@ export function nodeIdOf(element: FakeElement): number {
 
 /**
  * A page whose driver also looks at the whole page: a root holding each element the page shows, by its role and name
- * or its text, and finds an element of such a look again by its node id, keyed as the keyed page keys it.
+ * or its text, and finds an element of such a look again by its node id, keyed as the keyed page keys it. With
+ * `documentGone`, the document each element was looked at in is no longer there.
  */
 export class AgentTreePage extends AgentKeyedPage implements TreeNodeIdentity {
-  /** Each node a session asked the page to find again, with the locators it asked about. */
-  readonly placings: { node: TreeNodeHandle; locators: readonly LocatorRecipe[] }[] = []
+  /** Each element a session asked the page to find again, with the locators it asked about. */
+  readonly placings: { element: string; locators: readonly LocatorRecipe[] }[] = []
+  documentGone = false
 
   override async run(command: BrowserCommand, timeoutMs: number, signal: AbortSignal | undefined, pin: string | undefined): Promise<CommandResult> {
     if (command.kind !== 'observeTree') return super.run(command, timeoutMs, signal, pin)
@@ -293,15 +295,16 @@ export class AgentTreePage extends AgentKeyedPage implements TreeNodeIdentity {
     if (!this.browser.connected) return { ok: false, failure: { class: 'session_lost', message: 'The fake page lost its browser.' } }
     const nodes: TreeNode[] = [{ depth: 0, role: 'RootWebArea', name: 'Fake page' }]
     for (const [place, element] of this.elements.entries()) nodes.push({ depth: 1, role: element.role ?? 'generic', name: element.name ?? element.text, element: place })
-    const elements = this.elements.map((element) => ({ node: nodeIdOf(element), frames: [] }))
+    const elements = this.elements.map((element) => String(nodeIdOf(element)))
     return { ok: true, kind: 'observeTree', observation: { nodes, nodesTruncated: false, elements }, changes: this.changes, ...this.facts() }
   }
 
-  async placeTreeNode(node: TreeNodeHandle, locators: readonly LocatorRecipe[]): Promise<NodePlacing> {
-    this.placings.push({ node, locators })
+  async placeTreeNode(handle: string, locators: readonly LocatorRecipe[]): Promise<NodePlacing> {
+    this.placings.push({ element: handle, locators })
     if (!this.browser.connected) return { ok: false, failure: { class: 'session_lost', message: 'The fake page lost its browser.' } }
-    const element = this.elements.find((each) => nodeIdOf(each) === node.node)
-    if (element === undefined) return { ok: true, found: false }
+    if (this.documentGone) return { ok: true, found: false, gone: 'document' }
+    const element = this.elements.find((each) => String(nodeIdOf(each)) === handle)
+    if (element === undefined) return { ok: true, found: false, gone: 'element' }
     const places = locators.map((locator) => {
       const found = this.find(locator)
       return { place: found.indexOf(element), count: found.length }

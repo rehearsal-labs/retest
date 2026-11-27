@@ -5,8 +5,30 @@ import type { WebEngine } from '../../src/browser/contract.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { checkoutPage, forgotPage, hiddenPage, longPage, orderPage, paymentPage, secretPage, signInPage, toolbarPage } from '../../fixtures/page-tree/pages.ts'
-import { treeNodeLimit } from '../../src/protocol/page-tree.ts'
+import {
+  adPage,
+  checkoutPage,
+  forgotPage,
+  hiddenPage,
+  innerPage,
+  longPage,
+  nestedPage,
+  nestPage,
+  oddsPage,
+  orderPage,
+  payFramePage,
+  paymentPage,
+  removablePage,
+  secretPage,
+  signInPage,
+  slotPage,
+  stepPage,
+  stepsPage,
+  toolbarPage,
+  widgetPage,
+  wrappedPasswordPage,
+} from '../../fixtures/page-tree/pages.ts'
+import { treeNodeLimit, treeTextLimit } from '../../src/protocol/page-tree.ts'
 import { awaitPosts, servePages } from './browser-harness.ts'
 import { agentHost, assertActed, engineName, openOn, TASK_APP_PASSWORD } from './agent-harness.ts'
 
@@ -15,8 +37,12 @@ import { agentHost, assertActed, engineName, openOn, TASK_APP_PASSWORD } from '.
 // page, with the password field's value never in the answer; actions by reference, refused with nothing sent once the
 // page has opened another document; the elements of a frame of the page's own site, of a frame of another site and of an
 // open shadow root, each under its own parent and clicked by reference; hidden regions left out; the node cap; a secret
-// the host holds shown as its placeholder; and recipes proven from references. Every case asserts which engines look at
-// a whole page, so an engine that gains the look fails here, and an engine without it skips each case by name.
+// the host holds shown as its placeholder; and recipes proven from references. A reference acts only in the documents the
+// look read: a frame that opened another document refuses it, a frame put before its own moves nothing, and an element
+// the page removed refuses it. Frames are found by their elements, three deep and whatever their role; a label around a
+// password field holds nothing of it; and a frame not read, a cut name, an element in a closed shadow root and one found
+// among every element are seen on a browser. Every case asserts which engines look at a whole page, so an engine that
+// gains the look fails here, and an engine without it skips each case by name.
 
 /** The engines whose drivers look at a whole page. */
 const treeEngines: ReadonlySet<WebEngine> = new Set(['chromium'])
@@ -236,4 +262,139 @@ test('a reference becomes a recipe when its role and name find exactly that elem
   assert.equal(another.failure.details?.['refused'], 'other-element')
   const own = await session.recipe(secondDelete, { by: 'testId', value: 'delete-2' })
   assert.ok(own.ok, own.ok ? '' : own.failure.message)
+  const unreadable = await session.recipe(save, { by: 'css', selector: '::nope' })
+  assert.ok(!unreadable.ok)
+  assert.equal(unreadable.failure.class, 'usage')
+  assert.match(unreadable.failure.message, /the page cannot read the CSS selector in locator\('::nope'\)/)
+})
+
+test('a reference into a frame whose document changed since the look, to one of the same site or of another, is refused as new-document, and nothing is sent', async (t) => {
+  if (!looksOn(t)) return
+  const { host } = await agentHost(t)
+  for (const elsewhere of [false, true]) {
+    const two = await servePages(t, { '/step/two': stepPage('two') })
+    // Another site than 127.0.0.1, so the frame's new document runs in a process of its own.
+    const nextUrl = elsewhere ? `${two.url.replace('127.0.0.1', 'localhost')}/step/two` : '/step/two'
+    const site = await servePages(t, { '/steps': stepsPage(nextUrl), '/step/one': stepPage('one'), '/step/two': stepPage('two') })
+    const stepTwo = elsewhere ? two : site
+    const session = await openOn(host, { app: 'web', purpose: 'discovery', baseUrl: site.url })
+    assertActed(await session.act({ kind: 'goto', url: '/steps' }), 'opened the steps')
+    await awaitPosts(site, '/loaded/one', 1)
+    const next = refOf(only(only(await lookAt(session), 'Iframe', 'Steps'), 'button', 'Next'))
+    assertActed(await session.act({ kind: 'click', locator: { by: 'role', role: 'button', name: 'Move the frame' } }), 'pointed the frame at step two')
+    await awaitPosts(stepTwo, '/loaded/two', 1)
+    const refused = await session.act({ kind: 'click', ref: next })
+    const where = elsewhere ? 'of another site' : 'of the same site'
+    assert.ok(!refused.result.ok, `the frame's new document ${where} took no click`)
+    assert.equal(refused.input, 'not_sent')
+    assert.equal(refused.result.failure.details?.['refused'], 'new-document', refused.result.failure.message)
+    await sleep(300)
+    assert.deepEqual([site.posts('/clicked/one'), stepTwo.posts('/clicked/two')], [0, 0], `nothing was clicked, ${where}`)
+    assert.ok((await session.end()).ok)
+  }
+})
+
+test('an iframe put before the frame a reference is in does not move the action to it', async (t) => {
+  if (!looksOn(t)) return
+  const site = await servePages(t, { '/slot': slotPage, '/pay-frame': payFramePage, '/ad': adPage })
+  const { host } = await agentHost(t)
+  const session = await openOn(host, { app: 'web', purpose: 'discovery', baseUrl: site.url })
+  assertActed(await session.act({ kind: 'goto', url: '/slot' }), 'opened the slot page')
+  const pay = refOf(only(only(await lookAt(session), 'Iframe', 'Payment'), 'button', 'Pay'))
+  assertActed(await session.act({ kind: 'click', locator: { by: 'role', role: 'button', name: 'Show an ad' } }), 'put the ad before the payment frame')
+  await awaitPosts(site, '/loaded/ad', 1)
+  const paid = await session.act({ kind: 'click', ref: pay })
+  assertActed(paid, 'clicked Pay in the payment frame')
+  assert.deepEqual(paid.locator?.frame, [{ by: 'css', selector: 'iframe, frame', pick: 1 }], 'the payment frame is the second frame now')
+  await awaitPosts(site, '/clicked/pay', 1)
+  await sleep(300)
+  assert.equal(site.posts('/clicked/ad-pay'), 0, "the ad's Pay took no click")
+})
+
+test('an element the page removed after the look is refused as changed, and nothing is sent', async (t) => {
+  if (!looksOn(t)) return
+  const site = await servePages(t, { '/removable': removablePage })
+  const { host } = await agentHost(t)
+  const session = await openOn(host, { app: 'web', purpose: 'discovery', baseUrl: site.url })
+  assertActed(await session.act({ kind: 'goto', url: '/removable' }), 'opened the page')
+  const deleteMe = refOf(only(await lookAt(session), 'button', 'Delete me'))
+  assertActed(await session.act({ kind: 'click', locator: { by: 'role', role: 'button', name: 'Remove it' } }), 'removed the button')
+  const refused = await session.act({ kind: 'click', ref: deleteMe })
+  assert.ok(!refused.result.ok)
+  assert.equal(refused.input, 'not_sent')
+  assert.equal(refused.result.failure.details?.['refused'], 'changed', refused.result.failure.message)
+  await sleep(300)
+  assert.equal(site.posts('/clicked/delete-me'), 0)
+})
+
+test('frames three deep, and a frame whose element has a role of its own, are each read once under their own elements, and take a click', async (t) => {
+  if (!looksOn(t)) return
+  const site = await servePages(t, { '/nested': nestedPage, '/nest/1': nestPage(1), '/nest/2': nestPage(2), '/nest/3': nestPage(3), '/widget': widgetPage })
+  const { host } = await agentHost(t)
+  const session = await openOn(host, { app: 'web', purpose: 'discovery', baseUrl: site.url })
+  assertActed(await session.act({ kind: 'goto', url: '/nested' }), 'opened the nested page')
+  const root = await lookAt(session)
+  const third = only(only(only(root, 'Iframe', 'Level 1'), 'Iframe', 'Level 2'), 'Iframe', 'Level 3')
+  // `only` holds each button to one node in the whole look, so a frame read twice would list its button twice.
+  const deep = only(third, 'button', 'Deep button')
+  only(root, 'button', 'Deep button')
+  const widget = nodesOf(root).find((node) => node.name === 'Widget' && node.role !== 'RootWebArea')
+  assert.ok(widget !== undefined, 'the frame with a role of its own has its node')
+  assert.notEqual(widget.role, 'Iframe', 'its element has the role the page gave it')
+  const widgetButton = only(widget, 'button', 'Widget button')
+  only(root, 'button', 'Widget button')
+  const clicked = await session.act({ kind: 'click', ref: refOf(deep) })
+  assertActed(clicked, 'clicked the button three frames deep')
+  assert.equal(clicked.locator?.frame?.length, 3)
+  await awaitPosts(site, '/clicked/deep', 1)
+  assertActed(await session.act({ kind: 'click', ref: refOf(widgetButton) }), 'clicked the button in the frame with a role')
+  await awaitPosts(site, '/clicked/widget', 1)
+})
+
+test('a label around a password field, masked or shown, holds nothing of what the field holds', async (t) => {
+  if (!looksOn(t)) return
+  const site = await servePages(t, { '/wrapped': wrappedPasswordPage })
+  const { host } = await agentHost(t)
+  const session = await openOn(host, { app: 'web', purpose: 'discovery', baseUrl: site.url })
+  assertActed(await session.act({ kind: 'goto', url: '/wrapped' }), 'opened the wrapped fields')
+  assertActed(await session.act({ kind: 'fill', locator: { by: 'label', text: 'Password' }, value: 'tulip-orbit-42' }), 'typed into the masked field')
+  assertActed(await session.act({ kind: 'fill', locator: { by: 'label', text: 'Code' }, value: 'cedar-lamp-77' }), 'typed into the field shown as text')
+  const observed = await session.observeTree()
+  assert.ok(observed.ok, observed.ok ? '' : observed.failure.message)
+  const written = JSON.stringify(observed)
+  for (const typed of ['tulip-orbit-42', 'cedar-lamp-77']) assert.equal(written.includes(typed), false, `${typed} is nowhere in the answer`)
+  assert.equal(written.includes('•'), false, 'nor are the bullets that stand for it')
+  const fields = nodesOf(observed.tree.root).filter((node) => node.password === true)
+  assert.deepEqual(fields.map((node) => [node.name, node.value, node.children.length]), [['Password', undefined, 0], ['Code', undefined, 0]])
+})
+
+test('a frame Retest does not read says so, a long name is cut, an element in a closed shadow root is unlocated, and one with no getByRole role is clicked among every element', async (t) => {
+  if (!looksOn(t)) return
+  const site = await servePages(t, { '/odds': oddsPage, '/inner': innerPage })
+  const { host } = await agentHost(t)
+  const session = await openOn(host, { app: 'web', purpose: 'discovery', baseUrl: site.url })
+  assertActed(await session.act({ kind: 'goto', url: '/odds' }), 'opened the odds page')
+  const root = await lookAt(session)
+  const unread = nodesOf(root).flatMap((node) => (node.unread === undefined ? [] : [node.unread]))
+  assert.deepEqual(unread, ["Retest reads the documents of iframe and frame elements only, and this frame's element is object."])
+  assert.equal(JSON.stringify(root).includes('Inside the object'), false)
+  const long = nodesOf(root).find((node) => node.role === 'button' && node.cut !== undefined)
+  assert.ok(long !== undefined, 'the button with a long name is cut')
+  assert.deepEqual([long.cut, long.name.length], [['name'], treeTextLimit])
+
+  const refused = await session.act({ kind: 'click', ref: refOf(only(root, 'button', 'Closed button')) })
+  assert.ok(!refused.result.ok)
+  assert.equal(refused.input, 'not_sent')
+  assert.equal(refused.result.failure.details?.['refused'], 'unlocated', refused.result.failure.message)
+  await sleep(300)
+  assert.equal(site.posts('/clicked/closed'), 0)
+
+  const summary = only(root, 'DisclosureTriangle', 'More details')
+  assert.equal(summary.expanded, false)
+  const opened = await session.act({ kind: 'click', ref: refOf(summary) })
+  assertActed(opened, 'clicked the summary')
+  assert.deepEqual([opened.locator?.by, opened.locator?.by === 'css' ? opened.locator.selector : undefined], ['css', '*'], 'a role getByRole does not take is found among every element')
+  const after = await lookAt(session)
+  assert.equal(only(after, 'DisclosureTriangle', 'More details').expanded, true)
+  only(after, 'StaticText', 'The details shown once opened')
 })

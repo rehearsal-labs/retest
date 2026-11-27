@@ -34,11 +34,11 @@ export function nestedTree(nodes: readonly TreeNode[], refOf: (element: number) 
 }
 
 /**
- * What a session keeps of each element a look at the whole page listed, by its number: where the page finds it, its
- * role, and its name when the look kept it whole. Undefined when the look numbers an element it does not list, or lists
+ * What a session keeps of each element a look at the whole page listed, by its number: where the page finds it, as the
+ * driver wrote it, its role, and its name when the look kept it whole and did not withhold it. Undefined when the look numbers an element it does not list, or lists
  * an element it does not number.
  *
- * @example treeElements({ nodes: [{ depth: 0, role: 'button', name: 'Go', element: 0 }], nodesTruncated: false, elements: [{ node: 31, frames: [] }] })?.[0]?.name // 'Go'
+ * @example treeElements({ nodes: [{ depth: 0, role: 'button', name: 'Go', element: 0 }], nodesTruncated: false, elements: ['31'] })?.[0]?.name // 'Go'
  */
 export function treeElements(observation: TreeObservation): TreeElement[] | undefined {
   const listed = new Map<number, TreeNode>()
@@ -48,7 +48,8 @@ export function treeElements(observation: TreeObservation): TreeElement[] | unde
   for (const [element, handle] of observation.elements.entries()) {
     const node = listed.get(element)
     if (node === undefined) return undefined
-    elements.push(node.cut?.includes('name') === true ? { node: handle, role: node.role } : { node: handle, role: node.role, name: node.name })
+    const whole = node.cut?.includes('name') !== true && node.hidden?.includes('name') !== true
+    elements.push(whole ? { node: handle, role: node.role, name: node.name } : { node: handle, role: node.role })
   }
   return elements
 }

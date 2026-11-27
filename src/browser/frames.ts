@@ -14,6 +14,7 @@ import type { EmptyStep, FrameRecipe, LocatorRecipe } from '../protocol/locator.
 import type { Schema } from '../protocol/schema.ts'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { describeEmptyStep, describeFrames, describeLocator, describeStep, emptyStepSchema, frameLocator, locatorSteps, sameFramePath } from '../protocol/locator.ts'
+import { elapsedMs, monotonicClock } from '../protocol/deadline.ts'
 import { errorMessage } from '../protocol/failures.ts'
 import { parse, s } from '../protocol/schema.ts'
 import { CdpClosedError, CdpDisconnectedError, CdpProtocolError, CdpTimeoutError } from './cdp/errors.ts'
@@ -219,6 +220,8 @@ export class PageFrames {
   readonly #worlds = new Map<string, IsolatedWorld>()
   // Frames in another process Retest could not set up, by frame id: the session it tried, with the browser's reason.
   readonly #unready = new Map<string, { session: CdpSession; reason: string }>()
+  // Frames in another process the browser has attached and Retest is still setting up, by frame id.
+  readonly #settingUp = new Set<string>()
   // Frames whose browser has begun a navigation to another document, by frame id, with the address it is opening.
   readonly #navigating = new Map<string, string>()
   // Frames whose document asked for a navigation the browser has not begun yet, as a form's is until the task that
@@ -287,17 +290,20 @@ export class PageFrames {
 
   /**
    * The session of a frame of another process, once Retest has set its target up, asking to attach to such frames
-   * first, as a look into a frame does: the browser's reason for a frame Retest could not set up, or undefined when
-   * `deadline` comes first, as it does for a frame the page's own process runs.
+   * first, as a look into a frame does. A frame still being set up is waited for until `deadline`. The browser's reason,
+   * or how long Retest waited, for a frame it could not set up; undefined for a frame the browser has attached no target
+   * for, which the process of the document around it runs.
    */
   async targetOf(frameId: string, deadline: Deadline): Promise<{ readonly session: CdpSession } | { readonly unreachable: string } | undefined> {
     await this.#watch(deadline)
+    const startedAt = monotonicClock()
     for (;;) {
       const session = this.#targets.get(frameId)
       if (session !== undefined) return { session }
       const unready = this.#unready.get(frameId)
       if (unready !== undefined) return { unreachable: unready.reason }
-      if (deadline.expired) return undefined
+      if (!this.#settingUp.has(frameId)) return undefined
+      if (deadline.expired) return { unreachable: `it was still being set up ${elapsedMs(startedAt)} ms later` }
       await sleep(Math.min(retryPauseMs, deadline.remainingMs), undefined, { signal: deadline.signal })
     }
   }
@@ -438,6 +444,7 @@ export class PageFrames {
   // is set up afresh, and a frame whose setup failed is refused by name only while that target lasts.
   async #setUp(session: CdpSession, frameId: string, held: boolean): Promise<void> {
     this.#unready.delete(frameId)
+    this.#settingUp.add(frameId)
     // The frame's navigation committed in this process.
     this.#settled(frameId)
     session.on('Runtime.bindingCalled', (params) => {
@@ -467,6 +474,7 @@ export class PageFrames {
     } catch (error) {
       if (session.detachReason === undefined) this.#unready.set(frameId, { session, reason: errorMessage(error) })
     } finally {
+      this.#settingUp.delete(frameId)
       if (held) session.send('Runtime.runIfWaitingForDebugger', undefined, sent).catch(ignore)
     }
   }

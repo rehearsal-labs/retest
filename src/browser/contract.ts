@@ -10,7 +10,6 @@ import type { Failure } from '../protocol/failures.ts'
 import type { TextQuery } from '../protocol/host-check.ts'
 import type { FrameRecipe, LocatorRecipe } from '../protocol/locator.ts'
 import type { NavigationCause, NavigationDocument, PageFacts } from '../protocol/page-facts.ts'
-import type { TreeNodeHandle } from '../protocol/page-tree.ts'
 import type { StorageState } from '../protocol/storage-state.ts'
 import type { PictureRequest, TakenPicture } from './screenshot.ts'
 import type { DialogArming, DialogReply, UnwaitedDialog } from './dialogs.ts'
@@ -477,12 +476,13 @@ export type NodePlace = { readonly place: number; readonly count: number }
 
 /**
  * A node of a look at the whole page as its page found it again: the key a keyed read gives it, which `dispatchTo` holds
- * an action to, the frames on its way as recipes, and where each locator's matches list it; or that it is no longer
- * there; or why the page could not tell.
+ * an action to, the frames on its way as recipes, and where each locator's matches list it. Or it is not found: `gone`
+ * says whether a document on its way, the page's or a frame's, is no longer the one the look read (`document`), or the
+ * element is no longer in it (`element`). Or why the page could not tell.
  */
 export type NodePlacing =
   | { readonly ok: true; readonly found: true; readonly key: string; readonly frame: readonly FrameRecipe[]; readonly places: readonly NodePlace[] }
-  | { readonly ok: true; readonly found: false }
+  | { readonly ok: true; readonly found: false; readonly gone: 'document' | 'element' }
   | { readonly ok: false; readonly failure: Failure }
 
 /**
@@ -491,12 +491,13 @@ export type NodePlacing =
  */
 export interface TreeNodeIdentity {
   /**
-   * Finds the node `node` names again in its document, through each frame on its way, keys it as `readElements` keys
-   * the elements it lists, and reads in the same call where each locator's matches, in that document, list it. The
-   * frames come back as recipes that find each frame's element at its place, for the locator an action is pinned through.
-   * A node, or a frame on its way, no longer in its document is not found. Sends no input.
+   * Finds the element a look at the whole page listed again, by what the look's `elements` wrote for it: in the very
+   * document the look read it in, reached through the very frames, each in the document the look read around it. It keys
+   * the element as `readElements` keys the elements it lists, and reads in the same call where each locator's matches,
+   * in that document, list it. The frames come back as recipes that find each frame's element at its place now, for the
+   * locator an action is pinned through. Sends no input.
    */
-  placeTreeNode(node: TreeNodeHandle, locators: readonly LocatorRecipe[], timeoutMs: number, signal?: AbortSignal): Promise<NodePlacing>
+  placeTreeNode(element: string, locators: readonly LocatorRecipe[], timeoutMs: number, signal?: AbortSignal): Promise<NodePlacing>
 }
 
 /** A web session: the shared commands, with navigation and storage state. A Chromium page is one. */
