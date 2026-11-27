@@ -154,7 +154,7 @@ test('a reference from before the page opened another document is refused as new
   assert.equal(refused.input, 'not_sent')
   assert.equal(refused.result.failure.details?.['refused'], 'new-document')
   assert.equal(refused.locator, undefined, 'no recipe was made for it')
-  await sleep(300)
+  await sleep(300) // nothing was sent, so no event marks the end: a click that got through would have posted by now
   assert.equal(site.posts('/clicked/sign-in'), 0)
 })
 
@@ -288,7 +288,7 @@ test('a reference into a frame whose document changed since the look, to one of 
     assert.ok(!refused.result.ok, `the frame's new document ${where} took no click`)
     assert.equal(refused.input, 'not_sent')
     assert.equal(refused.result.failure.details?.['refused'], 'new-document', refused.result.failure.message)
-    await sleep(300)
+    await sleep(300) // nothing was sent, so no event marks the end: a click that got through would have posted by now
     assert.deepEqual([site.posts('/clicked/one'), stepTwo.posts('/clicked/two')], [0, 0], `nothing was clicked, ${where}`)
     assert.ok((await session.end()).ok)
   }
@@ -307,7 +307,7 @@ test('an iframe put before the frame a reference is in does not move the action 
   assertActed(paid, 'clicked Pay in the payment frame')
   assert.deepEqual(paid.locator?.frame, [{ by: 'css', selector: 'iframe, frame', pick: 1 }], 'the payment frame is the second frame now')
   await awaitPosts(site, '/clicked/pay', 1)
-  await sleep(300)
+  await sleep(300) // nothing was sent, so no event marks the end: a click that got through would have posted by now
   assert.equal(site.posts('/clicked/ad-pay'), 0, "the ad's Pay took no click")
 })
 
@@ -323,7 +323,7 @@ test('an element the page removed after the look is refused as changed, and noth
   assert.ok(!refused.result.ok)
   assert.equal(refused.input, 'not_sent')
   assert.equal(refused.result.failure.details?.['refused'], 'changed', refused.result.failure.message)
-  await sleep(300)
+  await sleep(300) // nothing was sent, so no event marks the end: a click that got through would have posted by now
   assert.equal(site.posts('/clicked/delete-me'), 0)
 })
 
@@ -386,7 +386,7 @@ test('a frame Retest does not read says so, a long name is cut, an element in a 
   assert.ok(!refused.result.ok)
   assert.equal(refused.input, 'not_sent')
   assert.equal(refused.result.failure.details?.['refused'], 'unlocated', refused.result.failure.message)
-  await sleep(300)
+  await sleep(300) // nothing was sent, so no event marks the end: a click that got through would have posted by now
   assert.equal(site.posts('/clicked/closed'), 0)
 
   const summary = only(root, 'DisclosureTriangle', 'More details')
