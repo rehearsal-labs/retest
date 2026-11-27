@@ -2,6 +2,7 @@ import type { CommandResult, Observation, PageObservation } from '../protocol/co
 import type { Failure, FailureDetail } from '../protocol/failures.ts'
 import type { LocatorCheckRecord } from '../protocol/locator-checks.ts'
 import type { PageFacts } from '../protocol/page-facts.ts'
+import type { TreeNode, TreeObservation } from '../protocol/page-tree.ts'
 import type { Schema } from '../protocol/schema.ts'
 import { isNavigationKind } from '../protocol/commands.ts'
 import { evaluationTextKeys, isEvaluationPart } from '../protocol/evaluation.ts'
@@ -140,6 +141,7 @@ export class Redactor {
       return { ...result, observation: this.redactPageLook(result.observation), ...base, ...page }
     }
     if (result.kind === 'observe') return { ...result, observation: this.redactObservation(result.observation), ...page }
+    if (result.kind === 'observeTree') return { ...result, observation: this.redactTree(result.observation), ...page }
     return isNavigationKind(result.kind) && 'url' in result ? { ...result, url: this.redact(result.url), ...page } : { ...result, ...page }
   }
 
@@ -248,6 +250,26 @@ export class Redactor {
     const shown = title === null ? null : cleaned === undefined ? '' : this.redact(cleaned)
     const hidden = [...(address !== null && this.#holdsPlaceholder(address) ? ['url' as const] : []), ...(shown !== null && this.#holdsPlaceholder(shown) ? ['title' as const] : [])]
     return { url: address, title: shown, ...(cut.length === 0 ? {} : { cut }), ...(hidden.length === 0 ? {} : { hidden }) }
+  }
+
+  /**
+   * A look at the whole page with every value in each node's name and value redacted, and in a frame's reason for not
+   * being read. A name or value the page held more of than the look kept, `cut`, keeps back a tail that may begin a
+   * value. `hidden` names each part of a node that holds a placeholder.
+   *
+   * @example redactor.redactTree(look).nodes[2] // { depth: 2, role: 'StaticText', name: 'Your code is {{password}}', hidden: ['name'] }
+   */
+  redactTree(observation: TreeObservation): TreeObservation {
+    return { ...observation, nodes: observation.nodes.map((node) => this.#redactTreeNode(node)) }
+  }
+
+  #redactTreeNode(node: TreeNode): TreeNode {
+    const { value, unread, hidden: _hidden, ...rest } = node
+    const cut = node.cut ?? []
+    const name = this.scan(node.name, cut.includes('name')).text
+    const kept = value === undefined ? undefined : this.scan(value, cut.includes('value')).text
+    const hidden = [...(this.#holdsPlaceholder(name) ? ['name' as const] : []), ...(kept !== undefined && this.#holdsPlaceholder(kept) ? ['value' as const] : [])]
+    return { ...rest, name, ...(kept === undefined ? {} : { value: kept }), ...(unread === undefined ? {} : { unread: this.redact(unread) }), ...(hidden.length === 0 ? {} : { hidden }) }
   }
 
   #holdsPlaceholder(text: string): boolean {

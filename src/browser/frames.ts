@@ -285,6 +285,23 @@ export class PageFrames {
     return url === undefined ? undefined : { url }
   }
 
+  /**
+   * The session of a frame of another process, once Retest has set its target up, asking to attach to such frames
+   * first, as a look into a frame does: the browser's reason for a frame Retest could not set up, or undefined when
+   * `deadline` comes first, as it does for a frame the page's own process runs.
+   */
+  async targetOf(frameId: string, deadline: Deadline): Promise<{ readonly session: CdpSession } | { readonly unreachable: string } | undefined> {
+    await this.#watch(deadline)
+    for (;;) {
+      const session = this.#targets.get(frameId)
+      if (session !== undefined) return { session }
+      const unready = this.#unready.get(frameId)
+      if (unready !== undefined) return { unreachable: unready.reason }
+      if (deadline.expired) return undefined
+      await sleep(Math.min(retryPauseMs, deadline.remainingMs), undefined, { signal: deadline.signal })
+    }
+  }
+
   /** The page's own address and title, read in its own document. */
   pageFacts(deadline: Deadline): Promise<DocumentFacts> {
     return this.#options.world.call(pageFactsFunction, [], documentFactsSchema, deadline)

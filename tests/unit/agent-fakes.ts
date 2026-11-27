@@ -1,9 +1,10 @@
-import type { BrowserCommand, DispatchedCommand, InputDispatch, LaunchOptions, NewPageOptions, OwnedBrowser, OwnedPage, PageNavigation, PageReading, TextQuery, WebRuntimeIdentity } from '../../src/browser/contract.ts'
+import type { BrowserCommand, DispatchedCommand, InputDispatch, LaunchOptions, NewPageOptions, NodePlacing, OwnedBrowser, OwnedPage, PageNavigation, PageReading, TextQuery, TreeNodeIdentity, WebRuntimeIdentity } from '../../src/browser/contract.ts'
 import type { CaptureAvailability, CaptureStart, CaptureStats, FrameSource } from '../../src/media/capture.ts'
 import type { CommandResult, Observation } from '../../src/protocol/commands.ts'
 import type { Failure } from '../../src/protocol/failures.ts'
 import type { RecordIdentity } from '../../src/protocol/identity.ts'
 import type { LocatorRecipe } from '../../src/protocol/locator.ts'
+import type { TreeNode, TreeNodeHandle } from '../../src/protocol/page-tree.ts'
 import type { StorageState } from '../../src/protocol/storage-state.ts'
 import type { ElementIdentity, KeyedReading } from '../../src/agent/identity.ts'
 import type { AgentLauncher } from '../../src/agent/targets.ts'
@@ -50,6 +51,8 @@ export type AgentFakeOptions = {
   lateReads?: number
   /** Pages key their elements and act only on a pinned one. */
   identity?: boolean
+  /** Pages also look at the whole page and find its elements again, keyed as `identity` keys them. */
+  tree?: boolean
 }
 
 // Each element object is one node; its key names it and no other, for the test's whole life.
@@ -263,6 +266,50 @@ function inputOf(result: CommandResult): InputDispatch {
   return ['not_found', 'ambiguous', 'not_actionable', 'session_lost', 'unsupported'].includes(result.failure.class) ? 'not_sent' : 'unknown'
 }
 
+// Each element object is one DOM node to a look at the whole page, by a number of its own.
+const nodeIds = new WeakMap<FakeElement, number>()
+let nodesGiven = 0
+
+/** The number a look at the whole page of the fake gives an element as its DOM node id. */
+export function nodeIdOf(element: FakeElement): number {
+  const known = nodeIds.get(element)
+  if (known !== undefined) return known
+  nodesGiven += 1
+  nodeIds.set(element, nodesGiven)
+  return nodesGiven
+}
+
+/**
+ * A page whose driver also looks at the whole page: a root holding each element the page shows, by its role and name
+ * or its text, and finds an element of such a look again by its node id, keyed as the keyed page keys it.
+ */
+export class AgentTreePage extends AgentKeyedPage implements TreeNodeIdentity {
+  /** Each node a session asked the page to find again, with the locators it asked about. */
+  readonly placings: { node: TreeNodeHandle; locators: readonly LocatorRecipe[] }[] = []
+
+  override async run(command: BrowserCommand, timeoutMs: number, signal: AbortSignal | undefined, pin: string | undefined): Promise<CommandResult> {
+    if (command.kind !== 'observeTree') return super.run(command, timeoutMs, signal, pin)
+    this.commands.push(command)
+    if (!this.browser.connected) return { ok: false, failure: { class: 'session_lost', message: 'The fake page lost its browser.' } }
+    const nodes: TreeNode[] = [{ depth: 0, role: 'RootWebArea', name: 'Fake page' }]
+    for (const [place, element] of this.elements.entries()) nodes.push({ depth: 1, role: element.role ?? 'generic', name: element.name ?? element.text, element: place })
+    const elements = this.elements.map((element) => ({ node: nodeIdOf(element), frames: [] }))
+    return { ok: true, kind: 'observeTree', observation: { nodes, nodesTruncated: false, elements }, changes: this.changes, ...this.facts() }
+  }
+
+  async placeTreeNode(node: TreeNodeHandle, locators: readonly LocatorRecipe[]): Promise<NodePlacing> {
+    this.placings.push({ node, locators })
+    if (!this.browser.connected) return { ok: false, failure: { class: 'session_lost', message: 'The fake page lost its browser.' } }
+    const element = this.elements.find((each) => nodeIdOf(each) === node.node)
+    if (element === undefined) return { ok: true, found: false }
+    const places = locators.map((locator) => {
+      const found = this.find(locator)
+      return { place: found.indexOf(element), count: found.length }
+    })
+    return { ok: true, found: true, key: keyOf(element), frame: [], places }
+  }
+}
+
 /** A page whose driver gives a frame source, as Chromium's does. */
 export class AgentFramedPage extends AgentFakePage {
   readonly sources: FakeFrameSource[] = []
@@ -329,7 +376,7 @@ export class AgentFakeBrowser implements OwnedBrowser {
   async newPage(options: NewPageOptions): Promise<AgentFakePage> {
     await this.options.holdOpening
     if (!this.connected) throw new Error('The fake browser is not connected.')
-    const page = this.options.identity === true ? new AgentKeyedPage(this, options) : this.options.frameSource === true ? new AgentFramedPage(this, options) : new AgentFakePage(this, options)
+    const page = this.options.tree === true ? new AgentTreePage(this, options) : this.options.identity === true ? new AgentKeyedPage(this, options) : this.options.frameSource === true ? new AgentFramedPage(this, options) : new AgentFakePage(this, options)
     this.pages.push(page)
     return page
   }

@@ -1,7 +1,7 @@
 import type { CdpConnection } from './cdp/connection.ts'
 import type { CdpSession } from './cdp/session.ts'
 import type { ChromiumCaptureOptions } from './capture.ts'
-import type { BrowserCommand, DispatchedCommand, ElementIdentity, FilesCapability, KeyedReading, PageDownload, PageNavigation, PageReading, RequestResult, SessionIdentity, SessionOwner, TextQuery, WebSession } from './contract.ts'
+import type { BrowserCommand, DispatchedCommand, ElementIdentity, FilesCapability, KeyedReading, NodePlacing, PageDownload, PageNavigation, PageReading, RequestResult, SessionIdentity, SessionOwner, TextQuery, TreeNodeIdentity, WebSession } from './contract.ts'
 import type { ActionTarget, PendingNavigation, ReadyTarget } from './actionability.ts'
 import type { DialogArming, DialogReply, UnwaitedDialog } from './dialogs.ts'
 import type { BrowserDownloads, PageDownloads } from './downloads.ts'
@@ -11,6 +11,7 @@ import type { PageWorld } from './isolated-world.ts'
 import type { NavigationContext, Traversal } from './navigation.ts'
 import type { PopupArming, PopupGestures, PopupHome, PopupWaitOptions } from './popups.ts'
 import type { RecordedWindow, WindowKind } from './default-window.ts'
+import type { TreeSource } from './page-tree.ts'
 import type { PictureRequest, TakenPicture } from './screenshot.ts'
 import type { ShellParity } from './shell-parity.ts'
 import type { WheelUnits } from './wheel-delta.ts'
@@ -20,8 +21,9 @@ import type { Emulation } from '../protocol/emulation.ts'
 import type { Failure } from '../protocol/failures.ts'
 import type { RecordIdentity } from '../protocol/identity.ts'
 import type { Key, ModifierName } from '../protocol/keys.ts'
-import type { LocatorRecipe } from '../protocol/locator.ts'
+import type { FrameRecipe, LocatorRecipe } from '../protocol/locator.ts'
 import type { PageFacts } from '../protocol/page-facts.ts'
+import type { TreeNodeHandle } from '../protocol/page-tree.ts'
 import type { RouteAnswerRecord, RoutePattern } from '../protocol/routes.ts'
 import type { StorageState, StoredOrigin } from '../protocol/storage-state.ts'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -51,7 +53,7 @@ import { dragListenerScript, dragTo } from './drag.ts'
 import { documentFactsSchema, pageFactsOf, pageTitleOf } from './document-facts.ts'
 import { describeAction, describeChoices, dispatchPinned, observe, observeKeyed, pageSetOff, readSelection } from './element-queries.ts'
 import { FileChoosers, setInputFiles } from './file-chooser.ts'
-import { FrameError, framesApart, FrameWorld, inFrame, notInFrames, PageFrames } from './frames.ts'
+import { FrameError, FrameMissing, framesApart, FrameWorld, inFrame, notInFrames, PageFrames } from './frames.ts'
 import { worldName } from './isolated-world.ts'
 import { readLayout } from './layout.ts'
 import { applyEmulation } from './emulation.ts'
@@ -59,10 +61,12 @@ import { clickAt, moveTo, pressKey, replaceSelection, tapAt, wheelAt, type Point
 import { disarmGuard, guardFailure, guardInput } from './input-guard.ts'
 import { IsolatedWorld } from './isolated-world.ts'
 import { Listeners } from './listeners.ts'
+import { nodeArguments } from './locate.ts'
 import { navigate, reload, traverse } from './navigation.ts'
 import { NavigationCauses } from './navigation-causes.ts'
 import { NavigationTitles } from './navigation-titles.ts'
-import { changeScript, guardScript, pageFactsFunction, pageLookFunction, readPageFunction } from './page-scripts.ts'
+import { changeScript, guardScript, pageFactsFunction, pageLookFunction, placeNodeFunction, readPageFunction } from './page-scripts.ts'
+import { readPageTree } from './page-tree.ts'
 import { originAndPath } from './page-url.ts'
 import { closePage, disposeTarget, keepFocus, PagePopups } from './popups.ts'
 import { windowRequests } from './default-window.ts'
@@ -144,6 +148,8 @@ const listModifier: ModifierName = process.platform === 'darwin' ? 'Meta' : 'Con
 const screenshotCommand = 'take a screenshot'
 const captureCommand = 'save the sign-in state'
 const readCommand = 'read the page'
+const treeCommand = 'read the whole page'
+const placeCommand = 'find an element of a look at the whole page again'
 const collectCommand = 'collect diagnostics'
 
 const frameTreeSchema = s.object({ frameTree: s.object({ frame: s.object({ id: s.string(), url: s.string() }) }) })
@@ -196,13 +202,21 @@ const lifecycleSchema = s.object({ frameId: s.string(), loaderId: s.string(), na
 const frameSchema = s.object({ frameId: s.string() })
 const readingSchema = s.object({ found: s.array(s.boolean()), title: s.string(), body: s.boolean() })
 const pageLookSchema = s.object({ url: s.string(), title: s.string(), cut: s.array(s.enum(['url', 'title'])) })
+const placedNodeSchema = s.object({ key: s.nullable(s.string()), places: s.array(s.object({ place: s.number({ integer: true }), count: s.number({ integer: true, min: 0 }) })) })
+// The element of every frame, which a frame on a node's way is found among, at its place, in the document around it.
+const frameElements: FrameRecipe = { by: 'css', selector: 'iframe, frame' }
+// Every element of a document: the locator a frame's world is made with, whose frame path alone names the document.
+const everyElement: LocatorRecipe = { by: 'css', selector: '*' }
 const screenshotSchema = s.object({ data: s.string() })
 
 // Navigations that keep the document. Any other replaces it when it commits.
 const withinDocument: ReadonlySet<string> = new Set(['sameDocument', 'historySameDocument'])
 
-/** One page in a browser context of its own: a web session, which tells one element from another. */
-export class ChromiumPage implements WebSession, ElementIdentity {
+/**
+ * One page in a browser context of its own: a web session, which tells one element from another and finds the elements
+ * of a look at the whole page again.
+ */
+export class ChromiumPage implements WebSession, ElementIdentity, TreeNodeIdentity {
   readonly #connection: CdpConnection
   readonly #session: CdpSession
   readonly #browserContextId: string
@@ -502,6 +516,45 @@ export class ChromiumPage implements WebSession, ElementIdentity {
     return dispatchPinned(command, key, () => this.dispatch(command, timeoutMs, signal, commandToken))
   }
 
+  /**
+   * Finds a node a look at the whole page listed again, one call of Retest's world in each document on its way: each
+   * frame's element as the one match of `iframe, frame` at its place in the document around it, then, in the node's own
+   * document, the node itself, keyed as a keyed read keys it, with where each locator's matches list it. Waits for no
+   * change and sends no input, and reads nothing while another document is on its way, as a look does; a page that is
+   * lost, closed or held by a dialog answers as it does a look.
+   */
+  async placeTreeNode(node: TreeNodeHandle, locators: readonly LocatorRecipe[], timeoutMs: number, signal?: AbortSignal): Promise<NodePlacing> {
+    const startedAt = monotonicClock()
+    const deadline = new Deadline(timeoutMs, { signal, startedAt })
+    try {
+      await this.#titles.settle(deadline)
+      signal?.throwIfAborted()
+      const blocked = this.#blocked(placeCommand, false)
+      if (blocked !== undefined) return { ok: false, failure: blocked }
+      const frame: FrameRecipe[] = []
+      for (const element of node.frames) {
+        const placed = await this.#placeNode(frame, element, [frameElements], deadline)
+        if ('opening' in placed) return { ok: false, failure: unreadWhileOpening(placeCommand, placed.opening, deadline) }
+        const [among] = placed.value.places
+        if (placed.value.key === null || among === undefined || among.place < 0) return { ok: true, found: false }
+        frame.push({ ...frameElements, pick: among.place })
+      }
+      const placed = await this.#placeNode(frame, node.node, locators, deadline)
+      if ('opening' in placed) return { ok: false, failure: unreadWhileOpening(placeCommand, placed.opening, deadline) }
+      const { key, places } = placed.value
+      if (key === null) return { ok: true, found: false }
+      if (places.length !== locators.length) throw new Error(`Retest's look for a node answered ${places.length} places for ${locators.length} locators`)
+      return { ok: true, found: true, key, frame, places }
+    } catch (error) {
+      if (error instanceof CdpTimeoutError) await outlast(startedAt + timeoutMs, signal)
+      if (signal?.aborted === true) return { ok: false, failure: commandStopped(placeCommand, false, signal.reason) }
+      // A frame on the node's way that is gone took the node with it.
+      if (error instanceof FrameMissing) return { ok: true, found: false }
+      if (error instanceof FrameError) return { ok: false, failure: this.#blocked(placeCommand, false) ?? error.failure(placeCommand, false) }
+      return { ok: false, failure: this.#blocked(placeCommand, false) ?? failureFromError(error, { command: placeCommand, timeoutMs, inputSent: false }) }
+    }
+  }
+
   /** A capture names this page\'s runner session beside its Chromium source. */
   async capture(timeoutMs: number): Promise<{ readonly ok: true; readonly capture: { readonly png: Uint8Array; readonly source: 'chromium'; readonly reference: { readonly sessionId: string }; readonly capturedAt: string } } | { readonly ok: false; readonly failure: Failure }> {
     const identity = this.#named?.identity
@@ -796,6 +849,8 @@ export class ChromiumPage implements WebSession, ElementIdentity {
         return this.#observePage(command.after, deadline)
       case 'observeLayout':
         return this.#observeLayout(command, deadline)
+      case 'observeTree':
+        return this.#observeTree(deadline)
       case 'close':
         return closePage({ session: this.#session, dialogs: this.#dialogs, deadline, dispatch })
       case 'press':
@@ -899,6 +954,23 @@ export class ChromiumPage implements WebSession, ElementIdentity {
     if ('invalid' in read) return { ok: false, failure: invalidSelector(read.invalid, read.locator, undefined) }
     if ('shadow' in read) return { ok: false, failure: shadowRefused(read.shadow, read.locator, undefined) }
     return { ok: true, kind: 'observeLayout', observation: read.look, page: read.page, changes, ...(waitedMs > 0 ? { waitedMs } : {}) }
+  }
+
+  // A look at the whole page reads the document the main frame holds once no other is on its way, as every look does,
+  // with the documents of the frames inside it, each through the session that reaches it.
+  async #observeTree(deadline: Deadline): Promise<CommandResult> {
+    const source: TreeSource = { session: this.#session, world: this.#world, frameSession: (frameId, within) => this.#frames.targetOf(frameId, within) }
+    const read = await this.#readDocument(this.#world, deadline, (reading) => readPageTree(source, reading))
+    if ('opening' in read) return { ok: false, failure: unreadWhileOpening(treeCommand, read.opening, deadline) }
+    const url = this.#address()
+    return { ok: true, kind: 'observeTree', observation: read.value, changes: read.changes, ...(url === undefined ? {} : { page: { url } }) }
+  }
+
+  // One call of Retest's world in the document `frame` leads to, the page's own for none: whether it holds the node,
+  // its key, and where each locator's matches there list it.
+  async #placeNode(frame: readonly FrameRecipe[], node: number, locators: readonly LocatorRecipe[], deadline: Deadline): Promise<DocumentRead<{ key: string | null; places: { place: number; count: number }[] }>> {
+    const world = this.#worldOf(frame.length === 0 ? undefined : { ...everyElement, frame: [...frame] })
+    return this.#readDocument(world, deadline, (reading) => world.call(placeNodeFunction, nodeArguments(node, locators), placedNodeSchema, reading))
   }
 
   // The page's whole address and title, as the page has them, for `toHaveURL` and `toHaveTitle`; the page facts keep
@@ -1124,6 +1196,8 @@ export class ChromiumPage implements WebSession, ElementIdentity {
         return `read ${describeLocator(command.locator)}`
       case 'observePage':
         return readCommand
+      case 'observeTree':
+        return treeCommand
       case 'observeLayout':
         return command.locator === undefined ? "measure the page's layout" : `measure ${describeLocator(command.locator)}`
       case 'close':

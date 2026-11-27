@@ -1,4 +1,4 @@
-import type { BrowserCommand, DispatchedCommand, InputDispatch, OwnedBrowser, OwnedPage, SessionIdentity, WebEngine, WebRuntimeIdentity, WebSession } from '../browser/contract.ts'
+import type { BrowserCommand, DispatchedCommand, InputDispatch, NodePlacing, OwnedBrowser, OwnedPage, SessionIdentity, TreeNodeIdentity, WebEngine, WebRuntimeIdentity, WebSession } from '../browser/contract.ts'
 import type { UnwaitedDialog } from '../browser/dialogs.ts'
 import type { FrameSource } from '../media/capture.ts'
 import type { CommandResult, Observation, PageCommand } from '../protocol/commands.ts'
@@ -9,6 +9,7 @@ import type { RecordIdentity } from '../protocol/identity.ts'
 import type { LocatorRecipe, LocatorStep, TextMatch } from '../protocol/locator.ts'
 import type { OptionChoiceRecord } from '../protocol/option-choices.ts'
 import type { PageFacts } from '../protocol/page-facts.ts'
+import type { TreeNodeHandle } from '../protocol/page-tree.ts'
 import type { SecretRef } from '../protocol/secret.ts'
 import type { StorageState } from '../protocol/storage-state.ts'
 import type { Requirement } from '../runner/fingerprint.ts'
@@ -18,8 +19,11 @@ import type { SecretFiller } from '../runner/secrets.ts'
 import type { SessionLease } from '../runner/sessions.ts'
 import type { CheckIdentity, CheckOutcome } from './checks.ts'
 import type { ElementIdentity, KeyedRead } from './identity.ts'
-import type { ElementRef, ServedLook } from './looks.ts'
+import type { ElementRef, ServedLook, ServedTree, TreeElement } from './looks.ts'
+import type { AgentTreeNode } from './page-tree.ts'
 import { withPickerAdvice } from '../browser/file-chooser.ts'
+import { wholePageUnread } from '../browser/page-tree.ts'
+import { ariaRoles, type AriaRole } from '../protocol/aria-role.ts'
 import { Deadline, smallestBudget } from '../protocol/deadline.ts'
 import { describeCommand, pageCommandSchema } from '../protocol/commands.ts'
 import { unwaitedDialogMessage, withDialogWords } from '../protocol/dialogs.ts'
@@ -34,9 +38,10 @@ import { originOf } from '../protocol/url.ts'
 import { bounded } from '../runner/bounded.ts'
 import { timerMs } from '../runner/timer.ts'
 import { checkIdentity, recordedCheck, runPageCheck } from './checks.ts'
-import { hasElementIdentity, keepsPlace } from './identity.ts'
+import { hasElementIdentity, hasTreeNodeIdentity, keepsPlace } from './identity.ts'
 import { changedMatches, describeElementRef, elementRecipe, isElementRef, sameMatches, SessionLooks } from './looks.ts'
-import { durableRecipeProblem, keyedRecipeProblem, oneReadRecipeProblem } from './recipes.ts'
+import { nestedTree, treeElements } from './page-tree.ts'
+import { durableRecipeProblem, keyedRecipeProblem, oneReadRecipeProblem, treeRecipeProblem } from './recipes.ts'
 
 // One agent session: an isolated browser context and its page, held for one owner on one named target and engine, with
 // a lease through the same resources table and session budget a test attempt draws on. It takes the commands a test's
@@ -53,7 +58,8 @@ export type Placing = Locating | { readonly locator?: undefined; readonly ref?: 
 
 /**
  * An action an agent sends: the commands a test's page takes, each with a durable `locator` or a look's `ref` where it
- * acts on an element. `fill` types text, or a secret the host holds, by name. Looks are `observe` and `observePage`.
+ * acts on an element. `fill` types text, or a secret the host holds, by name. Looks are `observe`, `observePage` and
+ * `observeTree`.
  */
 export type AgentCommand =
   | { readonly kind: 'goto'; readonly url: string }
@@ -100,6 +106,21 @@ export type AgentObserved = ({ readonly ok: true; readonly look: AgentLook } | {
 export type AgentPageLook = { readonly sessionId: string; readonly observationId: string; readonly url: string | null; readonly title: string | null }
 
 export type AgentObservedPage = ({ readonly ok: true; readonly page: AgentPageLook } | { readonly ok: false; readonly failure: Failure }) & { readonly dialogs?: readonly AgentDialog[] }
+
+/**
+ * A look at the whole page: its id and session, the page's root with every node inside it a person can perceive or use,
+ * as Chrome's accessibility tree has them, redacted, each element with a reference; whether the page had more nodes than
+ * `treeNodeLimit`, which the look leaves out from the first past it in the page's order; and the page it read.
+ */
+export type AgentTreeLook = {
+  readonly sessionId: string
+  readonly observationId: string
+  readonly root: AgentTreeNode
+  readonly nodesTruncated: boolean
+  readonly page?: PageFacts
+}
+
+export type AgentObservedTree = ({ readonly ok: true; readonly tree: AgentTreeLook } | { readonly ok: false; readonly failure: Failure }) & { readonly dialogs?: readonly AgentDialog[] }
 
 /** A durable recipe made from a reference, or why a read could not prove it finds the referenced element. */
 export type AgentRecipe = { readonly ok: true; readonly locator: LocatorRecipe; readonly described: string } | { readonly ok: false; readonly failure: Failure }
@@ -230,6 +251,7 @@ export class AgentSession {
   readonly #baseUrl: string | undefined
   readonly #looks: SessionLooks
   readonly #identity: ElementIdentity | undefined
+  readonly #trees: TreeNodeIdentity | undefined
   readonly #secrets: ReadonlySet<string> | undefined
   readonly #leaseMs: number
   readonly #hold: Deadline
@@ -262,6 +284,7 @@ export class AgentSession {
     this.#baseUrl = parts.baseUrl
     this.#looks = new SessionLooks(parts.identity.sessionId)
     this.#identity = hasElementIdentity(parts.page) ? parts.page : undefined
+    this.#trees = hasTreeNodeIdentity(parts.page) ? parts.page : undefined
     this.#secrets = parts.secrets === undefined ? undefined : new Set(parts.secrets)
     this.#leaseMs = parts.leaseMs
     this.#hold = new Deadline(Math.min(parts.holdMs, maxTimeout))
@@ -365,6 +388,30 @@ export class AgentSession {
   }
 
   /**
+   * Reads the whole page once, as Chrome's accessibility tree has it: every node a person can perceive or use, in the
+   * page's order, each frame's document under the frame's own node, and a reference for each element, good under the
+   * rules of every reference. A driver that cannot look at a whole page refuses by name, and the page is not asked.
+   */
+  observeTree(options: CallOptions = {}): Promise<AgentObservedTree> {
+    return this.#inLane<AgentObservedTree>('look', (problem) => ({ ok: false, failure: problem }), async (signal) => {
+      if (this.#trees === undefined || this.#identity === undefined) return { ok: false, failure: wholePageUnread(this.engine) }
+      const startedOn = this.#looks.generation
+      const answer = await this.#call({ kind: 'observeTree' }, this.#budget(this.#host.timeouts.action, options), signal)
+      if (!answer.result.ok) return { ok: false, failure: this.#agentFailure(answer.result.failure), ...this.#dialogsNamed() }
+      if (answer.result.kind !== 'observeTree') return { ok: false, failure: failure('test_error', 'The page answered a look at the whole page with another kind of answer.') }
+      const { observation } = answer.result
+      const elements = treeElements(observation)
+      if (elements === undefined) return { ok: false, failure: failure('test_error', 'The page answered a look at the whole page whose elements and nodes do not match.') }
+      const tree = this.#looks.serveTree(elements, startedOn)
+      const refOf = (element: number): ElementRef => ({ sessionId: this.sessionId, observationId: tree.observationId, element })
+      const root = nestedTree(this.#host.redactor.redactTree(observation).nodes, refOf)
+      if (root === undefined) return { ok: false, failure: failure('test_error', 'The page answered a look at the whole page with no single root.') }
+      const page = answer.result.page === undefined ? {} : { page: this.#redactedPage(answer.result.page) }
+      return { ok: true, tree: { sessionId: this.sessionId, observationId: tree.observationId, root, nodesTruncated: observation.nodesTruncated, ...page }, ...this.#dialogsNamed() }
+    })
+  }
+
+  /**
    * Sends one action. An element is a durable `locator`, or a `ref` from a current look of this session, which is first
    * read again: a reference of another session, of a look this session no longer keeps, from an earlier document, or
    * whose look no longer matches the page is refused, and nothing is sent. On a driver that pins elements the action
@@ -410,6 +457,13 @@ export class AgentSession {
       const problem = durableRecipeProblem(locator) ?? this.#secretLocatorProblem(locator)
       if (problem !== undefined) return { ok: false, failure: problem }
       const deadline = new Deadline(this.#budget(this.#host.timeouts.action, options))
+      const tree = this.#looks.resolveTree(ref)
+      if (tree !== undefined) {
+        if (!tree.ok) return tree
+        const unproven = await this.#treeRecipe(tree, locator, deadline, signal)
+        if (unproven !== undefined) return { ok: false, failure: this.#host.redactor.redactFailure(unproven) }
+        return { ok: true, locator: structuredClone(locator), described: describeLocator(locator) }
+      }
       const resolved = this.#looks.resolve(ref)
       if (!resolved.ok) return resolved
       const { look, element } = resolved
@@ -560,6 +614,8 @@ export class AgentSession {
   // listed that one element through a locator that keeps no place, so the driver's strict match refuses rather than
   // acts on another element should the page change before the input goes.
   async #target(asked: ElementRef, deadline: Deadline, signal: AbortSignal): Promise<{ ok: true; locator: LocatorRecipe; key?: string } | { ok: false; failure: Failure }> {
+    const tree = this.#looks.resolveTree(asked)
+    if (tree !== undefined) return tree.ok ? this.#treeTarget(tree.tree, tree.element, deadline, signal) : tree
     const resolved = this.#looks.resolve(asked)
     if (!resolved.ok) return resolved
     const { look, element } = resolved
@@ -631,6 +687,74 @@ export class AgentSession {
     return { ...failure('usage', this.#host.redactor.redact(message)), details: { refused: 'unpinned', ref: `${ref.observationId}.e${ref.element}`, sessionId: ref.sessionId, engine: this.engine } }
   }
 
+  // Where a reference of a look at the whole page acts: the node the look listed, found again in its document through the
+  // first recipe whose matches list it, its role and name, or else every element, kept at the node's place among them
+  // and inside the frames on its way. The action is pinned to the node, so another element in that place is refused.
+  async #treeTarget(tree: ServedTree, element: number, deadline: Deadline, signal: AbortSignal): Promise<{ ok: true; locator: LocatorRecipe; key: string } | { ok: false; failure: Failure }> {
+    const ref: ElementRef = { sessionId: this.sessionId, observationId: tree.observationId, element }
+    const listed = tree.elements[element]
+    if (listed === undefined) return { ok: false, failure: failure('test_error', `${describeElementRef(ref)} names no element its look kept.`) }
+    for (const recipe of this.#treeRecipes(listed)) {
+      const placed = await this.#placeTreeNode(listed.node, [recipe], deadline, signal)
+      if (!placed.ok) return placed
+      if (this.#looks.generation !== tree.generation) return { ok: false, failure: newDocument(ref) }
+      if (!placed.found) return { ok: false, failure: this.#treeGone(ref) }
+      const place = placed.places[0]?.place ?? -1
+      if (place < 0) continue
+      const frame = placed.frame.length === 0 ? {} : { frame: [...placed.frame] }
+      return { ok: true, locator: { ...recipe, pick: place, ...frame }, key: placed.key }
+    }
+    const message = `${describeElementRef(ref)} is an element no locator finds, as one inside a closed shadow root is, so Retest cannot hold an action to it. Retest sent nothing.`
+    return { ok: false, failure: { ...failure('usage', message), details: { refused: 'unlocated', ref: `${ref.observationId}.e${ref.element}`, sessionId: ref.sessionId } } }
+  }
+
+  // The recipes an element of a look at the whole page is found again by, most telling first: its role and its name, as
+  // Chrome computed them, when a role locator finds it by that role, then every element. A name that is empty, that the
+  // look cut short or that holds a secret's value is left out, since the recipe goes to the page.
+  #treeRecipes({ role, name }: TreeElement): LocatorRecipe[] {
+    const everyElement: LocatorRecipe = { by: 'css', selector: '*' }
+    if (!isAriaRole(role)) return [everyElement]
+    const named = name === undefined || name.trim() === '' || this.#host.redactor.holdsValue(name, true) ? {} : { name }
+    return [{ by: 'role', role, ...named }, everyElement]
+  }
+
+  // A recipe for a reference of a look at the whole page: the one read that finds the node again reads the recipe in the
+  // node's own document, and must find that node alone. A node inside a frame, and a recipe that names a frame, are
+  // refused by name, since a recipe's frames would have to name the very frames the node is inside.
+  async #treeRecipe({ tree, element }: { readonly tree: ServedTree; readonly element: number }, locator: LocatorRecipe, deadline: Deadline, signal: AbortSignal): Promise<Failure | undefined> {
+    const ref: ElementRef = { sessionId: this.sessionId, observationId: tree.observationId, element }
+    const listed = tree.elements[element]
+    if (listed === undefined) return failure('test_error', `${describeElementRef(ref)} names no element its look kept.`)
+    if (listed.node.frames.length > 0 || (locator.frame?.length ?? 0) > 0) {
+      const message = `Retest proves a recipe for an element of a look at the whole page in the page's own document only, and ${listed.node.frames.length > 0 ? `${describeElementRef(ref)} is inside a frame` : `${describeLocator(locator)} looks inside a frame`}.`
+      return { ...failure('unsupported', message), details: { refused: 'framed' } }
+    }
+    const placed = await this.#placeTreeNode(listed.node, [locator], deadline, signal)
+    if (!placed.ok) return placed.failure
+    if (this.#looks.generation !== tree.generation) return newDocument(ref)
+    if (!placed.found) return this.#treeGone(ref)
+    const [place] = placed.places
+    if (place === undefined) return failure('test_error', 'The page answered a read of a recipe with no place.')
+    return treeRecipeProblem({ observationId: tree.observationId, element, place, locator })
+  }
+
+  #treeGone(ref: ElementRef): Failure {
+    const message = `${describeElementRef(ref)} is stale: the element ${ref.observationId} listed is no longer on the page. Look again.`
+    return { ...failure('usage', message), details: { refused: 'changed', ref: `${ref.observationId}.e${ref.element}`, sessionId: ref.sessionId } }
+  }
+
+  // The driver's call that finds a node of a look at the whole page again, with a throw read as a lost page.
+  async #placeTreeNode(node: TreeNodeHandle, locators: readonly LocatorRecipe[], deadline: Deadline, signal: AbortSignal): Promise<NodePlacing> {
+    const trees = this.#trees
+    if (trees === undefined) return { ok: false, failure: wholePageUnread(this.engine) }
+    try {
+      const placing = await trees.placeTreeNode(node, locators, deadline.commandTimeoutMs, signal)
+      return placing.ok ? placing : { ok: false, failure: this.#host.redactor.redactFailure(placing.failure) }
+    } catch (error) {
+      return { ok: false, failure: failure('session_lost', `The browser call to find an element of a look at the whole page again failed: ${errorMessage(error)}`) }
+    }
+  }
+
   // One locator read: through the driver's keyed read where it has one, so the look keeps its elements' keys.
   async #readOne(locator: LocatorRecipe, timeoutMs: number, signal: AbortSignal): Promise<{ ok: true; observation: Observation; keys?: readonly string[]; page?: PageFacts } | { ok: false; failure: Failure }> {
     if (this.#identity !== undefined) {
@@ -664,7 +788,7 @@ export class AgentSession {
 
   // A fill of a secret is checked against the page's origin and read only then, through the host's secrets.
   async #browserCommand(command: PageCommand, deadline: Deadline, signal: AbortSignal): Promise<{ ok: true; command: BrowserCommand } | { ok: false; failure: Failure }> {
-    if (command.kind === 'swipe' || command.kind === 'nativeKeyboard' || command.kind === 'nativeAlert' || command.kind === 'tap' || command.kind === 'observe' || command.kind === 'observePage') {
+    if (command.kind === 'swipe' || command.kind === 'nativeKeyboard' || command.kind === 'nativeAlert' || command.kind === 'tap' || command.kind === 'observe' || command.kind === 'observePage' || command.kind === 'observeTree') {
       return { ok: false, failure: failure('unsupported', `An agent session does not send ${describeCommand(command)}.`) }
     }
     // A file input takes files only from a test, whose run keeps what it gives; an agent session keeps none.
@@ -704,7 +828,7 @@ export class AgentSession {
       const result = await page.execute(command, timeoutMs, signal, token)
       return { result, input: inputOf(command, result) }
     } catch (error) {
-      const looking = command.kind === 'observe' || command.kind === 'observePage'
+      const looking = command.kind === 'observe' || command.kind === 'observePage' || command.kind === 'observeTree'
       const message = `The browser call for ${describeCommand(command)} failed: ${errorMessage(error)}`
       return { result: { ok: false, failure: failure(looking ? 'session_lost' : 'outcome_unknown', message) }, input: looking ? 'not_sent' : 'unknown' }
     } finally {
@@ -824,7 +948,7 @@ export function readCommand(value: unknown): { ok: true; command: PageCommand; r
   const { ref, ...rest } = value
   const kind = rest['kind']
   if (typeof kind !== 'string' || !actionKinds.has(kind)) {
-    return { ok: false, failure: failure('usage', `An agent acts with ${[...actionKinds].join(', ')}, and looks with observe() and observePage(), received kind ${JSON.stringify(kind)}.`) }
+    return { ok: false, failure: failure('usage', `An agent acts with ${[...actionKinds].join(', ')}, and looks with observe(), observePage() and observeTree(), received kind ${JSON.stringify(kind)}.`) }
   }
   if (ref !== undefined && !elementKinds.has(kind)) return { ok: false, failure: failure('usage', `${kind} acts on no element, so it takes no reference.`) }
   if (ref !== undefined && rest['locator'] !== undefined) return { ok: false, failure: failure('usage', 'An action names its element by a locator or by a reference, not both.') }
@@ -914,6 +1038,11 @@ function thrownFailure(error: unknown, what: string): Failure {
   return reported?.ok === true ? reported.value : failure('session_lost', `${what}: ${errorMessage(error)}`)
 }
 
+// Whether a role is one `getByRole` takes, so a role locator can find an element by it.
+function isAriaRole(role: string): role is AriaRole {
+  return ariaRoles.some((each) => each === role)
+}
+
 // A driver that says how far each command's input got; Retest's Chromium, Firefox and WebKit pages all do.
 function hasDispatch(page: OwnedPage): page is WebSession {
   return 'dispatch' in page && typeof page.dispatch === 'function'
@@ -925,7 +1054,7 @@ function hasFrameSource(page: OwnedPage): page is WebSession & { frameSource(ide
 
 // How far a command's input got on a page that does not say: what its answer shows, and unknown where it shows nothing.
 function inputOf(command: BrowserCommand, result: CommandResult): InputDispatch {
-  if (command.kind === 'observe' || command.kind === 'observePage') return 'not_sent'
+  if (command.kind === 'observe' || command.kind === 'observePage' || command.kind === 'observeTree') return 'not_sent'
   if (result.ok) return 'sent'
   const sent = result.failure.details?.['inputSent']
   if (typeof sent === 'boolean') return sent ? 'sent' : 'not_sent'

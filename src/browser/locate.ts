@@ -3,7 +3,7 @@ import type { Deadline } from '../protocol/deadline.ts'
 import type { LocatorPick, LocatorRecipe, LocatorStep, TextMatch } from '../protocol/locator.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { locatorSteps } from '../protocol/locator.ts'
-import { chromeRolesFor, elementsByRole, labelledRoles, type RoleQuery } from './accessibility.ts'
+import { chromeRolesFor, elementsByRole, labelledRoles, resolveNodes, type RoleQuery } from './accessibility.ts'
 import { shadowCandidates, type ShadowCandidates } from './shadow-candidates.ts'
 
 type Picked = { pick: LocatorPick | null }
@@ -81,6 +81,23 @@ export function locatorsArguments(locators: readonly LocatorRecipe[], values: re
     const queries: PageQuery[] = []
     for (const locator of locators) queries.push(await queryIn(locator, scope, deadline, elements))
     return [...[...values, queries].map((value) => ({ value })), ...elements]
+  }
+}
+
+/**
+ * The arguments of a page function that takes the node Chrome's id names and the elements of several locators in one
+ * call: whether the node is in the document the call reaches, the locators' queries as one list, then the node, when it
+ * is there, and the elements Chrome names for every role and label step after it.
+ *
+ * @example await world.call(placeNodeFunction, nodeArguments(311, [{ by: 'role', role: 'button', name: 'Save' }]), schema, deadline)
+ */
+export function nodeArguments(node: number, locators: readonly LocatorRecipe[]): WorldArguments {
+  return async (scope, deadline) => {
+    const [objectId] = await resolveNodes(scope, [node], deadline)
+    const elements: WorldArgument[] = objectId === undefined ? [] : [{ objectId }]
+    const queries: PageQuery[] = []
+    for (const locator of locators) queries.push(await queryIn(locator, scope, deadline, elements))
+    return [{ value: objectId !== undefined }, { value: queries }, ...elements]
   }
 }
 

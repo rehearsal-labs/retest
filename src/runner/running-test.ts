@@ -359,7 +359,7 @@ export class RunningTest {
 
   // A check whose look the stop answers or refuses is cut short by the stop, whatever its process then says of it.
   #noteStoppedLook({ app, command, location }: CommandMessage): void {
-    if (isLook(command) && command.check === true) this.#stoppedLooks.push({ app, location })
+    if (isLook(command) && 'check' in command && command.check === true) this.#stoppedLooks.push({ app, location })
   }
 
   #abort(reason: Failure, graceMs: number): void {
@@ -487,7 +487,7 @@ export class RunningTest {
     if (running !== undefined) return this.#refuseConcurrent(message, running)
     // Only a check's look waits for its assertion after a loss: a plain read reports nothing, so nothing is waited for.
     if (isLook(message.command)) {
-      if (message.command.check === true) this.#looking = message
+      if ('check' in message.command && message.command.check === true) this.#looking = message
     } else if (this.#looking?.app === message.app) this.#looking = undefined
     if (message.location !== undefined) this.#lastLocation = message.location
     const deadline = this.#deadline
@@ -1210,6 +1210,9 @@ function commandProblem(command: PageCommand): Failure | undefined {
       const problem = screenshotRequestProblem(command)
       return problem === undefined ? undefined : failure('usage', problem)
     }
+    // A look at the whole page is an agent session's, which keeps the references it hands out; a test keeps none.
+    case 'observeTree':
+      return failure('unsupported', "A test does not look at a whole page: that look is an agent session's. A test finds elements through locators.")
     default:
       return undefined
   }
@@ -1321,7 +1324,7 @@ function changedOf(result: CommandResult): { changed?: boolean } {
 
 // The page's answer says what it did; a failed click on a touch screen was a tap too.
 function recordedKind(sent: ActionKind, result: CommandResult, touch: boolean): ActionKind {
-  if (result.ok && result.kind !== 'observe' && result.kind !== 'observePage' && result.kind !== 'observeLayout' && result.kind !== 'observeScreenshot') return result.kind
+  if (result.ok && result.kind !== 'observe' && result.kind !== 'observePage' && result.kind !== 'observeLayout' && result.kind !== 'observeScreenshot' && result.kind !== 'observeTree') return result.kind
   return sent === 'click' && touch ? 'tap' : sent
 }
 
@@ -1362,8 +1365,8 @@ function concurrentFailure(asked: string, running: Busy, location: SourceLocatio
 }
 
 // A look reads its app's page and changes nothing there; every other command is an action.
-function isLook(command: PageCommand): command is Extract<PageCommand, { kind: 'observe' | 'observePage' | 'observeLayout' | 'observeScreenshot' }> {
-  return command.kind === 'observe' || command.kind === 'observePage' || command.kind === 'observeLayout' || command.kind === 'observeScreenshot'
+function isLook(command: PageCommand): command is Extract<PageCommand, { kind: 'observe' | 'observePage' | 'observeLayout' | 'observeScreenshot' | 'observeTree' }> {
+  return command.kind === 'observe' || command.kind === 'observePage' || command.kind === 'observeLayout' || command.kind === 'observeScreenshot' || command.kind === 'observeTree'
 }
 
 function lineOrNull(location: SourceLocation | undefined): string | null {

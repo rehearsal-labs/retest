@@ -931,6 +931,33 @@ export const keyedObserveFunction: string = `function observeKeyed(limit, querie
 }`
 
 /**
+ * Keys the node a look at the whole page listed, the first element after the queries when `held` says the document
+ * holds it, as a keyed look keys the elements it lists, and says for each query how many elements it matches and where
+ * the node is among them, or -1. A node that is not an element, or not in this document, has no key. Never waits, and
+ * sends no input.
+ */
+export const placeNodeFunction: string = `function placeNode(held, queries, ...elements) {
+  ${helpers}
+  ${keysHelper}
+  const node = held ? elements[0] : undefined
+  if (!(node instanceof Element)) return { key: null, places: [] }
+  const places = queries.map((query) => {
+    const resolved = resolve(query, elements)
+    if (resolved.invalid !== null || resolved.shadow !== null) return { place: -1, count: 0 }
+    return { place: resolved.found.indexOf(node), count: resolved.found.length }
+  })
+  return { key: keyOf(node), places }
+}`
+
+/**
+ * Says what each field a look at the whole page found is: a password field, another field, or, for one no longer in
+ * the document, which comes as null, gone. It reads each field's type alone, never what the field holds. Sends no input.
+ */
+export const fieldKindsFunction: string = `function fieldKinds(...fields) {
+  return fields.map((field) => (field === null ? 'gone' : field instanceof HTMLInputElement && field.type === 'password' ? 'password' : 'other'))
+}`
+
+/**
  * Finds the matches of `query` as `observe` does, checks the one match in the order the build plan gives, and
  * returns the point to act at, the page it is on, and the visual viewport's scale. Once every check passes it arms
  * the input guard for the element, all in the same task as the hit test, so no page script runs between them.

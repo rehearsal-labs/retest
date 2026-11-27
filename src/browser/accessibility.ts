@@ -2,6 +2,7 @@ import type { WorldArgument, WorldScope } from './isolated-world.ts'
 import type { AriaRole } from '../protocol/aria-role.ts'
 import type { Deadline } from '../protocol/deadline.ts'
 import type { TextMatch } from '../protocol/locator.ts'
+import { ariaRoles } from '../protocol/aria-role.ts'
 import { s } from '../protocol/schema.ts'
 import { CdpProtocolError } from './cdp/errors.ts'
 import { request, sendOptions } from './cdp-results.ts'
@@ -56,6 +57,19 @@ export function chromeRolesFor(role: AriaRole): readonly string[] {
   return chromeRoles[role] ?? [role]
 }
 
+// Chrome's own names for roles, each with the WAI-ARIA role a role locator finds it by.
+const ariaSpellings: ReadonlyMap<string, AriaRole> = new Map(ariaRoles.flatMap((role) => (chromeRoles[role] ?? []).map((name): [string, AriaRole] => [name, role])))
+
+/**
+ * A role as Chrome's tree names it, written as `getByRole` takes it when Chrome names it its own way, so that a role
+ * locator by the role written finds the node; every other role is written as Chrome names it.
+ *
+ * @example ariaSpelling('image') // 'img'
+ */
+export function ariaSpelling(chromeRole: string): string {
+  return ariaSpellings.get(chromeRole) ?? chromeRole
+}
+
 /**
  * Asks Chrome's accessibility tree of the scope's document for the elements a query names, and makes each one an
  * object in the scope's world. Chrome computes every role and name. Nodes it marks as ignored are left out, such
@@ -94,12 +108,21 @@ async function frameElementsByRole(scope: WorldScope, frameId: string, query: Ro
 }
 
 async function resolveAll(scope: WorldScope, ids: readonly number[], deadline: Deadline): Promise<WorldArgument[]> {
-  const elements: WorldArgument[] = []
+  return (await resolveNodes(scope, ids, deadline)).flatMap((objectId) => (objectId === undefined ? [] : [{ objectId }]))
+}
+
+/**
+ * Makes each node Chrome's id names an object in the scope's world, in the order the ids come, or undefined for one
+ * that went away since it was read, or belongs to another document.
+ *
+ * @example await resolveNodes(scope, [311, 312], deadline) // ['object-1', undefined]
+ */
+export async function resolveNodes(scope: WorldScope, ids: readonly number[], deadline: Deadline): Promise<(string | undefined)[]> {
+  const objectIds: (string | undefined)[] = []
   for (let start = 0; start < ids.length; start += resolveBatch) {
-    const objectIds = await Promise.all(ids.slice(start, start + resolveBatch).map((id) => resolve(scope, id, deadline)))
-    elements.push(...objectIds.flatMap((objectId) => (objectId === undefined ? [] : [{ objectId }])))
+    objectIds.push(...(await Promise.all(ids.slice(start, start + resolveBatch).map((id) => resolve(scope, id, deadline)))))
   }
-  return elements
+  return objectIds
 }
 
 async function resolve({ session, context, objectGroup }: WorldScope, backendNodeId: number, deadline: Deadline): Promise<string | undefined> {

@@ -1,4 +1,4 @@
-import type { WebEngine } from '../browser/contract.ts'
+import type { NodePlace, WebEngine } from '../browser/contract.ts'
 import type { Observation } from '../protocol/commands.ts'
 import type { Failure } from '../protocol/failures.ts'
 import type { LocatorRecipe } from '../protocol/locator.ts'
@@ -15,7 +15,8 @@ import { keepsPlace, sameRecipe } from './identity.ts'
 // nothing, since another element can show it too. On a driver that keys elements, one read resolves the look's element
 // at its place and the recipe, and compares the two nodes. On a driver that cannot, the only recipe one read proves is
 // the look's own locator, when that read finds exactly one element: then the read of the look is the read of the
-// recipe, and both find the same node by construction.
+// recipe, and both find the same node by construction. A reference of a look at the whole page names a node the look
+// listed, and one read finds that node again and reads the recipe beside it, in its own document.
 
 /**
  * What keeps a recipe from being durable, as one usage failure, or undefined: a step that keeps a match by its place
@@ -48,7 +49,7 @@ export function keyedRecipeProblem({ look, element, lookRead, recipeRead, locato
     const message = `${ref} is stale: the element ${look.observationId} listed at place ${element} of ${describeLocator(look.locator)} is no longer there. Look again.`
     return { ...failure('usage', message), details: { refused: 'changed' } }
   }
-  const counted = countProblem(recipeRead.observation, locator, ref)
+  const counted = countProblem(recipeRead.observation.count, locator, ref)
   if (counted !== undefined) return counted
   if (recipeRead.keys[0] === key) return undefined
   const found = recipeRead.observation.items[0]
@@ -75,12 +76,31 @@ export function oneReadRecipeProblem({ look, element, fresh, locator, engine }: 
     const message = `Retest cannot tell whether ${describeLocator(locator)} finds the element ${ref} names: the ${engine} driver cannot compare two elements. On ${engine} a recipe from a reference is the locator of the look that listed it, and only when that look listed it alone. Look with ${describeLocator(locator)}, then ask for the recipe of the element that look lists.`
     return { ...failure('usage', message), details: { refused: 'unproven', engine } }
   }
-  return countProblem(fresh, locator, ref)
+  return countProblem(fresh.count, locator, ref)
 }
 
-function countProblem(found: Observation, locator: LocatorRecipe, ref: string): Failure | undefined {
+/** What one read of a node of a look at the whole page saw of a recipe: where the recipe's matches list the node. */
+export type TreeRecipeRead = { readonly observationId: string; readonly element: number; readonly place: NodePlace; readonly locator: LocatorRecipe }
+
+/**
+ * Whether one read proves that a recipe finds the element a reference of a look at the whole page names: in the read
+ * that found the node again, the recipe finds exactly one element, and it is that node. Undefined when it does; otherwise
+ * the refusal, as `keyedRecipeProblem` words it.
+ *
+ * @example treeRecipeProblem({ observationId: 'o2', element: 4, place: { place: 0, count: 2 }, locator: { by: 'role', role: 'button', name: 'Delete' } })?.details?.['refused'] // 'ambiguous'
+ */
+export function treeRecipeProblem({ observationId, element, place, locator }: TreeRecipeRead): Failure | undefined {
+  const ref = `${observationId}.e${element}`
+  const counted = countProblem(place.count, locator, ref)
+  if (counted !== undefined) return counted
+  if (place.place === 0) return undefined
+  const message = `${describeLocator(locator)} finds another element, and it is not the element ${ref} names. Showing the same text does not make two elements one.`
+  return { ...failure('usage', message), details: { refused: 'other-element' } }
+}
+
+function countProblem(count: number, locator: LocatorRecipe, ref: string): Failure | undefined {
   const described = describeLocator(locator)
-  if (found.count === 0) return { ...failure('not_found', `${described} finds no element, so it cannot name ${ref}.`), details: { refused: 'not-found' } }
-  if (found.count > 1) return { ...failure('ambiguous', `${described} finds ${found.count} elements. A durable recipe finds exactly one, so it cannot name ${ref}.`), details: { refused: 'ambiguous', count: found.count } }
+  if (count === 0) return { ...failure('not_found', `${described} finds no element, so it cannot name ${ref}.`), details: { refused: 'not-found' } }
+  if (count > 1) return { ...failure('ambiguous', `${described} finds ${count} elements. A durable recipe finds exactly one, so it cannot name ${ref}.`), details: { refused: 'ambiguous', count } }
   return undefined
 }

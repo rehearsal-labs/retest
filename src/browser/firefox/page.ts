@@ -54,6 +54,7 @@ import { Listeners } from '../listeners.ts'
 import { NavigationCauses } from '../navigation-causes.ts'
 import { NavigationTitles } from '../navigation-titles.ts'
 import { changeScript, guardScript, pageFactsFunction, pageLookFunction, readPageFunction } from '../page-scripts.ts'
+import { wholePageUnread } from '../page-tree.ts'
 import { originAndPath } from '../page-url.ts'
 import { readLocalStorage } from '../storage-state.ts'
 import { FirefoxFrameSource } from './capture.ts'
@@ -740,6 +741,8 @@ export class FirefoxPage implements WebSession, ElementIdentity {
         return this.#observePage(command.after, deadline)
       case 'observeLayout':
         return { ok: false, failure: layoutUnmeasured('Firefox') }
+      case 'observeTree':
+        return { ok: false, failure: wholePageUnread('Firefox') }
       case 'close':
         return this.#close(deadline, dispatch)
       case 'press':
@@ -1230,6 +1233,8 @@ export class FirefoxPage implements WebSession, ElementIdentity {
         return `read ${describeLocator(command.locator)}`
       case 'observePage':
         return readCommand
+      case 'observeTree':
+        return 'read the whole page'
       case 'observeLayout':
         return command.locator === undefined ? "measure the page's layout" : `measure ${describeLocator(command.locator)}`
       case 'close':

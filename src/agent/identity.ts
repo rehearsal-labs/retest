@@ -1,9 +1,9 @@
-import type { ElementIdentity, OwnedPage } from '../browser/contract.ts'
+import type { ElementIdentity, OwnedPage, TreeNodeIdentity } from '../browser/contract.ts'
 import type { LocatorRecipe } from '../protocol/locator.ts'
 import { isDeepStrictEqual } from 'node:util'
 import { locatorSteps } from '../protocol/locator.ts'
 
-export type { ElementIdentity, KeyedRead, KeyedReading } from '../browser/contract.ts'
+export type { ElementIdentity, KeyedRead, KeyedReading, NodePlace, NodePlacing, TreeNodeIdentity } from '../browser/contract.ts'
 
 // How an agent session tells one element from another. Text never does: two elements can show the same, and an app can
 // put another element showing the same in an element's place between two calls. Only a driver sees nodes, so a session
@@ -19,6 +19,16 @@ export type { ElementIdentity, KeyedRead, KeyedReading } from '../browser/contra
  */
 export function hasElementIdentity(page: OwnedPage): page is OwnedPage & ElementIdentity {
   return 'readElements' in page && typeof page.readElements === 'function' && 'dispatchTo' in page && typeof page.dispatchTo === 'function'
+}
+
+/**
+ * Whether a page's driver finds the elements of a look at the whole page again. Chromium's page does; Firefox's and
+ * WebKit's do not yet.
+ *
+ * @example hasTreeNodeIdentity(page) // true on a Chromium page
+ */
+export function hasTreeNodeIdentity(page: OwnedPage): page is OwnedPage & TreeNodeIdentity {
+  return 'placeTreeNode' in page && typeof page.placeTreeNode === 'function'
 }
 
 /**

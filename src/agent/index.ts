@@ -14,19 +14,25 @@ export type {
   AgentLook,
   AgentObserved,
   AgentObservedPage,
+  AgentObservedTree,
   AgentPageLook,
   AgentRecipe,
   AgentRenewed,
   AgentSavedState,
   AgentState,
   AgentTimeouts,
+  AgentTreeLook,
   CallOptions,
   LookedElement,
 } from './session.ts'
 export { describeElementRef, isElementRef, keptLooks } from './looks.ts'
 export type { ElementRef } from './looks.ts'
+export type { AgentTreeNode } from './page-tree.ts'
+export { treeNodeLimit, treeTextLimit } from '../protocol/page-tree.ts'
+export type { TreeNodePart } from '../protocol/page-tree.ts'
 export type { CheckIdentity } from './checks.ts'
-export { hasElementIdentity } from './identity.ts'
-export type { ElementIdentity, KeyedRead, KeyedReading } from './identity.ts'
+export { hasElementIdentity, hasTreeNodeIdentity } from './identity.ts'
+export type { ElementIdentity, KeyedRead, KeyedReading, NodePlace, NodePlacing, TreeNodeIdentity } from './identity.ts'
+export type { TreeNodeHandle } from '../protocol/page-tree.ts'
 export { driverLaunchers } from './targets.ts'
 export type { AgentLauncher, AgentLaunchers, AgentTarget } from './targets.ts'

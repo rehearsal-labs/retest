@@ -440,6 +440,7 @@ export class NativePageAdapter implements OwnedPage {
       return (await this.native.dispatch(command, timeoutMs, signal)).result
     }
     if (command.kind === 'observeLayout') return unsupported('Layout matchers measure a web page, and a native app has no page layout to measure, so Retest measured nothing.')
+    if (command.kind === 'observeTree') return unsupported("A native app's driver cannot look at a whole page yet, so Retest read nothing.")
     return unsupported(`${command.kind} is a web capability and is not available on a native app.`)
   }
   capture(timeoutMs: number): Promise<{ readonly ok: true; readonly capture: NativeCapture } | { readonly ok: false; readonly failure: Failure }> { return this.native.capture(timeoutMs) }

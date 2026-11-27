@@ -1,6 +1,7 @@
 import type { Observation } from '../protocol/commands.ts'
 import type { Failure } from '../protocol/failures.ts'
 import type { LocatorRecipe } from '../protocol/locator.ts'
+import type { TreeNodeHandle } from '../protocol/page-tree.ts'
 import { isDeepStrictEqual } from 'node:util'
 import { failure } from '../protocol/failures.ts'
 import { describeLocator } from '../protocol/locator.ts'
@@ -11,8 +12,10 @@ import { describeValue, isPlainObject } from '../protocol/schema.ts'
 // Each match it lists gets a reference that names the session, the look and the match's place in the list. A reference
 // is ephemeral: it is good only in the session that served its look, only while that look is kept, only on the document
 // the look read, and only while the page still lists, at its place, the element the look saw there (see `identity.ts`
-// for how that is known). A test keeps none of them: a saved test keeps a recipe, which a reference becomes only when a
-// read proves the recipe finds its element (see `recipes.ts`).
+// for how that is known). A look at the whole page serves references the same way, each naming an element of the page
+// by its place in the look's list of elements, which the page finds again when the reference is used. A test keeps none
+// of them: a saved test keeps a recipe, which a reference becomes only when a read proves the recipe finds its element
+// (see `recipes.ts`).
 
 /**
  * An element a look listed: the session that served the look, the look's id, and the element's place in the look's
@@ -25,9 +28,10 @@ export type ElementRef = { readonly sessionId: string; readonly observationId: s
 
 /**
  * Why a reference was refused: another session's, a look never served, one no longer kept, another document, a list
- * that changed or is shorter, or, on a driver that cannot hold an element, one of several elements or a place.
+ * that changed or is shorter, or, on a driver that cannot hold an element, one of several elements or a place; or an
+ * element of a look at the whole page that no locator finds, as one inside a closed shadow root.
  */
-export type RefRefusal = 'other-session' | 'unknown-look' | 'expired' | 'new-document' | 'changed' | 'no-element' | 'malformed' | 'unpinned'
+export type RefRefusal = 'other-session' | 'unknown-look' | 'expired' | 'new-document' | 'changed' | 'no-element' | 'malformed' | 'unpinned' | 'unlocated'
 
 /**
  * A look a session served: its id, the document it read (counted from 0 as the session's page opens new ones), the
@@ -45,6 +49,19 @@ export type ServedLook = {
 /** A reference resolved against its look: the look, and the element's place in its list. */
 export type ResolvedRef = { readonly ok: true; readonly look: ServedLook; readonly element: number } | { readonly ok: false; readonly failure: Failure }
 
+/**
+ * An element a look at the whole page listed, as the session keeps it: where the page finds it again, its role as the
+ * look wrote it, and its name as Chrome computed it, unredacted, when the look kept it whole. None of it leaves the
+ * session.
+ */
+export type TreeElement = { readonly node: TreeNodeHandle; readonly role: string; readonly name?: string }
+
+/** A look at the whole page a session served: its id, the document it read, and the elements it listed, in order. */
+export type ServedTree = { readonly observationId: string; readonly generation: number; readonly elements: readonly TreeElement[] }
+
+/** A reference resolved against its look at the whole page: the look, and the element's place in its list. */
+export type ResolvedTreeRef = { readonly ok: true; readonly tree: ServedTree; readonly element: number } | { readonly ok: false; readonly failure: Failure }
+
 /** How many looks a session keeps before the oldest expires with its references. */
 export const keptLooks = 32
 
@@ -59,8 +76,9 @@ const bornStale = -1
 export class SessionLooks {
   readonly sessionId: string
   readonly #limit: number
-  // Looks at a locator, and the ids of looks at the page itself, which list nothing, in the order they were served.
-  readonly #kept = new Map<string, ServedLook | 'page'>()
+  // Looks at a locator, looks at the whole page, and the ids of looks at the page itself, which list nothing, in the
+  // order they were served.
+  readonly #kept = new Map<string, ServedLook | ServedTree | 'page'>()
   #served = 0
   #generation = 0
 
@@ -94,6 +112,19 @@ export class SessionLooks {
     return look
   }
 
+  /**
+   * Keeps a look at the whole page the session is about to answer with, and gives it the session's next id, as `serve`
+   * does: one that saw the page open another document while it was taken is kept as stale.
+   */
+  serveTree(elements: readonly TreeElement[], startedOn: number): ServedTree {
+    this.#served += 1
+    const observationId = formatObservationId(this.#served)
+    const generation = startedOn === this.#generation ? startedOn : bornStale
+    const tree: ServedTree = { observationId, generation, elements: [...elements] }
+    this.#keep(observationId, tree)
+    return tree
+  }
+
   /** Gives a look at the page itself its id: it lists no element, so it hands out no reference. */
   servePage(): string {
     this.#served += 1
@@ -123,6 +154,8 @@ export class SessionLooks {
       if (number !== undefined && number <= this.#served) return refused('expired', `${named} names ${ref.observationId}, which has expired: a session keeps its last ${this.#limit} looks. Look again.`, ref)
       return refused('unknown-look', `${named} names ${ref.observationId}, which this session never served.`, ref)
     }
+    // The session resolves a reference of a look at the whole page through `resolveTree` before it comes here.
+    if ('elements' in look) return refused('unknown-look', `${named} names ${ref.observationId}, a look at the whole page, not a look at a locator.`, ref)
     if (look.generation !== this.#generation) {
       const when = look.generation === bornStale ? 'while it was taken' : 'since it was taken'
       return refused('new-document', `${named} is stale: the page opened another document ${when}, so ${ref.observationId} no longer names what is on it. Look again.`, ref)
@@ -134,7 +167,30 @@ export class SessionLooks {
     return { ok: true, look, element: ref.element }
   }
 
-  #keep(observationId: string, look: ServedLook | 'page'): void {
+  /**
+   * Resolves a reference to an element of a look at the whole page this session keeps, as `resolve` does one of a look
+   * at a locator: the look must have been taken on the document the page is on, and list an element at the reference's
+   * place. Undefined for every other reference, which `resolve` reads, whatever is wrong with it.
+   *
+   * @example looks.resolveTree({ sessionId: looks.sessionId, observationId: 'o2', element: 4 })?.ok // true while o2 is current
+   */
+  resolveTree(ref: unknown): ResolvedTreeRef | undefined {
+    if (!isElementRef(ref) || ref.sessionId !== this.sessionId) return undefined
+    const look = this.#kept.get(ref.observationId)
+    if (look === undefined || look === 'page' || !('elements' in look)) return undefined
+    const named = describeElementRef(ref)
+    if (look.generation !== this.#generation) {
+      const when = look.generation === bornStale ? 'while it was taken' : 'since it was taken'
+      return refused('new-document', `${named} is stale: the page opened another document ${when}, so ${ref.observationId} no longer names what is on it. Look again.`, ref)
+    }
+    if (ref.element >= look.elements.length) {
+      const listed = look.elements.length
+      return refused('no-element', `${named} names element ${ref.element}, and ${ref.observationId} listed ${listed} ${listed === 1 ? 'element' : 'elements'} of the whole page, counted from 0.`, ref)
+    }
+    return { ok: true, tree: look, element: ref.element }
+  }
+
+  #keep(observationId: string, look: ServedLook | ServedTree | 'page'): void {
     this.#kept.set(observationId, look)
     for (const oldest of this.#kept.keys()) {
       if (this.#kept.size <= this.#limit) break
@@ -205,7 +261,7 @@ function matches(count: number): string {
   return count === 1 ? '1 match' : `${count} matches`
 }
 
-function refused(reason: RefRefusal, message: string, ref?: ElementRef): ResolvedRef {
+function refused(reason: RefRefusal, message: string, ref?: ElementRef): { readonly ok: false; readonly failure: Failure } {
   const named = ref === undefined ? {} : { ref: `${ref.observationId}.e${ref.element}`, sessionId: ref.sessionId }
   return { ok: false, failure: { ...failure('usage', message), details: { refused: reason, ...named } } }
 }

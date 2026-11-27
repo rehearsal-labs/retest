@@ -273,6 +273,7 @@ export class FakePage implements OwnedPage {
       case 'setInputFiles':
       case 'setChooserFiles':
       case 'dragTo':
+      case 'observeTree':
         return { ok: false, failure: { class: 'unsupported', message: `The fake page cannot ${describeCommand(command)}.` } }
     }
     const testId = command.locator.by === 'testId' ? command.locator.value : undefined

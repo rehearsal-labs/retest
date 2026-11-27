@@ -10,6 +10,7 @@ if (unsupported === undefined) {
   await import('./agent-participants.test.ts')
   await import('./agent-capacity.test.ts')
   await import('./agent-identity.test.ts')
+  await import('./agent-tree.test.ts')
 } else {
   test('the agent session suites on Firefox', (t) => t.skip(unsupported))
 }

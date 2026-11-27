@@ -6,6 +6,7 @@ import { layoutLookSchema, type LayoutLook } from './layout.ts'
 import { describeLocator, emptyStepSchema, locatorRecipeSchema, stringLiteral, type EmptyStep, type LocatorRecipe } from './locator.ts'
 import { describeOptionChoice, describeOptionChoices, optionChoiceRecordSchema, type OptionChoiceRecord } from './option-choices.ts'
 import { pageFactsSchema, type PageFacts } from './page-facts.ts'
+import { treeObservationSchema, type TreeObservation } from './page-tree.ts'
 import { s, type Schema } from './schema.ts'
 import { screenshotLookSchema, type ScreenshotLook } from './screenshot.ts'
 import { describeScrollDelta } from './scroll-delta.ts'
@@ -27,7 +28,8 @@ export type GotoTarget = string | InboxLinkRef
  * the test passed a list, which only a
  * `<select multiple>` takes, even a list of one. `scroll` turns the mouse wheel by `x` and `y` CSS pixels, which
  * `scrollProblem` checks: at the element's centre, or without a locator at the viewport's. `hover` moves the mouse to
- * the element's centre. `observe` reads a locator's elements once, and `observePage` the page's address and title. `observeLayout`
+ * the element's centre. `observe` reads a locator's elements once, and `observePage` the page's address and title. `observeTree`
+ * reads the whole page once, as Chrome's accessibility tree has it, for an agent session. `observeLayout`
  * measures the page's layout once, with the one element `locator` finds and the one `other` finds, each when given,
  * and with how much of their words a container cuts off when `words` is set.
  * With `after`, a look first waits until the page's document has changed since `after.changes`, as the page counts
@@ -74,12 +76,13 @@ export type PageCommand =
    * before it in the same check, whose picture this one must match to have settled.
    */
   | { kind: 'observeScreenshot'; locator?: LocatorRecipe; name: string; threshold?: number; previous?: string; check?: true }
+  | { kind: 'observeTree' }
 
 /** What an `observe` waits for first: a change after the page's `changes` count, or `waitMs`, whichever comes first. */
 export type ObserveAfter = { changes: number; waitMs: number }
 
-/** The commands that act, as against the three that only look. */
-export type ActionKind = Exclude<PageCommand['kind'], 'observe' | 'observePage' | 'observeLayout' | 'observeScreenshot'>
+/** The commands that act, as against those that only look. */
+export type ActionKind = Exclude<PageCommand['kind'], 'observe' | 'observePage' | 'observeLayout' | 'observeScreenshot' | 'observeTree'>
 
 /** The actions that open a document in the page, as `goto` does, and answer with the address it ended on. */
 export type NavigationKind = Extract<ActionKind, 'goto' | 'reload' | 'goBack' | 'goForward'>
@@ -192,6 +195,8 @@ export type CommandResult =
       page?: PageFacts
     }
   | { ok: true; kind: 'observeScreenshot'; observation: ScreenshotLook; observationId?: string; sessionId?: string; page?: PageFacts }
+  /** The agent session that sent it serves the look's id and session itself. */
+  | { ok: true; kind: 'observeTree'; observation: TreeObservation; changes?: number; page?: PageFacts }
   | { ok: false; failure: Failure }
 
 const fillValueSchema: Schema<FillValue> = s.union([s.string(), secretRefSchema, inboxCodeRefSchema])
@@ -242,6 +247,7 @@ export const pageCommandSchema: Schema<PageCommand> = s.discriminatedUnion('kind
     previous: s.optional(s.string()),
     check: s.optional(s.literal(true)),
   }),
+  s.object({ kind: s.literal('observeTree') }),
 ])
 
 export const actionKindSchema: Schema<ActionKind> = s.enum([
@@ -338,6 +344,7 @@ export const commandResultSchema: Schema<CommandResult> = s.union([
     sessionId: s.optional(s.string()),
     page,
   }),
+  s.object({ ok: s.literal(true), kind: s.literal('observeTree'), observation: treeObservationSchema, changes: s.optional(s.number({ integer: true, min: 0 })), page }),
   s.object({ ok: s.literal(false), failure: failureSchema }),
 ])
 
@@ -401,6 +408,8 @@ export function describeCommand(command: PageCommand): string {
     }
     case 'observeScreenshot':
       return command.locator === undefined ? 'a picture of the page' : `a picture of ${describeLocator(command.locator)}`
+    case 'observeTree':
+      return 'a look at the whole page'
   }
 }
 

@@ -1062,7 +1062,7 @@ describe('commands', () => {
       {
         path: '$.kind',
         message:
-          'expected one of "goto", "reload", "goBack", "goForward", "fill", "click", "tap", "hover", "press", "select", "check", "uncheck", "scroll", "setInputFiles", "setChooserFiles", "dragTo", "swipe", "nativeKeyboard", "nativeAlert", "close", "observe", "observePage", "observeLayout", "observeScreenshot", received "drag"',
+          'expected one of "goto", "reload", "goBack", "goForward", "fill", "click", "tap", "hover", "press", "select", "check", "uncheck", "scroll", "setInputFiles", "setChooserFiles", "dragTo", "swipe", "nativeKeyboard", "nativeAlert", "close", "observe", "observePage", "observeLayout", "observeScreenshot", "observeTree", received "drag"',
       },
     ])
     assert.deepEqual(issues(pageCommandSchema, { kind: 'reload', url: '/' }), [{ path: '$.url', message: 'unknown key' }])

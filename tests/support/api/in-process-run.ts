@@ -108,6 +108,7 @@ export function pageWithText(text: string): Responder {
     if (command.kind === 'observePage') return { ok: true, kind: 'observePage', observation: { url: 'http://127.0.0.1:4173/', title: text } }
     if (command.kind === 'observeLayout') return { ok: false, failure: { class: 'unsupported', message: 'This fake page measures no layout.' } }
     if (command.kind === 'observeScreenshot') return { ok: false, failure: { class: 'unsupported', message: 'This fake page takes no pictures.' } }
+    if (command.kind === 'observeTree') return { ok: false, failure: { class: 'unsupported', message: 'This fake page reads no whole page.' } }
     if (command.kind === 'goto' || command.kind === 'reload' || command.kind === 'goBack' || command.kind === 'goForward') {
       return { ok: true, kind: command.kind, url: 'http://127.0.0.1:4173/' }
     }
