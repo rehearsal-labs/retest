@@ -103,18 +103,33 @@ export function secretVariables(secrets: ReadonlyMap<string, LoadedSecret>): str
  * is refused at once. The page checks its origin again as it types, since a page can move after its last
  * navigation was seen, so the fill carries the same origins. A native app's destination is its bundle id, which
  * `secretOrigins` must name exactly; no base URL stands for it. Every value read is taught to the redactor before
- * it goes anywhere.
+ * it goes anywhere. `hold` changes a secret while fills go on, as an agent host does when it learns one.
  */
 export class SecretFiller {
-  readonly #secrets: ReadonlyMap<string, ResolvedSecret>
-  readonly #declared: ReadonlyMap<string, LoadedSecret>
+  readonly #secrets: Map<string, ResolvedSecret>
+  // Each secret's origins beyond the apps' base URLs, the only part of a declaration a fill reads.
+  readonly #origins: Map<string, readonly string[]>
   readonly #redactor: Redactor
 
   constructor(secrets: ReadonlyMap<string, ResolvedSecret>, declared: ReadonlyMap<string, LoadedSecret>, redactor: Redactor) {
-    this.#secrets = secrets
-    this.#declared = declared
+    this.#secrets = new Map(secrets)
+    this.#origins = new Map([...declared].map(([name, { origins }]): [string, readonly string[]] => [name, origins]))
     this.#redactor = redactor
     for (const [name, secret] of secrets) if ('value' in secret && secret.value.length >= minSecretLength) redactor.learn(name, secret.value)
+  }
+
+  /**
+   * Holds `secret` under `name` from now on, in place of the value or source it held, and `origins` as the origins
+   * beyond the apps' base URLs it may be typed on, in place of those it had; a part left out stays as it was. A value is
+   * taught to the redactor at once, and a source's when a fill reads it. Each fill reads what stands when it begins.
+   */
+  hold(name: string, change: { readonly secret?: ResolvedSecret; readonly origins?: readonly string[] }): void {
+    const { secret, origins } = change
+    if (secret !== undefined) {
+      this.#secrets.set(name, secret)
+      if ('value' in secret && secret.value.length >= minSecretLength) this.#redactor.learn(name, secret.value)
+    }
+    if (origins !== undefined) this.#origins.set(name, [...origins])
   }
 
   async resolve(command: SecretFill, context: FillContext): Promise<FillResolution> {
@@ -122,7 +137,7 @@ export class SecretFiller {
     const secret = this.#secrets.get(name)
     if (secret === undefined) return refused('usage', `secret(${JSON.stringify(name)}) is not one of the config's secrets.`)
     if (context.bundleId !== undefined) return this.#resolveNative(command, secret, context.bundleId, context)
-    const declared = this.#declared.get(name)?.origins ?? []
+    const declared = this.#origins.get(name) ?? []
     const electron = context.target === 'electron'
     const allowedOrigins = electron ? [...new Set(declared.filter(isWebOrigin))] : [...new Set([...context.appOrigins, ...declared])]
     const located = await locateFill(context)
@@ -142,7 +157,7 @@ export class SecretFiller {
   // against, so the native page can refuse a fill that reaches another app.
   async #resolveNative(command: SecretFill, secret: ResolvedSecret, bundleId: string, context: FillContext): Promise<FillResolution> {
     const name = command.value.secret
-    const declared = this.#declared.get(name)?.origins ?? []
+    const declared = this.#origins.get(name) ?? []
     if (!declared.includes(bundleId)) return refused('not_actionable', wrongBundle(name, bundleId, declared), { bundleId })
     const value = await this.#read(name, secret, context)
     if (typeof value !== 'string') return { ok: false, failure: value }

@@ -1,4 +1,5 @@
 import type { BrowserCommand, DispatchedCommand, InputDispatch, NodePlacing, OwnedBrowser, OwnedPage, SessionIdentity, TreeNodeIdentity, WebEngine, WebRuntimeIdentity, WebSession } from '../browser/contract.ts'
+import type { ChromiumCaptureOptions } from '../browser/capture.ts'
 import type { UnwaitedDialog } from '../browser/dialogs.ts'
 import type { FrameSource } from '../media/capture.ts'
 import type { CommandResult, Observation, PageCommand } from '../protocol/commands.ts'
@@ -17,6 +18,7 @@ import type { ResourceLease } from '../runner/resources.ts'
 import type { SecretFiller } from '../runner/secrets.ts'
 import type { SessionLease } from '../runner/sessions.ts'
 import type { CheckIdentity, CheckOutcome } from './checks.ts'
+import type { AgentDiagnostics, SessionDiagnostics } from './diagnostics.ts'
 import type { ElementIdentity, KeyedRead } from './identity.ts'
 import type { ElementRef, ServedLook, ServedTree, TreeElement } from './looks.ts'
 import type { AgentTreeNode } from './page-tree.ts'
@@ -30,7 +32,7 @@ import { errorMessage, failure, failureSchema } from '../protocol/failures.ts'
 import { parseKey } from '../protocol/keys.ts'
 import { describeLocator, everyStep, locatorProblem } from '../protocol/locator.ts'
 import { selectCommandProblem } from '../protocol/option-choices.ts'
-import { isPlainObject, parse } from '../protocol/schema.ts'
+import { isPlainObject, parse, s } from '../protocol/schema.ts'
 import { scrollProblem } from '../protocol/scroll-delta.ts'
 import { maxTimeout } from '../protocol/timeouts.ts'
 import { originOf } from '../protocol/url.ts'
@@ -45,9 +47,10 @@ import { durableRecipeProblem, keyedRecipeProblem, oneReadRecipeProblem, treeRec
 // One agent session: an isolated browser context and its page, held for one owner on one named target and engine, with
 // a lease through the same resources table and session budget a test attempt draws on. It takes the commands a test's
 // page takes, through the same driver call, one action at a time; it reads looks as a test's parent serves them, each
-// with the session's id; it saves and restores sign-in state, gives frames of its page and runs a host's required checks.
-// Every text it hands back is redacted with every secret value the host has read. Its caller holds it through a lease
-// that every call renews: a caller that goes silent for the whole lease loses the session, as a worker that died would.
+// with the session's id; it saves and restores sign-in state, gives frames of its page, hands over what the page said
+// and asked for, and runs a host's required checks. Every text it hands back is redacted with every secret value the
+// host has read. Its caller holds it through a lease that every call renews: a caller that goes silent for the whole
+// lease loses the session, as a worker that died would.
 
 /** Where an action goes: a durable recipe, or an element a current look listed. */
 export type Locating = { readonly locator: LocatorRecipe; readonly ref?: undefined } | { readonly ref: ElementRef; readonly locator?: undefined }
@@ -146,6 +149,15 @@ export type AgentFramed = { readonly ok: true; readonly frame: AgentFrame } | { 
 export type AgentFrameSource = { readonly ok: true; readonly source: FrameSource } | { readonly ok: false; readonly failure: Failure }
 
 /**
+ * How a live frame source encodes its frames: `format`, `jpeg` unless `png` is asked; `quality`, a whole number from 0 to
+ * 100, for a JPEG, the browser's own when left out; and `maxWidth`, the most pixels wide a frame may be, the page's
+ * proportions kept, as wide as the page when left out. Chrome's driver encodes as asked; another refuses each by name.
+ */
+export type FrameOptions = { readonly format?: 'png' | 'jpeg'; readonly quality?: number; readonly maxWidth?: number }
+
+export type AgentDiagnosed = { readonly ok: true; readonly diagnostics: AgentDiagnostics } | { readonly ok: false; readonly failure: Failure }
+
+/**
  * Why a session ended: its holder ended it, it held its browser for its whole hold, its caller went silent for its whole
  * lease, its host stopped, or its browser was lost. `sessions` says when its budget's session came back: at once, or
  * only once its browser closed, as for a context that would not close.
@@ -181,7 +193,8 @@ export type AgentTimeouts = {
 /** What a session needs of the host that opened it. */
 export type SessionHost = {
   readonly redactor: Redactor
-  readonly secrets: SecretFiller | undefined
+  /** The host's secrets as they stand now, or undefined while it holds none. */
+  secrets(): SecretFiller | undefined
   readonly timeouts: AgentTimeouts
   readonly stopped: Promise<void>
   stopReason(): Failure | undefined
@@ -207,6 +220,8 @@ export type SessionParts = {
   readonly browser: OwnedBrowser
   readonly page: OwnedPage
   readonly lease: ResourceLease
+  /** What the page says and asks for, collected from before its first document, or why nothing is. */
+  readonly diagnostics: SessionDiagnostics
 }
 
 type Lane = 'act' | 'look'
@@ -214,6 +229,14 @@ type Running = { readonly lane: Lane; readonly stop: AbortController; readonly d
 
 // How long a command stopped by the session's end has to answer before the session closes its context anyway.
 const answerGraceMs = 1000
+
+const frameOptionsSchema = s.object({
+  format: s.optional(s.enum(['png', 'jpeg'])),
+  quality: s.optional(s.number({ integer: true, min: 0 })),
+  maxWidth: s.optional(s.number({ integer: true, min: 1 })),
+})
+// The best quality a JPEG can be asked for, as Chrome's screencast takes it.
+const bestQuality = 100
 
 // The commands an agent acts with; the two looks have calls of their own.
 const actionKinds: ReadonlySet<string> = new Set(['goto', 'reload', 'goBack', 'goForward', 'fill', 'click', 'hover', 'press', 'select', 'check', 'uncheck', 'scroll'])
@@ -229,10 +252,11 @@ const placeholderLocator: LocatorRecipe = { by: 'testId', value: 'reference' }
  * by the call's own time and by what is left of the session's hold, and never throws for a page or application
  * problem: the answer carries the failure. An action needs the session to itself; looks, checks and saving state may
  * run beside each other but not beside an action, and a call that would overlap is refused before the page is asked.
- * Frames are taken beside anything, since they send no input. Every call, and `renew`, renews the caller's lease; a
- * session that hears nothing for its whole lease, with no call running, ends. Ending stops whatever runs (input not
- * yet sent is never sent, and input already sent is not taken back), closes the context within the cleanup budget and
- * gives the lease back; a context that would not close keeps its session from the budget until its browser closes.
+ * Frames and diagnostics are taken beside anything, since they send no input. Every call, and `renew`, renews the
+ * caller's lease; a session that hears nothing for its whole lease, with no call running, ends. Ending stops whatever
+ * runs (input not yet sent is never sent, and input already sent is not taken back), closes the context within the
+ * cleanup budget and gives the lease back; a context that would not close keeps its session from the budget until its
+ * browser closes.
  */
 export class AgentSession {
   readonly identity: SessionIdentity
@@ -256,6 +280,7 @@ export class AgentSession {
   readonly #hold: Deadline
   readonly #running = new Set<Running>()
   readonly #sources = new Set<FrameSource>()
+  readonly #diagnostics: SessionDiagnostics
   readonly #listeners: (() => void)[] = []
   // Every dialog Retest answered on the session's page, and those not named in an answer yet.
   readonly #answeredDialogs: AgentDialog[] = []
@@ -285,6 +310,7 @@ export class AgentSession {
     this.#identity = hasElementIdentity(parts.page) ? parts.page : undefined
     this.#trees = hasTreeNodeIdentity(parts.page) ? parts.page : undefined
     this.#secrets = parts.secrets === undefined ? undefined : new Set(parts.secrets)
+    this.#diagnostics = parts.diagnostics
     this.#leaseMs = parts.leaseMs
     this.#hold = new Deadline(Math.min(parts.holdMs, maxTimeout))
     this.#listeners.push(
@@ -466,6 +492,9 @@ export class AgentSession {
       const resolved = this.#looks.resolve(ref)
       if (!resolved.ok) return resolved
       const { look, element } = resolved
+      // As for an action, a look whose locator's text has since become a secret's value is not read again.
+      const held = this.#secretLocatorProblem(look.locator)
+      if (held !== undefined) return { ok: false, failure: held }
       // The reference as it was resolved, so a caller that changes its own object meanwhile changes nothing here.
       const named: ElementRef = { sessionId: this.sessionId, observationId: look.observationId, element }
       const proven = look.keys === undefined ? await this.#oneReadRecipe(named, look, element, locator, deadline, signal) : await this.#keyedRecipe(named, look, element, locator, deadline, signal)
@@ -522,23 +551,53 @@ export class AgentSession {
 
   /**
    * The driver's own live frame source of this page, for the media process: frames as the driver encoded them, each
-   * with this session's identity. Refused by name on a driver that gives none. The session stops it as it ends.
+   * with this session's identity, encoded as `options` asks where the driver can. Refused by name on a driver that gives
+   * none, and on one that cannot encode as asked. The session stops it as it ends.
    */
-  frameSource(): AgentFrameSource {
+  frameSource(options: FrameOptions = {}): AgentFrameSource {
     const refusal = this.#refusal()
     if (refusal !== undefined) return { ok: false, failure: refusal }
     this.#renewLease()
+    const asked = frameOptionsProblem(options)
+    if (!asked.ok) return { ok: false, failure: asked.failure }
     const page = this.#page
     if (!hasFrameSource(page)) {
       return { ok: false, failure: { ...failure('unsupported', `The ${this.engine} driver gives no live frame source of a page. Take frames one at a time with frame().`), details: { engine: this.engine } } }
     }
+    const encoding = asked.options
+    // Only Chrome's driver encodes its frames as asked; another's would take the options and keep its own encoding.
+    if (encoding !== undefined && this.engine !== 'chromium') {
+      return { ok: false, failure: { ...failure('unsupported', `The ${this.engine} driver's live frames take no format, quality or width, so Retest gave no frame source. Leave the options out on this engine.`), details: { engine: this.engine } } }
+    }
     const { owner, sessionId } = this.identity
     const identity: RecordIdentity = { testId: owner.testId, attemptId: owner.attemptId, app: owner.app, sessionId }
-    const source = page.frameSource(identity)
+    const source = encoding === undefined ? page.frameSource(identity) : page.frameSource(identity, encoding)
     const availability = source.availability()
     if (!availability.available) return { ok: false, failure: { ...failure('unsupported', availability.reason), details: { engine: this.engine } } }
     this.#sources.add(source)
     return { ok: true, source }
+  }
+
+  /**
+   * What the page said and asked for since the last call, or since the session opened: its console messages, the errors
+   * it did not catch, and each request it sent with its answer or its failure, in the order the browser told of them,
+   * collected from before the page's first document. A caller that reads after each action sees what that action caused;
+   * an answer that comes later is in a later read, naming its request. At most `diagnosticEntryLimit` entries, the newest,
+   * and `entriesDropped` says how many older ones were left out. Redacted. Sends nothing to the page, and is taken beside
+   * any other call. Refused by name where the driver collects nothing.
+   */
+  diagnostics(): AgentDiagnosed {
+    const refusal = this.#refusal()
+    if (refusal !== undefined) return { ok: false, failure: refusal }
+    this.#renewLease()
+    const diagnostics = this.#diagnostics
+    if (!diagnostics.ok) return { ok: false, failure: this.#host.redactor.redactFailure(diagnostics.failure) }
+    const noConsole = diagnostics.collection.unavailable?.console
+    const noNetwork = diagnostics.collection.unavailable?.network
+    const redact = (text: string): string => this.#host.redactor.redact(text)
+    const unavailable = { ...(noConsole === undefined ? {} : { console: redact(noConsole) }), ...(noNetwork === undefined ? {} : { network: redact(noNetwork) }) }
+    const missing = noConsole === undefined && noNetwork === undefined ? {} : { unavailable }
+    return { ok: true, diagnostics: { sessionId: this.sessionId, ...diagnostics.log.read(), ...missing } }
   }
 
   /** Ends the session: stops what runs, closes the context and gives the lease back. A second call waits for the first. */
@@ -618,6 +677,9 @@ export class AgentSession {
     const resolved = this.#looks.resolve(asked)
     if (!resolved.ok) return resolved
     const { look, element } = resolved
+    // A look taken before its locator's text became a secret's value would read it again on the page; it is refused.
+    const held = this.#secretLocatorProblem(look.locator)
+    if (held !== undefined) return { ok: false, failure: held }
     // The reference as it was resolved, so a caller that changes its own object meanwhile changes nothing here.
     const ref: ElementRef = { sessionId: this.sessionId, observationId: look.observationId, element }
     const key = look.keys?.[element]
@@ -811,7 +873,7 @@ export class AgentSession {
     const { locator, value } = command
     if (typeof value === 'string') return { ok: true, command: { kind: 'fill', locator, value } }
     if (!('secret' in value)) return { ok: false, failure: failure('unsupported', 'An agent session holds no inbox, so Retest typed no code from one.') }
-    const secrets = this.#host.secrets
+    const secrets = this.#host.secrets()
     if (secrets === undefined) return { ok: false, failure: failure('usage', `secret(${JSON.stringify(value.secret)}) needs a host that holds secrets. This agent host holds none.`) }
     const allowed = this.#secrets
     if (allowed !== undefined && !allowed.has(value.secret)) {
@@ -910,6 +972,12 @@ export class AgentSession {
     const problems: string[] = []
     const stats = await bounded(Promise.all([...this.#sources].map((source) => source.stop(answerGraceMs))), timerMs(answerGraceMs * 2))
     if (stats.status !== 'done') problems.push(`A frame source of session ${this.sessionId} did not stop within ${answerGraceMs} ms.`)
+    const diagnostics = this.#diagnostics
+    try {
+      if (diagnostics.ok) diagnostics.collection.stop()
+    } catch (error) {
+      problems.push(`Collecting what the page of session ${this.sessionId} says did not stop: ${errorMessage(error)}`)
+    }
     await bounded(Promise.all([...this.#running].map((running) => running.done.promise)), answerGraceMs)
     for (const stop of this.#listeners) stop()
     const lost = ending.kind === 'lost' || !this.#browser.connected
@@ -1054,8 +1122,20 @@ function hasDispatch(page: OwnedPage): page is WebSession {
   return 'dispatch' in page && typeof page.dispatch === 'function'
 }
 
-function hasFrameSource(page: OwnedPage): page is WebSession & { frameSource(identity: RecordIdentity): FrameSource } {
+// The options reach only Chrome's driver, whose frame source takes them; the session never sends them to another.
+function hasFrameSource(page: OwnedPage): page is WebSession & { frameSource(identity: RecordIdentity, options?: ChromiumCaptureOptions): FrameSource } {
   return 'frameSource' in page && typeof page.frameSource === 'function'
+}
+
+// Frame options as the driver takes them, or undefined when none were asked for, or why they cannot be.
+function frameOptionsProblem(options: unknown): { ok: true; options?: ChromiumCaptureOptions } | { ok: false; failure: Failure } {
+  const parsed = parse(frameOptionsSchema, options)
+  if (!parsed.ok) return { ok: false, failure: failure('usage', `Frame options are { format?, quality?, maxWidth? }: ${parsed.issues.map((issue) => `${issue.path} ${issue.message}`).join('; ')}.`) }
+  const { format, quality, maxWidth } = parsed.value
+  if (quality !== undefined && quality > bestQuality) return { ok: false, failure: failure('usage', `A frame's quality is a whole number from 0 to ${bestQuality}, received ${quality}.`) }
+  if (quality !== undefined && format === 'png') return { ok: false, failure: failure('usage', "A frame's quality is a JPEG's; a PNG takes none.") }
+  if (format === undefined && quality === undefined && maxWidth === undefined) return { ok: true }
+  return { ok: true, options: { ...(format === undefined ? {} : { format }), ...(quality === undefined ? {} : { quality }), ...(maxWidth === undefined ? {} : { maxWidth }) } }
 }
 
 // How far a command's input got on a page that does not say: what its answer shows, and unknown where it shows nothing.

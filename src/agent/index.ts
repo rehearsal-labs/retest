@@ -1,11 +1,12 @@
 export { AgentHost, AgentHostError, defaultAgentTimeouts, hostOptionsProblem, lostBrowserGraceMs, openProblem } from './host.ts'
-export type { AgentHostClosed, AgentHostOptions, AgentOpened, AgentOpenRequest, AgentSecrets } from './host.ts'
+export type { AgentHostClosed, AgentHostOptions, AgentOpened, AgentOpenRequest, AgentSecretChange, AgentSecrets, AgentSecretSet } from './host.ts'
 export { AgentSession, readCommand } from './session.ts'
 export type {
   AgentAction,
   AgentCheck,
   AgentChecked,
   AgentCommand,
+  AgentDiagnosed,
   AgentEnded,
   AgentEnding,
   AgentFrame,
@@ -23,8 +24,11 @@ export type {
   AgentTimeouts,
   AgentTreeLook,
   CallOptions,
+  FrameOptions,
   LookedElement,
 } from './session.ts'
+export { diagnosticEntryLimit, diagnosticTextLimit } from './diagnostics.ts'
+export type { AgentDiagnostic, AgentDiagnostics } from './diagnostics.ts'
 export { describeElementRef, isElementRef, keptLooks } from './looks.ts'
 export type { ElementRef } from './looks.ts'
 export type { AgentTreeNode } from './page-tree.ts'

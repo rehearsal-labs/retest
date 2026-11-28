@@ -1,14 +1,19 @@
-import type { NewPageOptions, OwnedBrowser, OwnedPage, SessionIdentity, WebEngine } from '../browser/contract.ts'
+import type { NewPageOptions, OwnedBrowser, OwnedPage, ProxyOptions, SessionIdentity, WebEngine } from '../browser/contract.ts'
 import type { LoadedSecret } from '../config/loaded.ts'
+import type { DiagnosticCollection } from '../diagnostics/observations.ts'
+import type { Emulation } from '../protocol/emulation.ts'
 import type { Failure } from '../protocol/failures.ts'
 import type { ResolvedSecret } from '../runner/contract.ts'
 import type { ResourceLease, ResourceNeed } from '../runner/resources.ts'
 import type { SessionLease } from '../runner/sessions.ts'
+import type { SessionDiagnostics } from './diagnostics.ts'
 import type { AgentLaunchers, AgentTarget } from './targets.ts'
 import type { AgentState, AgentTimeouts, SessionHost } from './session.ts'
 import { randomUUID } from 'node:crypto'
 import { isAbsolute, join } from 'node:path'
 import { LaunchError } from '../browser/contract.ts'
+import { bypassProblem, readProxyServer } from '../config/read-apps.ts'
+import { emulationSchema } from '../protocol/emulation.ts'
 import { formatSessionId } from '../protocol/evidence.ts'
 import { errorMessage, failure, failureSchema } from '../protocol/failures.ts'
 import { isName } from '../protocol/names.ts'
@@ -24,19 +29,33 @@ import { acquireResources, compareNeeds, hostResources } from '../runner/resourc
 import { SecretFiller, secretValuesProblem } from '../runner/secrets.ts'
 import { SessionBudget } from '../runner/sessions.ts'
 import { timerMs } from '../runner/timer.ts'
+import { DiagnosticLog } from './diagnostics.ts'
 import { AgentSession } from './session.ts'
 import { driverLaunchers, runtimeIdentity, statedEngine } from './targets.ts'
 
 // An agent host: what an agent's sessions open in, as a run is what a test's attempts open in. It names the targets its
 // sessions may run on, launches each target's browser once with that engine's own driver and opens every session in a
 // new context of it, draws every session from the host's session budget, the same `SessionBudget` a test run draws
-// on, through the same resources table, and holds the secrets its sessions may type. It never runs one engine in
-// another's place. Opening never throws and never leaves anything held: whatever goes wrong after a session was granted
-// gives the grant back, once. A browser that starts after the host stopped waiting for it is closed as it arrives, and
-// a lost browser is closed a moment after its loss, through its own driver's close.
+// on, through the same resources table, and holds the secrets its sessions may type, which it may learn and change
+// while they run. It never runs one engine in another's place. Opening never throws and never leaves anything held:
+// whatever goes wrong after a session was granted gives the grant back, once. A browser that starts after the host
+// stopped waiting for it is closed as it arrives, and a lost browser is closed a moment after its loss, through its own
+// driver's close.
 
-/** Secrets a host holds for its sessions to type: each value or source by name, and the origins beyond a session's base URL where each may go. */
+/**
+ * Secrets a host holds for its sessions to type from its start: each value or source by name, and the origins beyond a
+ * session's base URL where each may go. `setSecret` adds and changes them later.
+ */
 export type AgentSecrets = { readonly values: Readonly<Record<string, ResolvedSecret>>; readonly origins?: Readonly<Record<string, readonly string[]>> }
+
+/**
+ * A change to one of a host's secrets: `secret`, the value or source it takes in place of the one it had, and `origins`,
+ * the origins beyond a session's base URL where it may be typed, in place of those it had. A part left out stays as it
+ * was; a secret the host does not hold yet needs `secret`.
+ */
+export type AgentSecretChange = { readonly secret?: ResolvedSecret; readonly origins?: readonly string[] }
+
+export type AgentSecretSet = { readonly ok: true } | { readonly ok: false; readonly failure: Failure }
 
 /**
  * How an agent host is made. `targets` are the browsers its sessions may run on, by name. `budget` is the session budget
@@ -60,9 +79,13 @@ export type AgentHostOptions = {
  * `app` is the part it plays and `purpose` what it is for, such as discovery or reproduction; both are names. It runs on
  * the host's `target`, which must run on `engine`. `state` is sign-in state a session of the same owner and app saved,
  * restored before the page loads anything; without it the context starts empty. `baseUrl` resolves relative addresses.
- * `locks` are named locks it holds while it is open. `secrets` names the host's secrets it may type; without it, every
- * one the host holds. `holdMs` is the longest it may stay open, at most the host's hold, and `waitMs` how long it waits
- * for a session from the budget, the setup budget by default.
+ * `viewport` is the size of the page's screen, in CSS pixels at a pixel ratio of 1; `emulation` is a whole screen in its
+ * place: a viewport, a pixel ratio, a touch screen, a mobile layout and a user agent, applied before the page loads
+ * anything. `proxy` sends every request of the session's context through a proxy, whose address holds no user name or
+ * password. A driver that cannot honour a part of either refuses the open by name, before any page loads. `locks` are
+ * named locks it holds while it is open. `secrets` names the host's secrets it may type; without it, every one the host
+ * holds, those it learns later included. `holdMs` is the longest it may stay open, at most the host's hold, and `waitMs`
+ * how long it waits for a session from the budget, the setup budget by default.
  */
 export type AgentOpenRequest = {
   readonly owner: string
@@ -72,6 +95,8 @@ export type AgentOpenRequest = {
   readonly engine: WebEngine
   readonly baseUrl?: string
   readonly viewport?: { readonly width: number; readonly height: number }
+  readonly emulation?: Emulation
+  readonly proxy?: ProxyOptions
   readonly state?: AgentState
   readonly locks?: readonly string[]
   readonly secrets?: readonly string[]
@@ -117,7 +142,7 @@ type Unopened = { readonly ok: false; readonly failure: Failure; readonly free?:
 // How long a call stopped by its own bound has to answer before Retest stops waiting for it.
 const graceMs = 1000
 
-const openKeys: ReadonlySet<string> = new Set(['owner', 'app', 'purpose', 'target', 'engine', 'baseUrl', 'viewport', 'state', 'locks', 'secrets', 'holdMs', 'waitMs'])
+const openKeys: ReadonlySet<string> = new Set(['owner', 'app', 'purpose', 'target', 'engine', 'baseUrl', 'viewport', 'emulation', 'proxy', 'state', 'locks', 'secrets', 'holdMs', 'waitMs'])
 const engines: readonly WebEngine[] = ['chromium', 'firefox', 'webkit']
 // An owner is a label a host writes, held to what a report line can show, as a test run's owner is.
 const longestOwner = 200
@@ -142,8 +167,8 @@ export class AgentHost {
   readonly #launchers: AgentLaunchers
   readonly #hidden: readonly string[]
   readonly #redactor = new Redactor()
-  readonly #secrets: SecretFiller | undefined
-  readonly #secretNames: ReadonlySet<string>
+  readonly #secrets: SecretFiller
+  readonly #secretNames: Set<string>
   readonly #locks = new SharedLocks()
   readonly #launches = new Map<string, Promise<Launched>>()
   readonly #gone = new Map<OwnedBrowser, Promise<void>>()
@@ -173,8 +198,30 @@ export class AgentHost {
     this.#timeouts = { ...defaultAgentTimeouts, ...definedTimeouts(options.timeouts) }
     this.#launchers = options.launchers ?? {}
     this.#hidden = [...(options.hiddenVariables ?? [])]
-    this.#secrets = options.secrets === undefined ? undefined : secretFiller(options.secrets, this.#redactor)
+    this.#secrets = secretFiller(options.secrets ?? { values: {} }, this.#redactor)
     this.#secretNames = new Set(Object.keys(options.secrets?.values ?? {}))
+  }
+
+  /**
+   * Holds a secret for the host's sessions to type from now on: a new one by `name`, or for one the host holds, a new value
+   * or source, new origins, or both. `origins` may widen or narrow where it is typed, down to none beyond a session's base
+   * URL. A value is taught to the redactor at once, so every answer from then on hides it, of a look taken before as much
+   * as of one taken after; a source's value is taught when a fill reads it. The next fill of the secret, in any session,
+   * uses what stands when that fill begins, and one already on its way keeps what stood when it began. A change it cannot
+   * make is refused, naming each problem without quoting a value, and changes nothing. Never throws.
+   *
+   * @example host.setSecret('password', { secret: { value: password }, origins: ['https://auth.example.com'] })
+   */
+  setSecret(name: string, change: AgentSecretChange): AgentSecretSet {
+    const problem = secretChangeProblem(name, change, this.#secretNames.has(name))
+    if (problem !== undefined) return { ok: false, failure: problem }
+    const { secret, origins } = change
+    // A value is copied, so a caller that changes its own object later changes nothing here; a source is called as given.
+    const given = secret === undefined ? {} : { secret: 'value' in secret ? { value: secret.value } : secret }
+    const where = origins === undefined ? {} : { origins: origins.map((origin) => readOrigin(origin) ?? origin) }
+    this.#secrets.hold(name, { ...given, ...where })
+    this.#secretNames.add(name)
+    return { ok: true }
   }
 
   /** Every session open or ending now, in the order they opened. */
@@ -284,6 +331,7 @@ export class AgentHost {
     const opened = await this.#page(browser, request, identity, setup)
     // A page that may still arrive keeps its session until it is closed or its browser goes.
     if (!opened.ok) return { ok: false, failure: opened.failure, ...(opened.late === undefined ? {} : { free: opened.late }) }
+    const diagnostics = await this.#diagnostics(opened.page, target.engine, setup)
     let session: AgentSession
     try {
       session = new AgentSession({
@@ -301,8 +349,10 @@ export class AgentHost {
         browser,
         page: opened.page,
         lease,
+        diagnostics,
       })
     } catch (error) {
+      if (diagnostics.ok) diagnostics.collection.stop()
       const disposed = await bounded(disposing(opened.page, this.#timeouts.cleanup), timerMs(this.#timeouts.cleanup + graceMs))
       const free = disposed.status === 'done' ? undefined : this.#gone.get(browser)
       return { ok: false, failure: failure('setup_failed', `Session ${sessionId} could not start on its page: ${errorMessage(error)}`), ...(free === undefined ? {} : { free }) }
@@ -341,7 +391,7 @@ export class AgentHost {
   #sessionHost(): SessionHost {
     return {
       redactor: this.#redactor,
-      secrets: this.#secrets,
+      secrets: () => (this.#secretNames.size === 0 ? undefined : this.#secrets),
       timeouts: this.#timeouts,
       stopped: this.#stopped.promise,
       stopReason: () => this.#stopReason,
@@ -447,13 +497,16 @@ export class AgentHost {
     return undefined
   }
 
-  // A new context of the browser, with the state, base URL and viewport asked for. A page that arrives after Retest
-  // stopped waiting is closed as it arrives, and `late` settles once it is.
+  // A new context of the browser, with the state, base URL, screen and proxy asked for. A driver that cannot honour the
+  // screen or the proxy refuses the page by name before it opens one. A page that arrives after Retest stopped waiting is
+  // closed as it arrives, and `late` settles once it is.
   async #page(browser: OwnedBrowser, request: AgentOpenRequest, identity: SessionIdentity, timeoutMs: number): Promise<{ ok: true; page: OwnedPage } | { ok: false; failure: Failure; late?: Promise<void> }> {
+    const emulation = screenOf(request)
     const options: NewPageOptions = {
       ...(request.baseUrl === undefined ? {} : { baseUrl: request.baseUrl }),
       ...(request.state === undefined ? {} : { storageState: request.state.storage }),
-      ...(request.viewport === undefined ? {} : { emulation: { viewport: { width: request.viewport.width, height: request.viewport.height }, deviceScaleFactor: 1, touch: false, isMobile: false } }),
+      ...(emulation === undefined ? {} : { emulation }),
+      ...(request.proxy === undefined ? {} : { proxy: contextProxy(request.proxy) }),
     }
     const opening = browser.newPage(options, timeoutMs)
     const opened = await bounded(opening, timerMs(timeoutMs + graceMs), this.#stopped.promise)
@@ -475,6 +528,28 @@ export class AgentHost {
     }
     return { ok: true, page }
   }
+
+  // Starts collecting what the page says and asks for before it loads anything, so the session's first read covers its
+  // first document. A page whose driver collects nothing, or whose collection does not start, still opens, and each read
+  // of its session says why it has nothing. A collection that starts after Retest stopped waiting is stopped at once.
+  async #diagnostics(page: OwnedPage, engine: WebEngine, timeoutMs: number): Promise<SessionDiagnostics> {
+    if (page.collectDiagnostics === undefined) {
+      return { ok: false, failure: { ...failure('unsupported', `The ${engine} driver collects nothing a page says or asks for, so this session has no diagnostics.`), details: { engine } } }
+    }
+    const log = new DiagnosticLog(this.#redactor)
+    let starting: Promise<DiagnosticCollection>
+    try {
+      starting = Promise.resolve(page.collectDiagnostics(log, timeoutMs))
+    } catch (error) {
+      return { ok: false, failure: failure('setup_failed', `Retest could not start collecting what the page says and asks for: ${errorMessage(error)}`) }
+    }
+    const started = await bounded(starting, timerMs(timeoutMs + graceMs), this.#stopped.promise)
+    if (started.status === 'done') return { ok: true, log, collection: started.value }
+    starting.then((late) => late.stop(), () => undefined)
+    if (started.status === 'failed') return { ok: false, failure: failure('setup_failed', `Retest could not start collecting what the page says and asks for: ${errorMessage(started.error)}`) }
+    if (started.status === 'stopped') return { ok: false, failure: this.#stopReason ?? failure('interrupted', 'The agent host was stopped.') }
+    return { ok: false, failure: failure('setup_failed', `Retest could not start collecting what the page says and asks for: the page did not answer within ${timeoutMs} ms.`) }
+  }
 }
 
 /**
@@ -495,12 +570,15 @@ export function openProblem(request: unknown, targets: ReadonlyMap<string, Agent
     const value = request[key]
     if (typeof value !== 'string' || !isName(value)) problems.push(`${key}: expected a name of letters, digits, "_" and "-" that starts with a letter, received ${describeValue(value)}`)
   }
-  const { target, engine, baseUrl, viewport, state, locks, secrets, holdMs, waitMs } = request
+  const { target, engine, baseUrl, viewport, emulation, proxy, state, locks, secrets, holdMs, waitMs } = request
   if (typeof engine !== 'string' || !engines.some((each) => each === engine)) problems.push(`engine: expected chromium, firefox or webkit, received ${describeValue(engine)}`)
   if (typeof target !== 'string') problems.push(`target: expected one of the host's targets (${[...targets.keys()].join(', ')}), received ${describeValue(target)}`)
   else if (!targets.has(target)) problems.push(`target: the host has no target ${JSON.stringify(target)}; it has ${[...targets.keys()].join(', ')}`)
   if (baseUrl !== undefined && (typeof baseUrl !== 'string' || !isWebUrl(URL.parse(baseUrl)))) problems.push(`baseUrl: expected an http or https address, received ${describeValue(baseUrl)}`)
   if (viewport !== undefined && !isViewport(viewport)) problems.push(`viewport: expected { width, height } in whole CSS pixels from 1, received ${describeValue(viewport)}`)
+  if (viewport !== undefined && emulation !== undefined) problems.push('emulation: emulation already sets the screen, so give viewport or emulation, not both')
+  if (emulation !== undefined) problems.push(...emulationProblems(emulation))
+  if (proxy !== undefined) problems.push(...proxyProblems(proxy))
   if (state !== undefined) problems.push(...stateProblems(state))
   if (locks !== undefined && (!Array.isArray(locks) || locks.some((lock) => typeof lock !== 'string' || !isName(lock)) || new Set(locks).size !== locks.length)) problems.push(`locks: expected different lock names, received ${describeValue(locks)}`)
   if (secrets !== undefined && (!Array.isArray(secrets) || secrets.some((name) => typeof name !== 'string' || !isName(name)) || new Set(secrets).size !== secrets.length)) problems.push(`secrets: expected different names of the host's secrets, received ${describeValue(secrets)}`)
@@ -584,6 +662,79 @@ function stateProblems(state: unknown): string[] {
   if (!storage.ok) problems.push(`state.storage: ${storage.issues.map((issue) => `${issue.path} ${issue.message}`).join('; ')}`)
   if (typeof state['savedFrom'] !== 'string' || typeof state['savedAt'] !== 'string' || typeof state['owner'] !== 'string' || typeof state['app'] !== 'string') problems.push('state: expected savedFrom, savedAt, owner and app, as a session saves them')
   return problems
+}
+
+// A screen of the open request's own, read as a config reads one: a pixel ratio above 0, and a user agent with text in it.
+function emulationProblems(emulation: unknown): string[] {
+  const parsed = parse(emulationSchema, emulation)
+  if (!parsed.ok) return [`emulation: ${parsed.issues.map((issue) => `${issue.path} ${issue.message}`).join('; ')}`]
+  const { deviceScaleFactor, userAgent } = parsed.value
+  return [
+    ...(deviceScaleFactor > 0 ? [] : [`emulation.deviceScaleFactor: expected a number above 0, received ${deviceScaleFactor}`]),
+    ...(userAgent === undefined || userAgent.trim() !== '' ? [] : ['emulation.userAgent: expected a user agent, received an empty one']),
+  ]
+}
+
+// A proxy's address may hold a password, so no problem quotes it.
+function proxyProblems(proxy: unknown): string[] {
+  if (!isPlainObject(proxy)) return [`proxy: expected { server, bypass }, received ${proxy === null ? 'null' : typeof proxy}`]
+  const problems: string[] = []
+  for (const key of Object.keys(proxy)) if (key !== 'server' && key !== 'bypass' && proxy[key] !== undefined) problems.push(`proxy.${key}: unknown key`)
+  const { server, bypass } = proxy
+  if (typeof server !== 'string') problems.push(`proxy.server: expected a proxy address such as http://127.0.0.1:8080, received ${typeof server}`)
+  else {
+    const read = readProxyServer(server)
+    if (!read.ok) problems.push(`proxy.server: ${read.problem}`)
+  }
+  if (!Array.isArray(bypass)) problems.push("proxy.bypass: expected a list of rules, such as ['<-loopback>'], or [] for none")
+  else {
+    const rules: readonly unknown[] = bypass
+    for (const [index, rule] of rules.entries()) {
+      const problem = typeof rule === 'string' ? bypassProblem(rule) : `expected a rule such as localhost or *.internal, received ${describeValue(rule)}`
+      if (problem !== undefined) problems.push(`proxy.bypass.${index}: ${problem}`)
+    }
+  }
+  return problems
+}
+
+// The screen the open asks for: its own emulation, or a viewport alone at a pixel ratio of 1, with no touch screen and no
+// mobile layout. A copy, so a caller that changes its own object later changes nothing here.
+function screenOf(request: AgentOpenRequest): Emulation | undefined {
+  const { emulation, viewport } = request
+  if (emulation !== undefined) {
+    const { userAgent } = emulation
+    const agent = userAgent === undefined ? {} : { userAgent }
+    return { viewport: { width: emulation.viewport.width, height: emulation.viewport.height }, deviceScaleFactor: emulation.deviceScaleFactor, touch: emulation.touch, isMobile: emulation.isMobile, ...agent }
+  }
+  if (viewport === undefined) return undefined
+  return { viewport: { width: viewport.width, height: viewport.height }, deviceScaleFactor: 1, touch: false, isMobile: false }
+}
+
+// The proxy as the context takes it: its address as Retest keeps it, its scheme, host and port, and its bypass rules.
+function contextProxy(proxy: ProxyOptions): ProxyOptions {
+  const read = readProxyServer(proxy.server)
+  return { server: read.ok ? read.server : proxy.server, bypass: [...proxy.bypass] }
+}
+
+// What is wrong with a change to a host's secret, as one usage failure, or undefined. No problem quotes a value.
+function secretChangeProblem(name: unknown, change: unknown, held: boolean): Failure | undefined {
+  if (typeof name !== 'string' || !isName(name)) return failure('usage', `setSecret: a secret's name is letters, digits, "_" and "-", starting with a letter, received ${describeValue(name)}.`)
+  const named = `setSecret(${JSON.stringify(name)})`
+  if (!isPlainObject(change)) return failure('usage', `${named}: expected { secret?, origins? }, received ${change === null ? 'null' : typeof change}.`)
+  const problems: string[] = []
+  for (const key of Object.keys(change)) if (key !== 'secret' && key !== 'origins' && change[key] !== undefined) problems.push(`${key}: unknown key`)
+  const { secret, origins } = change
+  if (secret === undefined && origins === undefined) problems.push('give the secret, its origins, or both')
+  else if (secret === undefined && !held) problems.push(`the host holds no secret ${JSON.stringify(name)} yet, so give its value or its source in secret`)
+  if (secret !== undefined) {
+    const value = isPlainObject(secret) ? secret['value'] : undefined
+    const short = typeof value === 'string' ? secretValuesProblem(new Map([[name, { value }]])) : undefined
+    if (short !== undefined) problems.push(short.message)
+    else if (typeof value !== 'string' && (!isPlainObject(secret) || typeof secret['read'] !== 'function')) problems.push('secret: expected { value } or { read }')
+  }
+  if (origins !== undefined && (!Array.isArray(origins) || origins.some((origin) => typeof origin !== 'string' || readOrigin(origin) === undefined))) problems.push('origins: expected http or https origins')
+  if (problems.length === 0) return undefined
+  return failure('usage', problems.length === 1 ? `${named}: ${problems[0]}.` : `${named} has ${problems.length} problems:\n${problems.map((each) => `  ${each}`).join('\n')}`)
 }
 
 function isViewport(value: unknown): boolean {

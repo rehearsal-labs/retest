@@ -416,19 +416,32 @@ function loadProxy(proxy: ParsedProxy, path: Path, problems: Problems): LoadedPr
 }
 
 function proxyServer(text: string, path: Path, problems: Problems): string | undefined {
-  const url = URL.parse(text)
-  if (url !== null && (url.username !== '' || url.password !== '')) {
-    problems.add(path, 'holds a user name or password, and Retest does not sign in to a proxy. Give the address alone')
-    return undefined
-  }
-  const bare = url !== null && (url.pathname === '' || url.pathname === '/') && url.search === '' && url.hash === ''
-  if (url !== null && bare && url.hostname !== '' && proxySchemes.includes(url.protocol)) return `${url.protocol}//${url.host}`
-  problems.add(path, 'expected a proxy address such as http://127.0.0.1:8080: the scheme http, https, socks4 or socks5, and a host')
+  const read = readProxyServer(text)
+  if (read.ok) return read.server
+  problems.add(path, read.problem)
   return undefined
 }
 
-// Chrome takes the rules as one list joined with ";".
-function bypassProblem(rule: string): string | undefined {
+/**
+ * A proxy's address as Retest keeps it, its scheme, host and port, or the problem with it. The problem never quotes the
+ * address, which may hold a password.
+ *
+ * @example readProxyServer('http://127.0.0.1:8080/') // { ok: true, server: 'http://127.0.0.1:8080' }
+ */
+export function readProxyServer(text: string): { ok: true; server: string } | { ok: false; problem: string } {
+  const url = URL.parse(text)
+  if (url !== null && (url.username !== '' || url.password !== '')) return { ok: false, problem: 'holds a user name or password, and Retest does not sign in to a proxy. Give the address alone' }
+  const bare = url !== null && (url.pathname === '' || url.pathname === '/') && url.search === '' && url.hash === ''
+  if (url !== null && bare && url.hostname !== '' && proxySchemes.includes(url.protocol)) return { ok: true, server: `${url.protocol}//${url.host}` }
+  return { ok: false, problem: 'expected a proxy address such as http://127.0.0.1:8080: the scheme http, https, socks4 or socks5, and a host' }
+}
+
+/**
+ * The problem with one of a proxy's bypass rules, or undefined. Chrome takes the rules as one list joined with ";".
+ *
+ * @example bypassProblem('a;b') // 'expected one rule, received "a;b". List each rule on its own'
+ */
+export function bypassProblem(rule: string): string | undefined {
   if (rule.includes(';')) return `expected one rule, received ${describeValue(rule)}. List each rule on its own`
   if (rule.trim() === '') return `expected a rule such as localhost or *.internal, received ${describeValue(rule)}`
   return undefined

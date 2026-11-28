@@ -1,4 +1,6 @@
+import type { ChromiumCaptureOptions } from '../../src/browser/capture.ts'
 import type { BrowserCommand, DispatchedCommand, InputDispatch, LaunchOptions, NewPageOptions, NodePlacing, OwnedBrowser, OwnedPage, PageNavigation, PageReading, TextQuery, TreeNodeIdentity, WebRuntimeIdentity } from '../../src/browser/contract.ts'
+import type { DiagnosticCollection, DiagnosticSink } from '../../src/diagnostics/observations.ts'
 import type { CaptureAvailability, CaptureStart, CaptureStats, FrameSource } from '../../src/media/capture.ts'
 import type { CommandResult, Observation } from '../../src/protocol/commands.ts'
 import type { Failure } from '../../src/protocol/failures.ts'
@@ -9,6 +11,7 @@ import type { StorageState } from '../../src/protocol/storage-state.ts'
 import type { ElementIdentity, KeyedReading } from '../../src/agent/identity.ts'
 import type { AgentLauncher } from '../../src/agent/targets.ts'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { BrowserError } from '../../src/browser/browser-error.ts'
 import { failureSchema } from '../../src/protocol/failures.ts'
 import { pageTextHolds } from '../../src/protocol/host-check.ts'
 import { describeLocator, locatorSteps } from '../../src/protocol/locator.ts'
@@ -53,6 +56,12 @@ export type AgentFakeOptions = {
   identity?: boolean
   /** Pages also look at the whole page and find its elements again, keyed as `identity` keys them. */
   tree?: boolean
+  /** `newPage` refuses the options this names a problem with, as a driver that cannot honour them does. */
+  refuses?: (options: NewPageOptions) => Failure | undefined
+  /** Pages collect what they say and ask for into the sink a session's host gives them. */
+  diagnostics?: boolean
+  /** With `diagnostics`, the collection has no source for console messages, for this reason. */
+  consoleUnavailable?: string
 }
 
 // Each element object is one node; its key names it and no other, for the test's whole life.
@@ -313,14 +322,35 @@ export class AgentTreePage extends AgentKeyedPage implements TreeNodeIdentity {
   }
 }
 
-/** A page whose driver gives a frame source, as Chromium's does. */
+/** A page whose driver gives a frame source, as Chromium's does, and keeps the encoding each source was asked for. */
 export class AgentFramedPage extends AgentFakePage {
   readonly sources: FakeFrameSource[] = []
+  readonly encodings: (ChromiumCaptureOptions | undefined)[] = []
 
-  frameSource(identity: RecordIdentity): FrameSource {
+  frameSource(identity: RecordIdentity, options?: ChromiumCaptureOptions): FrameSource {
     const source = new FakeFrameSource(identity)
     this.sources.push(source)
+    this.encodings.push(options)
     return source
+  }
+}
+
+/** A page whose driver collects what it says and asks for: a test feeds the sink the host gave it. */
+export class AgentDiagnosedPage extends AgentFakePage {
+  sink: DiagnosticSink | undefined
+  stopped = 0
+
+  async collectDiagnostics(sink: DiagnosticSink): Promise<DiagnosticCollection> {
+    this.sink = sink
+    const covered = { covered: ['top_level_document' as const], notCovered: [] }
+    const reason = this.browser.options.consoleUnavailable
+    return {
+      scope: { engine: 'chromium', source: 'page_target', console: covered, network: covered },
+      ...(reason === undefined ? {} : { unavailable: { console: reason } }),
+      stop: () => {
+        this.stopped += 1
+      },
+    }
   }
 }
 
@@ -379,9 +409,19 @@ export class AgentFakeBrowser implements OwnedBrowser {
   async newPage(options: NewPageOptions): Promise<AgentFakePage> {
     await this.options.holdOpening
     if (!this.connected) throw new Error('The fake browser is not connected.')
-    const page = this.options.tree === true ? new AgentTreePage(this, options) : this.options.identity === true ? new AgentKeyedPage(this, options) : this.options.frameSource === true ? new AgentFramedPage(this, options) : new AgentFakePage(this, options)
+    const refusal = this.options.refuses?.(options)
+    if (refusal !== undefined) throw new BrowserError(refusal)
+    const page = this.#pageFor(options)
     this.pages.push(page)
     return page
+  }
+
+  #pageFor(options: NewPageOptions): AgentFakePage {
+    if (this.options.tree === true) return new AgentTreePage(this, options)
+    if (this.options.identity === true) return new AgentKeyedPage(this, options)
+    if (this.options.frameSource === true) return new AgentFramedPage(this, options)
+    if (this.options.diagnostics === true) return new AgentDiagnosedPage(this, options)
+    return new AgentFakePage(this, options)
   }
 
   onDisconnect(listener: (reason: string) => void): () => void {
