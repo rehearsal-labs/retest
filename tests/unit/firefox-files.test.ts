@@ -72,6 +72,16 @@ test('a picker no input opened is refused by name, and a released arm leaves the
   assert.equal(result.ok ? undefined : result.failure.class, 'not_actionable')
 })
 
+test('a caught picker that will get no files is let go, since Firefox closed it as it opened, and one let go cannot be closed again', async () => {
+  const choosers = new FirefoxFileChoosers()
+  const arm = choosers.armFileChooser()
+  choosers.opened('tab-1', 'input-1', false)
+  const caught = await arm.opened
+  assert.deepEqual(choosers.cancel(caught.id), { ok: true })
+  assert.deepEqual(choosers.cancel(caught.id), { ok: false, failure: { class: 'usage', message: 'Could not close the file picker: it is not a picker this page caught.' } })
+  assert.deepEqual(choosers.cancel('chooser-9'), { ok: false, failure: { class: 'usage', message: 'Could not close the file picker: it is not a picker this page caught.' } })
+})
+
 test("a download of the page, of a frame inside it, of a page it opened and of that page's frame is told where it began", async () => {
   const { root, staging, folder } = folders()
   const downloads = new FirefoxDownloads({ client, userContext: 'user-1', context: 'tab-1', staging, folder, onListenerError: (error) => assert.fail(String(error)) })

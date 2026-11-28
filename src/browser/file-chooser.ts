@@ -1,6 +1,6 @@
 import type { PendingNavigation } from './actionability.ts'
 import type { CdpSession } from './cdp/session.ts'
-import type { CaughtChooser, ChooserArm, ResolvedInputFiles } from './contract.ts'
+import type { CaughtChooser, ChooserArm, RequestResult, ResolvedInputFiles } from './contract.ts'
 import type { Dispatch } from './dispatch.ts'
 import type { IsolatedWorld } from './isolated-world.ts'
 import type { CommandResult } from '../protocol/commands.ts'
@@ -25,7 +25,8 @@ import { locatorHelpers, pageFactsFunction, pinnedReadHelper } from './page-scri
 // File inputs, and the operating system's file picker, on a Chromium page. Files reach an input through
 // DOM.setFileInputFiles, which sets them as a person's choice in the picker would and fires the input's own `input` and
 // `change` events. The picker is never shown: every page catches each one it opens, and gives it to the test that armed
-// for it, or cancels it, so the page hears `cancel` as when a person closes it.
+// for it, or cancels it, so the page hears `cancel` as when a person closes it. A caught picker that will get no files
+// is closed after, as `FileChoosers.cancel` says.
 
 const interceptMethod = 'Page.setInterceptFileChooserDialog'
 const openedSchema = s.object({ frameId: s.string(), mode: s.enum(['selectSingle', 'selectMultiple']), backendNodeId: s.optional(s.number({ integer: true })) })
@@ -120,6 +121,11 @@ const listenFunction = `function listenForChange() {
   globalThis.retestFilesHeard = null
   globalThis.retestFilesListener = heard
   addEventListener('change', heard, true)
+}`
+
+// The event a person closing a picker makes its input fire, bubbling as the browser's own does.
+const cancelFunction = `function cancelPicker() {
+  this.dispatchEvent(new Event('cancel', { bubbles: true }))
 }`
 
 const readBackFunction = `function readFiles() {
@@ -250,6 +256,32 @@ export class FileChoosers {
       return await giveFiles({ session, objectId, command, deadline, dispatch })
     } finally {
       releaseGroup(session, objectGroup)
+    }
+  }
+
+  /**
+   * Closes a picker this page caught that will get no files, so the page hears `cancel` from its input as when a person
+   * closes a picker, and lets it go first, so nothing gives it files after. The browser closes a picker nobody waited
+   * for itself, as it opens, through the interception's `cancel`; Chromium's protocol has no command that closes one it
+   * already caught, so the `cancel` is fired from Retest's world of the input's frame, through the session that reaches
+   * that frame, and the page reads it as an event whose isTrusted is false. A picker this page did not catch, or whose
+   * input or frame is gone, fails, and no `cancel` is fired.
+   */
+  async cancel(chooser: string, world: IsolatedWorld, deadline: Deadline): Promise<RequestResult> {
+    const caught = this.#caught.get(chooser)
+    const described = 'close the file picker'
+    if (caught === undefined) return { ok: false, failure: { class: 'usage', message: `Could not ${described}: it is not a picker this page caught, so Retest fired no cancel.` } }
+    this.#caught.delete(chooser)
+    const context = await this.#worldOf(caught, world, deadline)
+    if (context === undefined) return { ok: false, failure: { class: 'not_actionable', message: `Could not ${described}: the frame its input is in is gone from the page, so Retest fired no cancel.` } }
+    const objectGroup = `retest-cancel-${chooser}`
+    try {
+      const objectId = await this.#resolve(caught, context, objectGroup, deadline)
+      if (objectId === undefined) return { ok: false, failure: { class: 'not_actionable', message: `Could not ${described}: the input it opened for is gone from the page, so Retest fired no cancel.` } }
+      await caught.session.send('Runtime.callFunctionOn', { objectId, functionDeclaration: cancelFunction }, sendOptions(deadline))
+      return { ok: true }
+    } finally {
+      releaseGroup(caught.session, objectGroup)
     }
   }
 

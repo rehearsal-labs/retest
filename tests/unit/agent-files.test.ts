@@ -18,7 +18,8 @@ import { agentFakeLauncher, settle } from './agent-fakes.ts'
 // new context, each download is told until a read has told how it ended, redacted when read, bounded, and stopped with
 // the session, and a session without a folder or a driver without downloads is refused by name; a file input and a file
 // picker take absolute paths, checked as the runner checks a test's, each refusal naming the path and sending nothing,
-// a picker the click opens is armed for before the click goes, and a click that opens none fails with its click sent.
+// a picker the click opens is armed for before the click goes, a click that opens none fails with its click sent, and a
+// caught picker given no files is closed, or the failure says the driver has no way to close it, or why the close failed.
 
 type Opened = { session: AgentSession; page: AgentFakePage }
 
@@ -375,6 +376,7 @@ describe('a file picker a click opens', () => {
     assert.deepEqual(page.given, [{ to: 'chooser-1', paths: [join(folder, 'a.png'), join(folder, 'b.png')] }])
     const files = filesOf(page)
     assert.deepEqual([files.armed, files.released], [1, 0], 'one arm, taken by the picker')
+    assert.deepEqual(files.closes, [], 'a picker that took its files is not closed')
   })
 
   test('takes a reference from a look at the whole page, the click pinned to its element', async (t) => {
@@ -407,13 +409,15 @@ describe('a file picker a click opens', () => {
     assert.deepEqual(page.commands.map((command) => command.kind), ['click'])
     const files = filesOf(page)
     assert.deepEqual([files.armed, files.released], [1, 1])
+    assert.deepEqual(files.closes, [], 'no picker was caught, so none is closed')
   })
 
-  test('files refused once the picker was caught say the click was sent and the picker got none, and nothing says no input went', async (t) => {
+  test('files refused once the picker was caught say the click was sent, and the picker is closed within the action’s time', async (t) => {
     const folder = folderWith(t, ['a.png', 'b.png'])
     const { session, page } = await openOn(t, { files: true })
     page.show([{ testId: 'avatar', text: 'Avatar', picker: 'one' }])
-    filesOf(page).refusal = { class: 'usage', message: 'Could not give the file picker files: it takes one file, and it was given 2.', details: { files: 2, inputSent: false } }
+    const files = filesOf(page)
+    files.refusal = { class: 'usage', message: 'Could not give the file picker files: it takes one file, and it was given 2.', details: { files: 2, inputSent: false } }
     const chosen = await session.act({ kind: 'chooseFiles', locator: { by: 'testId', value: 'avatar' }, files: [join(folder, 'a.png'), join(folder, 'b.png')] })
     assert.ok(!chosen.result.ok)
     assert.equal(chosen.input, 'sent')
@@ -421,12 +425,15 @@ describe('a file picker a click opens', () => {
     assert.deepEqual(chosen.result.failure.details, { files: 2, inputSent: true }, 'the click went, so the answer never says nothing did')
     assert.equal(
       chosen.result.failure.message,
-      'Could not give the file picker files: it takes one file, and it was given 2. The click was sent, and the file picker it opened was given no files. That picker stays as the page opened it: Retest cannot close a picker it caught yet, so the page hears no cancel.',
+      'Could not give the file picker files: it takes one file, and it was given 2. The click was sent, and the file picker it opened was given no files. Retest closed the picker, so the page heard cancel.',
     )
     assert.deepEqual(page.given, [])
+    assert.deepEqual(files.closes.map((close) => close.chooser), ['chooser-1'])
+    const asked = files.closes[0]?.timeoutMs ?? 0
+    assert.ok(asked > 0 && asked <= 1000, `the close had what was left of the action's 1000 ms, and was given ${asked}`)
   })
 
-  test('a click that fails after its picker was caught says the picker got no files and the page heard no cancel', async (t) => {
+  test('a click that fails after its picker was caught says the picker got no files, and closes it', async (t) => {
     const folder = folderWith(t, ['report.pdf'])
     const { session, page } = await openOn(t, { files: true })
     page.show([{ testId: 'upload', text: 'Upload', picker: 'one', failsAfterPicker: true }])
@@ -436,9 +443,46 @@ describe('a file picker a click opens', () => {
     assert.equal(chosen.result.failure.details?.['inputSent'], true)
     assert.equal(
       chosen.result.failure.message,
-      "The page showed an alert dialog as Retest clicked getByTestId('upload'). Retest dismissed it. The file picker the click opened was given no files. That picker stays as the page opened it: Retest cannot close a picker it caught yet, so the page hears no cancel.",
+      "The page showed an alert dialog as Retest clicked getByTestId('upload'). Retest dismissed it. The file picker the click opened was given no files. Retest closed the picker, so the page heard cancel.",
     )
     assert.deepEqual(page.commands.map((command) => command.kind), ['click'], 'no files were sent')
+    assert.deepEqual(filesOf(page).closes.map((close) => close.chooser), ['chooser-1'])
+  })
+
+  test('a driver with no way to close a caught picker is named, and the failure says the page heard no cancel', async (t) => {
+    const folder = folderWith(t, ['a.png', 'b.png'])
+    const { session, page } = await openOn(t, { files: true })
+    page.show([{ testId: 'avatar', text: 'Avatar', picker: 'one' }])
+    const files = filesOf(page)
+    files.closing = 'none'
+    files.refusal = { class: 'usage', message: 'Could not give the file picker files: it takes one file, and it was given 2.', details: { files: 2, inputSent: false } }
+    const chosen = await session.act({ kind: 'chooseFiles', locator: { by: 'testId', value: 'avatar' }, files: [join(folder, 'a.png'), join(folder, 'b.png')] })
+    assert.ok(!chosen.result.ok)
+    assert.equal(chosen.input, 'sent')
+    assert.equal(
+      chosen.result.failure.message,
+      'Could not give the file picker files: it takes one file, and it was given 2. The click was sent, and the file picker it opened was given no files. The chromium driver cannot close a picker it caught, so the picker stays as the page opened it, and the page heard no cancel.',
+    )
+    assert.deepEqual(chosen.result.failure.details, { files: 2, inputSent: true })
+    assert.deepEqual(files.closes, [], 'nothing was asked of a driver that has no way')
+  })
+
+  test('a close that fails says so in its own words, and that the page may not have heard cancel', async (t) => {
+    const folder = folderWith(t, ['report.pdf'])
+    const { session, page } = await openOn(t, { files: true })
+    page.show([{ testId: 'upload', text: 'Upload', picker: 'one', failsAfterPicker: true }])
+    const files = filesOf(page)
+    files.closing = { class: 'not_actionable', message: 'Could not close the file picker: the input it opened for is gone from the page, so Retest fired no cancel.' }
+    const chosen = await session.act({ kind: 'chooseFiles', locator: { by: 'testId', value: 'upload' }, files: [join(folder, 'report.pdf')] })
+    assert.ok(!chosen.result.ok)
+    assert.equal(chosen.input, 'sent')
+    assert.equal(chosen.result.failure.class, 'not_actionable', "the click's own failure, which the close does not replace")
+    assert.equal(chosen.result.failure.details?.['inputSent'], true)
+    assert.equal(
+      chosen.result.failure.message,
+      "The page showed an alert dialog as Retest clicked getByTestId('upload'). Retest dismissed it. The file picker the click opened was given no files. Retest could not close the picker, so the page may not have heard cancel. Could not close the file picker: the input it opened for is gone from the page, so Retest fired no cancel.",
+    )
+    assert.deepEqual(files.closes.map((close) => close.chooser), ['chooser-1'])
   })
 
   test('a click that fails gives its own failure, sends no files and lets the arm go', async (t) => {

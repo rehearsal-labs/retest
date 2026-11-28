@@ -467,6 +467,15 @@ export type PageDownload = {
  */
 export interface FilesCapability {
   armFileChooser(): ChooserArm
+  /**
+   * Closes a picker this page caught, by the id `armFileChooser` gave it, that will get no files, within `timeoutMs`, so
+   * the page hears `cancel` from its input as when a person closes a picker, and lets it go: nothing gives it files
+   * after. Chromium's page fires that `cancel` from Retest's own world, since its browser closes a picker only as it
+   * opens, so the page reads it as an event whose isTrusted is false; Firefox closed the picker as it opened, and the
+   * page heard Firefox's own `cancel` then. A picker the page did not catch, or whose input is gone, fails, and no
+   * `cancel` is fired. Sends no input. Absent on a driver that cannot close a picker it caught, as WebKit's cannot.
+   */
+  cancelChooser?(chooserId: string, timeoutMs: number): Promise<RequestResult>
   onDownload?(listener: (download: PageDownload) => void): () => void
   readonly downloadsRefused?: Failure
 }

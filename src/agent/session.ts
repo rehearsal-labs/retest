@@ -1,4 +1,4 @@
-import type { BrowserCommand, ChooserArm, DispatchedCommand, InputDispatch, NodePlacing, OwnedBrowser, OwnedPage, ResolvedInputFiles, SessionIdentity, TreeNodeIdentity, WebEngine, WebRuntimeIdentity, WebSession } from '../browser/contract.ts'
+import type { BrowserCommand, CaughtChooser, ChooserArm, DispatchedCommand, FilesCapability, InputDispatch, NodePlacing, OwnedBrowser, OwnedPage, ResolvedInputFiles, SessionIdentity, TreeNodeIdentity, WebEngine, WebRuntimeIdentity, WebSession } from '../browser/contract.ts'
 import type { ChromiumCaptureOptions } from '../browser/capture.ts'
 import type { UnwaitedDialog } from '../browser/dialogs.ts'
 import type { LoadedSecret } from '../config/loaded.ts'
@@ -335,9 +335,6 @@ const placeholderLocator: LocatorRecipe = { by: 'testId', value: 'reference' }
 // What a picker nobody waited for fails an action with, beside what the page did: how an agent session gives one files.
 const pickerAdvice = 'An agent session gives a file picker files with chooseFiles, which clicks the element and waits for the picker that click opens.'
 
-// What becomes of a picker `chooseFiles` caught and gave no files, unlike one nobody waited for, which Retest closes.
-const pickerLeftOpen = 'That picker stays as the page opened it: Retest cannot close a picker it caught yet, so the page hears no cancel.'
-
 const layoutRequestSchema = s.object({ locator: s.optional(locatorRecipeSchema), other: s.optional(locatorRecipeSchema), words: s.optional(s.boolean()) })
 
 /**
@@ -646,8 +643,8 @@ export class AgentSession {
   // a test's page.fileChooser() arms it, so that picker comes to this action and is never shown; an arm that caught none
   // in the action's time is let go, so a picker that opens later fails the action it opens during, as any other does. Once
   // the click went, every failure says so, with `details.inputSent` true, and says what became of the files. A picker the
-  // arm caught that gets no files stays as the page opened it: no driver closes a caught picker yet, so the page hears
-  // no `cancel` from it, as it does from a picker nobody waited for, and the failure says that too.
+  // arm caught that gets no files is closed within what is left of the action's time, so the page hears `cancel` as from
+  // a picker nobody waited for, and the failure says whether it was closed, or why not.
   async #chooseFiles({ click, pin, records, given, deadline, signal, located }: Choosing): Promise<AgentAction> {
     const files = this.#page.files
     if (files === undefined) return { ...notSent(this.#noFiles()), ...located }
@@ -657,11 +654,11 @@ export class AgentSession {
     } catch (error) {
       return { ...notSent(failure('session_lost', `The browser call to wait for a file picker failed: ${this.#host.redactor.redact(errorMessage(error))}`)), ...located }
     }
-    // Whether the arm caught a picker, which a click that fails after it opened one leaves without files.
-    const seen = { caught: false }
+    // The picker the arm caught, if it caught one, which a click that fails after it opened one leaves without files.
+    const seen: { chooser: CaughtChooser | undefined } = { chooser: undefined }
     void arm.opened.then(
-      () => {
-        seen.caught = true
+      (caught) => {
+        seen.chooser = caught
       },
       () => undefined,
     )
@@ -671,8 +668,10 @@ export class AgentSession {
     if (!advised.ok) {
       arm.release()
       // A picker that opened is a click that reached the page, whatever the click's own answer said of its input.
-      if (!seen.caught) return { result: { ok: false, failure: this.#agentFailure(advised.failure) }, input: clicked.input, ...located, ...this.#dialogsNamed() }
-      const told = afterClick(advised.failure, `The file picker the click opened was given no files. ${pickerLeftOpen}`)
+      const caught = seen.chooser
+      if (caught === undefined) return { result: { ok: false, failure: this.#agentFailure(advised.failure) }, input: clicked.input, ...located, ...this.#dialogsNamed() }
+      const closed = await this.#closePicker(files, caught.id, deadline, signal)
+      const told = afterClick(advised.failure, `The file picker the click opened was given no files. ${closed}`)
       return { result: { ok: false, failure: this.#agentFailure(told) }, input: clicked.input === 'unknown' ? 'unknown' : 'sent', ...located, ...this.#dialogsNamed() }
     }
     const waitMs = Math.max(1, deadline.remainingMs)
@@ -692,11 +691,37 @@ export class AgentSession {
     // The click went whatever became of the files; only an answer that cannot say whether they went leaves that unknown.
     const input = handed.input === 'unknown' ? 'unknown' : 'sent'
     if (handed.result.ok) return { result: this.#redactedResult(handed.result), input, ...located, ...this.#dialogsNamed() }
-    const words =
-      handed.input === 'not_sent' ? `The click was sent, and the file picker it opened was given no files. ${pickerLeftOpen}`
-      : handed.input === 'unknown' ? 'The click was sent, and Retest cannot tell whether the file picker it opened took the files.'
-      : ''
-    return { result: { ok: false, failure: this.#agentFailure(afterClick(handed.result.failure, words)) }, input, ...located, ...this.#dialogsNamed() }
+    const refused = handed.result.failure
+    // Only files that never went leave the picker for closing: once they may have, a `cancel` would tell the page wrong.
+    if (handed.input === 'not_sent') {
+      const closed = await this.#closePicker(files, opened.value.id, deadline, signal)
+      const told = afterClick(refused, `The click was sent, and the file picker it opened was given no files. ${closed}`)
+      return { result: { ok: false, failure: this.#agentFailure(told) }, input, ...located, ...this.#dialogsNamed() }
+    }
+    const words = handed.input === 'unknown' ? 'The click was sent, and Retest cannot tell whether the file picker it opened took the files.' : ''
+    return { result: { ok: false, failure: this.#agentFailure(afterClick(refused, words)) }, input, ...located, ...this.#dialogsNamed() }
+  }
+
+  // Closes the picker `chooser` the action caught and gave no files, within what is left of the action's time, and says
+  // what the page heard of it, in the words the action's failure ends with: closed, no way to close it, or why not.
+  async #closePicker(files: FilesCapability, chooser: string, deadline: Deadline, signal: AbortSignal): Promise<string> {
+    if (files.cancelChooser === undefined) return `The ${this.engine} driver cannot close a picker it caught, so the picker stays as the page opened it, and the page heard no cancel.`
+    if (signal.aborted) return 'The session stopped before Retest could close the picker, so the page heard no cancel.'
+    const timeoutMs = deadline.remainingMs
+    if (timeoutMs === 0) return 'The action had no time left to close the picker, so the page heard no cancel.'
+    const notClosed = 'Retest could not close the picker, so the page may not have heard cancel.'
+    const stopped = new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }))
+    const closed = await bounded(files.cancelChooser(chooser, timeoutMs), timerMs(timeoutMs + answerGraceMs), stopped)
+    switch (closed.status) {
+      case 'done':
+        return closed.value.ok ? 'Retest closed the picker, so the page heard cancel.' : `${notClosed} ${closed.value.failure.message}`
+      case 'stopped':
+        return `${notClosed} The session stopped while Retest closed it.`
+      case 'failed':
+        return `${notClosed} The browser call to close it failed: ${errorMessage(closed.error)}`
+      case 'timed_out':
+        return `${notClosed} The browser did not answer within ${timeoutMs} ms.`
+    }
   }
 
   // An answer the page gave, redacted: its page text, and the names of the files an input took, which come from the

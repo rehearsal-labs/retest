@@ -8,7 +8,7 @@ import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { TASKS_CSV } from '../../fixtures/task-app/files-page.ts'
-import { openApp, scratchFolder } from './browser-harness.ts'
+import { openApp, scratchFolder, servePages } from './browser-harness.ts'
 import { agentHost, assertActed, engineName, openOn, waitForText } from './agent-harness.ts'
 
 // What an agent session does with files on Chrome: a link to a file downloads it into the folder the session was opened
@@ -16,7 +16,8 @@ import { agentHost, assertActed, engineName, openOn, waitForText } from './agent
 // off as canceled; a file input takes a file by its absolute path, which reaches the server, and by the reference of a
 // look, held to the very input the look listed; and a button that opens a
 // file picker, by a locator, after its click has answered, or by a reference from a look at the whole page, gives the
-// picker the files, while a click that opens none fails with its click sent. Other engines' drivers have files too, and
+// picker the files, while a click that opens none fails with its click sent, and a picker given more files than it takes
+// is closed, so the page hears cancel and its next picker opens. Other engines' drivers have files too, and
 // the unit tests show the refusals; each case here runs on Chrome and skips another engine by name.
 
 function onChrome(t: TestContext): boolean {
@@ -186,4 +187,50 @@ test('a click that opens no file picker fails saying so, with its click sent, an
   const clicked = await session.act({ kind: 'click', locator: { by: 'testId', value: 'upload-button' } })
   assert.ok(!clicked.result.ok, 'the arm was let go, so a picker an ordinary click opens is one nobody waited for')
   assert.equal(clicked.result.failure.message, "The page opened a file picker as Retest went to click getByTestId('upload-button'), and nothing was waiting for one. Retest closed the picker. An agent session gives a file picker files with chooseFiles, which clicks the element and waits for the picker that click opens.")
+})
+
+// One input that takes one file, behind a button, as a styled upload button opens it. The page writes down each `cancel`
+// and `change` its input fires, with whether the browser made the event and the files the input then holds.
+const onePicker = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Avatar</title></head>
+<body>
+<input type="file" hidden data-testid="avatar-input">
+<button type="button" data-testid="avatar">Choose an avatar</button>
+<pre data-testid="heard"></pre>
+<script>
+const input = document.querySelector('[data-testid=avatar-input]')
+const heard = document.querySelector('[data-testid=heard]')
+for (const type of ['cancel', 'change']) input.addEventListener(type, (event) => { heard.textContent += type + ' isTrusted=' + event.isTrusted + [...input.files].map((file) => ' ' + file.name).join('') + '\\n' })
+document.querySelector('[data-testid=avatar]').addEventListener('click', () => input.click())
+</script>
+</body></html>`
+
+test('a picker of one file given two is closed, so the page hears cancel, and the next picker the button opens takes one file', async (t) => {
+  if (!onChrome(t)) return
+  const site = await servePages(t, { '/avatar': onePicker })
+  const folder = await scratchFolder(t)
+  const first = join(folder, 'report.pdf')
+  const second = join(folder, 'second.pdf')
+  writeFileSync(first, report)
+  writeFileSync(second, report)
+  const { host } = await agentHost(t)
+  const session = await openOn(host, { app: 'web', purpose: 'discovery', baseUrl: site.url })
+  assertActed(await session.act({ kind: 'goto', url: '/avatar' }), 'opened the avatar page')
+  const chosen = await session.act({ kind: 'chooseFiles', locator: { by: 'testId', value: 'avatar' }, files: [first, second] })
+  assert.ok(!chosen.result.ok)
+  assert.equal(chosen.input, 'sent')
+  assert.equal(chosen.result.failure.class, 'usage')
+  assert.equal(
+    chosen.result.failure.message,
+    'Could not give the file picker files: it takes one file, and it was given 2. Pass one file, or add the multiple attribute to the input. The click was sent, and the file picker it opened was given no files. Retest closed the picker, so the page heard cancel.',
+  )
+  assert.deepEqual(chosen.result.failure.details, { files: 2, inputSent: true })
+  // Chrome closes a picker only as it opens, so the cancel of one it caught is Retest's own, which the page can tell.
+  await heard(session, 'cancel isTrusted=false')
+
+  assertActed(await session.act({ kind: 'chooseFiles', locator: { by: 'testId', value: 'avatar' }, files: [first] }), 'gave the next picker one file')
+  await heard(session, 'change isTrusted=true report.pdf')
+  const record = await session.observe({ by: 'testId', value: 'heard' })
+  assert.ok(record.ok, record.ok ? '' : record.failure.message)
+  assert.equal(record.look.observation.text?.match(/cancel/g)?.length, 1, `the page heard one cancel: ${JSON.stringify(record.look.observation.text)}`)
 })

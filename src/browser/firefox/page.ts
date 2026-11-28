@@ -423,12 +423,14 @@ export class FirefoxPage implements WebSession, ElementIdentity {
 
   /**
    * The page's file pickers, and its downloads when its user context saves them. Every file picker the page opens is
-   * caught, since Firefox closes each one at once for Retest's session.
+   * caught, since Firefox closes each one at once for Retest's session, so a caught picker that will get no files is
+   * only let go.
    */
   get files(): FilesCapability {
     const downloads = this.#downloads
     const saving = downloads === undefined ? {} : { onDownload: (listener: (download: PageDownload) => void) => downloads.onDownload(listener) }
-    return { armFileChooser: () => this.#choosers.armFileChooser(), ...saving }
+    const cancelChooser = (chooserId: string): Promise<RequestResult> => Promise.resolve(this.#choosers.cancel(chooserId))
+    return { armFileChooser: () => this.#choosers.armFileChooser(), cancelChooser, ...saving }
   }
 
   get url(): string | undefined {

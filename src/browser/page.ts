@@ -470,7 +470,20 @@ export class ChromiumPage implements WebSession, ElementIdentity, TreeNodeIdenti
     if (!this.#choosers.enabled) return undefined
     const downloads = this.#downloads
     const saving = downloads === undefined ? {} : { onDownload: (listener: (download: PageDownload) => void) => downloads.onDownload(listener) }
-    return { armFileChooser: () => this.#choosers.armFileChooser(), ...saving }
+    return { armFileChooser: () => this.#choosers.armFileChooser(), cancelChooser: (chooserId: string, timeoutMs: number) => this.#cancelChooser(chooserId, timeoutMs), ...saving }
+  }
+
+  // Closes a picker the page caught that will get no files, as `FilesCapability.cancelChooser` says. A page that is lost
+  // or held by a dialog answers as a look does.
+  async #cancelChooser(chooserId: string, timeoutMs: number): Promise<RequestResult> {
+    const command = 'close the file picker'
+    const blocked = this.#blocked(command, false)
+    if (blocked !== undefined) return { ok: false, failure: blocked }
+    try {
+      return await this.#choosers.cancel(chooserId, this.#world, new Deadline(timeoutMs))
+    } catch (error) {
+      return { ok: false, failure: this.#blocked(command, false) ?? failureFromError(error, { command, timeoutMs, inputSent: false }) }
+    }
   }
 
   async execute(command: BrowserCommand, timeoutMs: number, signal?: AbortSignal, commandToken?: number): Promise<CommandResult> {

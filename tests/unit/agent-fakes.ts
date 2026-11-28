@@ -154,6 +154,13 @@ export class FakeFiles {
   released = 0
   /** Set, the files given a caught picker are refused for this reason, as the driver refuses two for a picker of one. */
   refusal: Failure | undefined
+  /**
+   * How the page closes a caught picker that gets no files: it closes it, as Chromium's does; it has no way to, as
+   * WebKit's has none, and gives no `cancelChooser`; or the close fails for this reason.
+   */
+  closing: 'closes' | 'none' | Failure = 'closes'
+  /** Each close asked of the page: the picker, and the time it was given. */
+  readonly closes: { chooser: string; timeoutMs: number }[] = []
 
   armFileChooser(): ChooserArm {
     this.armed += 1
@@ -179,6 +186,14 @@ export class FakeFiles {
     const id = `chooser-${this.#caught}`
     arm.resolve({ id, multiple })
     return id
+  }
+
+  /** Closes a picker the page caught, as `FilesCapability.cancelChooser` does, or fails as `closing` says. */
+  cancelChooser(chooser: string, timeoutMs: number): Promise<RequestResult> {
+    this.closes.push({ chooser, timeoutMs })
+    if (typeof this.closing === 'object') return Promise.resolve({ ok: false, failure: this.closing })
+    if (!this.caught(chooser)) return Promise.resolve({ ok: false, failure: { class: 'usage', message: 'Could not close the file picker: it is not a picker this page caught, so Retest fired no cancel.' } })
+    return Promise.resolve({ ok: true })
   }
 
   /** Whether the page caught a picker by this id. */
@@ -262,9 +277,13 @@ export class AgentFakePage implements OwnedPage {
     const files = this.fakeFiles
     if (files === undefined) return undefined
     const refused = this.browser.options.downloadsRefused
-    if (refused !== undefined) return { armFileChooser: () => files.armFileChooser(), downloadsRefused: refused }
-    if (this.options.downloads === undefined) return { armFileChooser: () => files.armFileChooser() }
-    return { armFileChooser: () => files.armFileChooser(), onDownload: (listener: (download: PageDownload) => void) => files.onDownload(listener) }
+    const pickers = {
+      armFileChooser: () => files.armFileChooser(),
+      ...(files.closing === 'none' ? {} : { cancelChooser: (chooser: string, timeoutMs: number) => files.cancelChooser(chooser, timeoutMs) }),
+    }
+    if (refused !== undefined) return { ...pickers, downloadsRefused: refused }
+    if (this.options.downloads === undefined) return pickers
+    return { ...pickers, onDownload: (listener: (download: PageDownload) => void) => files.onDownload(listener) }
   }
 
   /** The test ids of the page's frames, in the order its elements first name them. */

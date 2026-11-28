@@ -1,6 +1,6 @@
 import type { BidiClient } from './bidi-client.ts'
 import type { FirefoxBridge } from './bridge.ts'
-import type { CaughtChooser, ChooserArm, DownloadEnd, DownloadStart, PageDownload, ResolvedInputFiles } from '../contract.ts'
+import type { CaughtChooser, ChooserArm, DownloadEnd, DownloadStart, PageDownload, RequestResult, ResolvedInputFiles } from '../contract.ts'
 import type { Dispatch } from '../dispatch.ts'
 import type { CommandResult } from '../../protocol/commands.ts'
 import type { Deadline } from '../../protocol/deadline.ts'
@@ -134,6 +134,15 @@ export class FirefoxFileChoosers {
     }
     if (!placed) return gone
     return giveFiles({ session, objectId: caught.sharedId, command, deadline, dispatch })
+  }
+
+  /**
+   * Lets go of a picker this page caught that will get no files, so nothing gives it files after. Firefox closed it as
+   * it opened, and the page heard Firefox's own `cancel` then, so nothing is sent.
+   */
+  cancel(chooser: string): RequestResult {
+    if (this.#caught.delete(chooser)) return { ok: true }
+    return { ok: false, failure: { class: 'usage', message: 'Could not close the file picker: it is not a picker this page caught.' } }
   }
 
   #take(): number {
