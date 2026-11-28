@@ -12,7 +12,7 @@ import type { NavigationContext, Traversal } from './navigation.ts'
 import type { PopupArming, PopupGestures, PopupHome, PopupWaitOptions } from './popups.ts'
 import type { RecordedWindow, WindowKind } from './default-window.ts'
 import type { TreeSource } from './page-tree.ts'
-import type { FrameEncoding, PictureRequest, TakenPicture } from './screenshot.ts'
+import type { FrameClip, FrameEncoding, PictureRequest, TakenPicture } from './screenshot.ts'
 import type { ShellParity } from './shell-parity.ts'
 import type { WheelUnits } from './wheel-delta.ts'
 import type { DiagnosticCollection, DiagnosticSink } from '../diagnostics/observations.ts'
@@ -76,7 +76,7 @@ import { closePage, disposeTarget, keepFocus, PagePopups } from './popups.ts'
 import { windowRequests } from './default-window.ts'
 import { parityRequests } from './shell-parity.ts'
 import { PageRoutes, RouteTable, type RouteRefusal, type RouteRemoval } from './routes.ts'
-import { takeChromiumFrame, takeChromiumPicture } from './screenshot.ts'
+import { readFrameClip, takeChromiumPicture } from './screenshot.ts'
 import { readCookies, readLocalStorage, readOriginStorage } from './storage-state.ts'
 import { wheelDelta } from './wheel-delta.ts'
 
@@ -618,10 +618,16 @@ export class ChromiumPage implements WebSession, ElementIdentity, TreeNodeIdenti
 
   /**
    * One frame of what the page shows, as `options` asks, read by `frameOptionsProblem` as a live frame source reads its
-   * own: a JPEG unless a PNG is asked, at `quality` for a JPEG. A frame no wider than `maxWidth` is clipped and scaled
-   * from what the browser says of the viewport, never from the document, so it is taken whenever `screenshot` is, a
-   * page on its way to another document included; it waits only for a change of the screen or another such frame asked
-   * before it, so none reads the viewport while another changes it. Sends no input.
+   * own: a JPEG unless a PNG is asked, at `quality` for a JPEG. One without `maxWidth` is taken as `screenshot` takes
+   * its picture, whenever that is, a page on its way to another document included.
+   *
+   * One no wider than `maxWidth` is a clip of what the visual viewport shows, from its size as the browser gives it, and
+   * Chrome draws a clip again at the size asked, which it does only in a document the page holds: while the main frame
+   * is on its way to another document, from the moment the page asks for it until that document commits or the browser
+   * gives it up, a clipped capture had no answer on headless Chrome for Linux. So none is sent then: the frame waits for
+   * that document, as a look does, within its time, and fails naming the address the page was still opening when the
+   * time ends first. It also waits for a change of the screen or another such frame asked before it, so none reads the
+   * viewport while another changes it. Sends no input.
    */
   async takeFrame(options: FrameOptions, timeoutMs: number): Promise<Uint8Array> {
     const asked = frameOptionsProblem(options)
@@ -631,9 +637,39 @@ export class ChromiumPage implements WebSession, ElementIdentity, TreeNodeIdenti
     const encoding: FrameEncoding = quality === undefined ? { format } : { format, quality }
     const deadline = new Deadline(timeoutMs)
     if (maxWidth === undefined) return this.#captureViewport(frameCommand, deadline, (each) => this.#capture(encoding, each))
-    const framed = await this.#inTurn(deadline, () => this.#captureViewport(frameCommand, deadline, (each) => takeChromiumFrame(this.#session, { encoding, maxWidth }, each)))
-    if (framed === undefined) throw new BrowserError(waitedOutTurn(frameCommand, timeoutMs))
-    return framed.value
+    return this.#takeScaledFrame(encoding, maxWidth, deadline)
+  }
+
+  // A clipped capture has Chrome draw the page again at another size, and Chrome, as measured on Linux headless Chrome,
+  // answers none while the main frame is on its way to another document. The frame waits for that document outside the
+  // turn, so a change of the screen is not held up by the wait. A navigation the page sets off for while the frame waits
+  // its turn, or reads the viewport, is waited for the same way; one that begins after the capture went leaves that
+  // capture unanswered, and its time ends as the same failure.
+  async #takeScaledFrame(encoding: FrameEncoding, maxWidth: number, deadline: Deadline): Promise<Uint8Array> {
+    for (;;) {
+      const opening = await this.#awaitDocument(deadline)
+      if (opening !== undefined) throw new BrowserError(scaledWhileOpening(maxWidth, opening, deadline))
+      let framed: { readonly value: Uint8Array | undefined } | undefined
+      try {
+        framed = await this.#inTurn(deadline, () => this.#scaledFrame(encoding, maxWidth, deadline))
+      } catch (error) {
+        const still = this.#opening()
+        if (still !== undefined && error instanceof BrowserError && error.failure.class === 'timeout') throw new BrowserError(scaledWhileOpening(maxWidth, still, deadline))
+        throw error
+      }
+      if (framed === undefined) throw new BrowserError(waitedOutTurn(frameCommand, deadline.budgetMs))
+      if (framed.value !== undefined) return framed.value
+    }
+  }
+
+  // One scaled frame of the document the page holds, or undefined when the page set off for another before the clipped
+  // capture went, which then is never sent.
+  #scaledFrame(encoding: FrameEncoding, maxWidth: number, deadline: Deadline): Promise<Uint8Array | undefined> {
+    return this.#captureViewport(frameCommand, deadline, async (each) => {
+      if (this.#opening() !== undefined) return undefined
+      const clip = await readFrameClip(this.#session, maxWidth, each)
+      return this.#opening() === undefined ? this.#capture({ ...encoding, clip }, each) : undefined
+    })
   }
 
   /**
@@ -696,15 +732,16 @@ export class ChromiumPage implements WebSession, ElementIdentity, TreeNodeIdenti
     }
   }
 
-  // What Chrome draws of the viewport, through `Page.captureScreenshot`, encoded as asked.
-  async #capture(encoding: FrameEncoding, deadline: Deadline): Promise<Uint8Array> {
-    const { data } = await request(this.#session, 'Page.captureScreenshot', encoding, screenshotSchema, sendOptions(deadline))
+  // What Chrome draws of the viewport, through `Page.captureScreenshot`, encoded as asked, and clipped and scaled when
+  // `clip` is given.
+  async #capture(params: FrameEncoding & { readonly clip?: FrameClip }, deadline: Deadline): Promise<Uint8Array> {
+    const { data } = await request(this.#session, 'Page.captureScreenshot', params, screenshotSchema, sendOptions(deadline))
     return Buffer.from(data, 'base64')
   }
 
   // A picture of the viewport, as `capture` takes it. A page between a failed navigation and its error page has no
   // document to capture, so it is asked again, within the time, until it has one.
-  async #captureViewport(command: string, deadline: Deadline, capture: (deadline: Deadline) => Promise<Uint8Array>): Promise<Uint8Array> {
+  async #captureViewport<T>(command: string, deadline: Deadline, capture: (deadline: Deadline) => Promise<T>): Promise<T> {
     for (;;) {
       const finalRead = deadline.reached
       const blocked = this.#blocked(command, false)
@@ -1793,6 +1830,18 @@ function screenUnknown(lost: Failure | undefined, error: unknown, timeoutMs: num
     class: error instanceof CdpTimeoutError ? 'timeout' : 'outcome_unknown',
     message: `Retest asked the browser for the new screen, and cannot tell whether the page took it: ${why}. The page may show the new screen or the one it had.`,
     details: unknown,
+  }
+}
+
+// A frame no wider than `maxWidth` whose time ran out while the page was still opening another document, in which
+// Chrome draws no frame at another size. It names the frame without `maxWidth`, which Chrome takes as the page shows it.
+function scaledWhileOpening(maxWidth: number, opening: PendingNavigation, deadline: Deadline): Failure {
+  const target = URL.parse(opening.url)
+  const address = target === null ? opening.url : originAndPath(target)
+  return {
+    class: 'timeout',
+    message: `Could not take a frame of the page no wider than ${maxWidth} pixels within ${deadline.budgetMs} ms: the page was still opening ${address}, and Chrome draws no frame at another size until a document is there. A frame without maxWidth is taken as the page shows it.`,
+    details: { check: 'navigation', url: address, waitedMs: deadline.budgetMs },
   }
 }
 

@@ -362,9 +362,16 @@ export interface OwnedPage extends NavigationCapability, StorageStateCapability 
   setEmulation?(emulation: Emulation, timeoutMs: number): Promise<RequestResult>
   /**
    * One frame of what the page shows, as `options` asks, a capability of Chromium pages: a JPEG unless a PNG is asked,
-   * at `quality` for a JPEG, within `timeoutMs`. With `maxWidth` it is what the visual viewport shows, scrollbars left
-   * out, no wider than `maxWidth` pixels, scaled down with its proportions kept and never up, from the viewport's size
-   * as the browser gives it, so it is taken whenever `screenshot` is, a page on its way to another document included.
+   * at `quality` for a JPEG, within `timeoutMs`. Without `maxWidth` it is taken whenever `screenshot` is, a page on its
+   * way to another document included.
+   *
+   * With `maxWidth` it is what the visual viewport shows, scrollbars left out, no wider than `maxWidth` pixels, scaled
+   * down with its proportions kept and never up, and Chrome draws it only in a document the page holds. While the main
+   * frame is on its way to another document, from the moment the page asks for one until it commits or the browser
+   * gives it up, the frame waits for that document within `timeoutMs`; when the time ends first it rejects with a
+   * `BrowserError` of class `timeout` naming the address the page was still opening, and never gives a wider frame in
+   * its place. It also waits for a change of the screen asked before it.
+   *
    * `frameOptionsProblem` reads the options, as it reads a live frame source's, and what it refuses rejects with a
    * `BrowserError` of class `usage` before anything is sent; so does a page that is lost or held by a dialog, with that
    * failure. Sends no input. `screenshot` stays the PNG it is.

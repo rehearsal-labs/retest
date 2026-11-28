@@ -1,12 +1,12 @@
 import type { TestContext } from 'node:test'
-import type { Emulation, OwnedPage } from '../../src/browser/contract.ts'
+import type { Emulation, OwnedBrowser, OwnedPage } from '../../src/browser/contract.ts'
 import type { CommandResult } from '../../src/protocol/commands.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { BrowserError } from '../../src/browser/browser-error.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { readPng } from '../../src/shared/png.ts'
-import { assertOk, byTestId, click, failureOf, goto, observe, observeUntil, openPage, servePages, sharedBrowser } from './browser-harness.ts'
+import { assertOk, byTestId, click, failureOf, goto, launchGated, observe, observeUntil, openPage, servePages, sharedBrowser, timed } from './browser-harness.ts'
 
 // The Chromium page's double click, click at a point, new screen, single frame and reported point, on a real browser.
 
@@ -38,9 +38,9 @@ const PRESSES = `<!doctype html>
   addEventListener('resize', show)
 </script>`
 
-async function pressesPage(t: TestContext): Promise<OwnedPage> {
+async function pressesPage(t: TestContext, on: OwnedBrowser = browser()): Promise<OwnedPage> {
   const site = await servePages(t, { '/': PRESSES })
-  const page = await openPage(t, browser(), site.url, { emulation: desk })
+  const page = await openPage(t, on, site.url, { emulation: desk })
   assertOk(await goto(page, '/'))
   return page
 }
@@ -183,21 +183,60 @@ test('a double click on a label passes both clicks on to its checkbox outside it
   assert.equal((await observe(page, 'agree')).checked, false, 'two clicks leave it as it was')
 })
 
-test('a frame no wider than asked is taken while the page is still opening a slow address, as a screenshot is', async (t) => {
-  const page = await pressesPage(t)
+// Each case below reports alone within this budget, while its page is opening an address that never answers.
+const openingMs = 3000 // shorter than a user's budget on purpose: the address never answers, so each case would only wait
+
+// A page of the presses page on its way to an address that never answers, until `stop` ends the navigation.
+async function openingSlowly(t: TestContext, on: OwnedBrowser): Promise<{ page: OwnedPage; stop: () => Promise<void> }> {
+  const page = await pressesPage(t, on)
   const requested = Promise.withResolvers<void>()
-  // The slow address never answers, so the page stays on its way to it until the test stops the navigation.
   const slow = await servePages(t, { '/slow': '<!doctype html><title>Slow</title>' }, { hold: () => { requested.resolve(); return new Promise<void>(() => {}) } })
-  const stop = new AbortController()
-  const opening = page.execute({ kind: 'goto', url: `${slow.url}/slow` }, defaultTimeouts.navigation, stop.signal)
+  const halt = new AbortController()
+  const opening = page.execute({ kind: 'goto', url: `${slow.url}/slow` }, defaultTimeouts.navigation, halt.signal)
   await requested.promise
+  // The page hears of the navigation on the browser's pipe, which can come after the request reached the server.
+  for (let turn = 0; page.openingDocument?.() !== true; turn += 1) {
+    assert.ok(turn < 100_000, 'the page was never told it is opening the slow address')
+    await new Promise((resolve) => setImmediate(resolve))
+  }
+  const stop = async (): Promise<void> => {
+    assert.equal(page.openingDocument?.(), true, 'the page was still opening the slow address')
+    halt.abort({ class: 'interrupted', message: 'The test stopped the slow navigation.' })
+    assert.equal((await opening).ok, false)
+  }
+  return { page, stop }
+}
+
+test('a screenshot is taken while the page is still opening an address that never answers', async (t) => {
+  const { page, stop } = await openingSlowly(t, browser())
+  const shot = readPng(await page.screenshot(openingMs))
+  assert.deepEqual([shot.width, shot.height], [800, 600])
+  await stop()
+})
+
+test('a frame without a width is taken while the page is still opening an address that never answers', async (t) => {
+  const { page, stop } = await openingSlowly(t, browser())
   assert.ok(page.takeFrame !== undefined, 'a Chromium page takes one frame as asked')
-  const { width, height } = jpegSize(await page.takeFrame({ maxWidth: 200 }, defaultTimeouts.action))
-  assert.ok(width <= 200 && width >= 199 && height >= 149 && height <= 150, `the frame is ${width} by ${height}`)
-  assert.ok((await page.screenshot(defaultTimeouts.action)).byteLength > 0)
-  assert.equal(page.openingDocument?.(), true, 'the page was still opening the slow address when the frame came back')
-  stop.abort({ class: 'interrupted', message: 'The test stopped the slow navigation.' })
-  assert.equal((await opening).ok, false)
+  const { width, height } = jpegSize(await page.takeFrame({ format: 'jpeg' }, openingMs))
+  assert.deepEqual([width, height], [800, 600])
+  await stop()
+})
+
+test('a frame no wider than asked waits for the document while the page is opening another, sends Chrome no clipped capture, and names the address when its time ends', async (t) => {
+  const clipped: unknown[] = []
+  const watched = await launchGated(t, { hold: (method, params) => {
+    if (method === 'Page.captureScreenshot' && typeof params === 'object' && params !== null && 'clip' in params) clipped.push(params)
+    return undefined
+  } })
+  const { page, stop } = await openingSlowly(t, watched)
+  assert.ok(page.takeFrame !== undefined, 'a Chromium page takes one frame as asked')
+  const { value: refusal, ms } = await timed(page.takeFrame({ maxWidth: 200 }, openingMs).then(() => assert.fail('a frame came back while the page was opening'), (error: unknown) => error))
+  assert.ok(refusal instanceof BrowserError, String(refusal))
+  assert.equal(refusal.failure.class, 'timeout', refusal.failure.message)
+  assert.match(refusal.failure.message, /^Could not take a frame of the page no wider than 200 pixels within 3000 ms: the page was still opening http:\/\/127\.0\.0\.1:\d+\/slow, and Chrome draws no frame at another size until a document is there\./)
+  assert.ok(ms < openingMs + 2000, `it answered within its time, in ${Math.round(ms)} ms`)
+  assert.deepEqual(clipped, [], 'no clipped capture went to a page on its way to another document')
+  await stop()
 })
 
 // A JPEG's size, from its start-of-frame header, which comes before any image data.

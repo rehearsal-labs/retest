@@ -501,12 +501,60 @@ describe('one frame of the page', () => {
     assert.equal(clipOf(zoomedOut.sent)['scale'], 0.5, 'the screen draws it 960 × 0.5 × 2 = 960 pixels wide, under the 1500 asked')
   })
 
-  test('is taken while the page is on its way to another document, as a screenshot is', async () => {
+  // The main frame's commit of the document `startNavigating` set off for.
+  const committed = { frame: { id: mainFrame, url: 'http://app.test/next?code=1', loaderId: 'L2' } }
+
+  test('without maxWidth, and a screenshot, are taken at once while the page is on its way to another document', async () => {
     const { page: owned, sent, startNavigating } = framePage()
     startNavigating()
     assert.equal(owned.openingDocument(), true)
-    assert.equal(Buffer.from(await owned.takeFrame({ maxWidth: 200 }, 1000)).toString(), 'frame')
+    await owned.takeFrame({ format: 'jpeg' }, 1000)
+    await owned.screenshot(1000)
+    assert.deepEqual(captured(sent), [{ format: 'jpeg' }, { format: 'png' }])
+  })
+
+  test('with maxWidth sends no clipped capture while the page is on its way to another document, and names it when the time ends', async () => {
+    const { page: owned, sent, startNavigating } = framePage()
+    startNavigating()
+    await assert.rejects(owned.takeFrame({ maxWidth: 200 }, 300), (error: unknown) => {
+      assert.ok(error instanceof BrowserError)
+      assert.deepEqual(error.failure, {
+        class: 'timeout',
+        message: 'Could not take a frame of the page no wider than 200 pixels within 300 ms: the page was still opening http://app.test/next, and Chrome draws no frame at another size until a document is there. A frame without maxWidth is taken as the page shows it.',
+        details: { check: 'navigation', url: 'http://app.test/next', waitedMs: 300 },
+      })
+      return true
+    })
+    assert.deepEqual(sent, [], 'nothing is read or captured while the page is on its way')
+  })
+
+  test('with maxWidth is taken once the document the page was opening commits', async () => {
+    const { page: owned, sent, startNavigating, emit } = framePage()
+    startNavigating()
+    const framing = owned.takeFrame({ maxWidth: 200 }, 2000)
+    await delay(30)
+    assert.deepEqual(captured(sent), [])
+    emit('Page.frameNavigated', committed)
+    assert.equal(Buffer.from(await framing).toString(), 'frame')
     assert.ok(Number(clipOf(sent)['scale']) < 0.25)
+  })
+
+  test('with maxWidth whose page sets off while it reads the viewport sends no clipped capture into it, and waits for that document', async () => {
+    let setOff: (() => void) | undefined
+    const { page: owned, sent, startNavigating, emit } = framePage(deskMetrics, (method) => {
+      if (method !== 'Page.getLayoutMetrics' || setOff === undefined) return undefined
+      setOff()
+      setOff = undefined
+      return Promise.resolve(deskMetrics)
+    })
+    setOff = startNavigating
+    const framing = owned.takeFrame({ maxWidth: 200 }, 2000)
+    await delay(30)
+    const framed = (): string[] => sent.flatMap(({ method }) => (method === 'Page.getLayoutMetrics' || method === 'Page.captureScreenshot' ? [method] : []))
+    assert.deepEqual(framed(), ['Page.getLayoutMetrics'], 'the viewport was read, and the capture held back')
+    emit('Page.frameNavigated', committed)
+    assert.equal(Buffer.from(await framing).toString(), 'frame')
+    assert.deepEqual(framed(), ['Page.getLayoutMetrics', 'Page.getLayoutMetrics', 'Page.captureScreenshot'], 'read again in the document that arrived')
   })
 
   test('of a viewport that shows nothing is refused by name', async () => {
