@@ -75,9 +75,9 @@ const bornStale = -1
 export class SessionLooks {
   readonly sessionId: string
   readonly #limit: number
-  // Looks at a locator, looks at the whole page, and the ids of looks at the page itself, which list nothing, in the
-  // order they were served.
-  readonly #kept = new Map<string, ServedLook | ServedTree | 'page'>()
+  // Looks at a locator, looks at the whole page, and the ids of looks at the page itself and at its layout, which list
+  // nothing, in the order they were served.
+  readonly #kept = new Map<string, ServedLook | ServedTree | 'page' | 'layout'>()
   #served = 0
   #generation = 0
 
@@ -126,9 +126,18 @@ export class SessionLooks {
 
   /** Gives a look at the page itself its id: it lists no element, so it hands out no reference. */
   servePage(): string {
+    return this.#serveEmpty('page')
+  }
+
+  /** Gives a look at the page's layout its id: it measures elements and lists none, so it hands out no reference. */
+  serveLayout(): string {
+    return this.#serveEmpty('layout')
+  }
+
+  #serveEmpty(look: 'page' | 'layout'): string {
     this.#served += 1
     const observationId = formatObservationId(this.#served)
-    this.#keep(observationId, 'page')
+    this.#keep(observationId, look)
     return observationId
   }
 
@@ -147,6 +156,7 @@ export class SessionLooks {
     }
     const look = this.#kept.get(ref.observationId)
     if (look === 'page') return refused('unknown-look', `${named} names ${ref.observationId}, a look at the page itself, which lists no element.`, ref)
+    if (look === 'layout') return refused('unknown-look', `${named} names ${ref.observationId}, a look at the page's layout, which lists no element.`, ref)
     if (look === undefined) {
       const served = /^o([1-9]\d*)$/.exec(ref.observationId)
       const number = served?.[1] === undefined ? undefined : Number(served[1])
@@ -176,7 +186,7 @@ export class SessionLooks {
   resolveTree(ref: unknown): ResolvedTreeRef | undefined {
     if (!isElementRef(ref) || ref.sessionId !== this.sessionId) return undefined
     const look = this.#kept.get(ref.observationId)
-    if (look === undefined || look === 'page' || !('elements' in look)) return undefined
+    if (look === undefined || look === 'page' || look === 'layout' || !('elements' in look)) return undefined
     const named = describeElementRef(ref)
     if (look.generation !== this.#generation) {
       const when = look.generation === bornStale ? 'while it was taken' : 'since it was taken'
@@ -189,7 +199,7 @@ export class SessionLooks {
     return { ok: true, tree: look, element: ref.element }
   }
 
-  #keep(observationId: string, look: ServedLook | ServedTree | 'page'): void {
+  #keep(observationId: string, look: ServedLook | ServedTree | 'page' | 'layout'): void {
     this.#kept.set(observationId, look)
     for (const oldest of this.#kept.keys()) {
       if (this.#kept.size <= this.#limit) break

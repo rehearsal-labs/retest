@@ -59,15 +59,15 @@ export type AgentDiagnostics = {
 /** An agent session's diagnostics as its host started them: the log and the collection that feeds it, or why there is none. */
 export type SessionDiagnostics = { readonly ok: true; readonly log: DiagnosticLog; readonly collection: DiagnosticCollection } | { readonly ok: false; readonly failure: Failure }
 
-// A text as it arrived, cut on arrival to a few times the limit when it was longer, as `over` says.
-type Arrived = { readonly text: string; readonly over: boolean }
+/** A text as it arrived, cut on arrival to a few times its limit when it was longer, as `over` says. */
+export type ArrivedText = { readonly text: string; readonly over: boolean }
 
 type Kept =
-  | { readonly kind: 'console'; readonly level: ConsoleLevel; readonly text: Arrived; readonly time: number }
-  | { readonly kind: 'page_error'; readonly error: 'uncaught' | 'unhandled_rejection'; readonly message: Arrived; readonly time: number }
-  | { readonly kind: 'request'; readonly requestId: string; readonly method: Arrived; readonly url: Arrived; readonly time: number }
+  | { readonly kind: 'console'; readonly level: ConsoleLevel; readonly text: ArrivedText; readonly time: number }
+  | { readonly kind: 'page_error'; readonly error: 'uncaught' | 'unhandled_rejection'; readonly message: ArrivedText; readonly time: number }
+  | { readonly kind: 'request'; readonly requestId: string; readonly method: ArrivedText; readonly url: ArrivedText; readonly time: number }
   | { readonly kind: 'response'; readonly requestId: string; readonly status: number; readonly time: number }
-  | { readonly kind: 'request_failed'; readonly requestId: string; readonly reason: Arrived; readonly time: number }
+  | { readonly kind: 'request_failed'; readonly requestId: string; readonly reason: ArrivedText; readonly time: number }
 
 // A text longer than this many times its limit is cut as it arrives, so a huge message costs little to hold.
 const arrivalFactor = 4
@@ -98,11 +98,11 @@ export class DiagnosticLog implements DiagnosticSink {
     if (this.#loss !== undefined) return
     switch (observation.kind) {
       case 'console':
-        return this.#keep({ kind: 'console', level: observation.level, text: arrived(observation.text), time: observation.time })
+        return this.#keep({ kind: 'console', level: observation.level, text: arrivedText(observation.text), time: observation.time })
       case 'runtime_error':
-        return this.#keep({ kind: 'page_error', error: observation.errorKind, message: arrived(observation.message), time: observation.time })
+        return this.#keep({ kind: 'page_error', error: observation.errorKind, message: arrivedText(observation.message), time: observation.time })
       case 'request':
-        return this.#keep({ kind: 'request', requestId: this.#name(observation.key), method: arrived(observation.method, methodLength), url: arrived(observation.url), time: observation.time })
+        return this.#keep({ kind: 'request', requestId: this.#name(observation.key), method: arrivedText(observation.method, methodLength), url: arrivedText(observation.url), time: observation.time })
       case 'response': {
         const requestId = this.#ids.get(observation.key)
         return requestId === undefined ? undefined : this.#keep({ kind: 'response', requestId, status: observation.status, time: observation.time })
@@ -110,7 +110,7 @@ export class DiagnosticLog implements DiagnosticSink {
       case 'failed': {
         const requestId = this.#ids.get(observation.key)
         this.#ids.delete(observation.key)
-        return requestId === undefined ? undefined : this.#keep({ kind: 'request_failed', requestId, reason: arrived(observation.reason), time: observation.time })
+        return requestId === undefined ? undefined : this.#keep({ kind: 'request_failed', requestId, reason: arrivedText(observation.reason), time: observation.time })
       }
       case 'finished':
       case 'left':
@@ -172,35 +172,26 @@ export class DiagnosticLog implements DiagnosticSink {
     const time = isoTime(entry.time)
     switch (entry.kind) {
       case 'console': {
-        const { text, cut } = this.#text(entry.text, sanitizeText)
+        const { text, cut } = shownText(this.#redactor, entry.text, sanitizeText)
         return { kind: 'console', level: entry.level, text, time, ...cut }
       }
       case 'page_error': {
-        const { text, cut } = this.#text(entry.message, sanitizeText)
+        const { text, cut } = shownText(this.#redactor, entry.message, sanitizeText)
         return { kind: 'page_error', error: entry.error, message: text, time, ...cut }
       }
       case 'request': {
-        const url = this.#text(entry.url, sanitizeUrl)
-        const method = this.#text(entry.method, (text) => text, methodLength)
+        const url = shownText(this.#redactor, entry.url, sanitizeUrl)
+        const method = shownText(this.#redactor, entry.method, (text) => text, methodLength)
         const cut = Object.keys(url.cut).length > 0 ? url.cut : method.cut
         return { kind: 'request', requestId: entry.requestId, method: method.text, url: url.text, time, ...cut }
       }
       case 'response':
         return { kind: 'response', requestId: entry.requestId, status: entry.status, time }
       case 'request_failed': {
-        const { text, cut } = this.#text(entry.reason, sanitizeText)
+        const { text, cut } = shownText(this.#redactor, entry.reason, sanitizeText)
         return { kind: 'request_failed', requestId: entry.requestId, reason: text, time, ...cut }
       }
     }
-  }
-
-  // A text is redacted whole first, so a secret is found before cleaning changes it, then its addresses are cleaned, and
-  // only then is it cut. One cut on arrival is read holding back a tail that may begin a secret, so no half of a value is
-  // left behind.
-  #text(text: Arrived, clean: (text: string) => string, limit: number = diagnosticTextLimit): { text: string; cut: { cut?: true } } {
-    const redacted = text.over ? this.#redactor.scan(text.text, true).text : this.#redactor.redact(text.text)
-    const kept = truncateText(clean(redacted), limit)
-    return { text: kept.text, cut: text.over || kept.truncated ? { cut: true } : {} }
   }
 
   #lostWords(loss: CollectorLoss): string {
@@ -209,9 +200,28 @@ export class DiagnosticLog implements DiagnosticSink {
   }
 }
 
-function arrived(text: string, limit: number = diagnosticTextLimit): Arrived {
+/**
+ * A text as a session keeps it until a read: whole, or cut to `arrivalFactor` times `limit` when it is longer, so a huge
+ * text costs little to hold.
+ *
+ * @example arrivedText('Could not save').over // false
+ */
+export function arrivedText(text: string, limit: number = diagnosticTextLimit): ArrivedText {
   const most = limit * arrivalFactor
   return text.length <= most ? { text, over: false } : { text: truncateText(text, most).text, over: true }
+}
+
+/**
+ * A text as a read hands it over. It is redacted whole first, so a secret is found before cleaning changes it, then
+ * `clean` cleans it, and only then is it cut to `limit`; `cut` is `{ cut: true }` for a text cut either time. One cut on
+ * arrival is read holding back a tail that may begin a secret, so no half of a value is left behind.
+ *
+ * @example shownText(redactor, arrivedText('Signed in as hunter22'), sanitizeText).text // 'Signed in as {{password}}'
+ */
+export function shownText(redactor: TextRedactor, text: ArrivedText, clean: (text: string) => string, limit: number = diagnosticTextLimit): { text: string; cut: { cut?: true } } {
+  const redacted = text.over ? redactor.scan(text.text, true).text : redactor.redact(text.text)
+  const kept = truncateText(clean(redacted), limit)
+  return { text: kept.text, cut: text.over || kept.truncated ? { cut: true } : {} }
 }
 
 function isoTime(milliseconds: number): string {

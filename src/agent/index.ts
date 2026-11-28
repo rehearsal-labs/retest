@@ -7,13 +7,17 @@ export type {
   AgentChecked,
   AgentCommand,
   AgentDiagnosed,
+  AgentDownloaded,
   AgentEnded,
   AgentEnding,
   AgentFrame,
   AgentFramed,
   AgentFrameSource,
+  AgentLayoutLook,
+  AgentLayoutRequest,
   AgentLook,
   AgentObserved,
+  AgentObservedLayout,
   AgentObservedPage,
   AgentObservedTree,
   AgentPageLook,
@@ -27,10 +31,13 @@ export type {
   AgentTreeLook,
   CallOptions,
   FrameOptions,
+  GivenFiles,
   LookedElement,
 } from './session.ts'
 export { diagnosticEntryLimit, diagnosticTextLimit } from './diagnostics.ts'
 export type { AgentDiagnostic, AgentDiagnostics } from './diagnostics.ts'
+export { downloadEntryLimit } from './downloads.ts'
+export type { AgentDownload, AgentDownloads, AgentDownloadState } from './downloads.ts'
 export { describeElementRef, isElementRef, keptLooks } from './looks.ts'
 export type { ElementRef } from './looks.ts'
 export type { AgentTreeNode } from './page-tree.ts'

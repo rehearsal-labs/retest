@@ -1,16 +1,39 @@
 import type { ChromiumCaptureOptions } from '../../src/browser/capture.ts'
-import type { BrowserCommand, DispatchedCommand, InputDispatch, LaunchOptions, NewPageOptions, NodePlacing, OwnedBrowser, OwnedPage, PageNavigation, PageReading, TextQuery, TreeNodeIdentity, WebRuntimeIdentity } from '../../src/browser/contract.ts'
+import type {
+  BrowserCommand,
+  CaughtChooser,
+  ChooserArm,
+  DispatchedCommand,
+  DownloadEnd,
+  DownloadStart,
+  FilesCapability,
+  InputDispatch,
+  LaunchOptions,
+  NewPageOptions,
+  NodePlacing,
+  OwnedBrowser,
+  OwnedPage,
+  PageDownload,
+  PageNavigation,
+  PageReading,
+  TextQuery,
+  TreeNodeIdentity,
+  WebRuntimeIdentity,
+} from '../../src/browser/contract.ts'
 import type { UnwaitedDialog } from '../../src/browser/dialogs.ts'
 import type { DiagnosticCollection, DiagnosticSink } from '../../src/diagnostics/observations.ts'
 import type { CaptureAvailability, CaptureStart, CaptureStats, FrameSource, StartCapture } from '../../src/media/capture.ts'
 import type { CommandResult, Observation } from '../../src/protocol/commands.ts'
 import type { Failure } from '../../src/protocol/failures.ts'
+import type { FileRecord } from '../../src/protocol/files.ts'
 import type { RecordIdentity } from '../../src/protocol/identity.ts'
-import type { LocatorRecipe } from '../../src/protocol/locator.ts'
+import type { LayoutLook } from '../../src/protocol/layout.ts'
+import type { FrameRecipe, LocatorRecipe } from '../../src/protocol/locator.ts'
 import type { TreeNode } from '../../src/protocol/page-tree.ts'
 import type { StorageState } from '../../src/protocol/storage-state.ts'
 import type { ElementIdentity, KeyedReading } from '../../src/agent/identity.ts'
 import type { AgentLauncher } from '../../src/agent/targets.ts'
+import { basename } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { BrowserError } from '../../src/browser/browser-error.ts'
 import { failureSchema } from '../../src/protocol/failures.ts'
@@ -23,11 +46,18 @@ import { observationOf } from '../support/observation.ts'
 // role and name, or text, keeps by place, counts its changes, opens documents, holds a command or loses its browser on
 // request, and keeps the cookies and storage it was opened with. With `identity` its pages also key each element and
 // act only on a pinned one, as the element identity a driver may offer; each element object is one node, so a test
-// that shows the same objects in another order moves nodes, and one that shows new objects replaces them. It runs no
-// app; the real engines run in the integration tests.
+// that shows the same objects in another order moves nodes, and one that shows new objects replaces them. An element
+// may sit in a frame of the page, one level deep, which a locator reaches by the frame's test id or, as a look at the
+// whole page writes it, by its place among the page's frames. With `files` its pages give file inputs files, catch the
+// pickers a click opens, and tell of the downloads a test begins. It runs no app; the real engines run in the
+// integration tests.
 
-/** An element of the fake page. */
-export type FakeElement = { testId?: string; role?: string; name?: string; text: string; visible?: boolean }
+/**
+ * An element of the fake page. `frame` is the test id of the frame it is inside, absent for the page's own document;
+ * `picker` says a click on it opens a file picker, which takes one file or several, or belongs to no input, as
+ * `showOpenFilePicker()` opens.
+ */
+export type FakeElement = { testId?: string; role?: string; name?: string; text: string; visible?: boolean; frame?: string; picker?: 'one' | 'several' | 'no-input' }
 
 /** Faults and behaviours of the fake browser. Every switch is off by default. */
 export type AgentFakeOptions = {
@@ -67,6 +97,110 @@ export type AgentFakeOptions = {
   diagnosticsAfter?: Promise<void>
   /** With `diagnostics`, stopping the collection throws. */
   collectionStopThrows?: boolean
+  /** Pages give files: they catch file pickers, and tell of downloads when opened with a downloads folder. */
+  files?: boolean
+  /** With `files`, pages refuse every download for this reason, as an Electron window in a session of its own does. */
+  downloadsRefused?: Failure
+}
+
+/**
+ * A download the fake page began: the download as the browser tells it, which a test moves on as the browser would,
+ * telling progress, then completing or stopping it.
+ */
+export class FakeDownload {
+  readonly download: PageDownload
+  readonly #ended = Promise.withResolvers<DownloadEnd>()
+  #progress: { receivedBytes: number; totalBytes: number } | undefined
+
+  constructor(parts: { guid: string; url: string; suggestedFilename: string; startedIn?: DownloadStart; tellsProgress: boolean }) {
+    this.#progress = parts.tellsProgress ? { receivedBytes: 0, totalBytes: 0 } : undefined
+    this.download = {
+      guid: parts.guid,
+      url: parts.url,
+      suggestedFilename: parts.suggestedFilename,
+      ...(parts.startedIn === undefined ? {} : { startedIn: parts.startedIn }),
+      ended: this.#ended.promise,
+      progress: () => (this.#progress === undefined ? undefined : { ...this.#progress }),
+    }
+  }
+
+  progressed(receivedBytes: number, totalBytes: number): void {
+    if (this.#progress !== undefined) this.#progress = { receivedBytes, totalBytes }
+  }
+
+  completed(filePath: string, bytes: number): void {
+    this.#ended.resolve({ state: 'completed', filePath, receivedBytes: bytes, totalBytes: bytes })
+  }
+
+  canceled(end: Omit<Extract<DownloadEnd, { state: 'canceled' }>, 'state'> = {}): void {
+    this.#ended.resolve({ state: 'canceled', ...end })
+  }
+}
+
+/** The file pickers and downloads of a fake page: what was armed for, which pickers were caught, and who listens for downloads. */
+export class FakeFiles {
+  readonly #listeners = new Set<(download: PageDownload) => void>()
+  #arm: PromiseWithResolvers<CaughtChooser> | undefined
+  #caught = 0
+  #begun = 0
+  armed = 0
+  released = 0
+
+  armFileChooser(): ChooserArm {
+    this.armed += 1
+    const arm = Promise.withResolvers<CaughtChooser>()
+    arm.promise.catch(() => undefined)
+    this.#arm = arm
+    return {
+      opened: arm.promise,
+      release: () => {
+        if (this.#arm !== arm) return
+        this.#arm = undefined
+        this.released += 1
+      },
+    }
+  }
+
+  /** A click opened a picker: the arm waiting takes it and its id comes back, or with none there is no id. */
+  opened(multiple: boolean): string | undefined {
+    const arm = this.#arm
+    if (arm === undefined) return undefined
+    this.#arm = undefined
+    this.#caught += 1
+    const id = `chooser-${this.#caught}`
+    arm.resolve({ id, multiple })
+    return id
+  }
+
+  /** Whether the page caught a picker by this id. */
+  caught(id: string): boolean {
+    const number = /^chooser-(\d+)$/.exec(id)?.[1]
+    return number !== undefined && Number(number) <= this.#caught
+  }
+
+  /** The page arms for a picker and opens one that belongs to no input, as `showOpenFilePicker()` does. */
+  openedForNoInput(): void {
+    const arm = this.#arm
+    this.#arm = undefined
+    arm?.reject(new BrowserError({ class: 'unsupported', message: 'The page opened a file picker that belongs to no <input type="file">, as showOpenFilePicker() opens, and Retest gives files only to an input.' }))
+  }
+
+  onDownload(listener: (download: PageDownload) => void): () => void {
+    this.#listeners.add(listener)
+    return () => this.#listeners.delete(listener)
+  }
+
+  get listening(): number {
+    return this.#listeners.size
+  }
+
+  /** Begins a download, as a link to a file does, and tells every listener of it. */
+  begin(parts: { url: string; suggestedFilename: string; startedIn?: DownloadStart; tellsProgress?: boolean }): FakeDownload {
+    this.#begun += 1
+    const download = new FakeDownload({ guid: `guid-${this.#begun}`, ...parts, tellsProgress: parts.tellsProgress ?? true })
+    for (const listener of this.#listeners) listener(download.download)
+    return download
+  }
 }
 
 // Each element object is one node; its key names it and no other, for the test's whole life.
@@ -99,12 +233,48 @@ export class AgentFakePage implements OwnedPage {
   identified: string | undefined
   /** Typed text, by the test id it went to; never shown back by the page. */
   readonly typed: { testId: string | undefined; value: string; secret?: string }[] = []
+  /** The files each input took, by the test id of the input or by the picker that opened for it. */
+  readonly given: { to: string; paths: readonly string[] }[] = []
+  /** With `files`, the page's file pickers and downloads. */
+  readonly fakeFiles: FakeFiles | undefined
+  /** What a layout look measures; without it, the page cannot measure its layout. */
+  layout: LayoutLook | undefined
 
   constructor(browser: AgentFakeBrowser, options: NewPageOptions) {
     this.browser = browser
     this.options = options
     this.cookies = options.storageState?.cookies.map((cookie) => ({ ...cookie })) ?? []
     this.origins = options.storageState?.origins.map((origin) => ({ origin: origin.origin, localStorage: origin.localStorage.map((item) => ({ ...item })) })) ?? []
+    this.fakeFiles = browser.options.files === true ? new FakeFiles() : undefined
+  }
+
+  /** The page's file pickers, and its downloads when its context saves them, as a Chromium page gives them. */
+  get files(): FilesCapability | undefined {
+    const files = this.fakeFiles
+    if (files === undefined) return undefined
+    const refused = this.browser.options.downloadsRefused
+    if (refused !== undefined) return { armFileChooser: () => files.armFileChooser(), downloadsRefused: refused }
+    if (this.options.downloads === undefined) return { armFileChooser: () => files.armFileChooser() }
+    return { armFileChooser: () => files.armFileChooser(), onDownload: (listener: (download: PageDownload) => void) => files.onDownload(listener) }
+  }
+
+  /** The test ids of the page's frames, in the order its elements first name them. */
+  frames(): string[] {
+    return [...new Set(this.elements.flatMap((element) => (element.frame === undefined ? [] : [element.frame])))]
+  }
+
+  /**
+   * The document a locator's frames reach: the page's own, undefined; the frame one step names by its test id, or by its
+   * place among the page's frames as a look at the whole page writes it; or null, for no document the fake has.
+   */
+  documentOf(locator: LocatorRecipe): string | undefined | null {
+    const path: readonly FrameRecipe[] = locator.frame ?? []
+    if (path.length === 0) return undefined
+    const [step] = path
+    if (path.length > 1 || step === undefined) return null
+    if (step.by === 'testId') return this.frames().includes(step.value) ? step.value : null
+    if (step.by === 'css' && step.selector === 'iframe, frame' && typeof step.pick === 'number') return this.frames()[step.pick] ?? null
+    return null
   }
 
   /** Replaces what the page shows, as an app redrawing does. */
@@ -152,10 +322,17 @@ export class AgentFakePage implements OwnedPage {
         return { ok: true, kind: 'observe', observation: this.#observe(command.locator), changes: this.changes, ...this.facts() }
       case 'observePage':
         return { ok: true, kind: 'observePage', observation: { url: this.url ?? null, title: '' }, changes: this.changes }
+      case 'observeLayout':
+        if (this.layout === undefined) return { ok: false, failure: { class: 'unsupported', message: 'The fake page cannot observeLayout.' } }
+        return { ok: true, kind: 'observeLayout', observation: structuredClone(this.layout), changes: this.changes, ...this.facts() }
+      case 'setChooserFiles': {
+        if (this.fakeFiles?.caught(command.chooser) !== true) return { ok: false, failure: { class: 'usage', message: 'Could not give the file picker files: it is not a picker this page caught.', details: { inputSent: false } } }
+        this.given.push({ to: command.chooser, paths: command.paths })
+        return { ok: true, kind: 'setChooserFiles', files: command.paths.map(fileRecordOf) }
+      }
       case 'reload':
       case 'goBack':
       case 'goForward':
-      case 'observeLayout':
       case 'dragTo':
         return { ok: false, failure: { class: 'unsupported', message: `The fake page cannot ${command.kind}.` } }
       default:
@@ -173,6 +350,16 @@ export class AgentFakePage implements OwnedPage {
     if (command.kind === 'fill') {
       this.typed.push({ testId: element?.testId, value: command.value, ...(command.secret === undefined ? {} : { secret: command.secret }) })
       return { ok: true, kind: 'fill' }
+    }
+    if (command.kind === 'setInputFiles') {
+      this.given.push({ to: element?.testId ?? '', paths: command.paths })
+      return { ok: true, kind: 'setInputFiles', files: command.paths.map(fileRecordOf) }
+    }
+    if (command.kind === 'click' && element?.picker === 'no-input') this.fakeFiles?.openedForNoInput()
+    // A picker nobody armed for fails the click that opened it, as every driver's does.
+    if (command.kind === 'click' && (element?.picker === 'one' || element?.picker === 'several') && this.fakeFiles?.opened(element.picker === 'several') === undefined) {
+      const message = `The page opened a file picker as Retest went to click ${describeLocator(command.locator)}, and nothing was waiting for one. Retest closed the picker.`
+      return { ok: false, failure: { class: 'not_actionable', message, details: { picker: 'file', inputSent: true } } }
     }
     if (command.kind === 'select' || command.kind === 'check' || command.kind === 'uncheck') return { ok: true, kind: command.kind, changed: true }
     if (element?.testId === 'sign-in') this.cookies = [{ name: 'session', value: `signed-in-${this.browser.pages.indexOf(this)}`, domain: '127.0.0.1', path: '/', expires: -1, httpOnly: true, secure: false }]
@@ -242,13 +429,20 @@ export class AgentFakePage implements OwnedPage {
     return this.url === undefined ? {} : { page: { url: this.url } }
   }
 
-  /** The elements a locator finds now, in the page's order. */
+  /** The elements a locator finds now, in the document its frames reach, in the page's order. */
   find(locator: LocatorRecipe): FakeElement[] {
+    const document = this.documentOf(locator)
+    return document === null ? [] : this.findIn(document, locator)
+  }
+
+  /** The elements a locator's own steps find now in one document, the page's own or a frame's, in the page's order. */
+  findIn(document: string | undefined, locator: LocatorRecipe): FakeElement[] {
     const steps = locatorSteps(locator)
     if (steps.length !== 1) return []
     const [step] = steps
     if (step === undefined) return []
     const matched = this.elements.filter((element) => {
+      if (element.frame !== document) return false
       if (step.by === 'testId') return element.testId === step.value
       if (step.by === 'role') return element.role === step.role && (step.name === undefined || element.name === step.name)
       if (step.by === 'text') return typeof step.text === 'string' && element.text === step.text
@@ -267,13 +461,19 @@ export class AgentFakePage implements OwnedPage {
 
 /** A page whose driver offers element identity: keyed reads, and actions pinned to one node. */
 export class AgentKeyedPage extends AgentFakePage implements ElementIdentity {
+  /** Runs after each keyed read, as a page that changes between two reads does. */
+  afterRead: (() => void) | undefined
+
   async readElements(locators: readonly LocatorRecipe[]): Promise<KeyedReading> {
     for (const locator of locators) this.commands.push({ kind: 'observe', locator })
     if (!this.browser.connected) return { ok: false, failure: { class: 'session_lost', message: 'The fake page lost its browser.' } }
     const reads = locators.map((locator) => {
+      // A frame the fake does not have holds nothing, as a page says of a frame whose element is not there.
+      if (this.documentOf(locator) === null) return { observation: { ...observationOf([]), emptyStep: { frame: 0, step: 0, matched: 0 } }, keys: [] }
       const found = this.find(locator)
       return { observation: observationOf(found.map((element) => ({ text: element.text, visible: element.visible !== false }))), keys: found.slice(0, 100).map(keyOf) }
     })
+    this.afterRead?.()
     return { ok: true, reads, ...this.facts() }
   }
 
@@ -281,6 +481,11 @@ export class AgentKeyedPage extends AgentFakePage implements ElementIdentity {
     const result = await this.run(command, timeoutMs, signal, key)
     return { result, input: inputOf(result) }
   }
+}
+
+// A file as an input takes it, named by the last part of its path; the fake reads no file, so it counts no bytes.
+function fileRecordOf(path: string): FileRecord {
+  return { name: basename(path), size: 0 }
 }
 
 // How far a fake command's input got, as the fake's answers say.
@@ -330,11 +535,13 @@ export class AgentTreePage extends AgentKeyedPage implements TreeNodeIdentity {
     if (this.documentGone) return { ok: true, found: false, gone: 'document' }
     const element = this.elements.find((each) => String(nodeIdOf(each)) === handle)
     if (element === undefined) return { ok: true, found: false, gone: 'element' }
+    // Each locator's own steps are read in the element's own document, as a driver reads them.
     const places = locators.map((locator) => {
-      const found = this.find(locator)
+      const found = this.findIn(element.frame, locator)
       return { place: found.indexOf(element), count: found.length }
     })
-    return { ok: true, found: true, key: keyOf(element), frame: [], places }
+    const frame: FrameRecipe[] = element.frame === undefined ? [] : [{ by: 'css', selector: 'iframe, frame', pick: this.frames().indexOf(element.frame) }]
+    return { ok: true, found: true, key: keyOf(element), frame, places }
   }
 }
 

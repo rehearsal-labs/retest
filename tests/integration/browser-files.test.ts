@@ -447,14 +447,14 @@ test('a download that holds the value of a secret is removed, recorded as withhe
   assert.deepEqual([event?.state, event?.path, event?.failure?.class], ['withheld', undefined, 'unsupported'])
 })
 
-test('an agent session told of a picker nobody waited for says the session cannot give a page files', async (t) => {
+test('an agent session told of a picker nobody waited for is told to give files with chooseFiles', async (t) => {
   const app = await openApp(t)
   const { host } = await agentHost(t)
   const session = await openOn(host, { app: 'web', purpose: 'discovery', baseUrl: app.url })
   assert.ok((await session.act({ kind: 'goto', url: '/files' })).result.ok)
   const { result } = await session.act({ kind: 'click', locator: byTestId('upload-button') })
   assert.ok(!result.ok)
-  assert.equal(result.failure.message, "The page opened a file picker as Retest went to click getByTestId('upload-button'), and nothing was waiting for one. Retest closed the picker. This agent session cannot give a page files.")
+  assert.equal(result.failure.message, "The page opened a file picker as Retest went to click getByTestId('upload-button'), and nothing was waiting for one. Retest closed the picker. An agent session gives a file picker files with chooseFiles, which clicks the element and waits for the picker that click opens.")
 })
 
 // The official Electron release the Electron tests use, downloaded outside the repository. On macOS a missing binary

@@ -18,6 +18,9 @@ describe('durable recipes', () => {
       assert.equal(problem?.details?.['refused'], 'placed')
     }
     assert.equal(durableRecipeProblem({ by: 'text', text: 'Save', within: [{ by: 'testId', value: 'row', pick: 1 }] })?.details?.['refused'], 'placed')
+    const framed = durableRecipeProblem({ by: 'role', role: 'button', name: 'Pay', frame: [{ by: 'css', selector: 'iframe', pick: 1 }] })
+    assert.equal(framed?.details?.['refused'], 'placed', 'a frame kept by its place too')
+    assert.match(framed?.message ?? '', /^frame\(locator\('iframe'\)\.nth\(1\)\)\.getByRole\('button', \{ name: 'Pay' \}\) keeps a match by its place\./)
   })
 
   test('a recipe by test id, role and name, label, text, placeholder or scope is durable', () => {
@@ -25,6 +28,7 @@ describe('durable recipes', () => {
     assert.equal(durableRecipeProblem({ by: 'role', role: 'button', name: 'Save' }), undefined)
     assert.equal(durableRecipeProblem({ by: 'label', text: 'Title' }), undefined)
     assert.equal(durableRecipeProblem({ by: 'role', role: 'button', name: 'Delete', within: [{ by: 'testId', value: 'row-2' }] }), undefined)
+    assert.equal(durableRecipeProblem({ by: 'role', role: 'button', name: 'Pay', frame: [{ by: 'css', selector: 'iframe[title="Payment"]' }] }), undefined, 'and so is one inside a frame named by what it is')
   })
 
   test('a recipe the page cannot read is refused as such', () => {

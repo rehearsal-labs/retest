@@ -6,6 +6,7 @@ import type { ResolvedSecret } from '../runner/contract.ts'
 import type { ResourceLease, ResourceNeed } from '../runner/resources.ts'
 import type { SessionLease } from '../runner/sessions.ts'
 import type { SessionDiagnostics } from './diagnostics.ts'
+import type { SessionDownloads } from './downloads.ts'
 import type { AgentLaunchers, AgentTarget } from './targets.ts'
 import type { AgentState, AgentTimeouts, SessionHost } from './session.ts'
 import { randomUUID } from 'node:crypto'
@@ -30,6 +31,7 @@ import { secretValuesProblem } from '../runner/secrets.ts'
 import { SessionBudget } from '../runner/sessions.ts'
 import { timerMs } from '../runner/timer.ts'
 import { DiagnosticLog } from './diagnostics.ts'
+import { DownloadLog } from './downloads.ts'
 import { AgentSession } from './session.ts'
 import { driverLaunchers, runtimeIdentity, statedEngine } from './targets.ts'
 
@@ -74,7 +76,9 @@ export type AgentHostOptions = {
  * `viewport` is the size of the page's screen, in CSS pixels at a pixel ratio of 1; `emulation` is a whole screen in its
  * place: a viewport, a pixel ratio, a touch screen, a mobile layout and a user agent, applied before the page loads
  * anything. `proxy` sends every request of the session's context through a proxy, whose address holds no user name or
- * password. A driver that cannot honour a part of either refuses the open by name, before any page loads. `locks` are
+ * password. A driver that cannot honour a part of either refuses the open by name, before any page loads. `downloads` is
+ * the absolute folder the browser saves the session's downloads in, which `session.downloads()` tells of; without it,
+ * the browser refuses every download. `locks` are
  * named locks it holds while it is open. `secrets` names the host's secrets it may type; without it, every one the host
  * holds. A secret the session is given later is its own, and needs no name here. `holdMs` is the longest it may stay
  * open, at most the host's hold, and `waitMs` how long it waits for a session from the budget, the setup budget by
@@ -90,6 +94,7 @@ export type AgentOpenRequest = {
   readonly viewport?: { readonly width: number; readonly height: number }
   readonly emulation?: Emulation
   readonly proxy?: ProxyOptions
+  readonly downloads?: string
   readonly state?: AgentState
   readonly locks?: readonly string[]
   readonly secrets?: readonly string[]
@@ -135,7 +140,7 @@ type Unopened = { readonly ok: false; readonly failure: Failure; readonly free?:
 // How long a call stopped by its own bound has to answer before Retest stops waiting for it.
 const graceMs = 1000
 
-const openKeys: ReadonlySet<string> = new Set(['owner', 'app', 'purpose', 'target', 'engine', 'baseUrl', 'viewport', 'emulation', 'proxy', 'state', 'locks', 'secrets', 'holdMs', 'waitMs'])
+const openKeys: ReadonlySet<string> = new Set(['owner', 'app', 'purpose', 'target', 'engine', 'baseUrl', 'viewport', 'emulation', 'proxy', 'downloads', 'state', 'locks', 'secrets', 'holdMs', 'waitMs'])
 const engines: readonly WebEngine[] = ['chromium', 'firefox', 'webkit']
 // An owner is a label a host writes, held to what a report line can show, as a test run's owner is.
 const longestOwner = 200
@@ -310,6 +315,8 @@ export class AgentHost {
     // A page that may still arrive keeps its session until it is closed or its browser goes.
     if (!opened.ok) return { ok: false, failure: opened.failure, ...(opened.late === undefined ? {} : { free: opened.late }) }
     const redactor = this.#redactorOf(request.owner)
+    // The page has loaded nothing yet, so the log hears of every download from its first document on.
+    const downloads = sessionDownloads({ page: opened.page, engine: target.engine, sessionId, folder: request.downloads, redactor })
     const diagnostics = await this.#diagnostics({ page: opened.page, engine: target.engine, timeoutMs: Math.max(1, opening.remainingMs), redactor })
     let session: AgentSession
     try {
@@ -330,9 +337,11 @@ export class AgentHost {
         page: opened.page,
         lease,
         diagnostics,
+        downloads,
       })
     } catch (error) {
       if (diagnostics.ok) stopQuietly(diagnostics.collection)
+      if (downloads.ok) stopQuietly(downloads)
       const disposed = await bounded(disposing(opened.page, this.#timeouts.cleanup), timerMs(this.#timeouts.cleanup + graceMs))
       const free = disposed.status === 'done' ? undefined : this.#gone.get(browser)
       return { ok: false, failure: failure('setup_failed', `Session ${sessionId} could not start on its page: ${errorMessage(error)}`), ...(free === undefined ? {} : { free }) }
@@ -493,9 +502,9 @@ export class AgentHost {
     return undefined
   }
 
-  // A new context of the browser, with the state, base URL, screen and proxy asked for. A driver that cannot honour the
-  // screen or the proxy refuses the page by name before it opens one. A page that arrives after Retest stopped waiting is
-  // closed as it arrives, and `late` settles once it is.
+  // A new context of the browser, with the state, base URL, screen, proxy and downloads folder asked for. A driver that
+  // cannot honour the screen or the proxy refuses the page by name before it opens one. A page that arrives after Retest
+  // stopped waiting is closed as it arrives, and `late` settles once it is.
   async #page(browser: OwnedBrowser, request: AgentOpenRequest, identity: SessionIdentity, timeoutMs: number): Promise<{ ok: true; page: OwnedPage } | { ok: false; failure: Failure; late?: Promise<void> }> {
     const emulation = screenOf(request)
     const options: NewPageOptions = {
@@ -503,6 +512,7 @@ export class AgentHost {
       ...(request.state === undefined ? {} : { storageState: request.state.storage }),
       ...(emulation === undefined ? {} : { emulation }),
       ...(request.proxy === undefined ? {} : { proxy: contextProxy(request.proxy) }),
+      ...(request.downloads === undefined ? {} : { downloads: request.downloads }),
     }
     const opening = browser.newPage(options, timeoutMs)
     const opened = await bounded(opening, timerMs(timeoutMs + graceMs), this.#stopped.promise)
@@ -566,7 +576,7 @@ export function openProblem(request: unknown, targets: ReadonlyMap<string, Agent
     const value = request[key]
     if (typeof value !== 'string' || !isName(value)) problems.push(`${key}: expected a name of letters, digits, "_" and "-" that starts with a letter, received ${describeValue(value)}`)
   }
-  const { target, engine, baseUrl, viewport, emulation, proxy, state, locks, secrets, holdMs, waitMs } = request
+  const { target, engine, baseUrl, viewport, emulation, proxy, downloads, state, locks, secrets, holdMs, waitMs } = request
   if (typeof engine !== 'string' || !engines.some((each) => each === engine)) problems.push(`engine: expected chromium, firefox or webkit, received ${describeValue(engine)}`)
   if (typeof target !== 'string') problems.push(`target: expected one of the host's targets (${[...targets.keys()].join(', ')}), received ${describeValue(target)}`)
   else if (!targets.has(target)) problems.push(`target: the host has no target ${JSON.stringify(target)}; it has ${[...targets.keys()].join(', ')}`)
@@ -575,6 +585,7 @@ export function openProblem(request: unknown, targets: ReadonlyMap<string, Agent
   if (viewport !== undefined && emulation !== undefined) problems.push('emulation: emulation already sets the screen, so give viewport or emulation, not both')
   if (emulation !== undefined) problems.push(...emulationProblems(emulation))
   if (proxy !== undefined) problems.push(...proxyProblems(proxy))
+  if (downloads !== undefined && (typeof downloads !== 'string' || !isAbsolute(downloads))) problems.push(`downloads: expected the absolute folder the session's downloads are saved in, received ${describeValue(downloads)}`)
   if (state !== undefined) problems.push(...stateProblems(state))
   if (locks !== undefined && (!Array.isArray(locks) || locks.some((lock) => typeof lock !== 'string' || !isName(lock)) || new Set(locks).size !== locks.length)) problems.push(`locks: expected different lock names, received ${describeValue(locks)}`)
   if (secrets !== undefined && (!Array.isArray(secrets) || secrets.some((name) => typeof name !== 'string' || !isName(name)) || new Set(secrets).size !== secrets.length)) problems.push(`secrets: expected different names of the host's secrets, received ${describeValue(secrets)}`)
@@ -748,12 +759,38 @@ function hostSecrets(secrets: AgentSecrets | undefined): Map<string, { readonly 
   return held
 }
 
-// Stops a collection nothing reads any more; one whose stop throws has nothing left to say to anyone.
-function stopQuietly(collection: DiagnosticCollection): void {
+// Stops a collection, or a log's listening, that nothing reads any more; one whose stop throws has nothing left to say
+// to anyone.
+function stopQuietly(collection: { stop(): void }): void {
   try {
     collection.stop()
   } catch {
     // No session holds the collection, so nothing would read what went wrong.
+  }
+}
+
+/**
+ * A session's downloads, started as its page opens: the log its browser context's downloads are told to, or why there
+ * is none. A session opened without a folder has none, since its browser refuses every download; so has one whose
+ * driver tells of no download, or refuses the page's downloads, as an Electron window in a session of its own does. A
+ * driver whose listener throws as it is added leaves the session without downloads too, and says why.
+ */
+function sessionDownloads({ page, engine, sessionId, folder, redactor }: { readonly page: OwnedPage; readonly engine: WebEngine; readonly sessionId: string; readonly folder: string | undefined; readonly redactor: Redactor }): SessionDownloads {
+  if (folder === undefined) {
+    const message = `Session ${sessionId} was opened without a downloads folder, so its browser refuses every download and Retest has none to tell of. Give an absolute folder as downloads when the session opens.`
+    return { ok: false, failure: { ...failure('usage', message), details: { refused: 'no-downloads-folder' } } }
+  }
+  try {
+    const { files } = page
+    if (files !== undefined && files.downloadsRefused !== undefined) return { ok: false, failure: files.downloadsRefused }
+    if (files === undefined || files.onDownload === undefined) {
+      return { ok: false, failure: { ...failure('unsupported', `The ${engine} driver tells Retest of no download of this page, so session ${sessionId} has none to tell of.`), details: { engine } } }
+    }
+    const log = new DownloadLog(redactor)
+    const stop = files.onDownload((download) => log.began(download))
+    return { ok: true, log, stop }
+  } catch (error) {
+    return { ok: false, failure: failure('setup_failed', `Retest could not start hearing of the downloads of session ${sessionId}: ${errorMessage(error)}`) }
   }
 }
 

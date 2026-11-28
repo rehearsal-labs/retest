@@ -5,9 +5,9 @@ import type { LocatorRecipe } from '../protocol/locator.ts'
 import type { KeyedRead } from './identity.ts'
 import type { ServedLook } from './looks.ts'
 import { failure } from '../protocol/failures.ts'
-import { describeLocator, locatorProblem } from '../protocol/locator.ts'
+import { describeEmptyStep, describeLocator, everyStep, locatorProblem } from '../protocol/locator.ts'
 import { quoteText } from '../protocol/text.ts'
-import { keepsPlace, sameRecipe } from './identity.ts'
+import { sameRecipe } from './identity.ts'
 
 // A durable recipe is what a saved test keeps: how to find an element by what it is, a test id, a role and name, a
 // label, a text, a placeholder or a CSS selector, never by where a look happened to list it. An agent turns a reference
@@ -16,18 +16,21 @@ import { keepsPlace, sameRecipe } from './identity.ts'
 // at its place and the recipe, and compares the two nodes. On a driver that cannot, the only recipe one read proves is
 // the look's own locator, when that read finds exactly one element: then the read of the look is the read of the
 // recipe, and both find the same node by construction. A reference of a look at the whole page names a node the look
-// listed, and one read finds that node again and reads the recipe beside it, in its own document.
+// listed, and one read finds that node again and reads the recipe's own steps beside it, in its own document. For a node
+// inside frames, the recipe names those frames, and a keyed read through them must reach that very node: a key names one
+// node of one document, so no other frames can.
 
 /**
- * What keeps a recipe from being durable, as one usage failure, or undefined: a step that keeps a match by its place
- * (`first()`, `last()`, `nth()`), since a place is what makes a reference ephemeral, or a recipe the page cannot read.
+ * What keeps a recipe from being durable, as one usage failure, or undefined: a step, of the recipe or of a frame it
+ * names, that keeps a match by its place (`first()`, `last()`, `nth()`), since a place is what makes a reference
+ * ephemeral, or a recipe the page cannot read.
  *
  * @example durableRecipeProblem({ by: 'role', role: 'button', pick: 2 })?.class // 'usage'
  */
 export function durableRecipeProblem(locator: LocatorRecipe): Failure | undefined {
   const problem = locatorProblem(locator)
   if (problem !== undefined) return problem
-  if (!keepsPlace(locator)) return undefined
+  if (!everyStep(locator).some((step) => step.pick !== undefined)) return undefined
   const message = `${describeLocator(locator)} keeps a match by its place. A durable recipe names its element by what it is, never by where a look listed it; name it by a test id, a role and name, a label, a text, a placeholder or a scope.`
   return { ...failure('usage', message), details: { refused: 'placed' } }
 }
@@ -95,6 +98,50 @@ export function treeRecipeProblem({ observationId, element, place, locator }: Tr
   if (counted !== undefined) return counted
   if (place.place === 0) return undefined
   const message = `${describeLocator(locator)} finds another element, and it is not the element ${ref} names. Showing the same text does not make two elements one.`
+  return { ...failure('usage', message), details: { refused: 'other-element' } }
+}
+
+/** A recipe's frames beside the frames the element of a look at the whole page is inside, outermost first. */
+export type FramesRead = { readonly observationId: string; readonly element: number; readonly inside: number; readonly locator: LocatorRecipe }
+
+/**
+ * The refusal of a recipe that names another number of frames than its element is inside, `inside`, none for an
+ * element of the page's own document: such a recipe reaches another document than the element's.
+ *
+ * @example otherFramesProblem({ observationId: 'o2', element: 4, inside: 1, locator: { by: 'role', role: 'button', name: 'Pay now' } })?.details?.['refused'] // 'other-frames'
+ */
+export function otherFramesProblem({ observationId, element, inside, locator }: FramesRead): Failure {
+  const ref = `${observationId}.e${element}`
+  const named = locator.frame?.length ?? 0
+  const where = inside === 0 ? "is in the page's own document" : inside === 1 ? 'is inside a frame' : `is inside ${inside} frames, each in the one before`
+  const names = named === 0 ? 'names no frame' : named === 1 ? 'names one frame' : `names ${named}`
+  const message = `${ref} ${where}, and ${describeLocator(locator)} ${names}. A recipe names each frame its element is inside, outermost first, by the element that holds it.`
+  return { ...failure('usage', message), details: { refused: 'other-frames', frames: inside } }
+}
+
+/** What a keyed read of a recipe through its frames saw, beside the key the read that found the node again gave it. */
+export type FramedRecipeRead = { readonly observationId: string; readonly element: number; readonly key: string; readonly read: KeyedRead; readonly locator: LocatorRecipe }
+
+/**
+ * Whether a keyed read through a recipe's frames proves it finds the element of a look at the whole page that `key`
+ * names: the read finds exactly one element, and it is that node. A key names one node of one document, so a read that
+ * finds it went through the very frames the node is in. Undefined when it does; otherwise the refusal, as
+ * `keyedRecipeProblem` words it, with the frame the read found no element of when there was one.
+ *
+ * @example framedRecipeProblem({ observationId: 'o2', element: 4, key, read, locator }) // undefined when the read lists that node alone
+ */
+export function framedRecipeProblem({ observationId, element, key, read, locator }: FramedRecipeRead): Failure | undefined {
+  const ref = `${observationId}.e${element}`
+  const { count, emptyStep } = read.observation
+  if (count === 0 && emptyStep?.frame !== undefined) {
+    const missing = describeEmptyStep(locator, emptyStep)
+    const message = `${describeLocator(locator)} finds no element, so it cannot name ${ref}.${missing === undefined ? '' : ` ${missing}`}`
+    return { ...failure('not_found', message), details: { refused: 'not-found' } }
+  }
+  const counted = countProblem(count, locator, ref)
+  if (counted !== undefined) return counted
+  if (read.keys[0] === key) return undefined
+  const message = `${describeLocator(locator)} finds another element through the frames it names, and it is not the element ${ref} names. Showing the same text does not make two elements one.`
   return { ...failure('usage', message), details: { refused: 'other-element' } }
 }
 

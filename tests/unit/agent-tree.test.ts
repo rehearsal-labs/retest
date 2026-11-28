@@ -1,5 +1,6 @@
 import type { TestContext } from 'node:test'
 import type { AgentHostOptions } from '../../src/agent/host.ts'
+import type { ElementRef } from '../../src/agent/looks.ts'
 import type { AgentTreeNode } from '../../src/agent/page-tree.ts'
 import type { AgentSession } from '../../src/agent/session.ts'
 import type { AgentFakeOptions, AgentFakePage, AgentTreePage, FakeElement } from './agent-fakes.ts'
@@ -8,7 +9,7 @@ import { describe, test } from 'node:test'
 import { AgentHost } from '../../src/agent/host.ts'
 import { SessionLooks } from '../../src/agent/looks.ts'
 import { nestedTree } from '../../src/agent/page-tree.ts'
-import { treeRecipeProblem } from '../../src/agent/recipes.ts'
+import { otherFramesProblem, treeRecipeProblem } from '../../src/agent/recipes.ts'
 import { SessionBudget } from '../../src/runner/sessions.ts'
 import { agentFakeLauncher } from './agent-fakes.ts'
 
@@ -201,6 +202,87 @@ describe('a recipe from a reference of a look at the whole page', () => {
     assert.equal(other.failure.details?.['refused'], 'other-element')
     const own = await session.recipe(deleteRef, { by: 'testId', value: 'delete-2' })
     assert.ok(own.ok, own.ok ? '' : own.failure.message)
+  })
+
+  // Two frames, each with a Pay button, and a Back button in the page's own document.
+  const framed: FakeElement[] = [
+    { role: 'button', name: 'Pay', testId: 'pay', text: 'Pay', frame: 'payment' },
+    { role: 'button', name: 'Pay', testId: 'ad-pay', text: 'Pay', frame: 'ad' },
+    { role: 'button', name: 'Back', testId: 'back', text: 'Back' },
+  ]
+  const pay = { by: 'role', role: 'button', name: 'Pay' } as const
+  const inPayment = [{ by: 'testId', value: 'payment' }] as const
+
+  async function framedRefs(t: TestContext): Promise<{ session: AgentSession; page: AgentTreePage; payRef: ElementRef; backRef: ElementRef }> {
+    const { session, page } = await openTree(t)
+    page.show(framed)
+    const [payNode, , backNode] = await lookAt(session)
+    const payRef = payNode?.ref
+    const backRef = backNode?.ref
+    assert.ok(payRef !== undefined && backRef !== undefined)
+    return { session, page, payRef, backRef }
+  }
+
+  test('of an element inside a frame is proven when it names that frame and its own steps find that element alone there', async (t) => {
+    const { session, page, payRef } = await framedRefs(t)
+    const proven = await session.recipe(payRef, { ...pay, frame: [...inPayment] })
+    assert.ok(proven.ok, proven.ok ? '' : proven.failure.message)
+    assert.deepEqual(proven.locator, { ...pay, frame: [{ by: 'testId', value: 'payment' }] })
+    assert.equal(proven.described, "frame(getByTestId('payment')).getByRole('button', { name: 'Pay' })")
+    assert.deepEqual(page.placings.map((placing) => placing.locators), [[pay]], "the node was found again with the recipe's own steps")
+  })
+
+  test('naming no frame for an element inside one, or a frame for an element of the page itself, is refused as other-frames', async (t) => {
+    const { session, payRef, backRef } = await framedRefs(t)
+    const unframed = await session.recipe(payRef, pay)
+    assert.ok(!unframed.ok)
+    assert.equal(unframed.failure.details?.['refused'], 'other-frames')
+    assert.equal(unframed.failure.message, "o1.e0 is inside a frame, and getByRole('button', { name: 'Pay' }) names no frame. A recipe names each frame its element is inside, outermost first, by the element that holds it.")
+    const overframed = await session.recipe(backRef, { by: 'role', role: 'button', name: 'Back', frame: [...inPayment] })
+    assert.ok(!overframed.ok)
+    assert.equal(overframed.failure.details?.['refused'], 'other-frames')
+    assert.match(overframed.failure.message, /^o1\.e2 is in the page's own document, and frame\(getByTestId\('payment'\)\)\.getByRole\('button', \{ name: 'Back' \}\) names one frame\./)
+  })
+
+  test('naming another frame that holds an element like it is refused as other-element, and a frame the page lacks as not-found', async (t) => {
+    const { session, payRef } = await framedRefs(t)
+    const other = await session.recipe(payRef, { ...pay, frame: [{ by: 'testId', value: 'ad' }] })
+    assert.ok(!other.ok)
+    assert.equal(other.failure.details?.['refused'], 'other-element')
+    assert.match(other.failure.message, /finds another element through the frames it names, and it is not the element o1\.e0 names/)
+    const missing = await session.recipe(payRef, { ...pay, frame: [{ by: 'testId', value: 'nowhere' }] })
+    assert.ok(!missing.ok)
+    assert.deepEqual([missing.failure.class, missing.failure.details?.['refused']], ['not_found', 'not-found'])
+    assert.match(missing.failure.message, /frame\(getByTestId\('nowhere'\)\) found no frame\.$/)
+  })
+
+  test('a frame kept by its place is no durable recipe, and is refused before the page is asked', async (t) => {
+    const { session, page, payRef } = await framedRefs(t)
+    const placed = await session.recipe(payRef, { ...pay, frame: [{ by: 'css', selector: 'iframe', pick: 0 }] })
+    assert.ok(!placed.ok)
+    assert.equal(placed.failure.details?.['refused'], 'placed')
+    assert.deepEqual(page.placings, [])
+  })
+
+  test('a frame whose document is no longer the one the look read is refused as new-document, before the read and between the reads', async (t) => {
+    const { session, page, payRef } = await framedRefs(t)
+    page.documentGone = true
+    const before = await session.recipe(payRef, { ...pay, frame: [...inPayment] })
+    assert.ok(!before.ok)
+    assert.equal(before.failure.details?.['refused'], 'new-document')
+    page.documentGone = false
+    page.afterRead = () => {
+      page.documentGone = true
+    }
+    const between = await session.recipe(payRef, { ...pay, frame: [{ by: 'testId', value: 'ad' }] })
+    assert.ok(!between.ok)
+    assert.equal(between.failure.details?.['refused'], 'new-document', between.failure.message)
+  })
+
+  test('names as many frames as its element is inside, whatever it is told of them', () => {
+    const problem = otherFramesProblem({ observationId: 'o2', element: 4, inside: 3, locator: { ...pay, frame: [...inPayment] } })
+    assert.equal(problem.message, "o2.e4 is inside 3 frames, each in the one before, and frame(getByTestId('payment')).getByRole('button', { name: 'Pay' }) names one frame. A recipe names each frame its element is inside, outermost first, by the element that holds it.")
+    assert.deepEqual(problem.details, { refused: 'other-frames', frames: 3 })
   })
 
   test('the proof reads the place of the node among the recipe’s matches', () => {

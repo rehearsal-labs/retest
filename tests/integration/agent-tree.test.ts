@@ -268,6 +268,67 @@ test('a reference becomes a recipe when its role and name find exactly that elem
   assert.match(unreadable.failure.message, /the page cannot read the CSS selector in locator\('::nope'\)/)
 })
 
+test('a reference inside a frame becomes a recipe that names its frames, of the same site, of another and three deep, and one naming other frames is refused', async (t) => {
+  if (!looksOn(t)) return
+  const payment = await servePages(t, { '/payment': paymentPage })
+  // Another site than 127.0.0.1, so Chrome runs the payment form in a process of its own.
+  const paymentOrigin = payment.url.replace('127.0.0.1', 'localhost')
+  const site = await servePages(t, { '/checkout': checkoutPage(paymentOrigin), '/order': orderPage, '/nested': nestedPage, '/nest/1': nestPage(1), '/nest/2': nestPage(2), '/nest/3': nestPage(3), '/widget': widgetPage })
+  const { host } = await agentHost(t)
+  const session = await openOn(host, { app: 'web', purpose: 'discovery', baseUrl: site.url })
+  assertActed(await session.act({ kind: 'goto', url: '/checkout' }), 'opened the checkout page')
+  const root = await lookAt(session)
+  const placeOrder = refOf(only(only(root, 'Iframe', 'Order form'), 'button', 'Place order'))
+  const payNow = refOf(only(only(root, 'Iframe', 'Secure payment'), 'button', 'Pay now'))
+  const orderFrame = { by: 'css', selector: 'iframe[title="Order form"]' } as const
+  const paymentFrame = { by: 'css', selector: 'iframe[title="Secure payment"]' } as const
+
+  const ordered = await session.recipe(placeOrder, { by: 'role', role: 'button', name: 'Place order', frame: [orderFrame] })
+  assert.ok(ordered.ok, ordered.ok ? '' : ordered.failure.message)
+  assert.equal(ordered.described, `frame(locator('iframe[title="Order form"]')).getByRole('button', { name: 'Place order' })`)
+  const paid = await session.recipe(payNow, { by: 'role', role: 'button', name: 'Pay now', frame: [paymentFrame] })
+  assert.ok(paid.ok, paid.ok ? '' : `the frame of another site: ${paid.failure.message}`)
+
+  const unframed = await session.recipe(payNow, { by: 'role', role: 'button', name: 'Pay now' })
+  assert.ok(!unframed.ok)
+  assert.equal(unframed.failure.details?.['refused'], 'other-frames')
+  const wrongFrame = await session.recipe(payNow, { by: 'role', role: 'button', name: 'Pay now', frame: [orderFrame] })
+  assert.ok(!wrongFrame.ok)
+  assert.equal(wrongFrame.failure.details?.['refused'], 'not-found', wrongFrame.failure.message)
+  const placed = await session.recipe(payNow, { by: 'role', role: 'button', name: 'Pay now', frame: [{ by: 'css', selector: 'iframe', pick: 1 }] })
+  assert.ok(!placed.ok)
+  assert.equal(placed.failure.details?.['refused'], 'placed')
+
+  assertActed(await session.act({ kind: 'goto', url: '/nested' }), 'opened the nested page')
+  const deep = refOf(only(await lookAt(session), 'button', 'Deep button'))
+  const levels = [1, 2, 3].map((level) => ({ by: 'css', selector: `iframe[title="Level ${level}"]` }) as const)
+  const threeDeep = await session.recipe(deep, { by: 'role', role: 'button', name: 'Deep button', frame: levels })
+  assert.ok(threeDeep.ok, threeDeep.ok ? '' : threeDeep.failure.message)
+  const twoDeep = await session.recipe(deep, { by: 'role', role: 'button', name: 'Deep button', frame: levels.slice(0, 2) })
+  assert.ok(!twoDeep.ok)
+  assert.equal(twoDeep.failure.details?.['refused'], 'other-frames')
+})
+
+test('a recipe naming another frame that holds a button of the same name is refused as other-element, and one naming two frames at once as ambiguous', async (t) => {
+  if (!looksOn(t)) return
+  const site = await servePages(t, { '/slot': slotPage, '/pay-frame': payFramePage, '/ad': adPage })
+  const { host } = await agentHost(t)
+  const session = await openOn(host, { app: 'web', purpose: 'discovery', baseUrl: site.url })
+  assertActed(await session.act({ kind: 'goto', url: '/slot' }), 'opened the slot page')
+  assertActed(await session.act({ kind: 'click', locator: { by: 'role', role: 'button', name: 'Show an ad' } }), 'put the ad before the payment frame')
+  await awaitPosts(site, '/loaded/ad', 1)
+  const pay = refOf(only(only(await lookAt(session), 'Iframe', 'Payment'), 'button', 'Pay'))
+  const button = { by: 'role', role: 'button', name: 'Pay' } as const
+  const proven = await session.recipe(pay, { ...button, frame: [{ by: 'css', selector: 'iframe[title="Payment"]' }] })
+  assert.ok(proven.ok, proven.ok ? '' : proven.failure.message)
+  const ad = await session.recipe(pay, { ...button, frame: [{ by: 'css', selector: 'iframe[title="Ad"]' }] })
+  assert.ok(!ad.ok)
+  assert.equal(ad.failure.details?.['refused'], 'other-element', ad.failure.message)
+  const both = await session.recipe(pay, { ...button, frame: [{ by: 'css', selector: 'iframe' }] })
+  assert.ok(!both.ok)
+  assert.equal(both.failure.class, 'ambiguous', both.failure.message)
+})
+
 test('a reference into a frame whose document changed since the look, to one of the same site or of another, is refused as new-document, and nothing is sent', async (t) => {
   if (!looksOn(t)) return
   const { host } = await agentHost(t)
