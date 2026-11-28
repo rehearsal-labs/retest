@@ -71,7 +71,7 @@ describe('the keyed look', () => {
 
   test("withholds what a password field holds when asked, by the field's kind as the look reads it, and reads it otherwise", () => {
     const page = fakePage()
-    const field = Object.assign(new FakeInput(page.document, 'password', { 'data-testid': 'password' }), { value: 'tiger-lily-42' })
+    const field = Object.assign(new FakeInput(page.document, 'password', { 'data-testid': 'password' }), { value: 'tiger-lily-42', childNodes: [] })
     const valueRead = (passwords: string): unknown => {
       const answer = page.call(keyedObserveFunction, 100, passwords, [oneElement], field)
       assert.ok(isKeyedAnswer(answer))
