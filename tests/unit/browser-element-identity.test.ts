@@ -30,7 +30,7 @@ function taking(from: number, count: number, pick: number | null = null): unknow
 type KeyedAnswer = { reads: { observation: { items: unknown[] }; keys: string[] }[]; page: unknown }
 
 function keyed(page: FakePage, limit: number, queries: unknown[], ...elements: FakeElement[]): KeyedAnswer {
-  const answer = page.call(keyedObserveFunction, limit, queries, ...elements)
+  const answer = page.call(keyedObserveFunction, limit, 'read', queries, ...elements)
   assert.ok(isKeyedAnswer(answer), JSON.stringify(answer))
   return answer
 }
@@ -69,6 +69,21 @@ describe('the keyed look', () => {
     assert.deepEqual([cut?.observation.items.length, cut?.keys], [1, [before[0]]])
   })
 
+  test("withholds what a password field holds when asked, by the field's kind as the look reads it, and reads it otherwise", () => {
+    const page = fakePage()
+    const field = Object.assign(new FakeInput(page.document, 'password', { 'data-testid': 'password' }), { value: 'tiger-lily-42' })
+    const valueRead = (passwords: string): unknown => {
+      const answer = page.call(keyedObserveFunction, 100, passwords, [oneElement], field)
+      assert.ok(isKeyedAnswer(answer))
+      const [only] = answer.reads
+      return only !== undefined && 'value' in only.observation ? only.observation.value : undefined
+    }
+    assert.equal(valueRead('read'), 'tiger-lily-42', "a test's look reads it")
+    assert.equal(valueRead('withheld'), null, "an agent session's look does not")
+    field.type = 'text'
+    assert.equal(valueRead('withheld'), 'tiger-lily-42', 'a field that is no password field when read gives its value')
+  })
+
   test('gives no key of one document to a node of another', () => {
     const one = fakePage()
     const other = fakePage()
@@ -85,7 +100,7 @@ describe('the keyed look', () => {
         throw new DOMException("'::nope' is not a valid selector.", 'SyntaxError')
       },
     })
-    const answer = page.call(keyedObserveFunction, 100, [taking(0, 0), { steps: [{ by: 'css', selector: '::nope', pick: null }] }])
+    const answer = page.call(keyedObserveFunction, 100, 'read', [taking(0, 0), { steps: [{ by: 'css', selector: '::nope', pick: null }] }])
     assert.deepEqual(typeof answer === 'object' && answer !== null && 'invalid' in answer ? answer.invalid : undefined, { step: 0, message: "'::nope' is not a valid selector." })
     assert.equal(typeof answer === 'object' && answer !== null && 'query' in answer ? answer.query : undefined, 1)
   })

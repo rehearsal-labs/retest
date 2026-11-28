@@ -12,6 +12,7 @@ import type { FrameRecipe, LocatorRecipe } from '../protocol/locator.ts'
 import type { NavigationCause, NavigationDocument, PageFacts } from '../protocol/page-facts.ts'
 import type { StorageState } from '../protocol/storage-state.ts'
 import type { PictureRequest, TakenPicture } from './screenshot.ts'
+import type { PasswordValues } from './element-queries.ts'
 import type { DialogArming, DialogReply, UnwaitedDialog } from './dialogs.ts'
 import type { PopupArming, PopupWaitOptions } from './popups.ts'
 import type { RouteRefusal, RouteRemoval } from './routes.ts'
@@ -463,9 +464,10 @@ export interface ElementIdentity {
    * Reads each locator's matches as `observe` does, all in one task of the page's current main-frame document, so
    * nothing of the page runs between them, and gives each element listed a key: the same key for the same node in
    * every read of that document, never the key of another node, and a key read in an earlier document matches
-   * nothing. `keys.length` equals the elements the observation lists. Sends no input.
+   * nothing. `keys.length` equals the elements the observation lists. With `passwords` 'withheld', a single match that
+   * is a password field, as the page reads it, gives no value. Sends no input.
    */
-  readElements(locators: readonly LocatorRecipe[], timeoutMs: number, signal?: AbortSignal): Promise<KeyedReading>
+  readElements(locators: readonly LocatorRecipe[], timeoutMs: number, signal?: AbortSignal, passwords?: PasswordValues): Promise<KeyedReading>
   /**
    * Sends `command` as `dispatch` does, and only to the node `key` names: in the task that readies the element, the
    * task of the hit test, the command's locator must find that node, or the command is refused at once, with no wait

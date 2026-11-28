@@ -440,12 +440,13 @@ export function readProxyServer(text: string): { ok: true; server: string } | { 
 }
 
 /**
- * The problem with one of a proxy's bypass rules, or undefined. Chrome takes the rules as one list joined with ";".
+ * The problem with one of a proxy's bypass rules, or undefined. Chrome takes the rules as one list joined with ";", and
+ * splits a list on "," too, so a rule holding either would be read as two.
  *
  * @example bypassProblem('a;b') // 'expected one rule, received "a;b". List each rule on its own'
  */
 export function bypassProblem(rule: string): string | undefined {
-  if (rule.includes(';')) return `expected one rule, received ${describeValue(rule)}. List each rule on its own`
+  if (/[;,]/.test(rule)) return `expected one rule, received ${describeValue(rule)}. List each rule on its own`
   if (rule.trim() === '') return `expected a rule such as localhost or *.internal, received ${describeValue(rule)}`
   return undefined
 }

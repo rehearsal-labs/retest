@@ -82,6 +82,10 @@ export class FakeInput extends FakeElement {
     super(document, 'input', attributes)
     this.type = type
   }
+
+  select(): void {
+    // A fill selects the field's whole value; this field holds nothing to select.
+  }
 }
 
 export class FakeOption extends FakeElement {

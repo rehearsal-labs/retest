@@ -64,6 +64,9 @@ describe('a proxy per session', () => {
     assert.equal(opened.failure.class, 'usage')
     assert.match(opened.failure.message, /proxy\.server: holds a user name or password, and Retest does not sign in to a proxy/)
     assert.match(opened.failure.message, /proxy\.bypass\.0: expected one rule/)
+    const comma = await host.open(request('chromium', { proxy: { server: 'http://127.0.0.1:8080', bypass: ['a.test,*'] } }))
+    assert.ok(!comma.ok)
+    assert.match(comma.failure.message, /proxy\.bypass\.0: expected one rule, received "a\.test,\*"/, 'Chrome would read a comma as two rules, the second sending everything around the proxy')
     assert.equal(opened.failure.message.includes('s3cret-pass'), false)
     assert.equal(lastPage(), undefined, 'no page was opened')
   })
@@ -163,8 +166,10 @@ describe("a session's own secrets", () => {
     assert.deepEqual(fills, [true, true], 'each secret fill goes to the page bound to a password field')
   })
 
-  test('a secret one session was given is no secret to another session of the same host, which learns nothing of it', async (t) => {
-    const { launch, browsers } = agentFakeLauncher()
+  // Two sessions of one owner, at home, and one of another owner, away, all on one host, each on a page of its own; the
+  // first of the owner's is given `a-password`.
+  async function twoOwners(t: TestContext, fake: AgentFakeOptions = {}): Promise<{ readonly first: AgentSession; readonly sibling: AgentSession; readonly other: AgentSession; readonly pages: readonly AgentFakePage[] }> {
+    const { launch, browsers } = agentFakeLauncher(fake)
     const host = new AgentHost({
       targets: { browser: { engine: 'chromium', executablePath: '/fake/chromium' } },
       budget: new SessionBudget({ perOwner: 4, host: 8 }),
@@ -174,32 +179,83 @@ describe("a session's own secrets", () => {
     })
     t.after(() => host.close())
     const first = await host.open(request('chromium', { owner: 'agent-1', baseUrl: home }))
-    const second = await host.open(request('chromium', { owner: 'agent-2', baseUrl: away }))
-    assert.ok(first.ok && second.ok)
-    const [mine, theirs] = browsers.flatMap((browser) => browser.pages)
-    assert.ok(mine !== undefined && theirs !== undefined)
-    for (const page of [mine, theirs]) page.show([{ testId: 'password', text: '' }])
-    assert.ok((await first.session.act({ kind: 'goto', url: '/login' })).result.ok)
-    assert.ok((await second.session.act({ kind: 'goto', url: '/login' })).result.ok)
+    const sibling = await host.open(request('chromium', { owner: 'agent-1', app: 'member', baseUrl: home }))
+    const other = await host.open(request('chromium', { owner: 'agent-2', baseUrl: away }))
+    assert.ok(first.ok && sibling.ok && other.ok)
     assert.deepEqual(first.session.setSecret('a-password', { secret: { value: 'a-value-1234' }, origins: [home] }), { ok: true })
-    const typed = await second.session.act({ kind: 'fill', locator: field, value: { secret: 'a-password' } })
-    const unknown = await second.session.act({ kind: 'fill', locator: field, value: { secret: 'never-given' } })
+    return { first: first.session, sibling: sibling.session, other: other.session, pages: browsers.flatMap((browser) => browser.pages) }
+  }
+
+  test("a secret one owner's session was given is no secret to another owner's session, which learns nothing of it", async (t) => {
+    const { first, sibling, other, pages } = await twoOwners(t)
+    const [mine, siblings, theirs] = pages
+    assert.ok(mine !== undefined && siblings !== undefined && theirs !== undefined)
+    for (const page of [mine, siblings, theirs]) page.show([{ testId: 'password', text: '' }, { testId: 'shown', text: 'Your pin is a-value-1234' }])
+    for (const session of [first, sibling, other]) assert.ok((await session.act({ kind: 'goto', url: '/login' })).result.ok)
+    const typed = await other.act({ kind: 'fill', locator: field, value: { secret: 'a-password' } })
+    const unknown = await other.act({ kind: 'fill', locator: field, value: { secret: 'never-given' } })
     assert.ok(!typed.result.ok && !unknown.result.ok)
     assert.equal(typed.result.failure.details?.['refused'], 'unknown-secret')
-    assert.equal(typed.result.failure.message, unknown.result.failure.message.replace('never-given', 'a-password'), "another session's secret is refused as a name it never heard")
-    assert.equal(typed.result.failure.message.includes(home), false, "the refusal names none of the other session's origins")
-    assert.equal(theirs.typed.length, 0, 'the other session typed nothing')
-    const guessed = await second.session.observe({ by: 'text', text: 'a-value-1234' })
-    assert.ok(guessed.ok, "a locator holding another session's secret is a locator like any other")
-    assert.equal(JSON.stringify(guessed).includes('a-value-1234'), false, 'and the answer hides the value')
-    const own = await first.session.observe({ by: 'text', text: 'a-value-1234' })
-    assert.ok(!own.ok, "a locator holding the session's own secret is refused")
-    assert.match(own.failure.message, /holds the value of a secret/)
-    assert.deepEqual(second.session.setSecret('a-password', { secret: { value: 'b-value-5678' }, origins: [away] }), { ok: true })
-    assert.ok((await second.session.act({ kind: 'fill', locator: field, value: { secret: 'a-password' } })).result.ok)
-    assert.ok((await first.session.act({ kind: 'fill', locator: field, value: { secret: 'a-password' } })).result.ok)
-    assert.deepEqual(mine.typed.map((each) => each.value), ['a-value-1234'], 'each session types its own value of the same name')
+    assert.equal(typed.result.failure.message, unknown.result.failure.message.replace('never-given', 'a-password'), "another owner's secret is refused as a name never given")
+    assert.equal(typed.result.failure.message.includes(home), false, "the refusal names none of the other owner's origins")
+    assert.equal(theirs.typed.length, 0, 'the other owner typed nothing')
+    const shown = await other.observe({ by: 'testId', value: 'shown' })
+    assert.ok(shown.ok)
+    assert.equal(shown.look.elements[0]?.text, 'Your pin is a-value-1234', "the other owner's page shows its own text, unchanged")
+    const guessed = await other.observe({ by: 'text', text: 'a-value-1234' })
+    assert.ok(guessed.ok, "a locator holding another owner's secret is a locator like any other")
+    assert.deepEqual(guessed.look.locator, { by: 'text', text: 'a-value-1234' }, 'and comes back as it was written')
+    for (const answer of [shown, guessed]) assert.equal(/\{\{|a-password/.test(JSON.stringify(answer)), false, 'no placeholder, and no name of the secret')
+    assert.equal(JSON.stringify(typed).includes('{{'), false, 'the refused fill holds no placeholder either')
+    const hidden = await sibling.observe({ by: 'testId', value: 'shown' })
+    assert.ok(hidden.ok)
+    assert.equal(hidden.look.elements[0]?.text, 'Your pin is {{a-password}}', "a session of the same owner hides it")
+    const refused = await sibling.observe({ by: 'text', text: 'a-value-1234' })
+    assert.ok(!refused.ok, "and refuses a locator that holds it")
+    assert.match(refused.failure.message, /holds the value of a secret/)
+    assert.deepEqual(other.setSecret('a-password', { secret: { value: 'b-value-5678' }, origins: [away] }), { ok: true })
+    assert.ok((await other.act({ kind: 'fill', locator: field, value: { secret: 'a-password' } })).result.ok)
+    assert.ok((await first.act({ kind: 'fill', locator: field, value: { secret: 'a-password' } })).result.ok)
+    assert.deepEqual(mine.typed.map((each) => each.value), ['a-value-1234'], 'each owner types its own value of the same name')
     assert.deepEqual(theirs.typed.map((each) => each.value), ['b-value-5678'])
+  })
+
+  test("a check, a whole-page look and a literal placeholder answer for the session's own owner alone", async (t) => {
+    const { sibling, other, pages } = await twoOwners(t, { tree: true })
+    const [, siblings, theirs] = pages
+    assert.ok(siblings !== undefined && theirs !== undefined)
+    for (const page of [siblings, theirs]) page.show([{ role: 'button', name: '{{a-password}}', text: 'a-value-1234' }])
+    const check = { kind: 'text', id: 'shows-the-pin', text: 'a-value-1234' } as const
+    const checked = await other.check(check, { version: 'v1' })
+    assert.ok(checked.ok, "a check holding another owner's secret runs as any check does")
+    const refusedCheck = await sibling.check(check, { version: 'v1' })
+    assert.ok(!refusedCheck.ok)
+    assert.match(refusedCheck.failure.message, /holds the value of a secret/)
+    const theirLook = await other.observeTree()
+    assert.ok(theirLook.ok)
+    const [literal] = theirLook.tree.root.children
+    assert.equal(literal?.name, '{{a-password}}')
+    assert.equal(literal?.hidden, undefined, 'a placeholder of a name the owner does not hold is ordinary text')
+    const ownLook = await sibling.observeTree()
+    assert.ok(ownLook.ok)
+    assert.deepEqual(ownLook.tree.root.children[0]?.hidden, ['name'], 'one of a name the owner holds is marked hidden')
+  })
+
+  test("what another owner's page logs comes back unchanged, and a same owner's secret is hidden in it", async (t) => {
+    const { other, sibling, pages } = await twoOwners(t, { diagnostics: true })
+    const [, siblings, theirs] = pages
+    assert.ok(siblings instanceof AgentDiagnosedPage && theirs instanceof AgentDiagnosedPage)
+    const logged = { kind: 'console', consoleType: 'log', level: 'info', origin: 'page', text: 'pin a-value-1234', time: Date.UTC(2026, 10, 28) } as const
+    theirs.sink?.observe(logged)
+    siblings.sink?.observe(logged)
+    const theirRead = other.diagnostics()
+    const ownRead = sibling.diagnostics()
+    assert.ok(theirRead.ok && ownRead.ok)
+    const [theirEntry] = theirRead.diagnostics.entries
+    const [ownEntry] = ownRead.diagnostics.entries
+    assert.ok(theirEntry?.kind === 'console' && ownEntry?.kind === 'console')
+    assert.equal(theirEntry.text, 'pin a-value-1234')
+    assert.equal(ownEntry.text, 'pin {{a-password}}')
   })
 
   test('a dropped secret is typed no more and stays hidden, and a replaced value stays hidden in looks and diagnostics', async (t) => {
@@ -310,7 +366,7 @@ describe("a session's own secrets", () => {
 
   test('a CSS selector that tests the value attribute is refused before the page is asked, however it is written', async (t) => {
     const { session, page } = await openOn(t, 'chromium')
-    for (const selector of ['input[value^="t"]', 'INPUT[VALUE$=x]', '[\\76 alue*="a"]', 'form :is(input[type=password][value])', '[*|value]']) {
+    for (const selector of ['input[value^="t"]', 'INPUT[VALUE$=x]', '[\\76 alue*="a"]', 'form :is(input[type=password][value])', '[*|value]', 'input[/**/value^="a"]', 'input[value/**/^="a"]', 'input[/* a */\\76 alue]', 'input[value/* unclosed', 'input[value']) {
       const look = await session.observe({ by: 'css', selector })
       assert.ok(!look.ok, selector)
       assert.equal(look.failure.details?.['refused'], 'value-selector', selector)
@@ -337,11 +393,22 @@ describe('dialogs an answer names', () => {
 })
 
 describe('the host and its secrets of its start', () => {
-  test('origins for a secret the host does not hold, and a value beside a source, are refused as the host is made', () => {
-    const made = (secrets: NonNullable<AgentHostOptions['secrets']>): AgentHost => new AgentHost({ targets: { browser: { engine: 'chromium', executablePath: '/fake/chromium' } }, budget: new SessionBudget({ perOwner: 1, host: 1 }), logFolder: '/tmp/retest-agent-unit-logs', secrets })
-    assert.throws(() => made({ values: { password: { value: 'hunter22' } }, origins: { ghost: ['http://127.0.0.1:4173'] } }), /secrets\.origins\.ghost: the host holds no secret "ghost" in values/)
+  test("the host's secrets are read as 0.5.2 read them: a value beside a source is the value, an extra key is left alone, and so are origins for a name the host does not hold", async (t) => {
     const both = { value: 'hunter22', read: async () => 'hunter33' }
-    assert.throws(() => made({ values: { password: both } }), /secrets\.values\.password: expected \{ value \} or \{ read \}, and one of them alone/)
+    const extra = { value: 'second-22', note: 'kept from an older host' }
+    const secrets = { values: { password: both, other: extra }, origins: { ghost: ['http://127.0.0.1:5000'] } }
+    const { session, page } = await openOn(t, 'chromium', {}, {}, { secrets })
+    page.show([{ testId: 'password', text: '' }])
+    assert.ok((await session.act({ kind: 'goto', url: '/login' })).result.ok)
+    assert.ok((await session.act({ kind: 'fill', locator: { by: 'testId', value: 'password' }, value: { secret: 'password' } })).result.ok)
+    assert.ok((await session.act({ kind: 'fill', locator: { by: 'testId', value: 'password' }, value: { secret: 'other' } })).result.ok)
+    assert.deepEqual(page.typed.map((each) => each.value), ['hunter22', 'second-22'])
+    const source = { value: undefined, read: async () => 'from-the-source-1' }
+    const fromSource = await openOn(t, 'chromium', {}, {}, { secrets: { values: { password: source } } })
+    fromSource.page.show([{ testId: 'password', text: '' }])
+    assert.ok((await fromSource.session.act({ kind: 'goto', url: '/login' })).result.ok)
+    assert.ok((await fromSource.session.act({ kind: 'fill', locator: { by: 'testId', value: 'password' }, value: { secret: 'password' } })).result.ok, 'a source beside an empty value is the source')
+    assert.deepEqual(fromSource.page.typed.map((each) => each.value), ['from-the-source-1'])
   })
 
   test("a refusal after the host stopped is redacted, as every answer is", async (t) => {
@@ -389,6 +456,27 @@ describe('frames a dashboard can afford', () => {
     assert.equal(ended, 'the page went', 'the one who started it hears its end')
     assert.ok(session.frameSource().ok, 'a source whose capture ended is live no more')
     assert.equal(page.sources.length, 3)
+  })
+
+  test('a second start of a running source leaves it live, and a source whose start failed is live no more', async (t) => {
+    const { session, page } = await openOn(t, 'chromium', { frameSource: true })
+    assert.ok(page instanceof AgentFramedPage)
+    const first = session.frameSource()
+    assert.ok(first.ok)
+    assert.deepEqual(await first.source.start(capture), { ok: true, mode: 'screencast' })
+    const again = await first.source.start(capture)
+    assert.equal(again.ok, false, 'a source captures once')
+    const refused = session.frameSource()
+    assert.ok(!refused.ok, 'the first capture still runs, so its source is still live')
+    assert.equal(refused.failure.details?.['refused'], 'frame-source-live')
+    await first.source.stop(300)
+    const failing = session.frameSource()
+    assert.ok(failing.ok)
+    const driven = page.sources[1]
+    assert.ok(driven !== undefined)
+    driven.refusing = 'Chrome would not start the screencast.'
+    assert.deepEqual(await failing.source.start(capture), { ok: false, reason: 'Chrome would not start the screencast.' })
+    assert.ok(session.frameSource().ok, 'a source whose start failed is live no more')
   })
 
   test('a quality for a PNG, past 100 or not whole, and a width of 0 are refused, and no source is made', async (t) => {

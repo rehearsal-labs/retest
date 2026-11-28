@@ -116,12 +116,12 @@ test('discovery and reproduction are distinct sessions: saved sign-in reaches on
   assert.ok(stillThere.ok)
   assert.match(stillThere.page.url ?? '', /\/account$/, 'the refused click opened no page')
 
-  // A look at a field holding the typed secret shows its placeholder, never its value.
+  // A look at the password field holding the typed secret gives no value at all, not even its placeholder.
   assertActed(await fresh.act({ kind: 'goto', url: '/login' }), 'opened the sign-in page')
   assertActed(await fresh.act({ kind: 'fill', ref: await onlyElement(fresh, { by: 'testId', value: 'password' }), value: { secret: 'password' } }), 'typed the password')
   const field = await fresh.observe({ by: 'testId', value: 'password' })
   assert.ok(field.ok)
-  assert.equal(field.look.observation.value, '{{password}}')
+  assert.equal(field.look.observation.value, null)
   answers.push(saved.ok ? { savedFrom: saved.state.savedFrom } : saved, field)
   assert.equal(JSON.stringify(answers).includes(TASK_APP_PASSWORD), false, 'no answer holds the password')
   for (const session of [discovery, reproduction, fresh]) assert.ok((await session.end()).ok)

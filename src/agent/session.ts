@@ -15,6 +15,7 @@ import type { SecretRef } from '../protocol/secret.ts'
 import type { StorageState } from '../protocol/storage-state.ts'
 import type { ResolvedSecret } from '../runner/contract.ts'
 import type { Requirement } from '../runner/fingerprint.ts'
+import type { Redactor } from '../runner/redactor.ts'
 import type { ResourceLease } from '../runner/resources.ts'
 import type { SessionLease } from '../runner/sessions.ts'
 import type { CheckIdentity, CheckOutcome } from './checks.ts'
@@ -38,7 +39,6 @@ import { scrollProblem } from '../protocol/scroll-delta.ts'
 import { maxTimeout } from '../protocol/timeouts.ts'
 import { originOf, readOrigin } from '../protocol/url.ts'
 import { bounded } from '../runner/bounded.ts'
-import { Redactor } from '../runner/redactor.ts'
 import { readSecret, SecretFiller } from '../runner/secrets.ts'
 import { timerMs } from '../runner/timer.ts'
 import { checkIdentity, recordedCheck, runPageCheck } from './checks.ts'
@@ -51,9 +51,9 @@ import { durableRecipeProblem, keyedRecipeProblem, oneReadRecipeProblem, treeRec
 // a lease through the same resources table and session budget a test attempt draws on. It takes the commands a test's
 // page takes, through the same driver call, one action at a time; it reads looks as a test's parent serves them, each
 // with the session's id; it saves and restores sign-in state, gives frames of its page, hands over what the page said
-// and asked for, and runs a host's required checks. Every text it hands back is redacted with every secret value the
-// host has read. Its caller holds it through a lease that every call renews: a caller that goes silent for the whole
-// lease loses the session, as a worker that died would.
+// and asked for, and runs a host's required checks. Every text it hands back is redacted with the values its owner's
+// sessions may type, and with nothing of another owner's. Its caller holds it through a lease that every call renews: a
+// caller that goes silent for the whole lease loses the session, as a worker that died would.
 
 /** Where an action goes: a durable recipe, or an element a current look listed. */
 export type Locating = { readonly locator: LocatorRecipe; readonly ref?: undefined } | { readonly ref: ElementRef; readonly locator?: undefined }
@@ -205,8 +205,13 @@ export type AgentTimeouts = {
 
 /** What a session needs of the host that opened it. */
 export type SessionHost = {
-  /** Hides every value any session of the host has read, in every session's answers. */
+  /**
+   * Hides, in the session's answers, the values its owner's sessions may type: the host's secrets each may type and the
+   * secrets each was given. Nothing of another owner's.
+   */
   readonly redactor: Redactor
+  /** Teaches a value the session read to what hides values where every session's text meets, the browsers' logs. */
+  learnForLogs(name: string, value: string): void
   readonly timeouts: AgentTimeouts
   readonly stopped: Promise<void>
   stopReason(): Failure | undefined
@@ -298,9 +303,6 @@ export class AgentSession {
   readonly #filler: SecretFiller
   // The names of the secrets the session was given itself, which have exactly their own origins.
   readonly #ownSecrets = new Set<string>()
-  // Learns every value this session may type, and nothing of another session's, so a refusal that says a text holds a
-  // secret answers for this session's secrets alone.
-  readonly #heldValues = new Redactor()
   readonly #leaseMs: number
   readonly #hold: Deadline
   readonly #running = new Set<Running>()
@@ -339,14 +341,14 @@ export class AgentSession {
     this.#trees = hasTreeNodeIdentity(parts.page) ? parts.page : undefined
     this.#allowed = parts.secrets === undefined ? undefined : new Set(parts.secrets)
     this.#hostSecretNames = new Set(parts.hostSecrets.keys())
-    const { redactor } = parts.host
-    const held = this.#heldValues
+    const { host } = parts
+    // A value the session may type is hidden in the answers of its owner's sessions, and in the browsers' logs.
     this.#filler = new SecretFiller(new Map<string, ResolvedSecret>(), new Map<string, LoadedSecret>(), {
       learn: (name, value) => {
-        redactor.learn(name, value)
-        held.learn(name, value)
+        host.redactor.learn(name, value)
+        host.learnForLogs(name, value)
       },
-      redact: (text) => redactor.redact(text),
+      redact: (text) => host.redactor.redact(text),
     })
     for (const [name, secret] of parts.hostSecrets) if (this.#allowed === undefined || this.#allowed.has(name)) this.#filler.hold(name, secret)
     this.#diagnostics = parts.diagnostics
@@ -422,7 +424,10 @@ export class AgentSession {
     return { ok: true, leaseMs: this.#leaseMs }
   }
 
-  /** Reads a locator's matches once, and hands out a reference for each element listed. */
+  /**
+   * Reads a locator's matches once, and hands out a reference for each element listed. A single match that is a password
+   * field, as the page reads its kind then, has no value in the answer.
+   */
   observe(locator: LocatorRecipe, options: CallOptions = {}): Promise<AgentObserved> {
     return this.#inLane<AgentObserved>('look', (problem) => ({ ok: false, failure: problem }), async (signal) => {
       const problem = this.#locatorProblem(locator)
@@ -656,11 +661,11 @@ export class AgentSession {
   /**
    * Gives the session a secret of its own, or changes one it was given: its value or source, the only origins it may be
    * typed on, or both. A new one needs both, and its origins are exactly those given: the session's base URL is not
-   * among them unless they name it. Only this session may type it, and it ends with the session. Every session's answers
-   * hide its value from the moment it is set, of a look taken before as much as of one after, and go on hiding a value
-   * replaced or dropped for the host's life. A source's value is hidden from the fill that reads it. Each fill uses what
-   * stands when it begins. A name of the host's own secrets is refused, and so is a change Retest cannot make, which then
-   * changes nothing. Sends nothing to the page.
+   * among them unless they name it. Only this session may type it, and it ends with the session. The answers of every
+   * session of its owner hide its value from the moment it is set, of a look taken before as much as of one after, and
+   * go on hiding a value replaced or dropped; no other owner's do. A source's value is hidden from the fill that reads
+   * it. Each fill uses what stands when it begins. A name of the host's own secrets is refused, and so is a change Retest
+   * cannot make, which then changes nothing. Sends nothing to the page.
    *
    * @example session.setSecret('password', { secret: { value: password }, origins: ['https://app.example.com'] })
    */
@@ -680,8 +685,8 @@ export class AgentSession {
   }
 
   /**
-   * Drops a secret the session was given, so no fill types it again. Its value stays hidden in every answer for the
-   * host's life. The host's own secrets stay for the session's life. Sends nothing to the page.
+   * Drops a secret the session was given, so no fill types it again. Its value stays hidden in the answers of its
+   * owner's sessions. The host's own secrets stay for the session's life. Sends nothing to the page.
    */
   dropSecret(name: string): AgentSecretSet {
     const refusal = this.#refusal()
@@ -896,7 +901,7 @@ export class AgentSession {
   #treeRecipes({ role, name }: TreeElement): LocatorRecipe[] {
     const everyElement: LocatorRecipe = { by: 'css', selector: '*' }
     if (!isAriaRole(role)) return [everyElement]
-    const named = name === undefined || name.trim() === '' || this.#heldValues.holdsValue(name, true) ? {} : { name }
+    const named = name === undefined || name.trim() === '' || this.#host.redactor.holdsValue(name, true) ? {} : { name }
     return [{ by: 'role', role, ...named }, everyElement]
   }
 
@@ -955,7 +960,9 @@ export class AgentSession {
     const answer = await this.#call({ kind: 'observe', locator }, timeoutMs, signal)
     if (!answer.result.ok) return { ok: false, failure: this.#agentFailure(answer.result.failure) }
     if (answer.result.kind !== 'observe') return { ok: false, failure: failure('test_error', 'The page answered a look with another kind of answer.') }
-    return { ok: true, observation: answer.result.observation, ...(answer.result.page === undefined ? {} : { page: answer.result.page }) }
+    // A driver without a keyed read cannot be asked to withhold a password field's value, so no field's value is given.
+    const observation = { ...answer.result.observation, value: null }
+    return { ok: true, observation, ...(answer.result.page === undefined ? {} : { page: answer.result.page }) }
   }
 
   // The driver's keyed read, with a throw read as a lost page and an answer that does not key every element it lists
@@ -964,7 +971,9 @@ export class AgentSession {
     const identity = this.#identity
     if (identity === undefined) return { ok: false, failure: failure('unsupported', `The ${this.engine} driver gives no keys for elements.`) }
     try {
-      const reading = await identity.readElements(locators, timeoutMs, signal)
+      // A look never gives what a password field holds, as the page reads its kind then: the agent's own keys could
+      // change the value in it, and a changed value is no longer one the redactor knows whole.
+      const reading = await identity.readElements(locators, timeoutMs, signal, 'withheld')
       if (!reading.ok) return { ok: false, failure: this.#host.redactor.redactFailure(reading.failure) }
       const whole = reading.reads.length === locators.length && reading.reads.every((read) => read.keys.length === read.observation.items.length)
       if (!whole) return { ok: false, failure: failure('test_error', 'The page answered a keyed read without a key for every element it listed.') }
@@ -1083,21 +1092,21 @@ export class AgentSession {
     return locatorProblem(locator) ?? this.#secretLocatorProblem(locator)
   }
 
-  // A locator holding a whole value of a secret this session may type could find where a page shows it, so it never
-  // reaches the page; one holding another session's is a locator like any other, redacted wherever an answer shows it,
-  // so no refusal tells this session what another holds. A CSS selector that tests the value attribute is refused too:
+  // A locator holding a whole value of a secret its owner's sessions may type could find where a page shows it, so it
+  // never reaches the page; one holding another owner's is a locator like any other, so no refusal tells this session
+  // what another owner holds. A CSS selector that tests the value attribute is refused too:
   // a page can keep that attribute in step with what a field holds, and the count of its matches would then spell out,
   // one guess at a time, a secret typed into a password field.
   #secretLocatorProblem(locator: LocatorRecipe): Failure | undefined {
     if (everyStep(locator).some((step) => step.by === 'css' && testsValue(step.selector))) {
       return { ...failure('usage', "Retest did not send this to the page: a CSS selector of the locator tests a field's value attribute, which a page can keep equal to what the field holds. Find the element by its role, label, test id or text."), details: { refused: 'value-selector' } }
     }
-    const held = matchedTexts(locator).find((matched) => this.#heldValues.holdsValue(matched.text, matched.exact))
+    const held = matchedTexts(locator).find((matched) => this.#host.redactor.holdsValue(matched.text, matched.exact))
     if (held === undefined) return undefined
     return failure('usage', `Retest did not send this to the page: the locator's ${held.named} holds the value of a secret. Find the element by its test id, or by text that holds no secret.`)
   }
 
-  // A locator as an answer gives it back, redacted with every value any session of the host has read.
+  // A locator as an answer gives it back, redacted with the values its owner's sessions may type.
   #shownLocator(locator: LocatorRecipe): LocatorRecipe {
     return this.#host.redactor.redactFields(locatorRecipeSchema, structuredClone(locator))
   }
@@ -1289,15 +1298,17 @@ function hasFrameSource(page: OwnedPage): page is WebSession & { frameSource(ide
 }
 
 /**
- * The frame source a session hands out: the driver's, told back to the session as done once it stops, its capture ends,
- * or its start fails, so the session gives another only then. Two screencasts of one page would each stop the other and
- * label the other's frames.
+ * The frame source a session hands out: the driver's, told back to the session as done once it stops, the capture its
+ * first start began ends, or that first start fails, so the session gives another only then. A later start, which the
+ * driver refuses since a source captures once, changes nothing: the first capture may still run. Two screencasts of
+ * one page would each stop the other and label the other's frames.
  */
 class OneFrameSource implements FrameSource {
   readonly name: FrameSource['name']
   readonly identity: RecordIdentity
   readonly #source: FrameSource
   readonly #done: () => void
+  #started = false
 
   constructor(source: FrameSource, done: () => void) {
     this.name = source.name
@@ -1311,6 +1322,8 @@ class OneFrameSource implements FrameSource {
   }
 
   async start(capture: StartCapture): Promise<CaptureStart> {
+    if (this.#started) return this.#source.start(capture)
+    this.#started = true
     try {
       const started = await this.#source.start({
         ...capture,
@@ -1343,15 +1356,20 @@ function readOrigins(origins: readonly string[]): string[] | undefined {
   return read.every((origin): origin is string => origin !== undefined) ? read : undefined
 }
 
-// Whether a CSS selector tests an attribute named value, read as CSS reads it, its escapes undone, so `[\76 alue]` and
-// `[VALUE]` are found too.
+// Whether a CSS selector tests an attribute named value, read as CSS reads it: its comments taken out, since CSS reads
+// `[/**/value]` as `[value]`, and its escapes undone, so `[\76 alue]` and `[VALUE]` are found too. Read both ways round,
+// so neither can hide the other; a selector that only looks like one is refused too, which is safe.
 function testsValue(selector: string): boolean {
-  const unescaped = selector.replace(/\\(?:([0-9a-fA-F]{1,6})\s?|([\s\S]))/g, (_escape, hex: string | undefined, character: string | undefined) => {
-    if (hex === undefined) return character ?? ''
-    const code = Number.parseInt(hex, 16)
-    return code > 0 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff) ? String.fromCodePoint(code) : '\ufffd'
-  })
-  return /\[\s*(?:[^\]|]*\|)?value\s*(?:[~|^$*]?=|\])/i.test(unescaped)
+  const uncommented = (text: string): string => text.replace(/\/\*[\s\S]*?(?:\*\/|$)/g, '')
+  const unescaped = (text: string): string =>
+    text.replace(/\\(?:([0-9a-fA-F]{1,6})\s?|([\s\S]))/g, (_escape, hex: string | undefined, character: string | undefined) => {
+      if (hex === undefined) return character ?? ''
+      const code = Number.parseInt(hex, 16)
+      return code > 0 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff) ? String.fromCodePoint(code) : '\ufffd'
+    })
+  // The end of the text closes an attribute selector too, as CSS reads `input[value` as `input[value]`.
+  const valueAttribute = /\[\s*(?:[^\]|]*\|)?value\s*(?:[~|^$*]?=|\]|$)/i
+  return [selector, uncommented(selector), unescaped(uncommented(selector)), uncommented(unescaped(selector))].some((read) => valueAttribute.test(read))
 }
 
 // Frame options as the driver takes them, or undefined when none were asked for, or why they cannot be.

@@ -25,7 +25,7 @@ import { FakeEvent, FakeInput, fakePage, oneElement } from './browser-fake-page.
 
 const functions = [
   ['observe', observeFunction, 'function observe(limit, query, ...elements)'],
-  ['observeKeyed', keyedObserveFunction, 'function observeKeyed(limit, queries, ...elements)'],
+  ['observeKeyed', keyedObserveFunction, 'function observeKeyed(limit, passwords, queries, ...elements)'],
   ['prepare', prepareFunction, 'async function prepare(intent, query, ...elements)'],
   ['verdict', verdictFunction, 'function verdict(token'],
   ['registered', registrationFunction, 'function registered(token'],
@@ -146,6 +146,27 @@ test("a key for the page's keyboard reaches the document wherever the focus is i
   const unreached = page.call(verdictFunction, 2)
   assert.equal(page.call(disarmFunction, 2), true)
   assert.deepEqual(await unreached, { reached: [], intercepted: null, landed: '<input data-testid="field">', leaving: null })
+})
+
+test('a fill bound to a password field stops text that arrives at a field the page made another kind, and names what it found', async () => {
+  const page = fakePage()
+  const field = new FakeInput(page.document, 'password', { 'data-testid': 'password' })
+  page.document.atPoint = field
+  const fill = { action: 'fill', multiline: false, origins: null, password: true }
+  const readied = await page.call(prepareFunction, fill, oneElement, field)
+  assert.ok(typeof readied === 'object' && readied !== null && 'status' in readied && readied.status === 'ready', JSON.stringify(readied))
+  const before = page.call(verdictFunction, 1)
+  field.type = 'text'
+  assert.equal(page.dispatch('beforeinput', field).stopped, true, 'text for a field that is no longer a password field never lands')
+  page.call(disarmFunction, 1)
+  assert.deepEqual(await before, { reached: [], intercepted: null, landed: '<input data-testid="password">', leaving: null, unfit: '<input data-testid="password">' })
+  field.type = 'password'
+  await page.call(prepareFunction, fill, oneElement, field)
+  const after = page.call(verdictFunction, 2)
+  assert.equal(page.dispatch('beforeinput', field).stopped, false, 'a password field takes its text')
+  field.type = 'text'
+  page.call(disarmFunction, 2)
+  assert.deepEqual(await after, { reached: ['beforeinput'], intercepted: null, landed: '<input data-testid="password">', leaving: null, unfit: '<input data-testid="password">' }, 'a field changed once its text began is named as the guard is done')
 })
 
 test('stray typing is stopped, and the plain input event a checkbox or a select fires after it changes is not', () => {

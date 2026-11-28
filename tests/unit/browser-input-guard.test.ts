@@ -25,6 +25,19 @@ function functionOf(params: unknown): unknown {
   return typeof params === 'object' && params !== null && 'functionDeclaration' in params ? params.functionDeclaration : undefined
 }
 
+test('a fill bound to a password field that found another kind says whether the page had heard the text', () => {
+  const secretFill: ActionIntent = { action: 'fill', multiline: false, secret: 'password', passwordOnly: true }
+  const field = { by: 'testId', value: 'password' } as const
+  assert.deepEqual(guardFailure(seen({ unfit: '<input type="text">' }), secretFill, field), {
+    class: 'not_actionable',
+    message: "Could not fill getByTestId('password') with {{password}}: the field was <input type=\"text\"> when the text arrived, and {{password}} may be typed only into an <input type=\"password\">. Retest stopped the typing before the page received it.",
+    details: { check: 'password-field', field: '<input type="text">', inputSent: true },
+  })
+  const heard = guardFailure(seen({ reached: ['keydown', 'beforeinput', 'input', 'keyup'], unfit: '<input type="text">' }), secretFill, field)
+  assert.equal(heard?.details?.['received'], true)
+  assert.match(heard?.message ?? '', /The page had heard part or all of it before the field changed; Retest typed no more of it\.$/)
+})
+
 test('a click whose press reached the element, with nothing taken by another, succeeds', () => {
   const verdict = seen({ reached: ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'], landed: '<button>' })
   assert.equal(guardFailure(verdict, click, save), undefined)

@@ -2,7 +2,7 @@ import type { BidiClient } from './bidi-client.ts'
 import type { BrowserCommand, DispatchedCommand, ElementIdentity, FilesCapability, KeyedReading, PageDownload, PageNavigation, PageReading, RequestResult, SessionIdentity, TextQuery, WebSession } from '../contract.ts'
 import type { PopupEnd, PopupWaitOptions } from '../popups.ts'
 import type { ActionTarget, ReadyTarget } from '../actionability.ts'
-import type { ActionIntent, PlannedKey, Pointer, SelectPlan, Selection } from '../element-queries.ts'
+import type { ActionIntent, PasswordValues, PlannedKey, Pointer, SelectPlan, Selection } from '../element-queries.ts'
 import type { Guard, GuardedIntent, GuardVerdict } from '../input-guard.ts'
 import type { Traversal } from './navigation.ts'
 import type { DiagnosticCollection, DiagnosticSink } from '../../diagnostics/observations.ts'
@@ -454,13 +454,13 @@ export class FirefoxPage implements WebSession, ElementIdentity {
    * are scoped together, and one Firefox cannot answer as Chrome does is refused by name, as a look refuses it. Waits
    * for no change and sends no input; a page that is lost, closed or held by a dialog answers as a look does.
    */
-  readElements(locators: readonly LocatorRecipe[], timeoutMs: number, signal?: AbortSignal): Promise<KeyedReading> {
+  readElements(locators: readonly LocatorRecipe[], timeoutMs: number, signal?: AbortSignal, passwords: PasswordValues = 'read'): Promise<KeyedReading> {
     const unreached = framesUnreached(locators, 'Firefox')
     if (unreached !== undefined) return Promise.resolve({ ok: false, failure: unreached })
-    return rolesStopAtShadowRoots('Firefox', () => this.#readElements(locators, timeoutMs, signal))
+    return rolesStopAtShadowRoots('Firefox', () => this.#readElements(locators, timeoutMs, signal, passwords))
   }
 
-  async #readElements(locators: readonly LocatorRecipe[], timeoutMs: number, signal?: AbortSignal): Promise<KeyedReading> {
+  async #readElements(locators: readonly LocatorRecipe[], timeoutMs: number, signal: AbortSignal | undefined, passwords: PasswordValues): Promise<KeyedReading> {
     const startedAt = monotonicClock()
     const deadline = new Deadline(timeoutMs, { signal, startedAt })
     const described = `read ${locators.map((locator) => describeLocator(locator)).join(' and ')}`
@@ -469,7 +469,7 @@ export class FirefoxPage implements WebSession, ElementIdentity {
       signal?.throwIfAborted()
       const blocked = this.#blocked(described, false)
       if (blocked !== undefined) return { ok: false, failure: blocked }
-      const read = await this.#bridge.resolvingAll(locators, () => observeKeyed(this.#world, locators, deadline))
+      const read = await this.#bridge.resolvingAll(locators, () => observeKeyed(this.#world, locators, deadline, passwords))
       if ('reads' in read) return { ok: true, reads: read.reads, page: read.page }
       const named = locators[read.locator]
       if (named === undefined) throw new Error("Retest's keyed look named a locator it was not given")

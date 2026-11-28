@@ -36,15 +36,18 @@ const passwordPage = `<!doctype html>
 <p data-testid="length">0</p>
 </body></html>`
 
-// Three fields that each show what they hold, by its length: a text field, a password field, and a password field whose
-// own script makes it a text field as it takes the focus.
+// Four fields that each show what they hold, by its length: a text field, a password field, a password field whose own
+// script makes it a text field as it takes the focus, and one whose script does so as the text arrives, in its own
+// listener for the text, which runs after every check Retest's page code makes before the text.
 const fieldsPage = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Fields</title><link rel="icon" href="data:,"></head>
 <body>
 <label>Search <input type="text" data-testid="search" oninput="document.querySelector('[data-testid=typed]').textContent = 'search ' + this.value.length"></label>
 <label>Password <input type="password" data-testid="password" oninput="document.querySelector('[data-testid=typed]').textContent = 'password ' + this.value.length"></label>
 <label>Code <input type="password" data-testid="turncoat" onfocus="this.type = 'text'" oninput="document.querySelector('[data-testid=typed]').textContent = 'turncoat ' + this.value.length"></label>
+<label>Pin <input type="password" data-testid="late" oninput="document.querySelector('[data-testid=typed]').textContent = 'late ' + this.value.length"></label>
 <p data-testid="typed">nothing</p>
+<script>document.querySelector('[data-testid=late]').addEventListener('beforeinput', (event) => { event.target.type = 'text' })</script>
 </body></html>`
 
 // A button that shows an alert a second after its click, once the click has answered, so the dialog shows between calls.
@@ -212,14 +215,15 @@ test('after a click that logs an error and fetches an address, a read returns th
   assert.equal(next.diagnostics.entriesDropped, 0)
 })
 
-test('a secret given to one session is no secret to another session of the same host, which learns nothing of it', async (t) => {
+test("a secret given to one owner's session is no secret to another owner's session of the same host, which learns nothing of it", async (t) => {
   if (!onChrome(t)) return
+  const value = 'a-secret-value-7'
   const site = await servePages(t, { '/sign-in': passwordPage })
-  const other = await servePages(t, { '/sign-in': passwordPage })
+  const shownPage = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Shown</title><link rel="icon" href="data:,"></head><body><p data-testid="shown">Your code is ${value}</p></body></html>`
+  const other = await servePages(t, { '/sign-in': passwordPage, '/shown': shownPage })
   const { host } = await agentHost(t)
   const mine = await openOn(host, { app: 'web', purpose: 'discovery', baseUrl: site.url })
   const theirs = await openOn(host, { owner: 'agent-2', app: 'web', purpose: 'discovery', baseUrl: other.url })
-  const value = 'a-secret-value-7'
   const field = { by: 'testId', value: 'password' } as const
   const length = { by: 'testId', value: 'length' } as const
   assert.deepEqual(mine.setSecret('a-password', { secret: { value }, origins: [site.url] }), { ok: true })
@@ -234,10 +238,17 @@ test('a secret given to one session is no secret to another session of the same 
   assert.equal(refused.result.failure.message, unknown.result.failure.message.replace('never-given', 'a-password'), 'it is refused as a name never given')
   assert.equal(refused.result.failure.message.includes(site.url), false, "the refusal names none of the first session's origins")
   await waitForText(theirs, length, '0')
-  const guessed = await theirs.observe({ by: 'text', text: value })
-  assert.ok(guessed.ok, "a locator holding the first session's secret is a locator like any other")
-  assert.equal(guessed.look.observation.count, 0)
-  assert.equal(JSON.stringify(guessed).includes(value), false, 'and the answer hides the value')
+  assertActed(await theirs.act({ kind: 'goto', url: '/shown' }), 'opened a page of the second site that shows the same text')
+  const shown = await theirs.observe({ by: 'testId', value: 'shown' })
+  assert.ok(shown.ok, shown.ok ? '' : shown.failure.message)
+  assert.equal(shown.look.observation.text, `Your code is ${value}`, "the second owner's page text comes back unchanged")
+  const guessed = await theirs.observe({ by: 'text', text: value, exact: false })
+  assert.ok(guessed.ok, "a locator holding the first owner's secret is a locator like any other")
+  assert.equal(guessed.look.observation.count, 1)
+  assert.deepEqual(guessed.look.locator, { by: 'text', text: value, exact: false }, 'and comes back as it was written')
+  const tree = await theirs.observeTree()
+  assert.ok(tree.ok, tree.ok ? '' : tree.failure.message)
+  for (const answer of [shown, guessed, tree]) assert.equal(/\{\{|a-password/.test(JSON.stringify(answer)), false, 'no placeholder, and no name of the secret')
 })
 
 test('a secret is typed into a password field, refused for a text field, and stopped for a field that stops being a password field', async (t) => {
@@ -260,24 +271,43 @@ test('a secret is typed into a password field, refused for a text field, and sto
   const stopped = turncoat.result.failure.details?.['check'] === 'password-field' || turncoat.result.failure.details?.['refused'] === 'not-password'
   assert.ok(stopped, `refused for the kind of field: ${turncoat.result.failure.message}`)
   await waitForText(session, typed, 'nothing')
+  const late = await session.act({ kind: 'fill', locator: { by: 'testId', value: 'late' }, value: { secret: 'late' } })
+  assert.ok(!late.result.ok, 'a field the page makes a text field in its own listener for the text takes no secret')
+  assert.equal(late.result.failure.details?.['check'], 'password-field', 'only the check as the text arrives can refuse it')
+  await waitForText(session, typed, 'nothing')
+  const left = await session.observe({ by: 'testId', value: 'late' })
+  assert.ok(left.ok, left.ok ? '' : left.failure.message)
+  assert.equal(left.look.observation.value, '', 'the text field holds none of the text')
   assertActed(await session.act({ kind: 'fill', locator: { by: 'testId', value: 'password' }, value: { secret: 'late' } }), 'typed into the password field')
   await waitForText(session, typed, `password ${value.length}`)
+  assertActed(await session.act({ kind: 'press', locator: { by: 'testId', value: 'password' }, key: 'ArrowLeft' }), 'moved the caret in the password field')
+  assertActed(await session.act({ kind: 'press', locator: { by: 'testId', value: 'password' }, key: 'x' }), 'typed a key of its own into it')
+  await waitForText(session, typed, `password ${value.length + 1}`)
+  const held = await session.observe({ by: 'testId', value: 'password' })
+  assert.ok(held.ok, held.ok ? '' : held.failure.message)
+  assert.equal(held.look.observation.value, null, 'a look gives no value of a password field, however its value was changed')
   assertActed(await session.act({ kind: 'fill', locator: { by: 'testId', value: 'search' }, value: 'plain words' }), 'plain text still goes into a text field')
   await waitForText(session, typed, 'search 11')
 })
 
-test('a session gives one live frame source at a time, and starts another once the first has stopped', async (t) => {
+test('a session gives one live frame source at a time, and starts another once the first has stopped or failed to start', async (t) => {
   if (!onChrome(t)) return
   const site = await servePages(t, { '/': growPage })
   const { host } = await agentHost(t)
   const session = await openOn(host, { app: 'web', purpose: 'discovery', baseUrl: site.url })
   assertActed(await session.act({ kind: 'goto', url: '/' }), 'opened the page')
-  const first = session.frameSource()
-  assert.ok(first.ok, first.ok ? '' : first.failure.message)
   const clock = (): number => Math.round(performance.now() * 1000)
-  assert.deepEqual(await first.source.start({ fps: 5, clock, deliver: () => undefined, ended: () => undefined, timeoutMs: defaultTimeouts.setup }), { ok: true, mode: 'screencast' })
+  const failing = session.frameSource()
+  assert.ok(failing.ok, failing.ok ? '' : failing.failure.message)
+  const failed = await failing.source.start({ fps: 0, clock, deliver: () => undefined, ended: () => undefined, timeoutMs: defaultTimeouts.setup })
+  assert.equal(failed.ok, false, 'a capture needs a cadence above 0')
+  const first = session.frameSource()
+  assert.ok(first.ok, first.ok ? '' : `a source whose start failed is live no more: ${first.failure.message}`)
+  const capture = { fps: 5, clock, deliver: () => undefined, ended: () => undefined, timeoutMs: defaultTimeouts.setup }
+  assert.deepEqual(await first.source.start(capture), { ok: true, mode: 'screencast' })
+  assert.equal((await first.source.start(capture)).ok, false, 'a source captures once')
   const second = session.frameSource({ format: 'png' })
-  assert.ok(!second.ok, 'a second source is refused while the first is live')
+  assert.ok(!second.ok, 'a second source is refused while the first is live, a second start of the first included')
   assert.equal(second.failure.details?.['refused'], 'frame-source-live')
   await first.source.stop(defaultTimeouts.cleanup)
   const third = session.frameSource({ format: 'png' })

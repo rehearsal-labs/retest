@@ -279,10 +279,11 @@ describe('validateConfig: what it rejects', () => {
     }
     assert.deepEqual(at({ server: 'http://x=y;z:8080' }), ['apps.web.proxy.server: has a host with ";", "," or "=", which Chrome reads as marks of its proxy rules. Give a host name or an address'])
     assert.deepEqual(at("http://ada:hunter2@proxy.local:8080"), ["apps.web.proxy: expected an object such as { server: 'http://127.0.0.1:8080' }, received a string"])
-    assert.deepEqual(at({ server: 'http://proxy.local:8080', bypass: ['', ' ', 'a.test;b.test', 'ok.test'] }), [
+    assert.deepEqual(at({ server: 'http://proxy.local:8080', bypass: ['', ' ', 'a.test;b.test', 'ok.test', 'a.test,*'] }), [
       'apps.web.proxy.bypass[0]: expected a rule such as localhost or *.internal, received ""',
       'apps.web.proxy.bypass[1]: expected a rule such as localhost or *.internal, received " "',
       'apps.web.proxy.bypass[2]: expected one rule, received "a.test;b.test". List each rule on its own',
+      'apps.web.proxy.bypass[4]: expected one rule, received "a.test,*". List each rule on its own',
     ])
     assert.deepEqual(at({ bypass: [] }), ['apps.web.proxy.server: missing required key'])
     assert.deepEqual(at({ server: 8080 }), ['apps.web.proxy.server: expected string, received 8080'])

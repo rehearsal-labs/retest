@@ -5,7 +5,7 @@ import type { BrowserCommand, DispatchedCommand, ElementIdentity, FilesCapabilit
 import type { ActionTarget, PendingNavigation, ReadyTarget } from './actionability.ts'
 import type { DialogArming, DialogReply, UnwaitedDialog } from './dialogs.ts'
 import type { BrowserDownloads, PageDownloads } from './downloads.ts'
-import type { ActionIntent, PlannedKey, Pointer, SelectPlan, Selection } from './element-queries.ts'
+import type { ActionIntent, PasswordValues, PlannedKey, Pointer, SelectPlan, Selection } from './element-queries.ts'
 import type { Guard, GuardedIntent, GuardVerdict } from './input-guard.ts'
 import type { PageWorld } from './isolated-world.ts'
 import type { NavigationContext, Traversal } from './navigation.ts'
@@ -484,7 +484,7 @@ export class ChromiumPage implements WebSession, ElementIdentity, TreeNodeIdenti
    * nothing while another document is on its way, as a look does; a page that is lost, closed or held by a dialog
    * answers as it does a look.
    */
-  async readElements(locators: readonly LocatorRecipe[], timeoutMs: number, signal?: AbortSignal): Promise<KeyedReading> {
+  async readElements(locators: readonly LocatorRecipe[], timeoutMs: number, signal?: AbortSignal, passwords: PasswordValues = 'read'): Promise<KeyedReading> {
     const startedAt = monotonicClock()
     const deadline = new Deadline(timeoutMs, { signal, startedAt })
     const described = `read ${locators.map((locator) => describeLocator(locator)).join(' and ')}`
@@ -496,7 +496,7 @@ export class ChromiumPage implements WebSession, ElementIdentity, TreeNodeIdenti
       const apart = framesApart(locators, described)
       if (apart !== undefined) return { ok: false, failure: apart }
       const world = this.#worldOf(locators[0])
-      const keyed = await this.#readDocument(world, deadline, (reading) => observeKeyed(world, locators, reading))
+      const keyed = await this.#readDocument(world, deadline, (reading) => observeKeyed(world, locators, reading, passwords))
       if ('opening' in keyed) return { ok: false, failure: unreadWhileOpening(described, keyed.opening, deadline) }
       const read = keyed.value
       if ('reads' in read) return { ok: true, reads: read.reads, page: read.page }

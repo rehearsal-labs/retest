@@ -1,6 +1,6 @@
 import type { ActionTarget, PendingNavigation, ReadyTarget } from '../actionability.ts'
 import type { BrowserCommand, DispatchedCommand, ElementIdentity, FilesCapability, KeyedReading, PageDownload, PageNavigation, PageReading, RequestResult, SessionIdentity, TextQuery, WebSession } from '../contract.ts'
-import type { ActionIntent, PlannedKey, Pointer, Selection } from '../element-queries.ts'
+import type { ActionIntent, PasswordValues, PlannedKey, Pointer, Selection } from '../element-queries.ts'
 import type { Guard, GuardedIntent, GuardVerdict } from '../input-guard.ts'
 import type { Point } from '../input.ts'
 import type { DiagnosticCollection, DiagnosticSink } from '../../diagnostics/observations.ts'
@@ -460,13 +460,13 @@ export class WebKitPage implements WebSession, ElementIdentity, PopupPage {
    * listed. A lookup WebKit cannot answer as Chrome does is refused by name, as `observe` refuses it, for any of the
    * locators. Sends no input.
    */
-  readElements(locators: readonly LocatorRecipe[], timeoutMs: number, signal?: AbortSignal): Promise<KeyedReading> {
+  readElements(locators: readonly LocatorRecipe[], timeoutMs: number, signal?: AbortSignal, passwords: PasswordValues = 'read'): Promise<KeyedReading> {
     const unreached = framesUnreached(locators, 'WebKit')
     if (unreached !== undefined) return Promise.resolve({ ok: false, failure: unreached })
-    return rolesStopAtShadowRoots('WebKit', () => this.#readElements(locators, timeoutMs, signal))
+    return rolesStopAtShadowRoots('WebKit', () => this.#readElements(locators, timeoutMs, signal, passwords))
   }
 
-  async #readElements(locators: readonly LocatorRecipe[], timeoutMs: number, signal?: AbortSignal): Promise<KeyedReading> {
+  async #readElements(locators: readonly LocatorRecipe[], timeoutMs: number, signal: AbortSignal | undefined, passwords: PasswordValues): Promise<KeyedReading> {
     const startedAt = monotonicClock()
     const described = `read ${locators.map((locator) => describeLocator(locator)).join(' and ')}`
     for (const locator of locators) {
@@ -492,7 +492,7 @@ export class WebKitPage implements WebSession, ElementIdentity, PopupPage {
       signal?.throwIfAborted()
       const blocked = this.#blocked(described, false)
       if (blocked !== undefined) return { ok: false, failure: blocked }
-      const read = await observeKeyed(this.#world, locators, deadline)
+      const read = await observeKeyed(this.#world, locators, deadline, passwords)
       const doubt = refused()
       if (doubt !== undefined) return doubt
       if ('reads' in read) return { ok: true, reads: read.reads, page: read.page }

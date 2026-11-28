@@ -383,6 +383,8 @@ export class FakeFrameSource implements FrameSource {
   readonly name = 'chromium' as const
   readonly identity: RecordIdentity
   stopped = 0
+  /** Set, the start fails for this reason, as a screencast Chrome refused does. */
+  refusing: string | undefined
   #capture: StartCapture | undefined
 
   constructor(identity: RecordIdentity) {
@@ -393,7 +395,10 @@ export class FakeFrameSource implements FrameSource {
     return { available: true, mode: 'screencast' }
   }
 
+  // A source captures once, as Chromium's does: a second start is refused, and the first capture runs on.
   async start(capture: StartCapture): Promise<CaptureStart> {
+    if (this.#capture !== undefined) return { ok: false, reason: 'This capture has started before; a source captures once.' }
+    if (this.refusing !== undefined) return { ok: false, reason: this.refusing }
     this.#capture = capture
     return { ok: true, mode: 'screencast' }
   }

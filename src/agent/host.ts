@@ -26,7 +26,7 @@ import { bounded } from '../runner/bounded.ts'
 import { SharedLocks } from '../runner/locks.ts'
 import { Redactor } from '../runner/redactor.ts'
 import { acquireResources, compareNeeds, hostResources } from '../runner/resources.ts'
-import { readSecret, secretShapeProblem } from '../runner/secrets.ts'
+import { secretValuesProblem } from '../runner/secrets.ts'
 import { SessionBudget } from '../runner/sessions.ts'
 import { timerMs } from '../runner/timer.ts'
 import { DiagnosticLog } from './diagnostics.ts'
@@ -159,8 +159,11 @@ export class AgentHost {
   readonly #timeouts: AgentTimeouts
   readonly #launchers: AgentLaunchers
   readonly #hidden: readonly string[]
-  // Hides every value any session of the host has read, in every session's answers; it never forgets one.
+  // Hides every value any session of the host has read where every session's text meets: the browsers' logs and the
+  // host's own close. A session's answers are hidden by its owner's redactor instead, so none tells of another owner's.
   readonly #redactor = new Redactor()
+  // Each owner's redactor, which learns the values its sessions may type and nothing of another owner's, and forgets none.
+  readonly #owners = new Map<string, Redactor>()
   // The secrets of the host's start, each value or source with its origins as origins, which each session types through
   // a filler of its own.
   readonly #hostSecrets: ReadonlyMap<string, { readonly secret: ResolvedSecret; readonly origins: readonly string[] }>
@@ -209,7 +212,7 @@ export class AgentHost {
    * wrong in Retest itself are each the answer's failure, and nothing is left held.
    */
   open(request: AgentOpenRequest): Promise<AgentOpened> {
-    const opening = this.#open(request).catch((error: unknown): AgentOpened => ({ ok: false, failure: this.#redactor.redactFailure(failure('setup_failed', `Retest could not open the session: ${errorMessage(error)}`)) }))
+    const opening = this.#open(request).catch((error: unknown): AgentOpened => ({ ok: false, failure: this.#answerRedactor(request).redactFailure(failure('setup_failed', `Retest could not open the session: ${errorMessage(error)}`)) }))
     this.#opening.add(opening)
     void opening.then(() => this.#opening.delete(opening))
     return opening
@@ -280,7 +283,7 @@ export class AgentHost {
       },
       this.#stopped.promise,
     )
-    if (!grant.ok) return { ok: false, failure: grant.stopped ? (this.#stopReason ?? grant.failure) : this.#redactor.redactFailure(grant.failure) }
+    if (!grant.ok) return { ok: false, failure: grant.stopped ? (this.#stopReason ?? grant.failure) : this.#redactorOf(request.owner).redactFailure(grant.failure) }
     const { lease } = grant
     // Every way past the grant ends here, so the grant goes back exactly once, whatever threw on the way.
     const outcome = await this.#openGranted({ request, target, attemptId, sessionId, lease }).catch(
@@ -288,7 +291,7 @@ export class AgentHost {
     )
     if (outcome.ok) return outcome
     await giveBack(lease, outcome.free)
-    return { ok: false, failure: this.#redactor.redactFailure(outcome.failure) }
+    return { ok: false, failure: this.#redactorOf(request.owner).redactFailure(outcome.failure) }
   }
 
   // Everything an open does once its session was granted. A failure says what, and `free` settles once nothing it
@@ -306,11 +309,12 @@ export class AgentHost {
     const opened = await this.#page(browser, request, identity, setup)
     // A page that may still arrive keeps its session until it is closed or its browser goes.
     if (!opened.ok) return { ok: false, failure: opened.failure, ...(opened.late === undefined ? {} : { free: opened.late }) }
-    const diagnostics = await this.#diagnostics(opened.page, target.engine, Math.max(1, opening.remainingMs))
+    const redactor = this.#redactorOf(request.owner)
+    const diagnostics = await this.#diagnostics({ page: opened.page, engine: target.engine, timeoutMs: Math.max(1, opening.remainingMs), redactor })
     let session: AgentSession
     try {
       session = new AgentSession({
-        host: this.#sessionHost(),
+        host: this.#sessionHost(redactor),
         identity,
         runtime,
         owner: request.owner,
@@ -364,9 +368,26 @@ export class AgentHost {
     return scope
   }
 
-  #sessionHost(): SessionHost {
+  // The redactor of an owner's sessions, made the first time the owner opens one.
+  #redactorOf(owner: string): Redactor {
+    const known = this.#owners.get(owner)
+    if (known !== undefined) return known
+    const made = new Redactor()
+    this.#owners.set(owner, made)
+    return made
+  }
+
+  // An open that went wrong before its request could be read answers with the owner it names, or with nothing hidden
+  // beyond the host's own values when it names none.
+  #answerRedactor(request: unknown): Redactor {
+    const owner = isPlainObject(request) ? request['owner'] : undefined
+    return typeof owner === 'string' ? this.#redactorOf(owner) : this.#redactor
+  }
+
+  #sessionHost(redactor: Redactor): SessionHost {
     return {
-      redactor: this.#redactor,
+      redactor,
+      learnForLogs: (name, value) => this.#redactor.learn(name, value),
       timeouts: this.#timeouts,
       stopped: this.#stopped.promise,
       stopReason: () => this.#stopReason,
@@ -507,11 +528,11 @@ export class AgentHost {
   // Starts collecting what the page says and asks for before it loads anything, so the session's first read covers its
   // first document. A page whose driver collects nothing, or whose collection does not start, still opens, and each read
   // of its session says why it has nothing. A collection that starts after Retest stopped waiting is stopped at once.
-  async #diagnostics(page: OwnedPage, engine: WebEngine, timeoutMs: number): Promise<SessionDiagnostics> {
+  async #diagnostics({ page, engine, timeoutMs, redactor }: { readonly page: OwnedPage; readonly engine: WebEngine; readonly timeoutMs: number; readonly redactor: Redactor }): Promise<SessionDiagnostics> {
     if (page.collectDiagnostics === undefined) {
       return { ok: false, failure: { ...failure('unsupported', `The ${engine} driver collects nothing a page says or asks for, so this session has no diagnostics.`), details: { engine } } }
     }
-    const log = new DiagnosticLog(this.#redactor)
+    const log = new DiagnosticLog(redactor)
     let starting: Promise<DiagnosticCollection>
     try {
       starting = Promise.resolve(page.collectDiagnostics(log, timeoutMs))
@@ -609,20 +630,25 @@ function targetProblems(name: string, target: unknown): string[] {
   return problems
 }
 
+// The secrets of a host's start, read as 0.5.2 read them: a value of text wins over anything beside it, a source is any
+// function under `read`, and origins named for a secret the host does not hold are left alone, since they let nothing
+// be typed anywhere.
 function secretsProblems(secrets: unknown): string[] {
-  const values = isPlainObject(secrets) ? secrets['values'] : undefined
-  if (!isPlainObject(secrets) || !isPlainObject(values)) return ['secrets: expected { values, origins? }']
+  if (!isPlainObject(secrets) || !isPlainObject(secrets['values'])) return ['secrets: expected { values, origins? }']
   const problems: string[] = []
-  for (const [name, secret] of Object.entries(values)) {
-    const problem = isName(name) ? secretShapeProblem(name, secret) : 'a secret\'s name is letters, digits, "_" and "-", starting with a letter'
-    if (problem !== undefined) problems.push(`secrets.values.${name}: ${problem}`)
+  const values = new Map<string, ResolvedSecret>()
+  for (const [name, secret] of Object.entries(secrets['values'])) {
+    if (!isName(name)) problems.push(`secrets.values.${name}: a secret's name is letters, digits, "_" and "-", starting with a letter`)
+    else if (isPlainObject(secret) && typeof secret['value'] === 'string') values.set(name, { value: secret['value'] })
+    else if (!isPlainObject(secret) || typeof secret['read'] !== 'function') problems.push(`secrets.values.${name}: expected { value } or { read }`)
   }
+  const short = secretValuesProblem(values)
+  if (short !== undefined) problems.push(`secrets: ${short.message}`)
   const origins = secrets['origins']
   if (origins !== undefined) {
     if (!isPlainObject(origins)) problems.push('secrets.origins: expected the origins of each secret by name')
     else for (const [name, list] of Object.entries(origins)) {
-      if (!Object.hasOwn(values, name)) problems.push(`secrets.origins.${name}: the host holds no secret ${JSON.stringify(name)} in values`)
-      else if (!Array.isArray(list) || list.some((origin) => typeof origin !== 'string' || readOrigin(origin) === undefined)) problems.push(`secrets.origins.${name}: expected http or https origins`)
+      if (!Array.isArray(list) || list.some((origin) => typeof origin !== 'string' || readOrigin(origin) === undefined)) problems.push(`secrets.origins.${name}: expected http or https origins`)
     }
   }
   return problems
@@ -707,13 +733,17 @@ function definedTimeouts(timeouts: Partial<AgentTimeouts> | undefined): Partial<
   return Object.fromEntries(Object.entries(timeouts ?? {}).filter(([, value]) => value !== undefined))
 }
 
-// The secrets of a host's start as each session's filler holds them: a copy of each value, each source as given, and
-// each secret's origins read as origins.
+// The secrets of a host's start as each session's filler holds them, read as `secretsProblems` reads them: a copy of a
+// value of text, otherwise the source, called on the object the host gave; and each secret's origins read as origins.
 function hostSecrets(secrets: AgentSecrets | undefined): Map<string, { readonly secret: ResolvedSecret; readonly origins: readonly string[] }> {
   const held = new Map<string, { readonly secret: ResolvedSecret; readonly origins: readonly string[] }>()
   for (const [name, secret] of Object.entries(secrets?.values ?? {})) {
-    const read = readSecret(name, secret)
-    if (read.ok) held.set(name, { secret: read.secret, origins: (secrets?.origins?.[name] ?? []).map((origin) => readOrigin(origin) ?? origin) })
+    const origins = (secrets?.origins?.[name] ?? []).map((origin) => readOrigin(origin) ?? origin)
+    if ('value' in secret && typeof secret.value === 'string') held.set(name, { secret: { value: secret.value }, origins })
+    else if ('read' in secret) {
+      const source = secret
+      held.set(name, { secret: { read: (context) => source.read(context) }, origins })
+    }
   }
   return held
 }

@@ -404,7 +404,10 @@ const describeHelper = String.raw`
 // not cancel the click a stopped touch goes on to make.
 // A fill bound to origins holds its document until the text reaches the field: a navigation the page starts to
 // another document meanwhile is cancelled, and the typing with it, so the text never reaches another origin. A fill
-// bound to a password field has its typing stopped when the field is another kind by the time the text arrives.
+// bound to a password field has its typing stopped when the field is another kind as any of its events arrives. A
+// page's own listener runs after the guard's check, so its `beforeinput` is heard once more after every listener of
+// the page, and cancelled when the page changed the field there, before the text lands; and the guard looks at the
+// field again as it is done. Keys typed one at a time before the field changed stay in it: script never edits a field.
 // Typing that arrives while nothing is armed for it was meant for a document this one replaced, or for an
 // element outside this document, so it is stopped and noted: no text Retest sends reaches a document it did not
 // check.
@@ -482,7 +485,7 @@ const guardHelpers = String.raw`
         stop(event)
       } else if (armed.password === true && !isPasswordField(armed.element)) {
         stop(event)
-        armed.unfit ??= describe(armed.element)
+        armed.unfitted()
       } else if (armed.decided === 'reached') {
         // The rest of the keystroke belongs to the page.
       } else if (target instanceof Node && reaches(armed.element, target)) {
@@ -504,6 +507,14 @@ const guardHelpers = String.raw`
     const always = Object.values(guarded).filter((entry) => entry.whileArmed !== true)
     for (const type of new Set(always.flatMap(({ events }) => events))) window.addEventListener(type, check, options)
     for (const type of ['input', 'change']) window.addEventListener(type, selectChanged, { capture: true })
+    // Heard after the page's own listeners, which may have changed the field's kind after the guard's check.
+    const changedKind = (event) => {
+      const armed = guard.armed
+      if (armed === null || armed.password !== true || !event.isTrusted || isPasswordField(armed.element)) return
+      event.preventDefault()
+      armed.unfitted()
+    }
+    window.addEventListener('beforeinput', changedKind, { capture: false, passive: false })
     // Adds the listener for events heard only while armed, and returns what removes it.
     guard.listen = (types) => {
       for (const type of types) window.addEventListener(type, check, options)
@@ -527,8 +538,13 @@ const armHelper = String.raw`
     })
     const armed = { element, action, ...guarded[action], origins, leaving: null, reached: [], intercepted: null, decided: null, left: strokes, watched }
     const unlisten = armed.whileArmed === true ? guard.listen(armed.events) : () => {}
+    // A fill bound to a password field notes the kind of field it found in its place, once.
+    armed.unfitted = () => {
+      armed.unfit ??= describe(element)
+    }
     // What the guard saw so far, once: an action whose input decides early answers before the rest arrives.
     armed.report = () => {
+      if (armed.password === true && !isPasswordField(element)) armed.unfitted()
       const landed = point === null ? focusedElement() : elementAt(point.x, point.y)
       const { reached, intercepted, leaving } = armed
       if (watched !== null) armed.selection ??= watched()
@@ -836,9 +852,10 @@ const stateHelper = String.raw`
 `
 
 // What a look reads of a resolved locator's matches: the first `limit` listed with their text and visibility, and for
-// a single match its state. Both looks, plain and keyed, read through it, so they read alike.
+// a single match its state. Both looks, plain and keyed, read through it, so they read alike. With `passwords`
+// 'withheld', a single match that is a password field as the look reads it gives no value.
 const observationHelper = String.raw`
-  const observationOf = (limit, resolved) => {
+  const observationOf = (limit, resolved, passwords = 'read') => {
     const { found } = resolved
     const items = found.slice(0, limit).map((element) => ({ text: textOf(element), visible: isVisible(element) }))
     const listed = { count: found.length, items, itemsTruncated: found.length > limit }
@@ -849,12 +866,13 @@ const observationHelper = String.raw`
     }
     const element = found[0]
     const isField = element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement || element instanceof HTMLSelectElement
+    const withheld = passwords === 'withheld' && element instanceof HTMLInputElement && element.type === 'password'
     const kind = checkable(element)
     return {
       ...listed,
       visible: isVisible(element),
       text: textOf(element),
-      value: isField ? element.value : null,
+      value: isField && !withheld ? element.value : null,
       checked: kind === null ? null : isChecked(element, kind),
       enabled: !isDisabled(element),
     }
@@ -917,10 +935,11 @@ export const observeFunction: string = `function observe(limit, query, ...elemen
  * page runs between them, and gives each element listed the key this document's world keeps for it: the same key for
  * the same node in every read of the document. `queries` holds one query per locator; their `elements` steps take
  * from the elements that follow, as `observe`'s do. Returns a read per query and the page they were read on, or the
- * first CSS selector the page could not read, or the host of an open shadow root, each with its query's place. Never
- * waits, and sends no input.
+ * first CSS selector the page could not read, or the host of an open shadow root, each with its query's place. With
+ * `passwords` 'withheld', a single match that is a password field as this call reads it gives no value. Never waits,
+ * and sends no input.
  */
-export const keyedObserveFunction: string = `function observeKeyed(limit, queries, ...elements) {
+export const keyedObserveFunction: string = `function observeKeyed(limit, passwords, queries, ...elements) {
   ${helpers}
   ${pageFactsHelper}
   ${checkableHelper}
@@ -932,7 +951,7 @@ export const keyedObserveFunction: string = `function observeKeyed(limit, querie
     const resolved = resolve(query, elements)
     if (resolved.invalid !== null) return { invalid: resolved.invalid, query: place }
     if (resolved.shadow !== null) return { shadow: resolved.shadow, query: place }
-    reads.push({ observation: observationOf(limit, resolved), keys: resolved.found.slice(0, limit).map(keyOf) })
+    reads.push({ observation: observationOf(limit, resolved, passwords), keys: resolved.found.slice(0, limit).map(keyOf) })
   }
   return { reads, page: pageFacts() }
 }`
@@ -1056,7 +1075,8 @@ export const prepareFunction: string = `async function prepare(intent, query, ..
   if (action === 'check' && isChecked(control, fitted.kind) === intent.checked) return { status: 'unchanged', page: pageFacts() }
   const armed = arm(element, intent.pointer ?? action, action === 'fill' ? null : point, origins)
   if (action === 'fill') {
-    // A page's script may turn the field into another kind as it takes the focus; the guard then stops the typing.
+    // A page's script may turn the field into another kind as it takes the focus or as the text arrives; the guard then
+    // stops the typing.
     armed.password = intent.password === true
     element.focus()
     element.select()

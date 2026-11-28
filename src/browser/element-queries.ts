@@ -212,6 +212,9 @@ export async function observe(world: PageWorld, locator: LocatorRecipe, deadline
   }
 }
 
+/** Whether a look reads what a password field holds, as a test's does, or withholds it, as an agent session's does. */
+export type PasswordValues = 'read' | 'withheld'
+
 /** One locator's read in a keyed look: its observation, and the key of each element it lists, in the same order. */
 export type KeyedLook = { observation: Observation; keys: string[] }
 
@@ -229,13 +232,14 @@ const keyedSchema = s.union([
 
 /**
  * Resolves each locator once, all in one call of the world, reads what `observe` reads of each, and keys every element
- * listed with the key the document's world keeps for that node. An answer that does not read each locator once, or
- * does not key each element it lists, is not Retest's page function answering, and throws. Sends no input.
+ * listed with the key the document's world keeps for that node. With `passwords` 'withheld', a single match that is a
+ * password field as the page reads it gives no value. An answer that does not read each locator once, or does not key
+ * each element it lists, is not Retest's page function answering, and throws. Sends no input.
  */
-export async function observeKeyed(world: PageWorld, locators: readonly LocatorRecipe[], deadline: Deadline): Promise<KeyedObserved> {
+export async function observeKeyed(world: PageWorld, locators: readonly LocatorRecipe[], deadline: Deadline, passwords: PasswordValues = 'read'): Promise<KeyedObserved> {
   let observed: Infer<typeof keyedSchema>
   try {
-    observed = await world.call(keyedObserveFunction, locatorsArguments(locators, [observedItemLimit]), keyedSchema, deadline)
+    observed = await world.call(keyedObserveFunction, locatorsArguments(locators, [observedItemLimit, passwords]), keyedSchema, deadline)
   } catch (error) {
     const framed = framedWorld(world)
     const missing = framed?.missing(error)

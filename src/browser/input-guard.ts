@@ -278,7 +278,7 @@ function typingFailure(verdict: GuardVerdict, intent: ActionIntent, locator: Loc
   if (verdict.kind !== 'seen') return movedAway('fill', target)
   const { reached, intercepted, landed, leaving, unfit } = verdict
   if (leaving !== null) return originRefusal({ origin: leaving, leaving: true }, intent, locator)
-  if (unfit !== undefined) return passwordFieldLost(unfit, intent, locator)
+  if (unfit !== undefined) return passwordFieldLost(unfit, reached, intent, locator)
   if (intercepted !== null) return typingTaken(target, intercepted)
   if (reached.some((event) => firstEvents.fill.includes(event))) return undefined
   return {
@@ -461,13 +461,25 @@ function typingTaken(target: string, { event, by }: Interception): Failure {
   }
 }
 
-// A page's script can turn a password field into another kind of field between its checks and the text.
-function passwordFieldLost(field: string, intent: ActionIntent, locator: LocatorRecipe): Failure {
+// A page's script can turn a password field into another kind of field between its checks and the text, or as the text
+// arrives. Text whose events the page heard reached it: keys typed one at a time before the change, as Firefox types
+// them, which stay in the field, or text the page's own `beforeinput` listener saw before the guard cancelled it.
+function passwordFieldLost(field: string, reached: readonly GuardedEvent[], intent: ActionIntent, locator: LocatorRecipe): Failure {
   const text = intent.secret === undefined ? 'the text' : secretPlaceholder(intent.secret)
+  const refused = `Could not fill ${describeLocator(locator)} with ${text}`
+  const rule = `${text} may be typed only into an <input type="password">`
+  if (reached.some((event) => event === 'beforeinput' || event === 'input')) {
+    return {
+      class: 'not_actionable',
+      message: `${refused}: the field became ${field} as the text arrived, and ${rule}. The page had heard part or all of it before the field changed; Retest typed no more of it.`,
+      details: { check: 'password-field', field, received: true, inputSent: true },
+    }
+  }
   return {
     class: 'not_actionable',
-    message: `Could not fill ${describeLocator(locator)} with ${text}: the field was ${field} when the text arrived, and ${text} may be typed only into an <input type="password">. Retest stopped the typing before the page received it.`,
-    details: { check: 'password-field', field },
+    message: `${refused}: the field was ${field} when the text arrived, and ${rule}. Retest stopped the typing before the page received it.`,
+    // The text went to the browser, which the guard then stopped, so the input counts as sent.
+    details: { check: 'password-field', field, inputSent: true },
   }
 }
 
