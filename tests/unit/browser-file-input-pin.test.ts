@@ -16,14 +16,15 @@ function fileInput(page: FakePage, testId: string): FakeInput {
   return Object.assign(new FakeInput(page.document, 'file', { 'data-testid': testId }), { childNodes: [], multiple: false })
 }
 
-// The keys one keyed look gives `elements`, in order.
-function keysOf(page: FakePage, ...elements: FakeElement[]): string[] {
-  const answer = page.call(keyedObserveFunction, 100, 'read', [{ steps: [{ by: 'elements', from: 0, count: elements.length, pick: null }] }], ...elements)
+// The key a keyed look of `element` alone gives it. One look per element, since a look lists its matches in document
+// order, which on the fake page is the order its elements were made, and not the order a test passes them in.
+function keyOf(page: FakePage, element: FakeElement): string {
+  const answer = page.call(keyedObserveFunction, 100, 'read', [oneElement], element)
   const reads = isPlainObject(answer) ? answer['reads'] : undefined
   const read = isArray(reads) ? reads[0] : undefined
   const keys = isPlainObject(read) ? read['keys'] : undefined
-  assert.ok(isArray(keys), JSON.stringify(answer))
-  return keys.map((key) => String(key))
+  assert.ok(isArray(keys) && keys.length === 1, JSON.stringify(answer))
+  return String(keys[0])
 }
 
 // The query of one element, pinned to `key`.
@@ -41,7 +42,8 @@ test('a pinned look readies the input whose key it holds, answers moved for anot
   const page = fakePage()
   const first = fileInput(page, 'upload-1')
   const second = fileInput(page, 'upload-2')
-  const [, secondKey] = keysOf(page, first, second)
+  const secondKey = keyOf(page, second)
+  assert.notEqual(keyOf(page, first), secondKey, 'two inputs have two keys')
   assert.deepEqual(page.call(inputFilesFunction, pinned(secondKey), second), { status: 'ready', multiple: false })
   assert.deepEqual(page.call(inputFilesFunction, pinned(secondKey), first), { status: 'moved' }, 'another input at its place takes nothing')
   assert.deepEqual(page.call(inputFilesFunction, oneElement, first), { status: 'ready', multiple: false })
@@ -52,7 +54,9 @@ test('a pinned look checks the label its look keyed, before the label gives way 
   const input = fileInput(page, 'attachment')
   const label = Object.assign(new FakeLabel(page.document, { 'data-testid': 'attachment-label' }), { childNodes: [] })
   label.control = input
-  const [labelKey, inputKey] = keysOf(page, label, input)
+  const labelKey = keyOf(page, label)
+  const inputKey = keyOf(page, input)
+  assert.notEqual(labelKey, inputKey)
   assert.deepEqual(page.call(inputFilesFunction, pinned(labelKey), label), { status: 'ready', multiple: false }, 'the label the look keyed gives its control')
   assert.deepEqual(page.call(inputFilesFunction, pinned(inputKey), label), { status: 'moved' }, 'a look that keyed the input finds a label in its place')
 })

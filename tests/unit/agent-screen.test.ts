@@ -76,6 +76,24 @@ describe('a new screen for an open page', () => {
     assert.deepEqual(refused, { ok: false, failure: refusal })
   })
 
+  test('stopped once the request went, says the page may have either screen, which a refusal never says', async (t) => {
+    const { session, page } = await openScreen(t)
+    const held = Promise.withResolvers<void>()
+    page.screenAfter = held.promise
+    const setting = session.setEmulation(phone)
+    await new Promise((resolve) => setImmediate(resolve))
+    const ending = session.end()
+    const stopped = await setting
+    assert.ok(!stopped.ok)
+    assert.equal(stopped.failure.details?.['screen'], 'unknown')
+    assert.match(stopped.failure.message, /The page may have the new screen or the one it had\.$/)
+    held.resolve()
+    assert.ok((await ending).ok)
+    const refused = await (await openScreen(t)).session.setEmulation({ ...phone, deviceScaleFactor: 0 })
+    assert.ok(!refused.ok)
+    assert.equal(refused.failure.details?.['screen'], undefined, 'a refusal changed nothing, and says nothing of the screen')
+  })
+
   test('is refused by name, with its engine, on a driver that cannot change an open page', async (t) => {
     const { session } = await openOn(t)
     const refused = await session.setEmulation(phone)

@@ -204,7 +204,13 @@ export type AgentFrameSource = { readonly ok: true; readonly source: FrameSource
  */
 export type AgentFrameOptions = CallOptions & FrameOptions
 
-/** How a new screen for the session's page went: taken, or refused with why, and nothing changed. */
+/**
+ * How a new screen for the session's page went: taken, or not, with why. A refusal, made before the request reached the
+ * browser, changes nothing. A failure after the request went may have changed the screen, and says so: the driver's own
+ * failure is passed on as the driver gave it, redacted, and says whether it could tell; the session's own, when no
+ * answer came in time or the session stopped meanwhile, says the page may have either screen, with `details.screen`
+ * `unknown`.
+ */
 export type AgentScreenSet = { readonly ok: true } | { readonly ok: false; readonly failure: Failure }
 
 export type AgentDiagnosed = { readonly ok: true; readonly diagnostics: AgentDiagnostics } | { readonly ok: false; readonly failure: Failure }
@@ -328,6 +334,9 @@ const placeholderLocator: LocatorRecipe = { by: 'testId', value: 'reference' }
 
 // What a picker nobody waited for fails an action with, beside what the page did: how an agent session gives one files.
 const pickerAdvice = 'An agent session gives a file picker files with chooseFiles, which clicks the element and waits for the picker that click opens.'
+
+// What becomes of a picker `chooseFiles` caught and gave no files, unlike one nobody waited for, which Retest closes.
+const pickerLeftOpen = 'That picker stays as the page opened it: Retest cannot close a picker it caught yet, so the page hears no cancel.'
 
 const layoutRequestSchema = s.object({ locator: s.optional(locatorRecipeSchema), other: s.optional(locatorRecipeSchema), words: s.optional(s.boolean()) })
 
@@ -470,7 +479,8 @@ export class AgentSession {
   /**
    * Whether the session's driver holds one element from a look to an action and compares two elements. Without it, a
    * reference acts only when its look listed that one element, through the look's own locator, and a recipe is the
-   * look's own locator. Chromium's driver does; Firefox's and WebKit's do not yet.
+   * look's own locator. Chromium's, Firefox's and WebKit's drivers do; a driver without a keyed read and a pinned
+   * dispatch, as a stand-in may be, does not.
    */
   get pinsElements(): boolean {
     return this.#identity !== undefined
@@ -634,8 +644,10 @@ export class AgentSession {
 
   // Clicks the element and gives the file picker that click opens the files. The page is armed before the click goes, as
   // a test's page.fileChooser() arms it, so that picker comes to this action and is never shown; an arm that caught none
-  // in the action's time is let go, so a picker that opens later fails the action it opens during, as any other does. The
-  // click is sent whatever becomes of the picker.
+  // in the action's time is let go, so a picker that opens later fails the action it opens during, as any other does. Once
+  // the click went, every failure says so, with `details.inputSent` true, and says what became of the files. A picker the
+  // arm caught that gets no files stays as the page opened it: no driver closes a caught picker yet, so the page hears
+  // no `cancel` from it, as it does from a picker nobody waited for, and the failure says that too.
   async #chooseFiles({ click, pin, records, given, deadline, signal, located }: Choosing): Promise<AgentAction> {
     const files = this.#page.files
     if (files === undefined) return { ...notSent(this.#noFiles()), ...located }
@@ -645,12 +657,23 @@ export class AgentSession {
     } catch (error) {
       return { ...notSent(failure('session_lost', `The browser call to wait for a file picker failed: ${this.#host.redactor.redact(errorMessage(error))}`)), ...located }
     }
+    // Whether the arm caught a picker, which a click that fails after it opened one leaves without files.
+    const seen = { caught: false }
+    void arm.opened.then(
+      () => {
+        seen.caught = true
+      },
+      () => undefined,
+    )
     const clicked = pin === undefined ? await this.#call(click, deadline.commandTimeoutMs, signal) : await this.#callPinned(click, pin, deadline.commandTimeoutMs, signal)
     // A picker an earlier action opened, which nobody waited for, fails this click before it goes, and says what to do.
     const advised = withPickerAdvice(clicked.result, pickerAdvice)
     if (!advised.ok) {
       arm.release()
-      return { result: { ok: false, failure: this.#agentFailure(advised.failure) }, input: clicked.input, ...located, ...this.#dialogsNamed() }
+      // A picker that opened is a click that reached the page, whatever the click's own answer said of its input.
+      if (!seen.caught) return { result: { ok: false, failure: this.#agentFailure(advised.failure) }, input: clicked.input, ...located, ...this.#dialogsNamed() }
+      const told = afterClick(advised.failure, `The file picker the click opened was given no files. ${pickerLeftOpen}`)
+      return { result: { ok: false, failure: this.#agentFailure(told) }, input: clicked.input === 'unknown' ? 'unknown' : 'sent', ...located, ...this.#dialogsNamed() }
     }
     const waitMs = Math.max(1, deadline.remainingMs)
     const stopped = new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }))
@@ -661,14 +684,19 @@ export class AgentSession {
       const why =
         opened.status === 'stopped' ? abortReason(signal)
         : opened.status === 'failed' ? thrownFailure(opened.error, 'The browser call to wait for a file picker failed')
-        : { ...failure('timeout', `No file picker opened within ${waitMs} ms of the click on ${named}, so Retest gave no files. The click was sent.`), details: { timeoutMs: waitMs } }
-      return { result: { ok: false, failure: this.#host.redactor.redactFailure(why) }, input: 'sent', ...located, ...this.#dialogsNamed() }
+        : { ...failure('timeout', `No file picker opened within ${waitMs} ms of the click on ${named}.`), details: { timeoutMs: waitMs } }
+      return { result: { ok: false, failure: this.#host.redactor.redactFailure(afterClick(why, 'The click was sent, and no files were given.')) }, input: 'sent', ...located, ...this.#dialogsNamed() }
     }
     const chooser: ResolvedInputFiles = { kind: 'setChooserFiles', chooser: opened.value.id, files: [...records], list: true, paths: given.paths, mimeTypes: given.mimeTypes }
     const handed = await this.#call(chooser, deadline.commandTimeoutMs, signal)
-    const result = handed.result.ok ? this.#redactedResult(handed.result) : { ok: false as const, failure: this.#agentFailure(handed.result.failure) }
     // The click went whatever became of the files; only an answer that cannot say whether they went leaves that unknown.
-    return { result, input: handed.input === 'unknown' ? 'unknown' : 'sent', ...located, ...this.#dialogsNamed() }
+    const input = handed.input === 'unknown' ? 'unknown' : 'sent'
+    if (handed.result.ok) return { result: this.#redactedResult(handed.result), input, ...located, ...this.#dialogsNamed() }
+    const words =
+      handed.input === 'not_sent' ? `The click was sent, and the file picker it opened was given no files. ${pickerLeftOpen}`
+      : handed.input === 'unknown' ? 'The click was sent, and Retest cannot tell whether the file picker it opened took the files.'
+      : ''
+    return { result: { ok: false, failure: this.#agentFailure(afterClick(handed.result.failure, words)) }, input, ...located, ...this.#dialogsNamed() }
   }
 
   // An answer the page gave, redacted: its page text, and the names of the files an input took, which come from the
@@ -829,7 +857,8 @@ export class AgentSession {
    * refuses another by name. It sends no input and keeps the document, so a reference from a look taken before is held
    * to the rules every reference is: one whose element the new layout took from its place is refused as `changed`, and
    * one whose element is still there acts as before. Refused by name on a driver that cannot change an open page's
-   * screen. Its time is the action budget, or a shorter `timeoutMs`.
+   * screen. A refusal changes nothing; a failure once the request went may have changed the screen, as `AgentScreenSet`
+   * says. Its time is the action budget, or a shorter `timeoutMs`.
    *
    * @example await session.setEmulation({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, touch: false, isMobile: true })
    */
@@ -851,9 +880,13 @@ export class AgentSession {
       const stopped = new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }))
       const set = await bounded(page.setEmulation(screen, timeoutMs), timerMs(timeoutMs + answerGraceMs), stopped)
       if (set.status === 'done') return set.value.ok ? { ok: true } : { ok: false, failure: this.#host.redactor.redactFailure(set.value.failure) }
-      if (set.status === 'stopped') return { ok: false, failure: abortReason(signal) }
-      if (set.status === 'failed') return { ok: false, failure: this.#host.redactor.redactFailure(thrownFailure(set.error, `Session ${this.sessionId} could not change the screen of its page`)) }
-      return { ok: false, failure: failure('timeout', `Session ${this.sessionId} did not change the screen of its page within ${timeoutMs} ms.`) }
+      // The request may have reached the browser before the session stopped waiting for its answer.
+      const unanswered =
+        set.status === 'stopped' ? abortReason(signal)
+        : set.status === 'failed' ? thrownFailure(set.error, `Session ${this.sessionId} could not hear whether the browser took the new screen`)
+        : failure('timeout', `Session ${this.sessionId} heard no answer within ${timeoutMs} ms to the new screen it asked for.`)
+      const message = `${unanswered.message} The page may have the new screen or the one it had.`
+      return { ok: false, failure: this.#host.redactor.redactFailure({ ...unanswered, message, details: { ...unanswered.details, screen: 'unknown' } }) }
     })
   }
 
@@ -889,9 +922,10 @@ export class AgentSession {
    * from, and how it stands, in progress with the bytes so far, completed with the file's path and size, or canceled
    * with the browser's reason when it gives one. One still in progress is told again in each read until a read has told
    * how it ended. The browser saves each file in the folder the session was opened with, under the name it gives it;
-   * Retest reads none of a file, renames none and removes none. At most `downloadEntryLimit`, the newest, and
-   * `entriesDropped` says how many older ones were left out. Redacted. Sends nothing to the page, and is taken beside
-   * any other call. Refused by name for a session opened without a downloads folder, and where the driver tells of no
+   * Retest reads none of a file, renames none and removes none. At most `downloadEntryLimit`: past it, those that have
+   * ended are left out first, oldest first, and one still on its way only when more than that many are on their way at
+   * once; `entriesDropped` says how many were left out. Redacted. Sends nothing to the page, and is taken beside any
+   * other call. Refused by name for a session opened without a downloads folder, and where the driver tells of no
    * download.
    */
   downloads(): AgentDownloaded {
@@ -1590,6 +1624,12 @@ function textOf(text: TextMatch, exact: boolean | undefined, named: 'text' | 'na
 
 function notSent(problem: Failure): AgentAction {
   return { result: { ok: false, failure: problem }, input: 'not_sent' }
+}
+
+// A failure of `chooseFiles` once its click went, with what became of the files in `words`: the click is input that
+// went, so its details say so, whatever the call after it said of its own.
+function afterClick(problem: Failure, words: string): Failure {
+  return { ...problem, message: words === '' ? problem.message : `${problem.message} ${words}`, details: { ...problem.details, inputSent: true } }
 }
 
 function newDocument(ref: unknown): Failure {

@@ -429,12 +429,14 @@ const describeHelper = String.raw`
 // start of every document, as it does the rest, and lets them pass while no hover is armed.
 // A double click is two presses and the dblclick the browser makes of the second, so its arming lasts until that
 // dblclick: a press another element takes on the way is stopped, and so is the dblclick that would follow it there.
+// After each of its own clicks it lets through what one click's ended arming lets through, until its next press or
+// its dblclick: a click the page passes on, as a label passes one to a control outside it, belongs to the page.
 // An event inside an open shadow root reaches the window named for its host; the guard reads the element it is for
 // from the event's path, so an element inside a shadow root is told from the rest of its host.
 const guardHelpers = String.raw`
   const guarded = {
     click: { events: ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'], last: 'click' },
-    dblclick: { events: ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'dblclick'], last: 'dblclick' },
+    dblclick: { events: ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'dblclick'], last: 'dblclick', pauses: 'click' },
     tap: { events: ['pointerdown', 'touchstart', 'pointerup', 'touchend', 'mousedown', 'mouseup', 'click'], last: 'click' },
     fill: { events: ['keydown', 'beforeinput', 'input', 'keyup'], last: 'input' },
     press: { events: ['keydown', 'keypress', 'beforeinput', 'input', 'keyup'], last: 'keyup', decides: 'keydown' },
@@ -484,6 +486,10 @@ const guardHelpers = String.raw`
         guard.stray ??= { event: event.type, by: target instanceof Element ? describe(target) : 'the page', origin: location.origin }
         return
       }
+      if (armed.paused === true) {
+        if (event.type === armed.pauses) return
+        armed.paused = false
+      }
       if (armed.leaving !== null || armed.decided === 'stopped') {
         stop(event)
       } else if (armed.password === true && !isPasswordField(armed.element)) {
@@ -503,6 +509,7 @@ const guardHelpers = String.raw`
         armed.decided = armed.intercepted === null ? 'reached' : 'stopped'
         if (armed.watched === null) armed.report()
       }
+      if (event.type === armed.pauses) armed.paused = true
       // Later events belong to the page, such as the click a label passes on to its field.
       if (event.type === armed.last && (armed.left -= 1) <= 0) armed.settle()
     }

@@ -256,8 +256,9 @@ export function guardFailure(verdict: GuardVerdict, intent: GuardedIntent, locat
     default: {
       const verb = intent.clicks === 2 ? 'double-click' : intent.action
       if (locator === undefined) return verdict.kind === 'seen' ? undefined : movedAway(verb, intent.at === undefined ? 'the page' : `at ${describePoint(intent.at)}`)
-      if (intent.clicks === 2 && verdict.kind === 'seen' && verdict.intercepted !== null) return doubleClickTaken(describeLocator(locator), verdict.reached, verdict.intercepted)
-      return pointerFailure(verdict, { verb, pointer: intent.action }, locator)
+      if (intent.clicks !== 2 || verdict.kind !== 'seen') return pointerFailure(verdict, { verb, pointer: intent.action }, locator)
+      if (verdict.intercepted !== null) return doubleClickTaken(describeLocator(locator), verdict.reached, verdict.intercepted)
+      return pointerFailure(verdict, { verb, pointer: intent.action }, locator) ?? doubleClickUnfinished(describeLocator(locator), verdict)
     }
   }
 }
@@ -446,6 +447,19 @@ function doubleClickTaken(target: string, reached: readonly GuardedEvent[], { ev
     class: 'not_actionable',
     message: `Could not double-click ${target}: ${where}. Retest stopped what that element took before the page received it.`,
     details: { check: 'hit-target', interceptedBy: by, event },
+  }
+}
+
+// A double click passed only once the guard heard its dblclick reach the element. One whose first press reached the
+// element but whose dblclick never did sent its second press where the guard of the element's document hears nothing,
+// as into a frame or an overlay of another document the first click showed there.
+function doubleClickUnfinished(target: string, { reached, landed }: Extract<GuardVerdict, { kind: 'seen' }>): Failure | undefined {
+  if (reached.includes('dblclick')) return undefined
+  const first = reached.includes('click') ? 'its first click' : 'its first press'
+  return {
+    class: 'not_actionable',
+    message: `Could not double-click ${target}: ${first} reached it, and the double click did not. ${landed ?? 'No element'} is at its centre now, and Retest cannot tell what received the second press.`,
+    details: { check: 'hit-target', landed, inputSent: true },
   }
 }
 

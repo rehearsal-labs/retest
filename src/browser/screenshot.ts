@@ -8,6 +8,7 @@ import type { PageFacts } from '../protocol/page-facts.ts'
 import type { ScreenshotTarget } from '../protocol/screenshot.ts'
 import { s } from '../protocol/schema.ts'
 import { invalidSelector, shadowRefused } from './actionability.ts'
+import { BrowserError } from './browser-error.ts'
 import { request, sendOptions } from './cdp-results.ts'
 import { readLayout } from './layout.ts'
 
@@ -72,30 +73,14 @@ export type FrameEncoding = { readonly format: 'png' | 'jpeg'; readonly quality?
 /** A frame of the viewport no wider than `maxWidth` pixels, encoded as `encoding` says. */
 export type FrameRequest = { readonly encoding: FrameEncoding; readonly maxWidth: number }
 
-const frameViewSchema = s.object({
-  scale: s.number({ min: 0 }),
-  zoom: s.number({ min: 0 }),
-  left: s.number(),
-  top: s.number(),
-  width: s.number({ min: 0 }),
-  height: s.number({ min: 0 }),
-  innerWidth: s.number({ min: 0 }),
+// What the browser says of the viewport: the layout viewport's width in device pixels and in CSS pixels, whose ratio is
+// how many device pixels a CSS pixel is drawn at, and what the visual viewport shows, in the document's CSS pixels,
+// which a clip is given in, with the pinch zoom it is drawn at. The rest of the answer is left out.
+const layoutMetricsSchema = s.object({
+  layoutViewport: s.object({ clientWidth: s.number({ min: 0 }) }),
+  cssLayoutViewport: s.object({ clientWidth: s.number({ min: 0 }) }),
+  cssVisualViewport: s.object({ pageX: s.number(), pageY: s.number(), clientWidth: s.number({ min: 0 }), clientHeight: s.number({ min: 0 }), scale: s.number({ min: 0 }) }),
 })
-
-// What a frame of the viewport is taken from: the device scale factor, the pinch zoom, and what the visual viewport
-// shows, in the document's CSS pixels, which a clip is given in; and the layout viewport's width, scrollbar included.
-const frameViewFunction = `function readFrameView() {
-  const visual = globalThis.visualViewport
-  return {
-    scale: globalThis.devicePixelRatio,
-    zoom: visual ? visual.scale : 1,
-    left: visual ? visual.pageLeft : globalThis.scrollX,
-    top: visual ? visual.pageTop : globalThis.scrollY,
-    width: visual ? visual.width : globalThis.innerWidth,
-    height: visual ? visual.height : globalThis.innerHeight,
-    innerWidth: globalThis.innerWidth,
-  }
-}`
 
 // A clip's scale is kept a millionth below the width asked for, so however Chrome rounds the picture's size, up, down
 // or to the nearest pixel, it is never wider than `maxWidth`.
@@ -103,17 +88,22 @@ const narrower = 1 - 1e-6
 
 /**
  * Takes a frame of a Chromium page's viewport through `Page.captureScreenshot`, no wider than `wanted.maxWidth` pixels.
- * The viewport is read first, in Retest's world. A viewport whose picture is no wider than that already is taken as it
- * stands, the widest it could be counted with its scrollbar, so a frame is never scaled up. A wider one is taken as a
- * clip of what the visual viewport shows, scaled down: Chrome draws a clip `width × scale × devicePixelRatio` pixels
- * wide, both sides by the same scale, so the frame keeps its proportions. Reads only, and sends no input.
+ * The viewport is read from the browser, through `Page.getLayoutMetrics`, never from the document, so a page on its way
+ * to another document is framed whenever its screenshot can be taken. The frame is a clip of what the visual viewport
+ * shows, scrollbars left out, at a scale no larger than the pinch zoom the screen draws it at, so it is never scaled
+ * up, and small enough that Chrome draws it no wider than asked: Chrome draws a clip `width × scale` CSS pixels wide at
+ * the device pixels of each CSS pixel. Both sides take the same scale, so the frame keeps its proportions. Sends no
+ * input. A viewport that shows nothing has no frame, and says so.
  */
-export async function takeChromiumFrame(page: { session: CdpSession; world: IsolatedWorld }, wanted: FrameRequest, deadline: Deadline): Promise<Uint8Array> {
-  const { session, world } = page
-  const view = await world.call(frameViewFunction, [], frameViewSchema, deadline)
-  const widest = Math.max(view.innerWidth, view.width * view.zoom) * view.scale
-  const clip = Math.ceil(widest) <= wanted.maxWidth ? {} : { clip: { x: view.left, y: view.top, width: view.width, height: view.height, scale: Math.min(view.zoom, (wanted.maxWidth * narrower) / (view.width * view.scale)) } }
-  const { data } = await request(session, 'Page.captureScreenshot', { ...wanted.encoding, ...clip }, screenshotSchema, sendOptions(deadline))
+export async function takeChromiumFrame(session: CdpSession, wanted: FrameRequest, deadline: Deadline): Promise<Uint8Array> {
+  const { layoutViewport, cssLayoutViewport, cssVisualViewport: shown } = await request(session, 'Page.getLayoutMetrics', undefined, layoutMetricsSchema, sendOptions(deadline))
+  const devicePixels = cssLayoutViewport.clientWidth > 0 ? layoutViewport.clientWidth / cssLayoutViewport.clientWidth : 0
+  if (shown.clientWidth <= 0 || shown.clientHeight <= 0 || shown.scale <= 0 || devicePixels <= 0) {
+    throw new BrowserError({ class: 'not_actionable', message: `Retest could not take a frame of the page: its viewport shows ${shown.clientWidth} by ${shown.clientHeight} CSS pixels, so there is nothing to draw.` })
+  }
+  const scale = Math.min(shown.scale, (wanted.maxWidth * narrower) / (shown.clientWidth * devicePixels))
+  const clip = { x: shown.pageX, y: shown.pageY, width: shown.clientWidth, height: shown.clientHeight, scale }
+  const { data } = await request(session, 'Page.captureScreenshot', { ...wanted.encoding, clip }, screenshotSchema, sendOptions(deadline))
   return Buffer.from(data, 'base64')
 }
 

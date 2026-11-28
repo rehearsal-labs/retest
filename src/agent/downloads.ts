@@ -7,11 +7,15 @@ import { arrivedText, shownText } from './diagnostics.ts'
 
 // The downloads an agent session's browser context began, held between two reads. The browser saves each in the folder
 // the session was opened with, under the name it gives the file, and tells how it goes on its own time: a read tells of
-// each download begun since the last one, and again of each still on its way, until a read has told how it ended. Texts
-// are redacted, cleaned and cut only as they are read, as diagnostics are, so a secret learned between two reads is
-// hidden in what the second one tells. Retest reads nothing of a file, renames none and removes none.
+// each download begun since the last one, and again of each still on its way, until a read has told how it ended. Past
+// the limit, downloads that have ended are let go before any still on its way. Texts are redacted, cleaned and cut only
+// as they are read, as diagnostics are, so a secret learned between two reads is hidden in what the second one tells.
+// Retest reads nothing of a file, renames none and removes none.
 
-/** The most downloads one read of an agent session's downloads tells of: the newest, when more are to be told. */
+/**
+ * The most downloads one read of an agent session's downloads tells of. When more are to be told, those that have ended
+ * are left out first, oldest first, and one still on its way only when more than this many are on their way at once.
+ */
 export const downloadEntryLimit = 100
 
 /**
@@ -43,8 +47,9 @@ export type AgentDownload = {
 
 /**
  * What one read of an agent session's downloads tells: each download begun since the last read, and each still on its
- * way, in the order the browser began them, at most `downloadEntryLimit`, the newest; and `entriesDropped`, how many
- * older ones were left out, which no read tells of again.
+ * way, in the order the browser began them, at most `downloadEntryLimit`; and `entriesDropped`, how many were left out
+ * since the last read, which no read tells of again. Those that have ended are left out first, oldest first; one still
+ * on its way is left out only when more than `downloadEntryLimit` are on their way at once, the oldest first.
  */
 export type AgentDownloads = { readonly sessionId: string; readonly entries: readonly AgentDownload[]; readonly entriesDropped: number }
 
@@ -72,7 +77,7 @@ export class DownloadLog {
     this.#redactor = redactor
   }
 
-  /** A download the browser began. Past twice the limit, the oldest are let go, so a page that never stops holds little. */
+  /** A download the browser began. Past twice the limit, some are let go, so a page that never stops holds little. */
   began(download: PageDownload): void {
     this.#began += 1
     const kept: Kept = { downloadId: `d${this.#began}`, download, name: arrivedText(download.suggestedFilename), url: arrivedText(download.url), end: undefined }
@@ -80,21 +85,28 @@ export class DownloadLog {
     void download.ended.then((end) => {
       kept.end = end
     })
-    if (this.#kept.length <= 2 * downloadEntryLimit) return
-    const extra = this.#kept.length - downloadEntryLimit
-    this.#kept.splice(0, extra)
-    this.#dropped += extra
+    if (this.#kept.length > 2 * downloadEntryLimit) this.#letGo(this.#kept.length - downloadEntryLimit)
   }
 
-  /** What stands since the last read, the newest `downloadEntryLimit` of it, redacted. A download told as ended is let go. */
+  /** What stands since the last read, at most `downloadEntryLimit` of it, redacted. A download told as ended is let go. */
   read(): Omit<AgentDownloads, 'sessionId'> {
-    const extra = Math.max(0, this.#kept.length - downloadEntryLimit)
-    const told = this.#kept.slice(extra)
-    const entries = told.map((kept) => this.#shown(kept))
-    const dropped = this.#dropped + extra
-    this.#kept = told.filter((_kept, index) => entries[index]?.state === 'in_progress')
+    if (this.#kept.length > downloadEntryLimit) this.#letGo(this.#kept.length - downloadEntryLimit)
+    const entries = this.#kept.map((kept) => this.#shown(kept))
+    const dropped = this.#dropped
+    this.#kept = this.#kept.filter((_kept, index) => entries[index]?.state === 'in_progress')
     this.#dropped = 0
     return { entries, entriesDropped: dropped }
+  }
+
+  // Lets go of `count` downloads, counted as dropped: those that have ended first, oldest first, and only then the oldest
+  // still on their way, so one on its way is let go only when more than the limit are on their way at once.
+  #letGo(count: number): void {
+    const ended = this.#kept.filter((kept) => kept.end !== undefined)
+    const going = this.#kept.filter((kept) => kept.end === undefined)
+    const endedGone = Math.min(count, ended.length)
+    const staying = new Set([...ended.slice(endedGone), ...going.slice(count - endedGone)])
+    this.#kept = this.#kept.filter((kept) => staying.has(kept))
+    this.#dropped += count
   }
 
   #shown({ downloadId, download, name, url, end }: Kept): AgentDownload {

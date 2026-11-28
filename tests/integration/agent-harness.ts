@@ -34,7 +34,7 @@ export function engineName(): WebEngine {
   return engineUnderTest().name
 }
 
-/** The engines whose driver tells one element from another (`ElementIdentity` in the browser contract): Chromium's and Firefox's. */
+/** The engines whose driver tells one element from another (`ElementIdentity` in the browser contract): all three. */
 export const pinningEngines: ReadonlySet<WebEngine> = new Set(['chromium', 'firefox', 'webkit'])
 
 /**

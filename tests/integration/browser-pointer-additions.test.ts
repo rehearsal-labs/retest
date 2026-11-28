@@ -134,6 +134,72 @@ test('one frame is a JPEG no wider than asked, its proportions kept, and a PNG n
   await assert.rejects(page.takeFrame({ format: 'png', quality: 50 }, defaultTimeouts.action), (error: unknown) => error instanceof BrowserError && error.failure.class === 'usage')
 })
 
+// A link to a page that writes down every press it hears, from the start of its document.
+const LINK = `<!doctype html>
+<title>Link</title>
+<style>body { margin: 0 }</style>
+<a data-testid="next" href="/next" style="position: absolute; display: block; left: 100px; top: 50px; width: 120px; height: 40px">Next</a>`
+
+const NEXT = `<!doctype html>
+<title>Next</title>
+<p data-testid="heard">nothing</p>
+<script>
+  const heard = document.querySelector('[data-testid="heard"]')
+  for (const type of ['pointerdown', 'mousedown', 'mouseup', 'click', 'dblclick']) {
+    addEventListener(type, (event) => { heard.textContent = (heard.textContent === 'nothing' ? '' : heard.textContent + ' ') + event.type }, true)
+  }
+</script>`
+
+test('a double click whose first click opens another document sends no second press there, and says so', async (t) => {
+  const site = await servePages(t, { '/': LINK, '/next': NEXT })
+  const page = await openPage(t, browser(), site.url, { emulation: desk })
+  assertOk(await goto(page, '/'))
+  const failure = failureOf(await page.execute({ kind: 'click', locator: byTestId('next'), clickCount: 2 }, defaultTimeouts.action))
+  assert.equal(failure.class, 'outcome_unknown', failure.message)
+  assert.equal(failure.details?.['secondPress'], 'not_sent', failure.message)
+  const heard = await observeUntil(page, 'heard', (seen) => seen.count === 1)
+  assert.equal(heard.text, 'nothing', 'the document the first click opened heard no press')
+  assert.equal(page.url, `${site.url}/next`)
+})
+
+// A label whose checkbox is outside it, which counts the changes the clicks passed on to it make.
+const LABEL = `<!doctype html>
+<title>Label</title>
+<style>body { margin: 0 } [data-testid] { position: absolute }</style>
+<label data-testid="agree-label" for="agree" style="left: 100px; top: 50px; width: 120px; height: 40px">I agree</label>
+<input data-testid="agree" id="agree" type="checkbox" style="left: 400px; top: 300px">
+<p data-testid="changes" style="left: 0; top: 400px">0</p>
+<script>
+  let changes = 0
+  document.querySelector('#agree').addEventListener('change', () => { document.querySelector('[data-testid="changes"]').textContent = String(++changes) })
+</script>`
+
+test('a double click on a label passes both clicks on to its checkbox outside it, which ends unchecked', async (t) => {
+  const site = await servePages(t, { '/': LABEL })
+  const page = await openPage(t, browser(), site.url, { emulation: desk })
+  assertOk(await goto(page, '/'))
+  assertOk(await page.execute({ kind: 'click', locator: byTestId('agree-label'), clickCount: 2 }, defaultTimeouts.action))
+  assert.equal((await observe(page, 'changes')).text, '2', 'the checkbox took both clicks')
+  assert.equal((await observe(page, 'agree')).checked, false, 'two clicks leave it as it was')
+})
+
+test('a frame no wider than asked is taken while the page is still opening a slow address, as a screenshot is', async (t) => {
+  const page = await pressesPage(t)
+  const requested = Promise.withResolvers<void>()
+  // The slow address never answers, so the page stays on its way to it until the test stops the navigation.
+  const slow = await servePages(t, { '/slow': '<!doctype html><title>Slow</title>' }, { hold: () => { requested.resolve(); return new Promise<void>(() => {}) } })
+  const stop = new AbortController()
+  const opening = page.execute({ kind: 'goto', url: `${slow.url}/slow` }, defaultTimeouts.navigation, stop.signal)
+  await requested.promise
+  assert.ok(page.takeFrame !== undefined, 'a Chromium page takes one frame as asked')
+  const { width, height } = jpegSize(await page.takeFrame({ maxWidth: 200 }, defaultTimeouts.action))
+  assert.ok(width <= 200 && width >= 199 && height >= 149 && height <= 150, `the frame is ${width} by ${height}`)
+  assert.ok((await page.screenshot(defaultTimeouts.action)).byteLength > 0)
+  assert.equal(page.openingDocument?.(), true, 'the page was still opening the slow address when the frame came back')
+  stop.abort({ class: 'interrupted', message: 'The test stopped the slow navigation.' })
+  assert.equal((await opening).ok, false)
+})
+
 // A JPEG's size, from its start-of-frame header, which comes before any image data.
 function jpegSize(bytes: Uint8Array): { width: number; height: number } {
   assert.deepEqual([...bytes.subarray(0, 3)], [0xff, 0xd8, 0xff], 'the frame is a JPEG')

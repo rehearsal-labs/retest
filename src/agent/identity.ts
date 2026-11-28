@@ -13,9 +13,10 @@ export type { ElementIdentity, KeyedRead, KeyedReading, NodePlace, NodePlacing, 
 // by name.
 
 /**
- * Whether a page's driver offers element identity. Chromium's page does; Firefox's and WebKit's do not yet.
+ * Whether a page's driver offers element identity. Chromium's, Firefox's and WebKit's pages do, each with a keyed read
+ * and a pinned dispatch of its own; a page without both, as a stand-in may be, does not.
  *
- * @example hasElementIdentity(page) // true on a Chromium page
+ * @example hasElementIdentity(page) // true on a Chromium, Firefox or WebKit page
  */
 export function hasElementIdentity(page: OwnedPage): page is OwnedPage & ElementIdentity {
   return 'readElements' in page && typeof page.readElements === 'function' && 'dispatchTo' in page && typeof page.dispatchTo === 'function'

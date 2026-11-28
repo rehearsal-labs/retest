@@ -46,7 +46,7 @@ import { clickPointProblem } from '../protocol/viewport-point.ts'
 import { invalidSelector, shadowRefused, waitUntilActionable } from './actionability.ts'
 import { BrowserError } from './browser-error.ts'
 import { ChromiumFrameSource } from './capture.ts'
-import { CdpClosedError, CdpDisconnectedError, CdpInvalidResponseError, CdpProtocolError, CdpTimeoutError } from './cdp/errors.ts'
+import { CdpAbortedError, CdpBlockedError, CdpClosedError, CdpDisconnectedError, CdpInvalidResponseError, CdpPendingLimitError, CdpProtocolError, CdpTimeoutError } from './cdp/errors.ts'
 import { readProtocol, request, sendOptions } from './cdp-results.ts'
 import { awaitCheckedState } from './checked-state.ts'
 import { doubleTapRefused } from './click-refusals.ts'
@@ -130,13 +130,14 @@ type PointAction = Extract<BrowserCommand, { kind: 'clickAt' }>
 
 /**
  * An action's input on the element `locator` finds, or, without one, on the document: a key for the page's
- * keyboard, or the wheel at the centre of the viewport. `input` sends it to the target that passed its checks.
- * `commandToken` is the token the action's command was given, which a navigation its input starts carries.
+ * keyboard, or the wheel at the centre of the viewport. `input` sends it to the target that passed its checks, given
+ * the world that readied it, which knows the frames on its way as that look found them. `commandToken` is the token the
+ * action's command was given, which a navigation its input starts carries.
  */
 type Acting = {
   locator: LocatorRecipe | undefined
   intent: GuardedIntent
-  input: (target: ReadyTarget) => Promise<void>
+  input: (target: ReadyTarget, world: PageWorld) => Promise<void>
   commandToken: number | undefined
 }
 
@@ -241,8 +242,15 @@ export class ChromiumPage implements WebSession, ElementIdentity, TreeNodeIdenti
   // Told each time the main frame sets off for another document: when the page asks for it, and when the browser begins it.
   readonly #navigationStarts: Listeners<string>
   readonly #touch: boolean
-  // The screen the page emulates now: the one it opened with, then the last `setEmulation` the browser took.
+  // The screen the page emulates as far as the browser has said: the one it opened with, then the last `setEmulation`
+  // the browser answered. A change it may or may not have taken leaves the one before. That is safe: only the user
+  // agent and the touch screen are read from it, a change never sends either, so both hold whichever screen the page
+  // shows, and a frame reads the viewport's size from the browser, never from here.
   #emulation: Emulation | undefined
+  // The end of the last change of the screen or scaled frame asked for, which the next one waits for.
+  #screenTurn: Promise<void> = Promise.resolve()
+  // How many documents the main frame has committed, which a double click's second press checks has not moved on.
+  #documentsOpened = 0
   readonly #wheelUnits: WheelUnits
   readonly #proxyServer: string | undefined
   readonly #causes = new NavigationCauses()
@@ -592,14 +600,15 @@ export class ChromiumPage implements WebSession, ElementIdentity, TreeNodeIdenti
   }
 
   async screenshot(timeoutMs: number): Promise<Uint8Array> {
-    return this.#captureViewport(screenshotCommand, { format: 'png' }, timeoutMs)
+    return this.#captureViewport(screenshotCommand, new Deadline(timeoutMs), (deadline) => this.#capture({ format: 'png' }, deadline))
   }
 
   /**
    * One frame of what the page shows, as `options` asks, read by `frameOptionsProblem` as a live frame source reads its
-   * own: a JPEG unless a PNG is asked, at `quality` for a JPEG. A frame no wider than `maxWidth` needs the viewport's
-   * size, which a look reads from the document the page holds once no other is on its way, as every look does; one
-   * without it is taken as `screenshot` takes its picture. Sends no input.
+   * own: a JPEG unless a PNG is asked, at `quality` for a JPEG. A frame no wider than `maxWidth` is clipped and scaled
+   * from what the browser says of the viewport, never from the document, so it is taken whenever `screenshot` is, a
+   * page on its way to another document included; it waits only for a change of the screen or another such frame asked
+   * before it, so none reads the viewport while another changes it. Sends no input.
    */
   async takeFrame(options: FrameOptions, timeoutMs: number): Promise<Uint8Array> {
     const asked = frameOptionsProblem(options)
@@ -607,22 +616,11 @@ export class ChromiumPage implements WebSession, ElementIdentity, TreeNodeIdenti
     const chosen: FrameOptions = asked.options ?? {}
     const { format = 'jpeg', quality, maxWidth } = chosen
     const encoding: FrameEncoding = quality === undefined ? { format } : { format, quality }
-    if (maxWidth === undefined) return this.#captureViewport(frameCommand, encoding, timeoutMs)
     const deadline = new Deadline(timeoutMs)
-    for (;;) {
-      const finalRead = deadline.reached
-      const blocked = this.#blocked(frameCommand, false)
-      if (blocked !== undefined) throw new BrowserError(blocked)
-      try {
-        const taken = await this.#readDocument(this.#world, deadline, (reading) => takeChromiumFrame({ session: this.#session, world: this.#world }, { encoding, maxWidth }, reading))
-        if ('opening' in taken) throw new BrowserError(unreadWhileOpening(frameCommand, taken.opening, deadline))
-        return taken.value
-      } catch (error) {
-        if (error instanceof BrowserError) throw error
-        if (!isBetweenDocuments(error) || finalRead) throw this.#operationError(frameCommand, error, timeoutMs)
-        await waitBeforeRead(deadline, retryPauseMs)
-      }
-    }
+    if (maxWidth === undefined) return this.#captureViewport(frameCommand, deadline, (each) => this.#capture(encoding, each))
+    const framed = await this.#inTurn(deadline, () => this.#captureViewport(frameCommand, deadline, (each) => takeChromiumFrame(this.#session, { encoding, maxWidth }, each)))
+    if (framed === undefined) throw new BrowserError(waitedOutTurn(frameCommand, timeoutMs))
+    return framed.value
   }
 
   /**
@@ -630,7 +628,10 @@ export class ChromiumPage implements WebSession, ElementIdentity, TreeNodeIdenti
    * agent and the touch screen it opened with. The user agent is never sent again: it is the one the page holds, and
    * sent again it would drop the languages a headless shell's page is given beside it. Only this page's own target
    * changes, so a popup that shares its context keeps the screen it has, and one it opens later opens with the screen
-   * this page opened with. Sends no input; a page that is lost or held by a dialog refuses, as a look does.
+   * this page opened with. It waits for a change of the screen or a scaled frame asked before it, and is compared with
+   * the page's screen once that has ended. Sends no input; a page that is lost or held by a dialog refuses, as a look
+   * does. A change that reached the browser with no answer saying it was taken, as one whose time ran out, says it
+   * cannot tell whether the page took it, in `details.screen` `'unknown'`.
    */
   async setEmulation(emulation: Emulation, timeoutMs: number): Promise<RequestResult> {
     const parsed = parse(emulationSchema, emulation)
@@ -638,33 +639,67 @@ export class ChromiumPage implements WebSession, ElementIdentity, TreeNodeIdenti
       const issues = parsed.issues.map((issue) => `${issue.path} ${issue.message}`).join('; ')
       return { ok: false, failure: { class: 'usage', message: `A screen to emulate is { viewport: { width, height }, deviceScaleFactor, touch, isMobile, userAgent? }: ${issues}.`, details: { inputSent: false } } }
     }
+    const deadline = new Deadline(timeoutMs)
+    const changed = await this.#inTurn(deadline, () => this.#changeScreen(emulation, deadline))
+    return changed === undefined ? { ok: false, failure: waitedOutTurn(emulationCommand, timeoutMs) } : changed.value
+  }
+
+  async #changeScreen(emulation: Emulation, deadline: Deadline): Promise<RequestResult> {
     const refused = emulationChangeRefused(this.#emulation, emulation)
     if (refused !== undefined) return { ok: false, failure: refused }
     const blocked = this.#blocked(emulationCommand, false)
     if (blocked !== undefined) return { ok: false, failure: blocked }
     const { userAgent: _kept, ...screen } = emulation
     try {
-      await applyEmulation(this.#session, screen, new Deadline(timeoutMs))
+      await applyEmulation(this.#session, screen, deadline)
     } catch (error) {
-      return { ok: false, failure: this.#blocked(emulationCommand, false) ?? failureFromError(error, { command: emulationCommand, timeoutMs, inputSent: false }) }
+      // The screen it had is kept: see `#emulation` for why that is safe when the browser may have taken this one.
+      return { ok: false, failure: this.#screenFailure(error, deadline.budgetMs) }
     }
     this.#emulation = { ...emulation, viewport: { ...emulation.viewport } }
     return { ok: true }
   }
 
-  // The viewport as Chrome draws it, through `Page.captureScreenshot`, encoded as asked. A page between a failed
-  // navigation and its error page has no document to capture, so it is asked again, within the time, until it has one.
-  async #captureViewport(command: string, encoding: FrameEncoding, timeoutMs: number): Promise<Uint8Array> {
-    const deadline = new Deadline(timeoutMs)
+  // A change of the screen whose commands never reached the browser changed nothing. One that reached it and had no
+  // answer, or an answer that did not say it was done, as a refusal of one of its parts, may have been taken.
+  #screenFailure(error: unknown, timeoutMs: number): Failure {
+    const reached = mayHaveReached(error)
+    const lost = this.#blocked(emulationCommand, reached)
+    if (!reached) return lost ?? screenNotSent(error, timeoutMs)
+    return screenUnknown(lost ?? (error instanceof CdpDisconnectedError ? connectionEnded(emulationCommand, true, error.reason) : undefined), error, timeoutMs)
+  }
+
+  // Runs `work` once every change of the screen and every scaled frame asked before it has ended, so no frame reads the
+  // viewport's size while a change of the screen is under way. Undefined when the deadline came first: `work` never ran.
+  async #inTurn<T>(deadline: Deadline, work: () => Promise<T>): Promise<{ readonly value: T } | undefined> {
+    const before = this.#screenTurn
+    const { promise: done, resolve } = Promise.withResolvers<void>()
+    this.#screenTurn = before.then(() => done)
+    try {
+      if (!(await turnWithin(before, deadline))) return undefined
+      return { value: await work() }
+    } finally {
+      resolve()
+    }
+  }
+
+  // What Chrome draws of the viewport, through `Page.captureScreenshot`, encoded as asked.
+  async #capture(encoding: FrameEncoding, deadline: Deadline): Promise<Uint8Array> {
+    const { data } = await request(this.#session, 'Page.captureScreenshot', encoding, screenshotSchema, sendOptions(deadline))
+    return Buffer.from(data, 'base64')
+  }
+
+  // A picture of the viewport, as `capture` takes it. A page between a failed navigation and its error page has no
+  // document to capture, so it is asked again, within the time, until it has one.
+  async #captureViewport(command: string, deadline: Deadline, capture: (deadline: Deadline) => Promise<Uint8Array>): Promise<Uint8Array> {
     for (;;) {
       const finalRead = deadline.reached
       const blocked = this.#blocked(command, false)
       if (blocked !== undefined) throw new BrowserError(blocked)
       try {
-        const { data } = await request(this.#session, 'Page.captureScreenshot', encoding, screenshotSchema, sendOptions(deadline))
-        return Buffer.from(data, 'base64')
+        return await capture(deadline)
       } catch (error) {
-        if (!(error instanceof CdpTimeoutError) && !isBetweenDocuments(error) || finalRead) throw this.#operationError(command, error, timeoutMs)
+        if (!(error instanceof CdpTimeoutError) && !isBetweenDocuments(error) || finalRead) throw this.#operationError(command, error, deadline.budgetMs)
         await waitBeforeRead(deadline, retryPauseMs)
       }
     }
@@ -1091,28 +1126,55 @@ export class ChromiumPage implements WebSession, ElementIdentity, TreeNodeIdenti
     }
   }
 
-  // A double click is readied, checked, pinned and guarded once, as one click is, then pressed twice at that point.
+  // A double click is readied, checked, pinned and guarded once, as one click is, then pressed twice at that point. A
+  // first click that sets the page off to another document has its second press held back.
   async #pointer(command: PointerAction, action: Pointer, deadline: Deadline, dispatch: Dispatch, commandToken: number | undefined): Promise<CommandResult> {
     const intent = pressIntent(action, command)
     const clicks = command.kind === 'click' ? command.clickCount : undefined
     if (clicks === 2 && action === 'tap') return { ok: false, failure: doubleTapRefused(describeAction(intent, command.locator)) }
-    const input = (target: ReadyTarget) => this.#press(action, pointOf(target.point), clicks ?? 1, { deadline, dispatch })
-    return pointed(action, await this.#act({ locator: command.locator, intent, input, commandToken }, deadline))
+    const second: SecondPress = { heldBack: false }
+    const input = (target: ReadyTarget, world: PageWorld) => this.#press(action, target, clicks ?? 1, { deadline, dispatch, world, second })
+    const acted = await this.#act({ locator: command.locator, intent, input, commandToken }, deadline)
+    return pointed(action, second.heldBack ? heldBackAnswer(acted, describeAction(intent, command.locator)) : acted)
   }
 
   // A press at a point looks for no element: once no other document is on its way, the guard of the document the page
   // holds is armed for input any of its elements may take, and the press goes to whatever the page draws there. On a
-  // page that emulates a touch screen it is a tap there, as every click is.
+  // page that emulates a touch screen it is a tap there, as every click is. A double one holds back its second press
+  // as a double click does.
   async #clickAt(command: PointAction, deadline: Deadline, dispatch: Dispatch, commandToken: number | undefined): Promise<CommandResult> {
     const action = this.#pointerInput()
     const intent = pressIntent(action, command)
     if (command.clickCount === 2 && action === 'tap') return { ok: false, failure: doubleTapRefused(describeAction(intent, undefined)) }
-    const input = (target: ReadyTarget) => this.#press(action, pointOf(target.point), command.clickCount ?? 1, { deadline, dispatch })
-    return pointed('clickAt', await this.#act({ locator: undefined, intent, input, commandToken }, deadline))
+    const second: SecondPress = { heldBack: false }
+    const input = (target: ReadyTarget, world: PageWorld) => this.#press(action, target, command.clickCount ?? 1, { deadline, dispatch, world, second })
+    const acted = await this.#act({ locator: undefined, intent, input, commandToken }, deadline)
+    return pointed('clickAt', second.heldBack ? heldBackAnswer(acted, describeAction(intent, undefined)) : acted)
   }
 
-  #press(action: Pointer, point: Point, clicks: 1 | 2, { deadline, dispatch }: { deadline: Deadline; dispatch: Dispatch }): Promise<void> {
-    return action === 'tap' ? tapAt(this.#session, point, deadline, dispatch) : clickAt(this.#session, point, deadline, dispatch, clicks)
+  #press(action: Pointer, target: ReadyTarget, clicks: 1 | 2, { deadline, dispatch, world, second }: Pressing): Promise<void> {
+    const point = pointOf(target.point)
+    if (action === 'tap') return tapAt(this.#session, point, deadline, dispatch)
+    if (clicks === 1) return clickAt(this.#session, point, deadline, dispatch)
+    const opened = this.#documentsOpened
+    const again = async (): Promise<boolean> => {
+      const left = await this.#leftDocument(opened, world, target, deadline)
+      second.heldBack = left
+      return !left
+    }
+    return clickAt(this.#session, point, deadline, dispatch, { count: 2, again })
+  }
+
+  // Whether the page set off for another document, or opened one, since `opened` documents had committed: as the page
+  // was told of the main frame and of the frames on the way to the element, and then as the guard of the document the
+  // press went to heard it, or that document has gone. That document is asked last, and only when nothing told says so
+  // already, since its answer comes after every event the page sent before it. A second press would land on whatever
+  // that other document draws.
+  async #leftDocument(opened: number, world: PageWorld, target: ReadyTarget, deadline: Deadline): Promise<boolean> {
+    const told = (): boolean => this.#documentsOpened !== opened || this.#opening() !== undefined || (world instanceof FrameWorld && world.pendingNavigation() !== undefined)
+    if (told()) return true
+    const setOff = target.token !== null && (await pageSetOff(world, { document: target.context, token: target.token }, deadline))
+    return setOff || told()
   }
 
   // The parent has read the key already. It is read again here because the parsed key is what the browser is sent.
@@ -1264,7 +1326,7 @@ export class ChromiumPage implements WebSession, ElementIdentity, TreeNodeIdenti
         await disarmGuard(world, guard, deadline)
         continue
       }
-      const verdict = await this.#causes.delivering(commandToken, () => guardInput(world, guard, deadline, () => input(target)))
+      const verdict = await this.#causes.delivering(commandToken, () => guardInput(world, guard, deadline, () => input(target, world)))
       const failure = guardFailure(verdict, intent, locator)
       return { target: failure === undefined ? target : { ok: false, failure }, verdict }
     }
@@ -1478,6 +1540,7 @@ export class ChromiumPage implements WebSession, ElementIdentity, TreeNodeIdenti
   #frameNavigated(params: unknown): void {
     const { frame } = readProtocol(frameNavigatedSchema, params, { method: 'Page.frameNavigated', sessionId: this.#session.id })
     if (frame.parentId !== undefined) return
+    this.#documentsOpened += 1
     this.#mainFrameId = frame.id
     this.#pendingNavigation = undefined
     this.#requestedNavigation = undefined
@@ -1671,6 +1734,71 @@ function emulationChangeRefused(current: Emulation | undefined, next: Emulation)
     return { class: 'unsupported', message: `Retest cannot add or remove a touch screen on a page that is open: the page keeps ${kept}, which decides whether its clicks are taps. Open a new page for another screen.`, details: { refused: 'touch', inputSent: false } }
   }
   return undefined
+}
+
+/** Whether a double click held back its second press, because its first set the page off to another document. */
+type SecondPress = { heldBack: boolean }
+
+/** What a press needs: its command's time and dispatch, the world its element is in, and its second press's record. */
+type Pressing = { deadline: Deadline; dispatch: Dispatch; world: PageWorld; second: SecondPress }
+
+// A double click whose first click set the page off to another document sent no second press. Another element the
+// guard saw take the first click's input still answers for it; anything else is told as that other document, which is
+// how a click whose document was replaced is told.
+function heldBackAnswer(acted: ActionTarget, action: string): ActionTarget {
+  if (!acted.ok && acted.failure.details?.['interceptedBy'] !== undefined) return acted
+  return {
+    ok: false,
+    failure: {
+      class: 'outcome_unknown',
+      message: `The first click to ${action} opened another document, so Retest did not send the second press. Retest cannot tell what that one click did.`,
+      details: { reason: 'the page moved to a new document', secondPress: 'not_sent' },
+    },
+  }
+}
+
+// Whether a browser command that failed may have reached the browser: one written that got no answer, or an answer
+// that did not say it was done, may have; one never written did not.
+function mayHaveReached(error: unknown): boolean {
+  if (error instanceof CdpTimeoutError || error instanceof CdpDisconnectedError || error instanceof CdpAbortedError || error instanceof CdpBlockedError) return error.written
+  return !(error instanceof CdpClosedError || error instanceof CdpPendingLimitError)
+}
+
+// A change of the screen that never reached the browser: the page keeps the screen it had.
+function screenNotSent(error: unknown, timeoutMs: number): Failure {
+  if (error instanceof CdpTimeoutError || error instanceof CdpDisconnectedError || error instanceof CdpClosedError) return failureFromError(error, { command: emulationCommand, timeoutMs, inputSent: false })
+  return { class: 'timeout', message: `Retest could not send the new screen to the browser: ${errorMessage(error)}. The page keeps the screen it had.` }
+}
+
+// A change of the screen the browser may have taken: it reached the browser, which did not answer that it was done.
+// `lost` is how the page went, when it did.
+function screenUnknown(lost: Failure | undefined, error: unknown, timeoutMs: number): Failure {
+  const unknown = { screen: 'unknown' }
+  if (lost !== undefined) return { ...lost, details: { ...lost.details, ...unknown } }
+  const why = error instanceof CdpTimeoutError ? `the browser did not answer within ${timeoutMs} ms` : `the browser's answer did not say it was done (${errorMessage(error)})`
+  return {
+    class: error instanceof CdpTimeoutError ? 'timeout' : 'outcome_unknown',
+    message: `Retest asked the browser for the new screen, and cannot tell whether the page took it: ${why}. The page may show the new screen or the one it had.`,
+    details: unknown,
+  }
+}
+
+// A change of the screen or a scaled frame whose time ran out while another was under way, before it sent anything.
+function waitedOutTurn(command: string, timeoutMs: number): Failure {
+  return { class: 'timeout', message: `Could not ${command} within ${timeoutMs} ms: a change of the screen or a frame asked before it was still under way, so Retest sent nothing.`, details: { waitedMs: timeoutMs } }
+}
+
+// Whether `turn` came before the deadline did.
+async function turnWithin(turn: Promise<void>, deadline: Deadline): Promise<boolean> {
+  let timer: NodeJS.Timeout | undefined
+  const late = new Promise<boolean>((resolve) => {
+    timer = setTimeout(resolve, Math.max(0, deadline.remainingMs), false)
+  })
+  try {
+    return await Promise.race([turn.then(() => true), late])
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 // Every input arms the guard for its element before it goes; a select's look sends none, and its keys arm their own.

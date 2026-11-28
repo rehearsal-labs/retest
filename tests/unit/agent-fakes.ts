@@ -58,9 +58,9 @@ import { observationOf } from '../support/observation.ts'
 /**
  * An element of the fake page. `frame` is the test id of the frame it is inside, absent for the page's own document;
  * `picker` says a click on it opens a file picker, which takes one file or several, or belongs to no input, as
- * `showOpenFilePicker()` opens.
+ * `showOpenFilePicker()` opens; `failsAfterPicker`, that the click then fails, as one a dialog stops does.
  */
-export type FakeElement = { testId?: string; role?: string; name?: string; text: string; visible?: boolean; frame?: string; picker?: 'one' | 'several' | 'no-input' }
+export type FakeElement = { testId?: string; role?: string; name?: string; text: string; visible?: boolean; frame?: string; picker?: 'one' | 'several' | 'no-input'; failsAfterPicker?: true }
 
 /** Faults and behaviours of the fake browser. Every switch is off by default. */
 export type AgentFakeOptions = {
@@ -152,6 +152,8 @@ export class FakeFiles {
   #begun = 0
   armed = 0
   released = 0
+  /** Set, the files given a caught picker are refused for this reason, as the driver refuses two for a picker of one. */
+  refusal: Failure | undefined
 
   armFileChooser(): ChooserArm {
     this.armed += 1
@@ -338,6 +340,8 @@ export class AgentFakePage implements OwnedPage {
         return { ok: true, kind: 'observeLayout', observation: structuredClone(this.layout), changes: this.changes, ...this.facts() }
       case 'setChooserFiles': {
         if (this.fakeFiles?.caught(command.chooser) !== true) return { ok: false, failure: { class: 'usage', message: 'Could not give the file picker files: it is not a picker this page caught.', details: { inputSent: false } } }
+        const refusal = this.fakeFiles?.refusal
+        if (refusal !== undefined) return { ok: false, failure: refusal }
         this.given.push({ to: command.chooser, paths: command.paths })
         return { ok: true, kind: 'setChooserFiles', files: command.paths.map(fileRecordOf) }
       }
@@ -371,6 +375,10 @@ export class AgentFakePage implements OwnedPage {
     if (command.kind === 'click' && (element?.picker === 'one' || element?.picker === 'several') && this.fakeFiles?.opened(element.picker === 'several') === undefined) {
       const message = `The page opened a file picker as Retest went to click ${describeLocator(command.locator)}, and nothing was waiting for one. Retest closed the picker.`
       return { ok: false, failure: { class: 'not_actionable', message, details: { picker: 'file', inputSent: true } } }
+    }
+    if (command.kind === 'click' && element?.failsAfterPicker === true) {
+      const message = `The page showed an alert dialog as Retest clicked ${describeLocator(command.locator)}. Retest dismissed it.`
+      return { ok: false, failure: { class: 'not_actionable', message, details: { inputSent: true } } }
     }
     if (command.kind === 'select' || command.kind === 'check' || command.kind === 'uncheck') return { ok: true, kind: command.kind, changed: true }
     if (element?.testId === 'sign-in') this.cookies = [{ name: 'session', value: `signed-in-${this.browser.pages.indexOf(this)}`, domain: '127.0.0.1', path: '/', expires: -1, httpOnly: true, secure: false }]
@@ -502,15 +510,18 @@ export const fakeJpeg: Uint8Array = new Uint8Array([0xff, 0xd8, 0xff, 0xe0])
 
 /**
  * A keyed page whose driver gives an open page a new screen and takes one frame as asked, as Chromium's does: each
- * screen it was given and each frame's options are kept, and `screenRefusal`, when set, refuses the next screens as the
- * driver refuses another user agent or touch screen.
+ * screen it was given and each frame's options are kept, `screenRefusal`, when set, refuses the next screens as the
+ * driver refuses another user agent or touch screen, and `screenAfter` holds their answer.
  */
 export class AgentScreenPage extends AgentKeyedPage {
   readonly screens: Emulation[] = []
   readonly framesTaken: FrameOptions[] = []
   screenRefusal: Failure | undefined
+  /** Set, a new screen answers only once this settles, as a browser slow to take it does. */
+  screenAfter: Promise<void> | undefined
 
   async setEmulation(emulation: Emulation): Promise<RequestResult> {
+    await this.screenAfter
     if (this.screenRefusal !== undefined) return { ok: false, failure: this.screenRefusal }
     this.screens.push(emulation)
     return { ok: true }

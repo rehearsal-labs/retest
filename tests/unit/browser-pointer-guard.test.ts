@@ -56,6 +56,48 @@ describe("a double click's guard", () => {
     assert.equal(page.dispatch('dblclick', page.element('cover')).stopped, false)
     assert.equal(page.listening('dblclick'), 1, 'the guard hears a dblclick from the start of the document, before the page can listen')
   })
+
+  test('on a label lets through, after each of its clicks, the click the label passes to a control outside it, as one click does', async () => {
+    const page = fakePage()
+    const label = page.element('agree-label')
+    const box = new FakeInput(page.document, 'checkbox', { 'data-testid': 'agree' })
+    page.document.atPoint = label
+    let toggles = 0
+    // The browser passes each click of the label on to its control, which the page toggles unless the guard stopped it.
+    const passOn = (): void => {
+      if (page.dispatch('click', box).stopped) return
+      box.checked = !box.checked
+      toggles += 1
+    }
+    await page.call(prepareFunction, { action: 'click', clicks: 2 }, oneElement, label)
+    const verdict = page.call(verdictFunction, 1)
+    for (const type of firstClick) assert.equal(page.dispatch(type, label).stopped, false, `the first ${type}`)
+    passOn()
+    for (const type of firstClick) assert.equal(page.dispatch(type, label).stopped, false, `the second ${type}`)
+    passOn()
+    assert.equal(page.dispatch('dblclick', label).stopped, false)
+    const reached: GuardedEvent[] = [...firstClick, ...firstClick, 'dblclick']
+    const seen = { reached, intercepted: null, landed: '<input data-testid="agree-label">', leaving: null }
+    assert.deepEqual(await verdict, seen, 'the clicks passed on are the page’s own, and none is taken for another element’s')
+    assert.deepEqual([toggles, box.checked], [2, false], 'the checkbox ends where two clicks leave it')
+    assert.equal(guardFailure({ kind: 'seen', ...seen }, { action: 'click', clicks: 2, multiline: false }, { by: 'testId', value: 'agree-label' }), undefined)
+  })
+
+  test('on a label still stops a second press another element takes after a click was passed on', async () => {
+    const page = fakePage()
+    const label = page.element('agree-label')
+    const box = new FakeInput(page.document, 'checkbox', { 'data-testid': 'agree' })
+    const cover = page.element('cover')
+    page.document.atPoint = label
+    await page.call(prepareFunction, { action: 'click', clicks: 2 }, oneElement, label)
+    const verdict = page.call(verdictFunction, 1)
+    for (const type of firstClick) page.dispatch(type, label)
+    assert.equal(page.dispatch('click', box).stopped, false, 'the click passed on')
+    page.document.atPoint = cover
+    assert.equal(page.dispatch('pointerdown', cover).stopped, true, 'the second press is checked again')
+    for (const type of ['mousedown', 'pointerup', 'mouseup', 'click', 'dblclick']) assert.equal(page.dispatch(type, cover).stopped, true, type)
+    assert.deepEqual(await verdict, { reached: firstClick, intercepted: { event: 'pointerdown', by: '<input data-testid="cover">' }, landed: '<input data-testid="cover">', leaving: null })
+  })
 })
 
 describe("a press at a point's guard", () => {
@@ -130,6 +172,20 @@ describe('what the guard saw, as Retest reads it', () => {
       message: "The page moved to a new document while Retest tried to double-click getByTestId('row'), so Retest cannot tell whether the double-click took effect.",
       details: { reason: 'the page moved to a new document' },
     })
+  })
+
+  test('a double click passes only once its dblclick reached the element, and says how far it got when it did not', () => {
+    const shown = (reached: GuardedEvent[]): GuardVerdict => ({ kind: 'seen', reached, intercepted: null, landed: '<iframe>', leaving: null })
+    const unfinished = (first: string) => ({
+      class: 'not_actionable',
+      message: `Could not double-click getByTestId('row'): ${first} reached it, and the double click did not. <iframe> is at its centre now, and Retest cannot tell what received the second press.`,
+      details: { check: 'hit-target', landed: '<iframe>', inputSent: true },
+    })
+    assert.deepEqual(guardFailure(shown([...firstClick, ...firstClick]), doubled, row), unfinished('its first click'), 'both clicks reached it, and the dblclick went elsewhere')
+    assert.deepEqual(guardFailure(shown(firstClick), doubled, row), unfinished('its first click'), 'the second press went where the guard hears nothing')
+    assert.deepEqual(guardFailure(shown(['pointerdown', 'mousedown']), doubled, row), unfinished('its first press'))
+    assert.equal(guardFailure(shown(firstClick), { action: 'click', multiline: false }, row), undefined, 'one click needs no dblclick')
+    assert.equal(guardFailure(shown(firstClick), { ...atPoint, clicks: 2 }, undefined), undefined, 'a press at a point names no element to hear it')
   })
 
   test('a press at a point passed wherever it landed, a frame included, and is unknown only once its document went', () => {
