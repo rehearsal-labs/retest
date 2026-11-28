@@ -267,6 +267,11 @@ function unsupported(readiness: Extract<Readiness, { status: 'unsupported' }>, l
     }
     case 'field':
       return { class: 'unsupported', message: `Could not ${action}: it is ${element}, and fill supports ${fieldTypes}.`, details: { field: element } }
+    case 'password': {
+      const text = intent.secret === undefined ? 'the text' : secretPlaceholder(intent.secret)
+      const message = `Could not fill ${describeLocator(locator)} with ${text}: it is ${element}, and ${text} may be typed only into an <input type="password">. Retest typed nothing.`
+      return { class: 'unsupported', message, details: { field: element, refused: 'not-password', inputSent: false } }
+    }
     case 'checkable':
       return { class: 'unsupported', message: `Could not ${action}: it is ${element}, and ${intent.action}() works on ${checkableKinds}.`, details: { element } }
     case 'radio':

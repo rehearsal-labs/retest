@@ -1,7 +1,8 @@
 import type { BrowserCommand, DispatchedCommand, InputDispatch, NodePlacing, OwnedBrowser, OwnedPage, SessionIdentity, TreeNodeIdentity, WebEngine, WebRuntimeIdentity, WebSession } from '../browser/contract.ts'
 import type { ChromiumCaptureOptions } from '../browser/capture.ts'
 import type { UnwaitedDialog } from '../browser/dialogs.ts'
-import type { FrameSource } from '../media/capture.ts'
+import type { LoadedSecret } from '../config/loaded.ts'
+import type { CaptureAvailability, CaptureStart, CaptureStats, FrameSource, StartCapture } from '../media/capture.ts'
 import type { CommandResult, Observation, PageCommand } from '../protocol/commands.ts'
 import type { DialogAnswered, DialogType } from '../protocol/dialogs.ts'
 import type { Failure } from '../protocol/failures.ts'
@@ -12,10 +13,9 @@ import type { OptionChoiceRecord } from '../protocol/option-choices.ts'
 import type { PageFacts } from '../protocol/page-facts.ts'
 import type { SecretRef } from '../protocol/secret.ts'
 import type { StorageState } from '../protocol/storage-state.ts'
+import type { ResolvedSecret } from '../runner/contract.ts'
 import type { Requirement } from '../runner/fingerprint.ts'
-import type { Redactor } from '../runner/redactor.ts'
 import type { ResourceLease } from '../runner/resources.ts'
-import type { SecretFiller } from '../runner/secrets.ts'
 import type { SessionLease } from '../runner/sessions.ts'
 import type { CheckIdentity, CheckOutcome } from './checks.ts'
 import type { AgentDiagnostics, SessionDiagnostics } from './diagnostics.ts'
@@ -30,13 +30,16 @@ import { describeCommand, pageCommandSchema } from '../protocol/commands.ts'
 import { unwaitedDialogMessage, withDialogWords } from '../protocol/dialogs.ts'
 import { errorMessage, failure, failureSchema } from '../protocol/failures.ts'
 import { parseKey } from '../protocol/keys.ts'
-import { describeLocator, everyStep, locatorProblem } from '../protocol/locator.ts'
+import { describeLocator, everyStep, locatorProblem, locatorRecipeSchema } from '../protocol/locator.ts'
+import { isName } from '../protocol/names.ts'
 import { selectCommandProblem } from '../protocol/option-choices.ts'
-import { isPlainObject, parse, s } from '../protocol/schema.ts'
+import { describeValue, isPlainObject, parse, s } from '../protocol/schema.ts'
 import { scrollProblem } from '../protocol/scroll-delta.ts'
 import { maxTimeout } from '../protocol/timeouts.ts'
-import { originOf } from '../protocol/url.ts'
+import { originOf, readOrigin } from '../protocol/url.ts'
 import { bounded } from '../runner/bounded.ts'
+import { Redactor } from '../runner/redactor.ts'
+import { readSecret, SecretFiller } from '../runner/secrets.ts'
 import { timerMs } from '../runner/timer.ts'
 import { checkIdentity, recordedCheck, runPageCheck } from './checks.ts'
 import { hasElementIdentity, hasTreeNodeIdentity, keepsPlace } from './identity.ts'
@@ -158,6 +161,16 @@ export type FrameOptions = { readonly format?: 'png' | 'jpeg'; readonly quality?
 export type AgentDiagnosed = { readonly ok: true; readonly diagnostics: AgentDiagnostics } | { readonly ok: false; readonly failure: Failure }
 
 /**
+ * A change to one of a session's own secrets: `secret`, its value, `{ value }`, or its source, `{ read }`, in place of the
+ * one it had, and `origins`, the only origins it may be typed on, in place of those it had. A new secret needs both; a
+ * part left out stays as it was.
+ */
+export type AgentSecretChange = { readonly secret?: ResolvedSecret; readonly origins?: readonly string[] }
+
+/** How a change to a session's secrets went: made, or refused with why, and nothing changed. */
+export type AgentSecretSet = { readonly ok: true } | { readonly ok: false; readonly failure: Failure }
+
+/**
  * Why a session ended: its holder ended it, it held its browser for its whole hold, its caller went silent for its whole
  * lease, its host stopped, or its browser was lost. `sessions` says when its budget's session came back: at once, or
  * only once its browser closed, as for a context that would not close.
@@ -192,9 +205,8 @@ export type AgentTimeouts = {
 
 /** What a session needs of the host that opened it. */
 export type SessionHost = {
+  /** Hides every value any session of the host has read, in every session's answers. */
   readonly redactor: Redactor
-  /** The host's secrets as they stand now, or undefined while it holds none. */
-  secrets(): SecretFiller | undefined
   readonly timeouts: AgentTimeouts
   readonly stopped: Promise<void>
   stopReason(): Failure | undefined
@@ -215,7 +227,9 @@ export type SessionParts = {
   readonly restoredFrom: string | undefined
   readonly holdMs: number
   readonly leaseMs: number
-  /** The host's secrets this session may type, by name; undefined for every one the host holds. */
+  /** The host's secrets from its start, each value or source with its origins beyond a session's base URL. */
+  readonly hostSecrets: ReadonlyMap<string, { readonly secret: ResolvedSecret; readonly origins: readonly string[] }>
+  /** Which of `hostSecrets` this session may type, by name; undefined for every one. */
   readonly secrets: ReadonlySet<string> | undefined
   readonly browser: OwnedBrowser
   readonly page: OwnedPage
@@ -225,6 +239,8 @@ export type SessionParts = {
 }
 
 type Lane = 'act' | 'look'
+// A dialog as the page showed it, and the command that was on the page then, kept unredacted until an answer names it.
+type HeardDialog = { readonly dialog: UnwaitedDialog; readonly command: string | undefined }
 type Running = { readonly lane: Lane; readonly stop: AbortController; readonly done: PromiseWithResolvers<void> }
 
 // How long a command stopped by the session's end has to answer before the session closes its context anyway.
@@ -275,16 +291,28 @@ export class AgentSession {
   readonly #looks: SessionLooks
   readonly #identity: ElementIdentity | undefined
   readonly #trees: TreeNodeIdentity | undefined
-  readonly #secrets: ReadonlySet<string> | undefined
+  // The host's secrets this session may type, as its open named them; undefined for every one.
+  readonly #allowed: ReadonlySet<string> | undefined
+  readonly #hostSecretNames: ReadonlySet<string>
+  // Every secret the session may type, the host's it may and its own, which no other session sees.
+  readonly #filler: SecretFiller
+  // The names of the secrets the session was given itself, which have exactly their own origins.
+  readonly #ownSecrets = new Set<string>()
+  // Learns every value this session may type, and nothing of another session's, so a refusal that says a text holds a
+  // secret answers for this session's secrets alone.
+  readonly #heldValues = new Redactor()
   readonly #leaseMs: number
   readonly #hold: Deadline
   readonly #running = new Set<Running>()
   readonly #sources = new Set<FrameSource>()
+  // The frame source handed out and not yet done; a page has one screencast, so a session gives one at a time.
+  #liveSource: FrameSource | undefined
   readonly #diagnostics: SessionDiagnostics
   readonly #listeners: (() => void)[] = []
-  // Every dialog Retest answered on the session's page, and those not named in an answer yet.
-  readonly #answeredDialogs: AgentDialog[] = []
-  #dialogsSince: AgentDialog[] = []
+  // Every dialog Retest answered on the session's page, and those not named in an answer yet, as the page showed them:
+  // each is redacted as an answer names it, so a value that became a secret since is hidden then.
+  readonly #answeredDialogs: HeardDialog[] = []
+  #dialogsSince: HeardDialog[] = []
   // The command on the page now, as a dialog that shows meanwhile names it.
   #onPage: string | undefined
   readonly #ended = Promise.withResolvers<AgentEnded>()
@@ -309,7 +337,18 @@ export class AgentSession {
     this.#looks = new SessionLooks(parts.identity.sessionId)
     this.#identity = hasElementIdentity(parts.page) ? parts.page : undefined
     this.#trees = hasTreeNodeIdentity(parts.page) ? parts.page : undefined
-    this.#secrets = parts.secrets === undefined ? undefined : new Set(parts.secrets)
+    this.#allowed = parts.secrets === undefined ? undefined : new Set(parts.secrets)
+    this.#hostSecretNames = new Set(parts.hostSecrets.keys())
+    const { redactor } = parts.host
+    const held = this.#heldValues
+    this.#filler = new SecretFiller(new Map<string, ResolvedSecret>(), new Map<string, LoadedSecret>(), {
+      learn: (name, value) => {
+        redactor.learn(name, value)
+        held.learn(name, value)
+      },
+      redact: (text) => redactor.redact(text),
+    })
+    for (const [name, secret] of parts.hostSecrets) if (this.#allowed === undefined || this.#allowed.has(name)) this.#filler.hold(name, secret)
     this.#diagnostics = parts.diagnostics
     this.#leaseMs = parts.leaseMs
     this.#hold = new Deadline(Math.min(parts.holdMs, maxTimeout))
@@ -329,7 +368,7 @@ export class AgentSession {
 
   /** Every JavaScript dialog the session's page showed, which Retest answered, in order. */
   get answeredDialogs(): readonly AgentDialog[] {
-    return [...this.#answeredDialogs]
+    return this.#answeredDialogs.map((heard) => this.#toldDialog(heard))
   }
 
   /** The session's id, which every look, reference and frame it serves carries. */
@@ -397,7 +436,7 @@ export class AgentSession {
       const observation = this.#host.redactor.redactObservation(look.observation)
       const elements = observation.items.map((item, element) => ({ ref: { sessionId: this.sessionId, observationId: look.observationId, element }, text: item.text, visible: item.visible }))
       const page = read.page === undefined ? {} : { page: this.#redactedPage(read.page) }
-      return { ok: true, look: { sessionId: this.sessionId, observationId: look.observationId, locator: structuredClone(look.locator), observation, elements, ...page }, ...this.#dialogsNamed() }
+      return { ok: true, look: { sessionId: this.sessionId, observationId: look.observationId, locator: this.#shownLocator(look.locator), observation, elements, ...page }, ...this.#dialogsNamed() }
     })
   }
 
@@ -459,7 +498,7 @@ export class AgentSession {
       }
       const problem = commandProblem(pageCommand) ?? ('locator' in pageCommand && pageCommand.locator !== undefined ? this.#secretLocatorProblem(pageCommand.locator) : undefined)
       if (problem !== undefined) return notSent(problem)
-      const located = 'locator' in pageCommand && pageCommand.locator !== undefined ? { locator: pageCommand.locator } : {}
+      const located = 'locator' in pageCommand && pageCommand.locator !== undefined ? { locator: this.#shownLocator(pageCommand.locator) } : {}
       const browserCommand = await this.#browserCommand(pageCommand, deadline, signal)
       if (!browserCommand.ok) return { ...notSent(browserCommand.failure), ...located }
       const answer = pin === undefined ? await this.#call(browserCommand.command, deadline.commandTimeoutMs, signal) : await this.#callPinned(browserCommand.command, pin, deadline.commandTimeoutMs, signal)
@@ -487,7 +526,7 @@ export class AgentSession {
         if (!tree.ok) return tree
         const unproven = await this.#treeRecipe(tree, locator, deadline, signal)
         if (unproven !== undefined) return { ok: false, failure: this.#host.redactor.redactFailure(unproven) }
-        return { ok: true, locator: structuredClone(locator), described: describeLocator(locator) }
+        return this.#provenRecipe(locator)
       }
       const resolved = this.#looks.resolve(ref)
       if (!resolved.ok) return resolved
@@ -499,7 +538,7 @@ export class AgentSession {
       const named: ElementRef = { sessionId: this.sessionId, observationId: look.observationId, element }
       const proven = look.keys === undefined ? await this.#oneReadRecipe(named, look, element, locator, deadline, signal) : await this.#keyedRecipe(named, look, element, locator, deadline, signal)
       if (proven !== undefined) return { ok: false, failure: this.#host.redactor.redactFailure(proven) }
-      return { ok: true, locator: structuredClone(locator), described: describeLocator(locator) }
+      return this.#provenRecipe(locator)
     })
   }
 
@@ -539,7 +578,7 @@ export class AgentSession {
   /** One frame of the page, a PNG exactly as the driver encoded it, taken beside any other call. Sends no input. */
   async frame(options: CallOptions = {}): Promise<AgentFramed> {
     const refusal = this.#refusal()
-    if (refusal !== undefined) return { ok: false, failure: refusal }
+    if (refusal !== undefined) return { ok: false, failure: this.#host.redactor.redactFailure(refusal) }
     this.#renewLease()
     const timeoutMs = this.#budget(this.#host.timeouts.action, options)
     const shot = await bounded(this.#page.screenshot(timeoutMs), timerMs(timeoutMs + answerGraceMs))
@@ -551,15 +590,21 @@ export class AgentSession {
 
   /**
    * The driver's own live frame source of this page, for the media process: frames as the driver encoded them, each
-   * with this session's identity, encoded as `options` asks where the driver can. Refused by name on a driver that gives
-   * none, and on one that cannot encode as asked. The session stops it as it ends.
+   * with this session's identity, encoded as `options` asks where the driver can. A session gives one source at a time,
+   * since a page has one screencast: while the one it gave is live, until it stops, its capture ends or its start fails,
+   * another is refused by name. Refused by name too on a driver that gives none, and on one that cannot encode as asked.
+   * The session stops it as it ends.
    */
   frameSource(options: FrameOptions = {}): AgentFrameSource {
     const refusal = this.#refusal()
-    if (refusal !== undefined) return { ok: false, failure: refusal }
+    if (refusal !== undefined) return { ok: false, failure: this.#host.redactor.redactFailure(refusal) }
     this.#renewLease()
     const asked = frameOptionsProblem(options)
     if (!asked.ok) return { ok: false, failure: asked.failure }
+    if (this.#liveSource !== undefined) {
+      const message = `Session ${this.sessionId} gave a frame source that is still live, and a page has one screencast, so Retest gave no other. Stop that source first, or wait for its capture to end.`
+      return { ok: false, failure: { ...failure('usage', message), details: { refused: 'frame-source-live' } } }
+    }
     const page = this.#page
     if (!hasFrameSource(page)) {
       return { ok: false, failure: { ...failure('unsupported', `The ${this.engine} driver gives no live frame source of a page. Take frames one at a time with frame().`), details: { engine: this.engine } } }
@@ -571,33 +616,108 @@ export class AgentSession {
     }
     const { owner, sessionId } = this.identity
     const identity: RecordIdentity = { testId: owner.testId, attemptId: owner.attemptId, app: owner.app, sessionId }
-    const source = encoding === undefined ? page.frameSource(identity) : page.frameSource(identity, encoding)
-    const availability = source.availability()
+    const driven = encoding === undefined ? page.frameSource(identity) : page.frameSource(identity, encoding)
+    const availability = driven.availability()
     if (!availability.available) return { ok: false, failure: { ...failure('unsupported', availability.reason), details: { engine: this.engine } } }
+    const source: FrameSource = new OneFrameSource(driven, () => {
+      if (this.#liveSource === source) this.#liveSource = undefined
+    })
+    this.#liveSource = source
     this.#sources.add(source)
     return { ok: true, source }
   }
 
   /**
-   * What the page said and asked for since the last call, or since the session opened: its console messages, the errors
-   * it did not catch, and each request it sent with its answer or its failure, in the order the browser told of them,
-   * collected from before the page's first document. A caller that reads after each action sees what that action caused;
-   * an answer that comes later is in a later read, naming its request. At most `diagnosticEntryLimit` entries, the newest,
-   * and `entriesDropped` says how many older ones were left out. Redacted. Sends nothing to the page, and is taken beside
-   * any other call. Refused by name where the driver collects nothing.
+   * What the page said and asked for that the browser has told of since the last call, or since the session opened: its
+   * console messages, the errors it did not catch, and each request it sent with its answer or its failure, in the order
+   * the browser told of them, collected from before the page's first document. Nothing ties an entry to the action that
+   * caused it, and what an action caused may arrive after the action's answer, so a caller that wants an action's
+   * requests reads until they arrive, or reads again later. `scope` says what the driver's collection hears. At most
+   * `diagnosticEntryLimit` entries, the newest, and `entriesDropped` says how many older ones were left out. Redacted.
+   * Sends nothing to the page, and is taken beside any other call. Refused by name where the driver collects nothing.
    */
   diagnostics(): AgentDiagnosed {
     const refusal = this.#refusal()
-    if (refusal !== undefined) return { ok: false, failure: refusal }
+    if (refusal !== undefined) return { ok: false, failure: this.#host.redactor.redactFailure(refusal) }
     this.#renewLease()
     const diagnostics = this.#diagnostics
     if (!diagnostics.ok) return { ok: false, failure: this.#host.redactor.redactFailure(diagnostics.failure) }
-    const noConsole = diagnostics.collection.unavailable?.console
-    const noNetwork = diagnostics.collection.unavailable?.network
+    const { collection } = diagnostics
+    const noConsole = collection.unavailable?.console
+    const noNetwork = collection.unavailable?.network
     const redact = (text: string): string => this.#host.redactor.redact(text)
     const unavailable = { ...(noConsole === undefined ? {} : { console: redact(noConsole) }), ...(noNetwork === undefined ? {} : { network: redact(noNetwork) }) }
     const missing = noConsole === undefined && noNetwork === undefined ? {} : { unavailable }
-    return { ok: true, diagnostics: { sessionId: this.sessionId, ...diagnostics.log.read(), ...missing } }
+    const scope = structuredClone(collection.scope)
+    const covered = scope.reason === undefined ? scope : { ...scope, reason: redact(scope.reason) }
+    return { ok: true, diagnostics: { sessionId: this.sessionId, scope: covered, ...diagnostics.log.read(), ...missing } }
+  }
+
+  /**
+   * Gives the session a secret of its own, or changes one it was given: its value or source, the only origins it may be
+   * typed on, or both. A new one needs both, and its origins are exactly those given: the session's base URL is not
+   * among them unless they name it. Only this session may type it, and it ends with the session. Every session's answers
+   * hide its value from the moment it is set, of a look taken before as much as of one after, and go on hiding a value
+   * replaced or dropped for the host's life. A source's value is hidden from the fill that reads it. Each fill uses what
+   * stands when it begins. A name of the host's own secrets is refused, and so is a change Retest cannot make, which then
+   * changes nothing. Sends nothing to the page.
+   *
+   * @example session.setSecret('password', { secret: { value: password }, origins: ['https://app.example.com'] })
+   */
+  setSecret(name: string, change: AgentSecretChange): AgentSecretSet {
+    const refusal = this.#refusal()
+    if (refusal !== undefined) return { ok: false, failure: this.#host.redactor.redactFailure(refusal) }
+    this.#renewLease()
+    try {
+      const read = this.#secretChange(name, change)
+      if (!read.ok) return read
+      this.#filler.hold(name, read.change)
+      this.#ownSecrets.add(name)
+      return { ok: true }
+    } catch (error) {
+      return { ok: false, failure: failure('usage', `setSecret(${JSON.stringify(String(name))}) could not read its change: ${this.#host.redactor.redact(errorMessage(error))}`) }
+    }
+  }
+
+  /**
+   * Drops a secret the session was given, so no fill types it again. Its value stays hidden in every answer for the
+   * host's life. The host's own secrets stay for the session's life. Sends nothing to the page.
+   */
+  dropSecret(name: string): AgentSecretSet {
+    const refusal = this.#refusal()
+    if (refusal !== undefined) return { ok: false, failure: this.#host.redactor.redactFailure(refusal) }
+    this.#renewLease()
+    if (this.#ownSecrets.has(name)) {
+      this.#filler.drop(name)
+      this.#ownSecrets.delete(name)
+      return { ok: true }
+    }
+    const why = this.#hostSecretNames.has(name) ? "is one of the host's secrets, which stay for the session's life" : 'is no secret the session was given'
+    return { ok: false, failure: { ...failure('usage', `dropSecret(${JSON.stringify(name)}): ${JSON.stringify(name)} ${why}.`), details: { refused: 'not-own-secret' } } }
+  }
+
+  // A change to one of the session's own secrets, read whole before anything changes: its value or source as the filler
+  // keeps it, and its origins as origins, or why it cannot be made. Read as JSON would come, whatever its type says. No
+  // problem quotes a value.
+  #secretChange(name: string, change: AgentSecretChange): { readonly ok: true; readonly change: { readonly secret?: ResolvedSecret; readonly origins?: readonly string[] } } | { readonly ok: false; readonly failure: Failure } {
+    const refused = (problem: string, refusedAs: string): { readonly ok: false; readonly failure: Failure } => ({ ok: false, failure: { ...failure('usage', problem), details: { refused: refusedAs } } })
+    if (typeof name !== 'string' || !isName(name)) return refused(`setSecret: a secret's name is letters, digits, "_" and "-", starting with a letter, received ${describeValue(name)}.`, 'secret-name')
+    const named = `setSecret(${JSON.stringify(name)})`
+    if (this.#hostSecretNames.has(name)) return refused(`${named}: the host holds a secret by that name from its start, so give this one another name.`, 'host-secret')
+    if (!isPlainObject(change)) return refused(`${named}: expected { secret?, origins? }, received ${change === null ? 'null' : typeof change}.`, 'secret-change')
+    const problems: string[] = []
+    for (const key of Object.keys(change)) if (key !== 'secret' && key !== 'origins' && change[key] !== undefined) problems.push(`${key}: unknown key`)
+    const { secret, origins } = change
+    const held = this.#ownSecrets.has(name)
+    if (secret === undefined && origins === undefined) problems.push('give the secret, its origins, or both')
+    else if (!held && (secret === undefined || origins === undefined)) problems.push(`the session holds no secret ${JSON.stringify(name)} yet, so give both its value or source and its origins`)
+    const read = secret === undefined ? undefined : readSecret(name, secret)
+    if (read?.ok === false) problems.push(`secret: ${read.problem}`)
+    const kept = origins === undefined ? undefined : readOrigins(origins)
+    if (origins !== undefined && kept === undefined) problems.push('origins: expected one or more http or https origins; to let it be typed nowhere, drop it with dropSecret')
+    if (problems.length > 0) return refused(problems.length === 1 ? `${named}: ${problems[0]}.` : `${named} has ${problems.length} problems:\n${problems.map((each) => `  ${each}`).join('\n')}`, 'secret-change')
+    const given = read?.ok === true ? { secret: read.secret } : {}
+    return { ok: true, change: { ...given, ...(kept === undefined ? {} : { origins: kept }) } }
   }
 
   /** Ends the session: stops what runs, closes the context and gives the lease back. A second call waits for the first. */
@@ -776,7 +896,7 @@ export class AgentSession {
   #treeRecipes({ role, name }: TreeElement): LocatorRecipe[] {
     const everyElement: LocatorRecipe = { by: 'css', selector: '*' }
     if (!isAriaRole(role)) return [everyElement]
-    const named = name === undefined || name.trim() === '' || this.#host.redactor.holdsValue(name, true) ? {} : { name }
+    const named = name === undefined || name.trim() === '' || this.#heldValues.holdsValue(name, true) ? {} : { name }
     return [{ by: 'role', role, ...named }, everyElement]
   }
 
@@ -873,16 +993,35 @@ export class AgentSession {
     const { locator, value } = command
     if (typeof value === 'string') return { ok: true, command: { kind: 'fill', locator, value } }
     if (!('secret' in value)) return { ok: false, failure: failure('unsupported', 'An agent session holds no inbox, so Retest typed no code from one.') }
-    const secrets = this.#host.secrets()
-    if (secrets === undefined) return { ok: false, failure: failure('usage', `secret(${JSON.stringify(value.secret)}) needs a host that holds secrets. This agent host holds none.`) }
-    const allowed = this.#secrets
-    if (allowed !== undefined && !allowed.has(value.secret)) {
-      const named = allowed.size === 0 ? 'no secret' : `only ${[...allowed].map((name) => JSON.stringify(name)).join(', ')}`
-      return { ok: false, failure: { ...failure('usage', `Session ${this.sessionId} may type ${named}, so Retest did not type secret(${JSON.stringify(value.secret)}) and read nothing.`), details: { refused: 'secret-not-allowed' } } }
+    const name = value.secret
+    const own = this.#ownSecrets.has(name)
+    if (!own && !this.#typesHostSecret(name)) return { ok: false, failure: this.#untypable(name) }
+    // A secret the session was given has exactly its own origins. One of the host's from its start may also be typed on
+    // the session's base URL, as it always could.
+    const appOrigins = own || this.#baseUrl === undefined ? [] : [originOf(this.#baseUrl)].filter((origin): origin is string => origin !== undefined)
+    const resolved = await this.#filler.resolve({ kind: 'fill', locator, value: { secret: name } }, { pageUrl: this.#page.url, appOrigins, timeoutMs: deadline.commandTimeoutMs, signal })
+    if (!resolved.ok) return { ok: false, failure: this.#host.redactor.redactFailure(resolved.failure) }
+    // An agent session types a secret only into a password field, which the page checks as it types: a frame of it
+    // would otherwise show the value, as a search box shows what is typed into it.
+    return { ok: true, command: { ...resolved.command, passwordOnly: true } }
+  }
+
+  #typesHostSecret(name: string): boolean {
+    return this.#hostSecretNames.has(name) && (this.#allowed === undefined || this.#allowed.has(name))
+  }
+
+  // Why the session cannot type a secret, naming only what it may know: the host's secrets from its start, which its
+  // open named, and its own. Another session's secret is, to this one, a secret it does not hold.
+  #untypable(name: string): Failure {
+    const allowed = this.#allowed
+    if (allowed !== undefined && this.#hostSecretNames.has(name)) {
+      const named = allowed.size === 0 ? 'no secret' : `only ${[...allowed].map((each) => JSON.stringify(each)).join(', ')}`
+      return { ...failure('usage', `Session ${this.sessionId} may type ${named}, so Retest did not type secret(${JSON.stringify(name)}) and read nothing.`), details: { refused: 'secret-not-allowed' } }
     }
-    const appOrigins = this.#baseUrl === undefined ? [] : [originOf(this.#baseUrl)].filter((origin): origin is string => origin !== undefined)
-    const resolved = await secrets.resolve({ kind: 'fill', locator, value: { secret: value.secret } }, { pageUrl: this.#page.url, appOrigins, timeoutMs: deadline.commandTimeoutMs, signal })
-    return resolved.ok ? { ok: true, command: resolved.command } : { ok: false, failure: this.#host.redactor.redactFailure(resolved.failure) }
+    if (this.#hostSecretNames.size === 0 && this.#ownSecrets.size === 0) {
+      return { ...failure('usage', `secret(${JSON.stringify(name)}) needs a host that holds secrets. This agent host holds none. Give the session one with setSecret.`), details: { refused: 'unknown-secret' } }
+    }
+    return { ...failure('usage', `Session ${this.sessionId} holds no secret ${JSON.stringify(name)}, so Retest typed nothing. Give the session one with setSecret.`), details: { refused: 'unknown-secret' } }
   }
 
   // The driver's call, with how far its input got where the driver says, and a throw read as the page's answer.
@@ -913,19 +1052,16 @@ export class AgentSession {
   // A dialog the page showed is kept for the session's record, and one that showed between calls waits to be named in
   // the next answer; one that showed during an action is named in that action's own failure.
   #heardDialog(dialog: UnwaitedDialog): void {
-    const message = this.#host.redactor.redact(dialog.message)
-    const parts = { type: dialog.type, text: message, answered: dialog.answered, popup: dialog.popup === true, reader: 'agent' as const }
-    const words = unwaitedDialogMessage(dialog.during ? { ...parts, command: this.#host.redactor.redact(this.#onPage ?? 'act on the page') } : parts)
-    const told: AgentDialog = { type: dialog.type, message, answered: dialog.answered, words }
-    this.#answeredDialogs.push(told)
-    if (!dialog.during) this.#dialogsSince.push(told)
+    const heard: HeardDialog = { dialog, command: dialog.during ? this.#onPage : undefined }
+    this.#answeredDialogs.push(heard)
+    if (!dialog.during) this.#dialogsSince.push(heard)
   }
 
   // The dialogs not named in an answer yet, for the answer being given, and none from then on.
   #dialogsNamed(): { dialogs?: readonly AgentDialog[] } {
     const named = this.#dialogsSince
     this.#dialogsSince = []
-    return named.length === 0 ? {} : { dialogs: named }
+    return named.length === 0 ? {} : { dialogs: named.map((heard) => this.#toldDialog(heard)) }
   }
 
   // The driver's pinned call, with a throw read as the page's answer as for any other call.
@@ -947,11 +1083,36 @@ export class AgentSession {
     return locatorProblem(locator) ?? this.#secretLocatorProblem(locator)
   }
 
-  // A locator holding a whole value the host has read could find where a page shows it, so it never reaches the page.
+  // A locator holding a whole value of a secret this session may type could find where a page shows it, so it never
+  // reaches the page; one holding another session's is a locator like any other, redacted wherever an answer shows it,
+  // so no refusal tells this session what another holds. A CSS selector that tests the value attribute is refused too:
+  // a page can keep that attribute in step with what a field holds, and the count of its matches would then spell out,
+  // one guess at a time, a secret typed into a password field.
   #secretLocatorProblem(locator: LocatorRecipe): Failure | undefined {
-    const held = matchedTexts(locator).find((matched) => this.#host.redactor.holdsValue(matched.text, matched.exact))
+    if (everyStep(locator).some((step) => step.by === 'css' && testsValue(step.selector))) {
+      return { ...failure('usage', "Retest did not send this to the page: a CSS selector of the locator tests a field's value attribute, which a page can keep equal to what the field holds. Find the element by its role, label, test id or text."), details: { refused: 'value-selector' } }
+    }
+    const held = matchedTexts(locator).find((matched) => this.#heldValues.holdsValue(matched.text, matched.exact))
     if (held === undefined) return undefined
     return failure('usage', `Retest did not send this to the page: the locator's ${held.named} holds the value of a secret. Find the element by its test id, or by text that holds no secret.`)
+  }
+
+  // A locator as an answer gives it back, redacted with every value any session of the host has read.
+  #shownLocator(locator: LocatorRecipe): LocatorRecipe {
+    return this.#host.redactor.redactFields(locatorRecipeSchema, structuredClone(locator))
+  }
+
+  #provenRecipe(locator: LocatorRecipe): AgentRecipe {
+    return { ok: true, locator: this.#shownLocator(locator), described: this.#host.redactor.redact(describeLocator(locator)) }
+  }
+
+  // A dialog in the words an answer gives it, redacted with every value known when the answer is made.
+  #toldDialog({ dialog, command }: HeardDialog): AgentDialog {
+    const redact = (text: string): string => this.#host.redactor.redact(text)
+    const message = redact(dialog.message)
+    const parts = { type: dialog.type, text: message, answered: dialog.answered, popup: dialog.popup === true, reader: 'agent' as const }
+    const words = unwaitedDialogMessage(dialog.during ? { ...parts, command: redact(command ?? 'act on the page') } : parts)
+    return { type: dialog.type, message, answered: dialog.answered, words }
   }
 
   #redactedPage(page: PageFacts): PageFacts {
@@ -1125,6 +1286,72 @@ function hasDispatch(page: OwnedPage): page is WebSession {
 // The options reach only Chrome's driver, whose frame source takes them; the session never sends them to another.
 function hasFrameSource(page: OwnedPage): page is WebSession & { frameSource(identity: RecordIdentity, options?: ChromiumCaptureOptions): FrameSource } {
   return 'frameSource' in page && typeof page.frameSource === 'function'
+}
+
+/**
+ * The frame source a session hands out: the driver's, told back to the session as done once it stops, its capture ends,
+ * or its start fails, so the session gives another only then. Two screencasts of one page would each stop the other and
+ * label the other's frames.
+ */
+class OneFrameSource implements FrameSource {
+  readonly name: FrameSource['name']
+  readonly identity: RecordIdentity
+  readonly #source: FrameSource
+  readonly #done: () => void
+
+  constructor(source: FrameSource, done: () => void) {
+    this.name = source.name
+    this.identity = source.identity
+    this.#source = source
+    this.#done = done
+  }
+
+  availability(): CaptureAvailability {
+    return this.#source.availability()
+  }
+
+  async start(capture: StartCapture): Promise<CaptureStart> {
+    try {
+      const started = await this.#source.start({
+        ...capture,
+        ended: (reason) => {
+          this.#done()
+          capture.ended(reason)
+        },
+      })
+      if (!started.ok) this.#done()
+      return started
+    } catch (error) {
+      this.#done()
+      throw error
+    }
+  }
+
+  async stop(timeoutMs: number): Promise<CaptureStats> {
+    try {
+      return await this.#source.stop(timeoutMs)
+    } finally {
+      this.#done()
+    }
+  }
+}
+
+// Origins as a filler keeps them, or undefined unless there is at least one and every one is an http or https origin.
+function readOrigins(origins: readonly string[]): string[] | undefined {
+  if (!Array.isArray(origins) || origins.length === 0) return undefined
+  const read = origins.map((origin) => (typeof origin === 'string' ? readOrigin(origin) : undefined))
+  return read.every((origin): origin is string => origin !== undefined) ? read : undefined
+}
+
+// Whether a CSS selector tests an attribute named value, read as CSS reads it, its escapes undone, so `[\76 alue]` and
+// `[VALUE]` are found too.
+function testsValue(selector: string): boolean {
+  const unescaped = selector.replace(/\\(?:([0-9a-fA-F]{1,6})\s?|([\s\S]))/g, (_escape, hex: string | undefined, character: string | undefined) => {
+    if (hex === undefined) return character ?? ''
+    const code = Number.parseInt(hex, 16)
+    return code > 0 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff) ? String.fromCodePoint(code) : '\ufffd'
+  })
+  return /\[\s*(?:[^\]|]*\|)?value\s*(?:[~|^$*]?=|\])/i.test(unescaped)
 }
 
 // Frame options as the driver takes them, or undefined when none were asked for, or why they cannot be.

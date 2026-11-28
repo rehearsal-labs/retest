@@ -906,7 +906,7 @@ export class FirefoxPage implements WebSession, ElementIdentity {
   // Firefox has no command that inserts text as one edit, so a fill types its value key by key into the field the
   // shared checks focused and selected, and the guard counts every key's release.
   async #fill(command: Extract<BrowserCommand, { kind: 'fill' }>, deadline: Deadline, dispatch: Dispatch, commandToken: number | undefined): Promise<CommandResult> {
-    const { locator, secret, allowedOrigins } = command
+    const { locator, secret, allowedOrigins, passwordOnly } = command
     const problem = typingProblem(command.value)
     if (problem !== undefined) {
       const value = secret === undefined ? `the text, which ${problem}` : `${secretPlaceholder(secret)}, which holds a character Firefox reads as a named key`
@@ -917,6 +917,7 @@ export class FirefoxPage implements WebSession, ElementIdentity {
       multiline: /[\n\r]/.test(command.value),
       ...(secret === undefined ? {} : { secret }),
       ...(allowedOrigins === undefined ? {} : { allowedOrigins }),
+      ...(passwordOnly === undefined ? {} : { passwordOnly }),
     }
     const strokes = typedStrokes(command.value)
     let refused: string | undefined

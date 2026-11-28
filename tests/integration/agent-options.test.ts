@@ -13,10 +13,13 @@ import { agentHost, assertActed, engineName, openOn, waitForText } from './agent
 
 // What an agent session takes at open and between calls, on Chrome: a session opened through a proxy sends its requests
 // through it; one opened with a phone's screen shows the page that phone's user agent, touch screen and pixel ratio; a
-// secret the host sets after the session opened is typed on the origins that stand at each fill, refused on another, and
-// shows as its placeholder in the next look at the whole page; a JPEG frame source asked for a width hands over JPEGs no
-// wider; and what a click made the page log and fetch comes back in the read after it, and nothing new in the next one.
-// Other engines refuse or lack these by name, as the unit tests show; each case here skips them by name.
+// secret given to a session is typed on the origins that stand at each fill, refused on another, and shows as its
+// placeholder in the next look at the whole page, while another session of the same host can neither type it nor learn
+// anything of it; a secret goes into a password field alone, and is stopped for a field that stops being one; a JPEG
+// frame source asked for a width hands over JPEGs no wider, and a session gives one live source at a time; what a click
+// made the page log and fetch comes back in the reads after it, and nothing new once it has; and a dialog that showed a
+// value before it became a secret names its placeholder. Other engines refuse or lack these by name, as the unit tests
+// show; each case here skips them by name.
 
 // Whether the engine under test is Chrome's, which these cases are about; a case on another is skipped by name.
 function onChrome(t: TestContext): boolean {
@@ -31,6 +34,24 @@ const passwordPage = `<!doctype html>
 <label>Password <input type="password" data-testid="password" oninput="document.querySelector('[data-testid=echo]').textContent = this.value; document.querySelector('[data-testid=length]').textContent = String(this.value.length)"></label>
 <p data-testid="echo"></p>
 <p data-testid="length">0</p>
+</body></html>`
+
+// Three fields that each show what they hold, by its length: a text field, a password field, and a password field whose
+// own script makes it a text field as it takes the focus.
+const fieldsPage = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Fields</title><link rel="icon" href="data:,"></head>
+<body>
+<label>Search <input type="text" data-testid="search" oninput="document.querySelector('[data-testid=typed]').textContent = 'search ' + this.value.length"></label>
+<label>Password <input type="password" data-testid="password" oninput="document.querySelector('[data-testid=typed]').textContent = 'password ' + this.value.length"></label>
+<label>Code <input type="password" data-testid="turncoat" onfocus="this.type = 'text'" oninput="document.querySelector('[data-testid=typed]').textContent = 'turncoat ' + this.value.length"></label>
+<p data-testid="typed">nothing</p>
+</body></html>`
+
+// A button that shows an alert a second after its click, once the click has answered, so the dialog shows between calls.
+const dialogPage = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Dialog</title><link rel="icon" href="data:,"></head>
+<body>
+<button type="button" data-testid="show" onclick="setTimeout(() => alert('Your code is tiger-lily-42'), 1000)">Show</button>
 </body></html>`
 
 const growPage = `<!doctype html>
@@ -107,7 +128,7 @@ test("a session opened with a phone's screen shows the page that phone's user ag
   await waitForText(session, { by: 'testId', value: 'width' }, '390')
 })
 
-test('a secret set after the session opened fills a password field on its origins, is refused on another, and shows as its placeholder in the next look', async (t) => {
+test('a secret given to the session fills a password field on its origins, is refused on another, and shows as its placeholder in the next look', async (t) => {
   if (!onChrome(t)) return
   const site = await servePages(t, { '/sign-in': passwordPage })
   const other = await servePages(t, { '/sign-in': passwordPage })
@@ -117,9 +138,9 @@ test('a secret set after the session opened fills a password field on its origin
   const replaced = 'battery-staple-2026'
   const field = { by: 'testId', value: 'password' } as const
   const length = { by: 'testId', value: 'length' } as const
-  assert.deepEqual(host.setSecret('late', { secret: { value: first } }), { ok: true })
+  assert.deepEqual(session.setSecret('late', { secret: { value: first }, origins: [site.url] }), { ok: true })
   assertActed(await session.act({ kind: 'goto', url: '/sign-in' }), 'opened the sign-in page')
-  assertActed(await session.act({ kind: 'fill', locator: field, value: { secret: 'late' } }), 'typed the secret set after the session opened')
+  assertActed(await session.act({ kind: 'fill', locator: field, value: { secret: 'late' } }), 'typed the secret given after the session opened')
   await waitForText(session, length, String(first.length))
   const look = await session.observeTree()
   assert.ok(look.ok, look.ok ? '' : look.failure.message)
@@ -133,10 +154,10 @@ test('a secret set after the session opened fills a password field on its origin
   assert.equal(refused.result.failure.class, 'not_actionable')
   assert.equal(refused.input, 'not_sent')
   await waitForText(session, length, '0')
-  assert.deepEqual(host.setSecret('late', { secret: { value: replaced }, origins: [other.url] }), { ok: true })
+  assert.deepEqual(session.setSecret('late', { secret: { value: replaced }, origins: [site.url, other.url] }), { ok: true })
   assertActed(await session.act({ kind: 'fill', locator: field, value: { secret: 'late' } }), 'typed the new value on the origin added')
   await waitForText(session, length, String(replaced.length))
-  assert.deepEqual(host.setSecret('late', { origins: [] }), { ok: true })
+  assert.deepEqual(session.setSecret('late', { origins: [site.url] }), { ok: true })
   const narrowed = await session.act({ kind: 'fill', locator: field, value: { secret: 'late' } })
   assert.ok(!narrowed.result.ok, 'the origin taken away refuses it again')
   assert.equal(narrowed.input, 'not_sent')
@@ -189,4 +210,106 @@ test('after a click that logs an error and fetches an address, a read returns th
   assert.ok(next.ok, next.ok ? '' : next.failure.message)
   assert.deepEqual(next.diagnostics.entries, [], 'nothing new arrived')
   assert.equal(next.diagnostics.entriesDropped, 0)
+})
+
+test('a secret given to one session is no secret to another session of the same host, which learns nothing of it', async (t) => {
+  if (!onChrome(t)) return
+  const site = await servePages(t, { '/sign-in': passwordPage })
+  const other = await servePages(t, { '/sign-in': passwordPage })
+  const { host } = await agentHost(t)
+  const mine = await openOn(host, { app: 'web', purpose: 'discovery', baseUrl: site.url })
+  const theirs = await openOn(host, { owner: 'agent-2', app: 'web', purpose: 'discovery', baseUrl: other.url })
+  const value = 'a-secret-value-7'
+  const field = { by: 'testId', value: 'password' } as const
+  const length = { by: 'testId', value: 'length' } as const
+  assert.deepEqual(mine.setSecret('a-password', { secret: { value }, origins: [site.url] }), { ok: true })
+  assertActed(await mine.act({ kind: 'goto', url: '/sign-in' }), 'opened the first sign-in page')
+  assertActed(await theirs.act({ kind: 'goto', url: '/sign-in' }), 'opened the second sign-in page')
+  assertActed(await mine.act({ kind: 'fill', locator: field, value: { secret: 'a-password' } }), 'the session it was given types it')
+  await waitForText(mine, length, String(value.length))
+  const refused = await theirs.act({ kind: 'fill', locator: field, value: { secret: 'a-password' } })
+  const unknown = await theirs.act({ kind: 'fill', locator: field, value: { secret: 'never-given' } })
+  assert.ok(!refused.result.ok && !unknown.result.ok, 'the other session types neither')
+  assert.equal(refused.input, 'not_sent')
+  assert.equal(refused.result.failure.message, unknown.result.failure.message.replace('never-given', 'a-password'), 'it is refused as a name never given')
+  assert.equal(refused.result.failure.message.includes(site.url), false, "the refusal names none of the first session's origins")
+  await waitForText(theirs, length, '0')
+  const guessed = await theirs.observe({ by: 'text', text: value })
+  assert.ok(guessed.ok, "a locator holding the first session's secret is a locator like any other")
+  assert.equal(guessed.look.observation.count, 0)
+  assert.equal(JSON.stringify(guessed).includes(value), false, 'and the answer hides the value')
+})
+
+test('a secret is typed into a password field, refused for a text field, and stopped for a field that stops being a password field', async (t) => {
+  if (!onChrome(t)) return
+  const site = await servePages(t, { '/': fieldsPage })
+  const { host } = await agentHost(t)
+  const session = await openOn(host, { app: 'web', purpose: 'discovery', baseUrl: site.url })
+  const value = 'correct-horse-9'
+  const typed = { by: 'testId', value: 'typed' } as const
+  assert.deepEqual(session.setSecret('late', { secret: { value }, origins: [site.url] }), { ok: true })
+  assertActed(await session.act({ kind: 'goto', url: '/' }), 'opened the fields')
+  const search = await session.act({ kind: 'fill', locator: { by: 'testId', value: 'search' }, value: { secret: 'late' } })
+  assert.ok(!search.result.ok, 'a text field takes no secret')
+  assert.equal(search.result.failure.class, 'unsupported')
+  assert.equal(search.result.failure.details?.['refused'], 'not-password')
+  assert.equal(search.input, 'not_sent')
+  await waitForText(session, typed, 'nothing')
+  const turncoat = await session.act({ kind: 'fill', locator: { by: 'testId', value: 'turncoat' }, value: { secret: 'late' } })
+  assert.ok(!turncoat.result.ok, 'a field that becomes a text field as it takes the focus takes no secret')
+  const stopped = turncoat.result.failure.details?.['check'] === 'password-field' || turncoat.result.failure.details?.['refused'] === 'not-password'
+  assert.ok(stopped, `refused for the kind of field: ${turncoat.result.failure.message}`)
+  await waitForText(session, typed, 'nothing')
+  assertActed(await session.act({ kind: 'fill', locator: { by: 'testId', value: 'password' }, value: { secret: 'late' } }), 'typed into the password field')
+  await waitForText(session, typed, `password ${value.length}`)
+  assertActed(await session.act({ kind: 'fill', locator: { by: 'testId', value: 'search' }, value: 'plain words' }), 'plain text still goes into a text field')
+  await waitForText(session, typed, 'search 11')
+})
+
+test('a session gives one live frame source at a time, and starts another once the first has stopped', async (t) => {
+  if (!onChrome(t)) return
+  const site = await servePages(t, { '/': growPage })
+  const { host } = await agentHost(t)
+  const session = await openOn(host, { app: 'web', purpose: 'discovery', baseUrl: site.url })
+  assertActed(await session.act({ kind: 'goto', url: '/' }), 'opened the page')
+  const first = session.frameSource()
+  assert.ok(first.ok, first.ok ? '' : first.failure.message)
+  const clock = (): number => Math.round(performance.now() * 1000)
+  assert.deepEqual(await first.source.start({ fps: 5, clock, deliver: () => undefined, ended: () => undefined, timeoutMs: defaultTimeouts.setup }), { ok: true, mode: 'screencast' })
+  const second = session.frameSource({ format: 'png' })
+  assert.ok(!second.ok, 'a second source is refused while the first is live')
+  assert.equal(second.failure.details?.['refused'], 'frame-source-live')
+  await first.source.stop(defaultTimeouts.cleanup)
+  const third = session.frameSource({ format: 'png' })
+  assert.ok(third.ok, third.ok ? '' : third.failure.message)
+  const frames: CapturedFrame[] = []
+  assert.deepEqual(await third.source.start({ fps: 5, clock, deliver: (frame) => frames.push(frame), ended: () => undefined, timeoutMs: defaultTimeouts.setup }), { ok: true, mode: 'screencast' })
+  assertActed(await session.act({ kind: 'click', locator: { by: 'testId', value: 'grow' } }), 'changed the page')
+  const deadline = performance.now() + 10_000
+  while (frames.length === 0 && performance.now() < deadline) await sleep(50) // Chrome sends a frame when the page paints, which no call of Retest's announces
+  await third.source.stop(defaultTimeouts.cleanup)
+  const [frame] = frames
+  assert.ok(frame !== undefined, 'the source started after the first stopped handed over a frame')
+  assert.equal(frame.format, 'png')
+  assert.deepEqual([...frame.bytes.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+})
+
+test('a dialog that showed a value before it became a secret names its placeholder in the next answer', async (t) => {
+  if (!onChrome(t)) return
+  const site = await servePages(t, { '/': dialogPage })
+  const { host } = await agentHost(t)
+  const session = await openOn(host, { app: 'web', purpose: 'discovery', baseUrl: site.url })
+  assertActed(await session.act({ kind: 'goto', url: '/' }), 'opened the page')
+  assertActed(await session.act({ kind: 'click', locator: { by: 'testId', value: 'show' } }), 'clicked Show')
+  const deadline = performance.now() + 10_000
+  while (session.answeredDialogs.length === 0 && performance.now() < deadline) await sleep(50) // the page shows its alert on a timer of its own, which no call of Retest's waits for
+  assert.equal(session.answeredDialogs[0]?.message, 'Your code is tiger-lily-42', 'no secret held the value when it showed')
+  assert.deepEqual(session.setSecret('late', { secret: { value: 'tiger-lily-42' }, origins: [site.url] }), { ok: true })
+  const looked = await session.observePage()
+  assert.ok(looked.ok, looked.ok ? '' : looked.failure.message)
+  const [named] = looked.dialogs ?? []
+  assert.ok(named !== undefined, 'the next answer names the dialog')
+  assert.equal(named.message, 'Your code is {{late}}')
+  assert.equal(JSON.stringify(looked).includes('tiger-lily-42'), false)
+  assert.equal(session.answeredDialogs[0]?.message, 'Your code is {{late}}')
 })

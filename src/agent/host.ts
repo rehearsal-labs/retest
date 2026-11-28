@@ -1,5 +1,4 @@
 import type { NewPageOptions, OwnedBrowser, OwnedPage, ProxyOptions, SessionIdentity, WebEngine } from '../browser/contract.ts'
-import type { LoadedSecret } from '../config/loaded.ts'
 import type { DiagnosticCollection } from '../diagnostics/observations.ts'
 import type { Emulation } from '../protocol/emulation.ts'
 import type { Failure } from '../protocol/failures.ts'
@@ -13,6 +12,7 @@ import { randomUUID } from 'node:crypto'
 import { isAbsolute, join } from 'node:path'
 import { LaunchError } from '../browser/contract.ts'
 import { bypassProblem, readProxyServer } from '../config/read-apps.ts'
+import { Deadline } from '../protocol/deadline.ts'
 import { emulationSchema } from '../protocol/emulation.ts'
 import { formatSessionId } from '../protocol/evidence.ts'
 import { errorMessage, failure, failureSchema } from '../protocol/failures.ts'
@@ -26,7 +26,7 @@ import { bounded } from '../runner/bounded.ts'
 import { SharedLocks } from '../runner/locks.ts'
 import { Redactor } from '../runner/redactor.ts'
 import { acquireResources, compareNeeds, hostResources } from '../runner/resources.ts'
-import { SecretFiller, secretValuesProblem } from '../runner/secrets.ts'
+import { readSecret, secretShapeProblem } from '../runner/secrets.ts'
 import { SessionBudget } from '../runner/sessions.ts'
 import { timerMs } from '../runner/timer.ts'
 import { DiagnosticLog } from './diagnostics.ts'
@@ -36,26 +36,18 @@ import { driverLaunchers, runtimeIdentity, statedEngine } from './targets.ts'
 // An agent host: what an agent's sessions open in, as a run is what a test's attempts open in. It names the targets its
 // sessions may run on, launches each target's browser once with that engine's own driver and opens every session in a
 // new context of it, draws every session from the host's session budget, the same `SessionBudget` a test run draws
-// on, through the same resources table, and holds the secrets its sessions may type, which it may learn and change
-// while they run. It never runs one engine in another's place. Opening never throws and never leaves anything held:
-// whatever goes wrong after a session was granted gives the grant back, once. A browser that starts after the host
-// stopped waiting for it is closed as it arrives, and a lost browser is closed a moment after its loss, through its own
-// driver's close.
+// on, through the same resources table, and holds the secrets its sessions may type from its start; a secret learned
+// later is given to one session, which alone may type it. It never runs one engine in another's place. Opening never
+// throws and never leaves anything held: whatever goes wrong after a session was granted gives the grant back, once. A
+// browser that starts after the host stopped waiting for it is closed as it arrives, and a lost browser is closed a
+// moment after its loss, through its own driver's close.
 
 /**
  * Secrets a host holds for its sessions to type from its start: each value or source by name, and the origins beyond a
- * session's base URL where each may go. `setSecret` adds and changes them later.
+ * session's base URL where each may go; a session may type each on its own base URL's origin too. A secret learned later
+ * belongs to one session, through `session.setSecret`.
  */
 export type AgentSecrets = { readonly values: Readonly<Record<string, ResolvedSecret>>; readonly origins?: Readonly<Record<string, readonly string[]>> }
-
-/**
- * A change to one of a host's secrets: `secret`, the value or source it takes in place of the one it had, and `origins`,
- * the origins beyond a session's base URL where it may be typed, in place of those it had. A part left out stays as it
- * was; a secret the host does not hold yet needs `secret`.
- */
-export type AgentSecretChange = { readonly secret?: ResolvedSecret; readonly origins?: readonly string[] }
-
-export type AgentSecretSet = { readonly ok: true } | { readonly ok: false; readonly failure: Failure }
 
 /**
  * How an agent host is made. `targets` are the browsers its sessions may run on, by name. `budget` is the session budget
@@ -84,8 +76,9 @@ export type AgentHostOptions = {
  * anything. `proxy` sends every request of the session's context through a proxy, whose address holds no user name or
  * password. A driver that cannot honour a part of either refuses the open by name, before any page loads. `locks` are
  * named locks it holds while it is open. `secrets` names the host's secrets it may type; without it, every one the host
- * holds, those it learns later included. `holdMs` is the longest it may stay open, at most the host's hold, and `waitMs`
- * how long it waits for a session from the budget, the setup budget by default.
+ * holds. A secret the session is given later is its own, and needs no name here. `holdMs` is the longest it may stay
+ * open, at most the host's hold, and `waitMs` how long it waits for a session from the budget, the setup budget by
+ * default.
  */
 export type AgentOpenRequest = {
   readonly owner: string
@@ -166,9 +159,11 @@ export class AgentHost {
   readonly #timeouts: AgentTimeouts
   readonly #launchers: AgentLaunchers
   readonly #hidden: readonly string[]
+  // Hides every value any session of the host has read, in every session's answers; it never forgets one.
   readonly #redactor = new Redactor()
-  readonly #secrets: SecretFiller
-  readonly #secretNames: Set<string>
+  // The secrets of the host's start, each value or source with its origins as origins, which each session types through
+  // a filler of its own.
+  readonly #hostSecrets: ReadonlyMap<string, { readonly secret: ResolvedSecret; readonly origins: readonly string[] }>
   readonly #locks = new SharedLocks()
   readonly #launches = new Map<string, Promise<Launched>>()
   readonly #gone = new Map<OwnedBrowser, Promise<void>>()
@@ -198,30 +193,8 @@ export class AgentHost {
     this.#timeouts = { ...defaultAgentTimeouts, ...definedTimeouts(options.timeouts) }
     this.#launchers = options.launchers ?? {}
     this.#hidden = [...(options.hiddenVariables ?? [])]
-    this.#secrets = secretFiller(options.secrets ?? { values: {} }, this.#redactor)
-    this.#secretNames = new Set(Object.keys(options.secrets?.values ?? {}))
-  }
-
-  /**
-   * Holds a secret for the host's sessions to type from now on: a new one by `name`, or for one the host holds, a new value
-   * or source, new origins, or both. `origins` may widen or narrow where it is typed, down to none beyond a session's base
-   * URL. A value is taught to the redactor at once, so every answer from then on hides it, of a look taken before as much
-   * as of one taken after; a source's value is taught when a fill reads it. The next fill of the secret, in any session,
-   * uses what stands when that fill begins, and one already on its way keeps what stood when it began. A change it cannot
-   * make is refused, naming each problem without quoting a value, and changes nothing. Never throws.
-   *
-   * @example host.setSecret('password', { secret: { value: password }, origins: ['https://auth.example.com'] })
-   */
-  setSecret(name: string, change: AgentSecretChange): AgentSecretSet {
-    const problem = secretChangeProblem(name, change, this.#secretNames.has(name))
-    if (problem !== undefined) return { ok: false, failure: problem }
-    const { secret, origins } = change
-    // A value is copied, so a caller that changes its own object later changes nothing here; a source is called as given.
-    const given = secret === undefined ? {} : { secret: 'value' in secret ? { value: secret.value } : secret }
-    const where = origins === undefined ? {} : { origins: origins.map((origin) => readOrigin(origin) ?? origin) }
-    this.#secrets.hold(name, { ...given, ...where })
-    this.#secretNames.add(name)
-    return { ok: true }
+    this.#hostSecrets = hostSecrets(options.secrets)
+    for (const [name, { secret }] of this.#hostSecrets) if ('value' in secret) this.#redactor.learn(name, secret.value)
   }
 
   /** Every session open or ending now, in the order they opened. */
@@ -328,10 +301,12 @@ export class AgentHost {
     const { browser } = launched
     const runtime = runtimeIdentity(browser, target.engine)
     const identity: SessionIdentity = { sessionId, owner: { runId: this.runId, testId: request.purpose, attemptId, app: request.app }, runtime }
+    // The page and the start of its diagnostics share one setup budget, so neither adds a budget of its own to the open.
+    const opening = new Deadline(setup)
     const opened = await this.#page(browser, request, identity, setup)
     // A page that may still arrive keeps its session until it is closed or its browser goes.
     if (!opened.ok) return { ok: false, failure: opened.failure, ...(opened.late === undefined ? {} : { free: opened.late }) }
-    const diagnostics = await this.#diagnostics(opened.page, target.engine, setup)
+    const diagnostics = await this.#diagnostics(opened.page, target.engine, Math.max(1, opening.remainingMs))
     let session: AgentSession
     try {
       session = new AgentSession({
@@ -345,6 +320,7 @@ export class AgentHost {
         restoredFrom: request.state?.savedFrom,
         holdMs: request.holdMs ?? this.#timeouts.hold,
         leaseMs: this.#timeouts.lease,
+        hostSecrets: this.#hostSecrets,
         secrets: request.secrets === undefined ? undefined : new Set(request.secrets),
         browser,
         page: opened.page,
@@ -352,7 +328,7 @@ export class AgentHost {
         diagnostics,
       })
     } catch (error) {
-      if (diagnostics.ok) diagnostics.collection.stop()
+      if (diagnostics.ok) stopQuietly(diagnostics.collection)
       const disposed = await bounded(disposing(opened.page, this.#timeouts.cleanup), timerMs(this.#timeouts.cleanup + graceMs))
       const free = disposed.status === 'done' ? undefined : this.#gone.get(browser)
       return { ok: false, failure: failure('setup_failed', `Session ${sessionId} could not start on its page: ${errorMessage(error)}`), ...(free === undefined ? {} : { free }) }
@@ -370,7 +346,7 @@ export class AgentHost {
     if (request.holdMs !== undefined && request.holdMs > hold) {
       return { ...failure('usage', `The open request: holdMs: this host keeps a session open at most ${hold} ms, its timeouts.hold, and the request asked for ${request.holdMs}.`), details: { refused: 'hold', holdMs: hold } }
     }
-    const unknown = (request.secrets ?? []).filter((name) => !this.#secretNames.has(name))
+    const unknown = (request.secrets ?? []).filter((name) => !this.#hostSecrets.has(name))
     if (unknown.length > 0) return { ...failure('usage', `The open request: secrets: this host holds no secret ${unknown.map((name) => JSON.stringify(name)).join(', ')}.`), details: { refused: 'unknown-secret' } }
     const { state } = request
     if (state === undefined) return undefined
@@ -391,7 +367,6 @@ export class AgentHost {
   #sessionHost(): SessionHost {
     return {
       redactor: this.#redactor,
-      secrets: () => (this.#secretNames.size === 0 ? undefined : this.#secrets),
       timeouts: this.#timeouts,
       stopped: this.#stopped.promise,
       stopReason: () => this.#stopReason,
@@ -545,7 +520,7 @@ export class AgentHost {
     }
     const started = await bounded(starting, timerMs(timeoutMs + graceMs), this.#stopped.promise)
     if (started.status === 'done') return { ok: true, log, collection: started.value }
-    starting.then((late) => late.stop(), () => undefined)
+    void starting.then(stopQuietly, () => undefined)
     if (started.status === 'failed') return { ok: false, failure: failure('setup_failed', `Retest could not start collecting what the page says and asks for: ${errorMessage(started.error)}`) }
     if (started.status === 'stopped') return { ok: false, failure: this.#stopReason ?? failure('interrupted', 'The agent host was stopped.') }
     return { ok: false, failure: failure('setup_failed', `Retest could not start collecting what the page says and asks for: the page did not answer within ${timeoutMs} ms.`) }
@@ -635,21 +610,19 @@ function targetProblems(name: string, target: unknown): string[] {
 }
 
 function secretsProblems(secrets: unknown): string[] {
-  if (!isPlainObject(secrets) || !isPlainObject(secrets['values'])) return ['secrets: expected { values, origins? }']
+  const values = isPlainObject(secrets) ? secrets['values'] : undefined
+  if (!isPlainObject(secrets) || !isPlainObject(values)) return ['secrets: expected { values, origins? }']
   const problems: string[] = []
-  const values = new Map<string, ResolvedSecret>()
-  for (const [name, secret] of Object.entries(secrets['values'])) {
-    if (!isName(name)) problems.push(`secrets.values.${name}: a secret's name is letters, digits, "_" and "-", starting with a letter`)
-    else if (isPlainObject(secret) && typeof secret['value'] === 'string') values.set(name, { value: secret['value'] })
-    else if (!isPlainObject(secret) || typeof secret['read'] !== 'function') problems.push(`secrets.values.${name}: expected { value } or { read }`)
+  for (const [name, secret] of Object.entries(values)) {
+    const problem = isName(name) ? secretShapeProblem(name, secret) : 'a secret\'s name is letters, digits, "_" and "-", starting with a letter'
+    if (problem !== undefined) problems.push(`secrets.values.${name}: ${problem}`)
   }
-  const short = secretValuesProblem(values)
-  if (short !== undefined) problems.push(`secrets: ${short.message}`)
   const origins = secrets['origins']
   if (origins !== undefined) {
     if (!isPlainObject(origins)) problems.push('secrets.origins: expected the origins of each secret by name')
     else for (const [name, list] of Object.entries(origins)) {
-      if (!Array.isArray(list) || list.some((origin) => typeof origin !== 'string' || readOrigin(origin) === undefined)) problems.push(`secrets.origins.${name}: expected http or https origins`)
+      if (!Object.hasOwn(values, name)) problems.push(`secrets.origins.${name}: the host holds no secret ${JSON.stringify(name)} in values`)
+      else if (!Array.isArray(list) || list.some((origin) => typeof origin !== 'string' || readOrigin(origin) === undefined)) problems.push(`secrets.origins.${name}: expected http or https origins`)
     }
   }
   return problems
@@ -716,27 +689,6 @@ function contextProxy(proxy: ProxyOptions): ProxyOptions {
   return { server: read.ok ? read.server : proxy.server, bypass: [...proxy.bypass] }
 }
 
-// What is wrong with a change to a host's secret, as one usage failure, or undefined. No problem quotes a value.
-function secretChangeProblem(name: unknown, change: unknown, held: boolean): Failure | undefined {
-  if (typeof name !== 'string' || !isName(name)) return failure('usage', `setSecret: a secret's name is letters, digits, "_" and "-", starting with a letter, received ${describeValue(name)}.`)
-  const named = `setSecret(${JSON.stringify(name)})`
-  if (!isPlainObject(change)) return failure('usage', `${named}: expected { secret?, origins? }, received ${change === null ? 'null' : typeof change}.`)
-  const problems: string[] = []
-  for (const key of Object.keys(change)) if (key !== 'secret' && key !== 'origins' && change[key] !== undefined) problems.push(`${key}: unknown key`)
-  const { secret, origins } = change
-  if (secret === undefined && origins === undefined) problems.push('give the secret, its origins, or both')
-  else if (secret === undefined && !held) problems.push(`the host holds no secret ${JSON.stringify(name)} yet, so give its value or its source in secret`)
-  if (secret !== undefined) {
-    const value = isPlainObject(secret) ? secret['value'] : undefined
-    const short = typeof value === 'string' ? secretValuesProblem(new Map([[name, { value }]])) : undefined
-    if (short !== undefined) problems.push(short.message)
-    else if (typeof value !== 'string' && (!isPlainObject(secret) || typeof secret['read'] !== 'function')) problems.push('secret: expected { value } or { read }')
-  }
-  if (origins !== undefined && (!Array.isArray(origins) || origins.some((origin) => typeof origin !== 'string' || readOrigin(origin) === undefined))) problems.push('origins: expected http or https origins')
-  if (problems.length === 0) return undefined
-  return failure('usage', problems.length === 1 ? `${named}: ${problems[0]}.` : `${named} has ${problems.length} problems:\n${problems.map((each) => `  ${each}`).join('\n')}`)
-}
-
 function isViewport(value: unknown): boolean {
   if (!isPlainObject(value)) return false
   const { width, height } = value
@@ -755,13 +707,24 @@ function definedTimeouts(timeouts: Partial<AgentTimeouts> | undefined): Partial<
   return Object.fromEntries(Object.entries(timeouts ?? {}).filter(([, value]) => value !== undefined))
 }
 
-// The host's secrets as the runner's filler takes them: a declared secret's origins are the only part it reads.
-function secretFiller(secrets: AgentSecrets, redactor: Redactor): SecretFiller {
-  const values = new Map(Object.entries(secrets.values))
-  const declared = new Map<string, LoadedSecret>(
-    Object.keys(secrets.values).map((name) => [name, { source: { read: () => Promise.reject(new Error('An agent host reads secrets through its own values.')) }, origins: [...(secrets.origins?.[name] ?? [])].map((origin) => readOrigin(origin) ?? origin) }]),
-  )
-  return new SecretFiller(values, declared, redactor)
+// The secrets of a host's start as each session's filler holds them: a copy of each value, each source as given, and
+// each secret's origins read as origins.
+function hostSecrets(secrets: AgentSecrets | undefined): Map<string, { readonly secret: ResolvedSecret; readonly origins: readonly string[] }> {
+  const held = new Map<string, { readonly secret: ResolvedSecret; readonly origins: readonly string[] }>()
+  for (const [name, secret] of Object.entries(secrets?.values ?? {})) {
+    const read = readSecret(name, secret)
+    if (read.ok) held.set(name, { secret: read.secret, origins: (secrets?.origins?.[name] ?? []).map((origin) => readOrigin(origin) ?? origin) })
+  }
+  return held
+}
+
+// Stops a collection nothing reads any more; one whose stop throws has nothing left to say to anyone.
+function stopQuietly(collection: DiagnosticCollection): void {
+  try {
+    collection.stop()
+  } catch {
+    // No session holds the collection, so nothing would read what went wrong.
+  }
 }
 
 // Gives a lease back: its session at once when nothing was opened, or once a page that may still arrive is closed or its

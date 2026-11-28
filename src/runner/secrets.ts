@@ -7,7 +7,7 @@ import type { Redactor } from './redactor.ts'
 import { waitBeforeRead } from '../assertions/wait-before-read.ts'
 import { Deadline } from '../protocol/deadline.ts'
 import { errorMessage, failure, failureSchema } from '../protocol/failures.ts'
-import { parse } from '../protocol/schema.ts'
+import { isPlainObject, parse } from '../protocol/schema.ts'
 import { originOf } from '../protocol/url.ts'
 import { bounded } from './bounded.ts'
 
@@ -43,6 +43,9 @@ export type FillContext = {
 }
 
 export type FillResolution = { ok: true; command: ResolvedFill } | { ok: false; failure: Failure }
+
+/** What a filler needs of a redactor: to learn each value it reads, and to hide them in a problem it reports. */
+export type SecretRedactor = Pick<Redactor, 'learn' | 'redact'>
 
 /** The shortest value a secret may have. A shorter one would turn up inside ordinary text, which then could not be read. */
 const minSecretLength = 4
@@ -86,6 +89,38 @@ export function secretValuesProblem(secrets: ReadonlyMap<string, ResolvedSecret>
 }
 
 /**
+ * The problem with a secret's value or source, read as a value from JSON would come, or undefined: it is exactly one of
+ * `value`, text long enough to hide safely, and `read`, a function. The problem never quotes a value.
+ *
+ * @example secretShapeProblem('password', { value: 'abc' }) // 'The secret "password" is shorter than 4 characters, ...'
+ */
+export function secretShapeProblem(name: string, secret: unknown): string | undefined {
+  const shape = 'expected { value } or { read }, and one of them alone'
+  if (!isPlainObject(secret)) return shape
+  const given = Object.keys(secret).filter((key) => secret[key] !== undefined)
+  if (given.length === 1 && given[0] === 'read' && typeof secret['read'] === 'function') return undefined
+  const value = secret['value']
+  if (given.length !== 1 || given[0] !== 'value' || typeof value !== 'string') return shape
+  return value.length < minSecretLength ? tooShort(name) : undefined
+}
+
+/**
+ * A secret's value or source as a filler keeps it, once `secretShapeProblem` finds nothing wrong with it: a copy of its
+ * value, or its source, called on the object the caller gave. Or the problem with it.
+ *
+ * @example readSecret('password', { value: 'hunter22' }) // { ok: true, secret: { value: 'hunter22' } }
+ */
+export function readSecret(name: string, secret: ResolvedSecret): { ok: true; secret: ResolvedSecret } | { ok: false; problem: string } {
+  const problem = secretShapeProblem(name, secret)
+  if (problem !== undefined) return { ok: false, problem }
+  if ('read' in secret && typeof secret.read === 'function') {
+    const source = secret
+    return { ok: true, secret: { read: (context) => source.read(context) } }
+  }
+  return 'value' in secret ? { ok: true, secret: { value: secret.value } } : { ok: false, problem: 'expected { value } or { read }' }
+}
+
+/**
  * The environment variables `env` sources read. The test file's process never sees them.
  *
  * @example secretVariables(config.secrets) // ['TEST_PASSWORD']
@@ -109,9 +144,9 @@ export class SecretFiller {
   readonly #secrets: Map<string, ResolvedSecret>
   // Each secret's origins beyond the apps' base URLs, the only part of a declaration a fill reads.
   readonly #origins: Map<string, readonly string[]>
-  readonly #redactor: Redactor
+  readonly #redactor: SecretRedactor
 
-  constructor(secrets: ReadonlyMap<string, ResolvedSecret>, declared: ReadonlyMap<string, LoadedSecret>, redactor: Redactor) {
+  constructor(secrets: ReadonlyMap<string, ResolvedSecret>, declared: ReadonlyMap<string, LoadedSecret>, redactor: SecretRedactor) {
     this.#secrets = new Map(secrets)
     this.#origins = new Map([...declared].map(([name, { origins }]): [string, readonly string[]] => [name, origins]))
     this.#redactor = redactor
@@ -130,6 +165,12 @@ export class SecretFiller {
       if ('value' in secret && secret.value.length >= minSecretLength) this.#redactor.learn(name, secret.value)
     }
     if (origins !== undefined) this.#origins.set(name, [...origins])
+  }
+
+  /** Holds no secret under `name` from now on, so no fill types it again. Its value stays known to the redactor. */
+  drop(name: string): void {
+    this.#secrets.delete(name)
+    this.#origins.delete(name)
   }
 
   async resolve(command: SecretFill, context: FillContext): Promise<FillResolution> {

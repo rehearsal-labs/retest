@@ -431,6 +431,9 @@ function proxyServer(text: string, path: Path, problems: Problems): string | und
 export function readProxyServer(text: string): { ok: true; server: string } | { ok: false; problem: string } {
   const url = URL.parse(text)
   if (url !== null && (url.username !== '' || url.password !== '')) return { ok: false, problem: 'holds a user name or password, and Retest does not sign in to a proxy. Give the address alone' }
+  // Chrome reads its proxy setting as rules: ";" and "," part them and "=" names the scheme a rule is for, so a host that
+  // holds one would send requests by other rules than this one, or around the proxy.
+  if (url !== null && /[;,=]/.test(url.host)) return { ok: false, problem: 'has a host with ";", "," or "=", which Chrome reads as marks of its proxy rules. Give a host name or an address' }
   const bare = url !== null && (url.pathname === '' || url.pathname === '/') && url.search === '' && url.hash === ''
   if (url !== null && bare && url.hostname !== '' && proxySchemes.includes(url.protocol)) return { ok: true, server: `${url.protocol}//${url.host}` }
   return { ok: false, problem: 'expected a proxy address such as http://127.0.0.1:8080: the scheme http, https, socks4 or socks5, and a host' }

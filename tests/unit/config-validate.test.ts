@@ -272,6 +272,12 @@ describe('validateConfig: what it rejects', () => {
     for (const server of ['ftp://proxy.local', 'proxy.local:8080', 'ada:hunter2@proxy.local:8080', 'http://proxy.local/hunter2', 'http://proxy.local:8080?key=hunter2', 'http://proxy.local#hunter2', 'socks5://', 'socks5:///hunter2', 'direct://', '']) {
       assert.deepEqual(at({ server }), [address], server)
     }
+    for (const server of ['http://x=y;z:8080', 'http://a,b:8080', 'http://a;b:8080', 'http://http=a:8080']) {
+      const found = at({ server })
+      assert.equal(found.length, 1, server)
+      assert.ok(found[0]?.startsWith('apps.web.proxy.server: '), server)
+    }
+    assert.deepEqual(at({ server: 'http://x=y;z:8080' }), ['apps.web.proxy.server: has a host with ";", "," or "=", which Chrome reads as marks of its proxy rules. Give a host name or an address'])
     assert.deepEqual(at("http://ada:hunter2@proxy.local:8080"), ["apps.web.proxy: expected an object such as { server: 'http://127.0.0.1:8080' }, received a string"])
     assert.deepEqual(at({ server: 'http://proxy.local:8080', bypass: ['', ' ', 'a.test;b.test', 'ok.test'] }), [
       'apps.web.proxy.bypass[0]: expected a rule such as localhost or *.internal, received ""',

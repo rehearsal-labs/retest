@@ -186,8 +186,12 @@ export type PageNavigation = {
  * server redirected, the fill waits for the document it brings and checks that one instead. Should a document
  * still arrive while the text is on its way, its own guard stops the text. In every case the fill fails with
  * `not_actionable` naming the origin, and the text reaches no document Retest did not check.
+ *
+ * `passwordOnly` binds the text to a password field: the page types it only into an `<input type="password">`, checked
+ * as the field is readied and again as the text arrives. A field that is anything else is refused, and one that becomes
+ * anything else before the text arrives has its typing stopped, so the text reaches no other kind of field.
  */
-export type ResolvedFill = { kind: 'fill'; locator: LocatorRecipe; value: string; secret?: string; allowedOrigins?: readonly string[] }
+export type ResolvedFill = { kind: 'fill'; locator: LocatorRecipe; value: string; secret?: string; allowedOrigins?: readonly string[]; passwordOnly?: true }
 
 /**
  * A `goto` whose target is an address. The parent reads a link from an inbox, and checks its origin may open it,

@@ -1,15 +1,16 @@
 import type { CollectorLoss, DiagnosticCollection, DiagnosticSink, Observation } from '../diagnostics/observations.ts'
 import type { TextRedactor } from '../diagnostics/session-capture.ts'
-import type { ConsoleLevel } from '../protocol/diagnostics.ts'
+import type { ConsoleLevel, DiagnosticScope } from '../protocol/diagnostics.ts'
 import type { Failure } from '../protocol/failures.ts'
 import { sanitizeText, sanitizeUrl } from '../diagnostics/sanitize.ts'
 import { truncateText } from '../protocol/failures.ts'
 
 // What an agent session's page said and asked for, held between two reads: the console messages and uncaught errors its
 // driver's collector heard, and each request with its answer or its failure, in the order the browser told of them. A
-// read hands over what arrived since the last one and starts afresh, so a caller that reads after each action sees what
-// that action caused. Texts are redacted, cleaned and cut only as they are read, so a secret the host learns between two
-// reads is hidden in what the second one hands over.
+// read hands over what arrived since the last one and starts afresh. The browser tells of an event on its own time, so
+// what an action caused may arrive after the action's answer, and nothing ties an entry to the action that caused it.
+// Texts are redacted, cleaned and cut only as they are read, so a secret learned between two reads is hidden in what the
+// second one hands over.
 
 /** The most entries one read of an agent session's diagnostics hands over: the newest, when more arrived since the last read. */
 export const diagnosticEntryLimit = 500
@@ -25,7 +26,8 @@ export const diagnosticTextLimit = 2000
  * the origin and path, a query or fragment written `…`, and a path segment that looks like a token too. `response` is the
  * answer to the request `requestId` names, by its HTTP status, and `request_failed` a request that failed, with the
  * browser's reason, such as `net::ERR_CONNECTION_REFUSED`. Each hop of a redirect is a request of its own. Every text is
- * redacted, and `cut` marks one longer than `diagnosticTextLimit`. No header and no body is ever read.
+ * redacted, and `cut` marks an entry with a text Retest cut: one past `diagnosticTextLimit`, or a method past 32 code
+ * units. No header and no body is ever read.
  */
 export type AgentDiagnostic =
   | { readonly kind: 'console'; readonly level: ConsoleLevel; readonly text: string; readonly time: string; readonly cut?: true }
@@ -37,13 +39,16 @@ export type AgentDiagnostic =
 /**
  * What one read of an agent session's diagnostics hands over: the entries that arrived since the last read, in the order
  * the browser told of them, at most `diagnosticEntryLimit`, and `entriesDropped`, how many older ones arrived beyond that
- * and were left out. `eventsMissed` counts the browser's events since the last read that Retest could not read, or that
- * its collector set aside past its own limit, when there were any. `unavailable` names a kind the driver has no source
- * for, with why: none of it is ever listed. `lost` says the collector stopped hearing the page, and why; nothing after
- * that is listed.
+ * and were left out. `scope` is what the driver's collection hears, for console messages and for requests apart: Chrome's
+ * hears the page's own document and the frames it renders in its own process, and a dedicated worker's console
+ * messages, never a frame of another site, a shared or service worker, or a worker's requests. `eventsMissed` counts the
+ * browser's events since the last read that Retest could not read, or that its collector set aside past its own limit,
+ * when there were any. `unavailable` names a kind the driver has no source for, with why: none of it is ever listed.
+ * `lost` says the collector stopped hearing the page, and why; nothing after that is listed.
  */
 export type AgentDiagnostics = {
   readonly sessionId: string
+  readonly scope: DiagnosticScope
   readonly entries: readonly AgentDiagnostic[]
   readonly entriesDropped: number
   readonly eventsMissed?: number
@@ -60,7 +65,7 @@ type Arrived = { readonly text: string; readonly over: boolean }
 type Kept =
   | { readonly kind: 'console'; readonly level: ConsoleLevel; readonly text: Arrived; readonly time: number }
   | { readonly kind: 'page_error'; readonly error: 'uncaught' | 'unhandled_rejection'; readonly message: Arrived; readonly time: number }
-  | { readonly kind: 'request'; readonly requestId: string; readonly method: string; readonly url: Arrived; readonly time: number }
+  | { readonly kind: 'request'; readonly requestId: string; readonly method: Arrived; readonly url: Arrived; readonly time: number }
   | { readonly kind: 'response'; readonly requestId: string; readonly status: number; readonly time: number }
   | { readonly kind: 'request_failed'; readonly requestId: string; readonly reason: Arrived; readonly time: number }
 
@@ -97,7 +102,7 @@ export class DiagnosticLog implements DiagnosticSink {
       case 'runtime_error':
         return this.#keep({ kind: 'page_error', error: observation.errorKind, message: arrived(observation.message), time: observation.time })
       case 'request':
-        return this.#keep({ kind: 'request', requestId: this.#name(observation.key), method: observation.method, url: arrived(observation.url), time: observation.time })
+        return this.#keep({ kind: 'request', requestId: this.#name(observation.key), method: arrived(observation.method, methodLength), url: arrived(observation.url), time: observation.time })
       case 'response': {
         const requestId = this.#ids.get(observation.key)
         return requestId === undefined ? undefined : this.#keep({ kind: 'response', requestId, status: observation.status, time: observation.time })
@@ -130,7 +135,7 @@ export class DiagnosticLog implements DiagnosticSink {
   }
 
   /** What arrived since the last read, the newest `diagnosticEntryLimit` of it, redacted, and starts afresh. */
-  read(): Omit<AgentDiagnostics, 'sessionId' | 'unavailable'> {
+  read(): Omit<AgentDiagnostics, 'sessionId' | 'scope' | 'unavailable'> {
     const extra = Math.max(0, this.#kept.length - diagnosticEntryLimit)
     const entries = this.#kept.slice(extra).map((entry) => this.#shown(entry))
     const dropped = this.#dropped + extra
@@ -175,9 +180,10 @@ export class DiagnosticLog implements DiagnosticSink {
         return { kind: 'page_error', error: entry.error, message: text, time, ...cut }
       }
       case 'request': {
-        const { text, cut } = this.#text(entry.url, sanitizeUrl)
-        const method = truncateText(this.#redactor.redact(entry.method), methodLength).text
-        return { kind: 'request', requestId: entry.requestId, method, url: text, time, ...cut }
+        const url = this.#text(entry.url, sanitizeUrl)
+        const method = this.#text(entry.method, (text) => text, methodLength)
+        const cut = Object.keys(url.cut).length > 0 ? url.cut : method.cut
+        return { kind: 'request', requestId: entry.requestId, method: method.text, url: url.text, time, ...cut }
       }
       case 'response':
         return { kind: 'response', requestId: entry.requestId, status: entry.status, time }
@@ -191,9 +197,9 @@ export class DiagnosticLog implements DiagnosticSink {
   // A text is redacted whole first, so a secret is found before cleaning changes it, then its addresses are cleaned, and
   // only then is it cut. One cut on arrival is read holding back a tail that may begin a secret, so no half of a value is
   // left behind.
-  #text(text: Arrived, clean: (text: string) => string): { text: string; cut: { cut?: true } } {
+  #text(text: Arrived, clean: (text: string) => string, limit: number = diagnosticTextLimit): { text: string; cut: { cut?: true } } {
     const redacted = text.over ? this.#redactor.scan(text.text, true).text : this.#redactor.redact(text.text)
-    const kept = truncateText(clean(redacted), diagnosticTextLimit)
+    const kept = truncateText(clean(redacted), limit)
     return { text: kept.text, cut: text.over || kept.truncated ? { cut: true } : {} }
   }
 
@@ -203,8 +209,8 @@ export class DiagnosticLog implements DiagnosticSink {
   }
 }
 
-function arrived(text: string): Arrived {
-  const most = diagnosticTextLimit * arrivalFactor
+function arrived(text: string, limit: number = diagnosticTextLimit): Arrived {
+  const most = limit * arrivalFactor
   return text.length <= most ? { text, over: false } : { text: truncateText(text, most).text, over: true }
 }
 

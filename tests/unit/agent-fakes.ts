@@ -1,7 +1,8 @@
 import type { ChromiumCaptureOptions } from '../../src/browser/capture.ts'
 import type { BrowserCommand, DispatchedCommand, InputDispatch, LaunchOptions, NewPageOptions, NodePlacing, OwnedBrowser, OwnedPage, PageNavigation, PageReading, TextQuery, TreeNodeIdentity, WebRuntimeIdentity } from '../../src/browser/contract.ts'
+import type { UnwaitedDialog } from '../../src/browser/dialogs.ts'
 import type { DiagnosticCollection, DiagnosticSink } from '../../src/diagnostics/observations.ts'
-import type { CaptureAvailability, CaptureStart, CaptureStats, FrameSource } from '../../src/media/capture.ts'
+import type { CaptureAvailability, CaptureStart, CaptureStats, FrameSource, StartCapture } from '../../src/media/capture.ts'
 import type { CommandResult, Observation } from '../../src/protocol/commands.ts'
 import type { Failure } from '../../src/protocol/failures.ts'
 import type { RecordIdentity } from '../../src/protocol/identity.ts'
@@ -62,6 +63,10 @@ export type AgentFakeOptions = {
   diagnostics?: boolean
   /** With `diagnostics`, the collection has no source for console messages, for this reason. */
   consoleUnavailable?: string
+  /** With `diagnostics`, the collection answers only once this settles. */
+  diagnosticsAfter?: Promise<void>
+  /** With `diagnostics`, stopping the collection throws. */
+  collectionStopThrows?: boolean
 }
 
 // Each element object is one node; its key names it and no other, for the test's whole life.
@@ -83,6 +88,7 @@ export class AgentFakePage implements OwnedPage {
   readonly options: NewPageOptions
   readonly commands: BrowserCommand[] = []
   readonly #navigation = new Set<(navigation: PageNavigation) => void>()
+  readonly #dialogs = new Set<(dialog: UnwaitedDialog) => void>()
   readonly #held = new Set<() => void>()
   elements: FakeElement[] = []
   url: string | undefined
@@ -187,6 +193,16 @@ export class AgentFakePage implements OwnedPage {
   onNavigation(listener: (navigation: PageNavigation) => void): () => void {
     this.#navigation.add(listener)
     return () => this.#navigation.delete(listener)
+  }
+
+  onUnwaitedDialog(listener: (dialog: UnwaitedDialog) => void): () => void {
+    this.#dialogs.add(listener)
+    return () => this.#dialogs.delete(listener)
+  }
+
+  /** The page shows an alert between commands, which Retest dismissed. */
+  showDialog(message: string): void {
+    for (const listener of this.#dialogs) listener({ type: 'alert', message, answered: 'dismissed', during: false })
   }
 
   async captureState(): Promise<StorageState> {
@@ -335,6 +351,14 @@ export class AgentFramedPage extends AgentFakePage {
   }
 }
 
+/** What the fake's collection says it hears. */
+export const fakeScope: DiagnosticCollection['scope'] = {
+  engine: 'chromium',
+  source: 'page_target',
+  console: { covered: ['top_level_document'], notCovered: ['service_workers'] },
+  network: { covered: ['top_level_document'], notCovered: ['service_workers'] },
+}
+
 /** A page whose driver collects what it says and asks for: a test feeds the sink the host gave it. */
 export class AgentDiagnosedPage extends AgentFakePage {
   sink: DiagnosticSink | undefined
@@ -342,13 +366,14 @@ export class AgentDiagnosedPage extends AgentFakePage {
 
   async collectDiagnostics(sink: DiagnosticSink): Promise<DiagnosticCollection> {
     this.sink = sink
-    const covered = { covered: ['top_level_document' as const], notCovered: [] }
-    const reason = this.browser.options.consoleUnavailable
+    const { consoleUnavailable: reason, diagnosticsAfter, collectionStopThrows } = this.browser.options
+    await diagnosticsAfter
     return {
-      scope: { engine: 'chromium', source: 'page_target', console: covered, network: covered },
+      scope: fakeScope,
       ...(reason === undefined ? {} : { unavailable: { console: reason } }),
       stop: () => {
         this.stopped += 1
+        if (collectionStopThrows === true) throw new Error('The fake collection would not stop.')
       },
     }
   }
@@ -358,6 +383,7 @@ export class FakeFrameSource implements FrameSource {
   readonly name = 'chromium' as const
   readonly identity: RecordIdentity
   stopped = 0
+  #capture: StartCapture | undefined
 
   constructor(identity: RecordIdentity) {
     this.identity = identity
@@ -367,8 +393,14 @@ export class FakeFrameSource implements FrameSource {
     return { available: true, mode: 'screencast' }
   }
 
-  async start(): Promise<CaptureStart> {
+  async start(capture: StartCapture): Promise<CaptureStart> {
+    this.#capture = capture
     return { ok: true, mode: 'screencast' }
+  }
+
+  /** The capture ends on its own, as when its page went, and tells the one who started it. */
+  end(reason: string): void {
+    this.#capture?.ended(reason)
   }
 
   async stop(): Promise<CaptureStats> {

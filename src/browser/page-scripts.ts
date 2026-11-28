@@ -403,7 +403,8 @@ const describeHelper = String.raw`
 // the guard stops. Touch listeners on the window are passive unless they say otherwise, and a passive one could
 // not cancel the click a stopped touch goes on to make.
 // A fill bound to origins holds its document until the text reaches the field: a navigation the page starts to
-// another document meanwhile is cancelled, and the typing with it, so the text never reaches another origin.
+// another document meanwhile is cancelled, and the typing with it, so the text never reaches another origin. A fill
+// bound to a password field has its typing stopped when the field is another kind by the time the text arrives.
 // Typing that arrives while nothing is armed for it was meant for a document this one replaced, or for an
 // element outside this document, so it is stopped and noted: no text Retest sends reaches a document it did not
 // check.
@@ -436,6 +437,7 @@ const guardHelpers = String.raw`
   }
   const isTyping = (event) =>
     guarded.fill.events.includes(event.type) && (event instanceof KeyboardEvent || event instanceof InputEvent)
+  const isPasswordField = (element) => element instanceof HTMLInputElement && element.type === 'password'
   // The element an event is for, inside open shadow roots too: at the window an event in a shadow tree names its host.
   // A relay's stand-in for an event that has no path of its own names its target itself.
   const targetOf = (event) => {
@@ -478,6 +480,9 @@ const guardHelpers = String.raw`
       }
       if (armed.leaving !== null || armed.decided === 'stopped') {
         stop(event)
+      } else if (armed.password === true && !isPasswordField(armed.element)) {
+        stop(event)
+        armed.unfit ??= describe(armed.element)
       } else if (armed.decided === 'reached') {
         // The rest of the keystroke belongs to the page.
       } else if (target instanceof Node && reaches(armed.element, target)) {
@@ -528,7 +533,8 @@ const armHelper = String.raw`
       const { reached, intercepted, leaving } = armed
       if (watched !== null) armed.selection ??= watched()
       const selection = armed.selection === undefined ? {} : { selection: armed.selection }
-      resolve({ reached: [...reached], intercepted, landed: landed === null ? null : describe(landed), leaving, ...selection })
+      const unfit = armed.unfit === undefined ? {} : { unfit: armed.unfit }
+      resolve({ reached: [...reached], intercepted, landed: landed === null ? null : describe(landed), leaving, ...selection, ...unfit })
     }
     armed.settle = () => {
       if (guard.armed === armed) guard.armed = null
@@ -749,6 +755,7 @@ const fitHelper = String.raw`
   const settled = (readiness) => ({ settled: readiness })
   const fitField = (intent, control) => {
     if (!isField(control)) return settled({ status: 'unsupported', reason: 'field', element: describeField(control) })
+    if (intent.password === true && !isPasswordField(control)) return settled({ status: 'unsupported', reason: 'password', element: describeField(control) })
     if (intent.multiline && control instanceof HTMLInputElement) {
       return settled({ status: 'unsupported', reason: 'multiline', element: describeField(control) })
     }
@@ -980,9 +987,10 @@ export const frameOwnersFunction: string = `function frameOwners() {
  * the input guard for the element, all in the same task as the hit test, so no page script runs between them.
  * `intent` names the action and what it needs:
  *
- * - `fill`: `multiline` and `origins`. It focuses the field and selects its whole value. `origins`, when not null,
- *   are the only origins the text may reach: a document on another is refused, and so is one the focus sets off
- *   to leave, which the armed guard keeps from going.
+ * - `fill`: `multiline`, `origins` and `password`. It focuses the field and selects its whole value. `origins`, when
+ *   not null, are the only origins the text may reach: a document on another is refused, and so is one the focus sets
+ *   off to leave, which the armed guard keeps from going. `password` takes only an `<input type="password">`, and the
+ *   armed guard stops the text should the field be another kind when it arrives.
  * - `press`: `strokes`, the keys the press holds and presses. It checks that the element is visible and enabled,
  *   arms the guard and focuses it, and is ready with no point once it keeps the focus.
  * - `check`: `checked`, the state asked for, and `pointer`, the input that clicks it. A control already in that
@@ -1048,6 +1056,8 @@ export const prepareFunction: string = `async function prepare(intent, query, ..
   if (action === 'check' && isChecked(control, fitted.kind) === intent.checked) return { status: 'unchanged', page: pageFacts() }
   const armed = arm(element, intent.pointer ?? action, action === 'fill' ? null : point, origins)
   if (action === 'fill') {
+    // A page's script may turn the field into another kind as it takes the focus; the guard then stops the typing.
+    armed.password = intent.password === true
     element.focus()
     element.select()
     const refusal = armed.leaving === null ? null : { status: 'refused', origin: armed.leaving, leaving: true }

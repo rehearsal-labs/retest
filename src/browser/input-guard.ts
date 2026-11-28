@@ -50,11 +50,12 @@ export type Guard = { context: number; token: number; around?: readonly Guard[] 
  * the page set off to open before the text arrived; the guard cancelled that navigation and stopped the typing.
  * `unregistered` means the document went before its verdict request was acknowledged, and no input was sent.
  * `selection`, for a key typed to a select, is what the select held when its own input or change event arrived, or
- * when the key was released if neither did. `replaced` means the page moved to a new document before the guard was done, and `stopped` that the new
+ * when the key was released if neither did. `unfit` is the element a fill bound to a password field had become when its
+ * text arrived, which the guard stopped. `replaced` means the page moved to a new document before the guard was done, and `stopped` that the new
  * document's own guard stopped typing that arrived there, meant for the document it replaced.
  */
 export type GuardVerdict =
-  | { kind: 'seen'; reached: GuardedEvent[]; intercepted: Interception | null; landed: string | null; leaving: string | null; selection?: Selection }
+  | { kind: 'seen'; reached: GuardedEvent[]; intercepted: Interception | null; landed: string | null; leaving: string | null; selection?: Selection; unfit?: string }
   | { kind: 'unregistered' }
   | { kind: 'replaced' }
   | { kind: 'stopped'; event: GuardedEvent; by: string; origin: string }
@@ -96,6 +97,7 @@ const seenSchema = s.object({
   landed: s.nullable(s.string()),
   leaving: s.nullable(s.string()),
   selection: s.optional(pageSelectionSchema),
+  unfit: s.optional(s.string()),
 })
 
 const straySchema = s.nullable(s.object({ event: eventSchema, by: s.string(), origin: s.string() }))
@@ -274,8 +276,9 @@ function typingFailure(verdict: GuardVerdict, intent: ActionIntent, locator: Loc
   const target = describeLocator(locator)
   if (verdict.kind === 'stopped') return typingStopped(verdict.origin, intent, locator)
   if (verdict.kind !== 'seen') return movedAway('fill', target)
-  const { reached, intercepted, landed, leaving } = verdict
+  const { reached, intercepted, landed, leaving, unfit } = verdict
   if (leaving !== null) return originRefusal({ origin: leaving, leaving: true }, intent, locator)
+  if (unfit !== undefined) return passwordFieldLost(unfit, intent, locator)
   if (intercepted !== null) return typingTaken(target, intercepted)
   if (reached.some((event) => firstEvents.fill.includes(event))) return undefined
   return {
@@ -455,6 +458,16 @@ function typingTaken(target: string, { event, by }: Interception): Failure {
     class: 'not_actionable',
     message: `Could not fill ${target}: the keyboard focus moved to another element, ${by}, before Retest typed. Retest stopped the typing before the page received it.`,
     details: { check: 'focused', focus: by, event },
+  }
+}
+
+// A page's script can turn a password field into another kind of field between its checks and the text.
+function passwordFieldLost(field: string, intent: ActionIntent, locator: LocatorRecipe): Failure {
+  const text = intent.secret === undefined ? 'the text' : secretPlaceholder(intent.secret)
+  return {
+    class: 'not_actionable',
+    message: `Could not fill ${describeLocator(locator)} with ${text}: the field was ${field} when the text arrived, and ${text} may be typed only into an <input type="password">. Retest stopped the typing before the page received it.`,
+    details: { check: 'password-field', field },
   }
 }
 

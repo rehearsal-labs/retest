@@ -25,12 +25,13 @@ const checks = ['attached', 'visible', 'enabled', 'editable', 'stable', 'in-view
 /** An actionability check, in the order `prepare` runs them after the element is found. */
 export type Check = (typeof checks)[number]
 
-const unsupportedReasons = ['field', 'multiline', 'checkable', 'radio', 'select', 'multiple', 'toggle'] as const
+const unsupportedReasons = ['field', 'password', 'multiline', 'checkable', 'radio', 'select', 'multiple', 'toggle'] as const
 
 /**
- * Why an element cannot take an action at all: not a field `fill` can use, a line break for a one-line field, not a
- * control `check` can use, a radio button to uncheck, not a `<select>`, a list for a select that takes one, or a
- * select whose keys would toggle an option, on an engine that sends no such key.
+ * Why an element cannot take an action at all: not a field `fill` can use, a field other than a password field for a
+ * fill bound to one, a line break for a one-line field, not a control `check` can use, a radio button to uncheck, not a
+ * `<select>`, a list for a select that takes one, or a select whose keys would toggle an option, on an engine that
+ * sends no such key.
  */
 export type UnsupportedReason = (typeof unsupportedReasons)[number]
 
@@ -75,14 +76,14 @@ export type Readiness =
 export type Pointer = 'click' | 'tap'
 
 /**
- * An action on an element, as the page sends its input. `secret` names a `fill` value that is never shown, and
- * `allowedOrigins` are the only origins a `fill` may type into. A `press` names its key as the test wrote it, and how
+ * An action on an element, as the page sends its input. `secret` names a `fill` value that is never shown,
+ * `allowedOrigins` are the only origins a `fill` may type into, and `passwordOnly` binds a `fill` to a password field. A `press` names its key as the test wrote it, and how
  * many keys it holds and presses. A `check` or `uncheck` clicks through `pointer`. A `select` names its choices, and
  * `multiple` when the test gave a list; with `typing`, it is one key of the select's plan, which holds `strokes` keys.
  * `toggleRefusal`, on an engine that sends no key that toggles an option, says why: a select that needs one is refused
  * as soon as it is found, before any check that waits. A `scroll` turns the wheel, and a `hover` moves the mouse.
  */
-export type ActionIntent = { multiline: boolean; secret?: string; allowedOrigins?: readonly string[] } & (
+export type ActionIntent = { multiline: boolean; secret?: string; allowedOrigins?: readonly string[]; passwordOnly?: true } & (
   | { action: Pointer }
   | { action: 'fill' }
   | { action: 'scroll' }
@@ -434,7 +435,7 @@ export function describeChoices({ choices, multiple }: Extract<ActionIntent, { a
 function pageIntent(intent: ActionIntent): Record<string, unknown> {
   switch (intent.action) {
     case 'fill':
-      return { action: 'fill', multiline: intent.multiline, origins: intent.allowedOrigins ?? null }
+      return { action: 'fill', multiline: intent.multiline, origins: intent.allowedOrigins ?? null, password: intent.passwordOnly === true }
     case 'check':
     case 'uncheck':
       return { action: 'check', checked: intent.action === 'check', pointer: intent.pointer }

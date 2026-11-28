@@ -1,5 +1,5 @@
 export { AgentHost, AgentHostError, defaultAgentTimeouts, hostOptionsProblem, lostBrowserGraceMs, openProblem } from './host.ts'
-export type { AgentHostClosed, AgentHostOptions, AgentOpened, AgentOpenRequest, AgentSecretChange, AgentSecrets, AgentSecretSet } from './host.ts'
+export type { AgentHostClosed, AgentHostOptions, AgentOpened, AgentOpenRequest, AgentSecrets } from './host.ts'
 export { AgentSession, readCommand } from './session.ts'
 export type {
   AgentAction,
@@ -20,6 +20,8 @@ export type {
   AgentRecipe,
   AgentRenewed,
   AgentSavedState,
+  AgentSecretChange,
+  AgentSecretSet,
   AgentState,
   AgentTimeouts,
   AgentTreeLook,

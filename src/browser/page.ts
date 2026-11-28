@@ -870,12 +870,13 @@ export class ChromiumPage implements WebSession, ElementIdentity, TreeNodeIdenti
         return passed('hover', await this.#act({ locator: command.locator, intent: { action: 'hover', multiline: false }, input, commandToken }, deadline))
       }
       case 'fill': {
-        const { locator, secret, allowedOrigins } = command
+        const { locator, secret, allowedOrigins, passwordOnly } = command
         const intent: GuardedIntent = {
           action: 'fill',
           multiline: /[\n\r]/.test(command.value),
           ...(secret === undefined ? {} : { secret }),
           ...(allowedOrigins === undefined ? {} : { allowedOrigins }),
+          ...(passwordOnly === undefined ? {} : { passwordOnly }),
         }
         const input = () => replaceSelection(this.#session, command.value, deadline, dispatch)
         return passed('fill', await this.#act({ locator, intent, input, commandToken }, deadline))

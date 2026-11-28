@@ -8,10 +8,11 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { diagnosticEntryLimit, diagnosticTextLimit } from '../../src/agent/diagnostics.ts'
 import { AgentHost } from '../../src/agent/host.ts'
+import { readProxyServer } from '../../src/config/read-apps.ts'
 import { refusedOptions } from '../../src/browser/firefox/browser.ts'
 import { webKitScreen } from '../../src/browser/webkit/screen.ts'
 import { SessionBudget } from '../../src/runner/sessions.ts'
-import { AgentDiagnosedPage, AgentFramedPage, AgentTreePage, agentFakeLauncher } from './agent-fakes.ts'
+import { AgentDiagnosedPage, AgentFramedPage, AgentTreePage, agentFakeLauncher, fakeScope, settle } from './agent-fakes.ts'
 
 // What an agent session takes at open and between calls, with a fake browser: a proxy and a whole screen reach the page's
 // new context as asked, a driver that cannot honour them refuses the open by name and the session goes back; a secret a
@@ -67,6 +68,21 @@ describe('a proxy per session', () => {
     assert.equal(lastPage(), undefined, 'no page was opened')
   })
 
+  test('a proxy whose host holds ";", "," or "=", which Chrome reads as marks of its rules, is refused, and so is its config', async (t) => {
+    const { host, lastPage } = fakeHost(t, 'chromium')
+    for (const server of ['http://x=y;z:8080', 'http://a,b:8080', 'http://a;b:8080', 'http://http=a:8080']) {
+      const opened = await host.open(request('chromium', { proxy: { server, bypass: [] } }))
+      assert.ok(!opened.ok, server)
+      assert.equal(opened.failure.class, 'usage')
+      assert.match(opened.failure.message, /proxy\.server: /, server)
+      const read = readProxyServer(server)
+      assert.ok(!read.ok, server)
+    }
+    assert.equal(readProxyServer('http://x=y;z:8080').ok ? '' : readProxyServer('http://x=y;z:8080').problem, 'has a host with ";", "," or "=", which Chrome reads as marks of its proxy rules. Give a host name or an address')
+    assert.deepEqual(readProxyServer('http://proxy.local:8080'), { ok: true, server: 'http://proxy.local:8080' })
+    assert.equal(lastPage(), undefined)
+  })
+
   test("Firefox's driver refuses a proxy by name before any page opens, and the session goes back to the budget", async (t) => {
     const { host, lastPage } = fakeHost(t, 'firefox', { refuses: refusedOptions }, { budget: new SessionBudget({ perOwner: 1, host: 1 }) })
     const refused = await host.open(request('firefox', { proxy: { server: 'http://127.0.0.1:8080', bypass: [] } }))
@@ -112,39 +128,116 @@ describe('a whole screen at open', () => {
   })
 })
 
-describe('a secret a host learns after it is built', () => {
+describe("a session's own secrets", () => {
   const field = { by: 'testId', value: 'password' } as const
+  const fillLate = { kind: 'fill', locator: field, value: { secret: 'late' } } as const
+  const home = 'http://127.0.0.1:4173'
+  const away = 'http://localhost:5000'
 
-  test('a secret set after the session opened is typed on its origins, and each fill takes the value and origins that stand then', async (t) => {
-    const { host, session, page } = await openOn(t, 'chromium')
+  test('a secret given to a session is typed only on the origins it was given, and each fill takes what stands then', async (t) => {
+    const { session, page } = await openOn(t, 'chromium')
     page.show([{ testId: 'password', text: '' }])
     assert.ok((await session.act({ kind: 'goto', url: '/login' })).result.ok)
-    const before = await session.act({ kind: 'fill', locator: field, value: { secret: 'late' } })
+    const before = await session.act(fillLate)
     assert.ok(!before.result.ok)
     assert.match(before.result.failure.message, /This agent host holds none\./)
-    assert.deepEqual(host.setSecret('late', { secret: { value: 'first-value-1' } }), { ok: true })
-    assert.ok((await session.act({ kind: 'fill', locator: field, value: { secret: 'late' } })).result.ok)
-    assert.deepEqual(host.setSecret('late', { secret: { value: 'second-value-2' } }), { ok: true })
-    assert.ok((await session.act({ kind: 'fill', locator: field, value: { secret: 'late' } })).result.ok)
-    page.open('http://localhost:5000/sign-in')
-    const elsewhere = await session.act({ kind: 'fill', locator: field, value: { secret: 'late' } })
-    assert.ok(!elsewhere.result.ok)
-    assert.equal(elsewhere.result.failure.class, 'not_actionable')
-    assert.equal(elsewhere.input, 'not_sent')
-    assert.match(elsewhere.result.failure.message, /the page is on http:\/\/localhost:5000, and it may be typed only on http:\/\/127\.0\.0\.1:4173\./)
-    assert.deepEqual(host.setSecret('late', { origins: ['http://localhost:5000'] }), { ok: true })
-    assert.ok((await session.act({ kind: 'fill', locator: field, value: { secret: 'late' } })).result.ok, 'the widened origins took it')
-    assert.deepEqual(host.setSecret('late', { origins: [] }), { ok: true })
-    assert.ok(!(await session.act({ kind: 'fill', locator: field, value: { secret: 'late' } })).result.ok, 'the narrowed origins refused it')
+    assert.deepEqual(session.setSecret('late', { secret: { value: 'first-value-1' }, origins: [away] }), { ok: true })
+    const onBase = await session.act(fillLate)
+    assert.ok(!onBase.result.ok, "the session's own base URL is not among the origins it was given")
+    assert.equal(onBase.result.failure.class, 'not_actionable')
+    assert.equal(onBase.input, 'not_sent')
+    assert.match(onBase.result.failure.message, /the page is on http:\/\/127\.0\.0\.1:4173, and it may be typed only on http:\/\/localhost:5000\./)
+    page.open(`${away}/sign-in`)
+    assert.ok((await session.act(fillLate)).result.ok)
+    assert.deepEqual(session.setSecret('late', { secret: { value: 'second-value-2' } }), { ok: true })
+    assert.ok((await session.act(fillLate)).result.ok, 'the replaced value is typed')
+    assert.deepEqual(session.setSecret('late', { origins: [home] }), { ok: true })
+    assert.ok(!(await session.act(fillLate)).result.ok, 'the origins it was given last refuse the page')
     assert.deepEqual(page.typed, [
       { testId: 'password', value: 'first-value-1', secret: 'late' },
       { testId: 'password', value: 'second-value-2', secret: 'late' },
-      { testId: 'password', value: 'second-value-2', secret: 'late' },
     ])
+    const fills = page.commands.flatMap((command) => (command.kind === 'fill' ? [command.passwordOnly] : []))
+    assert.deepEqual(fills, [true, true], 'each secret fill goes to the page bound to a password field')
   })
 
-  test('a secret set later is hidden in every look from then on, and a look taken before it sends none of it to the page', async (t) => {
-    const { host, session, page } = await openOn(t, 'chromium', { tree: true })
+  test('a secret one session was given is no secret to another session of the same host, which learns nothing of it', async (t) => {
+    const { launch, browsers } = agentFakeLauncher()
+    const host = new AgentHost({
+      targets: { browser: { engine: 'chromium', executablePath: '/fake/chromium' } },
+      budget: new SessionBudget({ perOwner: 4, host: 8 }),
+      logFolder: '/tmp/retest-agent-unit-logs',
+      launchers: { chromium: launch },
+      timeouts: { setup: 2000, action: 1000, navigation: 1000, assertion: 300, cleanup: 300 },
+    })
+    t.after(() => host.close())
+    const first = await host.open(request('chromium', { owner: 'agent-1', baseUrl: home }))
+    const second = await host.open(request('chromium', { owner: 'agent-2', baseUrl: away }))
+    assert.ok(first.ok && second.ok)
+    const [mine, theirs] = browsers.flatMap((browser) => browser.pages)
+    assert.ok(mine !== undefined && theirs !== undefined)
+    for (const page of [mine, theirs]) page.show([{ testId: 'password', text: '' }])
+    assert.ok((await first.session.act({ kind: 'goto', url: '/login' })).result.ok)
+    assert.ok((await second.session.act({ kind: 'goto', url: '/login' })).result.ok)
+    assert.deepEqual(first.session.setSecret('a-password', { secret: { value: 'a-value-1234' }, origins: [home] }), { ok: true })
+    const typed = await second.session.act({ kind: 'fill', locator: field, value: { secret: 'a-password' } })
+    const unknown = await second.session.act({ kind: 'fill', locator: field, value: { secret: 'never-given' } })
+    assert.ok(!typed.result.ok && !unknown.result.ok)
+    assert.equal(typed.result.failure.details?.['refused'], 'unknown-secret')
+    assert.equal(typed.result.failure.message, unknown.result.failure.message.replace('never-given', 'a-password'), "another session's secret is refused as a name it never heard")
+    assert.equal(typed.result.failure.message.includes(home), false, "the refusal names none of the other session's origins")
+    assert.deepEqual(theirs.typed, [])
+    const guessed = await second.session.observe({ by: 'text', text: 'a-value-1234' })
+    assert.ok(guessed.ok, "a locator holding another session's secret is a locator like any other")
+    assert.equal(JSON.stringify(guessed).includes('a-value-1234'), false, 'and the answer hides the value')
+    const own = await first.session.observe({ by: 'text', text: 'a-value-1234' })
+    assert.ok(!own.ok, "a locator holding the session's own secret is refused")
+    assert.match(own.failure.message, /holds the value of a secret/)
+    assert.deepEqual(second.session.setSecret('a-password', { secret: { value: 'b-value-5678' }, origins: [away] }), { ok: true })
+    assert.ok((await second.session.act({ kind: 'fill', locator: field, value: { secret: 'a-password' } })).result.ok)
+    assert.ok((await first.session.act({ kind: 'fill', locator: field, value: { secret: 'a-password' } })).result.ok)
+    assert.deepEqual(mine.typed.map((each) => each.value), ['a-value-1234'], 'each session types its own value of the same name')
+    assert.deepEqual(theirs.typed.map((each) => each.value), ['b-value-5678'])
+  })
+
+  test('a dropped secret is typed no more and stays hidden, and a replaced value stays hidden in looks and diagnostics', async (t) => {
+    const { session, page } = await openOn(t, 'chromium', { diagnostics: true })
+    assert.ok(page instanceof AgentDiagnosedPage)
+    assert.deepEqual(session.setSecret('late', { secret: { value: 'first-value-1' }, origins: [home] }), { ok: true })
+    assert.deepEqual(session.setSecret('late', { secret: { value: 'second-value-2' } }), { ok: true })
+    assert.deepEqual(session.dropSecret('late'), { ok: true })
+    page.show([{ testId: 'echo', text: 'first-value-1 and second-value-2' }, { testId: 'password', text: '' }])
+    const look = await session.observe({ by: 'testId', value: 'echo' })
+    assert.ok(look.ok)
+    assert.equal(look.look.elements[0]?.text, '{{late}} and {{late}}')
+    page.sink?.observe({ kind: 'console', consoleType: 'log', level: 'info', origin: 'page', text: 'first-value-1', time: Date.UTC(2026, 10, 28) })
+    const read = session.diagnostics()
+    assert.ok(read.ok)
+    const [said] = read.diagnostics.entries
+    assert.ok(said?.kind === 'console')
+    assert.equal(said.text, '{{late}}')
+    assert.ok((await session.act({ kind: 'goto', url: '/login' })).result.ok)
+    const fill = await session.act(fillLate)
+    assert.ok(!fill.result.ok)
+    assert.equal(fill.result.failure.details?.['refused'], 'unknown-secret')
+    assert.deepEqual(page.typed, [])
+    const again = session.dropSecret('late')
+    assert.ok(!again.ok)
+    assert.equal(again.failure.details?.['refused'], 'not-own-secret')
+  })
+
+  test("the host's own secrets keep their names: a session gives none of them, and drops none", async (t) => {
+    const { session } = await openOn(t, 'chromium', {}, {}, { secrets: { values: { password: { value: 'correct horse battery staple' } } } })
+    const set = session.setSecret('password', { secret: { value: 'another-value' }, origins: [home] })
+    assert.ok(!set.ok)
+    assert.equal(set.failure.details?.['refused'], 'host-secret')
+    const dropped = session.dropSecret('password')
+    assert.ok(!dropped.ok)
+    assert.match(dropped.failure.message, /is one of the host's secrets/)
+  })
+
+  test('a secret given later is hidden in every look from then on, and a look taken before it sends none of it to the page', async (t) => {
+    const { session, page } = await openOn(t, 'chromium', { tree: true })
     assert.ok(page instanceof AgentTreePage)
     page.show([{ role: 'button', name: 'tiger-lily-42', testId: 'account', text: 'tiger-lily-42' }])
     const before = await session.observeTree()
@@ -152,7 +245,7 @@ describe('a secret a host learns after it is built', () => {
     const [button] = before.tree.root.children
     assert.equal(button?.name, 'tiger-lily-42', 'the value was no secret yet')
     assert.ok(button?.ref !== undefined)
-    assert.deepEqual(host.setSecret('late', { secret: { value: 'tiger-lily-42' } }), { ok: true })
+    assert.deepEqual(session.setSecret('late', { secret: { value: 'tiger-lily-42' }, origins: [home] }), { ok: true })
     const action = await session.act({ kind: 'click', ref: button.ref })
     assert.ok(action.result.ok, action.result.ok ? '' : action.result.failure.message)
     assert.deepEqual(action.locator, { by: 'role', role: 'button', pick: 0 })
@@ -164,13 +257,13 @@ describe('a secret a host learns after it is built', () => {
   })
 
   test('a look whose locator holds a value that has since become a secret is not read again, and nothing is sent', async (t) => {
-    const { host, session, page } = await openOn(t, 'chromium')
+    const { session, page } = await openOn(t, 'chromium')
     page.show([{ testId: 'account', text: 'tiger-lily-42' }])
     const look = await session.observe({ by: 'text', text: 'tiger-lily-42' })
     assert.ok(look.ok, look.ok ? '' : look.failure.message)
     const [element] = look.look.elements
     assert.ok(element !== undefined)
-    assert.deepEqual(host.setSecret('late', { secret: { value: 'tiger-lily-42' } }), { ok: true })
+    assert.deepEqual(session.setSecret('late', { secret: { value: 'tiger-lily-42' }, origins: [home] }), { ok: true })
     const sent = page.commands.length
     const action = await session.act({ kind: 'click', ref: element.ref })
     assert.ok(!action.result.ok)
@@ -182,35 +275,118 @@ describe('a secret a host learns after it is built', () => {
     assert.equal(page.commands.length, sent, 'the page was asked nothing more')
   })
 
-  test('a change that names no secret, a value too short to hide, an origin that is no origin, or a new secret with no value is refused, and nothing changes', async (t) => {
-    const { host, session, page } = await openOn(t, 'chromium')
+  test('a change Retest cannot make is refused, quoting no value, and changes nothing; a source given beside an empty value is a source', async (t) => {
+    const { session, page } = await openOn(t, 'chromium')
     page.show([{ testId: 'password', text: '' }])
     assert.ok((await session.act({ kind: 'goto', url: '/login' })).result.ok)
+    const both = { value: 'long-enough-1', read: async () => 'from-the-source-1' }
     const refusals = [
-      host.setSecret('not a name', { secret: { value: 'long-enough-1' } }),
-      host.setSecret('late', {}),
-      host.setSecret('late', { origins: ['http://localhost:5000'] }),
-      host.setSecret('late', { secret: { value: 'abc' } }),
-      host.setSecret('late', { secret: { value: 'long-enough-1' }, origins: ['localhost:5000/path'] }),
+      session.setSecret('not a name', { secret: { value: 'long-enough-1' }, origins: [home] }),
+      session.setSecret('late', {}),
+      session.setSecret('late', { origins: [home] }),
+      session.setSecret('late', { secret: { value: 'long-enough-1' } }),
+      session.setSecret('late', { secret: { value: 'abc' }, origins: [home] }),
+      session.setSecret('late', { secret: { value: 'long-enough-1' }, origins: ['localhost:5000/path'] }),
+      session.setSecret('late', { secret: { value: 'long-enough-1' }, origins: [] }),
+      session.setSecret('late', { secret: both, origins: [home] }),
     ]
-    assert.deepEqual(refusals.map((refusal) => (refusal.ok ? 'set' : refusal.failure.class)), ['usage', 'usage', 'usage', 'usage', 'usage'])
+    assert.deepEqual(refusals.map((refusal) => (refusal.ok ? 'set' : refusal.failure.class)), Array.from(refusals, () => 'usage'))
     const words = refusals.map((refusal) => (refusal.ok ? '' : refusal.failure.message))
-    assert.match(words[2] ?? '', /the host holds no secret "late" yet, so give its value or its source in secret/)
-    assert.match(words[3] ?? '', /shorter than 4 characters/)
+    assert.match(words[2] ?? '', /the session holds no secret "late" yet, so give both its value or source and its origins/)
+    assert.match(words[4] ?? '', /shorter than 4 characters/)
+    assert.match(words[6] ?? '', /drop it with dropSecret/)
+    assert.match(words[7] ?? '', /one of them alone/)
     assert.equal(words.some((message) => message.includes('abc') || message.includes('long-enough-1')), false, 'no refusal quotes a value')
-    const fill = await session.act({ kind: 'fill', locator: field, value: { secret: 'late' } })
-    assert.match(fill.result.ok ? '' : fill.result.failure.message, /This agent host holds none\./)
+    const refused = await session.act(fillLate)
+    assert.match(refused.result.ok ? '' : refused.result.failure.message, /This agent host holds none\./)
+    const source = { value: undefined, read: async () => 'from-the-source-1' }
+    assert.deepEqual(session.setSecret('late', { secret: source, origins: [home] }), { ok: true })
+    assert.ok(!session.setSecret('late', { secret: both }).ok, 'a refused change leaves the source it had')
+    assert.ok((await session.act(fillLate)).result.ok)
+    assert.deepEqual(page.typed.map((each) => each.value), ['from-the-source-1'])
+  })
+
+  test('a CSS selector that tests the value attribute is refused before the page is asked, however it is written', async (t) => {
+    const { session, page } = await openOn(t, 'chromium')
+    for (const selector of ['input[value^="t"]', 'INPUT[VALUE$=x]', '[\\76 alue*="a"]', 'form :is(input[type=password][value])', '[*|value]']) {
+      const look = await session.observe({ by: 'css', selector })
+      assert.ok(!look.ok, selector)
+      assert.equal(look.failure.details?.['refused'], 'value-selector', selector)
+    }
+    assert.deepEqual(page.commands, [])
+    assert.ok((await session.observe({ by: 'css', selector: 'option[data-value="ca"]' })).ok, 'another attribute is no value')
+  })
+})
+
+describe('dialogs an answer names', () => {
+  test('a dialog that showed a value before it became a secret is redacted when an answer names it', async (t) => {
+    const { session, page } = await openOn(t, 'chromium')
+    page.showDialog('Your code is tiger-lily-42')
+    assert.equal(session.answeredDialogs[0]?.message, 'Your code is tiger-lily-42', 'no secret held the value yet')
+    assert.deepEqual(session.setSecret('late', { secret: { value: 'tiger-lily-42' }, origins: ['http://127.0.0.1:4173'] }), { ok: true })
+    const looked = await session.observePage()
+    assert.ok(looked.ok)
+    const [named] = looked.dialogs ?? []
+    assert.ok(named !== undefined, 'the next answer names the dialog')
+    assert.equal(named.message, 'Your code is {{late}}')
+    assert.equal(named.words.includes('tiger-lily-42'), false)
+    assert.equal(session.answeredDialogs[0]?.message, 'Your code is {{late}}')
+  })
+})
+
+describe('the host and its secrets of its start', () => {
+  test('origins for a secret the host does not hold, and a value beside a source, are refused as the host is made', () => {
+    const made = (secrets: AgentHostOptions['secrets']): AgentHost => new AgentHost({ targets: { browser: { engine: 'chromium', executablePath: '/fake/chromium' } }, budget: new SessionBudget({ perOwner: 1, host: 1 }), logFolder: '/tmp/retest-agent-unit-logs', secrets })
+    assert.throws(() => made({ values: { password: { value: 'hunter22' } }, origins: { ghost: ['http://127.0.0.1:4173'] } }), /secrets\.origins\.ghost: the host holds no secret "ghost" in values/)
+    const both = { value: 'hunter22', read: async () => 'hunter33' }
+    assert.throws(() => made({ values: { password: both } }), /secrets\.values\.password: expected \{ value \} or \{ read \}, and one of them alone/)
+  })
+
+  test("a refusal after the host stopped is redacted, as every answer is", async (t) => {
+    const { host, session } = await openOn(t, 'chromium', { diagnostics: true }, {}, { secrets: { values: { password: { value: 'hunter22' } } } })
+    host.stop({ class: 'interrupted', message: 'Stopped while typing hunter22.' })
+    await session.ended
+    for (const answer of [session.diagnostics(), session.frameSource(), await session.frame(), session.setSecret('late', { secret: { value: 'late-value-1' }, origins: ['http://127.0.0.1:4173'] })]) {
+      assert.ok(!answer.ok)
+      assert.equal(answer.failure.message.includes('hunter22'), false, answer.failure.message)
+      assert.match(answer.failure.message, /\{\{password\}\}/)
+    }
   })
 })
 
 describe('frames a dashboard can afford', () => {
+  const capture = { fps: 5, clock: () => 0, deliver: () => undefined, ended: () => undefined, timeoutMs: 1000 }
+
   test('a JPEG source at a quality and a width reaches the driver as asked, and a source asked for nothing as before', async (t) => {
     const { session, page } = await openOn(t, 'chromium', { frameSource: true })
     assert.ok(page instanceof AgentFramedPage)
-    assert.ok(session.frameSource({ format: 'jpeg', quality: 60, maxWidth: 480 }).ok)
-    assert.ok(session.frameSource({ format: 'png', maxWidth: 320 }).ok)
-    assert.ok(session.frameSource().ok)
+    for (const options of [{ format: 'jpeg', quality: 60, maxWidth: 480 }, { format: 'png', maxWidth: 320 }, undefined] as const) {
+      const granted = session.frameSource(options)
+      assert.ok(granted.ok, granted.ok ? '' : granted.failure.message)
+      await granted.source.stop(300)
+    }
     assert.deepEqual(page.encodings, [{ format: 'jpeg', quality: 60, maxWidth: 480 }, { format: 'png', maxWidth: 320 }, undefined])
+  })
+
+  test('a session gives one live frame source at a time, and another once the one it gave has stopped or its capture ended', async (t) => {
+    const { session, page } = await openOn(t, 'chromium', { frameSource: true })
+    assert.ok(page instanceof AgentFramedPage)
+    const first = session.frameSource()
+    assert.ok(first.ok)
+    assert.deepEqual(await first.source.start(capture), { ok: true, mode: 'screencast' })
+    const second = session.frameSource({ format: 'png' })
+    assert.ok(!second.ok)
+    assert.equal(second.failure.details?.['refused'], 'frame-source-live')
+    await first.source.stop(300)
+    const third = session.frameSource({ format: 'png' })
+    assert.ok(third.ok, third.ok ? '' : third.failure.message)
+    let ended = ''
+    assert.deepEqual(await third.source.start({ ...capture, ended: (reason) => { ended = reason } }), { ok: true, mode: 'screencast' })
+    assert.ok(!session.frameSource().ok, 'the started source is live')
+    page.sources[1]?.end('the page went')
+    assert.equal(ended, 'the page went', 'the one who started it hears its end')
+    assert.ok(session.frameSource().ok, 'a source whose capture ended is live no more')
+    assert.equal(page.sources.length, 3)
   })
 
   test('a quality for a PNG, past 100 or not whole, and a width of 0 are refused, and no source is made', async (t) => {
@@ -264,6 +440,7 @@ describe('what the page said and asked for', () => {
     assert.ok(first.ok, first.ok ? '' : first.failure.message)
     assert.deepEqual(first.diagnostics, {
       sessionId: session.sessionId,
+      scope: fakeScope,
       entries: [
         { kind: 'console', level: 'error', text: 'Could not save {{password}}', time },
         { kind: 'page_error', error: 'uncaught', message: 'Uncaught Error: boom', time },
@@ -307,10 +484,21 @@ describe('what the page said and asked for', () => {
     assert.deepEqual(read.diagnostics.entries.map((entry) => (entry.kind === 'console' ? [entry.text.length, entry.cut] : [])), [[diagnosticTextLimit, true], [diagnosticTextLimit, true]])
   })
 
-  test('a secret the host learns between two reads is hidden in the second', async (t) => {
-    const { host, session, sink } = await diagnosed(t)
+  test('a method is cut as it arrives, and an entry with a cut text says so', async (t) => {
+    const { session, sink } = await diagnosed(t)
+    sink.observe({ kind: 'request', key: 'k-1', method: 'M'.repeat(10_000), url: 'http://127.0.0.1:4173/', time: at })
+    const read = session.diagnostics()
+    assert.ok(read.ok)
+    const [request] = read.diagnostics.entries
+    assert.ok(request?.kind === 'request')
+    assert.equal(request.method, 'M'.repeat(32))
+    assert.equal(request.cut, true)
+  })
+
+  test('a secret set between two reads is hidden in the second', async (t) => {
+    const { session, sink } = await diagnosed(t)
     sink.observe(consoleSaid('The token is late-secret-99'))
-    assert.deepEqual(host.setSecret('late', { secret: { value: 'late-secret-99' } }), { ok: true })
+    assert.deepEqual(session.setSecret('late', { secret: { value: 'late-secret-99' }, origins: ['http://127.0.0.1:4173'] }), { ok: true })
     const read = session.diagnostics()
     assert.ok(read.ok)
     assert.deepEqual(read.diagnostics.entries, [{ kind: 'console', level: 'error', text: 'The token is {{late}}', time }])
@@ -330,6 +518,18 @@ describe('what the page said and asked for', () => {
     assert.ok(!refused.ok)
     assert.equal(refused.failure.class, 'unsupported')
     assert.match(refused.failure.message, /^The chromium driver collects nothing a page says or asks for/)
+  })
+
+  test('a collection that starts after Retest stopped waiting is stopped as it arrives, and its stop that throws goes nowhere', async (t) => {
+    const late = Promise.withResolvers<void>()
+    const { session, page } = await openOn(t, 'chromium', { diagnostics: true, diagnosticsAfter: late.promise, collectionStopThrows: true }, {}, { timeouts: { setup: 100, action: 1000, navigation: 1000, assertion: 300, cleanup: 300 } })
+    assert.ok(page instanceof AgentDiagnosedPage)
+    const read = session.diagnostics()
+    assert.ok(!read.ok)
+    assert.match(read.failure.message, /did not answer within/)
+    late.resolve()
+    await settle()
+    assert.equal(page.stopped, 1, 'the late collection was stopped')
   })
 
   test('collecting stops as the session ends, and a read after the end is refused', async (t) => {
