@@ -706,7 +706,7 @@ export class AgentSession {
     if (this.#hostSecretNames.has(name)) return refused(`${named}: the host holds a secret by that name from its start, so give this one another name.`, 'host-secret')
     if (!isPlainObject(change)) return refused(`${named}: expected { secret?, origins? }, received ${change === null ? 'null' : typeof change}.`, 'secret-change')
     const problems: string[] = []
-    for (const key of Object.keys(change)) if (key !== 'secret' && key !== 'origins' && change[key] !== undefined) problems.push(`${key}: unknown key`)
+    for (const [key, value] of Object.entries(change)) if (key !== 'secret' && key !== 'origins' && value !== undefined) problems.push(`${key}: unknown key`)
     const { secret, origins } = change
     const held = this.#ownSecrets.has(name)
     if (secret === undefined && origins === undefined) problems.push('give the secret, its origins, or both')
