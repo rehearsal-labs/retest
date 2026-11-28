@@ -14,7 +14,6 @@ import { isAbsolute, join } from 'node:path'
 import { LaunchError } from '../browser/contract.ts'
 import { bypassProblem, readProxyServer } from '../config/read-apps.ts'
 import { Deadline } from '../protocol/deadline.ts'
-import { emulationSchema } from '../protocol/emulation.ts'
 import { formatSessionId } from '../protocol/evidence.ts'
 import { errorMessage, failure, failureSchema } from '../protocol/failures.ts'
 import { isName } from '../protocol/names.ts'
@@ -32,6 +31,7 @@ import { SessionBudget } from '../runner/sessions.ts'
 import { timerMs } from '../runner/timer.ts'
 import { DiagnosticLog } from './diagnostics.ts'
 import { DownloadLog } from './downloads.ts'
+import { emulationProblems } from './screen.ts'
 import { AgentSession } from './session.ts'
 import { driverLaunchers, runtimeIdentity, statedEngine } from './targets.ts'
 
@@ -672,17 +672,6 @@ function stateProblems(state: unknown): string[] {
   if (!storage.ok) problems.push(`state.storage: ${storage.issues.map((issue) => `${issue.path} ${issue.message}`).join('; ')}`)
   if (typeof state['savedFrom'] !== 'string' || typeof state['savedAt'] !== 'string' || typeof state['owner'] !== 'string' || typeof state['app'] !== 'string') problems.push('state: expected savedFrom, savedAt, owner and app, as a session saves them')
   return problems
-}
-
-// A screen of the open request's own, read as a config reads one: a pixel ratio above 0, and a user agent with text in it.
-function emulationProblems(emulation: unknown): string[] {
-  const parsed = parse(emulationSchema, emulation)
-  if (!parsed.ok) return [`emulation: ${parsed.issues.map((issue) => `${issue.path} ${issue.message}`).join('; ')}`]
-  const { deviceScaleFactor, userAgent } = parsed.value
-  return [
-    ...(deviceScaleFactor > 0 ? [] : [`emulation.deviceScaleFactor: expected a number above 0, received ${deviceScaleFactor}`]),
-    ...(userAgent === undefined || userAgent.trim() !== '' ? [] : ['emulation.userAgent: expected a user agent, received an empty one']),
-  ]
 }
 
 // A proxy's address may hold a password, so no problem quotes it.

@@ -12,6 +12,7 @@ export type {
   AgentEnding,
   AgentFrame,
   AgentFramed,
+  AgentFrameOptions,
   AgentFrameSource,
   AgentLayoutLook,
   AgentLayoutRequest,
@@ -24,16 +25,18 @@ export type {
   AgentRecipe,
   AgentRenewed,
   AgentSavedState,
+  AgentScreenSet,
   AgentSecretChange,
   AgentSecretSet,
   AgentState,
   AgentTimeouts,
   AgentTreeLook,
   CallOptions,
-  FrameOptions,
   GivenFiles,
   LookedElement,
 } from './session.ts'
+export type { FrameOptions } from '../protocol/frame-options.ts'
+export type { Emulation } from '../protocol/emulation.ts'
 export { diagnosticEntryLimit, diagnosticTextLimit } from './diagnostics.ts'
 export type { AgentDiagnostic, AgentDiagnostics } from './diagnostics.ts'
 export { downloadEntryLimit } from './downloads.ts'

@@ -13,7 +13,8 @@ import { agentHost, assertActed, engineName, openOn, waitForText } from './agent
 
 // What an agent session does with files on Chrome: a link to a file downloads it into the folder the session was opened
 // with, and the reads tell it on its way and once completed, with the file the browser saved, and one the server breaks
-// off as canceled; a file input takes a file by its absolute path, which reaches the server; and a button that opens a
+// off as canceled; a file input takes a file by its absolute path, which reaches the server, and by the reference of a
+// look, held to the very input the look listed; and a button that opens a
 // file picker, by a locator, after its click has answered, or by a reference from a look at the whole page, gives the
 // picker the files, while a click that opens none fails with its click sent. Other engines' drivers have files too, and
 // the unit tests show the refusals; each case here runs on Chrome and skips another engine by name.
@@ -112,6 +113,31 @@ test('a file input takes a file by its absolute path, and the file reaches the s
   assertActed(await session.act({ kind: 'click', locator: { by: 'testId', value: 'send' } }), 'sent the form')
   await waitForText(session, { by: 'testId', value: 'received-count' }, '1')
   await waitForText(session, { by: 'testId', value: 'received' }, `attachment: report.pdf, application/pdf, ${report.length} bytes`)
+})
+
+test('a file input takes files by the reference of a look of many inputs, held to the very input that look listed', async (t) => {
+  if (!onChrome(t)) return
+  const app = await openApp(t)
+  const path = join(await scratchFolder(t), 'report.pdf')
+  writeFileSync(path, report)
+  const { host } = await agentHost(t)
+  const session = await openOn(host, { app: 'web', purpose: 'discovery', baseUrl: app.url })
+  assertActed(await session.act({ kind: 'goto', url: '/files' }), 'opened the files page')
+  const inputs = await session.observe({ by: 'css', selector: 'input[type=file]' })
+  assert.ok(inputs.ok, inputs.ok ? '' : inputs.failure.message)
+  assert.ok(inputs.look.observation.count > 3, 'the page has several file inputs')
+  const notes = inputs.look.elements[2]?.ref
+  assert.ok(notes !== undefined)
+  const given = await session.act({ kind: 'setInputFiles', ref: notes, files: [path] })
+  assertActed(given, 'gave the third file input, the notes input, the report by its reference')
+  assert.deepEqual(given.locator, { by: 'css', selector: 'input[type=file]', pick: 2 })
+  await heard(session, `notes change: report.pdf ${report.length}`)
+  const label = await session.observe({ by: 'label', text: 'Attachment' })
+  assert.ok(label.ok, label.ok ? '' : label.failure.message)
+  const attachment = label.look.elements[0]?.ref
+  assert.ok(attachment !== undefined)
+  assertActed(await session.act({ kind: 'setInputFiles', ref: attachment, files: [path] }), 'gave the attachment input the report by the reference of a look by its label')
+  await heard(session, `attachment change: report.pdf ${report.length}`)
 })
 
 test('a button that opens a file picker gives it the files, by a locator, after its click has answered, and by a reference', async (t) => {

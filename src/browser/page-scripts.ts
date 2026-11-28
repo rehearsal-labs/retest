@@ -906,10 +906,13 @@ const keysHelper = String.raw`
   const isKeyed = (element, key) => elementKeys().keys.get(element) === key
 `
 
-// Whether a read's one element is the node its query is pinned to, when the query carries a key as query.element; a
-// query with none is pinned to nothing. It reads the keys the keyed look keeps straight from their store, which a
-// document nothing keyed has none of, so it declares none of that look's helpers and sits beside them in any function.
-const pinnedReadHelper = String.raw`
+/**
+ * Whether a read's one element is the node its query is pinned to, when the query carries a key as query.element; a
+ * query with none is pinned to nothing. It reads the keys the keyed look keeps straight from their store, which a
+ * document nothing keyed has none of, so it declares none of that look's helpers and sits beside them in any function,
+ * a page function of another module's included.
+ */
+export const pinnedReadHelper: string = String.raw`
   const pinnedIn = (query, element) => typeof query.element !== 'string' || globalThis.retestKeys?.keys.get(element) === query.element
 `
 

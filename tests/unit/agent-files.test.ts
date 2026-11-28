@@ -255,20 +255,60 @@ describe('a file input given files by path', () => {
     assert.equal(filesOf(page).armed, 0, 'and no picker was armed for')
   })
 
-  test('a reference is refused by name, since no driver holds a file input to one element yet, and nothing is sent', async (t) => {
+  test('a reference, on a driver that pins, gives the files to the very input its look listed, of two alike', async (t) => {
     const folder = folderWith(t, ['report.pdf'])
     const { session, page } = await openOn(t, { files: true, identity: true })
+    page.show([{ role: 'button', testId: 'first', text: 'Upload' }, { role: 'button', testId: 'second', text: 'Upload' }])
+    const observed = await session.observe({ by: 'role', role: 'button' })
+    assert.ok(observed.ok)
+    const ref = observed.look.elements[1]?.ref
+    assert.ok(ref !== undefined)
+    const given = await session.act({ kind: 'setInputFiles', ref, files: [join(folder, 'report.pdf')] })
+    assert.ok(given.result.ok, given.result.ok ? '' : given.result.failure.message)
+    assert.equal(given.input, 'sent')
+    assert.deepEqual(given.locator, { by: 'role', role: 'button', pick: 1 })
+    assert.deepEqual(page.given, [{ to: 'second', paths: [join(folder, 'report.pdf')] }])
+  })
+
+  test('a reference whose input the page replaced while the files went is refused as moved, and the input gets none', async (t) => {
+    const folder = folderWith(t, ['report.pdf'])
+    const { session, page } = await openOn(t, { files: true, identity: true, hold: 'setInputFiles' })
     page.show([{ testId: 'attachment', text: '' }])
     const observed = await session.observe({ by: 'testId', value: 'attachment' })
     assert.ok(observed.ok)
     const ref = observed.look.elements[0]?.ref
     assert.ok(ref !== undefined)
-    const refused = await session.act({ kind: 'setInputFiles', ref, files: [join(folder, 'report.pdf')] })
+    const giving = session.act({ kind: 'setInputFiles', ref, files: [join(folder, 'report.pdf')] })
+    await new Promise((resolve) => setImmediate(resolve))
+    page.show([{ testId: 'attachment', text: '' }])
+    page.release()
+    const refused = await giving
     assert.ok(!refused.result.ok)
+    assert.equal(refused.result.failure.details?.['refused'], 'moved')
     assert.equal(refused.input, 'not_sent')
+    assert.deepEqual(page.given, [])
+  })
+
+  test('a reference, on a driver that cannot pin, gives files only when its look listed that one input, through its own locator', async (t) => {
+    const folder = folderWith(t, ['report.pdf'])
+    const { session, page } = await openOn(t, { files: true })
+    page.show([{ role: 'button', testId: 'first', text: 'Upload' }, { role: 'button', testId: 'second', text: 'Upload' }])
+    const both = await session.observe({ by: 'role', role: 'button' })
+    assert.ok(both.ok)
+    const second = both.look.elements[1]?.ref
+    assert.ok(second !== undefined)
+    const refused = await session.act({ kind: 'setInputFiles', ref: second, files: [join(folder, 'report.pdf')] })
+    assert.ok(!refused.result.ok)
     assert.equal(refused.result.failure.details?.['refused'], 'unpinned')
-    assert.match(refused.result.failure.message, /no driver holds a file input to the one element a look listed yet/)
-    assert.deepEqual(page.commands.map((command) => command.kind), ['observe'], 'only the look reached the page')
+    assert.equal(refused.input, 'not_sent')
+    const alone = await session.observe({ by: 'testId', value: 'second' })
+    assert.ok(alone.ok)
+    const only = alone.look.elements[0]?.ref
+    assert.ok(only !== undefined)
+    const given = await session.act({ kind: 'setInputFiles', ref: only, files: [join(folder, 'report.pdf')] })
+    assert.ok(given.result.ok, given.result.ok ? '' : given.result.failure.message)
+    assert.deepEqual(given.locator, { by: 'testId', value: 'second' })
+    assert.deepEqual(page.given, [{ to: 'second', paths: [join(folder, 'report.pdf')] }])
   })
 
   test('a driver that gives a page no files is refused by name with its engine, before any path is read', async (t) => {

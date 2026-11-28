@@ -16,6 +16,7 @@ import type {
   PageDownload,
   PageNavigation,
   PageReading,
+  RequestResult,
   TextQuery,
   TreeNodeIdentity,
   WebRuntimeIdentity,
@@ -24,8 +25,10 @@ import type { UnwaitedDialog } from '../../src/browser/dialogs.ts'
 import type { DiagnosticCollection, DiagnosticSink } from '../../src/diagnostics/observations.ts'
 import type { CaptureAvailability, CaptureStart, CaptureStats, FrameSource, StartCapture } from '../../src/media/capture.ts'
 import type { CommandResult, Observation } from '../../src/protocol/commands.ts'
+import type { Emulation } from '../../src/protocol/emulation.ts'
 import type { Failure } from '../../src/protocol/failures.ts'
 import type { FileRecord } from '../../src/protocol/files.ts'
+import type { FrameOptions } from '../../src/protocol/frame-options.ts'
 import type { RecordIdentity } from '../../src/protocol/identity.ts'
 import type { LayoutLook } from '../../src/protocol/layout.ts'
 import type { FrameRecipe, LocatorRecipe } from '../../src/protocol/locator.ts'
@@ -101,6 +104,10 @@ export type AgentFakeOptions = {
   files?: boolean
   /** With `files`, pages refuse every download for this reason, as an Electron window in a session of its own does. */
   downloadsRefused?: Failure
+  /** A passed click and hover say the pointer went to this point of the viewport, as Chrome's driver says. */
+  pointsAt?: { x: number; y: number }
+  /** Pages change their screen once open and take one frame as asked, as Chromium's do, and key their elements. */
+  screen?: boolean
 }
 
 /**
@@ -322,6 +329,10 @@ export class AgentFakePage implements OwnedPage {
         return { ok: true, kind: 'observe', observation: this.#observe(command.locator), changes: this.changes, ...this.facts() }
       case 'observePage':
         return { ok: true, kind: 'observePage', observation: { url: this.url ?? null, title: '' }, changes: this.changes }
+      // A press at a point finds no element; the pointer goes where it was sent, as Chrome's driver says it went.
+      case 'clickAt':
+        this.changes += 1
+        return { ok: true, kind: 'clickAt', point: { x: command.x, y: command.y } }
       case 'observeLayout':
         if (this.layout === undefined) return { ok: false, failure: { class: 'unsupported', message: 'The fake page cannot observeLayout.' } }
         return { ok: true, kind: 'observeLayout', observation: structuredClone(this.layout), changes: this.changes, ...this.facts() }
@@ -363,6 +374,8 @@ export class AgentFakePage implements OwnedPage {
     }
     if (command.kind === 'select' || command.kind === 'check' || command.kind === 'uncheck') return { ok: true, kind: command.kind, changed: true }
     if (element?.testId === 'sign-in') this.cookies = [{ name: 'session', value: `signed-in-${this.browser.pages.indexOf(this)}`, domain: '127.0.0.1', path: '/', expires: -1, httpOnly: true, secure: false }]
+    const { pointsAt } = this.browser.options
+    if ((command.kind === 'click' || command.kind === 'hover') && pointsAt !== undefined) return { ok: true, kind: command.kind, point: { x: pointsAt.x, y: pointsAt.y } }
     return { ok: true, kind: command.kind }
   }
 
@@ -480,6 +493,32 @@ export class AgentKeyedPage extends AgentFakePage implements ElementIdentity {
   async dispatchTo(command: BrowserCommand, key: string, timeoutMs: number, signal?: AbortSignal): Promise<DispatchedCommand> {
     const result = await this.run(command, timeoutMs, signal, key)
     return { result, input: inputOf(result) }
+  }
+}
+
+/** The first bytes of a PNG and of a JPEG, which is all a fake frame holds. */
+export const fakePng: Uint8Array = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+export const fakeJpeg: Uint8Array = new Uint8Array([0xff, 0xd8, 0xff, 0xe0])
+
+/**
+ * A keyed page whose driver gives an open page a new screen and takes one frame as asked, as Chromium's does: each
+ * screen it was given and each frame's options are kept, and `screenRefusal`, when set, refuses the next screens as the
+ * driver refuses another user agent or touch screen.
+ */
+export class AgentScreenPage extends AgentKeyedPage {
+  readonly screens: Emulation[] = []
+  readonly framesTaken: FrameOptions[] = []
+  screenRefusal: Failure | undefined
+
+  async setEmulation(emulation: Emulation): Promise<RequestResult> {
+    if (this.screenRefusal !== undefined) return { ok: false, failure: this.screenRefusal }
+    this.screens.push(emulation)
+    return { ok: true }
+  }
+
+  async takeFrame(options: FrameOptions): Promise<Uint8Array> {
+    this.framesTaken.push(options)
+    return options.format === 'png' ? fakePng : fakeJpeg
   }
 }
 
@@ -662,6 +701,7 @@ export class AgentFakeBrowser implements OwnedBrowser {
 
   #pageFor(options: NewPageOptions): AgentFakePage {
     if (this.options.tree === true) return new AgentTreePage(this, options)
+    if (this.options.screen === true) return new AgentScreenPage(this, options)
     if (this.options.identity === true) return new AgentKeyedPage(this, options)
     if (this.options.frameSource === true) return new AgentFramedPage(this, options)
     if (this.options.diagnostics === true) return new AgentDiagnosedPage(this, options)

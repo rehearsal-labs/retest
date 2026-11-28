@@ -5,8 +5,10 @@ import type { LoadedSecret } from '../config/loaded.ts'
 import type { CaptureAvailability, CaptureStart, CaptureStats, FrameSource, StartCapture } from '../media/capture.ts'
 import type { CommandResult, Observation, PageCommand } from '../protocol/commands.ts'
 import type { DialogAnswered, DialogType } from '../protocol/dialogs.ts'
+import type { Emulation } from '../protocol/emulation.ts'
 import type { Failure } from '../protocol/failures.ts'
 import type { FileRecord } from '../protocol/files.ts'
+import type { FrameOptions } from '../protocol/frame-options.ts'
 import type { HostCheck, HostCheckRecord } from '../protocol/host-check.ts'
 import type { RecordIdentity } from '../protocol/identity.ts'
 import type { LayoutLook } from '../protocol/layout.ts'
@@ -16,7 +18,6 @@ import type { PageFacts } from '../protocol/page-facts.ts'
 import type { SecretRef } from '../protocol/secret.ts'
 import type { StorageState } from '../protocol/storage-state.ts'
 import type { ResolvedSecret } from '../runner/contract.ts'
-import type { FilesPage, ResolvedFiles } from '../runner/files.ts'
 import type { Requirement } from '../runner/fingerprint.ts'
 import type { Redactor } from '../runner/redactor.ts'
 import type { ResourceLease } from '../runner/resources.ts'
@@ -36,6 +37,7 @@ import { describeCommand, pageCommandSchema } from '../protocol/commands.ts'
 import { unwaitedDialogMessage, withDialogWords } from '../protocol/dialogs.ts'
 import { errorMessage, failure, failureSchema } from '../protocol/failures.ts'
 import { inputFilesProblem } from '../protocol/files.ts'
+import { frameOptionsProblem } from '../protocol/frame-options.ts'
 import { parseKey } from '../protocol/keys.ts'
 import { describeLocator, everyStep, locatorProblem, locatorRecipeSchema } from '../protocol/locator.ts'
 import { isName } from '../protocol/names.ts'
@@ -44,8 +46,9 @@ import { describeValue, isArray, isPlainObject, parse, s } from '../protocol/sch
 import { scrollProblem } from '../protocol/scroll-delta.ts'
 import { maxTimeout } from '../protocol/timeouts.ts'
 import { originOf, readOrigin } from '../protocol/url.ts'
+import { clickPointProblem } from '../protocol/viewport-point.ts'
 import { bounded } from '../runner/bounded.ts'
-import { AttemptFiles } from '../runner/files.ts'
+import { readFilePath } from '../runner/files.ts'
 import { readSecret, SecretFiller } from '../runner/secrets.ts'
 import { timerMs } from '../runner/timer.ts'
 import { checkIdentity, recordedCheck, runPageCheck } from './checks.ts'
@@ -53,6 +56,9 @@ import { hasElementIdentity, hasTreeNodeIdentity, keepsPlace } from './identity.
 import { changedMatches, describeElementRef, elementRecipe, isElementRef, sameMatches, SessionLooks } from './looks.ts'
 import { nestedTree, treeElements } from './page-tree.ts'
 import { durableRecipeProblem, framedRecipeProblem, keyedRecipeProblem, oneReadRecipeProblem, otherFramesProblem, treeRecipeProblem } from './recipes.ts'
+import { emulationProblems } from './screen.ts'
+
+export type { FrameOptions } from '../protocol/frame-options.ts'
 
 // One agent session: an isolated browser context and its page, held for one owner on one named target and engine, with
 // a lease through the same resources table and session budget a test attempt draws on. It takes the commands a test's
@@ -70,15 +76,18 @@ export type Placing = Locating | { readonly locator?: undefined; readonly ref?: 
 
 /**
  * An action an agent sends: the commands a test's page takes, each with a durable `locator` or a look's `ref` where it
- * acts on an element. `fill` types text, or a secret the host holds, by name. `setInputFiles` gives a file input the
- * files at `files`, absolute paths on this machine, in place of those it held, and an empty list clears it.
- * `chooseFiles` clicks the element and gives the file picker that click opens the files at `files`. Looks are
- * `observe`, `observePage`, `observeTree` and `observeLayout`.
+ * acts on an element. `click` with `clickCount: 2` is a double click. `clickAt` presses at a point of the viewport, `x`
+ * and `y` CSS pixels from its top left corner, whatever the page draws there, and names no element. `fill` types text,
+ * or a secret the host holds, by name. `setInputFiles` gives a file input the files at `files`, absolute paths on this
+ * machine, in place of those it held, and an empty list clears it. `chooseFiles` clicks the element and gives the file
+ * picker that click opens the files at `files`. Looks are `observe`, `observePage`, `observeTree` and `observeLayout`.
  */
 export type AgentCommand =
   | { readonly kind: 'goto'; readonly url: string }
   | { readonly kind: 'reload' | 'goBack' | 'goForward' }
-  | ({ readonly kind: 'click' | 'hover' | 'check' | 'uncheck' } & Locating)
+  | ({ readonly kind: 'click'; readonly clickCount?: 2 } & Locating)
+  | { readonly kind: 'clickAt'; readonly x: number; readonly y: number; readonly clickCount?: 2 }
+  | ({ readonly kind: 'hover' | 'check' | 'uncheck' } & Locating)
   | ({ readonly kind: 'fill'; readonly value: string | SecretRef } & Locating)
   | ({ readonly kind: 'select'; readonly choices: readonly OptionChoiceRecord[]; readonly multiple?: true } & Locating)
   | ({ readonly kind: 'press'; readonly key: string } & Placing)
@@ -179,19 +188,24 @@ export type AgentState = { readonly storage: StorageState; readonly savedFrom: s
 
 export type AgentSavedState = { readonly ok: true; readonly state: AgentState } | { readonly ok: false; readonly failure: Failure }
 
-/** One frame of the page, as the driver encoded it, never decoded: a PNG, the session, and when it was taken. */
-export type AgentFrame = { readonly bytes: Uint8Array; readonly format: 'png'; readonly sessionId: string; readonly capturedAt: string }
+/**
+ * One frame of the page, as the driver encoded it, never decoded: its bytes, `format`, which says what they are, a PNG
+ * or a JPEG, the session, and when it was taken.
+ */
+export type AgentFrame = { readonly bytes: Uint8Array; readonly format: 'png' | 'jpeg'; readonly sessionId: string; readonly capturedAt: string }
 
 export type AgentFramed = { readonly ok: true; readonly frame: AgentFrame } | { readonly ok: false; readonly failure: Failure }
 
 export type AgentFrameSource = { readonly ok: true; readonly source: FrameSource } | { readonly ok: false; readonly failure: Failure }
 
 /**
- * How a live frame source encodes its frames: `format`, `jpeg` unless `png` is asked; `quality`, a whole number from 0 to
- * 100, for a JPEG, the browser's own when left out; and `maxWidth`, the most pixels wide a frame may be, the page's
- * proportions kept, as wide as the page when left out. Chrome's driver encodes as asked; another refuses each by name.
+ * What `frame()` takes: a time shorter than the session's budget, and how the one frame is encoded, read as a live frame
+ * source reads its own `FrameOptions`. With no format, quality or width, the frame is the page's PNG, as it always was.
  */
-export type FrameOptions = { readonly format?: 'png' | 'jpeg'; readonly quality?: number; readonly maxWidth?: number }
+export type AgentFrameOptions = CallOptions & FrameOptions
+
+/** How a new screen for the session's page went: taken, or refused with why, and nothing changed. */
+export type AgentScreenSet = { readonly ok: true } | { readonly ok: false; readonly failure: Failure }
 
 export type AgentDiagnosed = { readonly ok: true; readonly diagnostics: AgentDiagnostics } | { readonly ok: false; readonly failure: Failure }
 
@@ -303,16 +317,8 @@ type Choosing = {
 // How long a command stopped by the session's end has to answer before the session closes its context anyway.
 const answerGraceMs = 1000
 
-const frameOptionsSchema = s.object({
-  format: s.optional(s.enum(['png', 'jpeg'])),
-  quality: s.optional(s.number({ integer: true, min: 0 })),
-  maxWidth: s.optional(s.number({ integer: true, min: 1 })),
-})
-// The best quality a JPEG can be asked for, as Chrome's screencast takes it.
-const bestQuality = 100
-
 // The commands an agent acts with; the looks have calls of their own.
-const actionKinds: ReadonlySet<string> = new Set(['goto', 'reload', 'goBack', 'goForward', 'fill', 'click', 'hover', 'press', 'select', 'check', 'uncheck', 'scroll', 'setInputFiles', 'chooseFiles'])
+const actionKinds: ReadonlySet<string> = new Set(['goto', 'reload', 'goBack', 'goForward', 'fill', 'click', 'clickAt', 'hover', 'press', 'select', 'check', 'uncheck', 'scroll', 'setInputFiles', 'chooseFiles'])
 const navigationKinds: ReadonlySet<string> = new Set(['goto', 'reload', 'goBack', 'goForward'])
 // The actions that may name an element, and so may take a reference in place of a locator.
 const elementKinds: ReadonlySet<string> = new Set(['fill', 'click', 'hover', 'press', 'select', 'check', 'uncheck', 'scroll', 'setInputFiles', 'chooseFiles'])
@@ -573,17 +579,18 @@ export class AgentSession {
    * read again: a reference of another session, of a look this session no longer keeps, from an earlier document, or
    * whose look no longer matches the page is refused, and nothing is sent. On a driver that pins elements the action
    * goes only to the node the look listed; on one that cannot, a reference acts only when its look listed that one
-   * element, through the look's own locator, and one of several elements or a place is refused by name. The paths of
-   * `setInputFiles` and `chooseFiles` are checked as the runner checks a test's before anything is sent, and one with no
-   * file at it is refused, naming it. `setInputFiles` takes a durable locator only, since no driver holds a file input to
-   * the element a look listed yet. `chooseFiles` arms the page for a file picker, clicks, and gives the picker that click
-   * opens the files, within the action's one budget; one that opens none fails with its click sent.
+   * element, through the look's own locator, and one of several elements or a place is refused by name. A double click
+   * and `setInputFiles` follow the same rules. `clickAt` names no element, so it takes neither a locator nor a
+   * reference, and its answer names no recipe. The paths of `setInputFiles` and `chooseFiles` are checked as the runner
+   * checks a test's before anything is sent, and one with no file at it is refused, naming it. `chooseFiles` arms the
+   * page for a file picker, clicks, and gives the picker that click opens the files, within the action's one budget; one
+   * that opens none fails with its click sent. A passed click, click at a point, tap or hover keeps the `point` the
+   * driver gives, unchanged.
    */
   act(command: AgentCommand, options: CallOptions = {}): Promise<AgentAction> {
     return this.#inLane<AgentAction>('act', (problem) => ({ result: { ok: false, failure: problem }, input: 'not_sent' }), async (signal) => {
       const read = readCommand(command)
       if (!read.ok) return notSent(this.#host.redactor.redactFailure(read.failure))
-      if (read.ref !== undefined && read.files?.method === 'setInputFiles') return notSent(unpinnedFiles(read.ref))
       const given = read.files === undefined ? undefined : this.#checkedFiles(read.files)
       if (given !== undefined && !given.ok) return notSent(given.failure)
       const budget = navigationKinds.has(read.command.kind) ? this.#host.timeouts.navigation : this.#host.timeouts.action
@@ -617,9 +624,8 @@ export class AgentSession {
   #checkedFiles({ method, records }: GivenFiles): CheckedFiles | { readonly ok: false; readonly failure: Failure } {
     if (this.#page.files === undefined) return { ok: false, failure: this.#noFiles() }
     const problem = inputFilesProblem(records, method)
-    const staged = problem === undefined ? stagedPaths(records, method) : { ok: false as const, failure: problem }
-    if (!staged.ok) return { ok: false, failure: this.#host.redactor.redactFailure(staged.failure) }
-    return { ok: true, paths: staged.paths, mimeTypes: staged.mimeTypes }
+    const checked = problem === undefined ? checkedPaths(records, method) : { ok: false as const, failure: problem }
+    return checked.ok ? checked : { ok: false, failure: this.#host.redactor.redactFailure(checked.failure) }
   }
 
   #noFiles(): Failure {
@@ -745,15 +751,34 @@ export class AgentSession {
     })
   }
 
-  /** One frame of the page, a PNG exactly as the driver encoded it, taken beside any other call. Sends no input. */
-  async frame(options: CallOptions = {}): Promise<AgentFramed> {
+  /**
+   * One frame of the page, exactly as the driver encoded it, taken beside any other call. Sends no input. With no format,
+   * quality or width it is the page's PNG, as it always was. With any of them it is encoded as asked, the options read
+   * as `frameSource` reads its own: a JPEG unless `format: 'png'`, at `quality` for a JPEG, and no wider than `maxWidth`
+   * pixels, the page's proportions kept. Options Retest cannot read are refused before the page is asked, and a driver
+   * that cannot encode one frame as asked refuses them by name. `format` says what the bytes are.
+   */
+  async frame(options: AgentFrameOptions = {}): Promise<AgentFramed> {
     const refusal = this.#refusal()
     if (refusal !== undefined) return { ok: false, failure: this.#host.redactor.redactFailure(refusal) }
     this.#renewLease()
+    const { timeoutMs: _timeoutMs, ...encoding } = options
+    const asked = frameOptionsProblem(encoding)
+    if (!asked.ok) return { ok: false, failure: asked.failure }
+    const wanted = asked.options
     const timeoutMs = this.#budget(this.#host.timeouts.action, options)
-    const shot = await bounded(this.#page.screenshot(timeoutMs), timerMs(timeoutMs + answerGraceMs))
+    const page = this.#page
+    let taking: Promise<Uint8Array>
+    if (wanted === undefined) taking = page.screenshot(timeoutMs)
+    else if (page.takeFrame === undefined) {
+      const message = `The ${this.engine} driver takes one frame as a PNG of the page only, so Retest took none in another format, quality or width. Leave the options out on this engine.`
+      return { ok: false, failure: { ...failure('unsupported', message), details: { engine: this.engine } } }
+    } else taking = page.takeFrame(wanted, timeoutMs)
+    // A frame that asks for nothing is the screenshot's PNG; any other is a JPEG unless it asks for a PNG.
+    const format = wanted === undefined ? 'png' : (wanted.format ?? 'jpeg')
+    const shot = await bounded(taking, timerMs(timeoutMs + answerGraceMs))
     this.#renewLease()
-    if (shot.status === 'done') return { ok: true, frame: { bytes: shot.value, format: 'png', sessionId: this.sessionId, capturedAt: new Date().toISOString() } }
+    if (shot.status === 'done') return { ok: true, frame: { bytes: shot.value, format, sessionId: this.sessionId, capturedAt: new Date().toISOString() } }
     if (shot.status === 'failed') return { ok: false, failure: this.#host.redactor.redactFailure(thrownFailure(shot.error, `Session ${this.sessionId} could not capture its page`)) }
     return { ok: false, failure: failure('timeout', `Session ${this.sessionId} did not capture its page within ${timeoutMs} ms.`) }
   }
@@ -795,6 +820,41 @@ export class AgentSession {
     this.#liveSource = source
     this.#sources.add(source)
     return { ok: true, source }
+  }
+
+  /**
+   * Gives the session's page a new screen, as an action does, with the session to itself: a viewport, a pixel ratio and
+   * a mobile layout, read as an open request's `emulation` is, and applied as opening the page applies one, so the next
+   * look reads the new viewport. The page keeps the user agent and the touch screen it opened with, and the driver
+   * refuses another by name. It sends no input and keeps the document, so a reference from a look taken before is held
+   * to the rules every reference is: one whose element the new layout took from its place is refused as `changed`, and
+   * one whose element is still there acts as before. Refused by name on a driver that cannot change an open page's
+   * screen. Its time is the action budget, or a shorter `timeoutMs`.
+   *
+   * @example await session.setEmulation({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, touch: false, isMobile: true })
+   */
+  setEmulation(emulation: Emulation, options: CallOptions = {}): Promise<AgentScreenSet> {
+    return this.#inLane<AgentScreenSet>('act', (problem) => ({ ok: false, failure: problem }), async (signal) => {
+      const problems = emulationProblems(emulation)
+      if (problems.length > 0) {
+        const message = problems.length === 1 ? `setEmulation: ${problems[0]}.` : `setEmulation has ${problems.length} problems:\n${problems.map((each) => `  ${each}`).join('\n')}`
+        return { ok: false, failure: { ...failure('usage', message), details: { inputSent: false } } }
+      }
+      const page = this.#page
+      if (page.setEmulation === undefined) {
+        const message = `The ${this.engine} driver cannot change the screen of a page that is open, so Retest sent nothing. Open a session with the screen in emulation.`
+        return { ok: false, failure: { ...failure('unsupported', message), details: { engine: this.engine, inputSent: false } } }
+      }
+      // A copy, so a caller that changes its own object meanwhile changes nothing here.
+      const screen = structuredClone(emulation)
+      const timeoutMs = this.#budget(this.#host.timeouts.action, options)
+      const stopped = new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }))
+      const set = await bounded(page.setEmulation(screen, timeoutMs), timerMs(timeoutMs + answerGraceMs), stopped)
+      if (set.status === 'done') return set.value.ok ? { ok: true } : { ok: false, failure: this.#host.redactor.redactFailure(set.value.failure) }
+      if (set.status === 'stopped') return { ok: false, failure: abortReason(signal) }
+      if (set.status === 'failed') return { ok: false, failure: this.#host.redactor.redactFailure(thrownFailure(set.error, `Session ${this.sessionId} could not change the screen of its page`)) }
+      return { ok: false, failure: failure('timeout', `Session ${this.sessionId} did not change the screen of its page within ${timeoutMs} ms.`) }
+    })
   }
 
   /**
@@ -1388,11 +1448,14 @@ export class AgentSession {
 /**
  * Reads an action as an agent sent it, from JSON as much as from code: one of the commands a test's page takes, with a
  * durable `locator` or a look's `ref` where it acts on an element, never both. The rest is read against the page
- * command schema, so an action an agent sends is a command a test could send. `setInputFiles` and `chooseFiles` take
- * `files`, a list of absolute paths, which come back in `files`, each path beside its own folder: `setInputFiles` as the
- * test's command of that name, and `chooseFiles` as the click that opens the picker.
+ * command schema, so an action an agent sends is a command a test could send. `click` takes `clickCount: 2` for a
+ * double click. `clickAt` takes a point, `x` and `y`, and neither a locator nor a reference, each refused by name.
+ * `setInputFiles` and `chooseFiles` take `files`, a list of absolute paths, which come back in `files`, each path beside
+ * its own folder: `setInputFiles` as the test's command of that name, and `chooseFiles` as the click that opens the
+ * picker, which clicks once.
  *
  * @example readCommand({ kind: 'click', ref: { sessionId: 'a:b', observationId: 'o1', element: 0 } }).ok // true
+ * @example readCommand({ kind: 'clickAt', x: 120, y: 48, clickCount: 2 }).ok // true
  * @example readCommand({ kind: 'chooseFiles', locator: { by: 'role', role: 'button', name: 'Upload' }, files: ['/tmp/a.pdf'] }).files?.method // 'chooseFiles'
  */
 export function readCommand(value: unknown): { ok: true; command: PageCommand; ref?: ElementRef; files?: GivenFiles } | { ok: false; failure: Failure } {
@@ -1405,6 +1468,14 @@ export function readCommand(value: unknown): { ok: true; command: PageCommand; r
   if (ref !== undefined && !elementKinds.has(kind)) return { ok: false, failure: failure('usage', `${kind} acts on no element, so it takes no reference.`) }
   if (ref !== undefined && rest['locator'] !== undefined) return { ok: false, failure: failure('usage', 'An action names its element by a locator or by a reference, not both.') }
   if (ref !== undefined && !isElementRef(ref)) return { ok: false, failure: failure('usage', 'An element reference is { sessionId, observationId, element }, as a look hands it out.') }
+  if (kind === 'clickAt') {
+    if (rest['locator'] !== undefined) return { ok: false, failure: { ...failure('usage', 'clickAt presses at a point of the viewport and names no element, so it takes no locator. Click an element with click.'), details: { inputSent: false } } }
+    const { x, y } = rest
+    // The page command schema would refuse a point below 0 too, in words that say less.
+    const misplaced = typeof x === 'number' && typeof y === 'number' ? clickPointProblem({ x, y }) : undefined
+    if (misplaced !== undefined) return { ok: false, failure: misplaced }
+  }
+  if (kind === 'chooseFiles' && rest['clickCount'] !== undefined) return { ok: false, failure: { ...failure('usage', 'chooseFiles clicks once to open a file picker, so it takes no clickCount.'), details: { inputSent: false } } }
   const given = kind === 'setInputFiles' || kind === 'chooseFiles' ? readGivenFiles(kind, rest['files']) : undefined
   if (given !== undefined && !given.ok) return given
   const { files: _files, ...others } = rest
@@ -1431,18 +1502,16 @@ function readGivenFiles(method: GivenFiles['method'], files: unknown): { ok: tru
   return { ok: true, files: { method, records } }
 }
 
-// The runner's own check of a test's paths, through the files of an attempt that keeps none: each path read against
-// its folder, and refused unless a file is there. Only paths reach it, never a file given by content, so the folder an
-// attempt writes those to is never used, and none is named.
-function stagedPaths(records: GivenFiles['records'], method: string): ResolvedFiles {
-  const attempt = new AttemptFiles({ pages: new Map<string, FilesPage>(), runFolder: '', testId: 'agent', attemptId: 'agent', emit: () => undefined })
-  return attempt.stage(records, method)
-}
-
-// The refusal of a reference for `setInputFiles`: the pin that holds a click to its element reaches no file input yet.
-function unpinnedFiles(ref: ElementRef): Failure {
-  const message = `${describeElementRef(ref)} names an element of a look, and no driver holds a file input to the one element a look listed yet, so the files could reach another input. Retest sent nothing. Name the input by a durable locator, or send chooseFiles with the reference, which clicks that very element and gives its picker the files.`
-  return { ...failure('usage', message), details: { refused: 'unpinned', ref: `${ref.observationId}.e${ref.element}`, sessionId: ref.sessionId, inputSent: false } }
+// The runner's own check of a test's paths: each read against its folder, and refused, naming it, unless a file is there.
+// The first refused stops the rest, as a test's does. An agent gives no file by content, so no file has a type named.
+function checkedPaths(records: GivenFiles['records'], method: string): CheckedFiles | { readonly ok: false; readonly failure: Failure } {
+  const paths: string[] = []
+  for (const record of records) {
+    const read = readFilePath(record, method)
+    if (!read.ok) return read
+    paths.push(read.path)
+  }
+  return { ok: true, paths, mimeTypes: paths.map(() => null) }
 }
 
 // A layout look's request, read as JSON would come, whatever its type says: locators only, `other` beside `locator`.
@@ -1474,6 +1543,7 @@ export function withLocator(command: PageCommand, locator: LocatorRecipe): PageC
     case 'press':
     case 'scroll':
     case 'swipe':
+    case 'setInputFiles':
     case 'observe':
       return { ...command, locator }
     default:
@@ -1491,6 +1561,7 @@ function commandProblem(command: PageCommand): Failure | undefined {
   }
   if (command.kind === 'select') return selectCommandProblem(command)
   if (command.kind === 'scroll') return scrollProblem(command)
+  if (command.kind === 'clickAt') return clickPointProblem(command)
   return undefined
 }
 
@@ -1624,17 +1695,6 @@ function testsValue(selector: string): boolean {
   // The end of the text closes an attribute selector too, as CSS reads `input[value` as `input[value]`.
   const valueAttribute = /\[\s*(?:[^\]|]*\|)?value\s*(?:[~|^$*]?=|\]|$)/i
   return [selector, uncommented(selector), unescaped(uncommented(selector)), uncommented(unescaped(selector))].some((read) => valueAttribute.test(read))
-}
-
-// Frame options as the driver takes them, or undefined when none were asked for, or why they cannot be.
-function frameOptionsProblem(options: unknown): { ok: true; options?: ChromiumCaptureOptions } | { ok: false; failure: Failure } {
-  const parsed = parse(frameOptionsSchema, options)
-  if (!parsed.ok) return { ok: false, failure: failure('usage', `Frame options are { format?, quality?, maxWidth? }: ${parsed.issues.map((issue) => `${issue.path} ${issue.message}`).join('; ')}.`) }
-  const { format, quality, maxWidth } = parsed.value
-  if (quality !== undefined && quality > bestQuality) return { ok: false, failure: failure('usage', `A frame's quality is a whole number from 0 to ${bestQuality}, received ${quality}.`) }
-  if (quality !== undefined && format === 'png') return { ok: false, failure: failure('usage', "A frame's quality is a JPEG's; a PNG takes none.") }
-  if (format === undefined && quality === undefined && maxWidth === undefined) return { ok: true }
-  return { ok: true, options: { ...(format === undefined ? {} : { format }), ...(quality === undefined ? {} : { quality }), ...(maxWidth === undefined ? {} : { maxWidth }) } }
 }
 
 // The looks an agent session sends, which send no input.

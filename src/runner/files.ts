@@ -100,10 +100,9 @@ export class AttemptFiles {
     const mimeTypes: (string | null)[] = []
     for (const file of files) {
       if ('path' in file) {
-        const path = resolve(file.folder, file.path)
-        const problem = fileProblem(path)
-        if (problem !== undefined) return { ok: false, failure: { ...failure('usage', `${method}() ${problem}`), details: { path, inputSent: false } } }
-        paths.push(path)
+        const read = readFilePath(file, method)
+        if (!read.ok) return read
+        paths.push(read.path)
         mimeTypes.push(null)
         continue
       }
@@ -339,6 +338,20 @@ function downloadAddress(url: string): string {
 
 function describeProgress({ receivedBytes, totalBytes }: { receivedBytes: number; totalBytes: number }): string {
   return totalBytes > 0 ? `${receivedBytes} of ${totalBytes} bytes` : `${receivedBytes} bytes`
+}
+
+/**
+ * A path a test gave an input, read against `folder`, the folder of the file that made the call, as an import is: the
+ * absolute path of the file at it, or the `usage` failure, naming the path, of one with no file at it or a folder at it.
+ * `method` names the call in the failure. An agent session reads the paths it is given the same way.
+ *
+ * @example readFilePath({ path: './missing.pdf', folder: '/work/tests' }, 'setInputFiles') // { ok: false, failure: { class: 'usage', message: 'setInputFiles() found no file at /work/tests/missing.pdf.', details: { path: '/work/tests/missing.pdf', inputSent: false } } }
+ */
+export function readFilePath(file: { readonly path: string; readonly folder: string }, method: string): { ok: true; path: string } | { ok: false; failure: Failure } {
+  const path = resolve(file.folder, file.path)
+  const problem = fileProblem(path)
+  if (problem !== undefined) return { ok: false, failure: { ...failure('usage', `${method}() ${problem}`), details: { path, inputSent: false } } }
+  return { ok: true, path }
 }
 
 function fileProblem(path: string): string | undefined {

@@ -16,10 +16,11 @@ import { BrowserError } from './browser-error.ts'
 import { CdpProtocolError, CdpTimeoutError } from './cdp/errors.ts'
 import { readProtocol, request, sendOptions } from './cdp-results.ts'
 import { documentFactsSchema, pageFactsOf } from './document-facts.ts'
+import { pinnedKey } from './element-queries.ts'
 import { isGoneContext, worldName } from './isolated-world.ts'
 import { locatorArguments } from './locate.ts'
 import { originAndPath } from './page-url.ts'
-import { locatorHelpers, pageFactsFunction } from './page-scripts.ts'
+import { locatorHelpers, pageFactsFunction, pinnedReadHelper } from './page-scripts.ts'
 
 // File inputs, and the operating system's file picker, on a Chromium page. Files reach an input through
 // DOM.setFileInputFiles, which sets them as a person's choice in the picker would and fires the input's own `input` and
@@ -40,7 +41,10 @@ const fileSchema = s.object({ name: s.string(), size: s.number({ integer: true, 
 // or null when no change came; the files it holds once the page's own listeners ran; and the page it is on.
 const readBackSchema = s.object({ heard: s.nullable(s.array(fileSchema)), held: s.array(fileSchema), page: documentFactsSchema })
 
-/** One look for `setInputFiles`: the one element, ready, and whether it takes several files; or why not yet, or not at all. */
+/**
+ * One look for `setInputFiles`: the one element, ready, and whether it takes several files; or why not yet, or not at
+ * all. `moved` is a look pinned to one node whose locator's one match is another node.
+ */
 type Readiness =
   | { status: 'ready'; multiple: boolean }
   | { status: 'missing'; empty: EmptyStep | null }
@@ -49,6 +53,7 @@ type Readiness =
   | { status: 'unsupported'; element: string }
   | { status: 'invalid'; step: number; message: string }
   | { status: 'shadow'; host: string }
+  | { status: 'moved' }
 
 const readinessSchema: Schema<Readiness> = s.discriminatedUnion('status', [
   s.object({ status: s.literal('ready'), multiple: s.boolean() }),
@@ -58,13 +63,19 @@ const readinessSchema: Schema<Readiness> = s.discriminatedUnion('status', [
   s.object({ status: s.literal('unsupported'), element: s.string() }),
   s.object({ status: s.literal('invalid'), step: s.number({ integer: true, min: 0 }), message: s.string() }),
   s.object({ status: s.literal('shadow'), host: s.string() }),
+  s.object({ status: s.literal('moved') }),
 ])
 
-// Finds the one element, takes the control a label names in its place, as a click on the label would reach, and checks
-// it is an enabled file input. It need not be visible: an upload input is often hidden behind a button of the page's
-// own. A ready input is held in Retest's world, which the page cannot reach, for the call that takes it next.
-const inputFilesFunction = `function readyForFiles(query, ...elements) {
+/**
+ * Finds the one element, takes the control a label names in its place, as a click on the label would reach, and checks
+ * it is an enabled file input. It need not be visible: an upload input is often hidden behind a button of the page's
+ * own. A ready input is held in Retest's world, which the page cannot reach, for the call that takes it next. A query
+ * pinned to one node (`query.element`, the key a keyed look gave it) answers `moved` when its one match is another
+ * node, checked as the match the look keyed, before a label gives way to its control.
+ */
+export const inputFilesFunction: string = `function readyForFiles(query, ...elements) {
   ${locatorHelpers}
+  ${pinnedReadHelper}
   const resolved = resolve(query, elements)
   if (resolved.invalid !== null) return { status: 'invalid', ...resolved.invalid }
   if (typeof resolved.shadow === 'string') return { status: 'shadow', host: resolved.shadow }
@@ -72,6 +83,7 @@ const inputFilesFunction = `function readyForFiles(query, ...elements) {
   if (found.length === 0) return { status: 'missing', empty: resolved.empty }
   if (found.length > 1) return { status: 'ambiguous', count: found.length }
   const [first] = found
+  if (!pinnedIn(query, first)) return { status: 'moved' }
   const element = first instanceof HTMLLabelElement && first.control !== null ? first.control : first
   if (!(element instanceof HTMLInputElement) || element.type !== 'file') {
     const shown = element instanceof HTMLInputElement ? describe(element).replace('<input', '<input type="' + element.type + '"') : describe(element)
@@ -348,7 +360,8 @@ type Looked = (Extract<Readiness, { status: 'ready' }> & { context: number }) | 
 // A look that times out keeps the reason of the look before it, and the loop looks again until the deadline.
 async function lookFor(world: IsolatedWorld, locator: LocatorRecipe, deadline: Deadline, last: Unready): Promise<Looked> {
   try {
-    const { value, context } = await world.enter(inputFilesFunction, locatorArguments(locator, []), readinessSchema, deadline)
+    // Inside a driver's `dispatchTo`, the look is held to the node the action is pinned to.
+    const { value, context } = await world.enter(inputFilesFunction, locatorArguments(locator, [], pinnedKey()), readinessSchema, deadline)
     return value.status === 'ready' ? { ...value, context } : value
   } catch (error) {
     if (error instanceof CdpTimeoutError) return last
@@ -422,8 +435,16 @@ function releaseGroup(session: CdpSession, objectGroup: string): void {
 }
 
 // A look that settles the command as a failure at once: what it finds can never take the files.
-function settledFailure(looked: Extract<Readiness, { status: 'ambiguous' | 'unsupported' | 'invalid' | 'shadow' }>, locator: LocatorRecipe, described: string): Failure {
+function settledFailure(looked: Extract<Readiness, { status: 'ambiguous' | 'unsupported' | 'invalid' | 'shadow' | 'moved' }>, locator: LocatorRecipe, described: string): Failure {
   switch (looked.status) {
+    // Waiting cannot bring the pinned node back to the locator's match in any way Retest could tell from another taking
+    // its place, so it fails at once, as every pinned action does.
+    case 'moved':
+      return {
+        class: 'not_actionable',
+        message: `Could not ${described}: it finds another element than the one Retest was asked to give files, which the page moved or replaced, and Retest gave it none.`,
+        details: { refused: 'moved', inputSent: false },
+      }
     case 'ambiguous':
       return { class: 'ambiguous', message: `Could not ${described}: it matches ${looked.count} elements, and a locator must match exactly one. Retest gave none of them files.`, details: { count: looked.count } }
     case 'unsupported': {

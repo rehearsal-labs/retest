@@ -88,6 +88,15 @@ export class FakeInput extends FakeElement {
   }
 }
 
+/** A `<label>` and the control it names, which a page function takes in the label's place. */
+export class FakeLabel extends FakeElement {
+  control: FakeElement | null = null
+
+  constructor(document: FakeDocument, attributes: Record<string, string>) {
+    super(document, 'label', attributes)
+  }
+}
+
 export class FakeOption extends FakeElement {
   label: string
   value: string
@@ -232,6 +241,7 @@ export function fakePage(): FakePage {
     Node: FakeNode,
     Element: FakeElement,
     HTMLInputElement: FakeInput,
+    HTMLLabelElement: FakeLabel,
     HTMLTextAreaElement: class {},
     HTMLSelectElement: FakeSelect,
     // A page with no shadow roots and no slots: nothing is ever one.
