@@ -435,7 +435,8 @@ export function describeChoices({ choices, multiple }: Extract<ActionIntent, { a
 function pageIntent(intent: ActionIntent): Record<string, unknown> {
   switch (intent.action) {
     case 'fill':
-      return { action: 'fill', multiline: intent.multiline, origins: intent.allowedOrigins ?? null, password: intent.passwordOnly === true }
+      // Only a fill bound to a password field says so, so every other fill asks the page what it always asked.
+      return { action: 'fill', multiline: intent.multiline, origins: intent.allowedOrigins ?? null, ...(intent.passwordOnly === true ? { password: true } : {}) }
     case 'check':
     case 'uncheck':
       return { action: 'check', checked: intent.action === 'check', pointer: intent.pointer }

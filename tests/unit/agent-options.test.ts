@@ -78,7 +78,9 @@ describe('a proxy per session', () => {
       const read = readProxyServer(server)
       assert.ok(!read.ok, server)
     }
-    assert.equal(readProxyServer('http://x=y;z:8080').ok ? '' : readProxyServer('http://x=y;z:8080').problem, 'has a host with ";", "," or "=", which Chrome reads as marks of its proxy rules. Give a host name or an address')
+    const marked = readProxyServer('http://x=y;z:8080')
+    assert.ok(!marked.ok)
+    assert.equal(marked.problem, 'has a host with ";", "," or "=", which Chrome reads as marks of its proxy rules. Give a host name or an address')
     assert.deepEqual(readProxyServer('http://proxy.local:8080'), { ok: true, server: 'http://proxy.local:8080' })
     assert.equal(lastPage(), undefined)
   })
@@ -186,7 +188,7 @@ describe("a session's own secrets", () => {
     assert.equal(typed.result.failure.details?.['refused'], 'unknown-secret')
     assert.equal(typed.result.failure.message, unknown.result.failure.message.replace('never-given', 'a-password'), "another session's secret is refused as a name it never heard")
     assert.equal(typed.result.failure.message.includes(home), false, "the refusal names none of the other session's origins")
-    assert.deepEqual(theirs.typed, [])
+    assert.equal(theirs.typed.length, 0, 'the other session typed nothing')
     const guessed = await second.session.observe({ by: 'text', text: 'a-value-1234' })
     assert.ok(guessed.ok, "a locator holding another session's secret is a locator like any other")
     assert.equal(JSON.stringify(guessed).includes('a-value-1234'), false, 'and the answer hides the value')
@@ -336,7 +338,7 @@ describe('dialogs an answer names', () => {
 
 describe('the host and its secrets of its start', () => {
   test('origins for a secret the host does not hold, and a value beside a source, are refused as the host is made', () => {
-    const made = (secrets: AgentHostOptions['secrets']): AgentHost => new AgentHost({ targets: { browser: { engine: 'chromium', executablePath: '/fake/chromium' } }, budget: new SessionBudget({ perOwner: 1, host: 1 }), logFolder: '/tmp/retest-agent-unit-logs', secrets })
+    const made = (secrets: NonNullable<AgentHostOptions['secrets']>): AgentHost => new AgentHost({ targets: { browser: { engine: 'chromium', executablePath: '/fake/chromium' } }, budget: new SessionBudget({ perOwner: 1, host: 1 }), logFolder: '/tmp/retest-agent-unit-logs', secrets })
     assert.throws(() => made({ values: { password: { value: 'hunter22' } }, origins: { ghost: ['http://127.0.0.1:4173'] } }), /secrets\.origins\.ghost: the host holds no secret "ghost" in values/)
     const both = { value: 'hunter22', read: async () => 'hunter33' }
     assert.throws(() => made({ values: { password: both } }), /secrets\.values\.password: expected \{ value \} or \{ read \}, and one of them alone/)
