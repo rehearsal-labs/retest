@@ -486,7 +486,7 @@ export function pickerBefore(described: string): Failure {
  * A command's answer with `advice` after the failure a file picker nobody waited for gave it, saying what the caller
  * can do about such a picker. Any other answer is returned as it is.
  *
- * @example withPickerAdvice(result, 'This agent session cannot give a page files.')
+ * @example withPickerAdvice(result, 'An agent session gives a file picker files with chooseFiles.')
  */
 export function withPickerAdvice(result: CommandResult, advice: string): CommandResult {
   if (result.ok || result.failure.details?.['picker'] !== 'file') return result

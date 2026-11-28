@@ -7,6 +7,7 @@ import type { DiagnosticCollection, DiagnosticSink } from '../diagnostics/observ
 import type { CommandResult, Observation, PageCommand } from '../protocol/commands.ts'
 import type { Emulation } from '../protocol/emulation.ts'
 import type { Failure } from '../protocol/failures.ts'
+import type { FrameOptions } from '../protocol/frame-options.ts'
 import type { TextQuery } from '../protocol/host-check.ts'
 import type { FrameRecipe, LocatorRecipe } from '../protocol/locator.ts'
 import type { NavigationCause, NavigationDocument, PageFacts } from '../protocol/page-facts.ts'
@@ -340,10 +341,30 @@ export interface OwnedPage extends NavigationCapability, StorageStateCapability 
    * goes past its start, every navigation already told has its `title` settled. A navigation the command's input or
    * `goto` started carries `commandToken` back. An `observe` answers with `changes`, how many times the document has
    * changed as the page counts it; one with `after` first waits for the count to pass `after.changes`, or for
-   * `after.waitMs`, and says how long in `waitedMs`.
+   * `after.waitMs`, and says how long in `waitedMs`. On a Chromium page a click, a click at a point, a tap and a hover
+   * that passed say in `point` where in the viewport the pointer went; a driver that does not say leaves it out. A
+   * double click, a `click` with `clickCount` 2, and a click at a point are Chromium's, and any other driver refuses
+   * them by name as `unsupported`, sending nothing.
    */
   execute(command: BrowserCommand, timeoutMs: number, signal?: AbortSignal, commandToken?: number): Promise<CommandResult>
   screenshot(timeoutMs: number): Promise<Uint8Array>
+  /**
+   * A new screen for a page already open, a capability of Chromium pages: applies `emulation` as opening the page
+   * applies it, within `timeoutMs`, and resolves once the browser has taken it, so the next look reads the new viewport.
+   * The page keeps the user agent and the touch screen it opened with: an emulation whose `userAgent` is not the one the
+   * page opened with, or whose `touch` differs, is refused by name as `unsupported`, and nothing is sent. Sends no input.
+   * Only this page changes: a popup that shares its context keeps the screen it has, and one it opens later opens with
+   * the screen this page was opened with. Absent on a driver that cannot change a screen once a page is open.
+   */
+  setEmulation?(emulation: Emulation, timeoutMs: number): Promise<RequestResult>
+  /**
+   * One frame of what the page shows, as `options` asks, a capability of Chromium pages: a JPEG unless a PNG is asked,
+   * at `quality` for a JPEG, and no wider than `maxWidth` pixels, scaled down with its proportions kept and never up,
+   * within `timeoutMs`. `frameOptionsProblem` reads the options, as it reads a live frame source's, and what it refuses
+   * rejects with a `BrowserError` of class `usage` before anything is sent; so does a page that is lost or held by a
+   * dialog, with that failure. Sends no input. `screenshot` stays the PNG it is.
+   */
+  takeFrame?(options: FrameOptions, timeoutMs: number): Promise<Uint8Array>
   /**
    * Whether the main frame is on its way to another document, as `readPage` reports `navigating`: from the moment the
    * page asks for one, or the browser begins one, until it commits or the browser gives it up. A capability of Chromium

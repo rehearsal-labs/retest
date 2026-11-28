@@ -27,6 +27,7 @@ export const relayedEvents: readonly string[] = [
   'pointerup',
   'mouseup',
   'click',
+  'dblclick',
   'touchstart',
   'touchend',
   'keydown',

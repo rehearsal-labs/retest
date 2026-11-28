@@ -8,6 +8,7 @@ import { describeLocator } from '../protocol/locator.ts'
 import { s } from '../protocol/schema.ts'
 import { secretPlaceholder } from '../protocol/secret.ts'
 import { shorten } from '../protocol/text.ts'
+import { describePoint } from '../protocol/viewport-point.ts'
 import { CdpAbortedError, CdpTimeoutError } from './cdp/errors.ts'
 import { describeAction, pageSelectionSchema, selectionOf } from './element-queries.ts'
 import { isGoneContext } from './isolated-world.ts'
@@ -22,6 +23,7 @@ const guardedEvents = [
   'touchend',
   'mouseup',
   'click',
+  'dblclick',
   'keydown',
   'keypress',
   'beforeinput',
@@ -230,7 +232,8 @@ export async function disarmGuard(world: PageWorld, guard: Guard, deadline: Dead
  * took was stopped, so the element is not actionable, and so was typing held back from a page that set off for
  * another document, or stopped by the document that replaced it. Input that never reached the element's
  * document, or that a new document replaced without a trace, may have done anything, so its outcome is unknown.
- * A `check` or `uncheck` is judged as the click or tap that made it.
+ * A `check` or `uncheck` is judged as the click or tap that made it. A press at a point has no element, so whatever
+ * took it passed, and only a document that replaced the one it was armed in leaves its outcome unknown.
  *
  * @example guardFailure({ kind: 'replaced' }, { action: 'click', multiline: false }, { by: 'testId', value: 'save' })
  */
@@ -250,8 +253,12 @@ export function guardFailure(verdict: GuardVerdict, intent: GuardedIntent, locat
     case 'check':
     case 'uncheck':
       return pointerFailure(verdict, { verb: intent.action, pointer: intent.pointer }, elementOf(locator))
-    default:
-      return pointerFailure(verdict, { verb: intent.action, pointer: intent.action }, elementOf(locator))
+    default: {
+      const verb = intent.clicks === 2 ? 'double-click' : intent.action
+      if (locator === undefined) return verdict.kind === 'seen' ? undefined : movedAway(verb, intent.at === undefined ? 'the page' : `at ${describePoint(intent.at)}`)
+      if (intent.clicks === 2 && verdict.kind === 'seen' && verdict.intercepted !== null) return doubleClickTaken(describeLocator(locator), verdict.reached, verdict.intercepted)
+      return pointerFailure(verdict, { verb, pointer: intent.action }, locator)
+    }
   }
 }
 
@@ -428,6 +435,17 @@ function pointerTaken({ verb, pointer }: PointerInput, target: string, { event, 
       return pointer === 'click'
         ? failure(`it took the press and the release, but the click went to another element, ${by}. Retest stopped the click before the page received it.`)
         : failure(`it took the touch, but the click that follows a tap went to another element, ${by}. Retest stopped the click before the page received it.`)
+  }
+}
+
+// The guard watches both presses of a double click and the dblclick they make. What another element took on the way
+// was stopped before the page heard it; what reached the element before then stays with the page.
+function doubleClickTaken(target: string, reached: readonly GuardedEvent[], { event, by }: Interception): Failure {
+  const where = reached.includes('click') ? `its first click reached it, then another element, ${by}, took the ${event} event of the second` : `another element, ${by}, took the ${event} event before its first click was done`
+  return {
+    class: 'not_actionable',
+    message: `Could not double-click ${target}: ${where}. Retest stopped what that element took before the page received it.`,
+    details: { check: 'hit-target', interceptedBy: by, event },
   }
 }
 

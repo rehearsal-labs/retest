@@ -53,7 +53,7 @@ test('a hover readies its element, then moves the mouse to its centre while the 
     return Promise.reject(new Error('unexpected call'))
   })
   const result = await page.execute({ kind: 'hover', locator: { by: 'testId', value: 'menu' } }, 1000)
-  assert.deepEqual(result, { ok: true, kind: 'hover', page: { url: 'http://app.test/start', title: 'Start' } })
+  assert.deepEqual(result, { ok: true, kind: 'hover', point: { x: 30, y: 40 }, page: { url: 'http://app.test/start', title: 'Start' } })
   assert.deepEqual(sent.filter(({ method }) => method.startsWith('Input.')).map(({ params }) => params), [{ type: 'mouseMoved', x: 30, y: 40 }])
   const [prepared] = sent.filter(({ method }) => method === 'Runtime.callFunctionOn')
   assert.ok(isRecord(prepared?.params) && Array.isArray(prepared.params['arguments']))

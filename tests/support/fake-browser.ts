@@ -269,6 +269,7 @@ export class FakePage implements OwnedPage {
       case 'goBack':
       case 'goForward':
       case 'hover':
+      case 'clickAt':
       case 'close':
       case 'setInputFiles':
       case 'setChooserFiles':

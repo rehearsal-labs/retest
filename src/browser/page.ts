@@ -12,13 +12,14 @@ import type { NavigationContext, Traversal } from './navigation.ts'
 import type { PopupArming, PopupGestures, PopupHome, PopupWaitOptions } from './popups.ts'
 import type { RecordedWindow, WindowKind } from './default-window.ts'
 import type { TreeSource } from './page-tree.ts'
-import type { PictureRequest, TakenPicture } from './screenshot.ts'
+import type { FrameEncoding, PictureRequest, TakenPicture } from './screenshot.ts'
 import type { ShellParity } from './shell-parity.ts'
 import type { WheelUnits } from './wheel-delta.ts'
 import type { DiagnosticCollection, DiagnosticSink } from '../diagnostics/observations.ts'
 import type { ObserveAfter, CommandResult, PageObservation } from '../protocol/commands.ts'
 import type { Emulation } from '../protocol/emulation.ts'
 import type { Failure } from '../protocol/failures.ts'
+import type { FrameOptions } from '../protocol/frame-options.ts'
 import type { RecordIdentity } from '../protocol/identity.ts'
 import type { Key, ModifierName } from '../protocol/keys.ts'
 import type { FrameRecipe, LocatorRecipe } from '../protocol/locator.ts'
@@ -30,21 +31,25 @@ import { waitBeforeRead } from '../assertions/wait-before-read.ts'
 import { ChromiumCollector } from '../diagnostics/chromium-collector.ts'
 import { isNavigationKind } from '../protocol/commands.ts'
 import { Deadline, monotonicClock } from '../protocol/deadline.ts'
+import { emulationSchema } from '../protocol/emulation.ts'
 import { formatSessionId } from '../protocol/evidence.ts'
 import { errorMessage } from '../protocol/failures.ts'
+import { frameOptionsProblem } from '../protocol/frame-options.ts'
 import { keyStrokes, namedKeys, parseKey } from '../protocol/keys.ts'
 import { describeLocator } from '../protocol/locator.ts'
 import { optionChoicesProblem } from '../protocol/option-choices.ts'
-import { s } from '../protocol/schema.ts'
+import { parse, s } from '../protocol/schema.ts'
 import { scrollProblem } from '../protocol/scroll-delta.ts'
 import { secretPlaceholder } from '../protocol/secret.ts'
 import { isWebUrl } from '../protocol/url.ts'
+import { clickPointProblem } from '../protocol/viewport-point.ts'
 import { invalidSelector, shadowRefused, waitUntilActionable } from './actionability.ts'
 import { BrowserError } from './browser-error.ts'
 import { ChromiumFrameSource } from './capture.ts'
 import { CdpClosedError, CdpDisconnectedError, CdpInvalidResponseError, CdpProtocolError, CdpTimeoutError } from './cdp/errors.ts'
 import { readProtocol, request, sendOptions } from './cdp-results.ts'
 import { awaitCheckedState } from './checked-state.ts'
+import { doubleTapRefused } from './click-refusals.ts'
 import { commandStopped, connectionEnded, failureFromError } from './command-failures.ts'
 import { heldByDialog, keptByBeforeunload, PageDialogs, unwaitedDialogFailure, withKeptPage, withUnwaitedDialog } from './dialogs.ts'
 import { Dispatch } from './dispatch.ts'
@@ -71,7 +76,7 @@ import { closePage, disposeTarget, keepFocus, PagePopups } from './popups.ts'
 import { windowRequests } from './default-window.ts'
 import { parityRequests } from './shell-parity.ts'
 import { PageRoutes, RouteTable, type RouteRefusal, type RouteRemoval } from './routes.ts'
-import { takeChromiumPicture } from './screenshot.ts'
+import { takeChromiumFrame, takeChromiumPicture } from './screenshot.ts'
 import { readCookies, readLocalStorage, readOriginStorage } from './storage-state.ts'
 import { wheelDelta } from './wheel-delta.ts'
 
@@ -121,6 +126,7 @@ export type PageOptions = {
 }
 
 type PointerAction = Extract<BrowserCommand, { kind: 'click' | 'tap' }>
+type PointAction = Extract<BrowserCommand, { kind: 'clickAt' }>
 
 /**
  * An action's input on the element `locator` finds, or, without one, on the document: a key for the page's
@@ -145,6 +151,8 @@ const maxSelectionPauseMs = 200
 // The modifier that moves the focus of a select that takes several options without changing what it holds.
 const listModifier: ModifierName = process.platform === 'darwin' ? 'Meta' : 'Control'
 const screenshotCommand = 'take a screenshot'
+const frameCommand = 'take a frame of the page'
+const emulationCommand = 'change the screen the page emulates'
 const captureCommand = 'save the sign-in state'
 const readCommand = 'read the page'
 const treeCommand = 'read the whole page'
@@ -171,7 +179,7 @@ const scriptsMarkScript = 'globalThis.retestScriptsDocument = document'
  * listener's. The guard listens for the wheel only while a scroll is armed, and adds that listener in the document then.
  */
 export const documentListenerTypes: readonly string[] = [
-  'pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'touchstart', 'touchend', 'keydown', 'keypress', 'beforeinput', 'input', 'keyup',
+  'pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'dblclick', 'touchstart', 'touchend', 'keydown', 'keypress', 'beforeinput', 'input', 'keyup',
   'pointerover', 'pointermove', 'mouseover', 'mousemove', 'change', 'dragstart', 'drop',
 ]
 
@@ -233,6 +241,8 @@ export class ChromiumPage implements WebSession, ElementIdentity, TreeNodeIdenti
   // Told each time the main frame sets off for another document: when the page asks for it, and when the browser begins it.
   readonly #navigationStarts: Listeners<string>
   readonly #touch: boolean
+  // The screen the page emulates now: the one it opened with, then the last `setEmulation` the browser took.
+  #emulation: Emulation | undefined
   readonly #wheelUnits: WheelUnits
   readonly #proxyServer: string | undefined
   readonly #causes = new NavigationCauses()
@@ -363,6 +373,7 @@ export class ChromiumPage implements WebSession, ElementIdentity, TreeNodeIdenti
     this.#browserContextId = options.browserContextId
     this.#baseUrl = options.baseUrl
     this.#touch = options.emulation?.touch === true
+    this.#emulation = options.emulation
     this.#wheelUnits = options.wheelUnits
     this.#proxyServer = options.proxyServer
     this.#origins = new Set(options.restoredOrigins)
@@ -458,8 +469,11 @@ export class ChromiumPage implements WebSession, ElementIdentity, TreeNodeIdenti
     return (await this.dispatch(command, timeoutMs, signal, commandToken)).result
   }
 
-  // The answer is read from the dispatch once the command has settled, so it says how far the input got by then.
+  // The answer is read from the dispatch once the command has settled, so it says how far the input got by then. A
+  // point no viewport has is refused before anything is sent, even a read of the title of a navigation told earlier.
   async dispatch(command: BrowserCommand, timeoutMs: number, signal?: AbortSignal, commandToken?: number): Promise<DispatchedCommand> {
+    const misplaced = command.kind === 'clickAt' ? clickPointProblem({ x: command.x, y: command.y }) : undefined
+    if (misplaced !== undefined) return { result: { ok: false, failure: misplaced }, input: 'not_sent' }
     const dispatch = new Dispatch()
     const dialogs = this.#dialogs.commandStarted()
     const acting = !command.kind.startsWith('observe')
@@ -578,17 +592,79 @@ export class ChromiumPage implements WebSession, ElementIdentity, TreeNodeIdenti
   }
 
   async screenshot(timeoutMs: number): Promise<Uint8Array> {
+    return this.#captureViewport(screenshotCommand, { format: 'png' }, timeoutMs)
+  }
+
+  /**
+   * One frame of what the page shows, as `options` asks, read by `frameOptionsProblem` as a live frame source reads its
+   * own: a JPEG unless a PNG is asked, at `quality` for a JPEG. A frame no wider than `maxWidth` needs the viewport's
+   * size, which a look reads from the document the page holds once no other is on its way, as every look does; one
+   * without it is taken as `screenshot` takes its picture. Sends no input.
+   */
+  async takeFrame(options: FrameOptions, timeoutMs: number): Promise<Uint8Array> {
+    const asked = frameOptionsProblem(options)
+    if (!asked.ok) throw new BrowserError(asked.failure)
+    const chosen: FrameOptions = asked.options ?? {}
+    const { format = 'jpeg', quality, maxWidth } = chosen
+    const encoding: FrameEncoding = quality === undefined ? { format } : { format, quality }
+    if (maxWidth === undefined) return this.#captureViewport(frameCommand, encoding, timeoutMs)
     const deadline = new Deadline(timeoutMs)
     for (;;) {
       const finalRead = deadline.reached
-      const blocked = this.#blocked(screenshotCommand, false)
+      const blocked = this.#blocked(frameCommand, false)
       if (blocked !== undefined) throw new BrowserError(blocked)
       try {
-        const params = { format: 'png' }
-        const { data } = await request(this.#session, 'Page.captureScreenshot', params, screenshotSchema, sendOptions(deadline))
+        const taken = await this.#readDocument(this.#world, deadline, (reading) => takeChromiumFrame({ session: this.#session, world: this.#world }, { encoding, maxWidth }, reading))
+        if ('opening' in taken) throw new BrowserError(unreadWhileOpening(frameCommand, taken.opening, deadline))
+        return taken.value
+      } catch (error) {
+        if (error instanceof BrowserError) throw error
+        if (!isBetweenDocuments(error) || finalRead) throw this.#operationError(frameCommand, error, timeoutMs)
+        await waitBeforeRead(deadline, retryPauseMs)
+      }
+    }
+  }
+
+  /**
+   * Applies a new screen to the page, as opening it applies its emulation, once the page has checked it keeps the user
+   * agent and the touch screen it opened with. The user agent is never sent again: it is the one the page holds, and
+   * sent again it would drop the languages a headless shell's page is given beside it. Only this page's own target
+   * changes, so a popup that shares its context keeps the screen it has, and one it opens later opens with the screen
+   * this page opened with. Sends no input; a page that is lost or held by a dialog refuses, as a look does.
+   */
+  async setEmulation(emulation: Emulation, timeoutMs: number): Promise<RequestResult> {
+    const parsed = parse(emulationSchema, emulation)
+    if (!parsed.ok) {
+      const issues = parsed.issues.map((issue) => `${issue.path} ${issue.message}`).join('; ')
+      return { ok: false, failure: { class: 'usage', message: `A screen to emulate is { viewport: { width, height }, deviceScaleFactor, touch, isMobile, userAgent? }: ${issues}.`, details: { inputSent: false } } }
+    }
+    const refused = emulationChangeRefused(this.#emulation, emulation)
+    if (refused !== undefined) return { ok: false, failure: refused }
+    const blocked = this.#blocked(emulationCommand, false)
+    if (blocked !== undefined) return { ok: false, failure: blocked }
+    const { userAgent: _kept, ...screen } = emulation
+    try {
+      await applyEmulation(this.#session, screen, new Deadline(timeoutMs))
+    } catch (error) {
+      return { ok: false, failure: this.#blocked(emulationCommand, false) ?? failureFromError(error, { command: emulationCommand, timeoutMs, inputSent: false }) }
+    }
+    this.#emulation = { ...emulation, viewport: { ...emulation.viewport } }
+    return { ok: true }
+  }
+
+  // The viewport as Chrome draws it, through `Page.captureScreenshot`, encoded as asked. A page between a failed
+  // navigation and its error page has no document to capture, so it is asked again, within the time, until it has one.
+  async #captureViewport(command: string, encoding: FrameEncoding, timeoutMs: number): Promise<Uint8Array> {
+    const deadline = new Deadline(timeoutMs)
+    for (;;) {
+      const finalRead = deadline.reached
+      const blocked = this.#blocked(command, false)
+      if (blocked !== undefined) throw new BrowserError(blocked)
+      try {
+        const { data } = await request(this.#session, 'Page.captureScreenshot', encoding, screenshotSchema, sendOptions(deadline))
         return Buffer.from(data, 'base64')
       } catch (error) {
-        if (!(error instanceof CdpTimeoutError) && !isBetweenDocuments(error) || finalRead) throw this.#operationError(screenshotCommand, error, timeoutMs)
+        if (!(error instanceof CdpTimeoutError) && !isBetweenDocuments(error) || finalRead) throw this.#operationError(command, error, timeoutMs)
         await waitBeforeRead(deadline, retryPauseMs)
       }
     }
@@ -865,9 +941,11 @@ export class ChromiumPage implements WebSession, ElementIdentity, TreeNodeIdenti
         return this.#pointer(command, 'tap', deadline, dispatch, commandToken)
       case 'click':
         return this.#pointer(command, this.#pointerInput(), deadline, dispatch, commandToken)
+      case 'clickAt':
+        return this.#clickAt(command, deadline, dispatch, commandToken)
       case 'hover': {
         const input = (target: ReadyTarget) => moveTo(this.#session, pointOf(target.point), deadline, dispatch)
-        return passed('hover', await this.#act({ locator: command.locator, intent: { action: 'hover', multiline: false }, input, commandToken }, deadline))
+        return pointed('hover', await this.#act({ locator: command.locator, intent: { action: 'hover', multiline: false }, input, commandToken }, deadline))
       }
       case 'fill': {
         const { locator, secret, allowedOrigins, passwordOnly } = command
@@ -1013,10 +1091,28 @@ export class ChromiumPage implements WebSession, ElementIdentity, TreeNodeIdenti
     }
   }
 
+  // A double click is readied, checked, pinned and guarded once, as one click is, then pressed twice at that point.
   async #pointer(command: PointerAction, action: Pointer, deadline: Deadline, dispatch: Dispatch, commandToken: number | undefined): Promise<CommandResult> {
-    const send = action === 'tap' ? tapAt : clickAt
-    const input = (target: ReadyTarget) => send(this.#session, pointOf(target.point), deadline, dispatch)
-    return passed(action, await this.#act({ locator: command.locator, intent: { action, multiline: false }, input, commandToken }, deadline))
+    const intent = pressIntent(action, command)
+    const clicks = command.kind === 'click' ? command.clickCount : undefined
+    if (clicks === 2 && action === 'tap') return { ok: false, failure: doubleTapRefused(describeAction(intent, command.locator)) }
+    const input = (target: ReadyTarget) => this.#press(action, pointOf(target.point), clicks ?? 1, { deadline, dispatch })
+    return pointed(action, await this.#act({ locator: command.locator, intent, input, commandToken }, deadline))
+  }
+
+  // A press at a point looks for no element: once no other document is on its way, the guard of the document the page
+  // holds is armed for input any of its elements may take, and the press goes to whatever the page draws there. On a
+  // page that emulates a touch screen it is a tap there, as every click is.
+  async #clickAt(command: PointAction, deadline: Deadline, dispatch: Dispatch, commandToken: number | undefined): Promise<CommandResult> {
+    const action = this.#pointerInput()
+    const intent = pressIntent(action, command)
+    if (command.clickCount === 2 && action === 'tap') return { ok: false, failure: doubleTapRefused(describeAction(intent, undefined)) }
+    const input = (target: ReadyTarget) => this.#press(action, pointOf(target.point), command.clickCount ?? 1, { deadline, dispatch })
+    return pointed('clickAt', await this.#act({ locator: undefined, intent, input, commandToken }, deadline))
+  }
+
+  #press(action: Pointer, point: Point, clicks: 1 | 2, { deadline, dispatch }: { deadline: Deadline; dispatch: Dispatch }): Promise<void> {
+    return action === 'tap' ? tapAt(this.#session, point, deadline, dispatch) : clickAt(this.#session, point, deadline, dispatch, clicks)
   }
 
   // The parent has read the key already. It is read again here because the parsed key is what the browser is sent.
@@ -1228,7 +1324,9 @@ export class ChromiumPage implements WebSession, ElementIdentity, TreeNodeIdenti
       case 'hover':
         return `hover ${describeLocator(command.locator)}`
       case 'click':
-        return `${this.#touch ? 'tap' : 'click'} ${describeLocator(command.locator)}`
+        return describeAction(pressIntent(this.#pointerInput(), command), command.locator)
+      case 'clickAt':
+        return describeAction(pressIntent(this.#pointerInput(), command), undefined)
       case 'fill': {
         const { secret } = command
         return `fill ${describeLocator(command.locator)}${secret === undefined ? '' : ` with ${secretPlaceholder(secret)}`}`
@@ -1540,8 +1638,39 @@ function unreadWhileOpening(command: string, opening: PendingNavigation, deadlin
   }
 }
 
-function passed(kind: 'click' | 'tap' | 'fill' | 'hover' | 'press' | 'scroll', acted: ActionTarget): CommandResult {
+function passed(kind: 'fill' | 'press' | 'scroll', acted: ActionTarget): CommandResult {
   return acted.ok ? { ok: true, kind, page: acted.page } : acted
+}
+
+// A pointer action that passed says where in the viewport its input went: the point the look readied it at.
+function pointed(kind: 'click' | 'clickAt' | 'tap' | 'hover', acted: ActionTarget): CommandResult {
+  if (!acted.ok) return acted
+  if (acted.kind !== 'ready' || acted.point === null) return { ok: true, kind, page: acted.page }
+  const { x, y } = acted.point
+  return { ok: true, kind, point: { x, y }, page: acted.page }
+}
+
+// What a click, a tap or a click at a point asks of the guard and how messages name it: `clicks` only for a double
+// click and `at` only for a point, so every other click asks the page what it always asked.
+function pressIntent(action: Pointer, command: PointerAction | PointAction): GuardedIntent {
+  const clickCount = command.kind === 'tap' ? undefined : command.clickCount
+  const clicks = clickCount === undefined ? {} : { clicks: clickCount }
+  const at = command.kind === 'clickAt' ? { at: { x: command.x, y: command.y } } : {}
+  return { action, multiline: false, ...clicks, ...at }
+}
+
+// A page keeps the user agent it opened with, since the shell's languages are given beside it, and its touch screen,
+// which decides whether its clicks are taps.
+function emulationChangeRefused(current: Emulation | undefined, next: Emulation): Failure | undefined {
+  if (next.userAgent !== current?.userAgent) {
+    const kept = current?.userAgent === undefined ? "the browser's own user agent" : 'the user agent it opened with'
+    return { class: 'unsupported', message: `Retest cannot change the user agent of a page that is open: the page keeps ${kept}. Open a new page for another user agent.`, details: { refused: 'userAgent', inputSent: false } }
+  }
+  if (next.touch !== (current?.touch === true)) {
+    const kept = current?.touch === true ? 'a touch screen' : 'no touch screen'
+    return { class: 'unsupported', message: `Retest cannot add or remove a touch screen on a page that is open: the page keeps ${kept}, which decides whether its clicks are taps. Open a new page for another screen.`, details: { refused: 'touch', inputSent: false } }
+  }
+  return undefined
 }
 
 // Every input arms the guard for its element before it goes; a select's look sends none, and its keys arm their own.

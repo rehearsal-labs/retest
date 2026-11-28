@@ -326,6 +326,19 @@ export function assertOk(result: CommandResult): void {
   assert.equal(result.ok, true, JSON.stringify(result))
 }
 
+/**
+ * A passed pointer action's answer without the point of the viewport it reports, which this checks is one, for an
+ * assertion of the rest of the answer; a driver that reports no point gives its answer back as it is.
+ *
+ * @example assert.deepEqual(withoutPoint(await click(page, 'save')), { ok: true, kind: 'click', page })
+ */
+export function withoutPoint(result: CommandResult): CommandResult {
+  if (!result.ok || !('point' in result) || result.point === undefined) return result
+  const { point, ...rest } = result
+  assert.ok(Number.isFinite(point.x) && Number.isFinite(point.y) && point.x >= 0 && point.y >= 0, `the reported point ${JSON.stringify(point)} is a point of the viewport`)
+  return rest
+}
+
 export function failureOf(result: CommandResult): Failure {
   assert.ok(!result.ok, `expected a failure, received ${JSON.stringify(result)}`)
   return result.failure

@@ -12,6 +12,7 @@ import { screenshotLookSchema, type ScreenshotLook } from './screenshot.ts'
 import { describeScrollDelta } from './scroll-delta.ts'
 import { secretRefSchema, type SecretRef } from './secret.ts'
 import { shorten } from './text.ts'
+import { describePoint, viewportPointSchema, type ViewportPoint } from './viewport-point.ts'
 
 /** What `fill` types: the text itself, or a secret or a code from an inbox, which the parent resolves. */
 export type FillValue = string | SecretRef | InboxCodeRef
@@ -29,7 +30,9 @@ export type GotoTarget = string | InboxLinkRef
  * `<select multiple>` takes, even a list of one. `scroll` turns the mouse wheel by `x` and `y` CSS pixels, which
  * `scrollProblem` checks: at the element's centre, or without a locator at the viewport's. `hover` moves the mouse to
  * the element's centre. `observe` reads a locator's elements once, and `observePage` the page's address and title. `observeTree`
- * reads the whole page once, as Chrome's accessibility tree has it, for an agent session. `observeLayout`
+ * reads the whole page once, as Chrome's accessibility tree has it, for an agent session. A `click` with `clickCount`
+ * 2 is a double click: the element is readied and checked once, then pressed twice at the same point, the second press
+ * counted as the second click; absent, it is one click. `observeLayout`
  * measures the page's layout once, with the one element `locator` finds and the one `other` finds, each when given,
  * and with how much of their words a container cuts off when `words` is set.
  * With `after`, a look first waits until the page's document has changed since `after.changes`, as the page counts
@@ -42,7 +45,13 @@ export type PageCommand =
   | { kind: 'goBack' }
   | { kind: 'goForward' }
   | { kind: 'fill'; locator: LocatorRecipe; value: FillValue }
-  | { kind: 'click'; locator: LocatorRecipe }
+  | { kind: 'click'; locator: LocatorRecipe; clickCount?: 2 }
+  /**
+   * Presses at a point of the viewport, `x` and `y` CSS pixels from its top left corner, which `clickPointProblem`
+   * checks and the page holds inside the viewport. No element is found and nothing is checked over the point: whatever
+   * the page draws there takes the press, as a person's press would. `clickCount` 2 presses twice, as a double click.
+   */
+  | { kind: 'clickAt'; x: number; y: number; clickCount?: 2 }
   | { kind: 'tap'; locator: LocatorRecipe }
   | { kind: 'hover'; locator: LocatorRecipe }
   | { kind: 'press'; locator?: LocatorRecipe; key: string }
@@ -146,11 +155,13 @@ export type PageObservation = { url: string | null; title: string | null; cut?: 
  * `observationId`, and names the session that served it, `sessionId`; a locator or page assertion sends both back to
  * name the look its verdict rested on. `changes` is how many times the page's document had changed when the look was
  * taken, as the page counts them, so the next look can wait for the next change; a page that does not count them
- * leaves it out. `waitedMs` is how long the look waited first.
+ * leaves it out. `waitedMs` is how long the look waited first. `point` is where in the viewport a click, a click at a
+ * point, a tap or a hover sent the pointer, in CSS pixels, on a driver that says so; any other driver leaves it out.
  */
 export type CommandResult =
   | { ok: true; kind: NavigationKind; url: string; page?: PageFacts }
-  | { ok: true; kind: 'fill' | 'click' | 'tap' | 'hover' | 'press' | 'scroll' | 'swipe' | 'nativeKeyboard' | 'nativeAlert'; page?: PageFacts }
+  | { ok: true; kind: 'fill' | 'press' | 'scroll' | 'swipe' | 'nativeKeyboard' | 'nativeAlert'; page?: PageFacts }
+  | { ok: true; kind: 'click' | 'clickAt' | 'tap' | 'hover'; point?: ViewportPoint; page?: PageFacts }
   | { ok: true; kind: 'select'; changed: boolean; page?: PageFacts }
   | { ok: true; kind: 'check' | 'uncheck'; changed: boolean; via?: 'label'; page?: PageFacts }
   /** The page closed, so it names no page. */
@@ -209,7 +220,8 @@ export const pageCommandSchema: Schema<PageCommand> = s.discriminatedUnion('kind
   s.object({ kind: s.literal('goBack') }),
   s.object({ kind: s.literal('goForward') }),
   s.object({ kind: s.literal('fill'), locator: locatorRecipeSchema, value: fillValueSchema }),
-  s.object({ kind: s.literal('click'), locator: locatorRecipeSchema }),
+  s.object({ kind: s.literal('click'), locator: locatorRecipeSchema, clickCount: s.optional(s.literal(2)) }),
+  s.object({ kind: s.literal('clickAt'), x: s.number({ min: 0 }), y: s.number({ min: 0 }), clickCount: s.optional(s.literal(2)) }),
   s.object({ kind: s.literal('tap'), locator: locatorRecipeSchema }),
   s.object({ kind: s.literal('hover'), locator: locatorRecipeSchema }),
   s.object({ kind: s.literal('press'), locator: s.optional(locatorRecipeSchema), key: s.string() }),
@@ -257,6 +269,7 @@ export const actionKindSchema: Schema<ActionKind> = s.enum([
   'goForward',
   'fill',
   'click',
+  'clickAt',
   'tap',
   'hover',
   'press',
@@ -299,7 +312,8 @@ const page = s.optional(pageFactsSchema)
 
 export const commandResultSchema: Schema<CommandResult> = s.union([
   s.object({ ok: s.literal(true), kind: s.enum(['goto', 'reload', 'goBack', 'goForward']), url: s.string(), page }),
-  s.object({ ok: s.literal(true), kind: s.enum(['fill', 'click', 'tap', 'hover', 'press', 'scroll', 'swipe', 'nativeKeyboard', 'nativeAlert']), page }),
+  s.object({ ok: s.literal(true), kind: s.enum(['fill', 'press', 'scroll', 'swipe', 'nativeKeyboard', 'nativeAlert']), page }),
+  s.object({ ok: s.literal(true), kind: s.enum(['click', 'clickAt', 'tap', 'hover']), point: s.optional(viewportPointSchema), page }),
   s.object({ ok: s.literal(true), kind: s.literal('select'), changed: s.boolean(), page }),
   s.object({ ok: s.literal(true), kind: s.enum(['check', 'uncheck']), changed: s.boolean(), via: s.optional(s.literal('label')), page }),
   s.object({ ok: s.literal(true), kind: s.literal('close'), page }),
@@ -365,6 +379,9 @@ export function describeCommand(command: PageCommand): string {
     case 'fill':
       return `${describeLocator(command.locator)}.fill(${describeFillValue(command.value)})`
     case 'click':
+      return `${describeLocator(command.locator)}.${command.clickCount === 2 ? 'dblclick' : 'click'}()`
+    case 'clickAt':
+      return `page.mouse.${command.clickCount === 2 ? 'dblclick' : 'click'}${describePoint(command)}`
     case 'tap':
     case 'hover':
     case 'check':

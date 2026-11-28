@@ -434,6 +434,8 @@ export class NativePageAdapter implements OwnedPage {
       const sent = await this.native.answerAlert({ button: command.button, route: command.operation }, timeoutMs, signal)
       return sent.result.ok ? { ok: true, kind: 'nativeAlert' } : sent.result
     }
+    // A native driver presses once, so a double click is refused rather than sent as one click.
+    if (command.kind === 'click' && command.clickCount === 2) return unsupported('A double click is not available on a native app yet, so Retest sent nothing.')
     if (command.kind === 'fill' || command.kind === 'click' || command.kind === 'tap' || command.kind === 'press' || command.kind === 'scroll') {
       // The parent checks the bundle id before it reads the value; this page checks the fill names its own app too.
       if (command.kind === 'fill' && command.secret !== undefined && command.allowedOrigins?.includes(this.bundleId) !== true) return unsupported(`Retest typed no secret into ${this.bundleId}: a secret reaches a native app only after Retest has checked that secretOrigins names its bundle id.`)

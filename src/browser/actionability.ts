@@ -1,4 +1,4 @@
-import type { ActionIntent, Check, DocumentAction, Prepared, Readiness, SelectPlan } from './element-queries.ts'
+import type { ActionIntent, Check, DocumentAction, OutsideView, Prepared, Readiness, SelectPlan, ViewArea } from './element-queries.ts'
 import type { Point } from './input.ts'
 import type { Guard } from './input-guard.ts'
 import type { PageWorld } from './isolated-world.ts'
@@ -12,7 +12,7 @@ import { describeOptionChoice } from '../protocol/option-choices.ts'
 import { secretPlaceholder } from '../protocol/secret.ts'
 import { CdpTimeoutError } from './cdp/errors.ts'
 import { pageFactsOf } from './document-facts.ts'
-import { armDocument, describeAction, prepare } from './element-queries.ts'
+import { armDocument, armPoint, describeAction, prepare, pressAt } from './element-queries.ts'
 import { engineShortOfShadowRoots } from './locate.ts'
 import { originRefusal } from './origin-refusal.ts'
 import { originAndPath } from './page-url.ts'
@@ -86,8 +86,8 @@ const becauseOf: Record<Check, string> = {
  * than one match, an element the action cannot use, a choice that names several options, or an origin a fill may
  * not type into fails at once; anything else waits for the deadline. While the browser is opening another
  * document in the frame, the page is not looked at: the element is looked for in the document that arrives. Input
- * the document takes, a key for the page's keyboard or the wheel for the page, has no element, and is ready once
- * no such navigation is under way.
+ * the document takes, a key for the page's keyboard, the wheel for the page or a press at a point, has no element, and
+ * is ready once no such navigation is under way; a press at a point outside what the viewport shows fails at once.
  *
  * @example const target = await waitUntilActionable({ world, locator, intent, deadline, pendingNavigation })
  */
@@ -109,13 +109,37 @@ async function look({ world, locator, intent, deadline, pendingNavigation }: Act
   if (pending !== undefined) return { kind: 'unready', unready: { status: 'navigating', url: pending.url } }
   let seen: Prepared
   try {
-    seen = locator === undefined ? await armDocument(world, documentAction(intent), strokesOf(intent), deadline) : await prepare(world, locator, intent, deadline)
+    const looked = await lookAt(world, locator, intent, deadline)
+    if ('outside' in looked) return { kind: 'settled', target: failed(outsideView(looked.outside, intent)) }
+    seen = looked
   } catch (error) {
     // A timed-out look keeps the previous readiness reason and retries through the exact deadline.
     if (error instanceof CdpTimeoutError) return { kind: 'unready', unready: last ?? { status: 'timeout', error } }
     throw error
   }
   return lookedAt(seen, locator, intent)
+}
+
+// The element's look, or, for input with no element, the document's: a key, the wheel, or a press at a point.
+function lookAt(world: PageWorld, locator: LocatorRecipe | undefined, intent: ActionIntent, deadline: Deadline): Promise<Prepared | OutsideView> {
+  if (locator !== undefined) return prepare(world, locator, intent, deadline)
+  const press = pressAt(intent)
+  return press === undefined ? armDocument(world, documentAction(intent), strokesOf(intent), deadline) : armPoint(world, press, deadline)
+}
+
+// A point outside what the viewport shows is no point of the page a person could press, in any document.
+function outsideView(view: ViewArea, intent: ActionIntent): Failure {
+  const span = (from: number, to: number): string => `${cssPixels(from)} to ${cssPixels(to)}`
+  return {
+    class: 'usage',
+    message: `Could not ${describeAction(intent, undefined)}: the point is outside the viewport, which shows x from ${span(view.left, view.right)} and y from ${span(view.top, view.bottom)} CSS pixels. Retest sent nothing.`,
+    details: { inputSent: false },
+  }
+}
+
+// A viewport's edge as a message names it, to a hundredth of a pixel.
+function cssPixels(value: number): string {
+  return String(Math.round(value * 100) / 100)
 }
 
 function lookedAt({ value: readiness, context, around }: Prepared, locator: LocatorRecipe | undefined, intent: ActionIntent): Look {

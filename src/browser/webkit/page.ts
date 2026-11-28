@@ -35,6 +35,7 @@ import { s } from '../../protocol/schema.ts'
 import { scrollProblem } from '../../protocol/scroll-delta.ts'
 import { secretPlaceholder } from '../../protocol/secret.ts'
 import { isWebUrl } from '../../protocol/url.ts'
+import { describePoint } from '../../protocol/viewport-point.ts'
 import { invalidSelector, shadowRefused, waitUntilActionable } from '../actionability.ts'
 import { BrowserError } from '../browser-error.ts'
 import { Channel } from '../cdp/channel.ts'
@@ -50,6 +51,7 @@ import { describeAction, describeChoices, dispatchPinned, observe, observeKeyed,
 import { clickAt, moveTo, pressKey, replaceSelection, wheelAt } from '../input.ts'
 import { disarmGuard, guardFailure, guardInput } from '../input-guard.ts'
 import { IsolatedWorld, isGoneContext } from '../isolated-world.ts'
+import { clickAtRefused, doubleClickRefused } from '../click-refusals.ts'
 import { dragRefused } from '../drag.ts'
 import { routesRefused, type RouteRemoval } from '../routes.ts'
 import { setInputFiles } from '../file-chooser.ts'
@@ -765,7 +767,10 @@ export class WebKitPage implements WebSession, ElementIdentity, PopupPage {
       case 'tap':
         return { ok: false, failure: noTouchScreen(command) }
       case 'click':
+        if (command.clickCount === 2) return { ok: false, failure: doubleClickRefused('WebKit') }
         return this.#pointer(command, 'click', deadline, dispatch, commandToken)
+      case 'clickAt':
+        return { ok: false, failure: clickAtRefused('WebKit') }
       case 'hover': {
         const input = (target: ReadyTarget) => moveTo(this.#bridge.session, pointOf(target.point), deadline, dispatch)
         return passed('hover', await this.#act({ locator: command.locator, intent: { action: 'hover', multiline: false }, input, commandToken }, deadline))
@@ -1134,7 +1139,9 @@ export class WebKitPage implements WebSession, ElementIdentity, PopupPage {
       case 'hover':
         return `hover ${describeLocator(command.locator)}`
       case 'click':
-        return `click ${describeLocator(command.locator)}`
+        return `${command.clickCount === 2 ? 'double-click' : 'click'} ${describeLocator(command.locator)}`
+      case 'clickAt':
+        return `${command.clickCount === 2 ? 'double-click' : 'click'} at ${describePoint(command)}`
       case 'fill': {
         const { secret } = command
         return `fill ${describeLocator(command.locator)}${secret === undefined ? '' : ` with ${secretPlaceholder(secret)}`}`

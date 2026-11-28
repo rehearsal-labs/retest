@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import {
   armDocumentFunction,
+  armPointFunction,
   checkedFunction,
   disarmFunction,
   guardScript,
@@ -32,6 +33,7 @@ const functions = [
   ['disarm', disarmFunction, 'function disarm(token'],
   ['stray', strayFunction, 'function stray()'],
   ['armDocument', armDocumentFunction, 'function armDocument(action, strokes)'],
+  ['armPoint', armPointFunction, 'function armPoint(action, at)'],
   ['selection', selectionFunction, 'function selection(choices, query, ...elements)'],
   ['checked', checkedFunction, 'function checked(query, ...elements)'],
   ['readPageFacts', pageFactsFunction, 'function readPageFacts()'],

@@ -9,16 +9,18 @@ import type { EmptyStep, LocatorRecipe } from '../protocol/locator.ts'
 import type { OptionChoiceRecord } from '../protocol/option-choices.ts'
 import type { PageFacts } from '../protocol/page-facts.ts'
 import type { Infer, Schema } from '../protocol/schema.ts'
+import type { ViewportPoint } from '../protocol/viewport-point.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { observationSchema, observedItemLimit } from '../protocol/commands.ts'
 import { describeLocator, emptyStepSchema } from '../protocol/locator.ts'
 import { describeOptionChoice, describeOptionChoices } from '../protocol/option-choices.ts'
 import { s } from '../protocol/schema.ts'
 import { shorten } from '../protocol/text.ts'
+import { describePoint } from '../protocol/viewport-point.ts'
 import { documentFactsSchema, pageFactsOf } from './document-facts.ts'
 import { isGoneContext } from './isolated-world.ts'
 import { locatorArguments, locatorsArguments } from './locate.ts'
-import { armDocumentFunction, checkedFunction, keyedObserveFunction, observeFunction, prepareFunction, selectionFunction, setOffFunction } from './page-scripts.ts'
+import { armDocumentFunction, armPointFunction, checkedFunction, keyedObserveFunction, observeFunction, prepareFunction, selectionFunction, setOffFunction } from './page-scripts.ts'
 
 const checks = ['attached', 'visible', 'enabled', 'editable', 'stable', 'in-view', 'hit-target', 'focused'] as const
 
@@ -81,10 +83,11 @@ export type Pointer = 'click' | 'tap'
  * many keys it holds and presses. A `check` or `uncheck` clicks through `pointer`. A `select` names its choices, and
  * `multiple` when the test gave a list; with `typing`, it is one key of the select's plan, which holds `strokes` keys.
  * `toggleRefusal`, on an engine that sends no key that toggles an option, says why: a select that needs one is refused
- * as soon as it is found, before any check that waits. A `scroll` turns the wheel, and a `hover` moves the mouse.
+ * as soon as it is found, before any check that waits. A `scroll` turns the wheel, and a `hover` moves the mouse. A
+ * click with `clicks` 2 is a double click, and one with `at` presses that point of the viewport, on no element.
  */
 export type ActionIntent = { multiline: boolean; secret?: string; allowedOrigins?: readonly string[]; passwordOnly?: true } & (
-  | { action: Pointer }
+  | { action: Pointer; clicks?: 2; at?: ViewportPoint }
   | { action: 'fill' }
   | { action: 'scroll' }
   | { action: 'hover' }
@@ -142,8 +145,23 @@ export type ReadyReadiness = Extract<Readiness, { status: 'ready' }>
  */
 export type Prepared = InDocument<Readiness> & { around?: readonly Guard[] }
 
+/**
+ * A press as the page's input guard names it: a click, a tap, or a double click, whose guard watches both presses and
+ * the `dblclick` they make.
+ */
+export type GuardedPress = Pointer | 'dblclick'
+
 /** The pointer input a frame's element passes on to an element inside it, which the documents around the frame guard. */
-export type PointerThrough = Pointer | 'hover' | 'scroll'
+export type PointerThrough = GuardedPress | 'hover' | 'scroll'
+
+/** A press at a point of the viewport, on no element: a click or a tap there, or with `clicks` 2 a double click. */
+export type PointPress = { action: Pointer; at: ViewportPoint; clicks?: 2 }
+
+/** The edges of what the viewport shows, in CSS pixels of the coordinates input takes. */
+export type ViewArea = { left: number; top: number; right: number; bottom: number }
+
+/** A press at a point outside what the viewport shows, as the page found it, with the view it missed. Nothing is armed. */
+export type OutsideView = { outside: ViewArea }
 
 /**
  * A world in the document of a frame, which finds the frame again by its element for every call. A look there reads
@@ -321,6 +339,7 @@ function pointerThrough(intent: ActionIntent): PointerThrough | null {
   switch (intent.action) {
     case 'click':
     case 'tap':
+      return intent.clicks === 2 ? 'dblclick' : intent.action
     case 'hover':
     case 'scroll':
       return intent.action
@@ -394,6 +413,41 @@ export function armDocument(world: PageWorld, action: DocumentAction, strokes: n
   return world.enter(armDocumentFunction, [action, strokes], readySchema, deadline)
 }
 
+const viewAreaSchema = s.object({ left: s.number(), top: s.number(), right: s.number(), bottom: s.number() })
+const armedPointSchema = s.discriminatedUnion('status', [readySchema, s.object({ status: s.literal('outside'), view: viewAreaSchema })])
+
+/**
+ * Arms the guard of the document the page holds now for a press at `press.at`, which any element of that document may
+ * take, wherever the page draws it, once the page has checked the point is inside what the viewport shows; ready at
+ * that point, as `prepare` is. A double click's guard watches both presses. A point outside the view arms nothing, and
+ * answers the view it missed.
+ *
+ * @example const armed = await armPoint(world, { action: 'click', at: { x: 120, y: 48 } }, deadline)
+ */
+export async function armPoint(world: PageWorld, press: PointPress, deadline: Deadline): Promise<InDocument<ReadyReadiness> | OutsideView> {
+  const guarded: GuardedPress = press.clicks === 2 ? 'dblclick' : press.action
+  const { value, context } = await world.enter(armPointFunction, [guarded, press.at], armedPointSchema, deadline)
+  return value.status === 'outside' ? { outside: value.view } : { value, context }
+}
+
+/**
+ * The press at a point an intent asks for, or undefined for any other: a click or a tap with `at`.
+ *
+ * @example pressAt({ action: 'click', at: { x: 120, y: 48 }, multiline: false }) // { action: 'click', at: { x: 120, y: 48 } }
+ */
+export function pressAt(intent: ActionIntent): PointPress | undefined {
+  switch (intent.action) {
+    case 'click':
+    case 'tap': {
+      const { action, at, clicks } = intent
+      if (at === undefined) return undefined
+      return clicks === undefined ? { action, at } : { action, at, clicks }
+    }
+    default:
+      return undefined
+  }
+}
+
 /**
  * Whether the one element the locator finds is checked, or null when no single such control is there, a frame it is
  * in included. Inside `dispatchPinned` it reads the pinned element only, and another in its place is null.
@@ -408,8 +462,8 @@ export async function readChecked(world: PageWorld, locator: LocatorRecipe, dead
 }
 
 /**
- * An action as failure messages name it, the way a test reads: a press names its key, a select its choices, and
- * a key for the page's keyboard or a wheel for the page has no element.
+ * An action as failure messages name it, the way a test reads: a press names its key, a select its choices, a key
+ * for the page's keyboard or a wheel for the page has no element, and a press at a point names the point.
  *
  * @example describeAction({ action: 'press', key: 'Enter', strokes: 1, multiline: false }, { by: 'label', text: 'Search' }) // "press Enter on getByLabel('Search')"
  */
@@ -421,6 +475,12 @@ export function describeAction(intent: ActionIntent, locator: LocatorRecipe | un
     }
     case 'select':
       return `select ${describeChoices(intent)} in ${locator === undefined ? 'the page' : describeLocator(locator)}`
+    case 'click':
+    case 'tap': {
+      const verb = intent.clicks === 2 ? 'double-click' : intent.action
+      if (intent.at !== undefined) return `${verb} at ${describePoint(intent.at)}`
+      return `${verb} ${locator === undefined ? 'the page' : describeLocator(locator)}`
+    }
     default:
       return `${intent.action} ${locator === undefined ? 'the page' : describeLocator(locator)}`
   }
@@ -452,6 +512,10 @@ function pageIntent(intent: ActionIntent): Record<string, unknown> {
     }
     case 'press':
       return { action: 'press', strokes: intent.strokes }
+    case 'click':
+    case 'tap':
+      // Only a double click says so, so every other click asks the page what it always asked.
+      return intent.clicks === 2 ? { action: intent.action, clicks: 2 } : { action: intent.action }
     default:
       return { action: intent.action }
   }

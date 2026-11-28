@@ -427,11 +427,14 @@ const describeHelper = String.raw`
 // next key is never typed into a document that is on its way out.
 // A hover is the mouse arriving: its over and move events must reach the element. The guard hears them from the
 // start of every document, as it does the rest, and lets them pass while no hover is armed.
+// A double click is two presses and the dblclick the browser makes of the second, so its arming lasts until that
+// dblclick: a press another element takes on the way is stopped, and so is the dblclick that would follow it there.
 // An event inside an open shadow root reaches the window named for its host; the guard reads the element it is for
 // from the event's path, so an element inside a shadow root is told from the rest of its host.
 const guardHelpers = String.raw`
   const guarded = {
     click: { events: ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'], last: 'click' },
+    dblclick: { events: ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'dblclick'], last: 'dblclick' },
     tap: { events: ['pointerdown', 'touchstart', 'pointerup', 'touchend', 'mousedown', 'mouseup', 'click'], last: 'click' },
     fill: { events: ['keydown', 'beforeinput', 'input', 'keyup'], last: 'input' },
     press: { events: ['keydown', 'keypress', 'beforeinput', 'input', 'keyup'], last: 'keyup', decides: 'keydown' },
@@ -1018,7 +1021,8 @@ export const frameOwnersFunction: string = `function frameOwners() {
  *   `unchanged`; otherwise it is ready with the plan of keys that choose the options, and nothing is armed. With
  *   `typing`, it is readied for one of those keys as a press is, with `strokes`.
  * - `hover` checks what a click does, except that the element may be disabled.
- * - `click`, `tap` and `scroll` need nothing more.
+ * - `click`, `tap` and `scroll` need nothing more. A `click` with `clicks` 2 arms the guard for both presses of a
+ *   double click and the dblclick they make.
  *
  * Any action may carry `element`, the key a keyed look gave one node: the one match must then be that node, or the
  * look answers `moved` before it focuses, scrolls, arms or reads anything of the element.
@@ -1073,7 +1077,7 @@ export const prepareFunction: string = `async function prepare(intent, query, ..
   if (!reaches(element, hit)) return blocked('hit-target', describe(hit))
   if (action === 'select') return finishSelect(intent, element, point)
   if (action === 'check' && isChecked(control, fitted.kind) === intent.checked) return { status: 'unchanged', page: pageFacts() }
-  const armed = arm(element, intent.pointer ?? action, action === 'fill' ? null : point, origins)
+  const armed = arm(element, intent.clicks === 2 ? 'dblclick' : (intent.pointer ?? action), action === 'fill' ? null : point, origins)
   if (action === 'fill') {
     // A page's script may turn the field into another kind as it takes the focus or as the text arrives; the guard then
     // stops the typing.
@@ -1106,6 +1110,24 @@ export const armDocumentFunction: string = `function armDocument(action, strokes
   const point = action === 'scroll' ? { x: (view.left + view.right) / 2, y: (view.top + view.bottom) / 2 } : null
   if (action === 'press') noteTyped(document.activeElement)
   return ready(point, arm(document, action, point, null, strokes).token)
+}`
+
+/**
+ * Arms the guard for a press at a point of the viewport, `at`, in client coordinates, as input takes them: a `click`, a
+ * `tap` or a `dblclick`, which any element of this document may take, since no element was asked for. A point outside
+ * what the viewport shows is not armed for: the answer is `outside`, with the view it missed. Otherwise it is ready at
+ * the point, as `prepare` is.
+ */
+export const armPointFunction: string = `function armPoint(action, at) {
+  ${treeHelper}
+  ${describeHelper}
+  ${guardHelpers}
+  ${armHelper}
+  ${pageFactsHelper}
+  ${actionHelpers}
+  const view = viewport()
+  if (!(at.x >= view.left && at.x < view.right && at.y >= view.top && at.y < view.bottom)) return { status: 'outside', view }
+  return ready(at, arm(document, action, at, null).token)
 }`
 
 /**

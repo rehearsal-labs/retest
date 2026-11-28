@@ -95,7 +95,7 @@ describe('a web session says how far each command’s input got', () => {
   test('a click the browser took answers with its input sent', async () => {
     const { page } = clickPage()
     const { result, input } = await page.dispatch({ kind: 'click', locator: save }, 1000)
-    assert.deepEqual(result, { ok: true, kind: 'click', page: { url: 'http://app.test/start', title: 'Start' } })
+    assert.deepEqual(result, { ok: true, kind: 'click', point: { x: 10, y: 20 }, page: { url: 'http://app.test/start', title: 'Start' } })
     assert.equal(input, 'sent')
   })
 

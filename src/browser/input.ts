@@ -7,12 +7,19 @@ import { keyStroke } from './keys.ts'
 /** A point in the viewport, in CSS pixels. */
 export type Point = { x: number; y: number }
 
-/** Moves the mouse to the point, then presses and releases the left button there. The move is input too: it can set off hover handlers. */
-export async function clickAt(session: CdpSession, point: Point, deadline: Deadline, dispatch: Dispatch): Promise<void> {
+/**
+ * Moves the mouse to the point, then presses and releases the left button there, `clicks` times. The move is input
+ * too: it can set off hover handlers. Each press carries its count, which Chrome gives the page as the click's
+ * `detail`, so a second press at the same point is the second click of a double click, and the page hears `click`,
+ * `click`, then `dblclick`. Once the command stops, no further press goes.
+ */
+export async function clickAt(session: CdpSession, point: Point, deadline: Deadline, dispatch: Dispatch, clicks: 1 | 2 = 1): Promise<void> {
   await dispatch.send(session, 'Input.dispatchMouseEvent', { type: 'mouseMoved', ...point }, deadline)
-  const press = { ...point, button: 'left', clickCount: 1 }
-  await dispatch.send(session, 'Input.dispatchMouseEvent', { type: 'mousePressed', ...press, buttons: 1 }, deadline)
-  await dispatch.send(session, 'Input.dispatchMouseEvent', { type: 'mouseReleased', ...press, buttons: 0 }, deadline)
+  for (let clickCount = 1; clickCount <= clicks; clickCount += 1) {
+    const press = { ...point, button: 'left', clickCount }
+    await dispatch.send(session, 'Input.dispatchMouseEvent', { type: 'mousePressed', ...press, buttons: 1 }, deadline)
+    await dispatch.send(session, 'Input.dispatchMouseEvent', { type: 'mouseReleased', ...press, buttons: 0 }, deadline)
+  }
 }
 
 /** Touches the point and lifts the finger there, which a page that emulates a touch screen reads as a tap. */
