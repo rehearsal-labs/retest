@@ -193,6 +193,8 @@ describe('the session holder', () => {
 
   test('the calls other lanes build answer that they are not built yet, by name', async (t) => {
     const made = makeHolder(t)
+    // A holder with no session ends after any call, so one stays open while the later calls are asked.
+    await open(made)
     for (const call of laterCalls) {
       const answer = refused(await ask(made, { call, args: {} }))
       assert.deepEqual([answer.class, answer.refused, answer.details['call'], answer.message], ['unsupported', 'not-built', call, `The session call ${call} is not built yet.`])
