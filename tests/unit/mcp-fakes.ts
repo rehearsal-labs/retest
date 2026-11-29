@@ -46,7 +46,7 @@ export const legacyRevision = '2025-11-25'
 export const modernRevision = '2026-07-28'
 
 /** The `_meta` a 2026-07-28 request carries. */
-export const modernMeta = {
+export const modernMeta: Readonly<Record<string, unknown>> = {
   'io.modelcontextprotocol/protocolVersion': modernRevision,
   'io.modelcontextprotocol/clientCapabilities': {},
   'io.modelcontextprotocol/clientInfo': { name: 'a test', version: '1.0.0' },
