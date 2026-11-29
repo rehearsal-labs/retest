@@ -375,6 +375,36 @@ test('a first window in a session of its own refuses a wait for its downloads by
   assert.equal(page.files?.downloadsRefused?.message, "The first window of the Electron app desk is in a session of its own, as a partition makes, and Retest sets where downloads go only in the app's default session, so it waited for none.")
 })
 
+// An app whose window holds a frame with a button in it, as an app embeds a payment form.
+const frameMain = `import { app, BrowserWindow } from 'electron'
+import { fileURLToPath } from 'node:url'
+app.whenReady().then(() => {
+  const window = new BrowserWindow({ width: 640, height: 480 })
+  void window.loadFile(fileURLToPath(new URL('./index.html', import.meta.url)))
+})
+app.on('window-all-closed', () => app.quit())
+`
+const framePage = `<!doctype html><meta charset="utf-8"><title>Desk</title>
+<iframe id="pay" src="pay.html" width="300" height="120"></iframe>`
+const payFrame = `<!doctype html><meta charset="utf-8"><title>Pay</title>
+<p data-testid="paid">Not paid</p>
+<button type="button" onclick="document.querySelector('[data-testid=paid]').textContent = 'Paid'">Pay</button>`
+
+test('a locator inside a frame of an Electron window finds and clicks, as on a browser page', { timeout: 120_000, skip: unverified }, async (t) => {
+  const folder = await scratchFolder(t, 'retest-b8-frame-')
+  const appPath = join(folder, 'app')
+  mkdirSync(appPath)
+  writeFileSync(join(appPath, 'package.json'), JSON.stringify({ name: 'retest-frame', private: true, main: 'main.mjs' }))
+  writeFileSync(join(appPath, 'main.mjs'), frameMain)
+  writeFileSync(join(appPath, 'index.html'), framePage)
+  writeFileSync(join(appPath, 'pay.html'), payFrame)
+  const app = await launched(t, launchOptions(folder, { appPath }))
+  const page = await app.newPage({}, defaultTimeouts.setup)
+  const inFrame = [{ by: 'css' as const, selector: '#pay' }]
+  assertOk(await page.execute({ kind: 'click', locator: { by: 'role', role: 'button', name: 'Pay', frame: inFrame } }, defaultTimeouts.action))
+  await observeUntil(page, { by: 'testId', value: 'paid', frame: inFrame }, (shown) => shown.text === 'Paid')
+})
+
 test('goto opens an address in an Electron window, as on a browser page', { timeout: 120_000, skip: unverified }, async (t) => {
   const server = createServer((_request, response) => response.writeHead(200, { 'content-type': 'text/html' }).end('<!doctype html><title>Served</title><p data-testid="served">Served page</p>'))
   server.listen(0, '127.0.0.1')
