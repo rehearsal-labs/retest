@@ -1,14 +1,16 @@
 import type { BrowserCommand, DispatchedCommand, FilesCapability, PageNavigation, PageReading, RequestResult, SessionIdentity, SessionOwner, TextQuery, WebSession } from '../../browser/contract.ts'
-import type { DialogArming, UnwaitedDialog } from '../../browser/dialogs.ts'
+import type { DialogArming, DialogReply, UnwaitedDialog } from '../../browser/dialogs.ts'
 import type { PopupArming, PopupWaitOptions } from '../../browser/popups.ts'
 import type { RouteRefusal, RouteRemoval } from '../../browser/routes.ts'
 import type { TakenPicture } from '../../browser/screenshot.ts'
 import type { DiagnosticCollection } from '../../diagnostics/observations.ts'
 import type { CommandResult } from '../../protocol/commands.ts'
 import type { StorageState } from '../../protocol/storage-state.ts'
+import type { Page } from './library.ts'
 import type { OpenedPage, PageOpener } from './runtime.ts'
 import type { PageSession } from './session.ts'
 import { originAndPath } from '../../browser/page-url.ts'
+import { Deadline } from '../../protocol/deadline.ts'
 import { formatSessionId } from '../../protocol/evidence.ts'
 import { errorMessage } from '../../protocol/failures.ts'
 import { describeLocator } from '../../protocol/locator.ts'
@@ -21,7 +23,7 @@ import { observeLayout, screenshot, takePicture } from './capture.ts'
 import { connectionEnded, failureFromPlaywright } from './errors.ts'
 import { observe, observePage } from './finders.ts'
 import { addRoute, collectDiagnostics, networkRefusal, onRouteRefused, removeRoute } from './network.ts'
-import { eventContextOptions, PageEvents, withOpenedDuring } from './page-events.ts'
+import { eventContextOptions, PageEvents } from './page-events.ts'
 import { captureState, disposePage, goto, history, NavigationTracker, PageLoss, readPage, runtimeRefusal } from './runtime.ts'
 import { fillSecret, isSecretFill } from './secrets.ts'
 
@@ -46,11 +48,14 @@ export class PlaywrightPage implements WebSession {
   readonly #navigation: NavigationTracker
   readonly #loss: PageLoss
   readonly #events: PageEvents
+  // A page Retest opened in a context of its own, or a popup a page of the context opened, which closes by itself.
+  readonly #kind: 'page' | 'popup'
   // The session this page is, once the runner has named it, as a frozen copy of who holds it.
   #named: { readonly sessionId: string; readonly owner: Readonly<SessionOwner> } | undefined
   #disposing: Promise<void> | undefined
 
-  constructor(opened: OpenedPage) {
+  /** `popupIn` names the pages already set up in the context of a popup, which a page Retest opened has none of. */
+  constructor(opened: OpenedPage, popupIn?: { readonly seen: WeakSet<Page> }) {
     const loss = new PageLoss(opened)
     const navigation = new NavigationTracker(opened.page, opened.onListenerError)
     this.#loss = loss
@@ -64,7 +69,17 @@ export class PlaywrightPage implements WebSession {
       lost: () => loss.reason,
       onListenerError: opened.onListenerError,
     }
-    this.#events = new PageEvents(this.#session)
+    // Lane B3: a popup is set up as a page of its own, in its opener's context, the moment Playwright tells of it.
+    const seen = popupIn?.seen ?? new WeakSet<Page>()
+    this.#kind = popupIn === undefined ? 'page' : 'popup'
+    this.#events = new PageEvents(this.#session, {
+      kind: this.#kind,
+      downloads: opened.downloads,
+      note: opened.note,
+      onBrowserLost: opened.onBrowserLost,
+      seen,
+      openPopup: (popup) => new PlaywrightPage({ ...opened, page: popup }, { seen }),
+    })
   }
 
   get url(): string | undefined {
@@ -91,10 +106,8 @@ export class PlaywrightPage implements WebSession {
     } catch (error) {
       return { result: { ok: false, failure: { class: 'usage', message: `Could not ${described}: ${errorMessage(error)}` } }, input: 'not_sent' }
     }
-    const during = this.#events.commandStarted()
-    const result = await this.#execute(command, call, described)
-    const opened = during()
-    return { result: opened === undefined ? result : withOpenedDuring(result, opened, described, call.inputSent), input: call.input }
+    const result = await this.#events.around({ command, described, call }, () => this.#execute(command, call, described))
+    return { result, input: call.input }
   }
 
   screenshot(timeoutMs: number): Promise<Uint8Array> {
@@ -125,12 +138,12 @@ export class PlaywrightPage implements WebSession {
     return collectDiagnostics()
   }
 
-  armDialog(): DialogArming {
-    return this.#events.armDialog()
+  armDialog(timeoutMs: number, signal?: AbortSignal): DialogArming {
+    return this.#events.armDialog(timeoutMs, signal)
   }
 
-  answerDialog(): Promise<RequestResult> {
-    return this.#events.answerDialog()
+  answerDialog(id: string, reply: DialogReply, timeoutMs: number): Promise<RequestResult> {
+    return this.#events.answerDialog(id, reply, timeoutMs)
   }
 
   onUnwaitedDialog(listener: (dialog: UnwaitedDialog) => void): () => void {
@@ -180,9 +193,12 @@ export class PlaywrightPage implements WebSession {
 
   async #dispose(timeoutMs: number): Promise<void> {
     this.#loss.closing()
+    const deadline = new Deadline(timeoutMs)
     try {
-      await disposePage(this.#session, timeoutMs)
+      await this.#events.dispose(this.#kind, deadline.commandTimeoutMs)
+      if (this.#kind === 'page') await disposePage(this.#session, deadline.commandTimeoutMs)
     } finally {
+      this.#events.stop()
       this.#navigation.stop()
       this.#loss.stop()
     }
@@ -235,9 +251,9 @@ export class PlaywrightPage implements WebSession {
       case 'dragTo':
         return notBuiltAction(command)
       case 'setChooserFiles':
-        return this.#events.setChooserFiles()
+        return this.#events.setChooserFiles(command, call)
       case 'close':
-        return this.#events.closePage(command)
+        return this.#events.closePage(call)
     }
   }
 }
