@@ -17,7 +17,8 @@ import { ariaRoles } from '../../src/protocol/aria-role.ts'
 import { describeLocator } from '../../src/protocol/locator.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { browserPath, closeMs, servePages, setupMs } from './browser-harness.ts'
-import { webKitPath } from './engines.ts'
+import { playwrightContracts, playwrightRoleTable } from './driver-playwright-finders-roles.ts'
+import { drivenByPlaywright, webKitPath } from './engines.ts'
 
 // Role membership on Chrome and WebKit, read side by side: each element kind the WebKit review and its fix read, on a
 // page of its own, looked up by every ARIA role without a name, and the named and label lookups of the review's probes.
@@ -327,7 +328,52 @@ async function chromeAndWebKit(t: TestContext, logPrefix = ''): Promise<{ chrome
   }
 }
 
-if (process.platform !== 'darwin') {
+// The fixed contracts' page: a chosen element and a decoy for each kind, and the lookups each driver answers on it.
+const contractPage = `<!doctype html>
+    <button aria-label="Save task">chosen save</button><button aria-label="Discard task">decoy discard</button>
+    <a href="/chosen" aria-label="Open task">chosen link</a><a href="/decoy" aria-label="Other task">decoy link</a>
+    <h2 aria-label="Task heading">chosen heading</h2><h2 aria-label="Other heading">decoy heading</h2>
+    <label for="chosen-field">Task title</label><input id="chosen-field" value="chosen title">
+    <label for="decoy-field">Other title</label><input id="decoy-field" value="decoy title">
+    <table><tr><th>Task</th><th>Other</th></tr><tr><td aria-label="Chosen cell">chosen cell</td><td aria-label="Other cell">decoy cell</td></tr></table>
+    <div role="listbox"><div role="option" aria-label="Custom choice">chosen option</div></div>`
+
+const contractRows: readonly { locator: LocatorRecipe; text?: string; value?: string }[] = [
+  { locator: { by: 'role', role: 'button', name: 'Save task' }, text: 'chosen save' },
+  { locator: { by: 'role', role: 'link', name: 'Open task' }, text: 'chosen link' },
+  { locator: { by: 'role', role: 'heading', name: 'Task heading' }, text: 'chosen heading' },
+  { locator: { by: 'role', role: 'textbox', name: 'Task title' }, value: 'chosen title' },
+  { locator: { by: 'label', text: 'Task title' }, value: 'chosen title' },
+  { locator: { by: 'role', role: 'option', name: 'Custom choice' }, text: 'chosen option' },
+  { locator: { by: 'role', role: 'cell', name: 'Chosen cell' }, text: 'chosen cell' },
+]
+
+// Lookups Retest's own WebKit driver refuses by name on the page with a native select beside it.
+const contractRefusals: readonly LocatorRecipe[] = [
+  { by: 'role', role: 'generic' },
+  { by: 'role', role: 'option' },
+  { by: 'role', role: 'option', name: 'Native one' },
+]
+
+const nativeSelect = '<select aria-label="Native choice"><option>Native one</option><option>Native two</option></select>'
+
+function caseAt(index: number): Case {
+  const entry = allCases[index]
+  if (entry === undefined) throw new Error(`The role table has no case ${index}`)
+  return entry
+}
+
+if (drivenByPlaywright()) {
+  test("on the Playwright driver, WebKit answers every lookup of every element kind as Playwright's Chromium does, and each lookup Chrome's own tree answered otherwise is written down", async (t) => {
+    const url = await serveCases(t)
+    await playwrightRoleTable(t, 'webkit', { url, pages: allCases.length, lookups: (index) => lookupsOf(caseAt(index)), html: (index) => caseAt(index).html })
+  })
+
+  test('on the Playwright driver, the fixed role and label contracts find their elements on WebKit, and the lookups its old driver refused are answered', async (t) => {
+    const site = await servePages(t, { '/': contractPage, '/native': contractPage + nativeSelect })
+    await playwrightContracts(t, 'webkit', { url: site.url, refusedAt: `${site.url}/native` }, contractRows, contractRefusals)
+  })
+} else if (process.platform !== 'darwin') {
   test('the role table of Chrome and WebKit', (t) => t.skip(`Retest runs WebKit on macOS only, and this host is ${process.platform}`))
 } else {
   test("every lookup of every element kind read beside Chrome is answered on WebKit as Chrome answers it, or refused by name, never answered differently", async (t) => {
@@ -395,25 +441,10 @@ if (process.platform !== 'darwin') {
   })
 
   test('fixed role and label contracts select the intended element and keep explicit refusal boundaries', async (t) => {
-    const html = `<!doctype html>
-      <button aria-label="Save task">chosen save</button><button aria-label="Discard task">decoy discard</button>
-      <a href="/chosen" aria-label="Open task">chosen link</a><a href="/decoy" aria-label="Other task">decoy link</a>
-      <h2 aria-label="Task heading">chosen heading</h2><h2 aria-label="Other heading">decoy heading</h2>
-      <label for="chosen-field">Task title</label><input id="chosen-field" value="chosen title">
-      <label for="decoy-field">Other title</label><input id="decoy-field" value="decoy title">
-      <table><tr><th>Task</th><th>Other</th></tr><tr><td aria-label="Chosen cell">chosen cell</td><td aria-label="Other cell">decoy cell</td></tr></table>
-      <div role="listbox"><div role="option" aria-label="Custom choice">chosen option</div></div>`
+    const html = contractPage
     const site = await servePages(t, { '/': html, '/native': html + '<select aria-label="Native choice"><option>Native one</option><option>Native two</option></select>' })
     const { chrome, webkit: other } = await chromeAndWebKit(t, 'fixed-')
-    const supported: readonly { locator: LocatorRecipe; text?: string; value?: string }[] = [
-      { locator: { by: 'role', role: 'button', name: 'Save task' }, text: 'chosen save' },
-      { locator: { by: 'role', role: 'link', name: 'Open task' }, text: 'chosen link' },
-      { locator: { by: 'role', role: 'heading', name: 'Task heading' }, text: 'chosen heading' },
-      { locator: { by: 'role', role: 'textbox', name: 'Task title' }, value: 'chosen title' },
-      { locator: { by: 'label', text: 'Task title' }, value: 'chosen title' },
-      { locator: { by: 'role', role: 'option', name: 'Custom choice' }, text: 'chosen option' },
-      { locator: { by: 'role', role: 'cell', name: 'Chosen cell' }, text: 'chosen cell' },
-    ]
+    const supported = contractRows
     for (const page of [chrome, other]) {
       assert.ok((await page.execute({ kind: 'goto', url: site.url }, defaultTimeouts.navigation)).ok)
       for (const row of supported) {
@@ -428,11 +459,7 @@ if (process.platform !== 'darwin') {
       assert.equal(missing.observation.count, 0, 'a supported missing lookup is answered, not refused')
     }
     assert.ok((await other.execute({ kind: 'goto', url: `${site.url}/native` }, defaultTimeouts.navigation)).ok)
-    const refused: readonly LocatorRecipe[] = [
-      { by: 'role', role: 'generic' },
-      { by: 'role', role: 'option' },
-      { by: 'role', role: 'option', name: 'Native one' },
-    ]
+    const refused = contractRefusals
     for (const locator of refused) {
       const result = await other.execute({ kind: 'observe', locator }, 10_000)
       assert.ok(!result.ok, `${describeLocator(locator)} must retain its explicit refusal`)

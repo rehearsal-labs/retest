@@ -1,4 +1,4 @@
-import type { Infer } from '../../protocol/schema.ts'
+import type { Schema } from '../../protocol/schema.ts'
 import { observedItemLimit } from '../../protocol/commands.ts'
 import { titleReadLimit } from '../../protocol/page-facts.ts'
 import { parse, s } from '../../protocol/schema.ts'
@@ -26,7 +26,7 @@ export const lookEngineName = 'retest-look'
  * The engine's source, an expression Playwright evaluates once in its own world of each document. Retest's own limits
  * are written into it; nothing a test or a page gives ever is.
  */
-export const lookEngineSource = String.raw`(() => {
+export const lookEngineSource: string = String.raw`(() => {
   const limit = ${observedItemLimit}
   const titleLimit = ${titleReadLimit}
   const skipped = ['script', 'style', 'template', 'noscript']
@@ -156,10 +156,33 @@ export const lookEngineSource = String.raw`(() => {
   }
 })()`
 
-/** The facts of a single match a frame's element is checked by: whether it holds a frame, as a failure names it, and whether it is shown. */
-const frameFactsSchema = s.object({ isFrame: s.boolean(), element: s.string(), visible: s.boolean() })
+/** The facts of a frame's element a look checks: whether it holds a frame, the element as a failure names it, and whether it is shown. */
+export type FrameFacts = { isFrame: boolean; element: string; visible: boolean }
 
-const readSchema = s.object({
+/** The one match's state, as a look reads it. */
+export type SingleFacts = { visible: boolean; text: string; value: string | null; checked: boolean | null; enabled: boolean }
+
+/**
+ * One group's matches as the engine read them: how many, the first of them listed, the one match's state, each listed
+ * element's key when the look keys them, and a frame's element's facts when the look checks a frame.
+ */
+export type EngineRead = {
+  count: number
+  items: { text: string; visible: boolean }[]
+  single: SingleFacts | null
+  keys?: string[]
+  frame?: FrameFacts
+}
+
+/** The document an answer ran in, as it stood: its address and title, each cut at Retest's limit, their whole lengths, and its change count. */
+export type AnswerPage = { href: string; hrefLength: number; title: string; titleLength: number; document: string; changes: number }
+
+/** What one call of the engine answered: a read per group, and the document it ran in. */
+export type EngineAnswer = { reads: EngineRead[]; page: AnswerPage }
+
+const frameFactsSchema: Schema<FrameFacts> = s.object({ isFrame: s.boolean(), element: s.string(), visible: s.boolean() })
+
+const readSchema: Schema<EngineRead> = s.object({
   count: s.number({ integer: true, min: 0 }),
   items: s.array(s.object({ text: s.string(), visible: s.boolean() })),
   single: s.nullable(
@@ -175,7 +198,7 @@ const readSchema = s.object({
   frame: s.optional(frameFactsSchema),
 })
 
-const answerSchema = s.object({
+const answerSchema: Schema<EngineAnswer> = s.object({
   reads: s.array(readSchema),
   page: s.object({
     href: s.string(),
@@ -186,12 +209,6 @@ const answerSchema = s.object({
     changes: s.number({ integer: true, min: 0 }),
   }),
 })
-
-/** One group's matches as the engine read them. */
-export type EngineRead = Infer<typeof readSchema>
-
-/** What one call of the engine answered: a read per group, and the document it ran in as it stood. */
-export type EngineAnswer = Infer<typeof answerSchema>
 
 /** What an answer reads besides each group: whether a look keys its elements, sees a hidden frame, or checks a frame. */
 export type AnswerFlags = { readonly keyed?: boolean; readonly frameHidden?: boolean; readonly frameCheck?: boolean }
@@ -233,7 +250,7 @@ export function pinPart(key: string): string {
 }
 
 /** The selector that answers with the document's address, title and change count alone. */
-export const changesPart = `${lookEngineName}=n`
+export const changesPart: string = `${lookEngineName}=n`
 
 /**
  * The engine's answer as its element's text gives it, or an error that says the text is not Retest's engine answering,
