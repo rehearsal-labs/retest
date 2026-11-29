@@ -6,7 +6,7 @@ import { errors } from 'playwright'
 
 export function describeError(error: unknown): ErrorFacts {
   if (!(error instanceof Error)) {
-    return { constructorName: typeof error, name: 'not an Error', isTimeoutError: false, firstLine: String(error), message: String(error), ownKeys: [], log: null, hasAnsi: false }
+    return { constructorName: typeof error, name: 'not an Error', isTimeoutError: false, firstLine: String(error), message: String(error), ownKeys: [], log: null, hasAnsi: false, cause: null }
   }
   const log: unknown = Reflect.get(error, 'log')
   const lines = Array.isArray(log) && log.every((line): line is string => typeof line === 'string') ? log : null
@@ -19,5 +19,6 @@ export function describeError(error: unknown): ErrorFacts {
     ownKeys: Object.getOwnPropertyNames(error),
     log: lines,
     hasAnsi: error.message.includes('\u001b['),
+    cause: error.cause instanceof Error ? error.cause.message : error.cause === undefined ? null : String(error.cause),
   }
 }

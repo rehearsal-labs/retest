@@ -14,7 +14,7 @@ import { testPage } from './page.ts'
 import { browserProcesses, describeProcess, killNow, listProcesses, pageProcesses } from './processes.ts'
 import { startServer } from './server.ts'
 
-type ActionOptions = { timeout?: number; delay?: number; trial?: boolean }
+type ActionOptions = { timeout?: number; delay?: number; trial?: boolean; signal?: AbortSignal }
 
 type Plan = {
   config: Omit<PageConfig, 'caseId'>
@@ -86,10 +86,13 @@ function planFor(action: ActionName, stage: Stage): Plan {
     case 'crash-before':
     case 'context-before':
     case 'kill-before':
+    case 'abort-before':
       return { ...base, ...beforeFor(action), options: { timeout: 8000 }, trigger: kindOf(stage), when: 'before' }
     case 'crash-during':
+    case 'crash-during-stop':
     case 'context-during':
     case 'kill-during':
+    case 'abort-during':
       return { ...base, config: { block: { events: FIRST[action], element, ms: 3000 } }, options: { timeout: 8000 }, trigger: kindOf(stage), when: 'during' }
     case 'crash-after':
     case 'context-after':
@@ -111,6 +114,7 @@ function planFor(action: ActionName, stage: Stage): Plan {
 function kindOf(stage: Stage): TriggerRecord['kind'] {
   if (stage.startsWith('crash')) return 'crash'
   if (stage.startsWith('context')) return 'context'
+  if (stage.startsWith('abort')) return 'abort'
   return 'kill'
 }
 
@@ -214,6 +218,15 @@ async function main(): Promise<void> {
     if (chosen.length === 0) notes.push('no process was found for the trigger')
   }
 
+  const stopper = new AbortController()
+  if (plan.trigger === 'abort' || spec.stage === 'crash-during-stop') plan.options.signal = stopper.signal
+  if (spec.stage === 'crash-during-stop') {
+    page.on('crash', () => {
+      trigger.detail.push(`aborted the action on the crash event at ${new Date().toISOString()}`)
+      stopper.abort(new Error('the page crashed'))
+    })
+  }
+
   const fire = (onEvent: string | null) => {
     if (trigger.fired) return
     trigger.fired = true
@@ -221,7 +234,10 @@ async function main(): Promise<void> {
     trigger.firedOnEvent = onEvent
     if (plan.trigger === 'crash') trigger.detail.push(...killNow(pageProcesses(spec.engine, rows)))
     else if (plan.trigger === 'kill') trigger.detail.push(...killNow(browserProcesses(rows)))
-    else if (plan.trigger === 'context') {
+    else if (plan.trigger === 'abort') {
+      trigger.detail.push('signal aborted')
+      stopper.abort(new Error('the runner stopped the action'))
+    } else if (plan.trigger === 'context') {
       trigger.detail.push('context.close() called')
       void context.close().catch((error: unknown) => trigger.detail.push(`context.close() failed: ${String(error)}`))
     }
@@ -307,7 +323,7 @@ async function main(): Promise<void> {
     lifecycle,
     trigger,
     afterState,
-    options: { ...plan.options, selector: plan.selector, config: plan.config },
+    options: { ...plan.options, signal: plan.options.signal ? 'an AbortSignal' : undefined, selector: plan.selector, config: plan.config },
     browserVersion,
     notes,
   }

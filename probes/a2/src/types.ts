@@ -25,6 +25,9 @@ export const TRIAL_ACTIONS: readonly ActionName[] = ['click', 'dblclick', 'hover
  * - `crash-*`, `context-*`, `kill-*`: the page's process is killed, the context closed, or every browser process killed,
  *   before the input (while Playwright waits), during it (inside the page's handler of the first input event), or after it
  *   (in a task the page queues behind the last input event).
+ * - `abort-before`, `abort-during`: the action's own `signal` aborts, as the runner stops an action whose time ran out.
+ * - `crash-during-stop`: the page's process is killed during the input, and the probe aborts the action as soon as
+ *   Playwright tells it the page crashed, as a driver would.
  * - `swallow-move`, `swallow-down`: a press lands on another element, so Playwright swallows it and sends it again.
  * - `trial`: `trial: true`.
  * - `replaced`, `replaced-reset`: for `check` only, the page replaces the box when it changes, kept ticked or fresh.
@@ -44,6 +47,9 @@ export type Stage =
   | 'kill-before'
   | 'kill-during'
   | 'kill-after'
+  | 'abort-before'
+  | 'abort-during'
+  | 'crash-during-stop'
   | 'swallow-move'
   | 'swallow-down'
   | 'trial'
@@ -64,6 +70,9 @@ export const FAILURE_STAGES: readonly Stage[] = [
   'kill-before',
   'kill-during',
   'kill-after',
+  'abort-before',
+  'abort-during',
+  'crash-during-stop',
 ]
 
 export type CaseSpec = { readonly engine: Engine; readonly action: ActionName; readonly stage: Stage }
@@ -117,10 +126,12 @@ export type ErrorFacts = {
   ownKeys: string[]
   log: string[] | null
   hasAnsi: boolean
+  /** The `cause` an abort carries: the reason the signal was aborted with. */
+  cause: string | null
 }
 
 export type TriggerRecord = {
-  kind: 'crash' | 'context' | 'kill' | 'none'
+  kind: 'crash' | 'context' | 'kill' | 'abort' | 'none'
   when: 'before' | 'during' | 'after' | 'none'
   fired: boolean
   firedAt: string | null

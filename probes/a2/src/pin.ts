@@ -131,6 +131,37 @@ async function main(): Promise<void> {
   record('a context closed while Playwright waits gives the closed-target message', /Target page, context or browser has been closed/.test(closed.error?.firstLine ?? ''), show(closed))
   record('a context closed while Playwright waits reads not sent', closed.state === 'not_sent', show(closed))
 
+  // A stop from the runner, through the action's own signal, before and after the input went.
+  const stopBefore = new AbortController()
+  const abortedBefore = await attempt(
+    'click',
+    { hide: ['target'] },
+    (page) => page.locator('#target').click({ timeout: 6000, signal: stopBefore.signal }),
+    () => {
+      setTimeout(() => stopBefore.abort(new Error('the runner stopped the action')), 800)
+    },
+  )
+  record('an action stopped while Playwright waits reads not sent', abortedBefore.state === 'not_sent' && !heardAny(abortedBefore, ['pointerdown']), show(abortedBefore))
+  const stopAfter = new AbortController()
+  const abortedAfter = await attempt(
+    'click',
+    {},
+    (page) => page.locator('#target').click({ delay: 4000, timeout: 6000, signal: stopAfter.signal }),
+    () => {
+      setTimeout(() => stopAfter.abort(new Error('the runner stopped the action')), 1500)
+    },
+  )
+  record('an action stopped after its press went reads unknown', abortedAfter.state === 'unknown' && heardAny(abortedAfter, ['pointerdown']), show(abortedAfter))
+
+  // What Playwright does on its own that the rule cannot see: these pin the behaviour, so a change to it is noticed.
+  const presses = (outcome: Outcome) => outcome.heard.filter((event) => event.type === 'pointerdown').length
+  const swallowed = await attempt('click', { swallow: { events: ['pointermove', 'mousemove'], element: 'target', ms: 500 } }, (page) => page.locator('#target').click({ timeout: 5000 }))
+  record("a press that lands on another element is swallowed and sent again: the page's early window listener hears two presses", swallowed.error === null && presses(swallowed) === 2, show(swallowed))
+  const reclicked = await attempt('check', { replaceOnChange: 'reset' }, (page) => page.locator('#box').check({ timeout: 2500 }))
+  record('check clicks again when the page replaces the box unticked', presses(reclicked) >= 2, show(reclicked))
+  const trial = await attempt('click', {}, (page) => page.locator('#target').click({ trial: true, timeout: 3000 }))
+  record("a trial click reaches the page: its early window listener hears the press", trial.error === null && presses(trial) === 1, show(trial))
+
   await browser.close()
   await server.close()
   writeFileSync(resultFile, JSON.stringify({ engine, version, checks }, null, 2))
