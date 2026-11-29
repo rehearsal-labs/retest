@@ -1,12 +1,13 @@
 import type { BrowserCommand, ResolvedFill } from '../../browser/contract.ts'
 import type { CommandResult } from '../../protocol/commands.ts'
 import type { Failure } from '../../protocol/failures.ts'
-import type { LocatorRecipe } from '../../protocol/locator.ts'
+import type { EmptyStep, LocatorRecipe } from '../../protocol/locator.ts'
 import type { PageFacts } from '../../protocol/page-facts.ts'
 import type { Call } from './call.ts'
 import type { Located } from './locators.ts'
 import type { PageSession } from './session.ts'
 import { describeEmptyStep, describeLocator } from '../../protocol/locator.ts'
+import { DeadlineReached } from './call.ts'
 import { readLook } from './finders.ts'
 import { locate } from './locators.ts'
 import { notBuilt } from './not-built.ts'
@@ -55,20 +56,31 @@ export function notBuiltAction(command: Extract<BrowserCommand, { kind: 'tap' | 
  */
 export async function awaitOneMatch(session: PageSession, located: Extract<Located, { ok: true }>, recipe: LocatorRecipe, action: string, call: Call): Promise<{ readonly ok: true; readonly page: PageFacts } | { readonly ok: false; readonly failure: Failure }> {
   const described = `${action} ${describeLocator(recipe)}`
+  let empty: EmptyStep | undefined
   for (let attempt = 0; ; attempt += 1) {
     const finalLook = call.deadline.reached
-    const read = await readLook(session, located, recipe, call)
+    let read: Awaited<ReturnType<typeof readLook>>
+    try {
+      read = await readLook(session, located, recipe, call)
+    } catch (error) {
+      // A look the time cut short at the end keeps what the looks before it saw, which matched nothing.
+      if (error instanceof DeadlineReached && attempt > 0) return notFound(described, recipe, empty, call)
+      throw error
+    }
     if (!read.ok) return read
     const { count, emptyStep } = read.look.observation
     if (count === 1) return { ok: true, page: read.look.page }
     if (count > 1) {
       return { ok: false, failure: { class: 'ambiguous', message: `Could not ${described}: it matches ${count} elements, and a locator must match exactly one. Retest did not ${action} any of them.`, details: { count } } }
     }
-    if (finalLook) {
-      const waitedMs = call.deadline.budgetMs
-      const step = emptyStep === undefined ? undefined : describeEmptyStep(recipe, emptyStep)
-      return { ok: false, failure: { class: 'not_found', message: `Could not ${described}: no element matched within ${waitedMs} ms.${step === undefined ? '' : ` ${step}`}`, details: { waitedMs } } }
-    }
+    empty = emptyStep
+    if (finalLook) return notFound(described, recipe, empty, call)
     await call.pause(Math.min(firstPauseMs * 2 ** attempt, longestPauseMs))
   }
+}
+
+function notFound(described: string, recipe: LocatorRecipe, empty: EmptyStep | undefined, call: Call): { readonly ok: false; readonly failure: Failure } {
+  const waitedMs = call.deadline.budgetMs
+  const step = empty === undefined ? undefined : describeEmptyStep(recipe, empty)
+  return { ok: false, failure: { class: 'not_found', message: `Could not ${described}: no element matched within ${waitedMs} ms.${step === undefined ? '' : ` ${step}`}`, details: { waitedMs } } }
 }

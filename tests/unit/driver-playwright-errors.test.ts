@@ -79,6 +79,7 @@ describe('what a Playwright error says', () => {
 
   test("a document that went while a read ran is told apart, and Retest's own timeout is not one", () => {
     assert.equal(isBetweenDocuments(destroyed), true)
+    assert.equal(isBetweenDocuments(thrown('page.screenshot: Protocol error (Page.captureScreenshot): Unable to capture screenshot')), true)
     assert.equal(isBetweenDocuments(new DeadlineReached('Execution context was destroyed')), false)
     assert.equal(isBetweenDocuments(timedOutClick), false)
   })

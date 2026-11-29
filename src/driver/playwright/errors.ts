@@ -22,8 +22,9 @@ export type ErrorContext = Attempt & { readonly lost?: string | undefined; reado
 // The words Playwright 1.65.1 uses when the page, its context or its browser has gone before or during a call.
 const closedWords = /Target page, context or browser has been closed|Target closed|Target crashed|Page crashed|page crashed|Browser has been closed|browser has disconnected|Browser closed|Connection closed|has been disconnected/
 
-// The words Playwright 1.65.1 uses when the document a call ran in went while it ran.
-const betweenDocumentsWords = /Execution context was destroyed|Frame was detached|Cannot find context with specified id|because of a navigation|Inspected target navigated or closed/
+// The words Playwright 1.65.1 uses when the document a call ran in went while it ran, and Chromium's when it has no
+// document to picture yet, as between a failed navigation and its error page.
+const betweenDocumentsWords = /Execution context was destroyed|Frame was detached|Cannot find context with specified id|because of a navigation|Inspected target navigated or closed|Unable to capture screenshot/
 
 // The call Playwright names at the start of its message, such as "page.goto: " or "locator.click: ".
 const callPrefix = /^[A-Za-z]+(?:\.[A-Za-z]+)+: /
