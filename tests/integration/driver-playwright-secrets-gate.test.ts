@@ -119,7 +119,7 @@ async function gate(t: TestContext, engine: WebEngine): Promise<void> {
   while (running) {
     for (const path of holding(started.retest.tmp)) live.add(path)
     scans += 1
-    await delay(200)
+    await delay(200) // the folder is searched again and again while the run lives, not waited on
   }
   const run = await finishRun(started)
   t.diagnostic(`searched the temporary folder ${scans} times while the run was live`)

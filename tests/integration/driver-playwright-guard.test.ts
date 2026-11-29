@@ -211,7 +211,7 @@ for (const engine of engines) {
     await session.page.goto(`${site.url}/`)
     await session.page.keyboard.insertText(canary)
     await session.page.keyboard.type('more')
-    await delay(100)
+    await delay(100) // typing the browser has taken may reach the field a moment later; none is due
     assert.equal(await session.page.locator('#f').inputValue(), '', 'the field is empty')
     assert.deepEqual(await heardIn(session.page), [], 'no listener of the page heard the typing')
   })
