@@ -18,7 +18,7 @@ import { isWebUrl } from '../../protocol/url.ts'
 import { withoutVariables } from '../../shared/environment.ts'
 import { errorCode } from '../../shared/error-code.ts'
 import { describeExit } from '../../shared/process-exit.ts'
-import { prepareOwnedLaunch } from '../../shared/process-system.ts'
+import { holdLaunch, prepareOwnedLaunch } from '../../shared/process-system.ts'
 import { Call } from './call.ts'
 import { closedReason, connectionEnded, failureFromPlaywright, isTimeout, navigationErrorText, playwrightErrorText } from './errors.ts'
 import { loadPlaywright, playwrightVersion, quietPlaywright } from './library.ts'
@@ -101,6 +101,15 @@ export async function startBrowser(options: PlaywrightLaunch, timeoutMs: number,
   if (pid === undefined) {
     await server.kill().catch(() => undefined)
     throw new LaunchError(`${named} did not start on the Playwright driver: it has no process.`)
+  }
+  // The browser is held as every launch of Retest's is: on Windows in a job of its own, which the run's end reads for
+  // what it left, and on macOS and Linux by its process group. A launch that cannot be held fails, as Retest's own do.
+  const problems = holdLaunch(child).capture()
+  if (problems.length > 0) {
+    await server.kill().catch(() => undefined)
+    const message = `${named} did not start on the Playwright driver: Retest could not record the browser's processes. ${problems.join(' ')}`
+    note(message)
+    throw new LaunchError(message)
   }
   try {
     const browser = await type.connect(server.wsEndpoint(), { timeout: budget.commandTimeoutMs })
