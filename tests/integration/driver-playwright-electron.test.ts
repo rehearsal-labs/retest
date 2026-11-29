@@ -11,6 +11,7 @@ import { homedir, networkInterfaces } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
+import { ELECTRON_FILES_MAIN, ELECTRON_FILES_PAGE } from '../../fixtures/task-app/files-page.ts'
 import { LaunchError } from '../../src/browser/contract.ts'
 import { inspectorFuseOff, launchElectron } from '../../src/driver/playwright/electron.ts'
 import { fuseFile, readInspectFuse } from '../../src/driver/playwright/electron-launch.ts'
@@ -403,6 +404,26 @@ test('a locator inside a frame of an Electron window finds and clicks, as on a b
   const inFrame = [{ by: 'css' as const, selector: '#pay' }]
   assertOk(await page.execute({ kind: 'click', locator: { by: 'role', role: 'button', name: 'Pay', frame: inFrame } }, defaultTimeouts.action))
   await observeUntil(page, { by: 'testId', value: 'paid', frame: inFrame }, (shown) => shown.text === 'Paid')
+})
+
+test("an Electron window's file picker is caught and its input takes the files, as a Chrome page's does", { timeout: 120_000, skip: unverified }, async (t) => {
+  const folder = await scratchFolder(t, 'retest-b8-picker-')
+  const appPath = join(folder, 'app')
+  mkdirSync(appPath)
+  writeFileSync(join(appPath, 'package.json'), JSON.stringify({ name: 'retest-files-electron', private: true, main: 'main.mjs' }))
+  writeFileSync(join(appPath, 'main.mjs'), ELECTRON_FILES_MAIN)
+  writeFileSync(join(appPath, 'index.html'), ELECTRON_FILES_PAGE)
+  const report = join(folder, 'report.pdf')
+  writeFileSync(report, '%PDF-1.4 a small report\n')
+  const app = await launched(t, launchOptions(folder, { appPath }))
+  const page = await app.newPage({}, defaultTimeouts.setup)
+  assert.ok(page.files !== undefined)
+  const arm = page.files.armFileChooser()
+  assertOk(await click(page, 'upload-button'))
+  const caught = await Promise.race([arm.opened, new Promise<undefined>((settle) => setTimeout(() => settle(undefined), defaultTimeouts.action))])
+  assert.ok(caught !== undefined, 'the window opened a file picker, and Retest caught it')
+  assertOk(await page.execute({ kind: 'setChooserFiles', chooser: caught.id, files: [{ path: report, folder: '/' }], paths: [report], mimeTypes: [null] }, defaultTimeouts.action))
+  await observeUntil(page, 'heard', (shown) => shown.text?.includes('hidden-upload change report.pdf 24') === true)
 })
 
 test('goto opens an address in an Electron window, as on a browser page', { timeout: 120_000, skip: unverified }, async (t) => {
