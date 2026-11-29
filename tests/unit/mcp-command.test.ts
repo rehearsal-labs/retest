@@ -110,7 +110,7 @@ function lineOf(message: unknown, ending = '\n'): string {
 }
 
 describe('retest mcp', () => {
-  test('answers each message on a line of standard output, says it started on standard error, and ends with 0 when its input ends', async () => {
+  test('answers each message on a line of standard output, says it started on standard error, and ends with 0 when its input ends, closing the session it opened', async () => {
     const cwd = project()
     const served = start(cwd)
     served.input.write(lineOf(initialize, '\r\n'))
@@ -123,11 +123,11 @@ describe('retest mcp', () => {
     served.input.end()
     assert.equal(await served.done, 0)
     assert.equal(served.lines.length, 2, 'one line for each request, and none for the notification')
-    assert.deepEqual(served.calls, [{ call: 'open', args: { app: 'web' } }])
+    assert.deepEqual(served.calls, [{ call: 'open', args: { app: 'web' } }, { call: 'close', args: { session: 's1' } }], 'the session it opened is closed as its input ends')
     assert.equal(served.clients.length, 1)
     assert.equal(served.clients[0]?.config, join(cwd, 'retest.config.ts'), 'every call names the config of the folder it started in')
     assert.deepEqual(served.clients[0]?.env, { TEST_PASSWORD: 'stays-in-this-environment' }, 'a holder it starts gets its environment')
-    assert.equal(served.stderr.text, `retest mcp 0.0.0: serving ${join(cwd, 'retest.config.ts')} on standard input and output.\n`)
+    assert.equal(served.stderr.text, `retest mcp 0.0.0: serving ${join(cwd, 'retest.config.ts')} on standard input and output.\nretest mcp: closed session s1, which it opened, as it ended.\n`)
   })
 
   test('--config names the config every call names', async () => {

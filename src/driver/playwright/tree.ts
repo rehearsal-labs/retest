@@ -2,14 +2,12 @@ import type { Failure } from '../../protocol/failures.ts'
 import type { LocatorRecipe } from '../../protocol/locator.ts'
 import type { Locator, Page } from './library.ts'
 import type { PageSession } from './session.ts'
-import { randomBytes, randomUUID } from 'node:crypto'
 import { originAndPath } from '../../browser/page-url.ts'
 import { errorMessage } from '../../protocol/failures.ts'
 import { describeLocator } from '../../protocol/locator.ts'
 import { isPlainObject } from '../../protocol/schema.ts'
 import { Call } from './call.ts'
 import { connectionEnded, failureFromPlaywright, isBetweenDocuments } from './errors.ts'
-import { loadPlaywright } from './library.ts'
 import { locate } from './locators.ts'
 
 // The page as a short tree of roles and names, for the door's look: what a person can act on and what announces
@@ -18,13 +16,12 @@ import { locate } from './locators.ts'
 // keeps only the roles below, in document order, and cuts the list at the caller's limit.
 //
 // Playwright's snapshot puts every input's value in, a password field's too, and marks none as a password field. So the
-// look takes them out here, before anything leaves this file. Which field is a password field is read from the page
-// where the page's own scripts cannot fake it: a finder registered with `contentScript: true` runs in Playwright's
-// utility world on every engine, apart from the page's world, and is handed each listed element by Playwright's own
-// reference to it. In that world an input's `type` and `value` are the browser's, whatever the page did to its own
-// prototypes. A field the finder could not be handed keeps no value. The finder also reads the value of every password
-// field of the document, so a value that turns up anywhere else in the tree, as another element's name, is taken out
-// too. The values never leave this file. A frame's content is not read: a frame is listed by its name alone.
+// look takes them out here, before anything leaves this file. Which field is a password field is asked of Playwright's
+// own selectors, which run in its utility world on every engine, apart from the page's world: each listed element is
+// found again by the reference the snapshot gave it, and matched against `input[type="password" i]`, an attribute no
+// script of the page's own can fake there. A field that cannot be found again keeps no value. The value of every
+// password field of the document is read too, so a value that turns up anywhere else in the tree, as another element's
+// name, is taken out as well. The values never leave this file. A frame's content is not read: a frame is listed alone.
 
 /** What a look reads: the whole page, or the one element `within` finds; and the most nodes it keeps. */
 export type TreeRequest = { readonly within?: LocatorRecipe; readonly limit: number }
@@ -239,45 +236,47 @@ function nonEmpty(text: string): string | undefined {
   return trimmed === '' ? undefined : trimmed
 }
 
-// What the utility world says of the listed nodes: which of the kept nodes it was handed are password fields and
-// whether each is filled, and the value of every password field of the document that is filled.
-type Checked = { readonly marks: ReadonlyMap<number, { readonly password: boolean; readonly filled: boolean }>; readonly passwords: readonly string[] }
+// What Playwright's utility world says of the listed nodes: which of the kept nodes it found by their reference are
+// password fields, and the value of every filled password field of the document.
+type Checked = { readonly marks: ReadonlyMap<number, { readonly password: boolean }>; readonly passwords: readonly string[] }
 
-// Asks the finder about every kept node that shows a value, by its reference, in one Playwright query.
+// A password field, as the browser itself decides it: an input whose type is the keyword password, matched as HTML
+// matches an enumerated attribute, in any case. CSS reads the attribute in Playwright's utility world, through open
+// shadow roots, where no script of the page's own can change what it reads.
+const passwordFields = 'input[type="password" i]'
+
+// The most password fields whose values are taken out of the rest of the tree.
+const passwordFieldsRead = 20
+
+// Asks, for every kept node that shows a value, whether the element its reference names is a password field, and reads
+// every password field's value, each through Playwright's own selectors and nothing of the page's.
 async function checkPasswords(page: Page, kept: readonly Listed[], call: Call): Promise<Checked> {
-  await call.within(registered())
-  const id = randomUUID()
-  const selector = (request: Record<string, unknown>): string => `${engineName}=${Buffer.from(JSON.stringify({ id, ...request })).toString('base64url')}`
-  let read = page.locator(selector({ op: 'begin' }))
-  kept.forEach((listed, index) => {
-    if (listed.node.ref === undefined || (listed.value === undefined && !fieldRoles.has(listed.node.role))) return
-    read = read.or(page.locator(`aria-ref=${listed.node.ref}`).locator(selector({ op: 'mark', slot: String(index) })))
-  })
-  const text = await read.locator(selector({ op: 'answer' })).textContent({ timeout: call.deadline.commandTimeoutMs })
-  return readChecked(text === null ? null : JSON.parse(text))
-}
-
-function readChecked(value: unknown): Checked {
-  if (!isPlainObject(value)) throw new Error("Retest's password look answered what Retest cannot read.")
-  const marks = new Map<number, { password: boolean; filled: boolean }>()
-  const given = value['marks']
-  if (isPlainObject(given)) {
-    for (const [slot, mark] of Object.entries(given)) {
-      if (isPlainObject(mark) && typeof mark['password'] === 'boolean' && typeof mark['filled'] === 'boolean') marks.set(Number(slot), { password: mark['password'], filled: mark['filled'] })
-    }
+  const fields = page.locator(passwordFields)
+  const marks = new Map<number, { password: boolean }>()
+  for (const [index, listed] of kept.entries()) {
+    if (listed.node.ref === undefined || (listed.value === undefined && !fieldRoles.has(listed.node.role))) continue
+    const element = page.locator(`aria-ref=${listed.node.ref}`)
+    // An element the page removed since the snapshot is found by nothing, and its node gets no mark.
+    if ((await call.within(element.count())) !== 1) continue
+    marks.set(index, { password: (await call.within(element.and(fields).count())) === 1 })
   }
-  const listed = value['passwords']
-  const passwords = isArray(listed) ? listed.filter((each) => typeof each === 'string') : []
+  const passwords: string[] = []
+  const count = Math.min(await call.within(fields.count()), passwordFieldsRead)
+  for (let place = 0; place < count; place++) {
+    const value = await fields.nth(place).inputValue({ timeout: call.deadline.commandTimeoutMs })
+    if (value !== '') passwords.push(value)
+  }
   return { marks, passwords }
 }
 
-// A kept node as the look gets it: a password field's value never, a field the finder was not handed no value, and
-// every password value taken out of the rest.
+// A kept node as the look gets it: a password field's value never, a field that could not be found again no value,
+// and every password value taken out of the rest.
 function shownNode(listed: Listed, index: number, checked: Checked): TreeNode {
   const { node, depth, value } = listed
   const base = { role: node.role, name: withoutPasswords(node.name, checked.passwords), depth, states: node.states }
   const mark = checked.marks.get(index)
-  if (mark?.password === true) return { ...base, password: mark.filled ? 'filled' : 'empty' }
+  // The snapshot read the field's value as its text; it says only whether there is one.
+  if (mark?.password === true) return { ...base, password: value === undefined || value === '' ? 'empty' : 'filled' }
   if (value === undefined) return base
   if (checked.passwords.includes(value)) return { ...base, password: 'filled' }
   if (mark === undefined && fieldRoles.has(node.role)) return { ...base, unread: true }
@@ -295,61 +294,4 @@ function unreadWhileOpening(command: string, opening: string, call: Call): Failu
   const address = target === null ? opening : originAndPath(target)
   const budget = call.deadline.budgetMs
   return { class: 'timeout', message: `Could not ${command} within ${budget} ms: the page was still opening ${address}, so Retest read nothing.`, details: { check: 'navigation', url: address, waitedMs: budget } }
-}
-
-// The finder's name, made once per process, so no page can name it.
-const engineName = `retest-tree-${randomBytes(8).toString('hex')}`
-
-// The finder's source, run in Playwright's utility world. A read is keyed by an id, since Playwright may run one query
-// more than once, and a repeat answers with the first answer. `mark` is handed one listed element and says whether it is
-// a password field; `answer` adds the value of every filled password field of the document and its open shadow roots.
-// The answer comes back as the text of an element the finder made and never put in the document.
-const engineSource = String.raw`(() => {
-  const reads = new Map()
-  const decode = (body) => JSON.parse(atob(body.replace(/-/g, '+').replace(/_/g, '/')))
-  const isPassword = (element) => element instanceof HTMLInputElement && element.type === 'password'
-  const passwordsIn = (root, found) => {
-    for (const element of root.querySelectorAll('*')) {
-      if (isPassword(element) && element.value !== '') found.add(element.value)
-      if (element.shadowRoot) passwordsIn(element.shadowRoot, found)
-    }
-    return found
-  }
-  const forgetOld = () => {
-    while (reads.size > 16) reads.delete(reads.keys().next().value)
-  }
-  const run = (root, body) => {
-    const request = decode(body)
-    let read = reads.get(request.id)
-    if (read === undefined) {
-      read = { marks: {}, start: document.createElement('retest-read'), answer: null }
-      reads.set(request.id, read)
-      forgetOld()
-    }
-    if (request.op === 'begin') return [read.start]
-    if (request.op === 'mark') {
-      if (read.answer === null && root instanceof Element) read.marks[request.slot] = { password: isPassword(root), filled: isPassword(root) && root.value !== '' }
-      return []
-    }
-    if (read.answer === null) {
-      const holder = document.createElement('retest-answer')
-      holder.textContent = JSON.stringify({ marks: read.marks, passwords: [...passwordsIn(document, new Set())] })
-      read.answer = holder
-    }
-    return [read.answer]
-  }
-  return { query: (root, body) => run(root, body)[0] ?? null, queryAll: (root, body) => run(root, body) }
-})()`
-
-let registering: Promise<void> | undefined
-
-// Registers the finder once per process. Playwright hands a finder to every context, those already open included.
-function registered(): Promise<void> {
-  registering ??= loadPlaywright()
-    .then((library) => library.selectors.register(engineName, { content: engineSource }, { contentScript: true }))
-    .catch((error: unknown) => {
-      registering = undefined
-      throw error
-    })
-  return registering
 }
