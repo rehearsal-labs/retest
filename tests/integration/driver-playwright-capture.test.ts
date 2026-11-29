@@ -292,6 +292,8 @@ test('chromium: pictures and the layout measure are what the old Chromium driver
 // The recorder's own failures, as evidence-failures.test.ts and evidence-queue.test.ts test retest-media's: each ends
 // the recording with the record a reader already knows, leaves no ffmpeg behind, and keeps no partial file as a video.
 const flickering = '<body style="margin:0"><script>let n = 0; setInterval(() => { document.body.style.background = (n++ % 2) ? "#0000ff" : "#00ff00" }, 20)</script>'
+// A page of fresh noise every 50 ms, so each frame is a large JPEG and a stalled encoder's pipe fills at once.
+const noisy = '<body style="margin:0"><canvas id="noise" width="1280" height="720"></canvas><script>const drawn = document.getElementById("noise").getContext("2d"); setInterval(() => { const image = drawn.createImageData(1280, 720); const pixels = new Uint32Array(image.data.buffer); for (let at = 0; at < pixels.length; at++) pixels[at] = (Math.random() * 0xffffff) | 0xff000000; drawn.putImageData(image, 0, 0) }, 50)</script>'
 
 function alive(pid: number): boolean {
   try {
@@ -368,11 +370,11 @@ test('chromium: an encoder that stops taking frames is stopped after the start\'
 })
 
 test('chromium: a queue that backs up while the encoder is stalled drops its oldest frames, names them, and the video still plays', { skip, timeout: 120_000 }, async (t) => {
-  const site = await servePages(t, { '/': flickering })
+  const site = await servePages(t, { '/': noisy })
   const { recorder, media, page, clock, runFolder, encoders } = await recordingOn(t, 'chromium', site.url, undefined, { limits: { queueFrames: 2 } })
   const openedUs = clock()
   await goto(page, '/')
-  assert.ok(await keptColour(recorder.recording('web'), openedUs, clock, (colour) => isBlue(colour) || isGreen(colour)), 'the recording kept frames before the stall')
+  assert.ok(await keptColour(recorder.recording('web'), openedUs, clock, () => true), 'the recording kept frames before the stall')
   const [encoder] = encoders
   assert.ok(encoder !== undefined && alive(encoder))
   stall(encoder)
