@@ -27,38 +27,46 @@ const pageRoutes = new WeakMap<Page, PageRoutes>()
 
 const changeCommand = 'change the routes'
 
-// The proxy setting of each open context of a WebKit browser on macOS or Windows, by the browser: see `networkRefusal`.
-const oneProxyWebKits = new WeakMap<Browser, Map<BrowserContext, string>>()
-const oneProxyPlatforms: Readonly<Partial<Record<NodeJS.Platform, string>>> = { darwin: 'macOS', win32: 'Windows' }
+// The proxy setting of each open context of a WebKit browser on Windows, by the browser: see `networkRefusal`.
+const windowsWebKitProxies = new WeakMap<Browser, Map<BrowserContext, string>>()
 
 /**
- * Why a page cannot open with these options on this lane, or undefined when it can. On macOS and Windows, Playwright's
- * WebKit keeps one proxy for its whole browser: the context set up last decides where every page's requests go, as
- * measured on GitHub's machines. So a page whose proxy differs from that of a page already open in the same WebKit
- * browser there is refused by name, and no page's requests go around its own proxy, or through one it never asked for.
+ * Why a page cannot open with these options on this lane, or undefined when it can, as measured on GitHub's machines.
+ * On macOS, Playwright's WebKit puts a new page's proxy in place only after the page's first requests have gone, through
+ * the proxy of a page before it or around any proxy, so a proxy is refused there by name. On Windows, it keeps one proxy
+ * for its whole browser, the one of the context set up last, so a page whose proxy differs from that of a page already
+ * open in the same WebKit browser is refused by name. No page's requests go around its own proxy, or through one it
+ * never asked for.
  */
 export function networkRefusal(options: NewPageOptions, where: { readonly engine: WebEngine; readonly browser: Browser }, platform: NodeJS.Platform = process.platform): Failure | undefined {
-  const system = oneProxyPlatforms[platform]
-  if (where.engine !== 'webkit' || system === undefined) return undefined
+  if (where.engine !== 'webkit') return undefined
+  if (platform === 'darwin' && options.proxy !== undefined) {
+    return {
+      class: 'unsupported',
+      message: `WebKit on macOS puts a page's proxy in place only after the page's first requests have gone, so they would go around ${withoutCredentials(options.proxy.server)}. Run this target on Chromium or Firefox, or on WebKit on Linux or Windows, or leave out its proxy.`,
+      details: { capability: 'proxy', driver: 'playwright', engine: 'webkit', platform },
+    }
+  }
+  if (platform !== 'win32') return undefined
   const asked = proxyKey(options.proxy)
-  const other = [...(oneProxyWebKits.get(where.browser)?.values() ?? [])].find((setting) => setting !== asked)
+  const other = [...(windowsWebKitProxies.get(where.browser)?.values() ?? [])].find((setting) => setting !== asked)
   if (other === undefined) return undefined
   return {
     class: 'unsupported',
-    message: `WebKit on ${system} sends every page of one browser through the same proxy, and a page of this browser is open ${describeProxyKey(other)}. Open this page ${describeProxyKey(asked)} in a browser of its own, or give every WebKit target on ${system} the same proxy.`,
+    message: `WebKit on Windows sends every page of one browser through the same proxy, and a page of this browser is open ${describeProxyKey(other)}. Open this page ${describeProxyKey(asked)} in a browser of its own, or give every WebKit target on Windows the same proxy.`,
     details: { capability: 'proxy', driver: 'playwright', engine: 'webkit', platform },
   }
 }
 
 /**
- * Keeps the proxy setting of a page's context while it is open, for the refusal above. Only a WebKit browser on macOS or
- * Windows needs it; a context is followed once, however many of its pages, popups among them, are set up.
+ * Keeps the proxy setting of a page's context while it is open, for the refusal above. Only a WebKit browser on Windows
+ * needs it; a context is followed once, however many of its pages, popups among them, are set up.
  */
 export function followProxy(context: BrowserContext, proxy: ProxyOptions | undefined): void {
   const browser = context.browser()
-  if (browser === null || browser.browserType().name() !== 'webkit' || oneProxyPlatforms[process.platform] === undefined) return
-  const open = oneProxyWebKits.get(browser) ?? new Map<BrowserContext, string>()
-  oneProxyWebKits.set(browser, open)
+  if (browser === null || browser.browserType().name() !== 'webkit' || process.platform !== 'win32') return
+  const open = windowsWebKitProxies.get(browser) ?? new Map<BrowserContext, string>()
+  windowsWebKitProxies.set(browser, open)
   if (open.has(context)) return
   open.set(context, proxyKey(proxy))
   context.on('close', () => open.delete(context))
@@ -76,24 +84,17 @@ function describeProxyKey(key: string): string {
   return `through the proxy ${withoutCredentials(server)}`
 }
 
-// The bypass rules that name a loopback host, as Playwright reads them on Chromium: with none of them, a loopback address
-// goes through the proxy (C-080).
-const loopbackRules: ReadonlySet<string> = new Set(['localhost', '127.0.0.1', '::1', '[::]', '[::1]', '<loopback>', '<-loopback>'])
-
 /**
  * What the page's new browser context is given for this lane: its proxy's server, and the bypass rules as Playwright
- * takes them, one text with commas. Playwright's loopback rule holds on every engine: unless a rule names a loopback host,
- * `<-loopback>` is added, which Chromium and WebKit on macOS read as "send loopback addresses through the proxy" and
- * Firefox and the other WebKits, which send them through already, read as no host at all.
+ * takes them, one text with commas. Playwright's loopback rule holds (C-080): Chromium sends a loopback address through
+ * the proxy unless a rule names a loopback host, and Firefox and WebKit send it through.
  *
- * @example networkContextOptions({ proxy: { server: 'http://127.0.0.1:8080', bypass: [] } }) // { proxy: { server: 'http://127.0.0.1:8080', bypass: '<-loopback>' } }
+ * @example networkContextOptions({ proxy: { server: 'http://127.0.0.1:8080', bypass: ['<-loopback>'] } }) // { proxy: { server: 'http://127.0.0.1:8080', bypass: '<-loopback>' } }
  */
 export function networkContextOptions(options: NewPageOptions): Pick<BrowserContextOptions, 'proxy'> {
   const { proxy } = options
   if (proxy === undefined) return {}
-  const rules = proxy.bypass.map((rule) => rule.trim()).filter((rule) => rule !== '')
-  const bypass = rules.some((rule) => loopbackRules.has(rule)) ? rules : [...rules, '<-loopback>']
-  return { proxy: { server: proxy.server, bypass: bypass.join(',') } }
+  return { proxy: proxy.bypass.length === 0 ? { server: proxy.server } : { server: proxy.server, bypass: proxy.bypass.join(',') } }
 }
 
 /**
@@ -157,12 +158,12 @@ export function collectDiagnostics(session: PageSession, sink: DiagnosticSink, _
 }
 
 // The errors each engine gives a navigation its proxy failed, rather than the site. WebKit names the proxy on Linux; on
-// macOS and Windows it says only that it could not connect to the server, which with a proxy set is the proxy it could
-// not reach, or the tunnel the proxy could not open, unless the address goes around the proxy.
+// Windows it says only that it could not connect to the server, which with a proxy set is the proxy it could not reach,
+// or the tunnel the proxy could not open, unless the address goes around the proxy.
 const proxyErrors: Readonly<Record<PageSession['engine'], RegExp>> = {
   chromium: /^net::ERR_(?:PROXY_CONNECTION_FAILED|TUNNEL_CONNECTION_FAILED|PROXY_AUTH_UNSUPPORTED|PROXY_CERTIFICATE_INVALID|NO_SUPPORTED_PROXIES)$/,
   firefox: /^NS_ERROR_(?:PROXY_CONNECTION_REFUSED|UNKNOWN_PROXY_HOST|PROXY_AUTHENTICATION_FAILED|PROXY_BAD_GATEWAY|PROXY_GATEWAY_TIMEOUT|UNKNOWN_PROXY_CONNECTION_REFUSED)$/,
-  webkit: /proxy|^Could not connect to (?:the )?server\.?$/i,
+  webkit: /proxy|^Could not connect to server$/i,
 }
 
 /**

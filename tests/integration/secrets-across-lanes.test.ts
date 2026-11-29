@@ -235,7 +235,9 @@ test('a proxy password, two judge keys and two typed secrets reach no file, no r
   const artifact = readFileSync(join(run.output, web.path), 'utf8')
   assert.ok(artifact.includes('"the secret is {{password}}"'), 'the console message names the secret')
   assert.ok(artifact.includes('/diagnostics/echo/{{password}}'), 'the request path names the secret')
-  assert.ok(artifact.includes(JSON.stringify('{token: (cut), note: (cut), quoted: "{{password}}"}')), 'a preview Chrome cut is written (cut), none of it kept')
+  // Retest's own driver cuts each long value of a preview; on Playwright the object Chrome shortened is cut whole (C-152).
+  const cut = onPlaywright ? '"(cut)"' : JSON.stringify('{token: (cut), note: (cut), quoted: "{{password}}"}')
+  assert.ok(artifact.includes(cut), 'a preview Chrome cut is written (cut), none of it kept')
 
   // No credential, whole or in part, in the run folder, nor in what the host printed: its events and its result.
   assertNoneOf(run, `${run.stdout}\n${run.stderr}`, 'the host output')

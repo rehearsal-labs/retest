@@ -133,7 +133,9 @@ test(onPlaywright ? "a frame of another site is answered by the page's routes, a
   assert.equal((await counts())['GET /routes/api/frame'], onPlaywright ? undefined : 1)
 })
 
-test('a request no route matches goes on through the proxy, and one a route answers reaches neither the proxy nor the server', async (t) => {
+// WebKit on macOS takes no proxy on the Playwright driver (webkit-browser-proxy checks its refusal), so this case runs
+// on every other engine and system.
+test('a request no route matches goes on through the proxy, and one a route answers reaches neither the proxy nor the server', { skip: onPlaywright && engineUnderTest().name === 'webkit' && process.platform === 'darwin' ? 'WebKit on macOS takes no proxy on the Playwright driver; webkit-browser-proxy checks its refusal.' : false }, async (t) => {
   const proxy = await startProxy()
   t.after(() => proxy.close())
   const { page, app, counts } = await routesPage(t, { proxy: proxy.url })

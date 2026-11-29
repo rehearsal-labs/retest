@@ -138,8 +138,11 @@ wrote it does. Lane B6 refuses a secret in such a document (R1).
 
 The proxy is a context option: its server, and the bypass rules joined with commas. Playwright's loopback rule holds
 (C-080): a loopback address goes through the proxy unless the bypass rules name a loopback host. A proxy's user name
-and password are never passed. A `goto` the proxy failed, rather than the site, is `setup_failed` naming the proxy
-(`throughProxy`), in each engine's own words.
+and password are never passed, and a failure names the proxy by its address alone. A `goto` the proxy failed, rather
+than the site, is `setup_failed` naming the proxy (`throughProxy`), in each engine's own words. Two WebKit limits are
+refused by name (`networkRefusal`): on macOS WebKit puts a page's proxy in place only after its first requests have
+gone, so a proxy is refused there; on Windows WebKit keeps one proxy for the whole browser, so a page whose proxy differs
+from an open page's in the same browser is refused.
 
 The records come from the page's `console`, `pageerror`, `request`, `response`, `requestfinished` and `requestfailed`
 events, and on Chromium from the context's events of a service worker. A message's text is Playwright's preview of each
