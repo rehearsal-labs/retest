@@ -98,6 +98,13 @@ describe('package smoke test', () => {
       'media/src/store.rs',
       'media/src/timeline.rs',
       'package.json',
+      'skill/SKILL.md',
+      'skill/references/fix.md',
+      'skill/references/playwright.md',
+      'skill/references/refused.md',
+      'skill/references/rules.md',
+      'skill/references/shape.md',
+      'skill/references/write.md',
       'src/cli/install/licences/webkit/ANGLE-LICENSE.txt',
       'src/cli/install/licences/webkit/BoringSSL-LICENSE.txt',
       'src/cli/install/licences/webkit/SOURCE.txt',
@@ -147,6 +154,23 @@ describe('package smoke test', () => {
     assert.ok(typeof peers === 'object' && peers !== null && typeof meta === 'object' && meta !== null)
     assert.deepEqual(Object.keys(peers).sort(), ['@ai-sdk/anthropic', '@ai-sdk/azure', '@ai-sdk/openai', 'agent-device', 'ai'])
     for (const name of Object.keys(peers)) assert.deepEqual(Reflect.get(meta, name), { optional: true }, `${name} is an optional peer`)
+  })
+
+  test('the installed retest prints the skill it ships, and init copies that skill into a project', async () => {
+    const [retest, ...before] = installedRetest(consumer)
+    const overview = await runProgram(retest, [...before, 'guide'], consumer)
+    assertSucceeded(overview, 'retest guide')
+    assert.match(overview.stdout, /^# Retest\n/)
+    const fix = await runProgram(retest, [...before, 'guide', 'fix'], consumer)
+    assertSucceeded(fix, 'retest guide fix')
+    assert.equal(fix.stdout, await readFile(join(repositoryRoot, 'skill/references/fix.md'), 'utf8'))
+    const project = join(root, 'fresh-project')
+    await mkdir(project, { recursive: true })
+    assertSucceeded(await runProgram(retest, [...before, 'init', '--yes', '--no-install'], project), 'retest init')
+    const shipped = await readFile(join(repositoryRoot, 'skill/SKILL.md'), 'utf8')
+    for (const folder of ['.agents/skills/retest', '.claude/skills/retest']) {
+      assert.equal(await readFile(join(project, folder, 'SKILL.md'), 'utf8'), shipped, folder)
+    }
   })
 
   for (const [name, compiler] of Object.entries(compilers)) {

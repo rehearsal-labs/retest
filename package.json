@@ -63,6 +63,8 @@
     "supervisor/src/*.rs",
     "supervisor/NOTICES",
     "LICENSE",
+    "skill/SKILL.md",
+    "skill/references/*.md",
     "src/cli/install/media-notices.txt",
     "src/cli/install/licences/**"
   ],
