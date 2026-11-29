@@ -17,7 +17,7 @@ Eight lanes fill the driver at once. Each lane changes its own file and nothing 
 | File | Lane | What it answers |
 | --- | --- | --- |
 | `finders.ts` | B1 looks and finders | How a recipe's step becomes a Playwright finder (`stepFinder`), frames (`frameScope`), shadow roots, whole-text matching (R9), the looks: `observe`, `observePage`, `readLook`. Element identity (`readElements`, `dispatchTo`) is added to the page class once it is built. |
-| `actions.ts` | B2 actions | `click`, `fill` of plain text, and every other action: `tap`, `hover`, `press`, `select`, `check`, `uncheck`, `scroll`, `setInputFiles`, `dragTo`. The look for one match before an action (`awaitOneMatch`). |
+| `actions.ts` | B2 actions | `click`, `tap`, `hover`, `fill` of plain text, `check` and `uncheck`, the look for one match before an action (`awaitOneMatch`), and the hand-over every action shares (`deliver`). Beside it: `actions-keys.ts` (`press`, `select`), `actions-scroll.ts`, `actions-drag.ts`, `actions-files.ts` (`setInputFiles`), `actions-failures.ts` (the failures' words), `actions-world.ts` (reads apart from the page's scripts) and `actions-guard.ts` (the guard's one door, which lane B6 fills). |
 | `page-events.ts` | B3 what the page opens | `armDialog`, `answerDialog`, `onUnwaitedDialog`, `armPopup`, `files` (file pickers and downloads), `setChooserFiles`, `close`, and the context's download setting (`eventContextOptions`). |
 | `network.ts` | B4 network and records | `addRoute`, `removeRoute`, `onRouteRefused`, `collectDiagnostics`, the proxy (`networkRefusal`). |
 | `capture.ts` | B5 pictures and layout | `screenshot`, `takePicture`, `observeLayout`. Live frames (`frameSource`) are added to the page class once they are built. |
@@ -38,7 +38,7 @@ orchestrator.
 | `call.ts` | `Call`: one command's deadline, signal, token and how far its input got. |
 | `errors.ts` | How a Playwright error becomes a Retest failure. |
 | `locators.ts` | The entry point from a locator recipe to Playwright locators (`locate`). |
-| `input-state.ts` | How far input got when Playwright failed after the hand-over (R4), where probe A2's rule goes. |
+| `input-state.ts` | How far input got when Playwright failed after the hand-over (R4): probe A2's rule, read from Playwright's call log. Lane B2 owns it since probe A2 reported. |
 | `not-built.ts` | The failure for a member no lane has built yet. |
 
 ## What the foundation built
@@ -112,6 +112,24 @@ The browser starts through Playwright's browser server on `127.0.0.1` at a path 
 to it from the same process. The server is the one public way to the browser's process, which Retest needs to own and
 end its process group, as the harness and the pool check. Playwright keeps the browser's own output to itself, so the
 browser's log holds Retest's own lines only.
+
+## Actions
+
+The actions lane's own rules, beside the conventions above:
+
+- Retest reads what an action needs of the page through a selector engine Playwright runs in its own utility world
+  (`actions-world.ts`), registered when the library loads, before any page opens: Playwright gives a document only the
+  engines registered when it first queries it. Nothing of it runs in the page's own world.
+- Every input goes through `guardedInput` (`actions-guard.ts`), the one place lane B6's guard is armed and read.
+- How far input got is read from Playwright's call log of the action (`input-state.ts`), pinned by
+  `tests/integration/driver-playwright-actions-input-signs.test.ts`. A key or a wheel sent through Playwright's keyboard
+  or mouse keeps no call log, so it counts as unknown once handed over.
+- The running action is stopped when the page crashes or closes, its context closes or its browser goes: on WebKit
+  Playwright otherwise waits out its whole time, or reports a hover or a tap as done (decision D47).
+- Never `locator.check()`, which clicks again when the page replaces the box, and never `trial: true` as a look, which
+  sends the real input (decision D47).
+- Firefox drops input that arrives while a page holds a synchronous request open, and Playwright reports the click as
+  done (decision D49). No rule of Retest's notices it; an app that does this loses the click on Firefox.
 
 ## Running it
 

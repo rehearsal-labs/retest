@@ -114,14 +114,15 @@ const upload = join(tmpdir(), `retest-input-signs-${process.pid}.txt`)
 
 before(async () => {
   if (skip !== false) return
-  server = createServer((request, response) => {
+  const listening = createServer((request, response) => {
     const html = pages.get(request.url ?? '/')
     response.writeHead(html === undefined ? 404 : 200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
     response.end(html ?? 'Not found')
   })
-  server.listen(0, '127.0.0.1')
-  await new Promise((resolve) => server.once('listening', resolve))
-  const address = server.address()
+  server = listening
+  listening.listen(0, '127.0.0.1')
+  await new Promise((resolve) => listening.once('listening', resolve))
+  const address = listening.address()
   assert.ok(address !== null && typeof address === 'object')
   origin = `http://127.0.0.1:${address.port}`
   writeFileSync(upload, 'pin\n')
@@ -163,7 +164,7 @@ async function attempt(action: InputAction, config: PageConfig, act: (page: Page
   } catch (caught) {
     error = caught
   }
-  await delay(300)
+  await delay(300) // the page settles what its listeners heard before it is read, as in the probe
   const all: unknown = page.isClosed() ? [] : await page.evaluate(() => Reflect.get(globalThis, '__heard')).catch(() => [])
   await context.close().catch(() => undefined)
   const heard = (Array.isArray(all) ? all : []).filter(isHeard).filter((event) => event.listener === 'window-early' && event.trusted)
@@ -184,7 +185,7 @@ test('Playwright is the release the rule was measured on', { skip }, () => {
 })
 
 test('a covered click times out as a TimeoutError, keeps its first line and its call log, names the cover, and reads not sent', { skip }, async (t) => {
-  const covered = await attempt('click', { cover: ['target'] }, (page) => page.locator('#target').click({ timeout: 1500 }))
+  const covered = await attempt('click', { cover: ['target'] }, (page) => page.locator('#target').click({ timeout: 1500 })) // the budget probe A2 measured this sign with
   await t.test('a TimeoutError', async () => {
     const { errors } = await import('playwright')
     assert.ok(covered.error instanceof errors.TimeoutError, covered.shown)
@@ -196,50 +197,50 @@ test('a covered click times out as a TimeoutError, keeps its first line and its 
 })
 
 test('a click cut after its press logs performing and reads unknown, and the page heard the press', { skip }, async () => {
-  const cut = await attempt('click', {}, (page) => page.locator('#target').click({ delay: 4000, timeout: 1500 }))
+  const cut = await attempt('click', {}, (page) => page.locator('#target').click({ delay: 4000, timeout: 1500 })) // the budget probe A2 measured this sign with
   assert.ok(cut.lines.includes('performing click action'), cut.shown)
   assert.ok(cut.state === 'unknown' && heardAny(cut, ['pointerdown', 'mousedown']), cut.shown)
 })
 
 test('a hover cut after its move reads unknown', { skip }, async () => {
-  const cut = await attempt('hover', { block: { events: ['pointermove', 'mousemove'], element: 'target', ms: 4000 } }, (page) => page.locator('#target').hover({ timeout: 1500 }))
+  const cut = await attempt('hover', { block: { events: ['pointermove', 'mousemove'], element: 'target', ms: 4000 } }, (page) => page.locator('#target').hover({ timeout: 1500 })) // the budget probe A2 measured this sign with
   assert.ok(cut.state === 'unknown' && heardAny(cut, ['pointermove', 'mousemove']), cut.shown)
 })
 
 test('a fill on a read-only field says it is not editable and reads not sent', { skip }, async () => {
-  const locked = await attempt('fill', { readonly: ['text'] }, (page) => page.locator('#text').fill('hello', { timeout: 1500 }))
+  const locked = await attempt('fill', { readonly: ['text'] }, (page) => page.locator('#text').fill('hello', { timeout: 1500 })) // the budget probe A2 measured this sign with
   assert.ok(locked.lines.includes('element is not editable'), locked.shown)
   assert.ok(locked.state === 'not_sent' && !heardAny(locked, ['beforeinput', 'input']), locked.shown)
 })
 
 test('a fill cut after its text went reads unknown', { skip }, async () => {
-  const cut = await attempt('fill', { block: { events: ['beforeinput'], element: 'text', ms: 4000 } }, (page) => page.locator('#text').fill('hello', { timeout: 1500 }))
+  const cut = await attempt('fill', { block: { events: ['beforeinput'], element: 'text', ms: 4000 } }, (page) => page.locator('#text').fill('hello', { timeout: 1500 })) // the budget probe A2 measured this sign with
   assert.ok(cut.state === 'unknown' && heardAny(cut, ['beforeinput']), cut.shown)
 })
 
 test('a press on nothing reads not sent, and one cut after its key went down reads unknown', { skip }, async () => {
-  const missing = await attempt('press', {}, (page) => page.locator('#nothing').press('a', { timeout: 1500 }))
+  const missing = await attempt('press', {}, (page) => page.locator('#nothing').press('a', { timeout: 1500 })) // the budget probe A2 measured this sign with
   assert.ok(missing.state === 'not_sent' && !heardAny(missing, ['keydown']), missing.shown)
-  const cut = await attempt('press', {}, (page) => page.locator('#text').press('a', { delay: 4000, timeout: 1500 }))
+  const cut = await attempt('press', {}, (page) => page.locator('#text').press('a', { delay: 4000, timeout: 1500 })) // the budget probe A2 measured this sign with
   assert.ok(cut.state === 'unknown' && heardAny(cut, ['keydown']), cut.shown)
 })
 
 test('files for nothing read not sent, and files for a button fail at once as not an input and read not sent', { skip }, async () => {
-  const missing = await attempt('setInputFiles', {}, (page) => page.locator('#nothing').setInputFiles(upload, { timeout: 1500 }))
+  const missing = await attempt('setInputFiles', {}, (page) => page.locator('#nothing').setInputFiles(upload, { timeout: 1500 })) // the budget probe A2 measured this sign with
   assert.equal(missing.state, 'not_sent', missing.shown)
-  const wrong = await attempt('setInputFiles', {}, (page) => page.locator('#target').setInputFiles(upload, { timeout: 1500 }))
+  const wrong = await attempt('setInputFiles', {}, (page) => page.locator('#target').setInputFiles(upload, { timeout: 1500 })) // the budget probe A2 measured this sign with
   assert.ok(wrong.state === 'not_sent' && /Node is not an HTMLInputElement/.test(firstLine(wrong)), wrong.shown)
 })
 
 test('a drag whose target is covered pressed at the source and reads sent', { skip }, async () => {
-  const drag = await attempt('dragTo', { cover: ['dest'] }, (page) => page.locator('#source').dragTo(page.locator('#dest'), { timeout: 2000 }))
+  const drag = await attempt('dragTo', { cover: ['dest'] }, (page) => page.locator('#source').dragTo(page.locator('#dest'), { timeout: 2000 })) // the budget probe A2 measured this sign with
   assert.ok(drag.state === 'sent' && heardAny(drag, ['mousedown', 'pointerdown']) && drag.lines.includes('move and down action done'), drag.shown)
 })
 
 test('a context closed while Playwright waits says the target closed and reads not sent', { skip }, async () => {
   let closing: Promise<void> | undefined
   const closed = await attempt('click', { hide: ['target'] }, (page) => page.locator('#target').click({ timeout: 6000 }), (page) => {
-    closing = delay(800).then(() => page.context().close())
+    closing = delay(800).then(() => page.context().close()) // the context closes while Playwright waits, as in the probe
   })
   await closing
   assert.match(firstLine(closed), /Target page, context or browser has been closed/, closed.shown)
@@ -275,11 +276,11 @@ test("a press that lands on another element is swallowed and sent again: the pag
 })
 
 test("Playwright's check clicks again when the page replaces the box unticked, which is why the driver never calls it", { skip }, async () => {
-  const again = await attempt('check', { replaceOnChange: 'reset' }, (page) => page.locator('#box').check({ timeout: 2500 }))
+  const again = await attempt('check', { replaceOnChange: 'reset' }, (page) => page.locator('#box').check({ timeout: 2500 })) // the budget probe A2 measured this sign with
   assert.ok(presses(again) >= 2, again.shown)
 })
 
 test('a trial click reaches the page: its early listener hears the press, which is why the driver never looks with one', { skip }, async () => {
-  const trial = await attempt('click', {}, (page) => page.locator('#target').click({ trial: true, timeout: 3000 }))
+  const trial = await attempt('click', {}, (page) => page.locator('#target').click({ trial: true, timeout: 3000 })) // the budget probe A2 measured this sign with
   assert.ok(trial.error === undefined && presses(trial) === 1, trial.shown)
 })
