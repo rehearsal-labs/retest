@@ -23,6 +23,7 @@ import { Call } from './call.ts'
 import { closedReason, connectionEnded, failureFromPlaywright, isTimeout, navigationErrorText, playwrightErrorText } from './errors.ts'
 import { loadPlaywright, playwrightVersion, quietPlaywright } from './library.ts'
 import { contextRefusal } from './runtime-context.ts'
+import { firefoxPreferences } from './runtime-firefox.ts'
 import { keepBrowserOutput } from './runtime-output.ts'
 import { readPageText, registerPageReading } from './runtime-page-text.ts'
 
@@ -93,6 +94,8 @@ export async function startBrowser(options: PlaywrightLaunch, timeoutMs: number,
       handleSIGHUP: false,
       host: '127.0.0.1',
       timeout: budget.commandTimeoutMs,
+      // Firefox keeps no history, session or field values of its pages in its profile (R1, runtime-firefox.ts).
+      ...(options.engine === 'firefox' ? { firefoxUserPrefs: { ...firefoxPreferences } } : {}),
     })
   } catch (error) {
     const message = launchFailure(named, error, timeoutMs)

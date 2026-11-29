@@ -132,6 +132,12 @@ the record's and the tests'. On Windows the runner is put in its job before the 
 Playwright's `logger` option is never set: on `launch()` it hears only Playwright's calls, and on `launchServer()` every
 protocol message, typed text included.
 
+### Firefox's own records (R1)
+
+Firefox starts with preferences that keep its history, its session store and the values of its fields out of its
+profile (`runtime-firefox.ts`), since Playwright's Firefox kept an address a page put a typed secret into, and lane B6's
+secret gate found it there. Chromium and WebKit keep neither.
+
 ### The page's text for host checks
 
 `readPage` asks a finder registered with `contentScript: true`, which runs in Playwright's own world on all three
