@@ -202,13 +202,16 @@ export class PlaywrightRecords implements DiagnosticCollection {
   }
 
   // A message the page's code wrote has arguments, each read from Playwright's own preview of it; one the browser wrote
-  // itself, as for a resource that failed to load, has none and only its text.
+  // itself, as for a resource that failed to load, has none and only its text. WebKit sends the page's `console.count`
+  // as a message at the debug level with no arguments, which Playwright gives as `debug`: it is recorded as the page's
+  // `count`, as Retest's own WebKit driver recorded it.
   #console(message: ConsoleMessage): void {
     const args = message.args()
     const worker = message.worker()
     const text = args.length === 0 ? message.text() : args.map(argumentText).join(' ')
-    const origin = worker !== null ? 'worker' : args.length === 0 && text !== '' ? 'browser' : 'page'
-    const type = message.type()
+    const count = this.#session.engine === 'webkit' && message.type() === 'debug' && args.length === 0 && text !== ''
+    const origin = worker !== null ? 'worker' : args.length === 0 && text !== '' && !count ? 'browser' : 'page'
+    const type = count ? 'count' : message.type()
     const location = message.location()
     const place = location.url === '' ? {} : { url: location.url, line: location.line + 1, column: location.column + 1 }
     const frame = worker === null ? frameNamed(this.#session.page, location.url) : undefined

@@ -160,7 +160,7 @@ for (const engine of engines) {
     assert.equal(answered?.kind === 'response' ? answered.route : undefined, "'http://localhost:*/inner'")
   })
 
-  test(`${engine}: a made-up redirect is followed by a fetch and by a navigation, each hop recorded in one chain`, { skip }, async (t) => {
+  test(engine === 'webkit' ? 'webkit: a made-up redirect is refused by name, since WebKit never follows one' : `${engine}: a made-up redirect is followed by a fetch and by a navigation, each hop recorded in one chain`, { skip }, async (t) => {
     const site = await servePages(t, {
       '/': `<!doctype html><title>Jumps</title><p data-testid="jump">Not asked</p><script>
         const late = new Promise((resolve) => setTimeout(() => resolve('still waiting'), 4000)) // the page's own bound, so a fetch that never ends reads as one
@@ -175,7 +175,14 @@ for (const engine of engines) {
     assert.ok(page.collectDiagnostics !== undefined && page.addRoute !== undefined)
     const collection = await page.collectDiagnostics(sink, setupMs)
     t.after(() => collection.stop())
-    assert.deepEqual(await page.addRoute('**/jump', { status: 302, headers: { location: '/landing' } }, defaultTimeouts.action), { ok: true })
+    const added = await page.addRoute('**/jump', { status: 302, headers: { location: '/landing' } }, defaultTimeouts.action)
+    // Playwright's WebKit never follows a made-up redirect, whether a fetch or a navigation asked: the request waits for
+    // good. WebKit refuses such a route by name.
+    if (engine === 'webkit') {
+      assert.deepEqual(added.ok ? undefined : added.failure.details, { capability: 'routes', driver: 'playwright', engine: 'webkit' })
+      return
+    }
+    assert.deepEqual(added, { ok: true })
     assertOk(await goto(page, '/'))
     const fetched = (await observeUntil(page, 'jump', (seen) => seen.text !== 'Not asked', 6000)).text
     const navigated = await goto(page, '/jump')

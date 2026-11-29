@@ -229,8 +229,17 @@ test('a status Chrome has no phrase of its own for still answers the request, wi
   assert.equal((await counts())['GET /routes/api/status'], undefined)
 })
 
+// Playwright's WebKit never follows a made-up redirect and leaves the request waiting, so WebKit refuses such a route by
+// name and holds none.
 test('a redirect a route answers is marked on its own hop, and the page that follows it is not', async (t) => {
   const { page, counts } = await routesPage(t)
+  if (engineUnderTest().name === 'webkit') {
+    const refused = await page.addRoute?.('**/api/jump', { status: 302, headers: { location: '/routes/api/tasks' } }, defaultTimeouts.action)
+    assert.equal(refused?.ok === false ? refused.failure.class : undefined, 'unsupported', JSON.stringify(refused))
+    assert.match(refused?.ok === false ? refused.failure.message : '', /^page\.route\(\) cannot answer with a redirect on WebKit/)
+    assert.equal(await removeRoute(page, '**/api/jump'), 0, 'no route was added')
+    return
+  }
   const observations: Observation[] = []
   const sink: DiagnosticSink = { observe: (observation) => observations.push(observation), unreadable: () => undefined, lost: () => undefined }
   assert.ok(page.collectDiagnostics !== undefined)

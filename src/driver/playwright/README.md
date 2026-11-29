@@ -19,7 +19,7 @@ Eight lanes fill the driver at once. Each lane changes its own file and nothing 
 | `finders.ts` | B1 looks and finders | How a recipe's step becomes a Playwright finder (`stepFinder`), frames (`frameScope`), shadow roots, whole-text matching (R9), the looks: `observe`, `observePage`, `readLook`. Element identity (`readElements`, `dispatchTo`) is added to the page class once it is built. |
 | `actions.ts` | B2 actions | `click`, `fill` of plain text, and every other action: `tap`, `hover`, `press`, `select`, `check`, `uncheck`, `scroll`, `setInputFiles`, `dragTo`. The look for one match before an action (`awaitOneMatch`). |
 | `page-events.ts` | B3 what the page opens | `armDialog`, `answerDialog`, `onUnwaitedDialog`, `armPopup`, `files` (file pickers and downloads), `setChooserFiles`, `close`, and the context's download setting (`eventContextOptions`). |
-| `network.ts` | B4 network and records | `addRoute`, `removeRoute`, `onRouteRefused`, `collectDiagnostics`, the proxy (`networkRefusal`). |
+| `network.ts` | B4 network and records | `addRoute`, `removeRoute`, `onRouteRefused`, `collectDiagnostics`, the proxy (`networkContextOptions`, `throughProxy`), and `madeUpDocuments`, which lane B6 reads. Beside it: `network-routes.ts` (routes, and which documents a route served) and `network-records.ts` (the console and network records). |
 | `capture.ts` | B5 pictures and layout | `screenshot`, `takePicture`, `observeLayout`. Live frames (`frameSource`) are added to the page class once they are built. |
 | `secrets.ts` | B6 secrets | A `fill` that carries a secret or is bound to origins (`isSecretFill`, `fillSecret`). |
 | `runtime.ts` | B7 browsers and state | The launch and the close (`startBrowser`, `PlaywrightBrowser`), contexts and their refusals (`runtimeRefusal`), emulation, saved state (`captureState`), navigation and its reports (`NavigationTracker`, `goto`, `history`), the page's text for host checks (`readPage`), the page's loss (`PageLoss`), disposal (`disposePage`). |
@@ -112,6 +112,30 @@ The browser starts through Playwright's browser server on `127.0.0.1` at a path 
 to it from the same process. The server is the one public way to the browser's process, which Retest needs to own and
 end its process group, as the harness and the pool check. Playwright keeps the browser's own output to itself, so the
 browser's log holds Retest's own lines only.
+
+### Network and records (lane B4)
+
+Routes are Playwright's `page.route`, with one matcher that asks Retest's own table, so Retest's pattern rules hold and
+the latest route answers first. A route answers the page and every frame in it, of its own site or another (C-040); a
+popup has routes of its own (C-042); a request a service worker answers, and a redirect's later hop, are never routed,
+as in Playwright. A refusal's name goes to Playwright as it is. Chromium has an error of its own for each name; Firefox
+fails five names as `NS_ERROR_FAILURE` and `addressunreachable` as `NS_ERROR_UNKNOWN_HOST`; WebKit fails every name as
+"Blocked by Web Inspector". The page's code reads each one as a failed request.
+
+`madeUpDocuments(session)` lists the documents the page shows now that a route served, or whose script a route served,
+each with its frame and the route's pattern. A document with no address of its own (`about:blank`, `srcdoc`) counts as
+made up when the document that wrote it does. Lane B6 refuses a secret on such a page (R1).
+
+The proxy is a context option: its server, and the bypass rules joined with commas. Playwright's loopback rule holds
+(C-080): a loopback address goes through the proxy unless the bypass rules name a loopback host. A proxy's user name
+and password are never passed. A `goto` the proxy failed, rather than the site, is `setup_failed` naming the proxy
+(`throughProxy`), in each engine's own words.
+
+The records come from the page's `console`, `pageerror`, `request`, `response`, `requestfinished` and `requestfailed`
+events, and on Chromium from the context's events of a service worker. A message's text is Playwright's preview of each
+argument, never `jsonValue()` or `getProperties()`; an object Chromium or WebKit shortened in its preview is `(cut)`, and
+Firefox writes an object as `JSHandle@object`. No header is read but the content type, no body, and no HAR. The scope
+each capture names is `playwrightScope` in `network-records.ts`.
 
 ## Running it
 

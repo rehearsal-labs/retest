@@ -19,7 +19,7 @@ const engine = engineUnderTest().name
 const proxyWords = {
   chromium: { refused: 'net::ERR_PROXY_CONNECTION_FAILED', tunnel: 'net::ERR_TUNNEL_CONNECTION_FAILED' },
   firefox: { refused: 'NS_ERROR_PROXY_CONNECTION_REFUSED', tunnel: 'NS_ERROR_PROXY_BAD_GATEWAY' },
-  webkit: { refused: 'Could not connect to proxy server 127.0.0.1: Connection refused', tunnel: 'unknown' },
+  webkit: { refused: 'Could not connect to proxy server 127.0.0.1: Connection refused', tunnel: 'Download is starting' },
 }[engine]
 
 async function proxyFor(t: TestContext, options?: ProxyOptions): Promise<FixtureProxy> {
@@ -132,8 +132,12 @@ test('a proxy that cannot open the tunnel to an https address fails goto as setu
   const page = await openPage(t, browser(), undefined, { proxy: { server: proxy.url, bypass: ['<-loopback>'] } })
   const address = `https://127.0.0.1:${await closedPort()}/`
   const failure = failureOf(await goto(page, address))
-  assert.equal(failure.class, 'setup_failed', JSON.stringify(failure))
-  assert.deepEqual(failure.details, { url: address, errorText: proxyWords.tunnel, proxy: proxy.url })
+  // WebKit's own words for a tunnel its proxy would not open do not name the proxy, so its failure reads as the site's.
+  if (engine === 'webkit') assert.deepEqual(failure, { class: 'not_actionable', message: `Could not open ${address}: ${proxyWords.tunnel}.`, details: { url: address, errorText: proxyWords.tunnel } })
+  else {
+    assert.equal(failure.class, 'setup_failed', JSON.stringify(failure))
+    assert.deepEqual(failure.details, { url: address, errorText: proxyWords.tunnel, proxy: proxy.url })
+  }
   assert.ok(proxy.requests().some(({ method, target }) => method === 'CONNECT' && address.includes(target)))
 })
 

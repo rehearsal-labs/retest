@@ -51,7 +51,29 @@ export function networkContextOptions(options: NewPageOptions): Pick<BrowserCont
  * from then on, before every route added earlier, within `timeoutMs`. Sends no input.
  */
 export function addRoute(session: PageSession, pattern: RoutePattern, answer: RouteAnswerRecord, timeoutMs: number): Promise<RequestResult> {
+  const refused = routeRefusal(session, answer)
+  if (refused !== undefined) return Promise.resolve({ ok: false, failure: refused })
   return changeRoutes(session, timeoutMs, (routes, bound) => routes.add(pattern, answer, bound))
+}
+
+// The statuses a browser follows to the address a `Location` header names.
+const redirectStatuses: ReadonlySet<number> = new Set([301, 302, 303, 307, 308])
+
+/**
+ * Why this engine cannot give a route's answer, or undefined when it can. Playwright's WebKit never follows a made-up
+ * redirect: the request it answers waits for good, whether a fetch or a navigation asked for it. Such a route is
+ * refused by name, before it is added, so no request is left waiting in silence.
+ *
+ * @example routeRefusal(webKitSession, { status: 302, headers: { location: '/next' } })?.class // 'unsupported'
+ */
+export function routeRefusal(session: Pick<PageSession, 'engine'>, answer: RouteAnswerRecord): Failure | undefined {
+  if (session.engine !== 'webkit' || 'abort' in answer || !redirectStatuses.has(answer.status ?? 200)) return undefined
+  if (!Object.keys(answer.headers ?? {}).some((name) => name.toLowerCase() === 'location')) return undefined
+  return {
+    class: 'unsupported',
+    message: `page.route() cannot answer with a redirect on WebKit: Playwright's WebKit never follows a made-up ${answer.status} and leaves the request waiting. Answer with the page the redirect leads to, or run this test on Chromium or Firefox.`,
+    details: { capability: 'routes', driver: 'playwright', engine: 'webkit' },
+  }
 }
 
 /** `page.unroute()`: takes away every route added with `pattern`, within `timeoutMs`, and says how many went. */
