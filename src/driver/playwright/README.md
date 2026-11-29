@@ -1,0 +1,121 @@
+# The Playwright driver
+
+Playwright, the `playwright` library, as a fourth web driver beside Retest's own Chromium, Firefox and WebKit drivers. It
+answers today's contract, `WebRuntime` and `WebSession` in `src/browser/contract.ts`, so the runner does not know which
+driver it talks to. Nothing of the old drivers changes.
+
+One switch chooses the driver. `RETEST_DRIVER=playwright` runs every web target on this driver; unset or empty, every
+target runs on Retest's own drivers as before. Any other value is refused by name. The switch is read in
+`src/driver/choice.ts`, by the runner for a run on Retest's own launchers (`runFiles` without a `launch`), by the agent
+host for an engine it has no launcher for, and by `tests/integration/engines.ts` for the integration tests. A launcher a
+caller hands in stays the caller's choice.
+
+## Who owns which file
+
+Eight lanes fill the driver at once. Each lane changes its own file and nothing else of this folder.
+
+| File | Lane | What it answers |
+| --- | --- | --- |
+| `finders.ts` | B1 looks and finders | How a recipe's step becomes a Playwright finder (`stepFinder`), frames (`frameScope`), shadow roots, whole-text matching (R9), the looks: `observe`, `observePage`, `readLook`. Element identity (`readElements`, `dispatchTo`) is added to the page class once it is built. |
+| `actions.ts` | B2 actions | `click`, `fill` of plain text, and every other action: `tap`, `hover`, `press`, `select`, `check`, `uncheck`, `scroll`, `setInputFiles`, `dragTo`. The look for one match before an action (`awaitOneMatch`). |
+| `page-events.ts` | B3 what the page opens | `armDialog`, `answerDialog`, `onUnwaitedDialog`, `armPopup`, `files` (file pickers and downloads), `setChooserFiles`, `close`, and the context's download setting (`eventContextOptions`). |
+| `network.ts` | B4 network and records | `addRoute`, `removeRoute`, `onRouteRefused`, `collectDiagnostics`, the proxy (`networkRefusal`). |
+| `capture.ts` | B5 pictures and layout | `screenshot`, `takePicture`, `observeLayout`. Live frames (`frameSource`) are added to the page class once they are built. |
+| `secrets.ts` | B6 secrets | A `fill` that carries a secret or is bound to origins (`isSecretFill`, `fillSecret`). |
+| `runtime.ts` | B7 browsers and state | The launch and the close (`startBrowser`, `PlaywrightBrowser`), contexts and their refusals (`runtimeRefusal`), emulation, saved state (`captureState`), navigation and its reports (`NavigationTracker`, `goto`, `history`), the page's text for host checks (`readPage`), the page's loss (`PageLoss`), disposal (`disposePage`). |
+| `electron.ts` | B8 Electron | What an Electron target gets on this driver (`electronRefusal`). The browser pool asks this file. |
+
+The foundation, and only the foundation, changes these files. A lane that needs one of them changed says so to the
+orchestrator.
+
+| File | What it holds |
+| --- | --- |
+| `page.ts` | The thin page class. It routes every command and every member of the contract to the lane that owns it, and keeps what every command shares. |
+| `index.ts` | What the runner, the agent host and the tests import: `launchPlaywright`, `playwrightExecutable`, `PlaywrightBrowser`, `electronRefusal`. |
+| `library.ts` | The one door to the `playwright` library: its types, and `loadPlaywright`. |
+| `dom-names.ts` | Four empty DOM types Playwright's declarations name, since Retest compiles without the DOM library. |
+| `session.ts` | `PageSession`, what every lane is handed for one page, and `NavigationState`, how the main frame stands. |
+| `call.ts` | `Call`: one command's deadline, signal, token and how far its input got. |
+| `errors.ts` | How a Playwright error becomes a Retest failure. |
+| `locators.ts` | The entry point from a locator recipe to Playwright locators (`locate`). |
+| `input-state.ts` | How far input got when Playwright failed after the hand-over (R4), where probe A2's rule goes. |
+| `not-built.ts` | The failure for a member no lane has built yet. |
+
+## What the foundation built
+
+Working, end to end: launch and close; a page in a browser context of its own with a base address; `goto`, `reload`,
+`goBack` and `goForward`; every navigation of the main frame told with its cause, its document and its title; `observe`
+for any locator outside a frame; `observePage`; `click`; `fill` of plain text; the screenshot; the page's text for host
+checks; the loss of a page or a browser.
+
+Everything else answers `unsupported`, with a sentence that names the member and says it is not built yet on the
+Playwright driver (`notBuilt`). A member the contract lets a driver leave out, and whose absence the runner reports by
+name, is left off the page class until its lane builds it: `frameSource`, `capture`, `readElements` and `dispatchTo`.
+
+## Conventions
+
+### An action
+
+1. The lane builds the locator through `locate` (`locators.ts`).
+2. `awaitOneMatch` (`actions.ts`) looks until the locator matches exactly one element. Several matches fail at once as
+   `ambiguous`, none by the deadline as `not_found`. Nothing is sent while it looks.
+3. `call.handOver` (`call.ts`) hands the action to Playwright with `call.limits`: the time left as `timeout` and the
+   command's `signal`. Playwright's own wait for the element runs inside that time (V5).
+4. From the hand-over the input counts as `unknown` (R4). A failure after it stays `unknown` unless
+   `inputAfterFailure` (`input-state.ts`) can prove nothing went; today it never can.
+5. Navigations the action starts are told as the action's because its input runs inside
+   `session.navigation.delivering`.
+
+Never pass `force`, never call `dispatchEvent`, and never use `evaluate` to click or set a value (R7).
+
+### Time limits
+
+Every Playwright call that takes a `timeout` gets `call.limits`, or `call.deadline.commandTimeoutMs`, which is at least one
+millisecond: Playwright reads zero as no limit at all. A call that takes no time limit of its own, such as
+`evaluateAll`, `count` or `title`, goes through `call.within(...)`, which bounds it by the time left and the signal. A
+command that fails as out of time waits out its budget first (`call.outlast`), so it never answers early.
+
+### A Playwright error
+
+A lane lets the error throw, or passes it to `failureFromPlaywright` (`errors.ts`) with the command's description and
+whether input went. In this order: the command was stopped (`commandStopped`), the page is gone (`connectionEnded`),
+the time ran out (`timedOut`), or the browser said why. Playwright's message never goes into a failure whole: its call
+log names whole addresses, queries included. Only `playwrightErrorText`, its first line with every address cut to origin
+and path, may be quoted. Playwright tells only a timeout apart by class; `errors.ts` reads its other errors by their
+name and the words of release 1.65.1, and the unit tests in `tests/unit/driver-playwright-errors.test.ts` hold those words.
+
+### A locator recipe
+
+`locate(page, recipe)` checks the recipe as the parent does (`locatorProblem`), asks `frameScope` for the frame it is in,
+then builds each step with `stepFinder` inside the elements the step before kept, and applies its pick: `first()`,
+`last()`, or `nth(n)`, counted from the end when negative. Names and text match whole and case-sensitive unless the
+recipe says `exact: false` (R9): `exact: true` is passed to Playwright. Under the `playwright` dialect, Playwright's own
+default holds. A pattern is passed as a `RegExp` with its flags.
+
+### A look
+
+A look reads the page in one call of `evaluateAll`, so the count, the text and the page's address come from the same
+moment, and its answer is checked against a schema. The function runs in the page's own world, where the page's
+scripts could change what Retest reads; the old Chromium driver reads in a world of its own. Probe A1 says where a look
+can run apart from the page on each engine. While the main frame is opening another document, nothing is read.
+
+### What is kept shut (R1)
+
+No trace, HAR or video is ever started. `pw:` entries are taken out of `DEBUG`, with `-pw:*` added, and `PWDEBUG` is
+removed, before Playwright loads (`library.ts`). The browser starts with the old drivers' environment: this process's,
+every hidden variable left out (`browserEnvironment`). Chrome's sandbox stays on. Playwright's own handlers for Ctrl-C,
+SIGTERM and SIGHUP are off, so Retest's run ends its browsers.
+
+### The browser and its process
+
+The browser starts through Playwright's browser server on `127.0.0.1` at a path nobody can guess, and Retest connects
+to it from the same process. The server is the one public way to the browser's process, which Retest needs to own and
+end its process group, as the harness and the pool check. Playwright keeps the browser's own output to itself, so the
+browser's log holds Retest's own lines only.
+
+## Running it
+
+On GitHub: `gh workflow run ci.yml --ref <branch> -f ref=<branch> -f suite=integration -f platform=linux-x64 -f driver=playwright -f files="tests/integration/browser-navigation.test.ts"`.
+On Linux the image adds Playwright's Firefox and WebKit builds when the switch is set. Chromium runs at
+`RETEST_TEST_BROWSER` on either driver. `tests/integration/firefox-browser-navigation.test.ts` and the other per-engine
+files run a shared suite on Firefox or WebKit; with the switch they run on every system.
