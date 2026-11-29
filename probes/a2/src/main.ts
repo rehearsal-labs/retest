@@ -91,6 +91,8 @@ async function runCases(engine: Engine, out: string, filter: RegExp | undefined)
         elapsedMs: Date.now() - started,
         error: null,
         heard: [],
+        heardSource: 'beacons',
+        beacons: 0,
         lifecycle: [],
         trigger: { kind: 'none', when: 'none', fired: false, firedAt: null, firedOnEvent: null, detail: [] },
         afterState: null,

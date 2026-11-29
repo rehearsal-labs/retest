@@ -6,7 +6,7 @@
 
 import type { Browser, BrowserContext, BrowserType, Page } from 'playwright'
 import type { ProcessRow } from './processes.ts'
-import type { ActionName, CaseResult, CaseSpec, Engine, ErrorFacts, PageConfig, Stage, TriggerRecord } from './types.ts'
+import type { ActionName, CaseResult, CaseSpec, Engine, ErrorFacts, HeardEvent, PageConfig, Stage, TriggerRecord } from './types.ts'
 import { writeFileSync } from 'node:fs'
 import { chromium, firefox, webkit } from 'playwright'
 import { describeError } from './error-facts.ts'
@@ -90,11 +90,11 @@ function planFor(action: ActionName, stage: Stage): Plan {
     case 'crash-during':
     case 'context-during':
     case 'kill-during':
-      return { ...base, config: { block: { events: FIRST[action], ms: 3000 } }, options: { timeout: 8000 }, trigger: kindOf(stage), when: 'during' }
+      return { ...base, config: { block: { events: FIRST[action], element, ms: 3000 } }, options: { timeout: 8000 }, trigger: kindOf(stage), when: 'during' }
     case 'crash-after':
     case 'context-after':
     case 'kill-after':
-      return { ...base, config: { after: { events: LAST[action] } }, options: { timeout: 8000 }, trigger: kindOf(stage), when: 'after' }
+      return { ...base, config: { after: { events: LAST[action], element: action === 'dragTo' ? 'dest' : element } }, options: { timeout: 8000 }, trigger: kindOf(stage), when: 'after' }
     case 'swallow-move':
       return { ...base, config: { swallow: { events: action === 'hover' ? ['pointerover', 'mouseover'] : ['pointermove', 'mousemove'], element, ms: 500 } } }
     case 'swallow-down':
@@ -123,12 +123,13 @@ function beforeFor(action: ActionName): Pick<Plan, 'config' | 'selector'> {
 /** The time limit lands after the input began: a `delay` between press and release, or the page holding the first event. */
 function cutFor(action: ActionName): Pick<Plan, 'config' | 'options'> {
   const options = { timeout: 3000 }
+  const element = ELEMENT[action]
   if (action === 'click' || action === 'dblclick' || action === 'press') return { config: {}, options: { ...options, delay: 6000 } }
-  if (action === 'dragTo') return { config: { block: { events: ['pointermove', 'mousemove'], ms: 6000, pressedOnly: true } }, options }
-  if (action === 'hover') return { config: { block: { events: ['pointermove', 'mousemove'], ms: 6000 } }, options }
-  if (action === 'fill') return { config: { block: { events: ['beforeinput'], ms: 6000 } }, options }
-  if (action === 'setInputFiles') return { config: { block: { events: ['input', 'change'], ms: 6000 } }, options }
-  return { config: { block: { events: FIRST[action], ms: 6000 } }, options }
+  if (action === 'dragTo') return { config: { block: { events: ['pointermove', 'mousemove'], element: 'dest', ms: 6000, pressedOnly: true } }, options }
+  if (action === 'hover') return { config: { block: { events: ['pointermove', 'mousemove'], element, ms: 6000 } }, options }
+  if (action === 'fill') return { config: { block: { events: ['beforeinput'], element, ms: 6000 } }, options }
+  if (action === 'setInputFiles') return { config: { block: { events: ['input', 'change'], element, ms: 6000 } }, options }
+  return { config: { block: { events: FIRST[action], element, ms: 6000 } }, options }
 }
 
 function engineType(engine: Engine): BrowserType {
@@ -226,9 +227,10 @@ async function main(): Promise<void> {
     }
   }
 
+  await page.evaluate(() => (Reflect.get(window, '__heardLocal') as unknown[]).splice(0))
   server.heard.splice(0, server.heard.length)
   if (plan.when === 'during') server.onHeard((event) => {
-    if (event.listener === 'window-early' && FIRST[spec.action].includes(event.type)) fire(event.type)
+    if (event.listener === 'window-early' && event.trusted && event.target === ELEMENT[spec.action] && FIRST[spec.action].includes(event.type)) fire(event.type)
   })
   if (plan.when === 'after') server.onHeard((event) => {
     if (event.listener === 'page' && event.type === 'after') fire('after')
@@ -266,17 +268,28 @@ async function main(): Promise<void> {
           lastPointer: state.lastPointer ?? null,
           dropped: state.dropped ?? null,
           replaced: state.replaced ?? 0,
+          heard: Reflect.get(window, '__heardLocal') as unknown[],
         }
       })
       .catch((caught: unknown) => ({ unreadable: caught instanceof Error ? caught.message.split('\n')[0] : String(caught) }))
     const settled = await within(read, 10_000, 'reading the page after the action')
     afterState = typeof settled === 'string' ? { unreadable: settled } : settled
   }
+  let heard: HeardEvent[] = [...server.heard]
+  let heardSource: CaseResult['heardSource'] = 'beacons'
+  const local = afterState?.heard
+  if (Array.isArray(local)) {
+    heard = local as HeardEvent[]
+    heardSource = 'page'
+    delete afterState?.heard
+  }
   if (spec.stage === 'trial' && spec.action === 'dragTo' && afterState !== null && !('unreadable' in afterState)) {
     // Whether the trial left the mouse button down: a move now reaches the page with the buttons it holds.
-    server.heard.push({ caseId, listener: 'page', type: 'probe: a move after the trial', target: 'page', trusted: false, buttons: null, at: 0 })
+    heard.push({ caseId, listener: 'page', type: 'probe: a move after the trial', target: 'page', trusted: false, buttons: null, at: 0 })
     await page.mouse.move(700, 600).catch(() => undefined)
     await sleep(300)
+    const moved = await page.evaluate(() => (Reflect.get(window, '__heardLocal') as unknown[]).slice(-6)).catch(() => [])
+    heard.push(...(moved as HeardEvent[]))
   }
 
   const closing = await within(browser.close(), 15_000, 'browser.close()')
@@ -288,7 +301,9 @@ async function main(): Promise<void> {
     ok: error === null,
     elapsedMs,
     error,
-    heard: server.heard,
+    heard,
+    heardSource,
+    beacons: server.heard.length,
     lifecycle,
     trigger,
     afterState,

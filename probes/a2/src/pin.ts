@@ -55,13 +55,14 @@ async function main(): Promise<void> {
   const upload = join(tmpdir(), `probe-a2-pin-${process.pid}.txt`)
   writeFileSync(upload, 'pin\n')
 
-  type Outcome = { error: ErrorFacts | null; state: InputState; heard: HeardEvent[]; lines: string[] }
+  type Outcome = { error: ErrorFacts | null; state: InputState; reason: string; heard: HeardEvent[]; lines: string[] }
 
   async function attempt(action: ActionName, config: Omit<PageConfig, 'caseId'>, run: (page: Page) => Promise<unknown>, during?: (page: Page) => void): Promise<Outcome> {
     const context = await browser.newContext()
     const page = await context.newPage()
     await page.goto(`${server.origin}/page?config=${encodeURIComponent(JSON.stringify({ caseId: 'pin', ...config }))}`)
     await page.locator('#warmup').scrollIntoViewIfNeeded()
+    await page.evaluate(() => (Reflect.get(window, '__heardLocal') as unknown[]).splice(0))
     server.heard.splice(0, server.heard.length)
     let error: ErrorFacts | null = null
     const running = run(page)
@@ -71,14 +72,16 @@ async function main(): Promise<void> {
     } catch (caught) {
       error = describeError(caught)
     }
-    const heard = server.heard.filter((event) => event.listener === 'window-early' && event.trusted)
-    await sleep(200)
+    await sleep(300)
+    const local = page.isClosed() ? undefined : await page.evaluate(() => Reflect.get(window, '__heardLocal') as HeardEvent[]).catch(() => undefined)
+    const heard = (local ?? server.heard).filter((event) => event.listener === 'window-early' && event.trusted)
     await context.close().catch(() => undefined)
-    return { error, state: readInputState(action, error), heard, lines: error ? callLog(error) : [] }
+    const reading = readInputState(action, error)
+    return { error, state: reading.state, reason: reading.reason, heard, lines: error ? callLog(error) : [] }
   }
 
   const heardAny = (outcome: Outcome, types: string[]) => outcome.heard.some((event) => types.includes(event.type))
-  const show = (outcome: Outcome) => `${outcome.error ? `${outcome.error.constructorName}: ${outcome.error.firstLine}` : 'no error'} | state ${outcome.state} | heard ${outcome.heard.map((event) => event.type).join(',') || 'nothing'} | log ${outcome.lines.join(' / ')}`
+  const show = (outcome: Outcome) => `${outcome.error ? `${outcome.error.constructorName}: ${outcome.error.firstLine}` : 'no error'} | state ${outcome.state} (${outcome.reason}) | heard ${outcome.heard.map((event) => event.type).join(',') || 'nothing'} | log ${outcome.lines.join(' / ')}`
 
   const covered = await attempt('click', { cover: ['target'] }, (page) => page.locator('#target').click({ timeout: 1500 }))
   record('a covered click times out as TimeoutError', covered.error?.isTimeoutError === true, show(covered))
@@ -91,14 +94,14 @@ async function main(): Promise<void> {
   record('a click cut after the press reads unknown, and the page heard the press', clickCut.state === 'unknown' && heardAny(clickCut, ['pointerdown', 'mousedown']), show(clickCut))
   record('a click cut after the press logs "performing click action"', clickCut.lines.includes('performing click action'), show(clickCut))
 
-  const hoverCut = await attempt('hover', { block: { events: ['pointermove', 'mousemove'], ms: 4000 } }, (page) => page.locator('#target').hover({ timeout: 1500 }))
+  const hoverCut = await attempt('hover', { block: { events: ['pointermove', 'mousemove'], element: 'target', ms: 4000 } }, (page) => page.locator('#target').hover({ timeout: 1500 }))
   record('a hover cut after the move reads unknown', hoverCut.state === 'unknown' && heardAny(hoverCut, ['pointermove', 'mousemove']), show(hoverCut))
 
   const fillLocked = await attempt('fill', { readonly: ['text'] }, (page) => page.locator('#text').fill('hello', { timeout: 1500 }))
   record('a fill on a read-only field reads not sent', fillLocked.state === 'not_sent' && !heardAny(fillLocked, ['beforeinput', 'input']), show(fillLocked))
   record('a fill on a read-only field says the field is not editable', fillLocked.lines.includes('element is not editable'), show(fillLocked))
 
-  const fillCut = await attempt('fill', { block: { events: ['beforeinput'], ms: 4000 } }, (page) => page.locator('#text').fill('hello', { timeout: 1500 }))
+  const fillCut = await attempt('fill', { block: { events: ['beforeinput'], element: 'text', ms: 4000 } }, (page) => page.locator('#text').fill('hello', { timeout: 1500 }))
   record('a fill cut after the text went reads unknown', fillCut.state === 'unknown' && heardAny(fillCut, ['beforeinput']), show(fillCut))
 
   const pressMissing = await attempt('press', {}, (page) => page.locator('#nothing').press('a', { timeout: 1500 }))

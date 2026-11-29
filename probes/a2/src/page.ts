@@ -1,5 +1,5 @@
-// The page every A2 case acts on. Its listeners report each event to the probe's server with a synchronous request, so
-// the server holds what the page heard even when the page's process dies a moment later.
+// The page every A2 case acts on. Its listeners keep each event in a list in the page and send it to the probe's server
+// by beacon, so the server holds what the page heard even when the page's process dies a moment later.
 //
 // Three kinds of listener, so a swallowed press shows who heard it:
 // - `window-early`: capturing listeners on `window`, added while the page parses, before Playwright's own script exists.
@@ -61,14 +61,16 @@ export function testPage(): string {
 <script>
   window.__config = JSON.parse(new URLSearchParams(location.search).get('config') || '{}');
   window.__state = { blockFired: false, afterFired: false, swallowFired: false, lastPointer: null };
+  // Each event goes to an in-page list, read once the action is over, and to the server by beacon, which reaches it
+  // even when the page's process dies a moment later. A synchronous request would be surer, but Firefox drops the input
+  // events that arrive while one is open, so the page would not hear what Playwright sent.
+  window.__heardLocal = [];
   window.__report = function (entry) {
+    window.__heardLocal.push(entry);
     try {
-      const request = new XMLHttpRequest();
-      request.open('POST', '/heard', false);
-      request.setRequestHeader('content-type', 'application/json');
-      request.send(JSON.stringify(entry));
+      navigator.sendBeacon('/heard', new Blob([JSON.stringify(entry)], { type: 'text/plain' }));
     } catch (error) {
-      // A page that is going away cannot report; the server keeps what came before.
+      // A page that is going away cannot report; the in-page list and the server keep what came before.
     }
   };
   window.__describe = function (node) {
@@ -117,11 +119,11 @@ export function testPage(): string {
         state.swallowFired = true;
         window.__cover(config.swallow.element, config.swallow.ms);
       }
-      if (config.after && !state.afterFired && config.after.events.includes(event.type)) {
+      if (config.after && !state.afterFired && event.isTrusted && config.after.events.includes(event.type) && window.__inside(event.target, config.after.element)) {
         state.afterFired = true;
         setTimeout(() => window.__report({ caseId: config.caseId, listener: 'page', type: 'after', target: 'page', trusted: false, buttons: null, at: performance.now() }), 0);
       }
-      if (config.block && !state.blockFired && config.block.events.includes(event.type) && (!config.block.pressedOnly || (event.buttons & 1) === 1)) {
+      if (config.block && !state.blockFired && event.isTrusted && config.block.events.includes(event.type) && window.__inside(event.target, config.block.element) && (!config.block.pressedOnly || (event.buttons & 1) === 1)) {
         state.blockFired = true;
         const end = performance.now() + config.block.ms;
         while (performance.now() < end) {

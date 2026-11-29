@@ -59,10 +59,7 @@ function openerPage(scenario: Scenario, index: number): string {
   const scenario = ${index};
   function report(entry) {
     try {
-      const request = new XMLHttpRequest();
-      request.open('POST', '/report', false);
-      request.setRequestHeader('content-type', 'application/json');
-      request.send(JSON.stringify(Object.assign({ scenario }, entry)));
+      navigator.sendBeacon('/report', new Blob([JSON.stringify(Object.assign({ scenario }, entry))], { type: 'text/plain' }));
     } catch (error) {}
   }
   function openWindow(reason) {

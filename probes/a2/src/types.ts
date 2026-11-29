@@ -77,10 +77,10 @@ export type PageConfig = {
   cover?: string[]
   /** Element ids made read-only. */
   readonly?: string[]
-  /** The page's own first listener holds the main thread this long after it reports the first of these events. */
-  block?: { events: string[]; ms: number; pressedOnly?: boolean }
-  /** After the first of these events, the page reports `after` from a task of its own. */
-  after?: { events: string[] }
+  /** The page's own first listener holds the main thread this long after it reports the first of these events on `element`. */
+  block?: { events: string[]; element: string; ms: number; pressedOnly?: boolean }
+  /** After the first of these events on `element`, the page reports `after` from a task of its own. */
+  after?: { events: string[]; element: string }
   /** At the first of these events over `element`, the page covers `element` for `ms`. */
   swallow?: { events: string[]; element: string; ms: number }
   /** The checkbox is replaced by a new one when it changes: ticked as it was, or fresh. */
@@ -134,6 +134,9 @@ export type CaseResult = {
   elapsedMs: number
   error: ErrorFacts | null
   heard: HeardEvent[]
+  /** `page` when the in-page list could be read after the action, `beacons` when only the server's copy was left. */
+  heardSource: 'page' | 'beacons'
+  beacons: number
   lifecycle: { event: string; at: string }[]
   trigger: TriggerRecord
   afterState: Record<string, unknown> | null

@@ -47,8 +47,9 @@ export function browserProcesses(rows: readonly ProcessRow[]): ProcessRow[] {
 export function pageProcesses(engine: Engine, rows: readonly ProcessRow[]): ProcessRow[] {
   const browser = browserProcesses(rows)
   if (engine === 'chromium') return browser.filter((row) => row.command.includes('--type=renderer') && !row.command.includes('--extension-process'))
-  if (engine === 'webkit') return browser.filter((row) => /WebKitWebProcess|com\.apple\.WebKit\.WebContent/i.test(row.command))
-  const content = browser.filter((row) => row.command.includes('-contentproc'))
+  if (engine === 'webkit') return browser.filter((row) => /WebKitWebProcess|WPEWebProcess|com\.apple\.WebKit\.WebContent/i.test(row.command))
+  // Firefox runs pages in processes started with -contentproc; on macOS they are its plugin-container program.
+  const content = browser.filter((row) => row.command.includes('-contentproc') || row.command.includes('plugin-container'))
   const tabs = content.filter((row) => lastToken(row.command) === 'tab' || row.command.includes('-isForBrowser'))
   if (tabs.length > 0) return tabs
   return content.filter((row) => !['socket', 'rdd', 'gpu', 'utility', 'forkserver'].includes(lastToken(row.command)))
@@ -63,7 +64,7 @@ function lastToken(command: string): string {
 export function describeProcess(row: ProcessRow): string {
   const command = row.command.replaceAll('\\', '/')
   const program = /([^/]+?)(?:\.exe)?(?:"|\s|$)/.exec(command.split(/\s+-/)[0] ?? command)?.[1] ?? 'unknown'
-  const type = /--type=([a-z-]+)/.exec(command)?.[1] ?? (command.includes('-contentproc') ? `contentproc ${lastToken(command)}` : 'main')
+  const type = /--type=([a-z-]+)/.exec(command)?.[1] ?? (command.includes('-contentproc') || command.includes('plugin-container') ? `contentproc ${lastToken(command)}` : 'main')
   return `${row.pid} ${program} (${type})`
 }
 
