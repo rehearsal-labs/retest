@@ -1,0 +1,36 @@
+# Fix a red test
+
+Make the app show what the test checks. The test says what a person should see; the app is what you fix.
+
+Never change a check to get green. Do not edit, weaken, skip or delete a check, and do not add `{ exact: false }`, a longer timeout or a `try` around it. If a check, or any other line of the test, looks wrong, stop and report instead: the file and line, what it expects, what the page shows, and why.
+
+## The loop
+
+1. Run the one failing test and keep its screen open. Name the file and the line its `test(` starts on:
+
+       retest run tests/checkout.retest.ts:8 --keep
+
+2. Read the short trace. Its first line names the line that failed:
+
+       FAIL pays for a cart                     tests/checkout.retest.ts:22   0:14
+         step 6   click "Pay now"               done
+         step 7   expect "Order #" visible      failed after 5.0s
+                  saw: alert "Card declined"
+         console  1 error   TypeError: total is undefined (cart.js:88)
+         network  POST /orders 500
+         rule     none
+         screen   kept open as session s1       retest session look
+
+   `saw` is what the check found instead. `console` and `network` are the app's own errors, and often the cause. `rule` names a rule that refused a step: run `retest guide refused`.
+3. Look at the kept screen: `retest session look`. It prints the address, what a person can act on, any dialog, and new console errors and failed requests.
+4. Test an idea on that screen with one line, without a new run:
+
+       retest session try "await expect(page.getByRole('alert')).toHaveText('Card declined')"
+
+5. Fix the cause in the app's code. Here `cart.js:88` sends no total, so `POST /orders` fails.
+6. Run the same `retest run` again. It closes the screen the last run kept. Repeat from step 2 until the test is green.
+7. Close the screen: `retest session close`.
+
+A green `retest session try` is not a pass. Only `retest run` decides whether the test passed.
+
+You are done when `retest run` is green, `git diff` shows no change to the test, and the screen is closed.

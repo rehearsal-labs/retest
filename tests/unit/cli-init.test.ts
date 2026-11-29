@@ -5,12 +5,13 @@ import type { PackageJson } from '../../src/cli/init/project-files.ts'
 import type { Prompt } from '../../src/cli/prompt.ts'
 import type { Environment } from '../../src/cli/terminal.ts'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { runInstall } from '../../src/cli/init/package-install.ts'
 import { detectPackageManager, installCommand } from '../../src/cli/init/package-manager.ts'
 import { missingPackages } from '../../src/cli/init/project-files.ts'
+import { readSkill, skillDestinations } from '../../src/cli/init/skill.ts'
 import { projectPackages } from '../../src/cli/init/templates.ts'
 import { isPlainObject } from '../../src/protocol/schema.ts'
 import { unixOnly } from '../support/platform-skip.ts'
@@ -49,6 +50,9 @@ async function init(project: string, args: string[], options: InitOptions = {}) 
   return { code, stdout: fake.stdout.text, stderr: fake.stderr.text, installs }
 }
 
+// Every file the skill puts in a project, in both places it goes.
+const skillPaths = skillDestinations.flatMap((destination) => readSkill().map((file) => `${destination}/${file.path}`))
+
 function read(project: string, path: string): string {
   return readFileSync(join(project, path), 'utf8')
 }
@@ -83,6 +87,8 @@ describe('init in a new project', () => {
         '  created  package.json   scripts: "test:e2e", "typecheck:e2e"',
         '  created  package.json   devDependencies: @rehearsal-labs/retest@latest, typescript@^7.0.2, @types/node@^24.12.0',
         '  created  .gitignore     .retest/',
+        '  created  .agents/skills/retest/',
+        '  created  .claude/skills/retest/',
         '',
         '  Running npm install',
         '',
@@ -101,7 +107,8 @@ describe('init in a new project', () => {
       'retest.config.ts',
       'tests/example.retest.ts',
       'tests/tsconfig.json',
-    ])
+      ...skillPaths,
+    ].sort())
   })
 
   test('the config registers its types, and the example uses the one app', async () => {
@@ -218,6 +225,8 @@ describe('init in a new project', () => {
         '  left as is  .github/workflows/retest.yml',
         '  left as is  package.json   scripts: "test:e2e", "typecheck:e2e"',
         '  left as is  .gitignore     .retest/',
+        '  left as is  .agents/skills/retest/',
+        '  left as is  .claude/skills/retest/',
       ].join('\n'),
     )
     assert.match(stdout, /npx retest run {11}run the tests\n$/)
@@ -467,6 +476,60 @@ describe('init beside existing files', () => {
   })
 })
 
+describe('init and the skill for coding agents', () => {
+  test('writes the skill where Codex and Cursor read it and where Claude Code reads it, as Retest ships it', async () => {
+    const project = temporaryFolder()
+    const { code, stderr } = await init(project, ['--yes', '--no-install'])
+    assert.equal(code, 0, stderr)
+    for (const destination of ['.agents/skills/retest', '.claude/skills/retest']) {
+      for (const file of readSkill()) assert.equal(read(project, `${destination}/${file.path}`), file.text, `${destination}/${file.path}`)
+    }
+    assert.match(read(project, '.claude/skills/retest/SKILL.md'), /^---\nname: retest\ndescription: \S/)
+  })
+
+  test("brings an older skill up to date, says so, and keeps the files in its folder that are not the skill's", async () => {
+    const project = temporaryFolder()
+    await init(project, ['--yes', '--no-install'])
+    writeFileSync(join(project, '.claude/skills/retest/SKILL.md'), '---\nname: retest\ndescription: An older skill.\n---\n')
+    rmSync(join(project, '.claude/skills/retest/references/fix.md'))
+    writeFileSync(join(project, '.claude/skills/retest/references/our-app.md'), '# Notes on our app\n')
+    const { code, stdout } = await init(project, ['--yes', '--no-install'])
+    assert.equal(code, 0)
+    assert.match(stdout, /\n {2}left as is {2}\.agents\/skills\/retest\/\n {2}updated {5}\.claude\/skills\/retest\/\n/)
+    for (const file of readSkill()) assert.equal(read(project, `.claude/skills/retest/${file.path}`), file.text, file.path)
+    assert.equal(read(project, '.claude/skills/retest/references/our-app.md'), '# Notes on our app\n')
+  })
+
+  test('a project set up before the skill gets it from the next init, beside a config left as is', async () => {
+    const project = temporaryFolder()
+    writeFileSync(join(project, 'retest.config.ts'), '// mine\n')
+    const { code, stdout, stderr } = await init(project, ['--no-install'])
+    assert.equal(code, 0, stderr)
+    assert.equal(read(project, 'retest.config.ts'), '// mine\n')
+    assert.match(stdout, /\n {2}created {5}\.agents\/skills\/retest\/\n {2}created {5}\.claude\/skills\/retest\/\n/)
+  })
+
+  test('--no-skill writes no skill and prints no line for it, and leaves a skill that is there as it is', async () => {
+    const fresh = temporaryFolder()
+    const { code, stdout } = await init(fresh, ['--yes', '--no-install', '--no-skill'])
+    assert.equal(code, 0)
+    assert.deepEqual(Object.keys(snapshot(fresh)).filter((path) => path.includes('skills')), [])
+    assert.doesNotMatch(stdout, /skills/)
+    const older = temporaryFolder()
+    mkdirSync(join(older, '.claude/skills/retest'), { recursive: true })
+    writeFileSync(join(older, '.claude/skills/retest/SKILL.md'), 'mine\n')
+    await init(older, ['--yes', '--no-install', '--no-skill'])
+    assert.equal(read(older, '.claude/skills/retest/SKILL.md'), 'mine\n')
+  })
+
+  test('its help names both places the skill goes, and --no-skill', async () => {
+    const fake = fakeCli({ cwd: temporaryFolder() })
+    assert.equal(await fake.cli(['help', 'init']), 0)
+    assert.match(fake.stdout.text, /It writes the skill that teaches coding agents Retest to \.agents\/skills\/retest, which Codex and Cursor read,\nand to \.claude\/skills\/retest, which Claude Code reads\. A skill already there is brought up to date\./)
+    assert.match(fake.stdout.text, /\n {2}--no-skill {16}Leave out the skill that teaches coding agents Retest\n/)
+  })
+})
+
 /** package.json's fields in the order they are written, and its dev dependencies in theirs. */
 function packageOrder(project: string): { fields: string[]; devDependencies: [string, unknown][] } {
   const data: unknown = JSON.parse(read(project, 'package.json'))
@@ -657,7 +720,7 @@ describe('an install that does not finish', () => {
     const { code, stdout, stderr } = await init(project, ['--yes'], { install: () => ({ kind: 'exited', code: 1 }) })
     assert.equal(code, 2)
     assert.equal(stderr, 'npm install failed with exit code 1. The files are written; run npm install yourself to install the packages.\n')
-    assert.deepEqual(Object.keys(snapshot(project)).sort(), ['.gitignore', 'package.json', 'retest.config.ts', 'tests/example.retest.ts', 'tests/tsconfig.json'])
+    assert.deepEqual(Object.keys(snapshot(project)).sort(), ['.gitignore', 'package.json', 'retest.config.ts', 'tests/example.retest.ts', 'tests/tsconfig.json', ...skillPaths].sort())
     assert.match(stdout, nextWithInstall)
     assert.doesNotMatch(stdout, /are installed/)
   })

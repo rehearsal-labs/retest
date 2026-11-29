@@ -27,6 +27,7 @@ export function generalHelp(commands: readonly Command[], version: string): stri
     row('-v, --version', 'Print the version'),
     '',
     'Run retest help <command> to see its options.',
+    'Coding agents learn to fix and write tests with retest guide.',
     '',
   ].join('\n')
 }
