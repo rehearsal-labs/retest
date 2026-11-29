@@ -1,12 +1,14 @@
-import type { BrowserCommand, DispatchedCommand, FilesCapability, PageNavigation, PageReading, RequestResult, SessionIdentity, SessionOwner, TextQuery, WebSession } from '../../browser/contract.ts'
+import type { BrowserCommand, DispatchedCommand, ElementIdentity, FilesCapability, KeyedReading, PageNavigation, PageReading, RequestResult, SessionIdentity, SessionOwner, TextQuery, WebSession } from '../../browser/contract.ts'
 import type { DialogArming, DialogReply, UnwaitedDialog } from '../../browser/dialogs.ts'
 import type { PopupArming, PopupWaitOptions } from '../../browser/popups.ts'
 import type { RouteRefusal, RouteRemoval } from '../../browser/routes.ts'
 import type { PictureRequest, TakenPicture } from '../../browser/screenshot.ts'
-import type { DiagnosticCollection } from '../../diagnostics/observations.ts'
+import type { DiagnosticCollection, DiagnosticSink } from '../../diagnostics/observations.ts'
 import type { FrameSource } from '../../media/capture.ts'
 import type { CommandResult } from '../../protocol/commands.ts'
 import type { RecordIdentity } from '../../protocol/identity.ts'
+import type { LocatorRecipe } from '../../protocol/locator.ts'
+import type { RouteAnswerRecord, RoutePattern } from '../../protocol/routes.ts'
 import type { StorageState } from '../../protocol/storage-state.ts'
 import type { ContextEvents } from './page-events.ts'
 import type { OpenedPage, PageOpener } from './runtime.ts'
@@ -23,10 +25,11 @@ import { click, notBuiltAction } from './actions.ts'
 import { Call } from './call.ts'
 import { frameSource, observeLayout, screenshot, takePicture } from './capture.ts'
 import { connectionEnded, failureFromPlaywright } from './errors.ts'
-import { observe, observePage } from './finders.ts'
+import { dispatchPinned } from './finders-identity.ts'
+import { observe, observePage, readElements } from './finders.ts'
 import { installGuard } from './guard.ts'
 import { guardedPlainFill } from './guard-plain-fill.ts'
-import { addRoute, collectDiagnostics, networkRefusal, onRouteRefused, removeRoute } from './network.ts'
+import { addRoute, collectDiagnostics, followProxy, madeUpDocumentOf, networkContextOptions, networkRefusal, onRouteRefused, removeRoute, throughProxy } from './network.ts'
 import { contextEvents, eventContextOptions, PageEvents } from './page-events.ts'
 import { captureState, contextOptionsFor, disposePage, goto, history, NavigationTracker, PageLoss, readPage, runtimeRefusal } from './runtime.ts'
 import { fillSecret, isSecretFill } from './secrets.ts'
@@ -39,15 +42,15 @@ import { fillSecret, isSecretFill } from './secrets.ts'
 
 /** How the browser opens a page of this driver: each lane's refusals and context options, and this class. */
 export const pageOpener: PageOpener = {
-  refusal: (options, engine) => runtimeRefusal(options, engine) ?? networkRefusal(options),
-  contextOptions: (options) => ({ ...contextOptionsFor(options), ...eventContextOptions(options) }),
+  refusal: (options, where) => runtimeRefusal(options, where.engine) ?? networkRefusal(options, where),
+  contextOptions: (options) => ({ ...contextOptionsFor(options), ...eventContextOptions(options), ...networkContextOptions(options) }),
   open: (opened) => new PlaywrightPage(opened),
 }
 
 const ownerParts = ['runId', 'testId', 'attemptId', 'app'] as const
 
 /** One page in a browser context of its own, on the Playwright driver. */
-export class PlaywrightPage implements WebSession {
+export class PlaywrightPage implements WebSession, ElementIdentity {
   readonly #session: PageSession
   readonly #navigation: NavigationTracker
   readonly #loss: PageLoss
@@ -72,10 +75,13 @@ export class PlaywrightPage implements WebSession {
       page: opened.page,
       context: opened.context,
       baseUrl: opened.baseUrl,
+      proxy: opened.proxy,
       navigation,
       lost: () => loss.reason,
       onListenerError: opened.onListenerError,
+      madeUpDocument: madeUpDocumentOf(opened.page),
     }
+    followProxy(opened.context, opened.proxy)
     // Lane B3: a popup is set up as a page of its own, in its opener's context, the moment Playwright tells of it.
     const context = popupIn ?? contextEvents()
     this.#kind = popupIn === undefined ? 'page' : 'popup'
@@ -119,6 +125,16 @@ export class PlaywrightPage implements WebSession {
     return { result, input: call.input }
   }
 
+  /** Element identity's keyed read (lane B1, finders.ts). */
+  readElements(locators: readonly LocatorRecipe[], timeoutMs: number, signal?: AbortSignal): Promise<KeyedReading> {
+    return readElements(this.#session, locators, timeoutMs, signal)
+  }
+
+  /** Element identity's pinned dispatch (lane B1, finders-identity.ts): `dispatch`, acting on the node `key` names or on none. */
+  dispatchTo(command: BrowserCommand, key: string, timeoutMs: number, signal?: AbortSignal, commandToken?: number): Promise<DispatchedCommand> {
+    return dispatchPinned(command, key, () => this.dispatch(command, timeoutMs, signal, commandToken))
+  }
+
   screenshot(timeoutMs: number): Promise<Uint8Array> {
     return screenshot(this.#session, timeoutMs)
   }
@@ -150,8 +166,8 @@ export class PlaywrightPage implements WebSession {
     return frameSource(this.#session, own, identity)
   }
 
-  collectDiagnostics(): Promise<DiagnosticCollection> {
-    return collectDiagnostics()
+  collectDiagnostics(sink: DiagnosticSink, timeoutMs: number): Promise<DiagnosticCollection> {
+    return collectDiagnostics(this.#session, sink, timeoutMs)
   }
 
   armDialog(timeoutMs: number, signal?: AbortSignal): DialogArming {
@@ -170,16 +186,16 @@ export class PlaywrightPage implements WebSession {
     return this.#events.armPopup(options)
   }
 
-  addRoute(): Promise<RequestResult> {
-    return addRoute()
+  addRoute(pattern: RoutePattern, answer: RouteAnswerRecord, timeoutMs: number): Promise<RequestResult> {
+    return addRoute(this.#session, pattern, answer, timeoutMs)
   }
 
-  removeRoute(): Promise<RouteRemoval> {
-    return removeRoute()
+  removeRoute(pattern: RoutePattern, timeoutMs: number): Promise<RouteRemoval> {
+    return removeRoute(this.#session, pattern, timeoutMs)
   }
 
   onRouteRefused(listener: (refusal: RouteRefusal) => void): () => void {
-    return onRouteRefused(listener)
+    return onRouteRefused(this.#session, listener)
   }
 
   /**
@@ -242,7 +258,7 @@ export class PlaywrightPage implements WebSession {
     const session = this.#session
     switch (command.kind) {
       case 'goto':
-        return goto(session, command.url, call)
+        return goto(session, command.url, call).then((result) => throughProxy(session, result))
       case 'reload':
       case 'goBack':
       case 'goForward':

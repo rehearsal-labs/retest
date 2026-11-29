@@ -130,7 +130,6 @@ export const suiteDifferences: readonly SuiteDifference[] = [
   },
   {
     engine: 'firefox',
-    drivers: ['retest'],
     suite: 'browser-navigation',
     case: ['an address nobody answers fails with the browser navigation error'],
     reason: "Firefox names a refused connection by its error page's reason, connectionFailure, which the driver passes on.",
@@ -139,7 +138,6 @@ export const suiteDifferences: readonly SuiteDifference[] = [
   },
   {
     engine: 'firefox',
-    drivers: ['retest'],
     suite: 'browser-navigation',
     case: ["an address nobody answers names the address without its query and the browser's error in its details"],
     reason: "Firefox names a refused connection by its error page's reason, connectionFailure, which the driver passes on.",
@@ -150,8 +148,7 @@ export const suiteDifferences: readonly SuiteDifference[] = [
     engine: 'webkit',
     suite: 'browser-navigation',
     case: ['an address nobody answers fails with the browser navigation error'],
-    platforms: ['darwin'],
-    reason: 'WebKit on macOS tells a refused connection in its own words, which either driver passes on.',
+    reason: 'WebKit tells a refused connection in its own words, which the driver passes on.',
     documented: { item: 1, title: "A failed navigation is told in WebKit's words." },
     observed: 'Could not open {origin}/: Could not connect to the server.',
   },
@@ -159,14 +156,13 @@ export const suiteDifferences: readonly SuiteDifference[] = [
     engine: 'webkit',
     suite: 'browser-navigation',
     case: ["an address nobody answers names the address without its query and the browser's error in its details"],
-    platforms: ['darwin'],
-    reason: 'WebKit on macOS tells a refused connection in its own words, which either driver passes on.',
+    reason: 'WebKit tells a refused connection in its own words, which the driver passes on.',
     documented: { item: 1, title: "A failed navigation is told in WebKit's words." },
     observed: { url: '{origin}/', errorText: 'Could not connect to the server.' },
   },
   {
     engine: 'firefox',
-    drivers: ['playwright'],
+    driver: 'playwright',
     suite: 'browser-navigation',
     case: ['an address nobody answers fails with the browser navigation error'],
     reason: 'On the Playwright driver Firefox names a refused connection by its own error, NS_ERROR_CONNECTION_REFUSED, which the driver passes on.',
@@ -175,7 +171,7 @@ export const suiteDifferences: readonly SuiteDifference[] = [
   },
   {
     engine: 'firefox',
-    drivers: ['playwright'],
+    driver: 'playwright',
     suite: 'browser-navigation',
     case: ["an address nobody answers names the address without its query and the browser's error in its details"],
     reason: 'On the Playwright driver Firefox names a refused connection by its own error, NS_ERROR_CONNECTION_REFUSED, which the driver passes on.',
@@ -184,7 +180,27 @@ export const suiteDifferences: readonly SuiteDifference[] = [
   },
   {
     engine: 'webkit',
-    drivers: ['playwright'],
+    driver: 'playwright',
+    suite: 'browser-navigation',
+    case: ['an address nobody answers fails with the browser navigation error'],
+    platforms: ['darwin'],
+    reason: "On the Playwright driver WebKit on macOS, measured again, tells a refused connection in the words of Retest's own WebKit driver.",
+    documented: { item: 1, title: "A failed navigation is told in WebKit's words." },
+    observed: 'Could not open {origin}/: Could not connect to the server.',
+  },
+  {
+    engine: 'webkit',
+    driver: 'playwright',
+    suite: 'browser-navigation',
+    case: ["an address nobody answers names the address without its query and the browser's error in its details"],
+    platforms: ['darwin'],
+    reason: "On the Playwright driver WebKit on macOS, measured again, tells a refused connection in the words of Retest's own WebKit driver.",
+    documented: { item: 1, title: "A failed navigation is told in WebKit's words." },
+    observed: { url: '{origin}/', errorText: 'Could not connect to the server.' },
+  },
+  {
+    engine: 'webkit',
+    driver: 'playwright',
     suite: 'browser-navigation',
     case: ['an address nobody answers fails with the browser navigation error'],
     platforms: ['win32'],
@@ -194,7 +210,7 @@ export const suiteDifferences: readonly SuiteDifference[] = [
   },
   {
     engine: 'webkit',
-    drivers: ['playwright'],
+    driver: 'playwright',
     suite: 'browser-navigation',
     case: ["an address nobody answers names the address without its query and the browser's error in its details"],
     platforms: ['win32'],
@@ -204,7 +220,7 @@ export const suiteDifferences: readonly SuiteDifference[] = [
   },
   {
     engine: 'webkit',
-    drivers: ['playwright'],
+    driver: 'playwright',
     suite: 'browser-navigation',
     case: ['an address nobody answers fails with the browser navigation error'],
     platforms: ['linux'],
@@ -214,7 +230,7 @@ export const suiteDifferences: readonly SuiteDifference[] = [
   },
   {
     engine: 'webkit',
-    drivers: ['playwright'],
+    driver: 'playwright',
     suite: 'browser-navigation',
     case: ["an address nobody answers names the address without its query and the browser's error in its details"],
     platforms: ['linux'],
@@ -224,7 +240,7 @@ export const suiteDifferences: readonly SuiteDifference[] = [
   },
   {
     engine: 'webkit',
-    drivers: ['playwright'],
+    driver: 'playwright',
     suite: 'browser-state',
     case: ['capture saves the session cookies and the localStorage the sign-in wrote'],
     platforms: ['win32'],
@@ -245,9 +261,27 @@ export const suiteDifferences: readonly SuiteDifference[] = [
   },
   {
     engine: 'firefox',
+    driver: 'playwright',
+    suite: 'browser-navigation',
+    case: ['a title reaches the parent as the page has it, a C1 control character and all', 'the goto hands over the title'],
+    reason: "Playwright's Firefox, measured again, also keeps an ESC character in document.title where Chrome's reads it as a space.",
+    documented: { item: 8, title: 'A title keeps the control characters `document.title` keeps.' },
+    observed: { ok: true, kind: 'goto', url: '{origin}/titles/echo', page: { url: '{origin}/titles/echo', title: titleWithEscape } },
+  },
+  {
+    engine: 'firefox',
     suite: 'browser-navigation',
     case: ['a title reaches the parent as the page has it, a C1 control character and all', 'the navigation hands over the title'],
     reason: "Firefox's document.title keeps an ESC character where Chrome's reads it as a space.",
+    documented: { item: 8, title: 'A title keeps the control characters `document.title` keeps.' },
+    observed: [titleWithEscape],
+  },
+  {
+    engine: 'firefox',
+    driver: 'playwright',
+    suite: 'browser-navigation',
+    case: ['a title reaches the parent as the page has it, a C1 control character and all', 'the navigation hands over the title'],
+    reason: "Playwright's Firefox, measured again, also keeps an ESC character in document.title where Chrome's reads it as a space.",
     documented: { item: 8, title: 'A title keeps the control characters `document.title` keeps.' },
     observed: [titleWithEscape],
   },
@@ -261,6 +295,15 @@ export const suiteDifferences: readonly SuiteDifference[] = [
   },
   {
     engine: 'webkit',
+    driver: 'playwright',
+    suite: 'browser-navigation',
+    case: ['a title reaches the parent as the page has it, a C1 control character and all', 'the goto hands over the title'],
+    reason: "Playwright's WebKit, measured again, also keeps an ESC character in document.title where Chrome's reads it as a space.",
+    documented: { item: 2, title: 'A title keeps the control characters `document.title` keeps.' },
+    observed: { ok: true, kind: 'goto', url: '{origin}/titles/echo', page: { url: '{origin}/titles/echo', title: titleWithEscape } },
+  },
+  {
+    engine: 'webkit',
     suite: 'browser-navigation',
     case: ['a title reaches the parent as the page has it, a C1 control character and all', 'the navigation hands over the title'],
     reason: "WebKit's document.title keeps an ESC character where Chrome's reads it as a space.",
@@ -269,9 +312,39 @@ export const suiteDifferences: readonly SuiteDifference[] = [
   },
   {
     engine: 'webkit',
+    driver: 'playwright',
+    suite: 'browser-navigation',
+    case: ['a title reaches the parent as the page has it, a C1 control character and all', 'the navigation hands over the title'],
+    reason: "Playwright's WebKit, measured again, also keeps an ESC character in document.title where Chrome's reads it as a space.",
+    documented: { item: 2, title: 'A title keeps the control characters `document.title` keeps.' },
+    observed: [titleWithEscape],
+  },
+  {
+    engine: 'webkit',
     suite: 'browser-navigation',
     case: ['goBack onto a response with no content fails at once, naming the navigation the browser gave up, and the history stays at the page that stayed'],
     reason: "WebKit's history stays at the entry it gave up, so the next move back goes to that entry, whose address now answers with no content again.",
+    documented: { item: 3, title: "WebKit's history stays at an entry it gave up." },
+    observed: {
+      next: { ok: true, kind: 'goto', url: '{origin}/flip', page: { url: '{origin}/flip', title: 'Page' } },
+      backAgain: {
+        ok: false,
+        failure: {
+          class: 'not_actionable',
+          message:
+            'Could not go back to {origin}/flip: the browser sent the request and gave the navigation up without opening a document, as it does for a response with no content or a download. The page stayed on {origin}/flip.',
+          details: { url: '{origin}/flip', inputSent: true },
+        },
+      },
+      shown: '/flip?for=forward',
+    },
+  },
+  {
+    engine: 'webkit',
+    driver: 'playwright',
+    suite: 'browser-navigation',
+    case: ['goBack onto a response with no content fails at once, naming the navigation the browser gave up, and the history stays at the page that stayed'],
+    reason: "Playwright's WebKit, measured again, also keeps its history at the entry it gave up, so the next move back goes to that entry, whose address now answers with no content again.",
     documented: { item: 3, title: "WebKit's history stays at an entry it gave up." },
     observed: {
       next: { ok: true, kind: 'goto', url: '{origin}/flip', page: { url: '{origin}/flip', title: 'Page' } },
@@ -297,12 +370,20 @@ export const suiteDifferences: readonly SuiteDifference[] = [
   },
   {
     engine: 'firefox',
+    driver: 'playwright',
+    suite: 'browser-secrets',
+    case: ['a fill bound to its origin still lets the page move within the document, and leave once the text has arrived', 'the page leaves after receiving the text once', 'the text reached one request'],
+    reason: "Playwright's Firefox, measured again, also cancels the request a page sends just before it leaves for another document.",
+    documented: { item: 9, title: 'A request the page starts as it leaves is cancelled.' },
+    observed: 0,
+  },
+  {
+    engine: 'firefox',
     suite: 'browser-actions',
     case: ['a click that opens an alert nothing waited for fails at once, and the next command and a screenshot do not wait on it'],
     reason: 'Retest hands dialogs to a test and answers those nothing waited for on Chrome and Chromium only, so on Firefox the alert holds the page and every command fails at once.',
     documented: { item: 10, title: 'A JavaScript dialog holds the page.' },
     // Retest's own driver; the Playwright driver answers dialogs on every engine (SURFACE C-031).
-    drivers: ['retest'],
     observed: {
       click: { class: 'unsupported', message: heldDialog("click getByTestId('warn')"), details: { dialog: 'alert', inputSent: true } },
       next: { dialog: 'alert', inputSent: false },
@@ -316,7 +397,6 @@ export const suiteDifferences: readonly SuiteDifference[] = [
     reason: 'Retest hands dialogs to a test and answers those nothing waited for on Chrome and Chromium only, so on Firefox the alert holds the page and the fill fails as unsupported.',
     documented: { item: 10, title: 'A JavaScript dialog holds the page.' },
     // Retest's own driver; the Playwright driver answers dialogs on every engine (SURFACE C-031).
-    drivers: ['retest'],
     observed: { class: 'unsupported', message: heldDialog("fill getByTestId('field') with {{password}}") },
   },
   {
@@ -326,7 +406,6 @@ export const suiteDifferences: readonly SuiteDifference[] = [
     reason: 'Retest hands dialogs to a test and answers those nothing waited for on Chrome and Chromium only, so on WebKit the alert holds the page and every command fails at once.',
     documented: { item: 11, title: 'A JavaScript dialog holds the page.' },
     // Retest's own driver; the Playwright driver answers dialogs on every engine (SURFACE C-031).
-    drivers: ['retest'],
     observed: {
       click: { class: 'unsupported', message: heldDialog("click getByTestId('warn')"), details: { dialog: 'alert', inputSent: true } },
       next: { dialog: 'alert', inputSent: false },
@@ -340,7 +419,6 @@ export const suiteDifferences: readonly SuiteDifference[] = [
     reason: 'Retest hands dialogs to a test and answers those nothing waited for on Chrome and Chromium only, so on WebKit the alert holds the page and the fill fails as unsupported.',
     documented: { item: 11, title: 'A JavaScript dialog holds the page.' },
     // Retest's own driver; the Playwright driver answers dialogs on every engine (SURFACE C-031).
-    drivers: ['retest'],
     observed: { class: 'unsupported', message: heldDialog("fill getByTestId('field') with {{password}}") },
   },
   {
@@ -350,7 +428,6 @@ export const suiteDifferences: readonly SuiteDifference[] = [
     reason: 'Retest hands dialogs to a test and answers those nothing waited for on Chrome and Chromium only, so on Firefox the confirm holds the page and the goto fails as unsupported.',
     documented: { item: 10, title: 'A JavaScript dialog holds the page.' },
     // Retest's own driver; the Playwright driver answers dialogs on every engine (SURFACE C-031).
-    drivers: ['retest'],
     observed: {
       class: 'unsupported',
       message: 'The page opened a confirm dialog while Retest tried to open {origin}/. Retest does not answer dialogs yet, and the dialog blocks the page.',
@@ -364,7 +441,6 @@ export const suiteDifferences: readonly SuiteDifference[] = [
     reason: 'Retest hands dialogs to a test and answers those nothing waited for on Chrome and Chromium only, so on WebKit the confirm holds the page and the goto fails as unsupported.',
     documented: { item: 11, title: 'A JavaScript dialog holds the page.' },
     // Retest's own driver; the Playwright driver answers dialogs on every engine (SURFACE C-031).
-    drivers: ['retest'],
     observed: {
       class: 'unsupported',
       message: 'The page opened a confirm dialog while Retest tried to open {origin}/. Retest does not answer dialogs yet, and the dialog blocks the page.',

@@ -16,10 +16,10 @@ Eight lanes fill the driver at once. Each lane changes its own file and nothing 
 
 | File | Lane | What it answers |
 | --- | --- | --- |
-| `finders.ts` | B1 looks and finders | How a recipe's step becomes a Playwright finder (`stepFinder`), frames (`frameScope`), shadow roots, whole-text matching (R9), the looks: `observe`, `observePage`, `readLook`. Element identity (`readElements`, `dispatchTo`) is added to the page class once it is built. |
+| `finders.ts`, `finders-*.ts` | B1 looks and finders | How a recipe's step becomes a Playwright finder (`stepFinder`), frames (`frameScope`, `enterFrames`), shadow roots, whole-text matching (R9), the looks: `observe`, `observePage`, `readLook`, the look engine (`finders-engine.ts`), the change count a look waits on (`waitAfter`), and element identity (`readElements`, `dispatchPinned`). |
 | `actions.ts` | B2 actions | `click`, `fill` of plain text, and every other action: `tap`, `hover`, `press`, `select`, `check`, `uncheck`, `scroll`, `setInputFiles`, `dragTo`. The look for one match before an action (`awaitOneMatch`). |
 | `page-events.ts` | B3 what the page opens | `armDialog`, `answerDialog`, `onUnwaitedDialog`, `armPopup`, `files` (file pickers and downloads), `setChooserFiles`, `close`, and the context's download setting (`eventContextOptions`). |
-| `network.ts` | B4 network and records | `addRoute`, `removeRoute`, `onRouteRefused`, `collectDiagnostics`, the proxy (`networkRefusal`). |
+| `network.ts` | B4 network and records | `addRoute`, `removeRoute`, `onRouteRefused`, `collectDiagnostics`, the proxy (`networkContextOptions`, `throughProxy`), and the page session's `madeUpDocument`, which lane B6 reads. Beside it: `network-routes.ts` (routes, and which documents a route served) and `network-records.ts` (the console and network records). |
 | `capture.ts` | B5 pictures and layout | `screenshot`, `takePicture`, `observeLayout`. Live frames (`frameSource`) are added to the page class once they are built. |
 | `secrets.ts` | B6 secrets | A `fill` that carries a secret or is bound to origins (`isSecretFill`, `fillSecret`). |
 | `guard.ts`, `guard-source.ts` | B6 secrets | The guard on input (R7) every lane that sends input calls: `guardedInput`, and the page source it runs. `guard-plain-fill.ts` holds the foundation's plain fill, guarded, until B2 routes its own fill through `guardedInput`. |
@@ -51,7 +51,8 @@ checks; the loss of a page or a browser.
 
 Everything else answers `unsupported`, with a sentence that names the member and says it is not built yet on the
 Playwright driver (`notBuilt`). A member the contract lets a driver leave out, and whose absence the runner reports by
-name, is left off the page class until its lane builds it: `frameSource`, `capture`, `readElements` and `dispatchTo`.
+name, is left off the page class until its lane builds it: `frameSource` and `capture`. Element identity, `readElements` and
+`dispatchTo`, is built (lane B1).
 
 ## Conventions
 
@@ -91,15 +92,21 @@ name and the words of release 1.65.1, and the unit tests in `tests/unit/driver-p
 then builds each step with `stepFinder` inside the elements the step before kept, and applies its pick: `first()`,
 `last()`, or `nth(n)`, counted from the end when negative. Names and text match whole and case-sensitive unless the
 recipe says `exact: false` (R9): `exact: true` is passed to Playwright. Under the `playwright` dialect, Playwright's own
-default holds. A pattern is passed as a `RegExp` with its flags.
+default holds. A pattern is passed as a `RegExp` with its flags. A frame on the recipe's path is its element's locator,
+built by the same rules, and Playwright's `contentFrame()`. Inside a pinned command (`dispatchPinned`), the locator an
+action hands Playwright keeps only the pinned node.
 
 ### A look
 
-A look reads the page in one call of `evaluateAll`, so the count, the text and the page's address come from the same
-moment, and its answer is checked against a schema. (The page's text for host checks is read apart from the page; see
-below.) The function runs in the page's own world, where the page's
-scripts could change what Retest reads; the old Chromium driver reads in a world of its own. Probe A1 says where a look
-can run apart from the page on each engine. While the main frame is opening another document, nothing is read.
+A look reads the page through Retest's look engine (`finders-engine.ts`), a Playwright selector engine registered with
+`contentScript` as Playwright loads, so it runs in Playwright's own world, out of the page's reach on all three engines
+(probe A1). One look is one selector, which Playwright evaluates in one task of the page: the recipe's own finders, an
+engine part that notes each match, and, joined by `or()`, an engine part that reads every match, the page's address,
+title and change count, and answers as the text of an element it keeps out of the document. Retest reads that text with
+`textContent()`. Never read a look through `evaluate`, `evaluateAll` or `$$eval`: they run in the page's own world.
+While the main frame is opening another document, nothing is read, and a look a navigation began or ended during is
+read again. A frame on the path is checked one document at a time: one match, and a frame (`enterFrames`). The page's
+text for host checks is read in the same world by a finder of its own; see below.
 
 ### The guard on input (R7)
 
@@ -144,6 +151,32 @@ secret gate found it there. Chromium and WebKit keep neither.
 engines (probe A1), whether the document has a body and whether its visible text holds each query. The page's scripts
 cannot change the answer, and only the answers and the title leave the page. A read that saw the main frame commit
 while it ran reads again, so every answer is of one document.
+
+### Network and records (lane B4)
+
+Routes are Playwright's `page.route`, with one matcher that asks Retest's own table, so Retest's pattern rules hold and
+the latest route answers first. A route answers the page and every frame in it, of its own site or another (C-040); a
+popup has routes of its own (C-042); a request a service worker answers, and a redirect's later hop, are never routed,
+as in Playwright. A refusal's name goes to Playwright as it is. Chromium has an error of its own for each name; Firefox
+fails five names as `NS_ERROR_FAILURE` and `addressunreachable` as `NS_ERROR_UNKNOWN_HOST`; WebKit fails every name as
+"Blocked by Web Inspector". The page's code reads each one as a failed request.
+
+`PageSession.madeUpDocument(frame)` says whether the document a frame shows now was served by a route. A document with no address of its own (`about:blank`, `srcdoc`) counts as made up when the document that
+wrote it does. Lane B6 refuses a secret in such a document (R1).
+
+The proxy is a context option: its server, and the bypass rules joined with commas. Playwright's loopback rule holds
+(C-080): a loopback address goes through the proxy unless the bypass rules name a loopback host. A proxy's user name
+and password are never passed, and a failure names the proxy by its address alone. A `goto` the proxy failed, rather
+than the site, is `setup_failed` naming the proxy (`throughProxy`), in each engine's own words. Two WebKit limits are
+refused by name (`networkRefusal`): on macOS WebKit puts a page's proxy in place only after its first requests have
+gone, so a proxy is refused there; on Windows WebKit keeps one proxy for the whole browser, so a page whose proxy differs
+from an open page's in the same browser is refused.
+
+The records come from the page's `console`, `pageerror`, `request`, `response`, `requestfinished` and `requestfailed`
+events, and on Chromium from the context's events of a service worker. A message's text is Playwright's preview of each
+argument, never `jsonValue()` or `getProperties()`; an object Chromium or WebKit shortened in its preview is `(cut)`, and
+Firefox writes an object as `JSHandle@object`. No header is read but the content type, no body, and no HAR. The scope
+each capture names is `playwrightScope` in `network-records.ts`.
 
 ## Running it
 

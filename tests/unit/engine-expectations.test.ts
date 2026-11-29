@@ -204,8 +204,9 @@ type Ran = { code: number | null; output: string }
 // Runs the miniature suite as a test process of its own on `engine`, as a shared suite runs on an engine.
 function runSuite(engine: string, declaredCase: string, observed: string, extra: readonly string[] = [], catchMismatch = false, skipCase = false): Promise<Ran> {
   const file = join(repositoryRoot, 'tests/unit/engine-expectations-suite.ts')
-  // Without this test process's own NODE_TEST_CONTEXT, which would make the child report to it rather than run.
-  const { NODE_TEST_CONTEXT: _context, ...inherited } = process.env
+  // Without this test process's own NODE_TEST_CONTEXT, which would make the child report to it rather than run, and
+  // without RETEST_DRIVER: the miniature suite's declaration is for Retest's own drivers, as every one written before.
+  const { NODE_TEST_CONTEXT: _context, RETEST_DRIVER: _driver, ...inherited } = process.env
   const env = { ...inherited, RETEST_TEST_ENGINE: engine, RETEST_EXPECTATIONS_CASE: declaredCase, RETEST_EXPECTATIONS_OBSERVED: observed, RETEST_EXPECTATIONS_CATCH: catchMismatch ? 'yes' : '', RETEST_EXPECTATIONS_SKIP: skipCase ? 'yes' : '' }
   return new Promise((resolve) => {
     execFile(process.execPath, ['--conditions=retest-source', '--test', ...extra, file], { env, timeout: 60_000 }, (error, stdout, stderr) => {
