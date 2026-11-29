@@ -8,8 +8,16 @@ import { test } from 'node:test'
 import { defaultEvaluationTimeoutMs } from '../../src/config/read-evaluation.ts'
 import { appLogFile } from '../../src/protocol/run-folder.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
+import { startProxy } from '../../fixtures/proxy/server.ts'
 import { openApp } from './browser-harness.ts'
 import { appServerCommand, childLog, eventsOf, filesHolding, freePort, runCli, runHost, scratchFolder, testNamed, textHolds, writeProject } from './cli-harness.ts'
+import { drivenByPlaywright } from './engines.ts'
+
+// On the Playwright driver a loopback address goes through the proxy too (C-080), so the proxy the pages load through
+// is the fixture's, and Playwright takes a proxy's user name and password out of its address before the browser sees it,
+// so Chrome reaches the closed port and says it could not connect, where Retest's own driver gave Chrome the address
+// whole and Chrome refused it.
+const onPlaywright = drivenByPlaywright()
 
 // One run on real Chrome that carries every credential Phase 1 handles at once: a proxy password a host put into
 // the config it built itself (the config reader refuses one), two judge keys read from the variables the live
@@ -139,7 +147,9 @@ test('a proxy password, two judge keys and two typed secrets reach no file, no r
   const app = await openApp(t)
   const asidePort = await freePort()
   const asideUrl = `http://127.0.0.1:${asidePort}`
-  const proxyPort = await freePort()
+  const loopbackProxy = onPlaywright ? await startProxy() : undefined
+  if (loopbackProxy !== undefined) t.after(() => loopbackProxy.close())
+  const proxyPort = loopbackProxy === undefined ? await freePort() : Number(new URL(loopbackProxy.url).port)
   const closedPort = await freePort()
   const judgeLog = join(await scratchFolder(t, 'retest-judge-'), 'fake.jsonl')
   const root = await writeProject(t, {
@@ -179,7 +189,8 @@ test('a proxy password, two judge keys and two typed secrets reach no file, no r
   assert.deepEqual([through.status, through.failure?.class], ['error', 'setup_failed'])
   // Chrome refuses a proxy address with a user name in it before it connects, so the error is that it has no usable
   // proxy, and the failure still names the address alone.
-  assert.equal(through.failure?.message, `Could not open ${app.url}/ through the proxy http://127.0.0.1:${closedPort}/: net::ERR_NO_SUPPORTED_PROXIES. The proxy failed, not the app.`)
+  const chromeSaid = onPlaywright ? 'net::ERR_PROXY_CONNECTION_FAILED' : 'net::ERR_NO_SUPPORTED_PROXIES'
+  assert.equal(through.failure?.message, `Could not open ${app.url}/ through the proxy http://127.0.0.1:${closedPort}/: ${chromeSaid}. The proxy failed, not the app.`)
   assert.equal(through.failure?.details?.['proxy'], `http://127.0.0.1:${closedPort}/`)
   const evaluations: EvaluationRecord[] = result.evaluations ?? []
   assert.deepEqual(
@@ -224,7 +235,9 @@ test('a proxy password, two judge keys and two typed secrets reach no file, no r
   const artifact = readFileSync(join(run.output, web.path), 'utf8')
   assert.ok(artifact.includes('"the secret is {{password}}"'), 'the console message names the secret')
   assert.ok(artifact.includes('/diagnostics/echo/{{password}}'), 'the request path names the secret')
-  assert.ok(artifact.includes(JSON.stringify('{token: (cut), note: (cut), quoted: "{{password}}"}')), 'a preview Chrome cut is written (cut), none of it kept')
+  // Retest's own driver cuts each long value of a preview; on Playwright the object Chrome shortened is cut whole (C-152).
+  const cut = onPlaywright ? '"(cut)"' : JSON.stringify('{token: (cut), note: (cut), quoted: "{{password}}"}')
+  assert.ok(artifact.includes(cut), 'a preview Chrome cut is written (cut), none of it kept')
 
   // No credential, whole or in part, in the run folder, nor in what the host printed: its events and its result.
   assertNoneOf(run, `${run.stdout}\n${run.stderr}`, 'the host output')

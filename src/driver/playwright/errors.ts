@@ -56,6 +56,21 @@ export function navigationErrorText(error: unknown): string {
   return playwrightErrorText(error).replace(/ at \S+$/, '')
 }
 
+/**
+ * A refusal a lane decides where it does not know the words of the command it stops, such as a look that finds a
+ * frame's element is no frame: thrown through the command, and worded by `failureFromPlaywright` with the command's
+ * own words and whether its input went.
+ */
+export class Refusal extends Error {
+  override readonly name = 'Refusal'
+  readonly failureFor: (attempt: Attempt) => Failure
+
+  constructor(reason: string, failureFor: (attempt: Attempt) => Failure) {
+    super(reason)
+    this.failureFor = failureFor
+  }
+}
+
 /** Whether Playwright, or Retest's own bound around a call, gave up because the time ran out. */
 export function isTimeout(error: unknown): boolean {
   return error instanceof DeadlineReached || (error instanceof Error && error.name === 'TimeoutError')
@@ -141,6 +156,7 @@ export function timedOut({ command, timeoutMs, inputSent }: Attempt): Failure {
 export function failureFromPlaywright(error: unknown, context: ErrorContext): Failure {
   const { command, inputSent } = context
   if (context.signal?.aborted === true || isAborted(error)) return commandStopped(command, inputSent, context.signal?.reason)
+  if (error instanceof Refusal) return error.failureFor(context)
   const gone = context.lost ?? closedReason(error)
   if (gone !== undefined) return connectionEnded(command, inputSent, gone)
   if (isTimeout(error)) return timedOut(context)

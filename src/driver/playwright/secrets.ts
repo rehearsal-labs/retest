@@ -59,6 +59,8 @@ export async function fillSecret(session: PageSession, command: ResolvedFill, ca
     const located = locate(session.page, recipe)
     if (!located.ok) return located
     const found = await awaitOneMatch(session, located, recipe, 'fill', call)
+    // A look the page's next document held until the time ran out is refused by the fill's own wait, in its own words.
+    if (!found.ok && found.failure.details?.['check'] === 'navigation') continue
     if (!found.ok) return found
     const unready = await awaitEditable(located.locator, recipe, call)
     if (unready !== undefined) return { ok: false, failure: unready }
