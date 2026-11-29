@@ -28,7 +28,7 @@ export type AppServersOptions = {
 export class AppServers {
   readonly #options: AppServersOptions
   readonly #ready = new Map<string, Promise<Failure | undefined>>()
-  readonly #started: AppServerHandle[] = []
+  readonly #started: { readonly app: string; readonly server: AppServerHandle }[] = []
 
   constructor(options: AppServersOptions) {
     this.#options = options
@@ -44,9 +44,20 @@ export class AppServers {
   }
 
   /** Stops every server the run started, retaining every cleanup failure after all stops settle. */
-  async stop(): Promise<Failure[]> {
-    const stopped = await Promise.allSettled(this.#started.splice(0).map((server) => server.stop(closeGraceMs)))
-    return stopped.flatMap((entry): Failure[] => entry.status === 'fulfilled' ? [] : [entry.reason instanceof AppServerError ? entry.reason.failure : failure('cleanup_failed', `Stopping an app server: ${errorMessage(entry.reason)}`)])
+  stop(): Promise<Failure[]> {
+    return stopServers(this.#started.splice(0).map(({ server }) => server))
+  }
+
+  /**
+   * Takes the server the run started for an app out of the run's, as a run that keeps the app's page open hands it on:
+   * stopping the run's servers then leaves it running. Undefined when the run started none for the app.
+   */
+  detach(app: string): DetachedServer | undefined {
+    const index = this.#started.findIndex((started) => started.app === app)
+    const found = this.#started[index]
+    if (found === undefined) return undefined
+    this.#started.splice(index, 1)
+    return { logFile: this.#options.logFile(app), stop: () => stopServers([found.server]) }
   }
 
   async #start({ name, start }: LoadedApp): Promise<Failure | undefined> {
@@ -60,7 +71,7 @@ export class AppServers {
         emit({ type: 'app.reused', app: name, ready })
         return undefined
       }
-      this.#started.push(server)
+      this.#started.push({ app: name, server })
       emit({ type: 'app.started', app: name, ready, pid: server.pid, durationMs: server.durationMs })
       return undefined
     } catch (error) {
@@ -69,4 +80,13 @@ export class AppServers {
       return problem
     }
   }
+}
+
+/** A server taken out of a run's: where its log is, and how to stop it as the run would have. */
+export type DetachedServer = { readonly logFile: string; stop(): Promise<Failure[]> }
+
+// Stops servers at once, retaining every cleanup failure after all stops settle.
+async function stopServers(servers: readonly AppServerHandle[]): Promise<Failure[]> {
+  const stopped = await Promise.allSettled(servers.map((server) => server.stop(closeGraceMs)))
+  return stopped.flatMap((entry): Failure[] => entry.status === 'fulfilled' ? [] : [entry.reason instanceof AppServerError ? entry.reason.failure : failure('cleanup_failed', `Stopping an app server: ${errorMessage(entry.reason)}`)])
 }

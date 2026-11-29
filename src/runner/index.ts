@@ -68,6 +68,10 @@ export type {
   TagExpression,
 } from './contract.ts'
 export { collectFiles, runFiles, RunFolderError } from './run.ts'
+export type { HeldBrowser, HeldPage, HeldRoute, KeepingRunOptions, KeepPages, KeptRun } from './held-page.ts'
+export { runLine } from './run-line.ts'
+export type { LineAnswer, LineLook, LineOptions, LinePage, LineStep } from './run-line.ts'
+export type { Redactor } from './redactor.ts'
 export type { FindExecutable, LaunchBrowser } from './run.ts'
 export { resolveSecrets } from './secrets.ts'
 export { SessionBudget } from './sessions.ts'

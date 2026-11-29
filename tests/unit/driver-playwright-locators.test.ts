@@ -1,0 +1,153 @@
+import type { AriaRole } from '../../src/protocol/aria-role.ts'
+import type { LocatorRecipe } from '../../src/protocol/locator.ts'
+import type { Matches } from '../../src/driver/playwright/locators.ts'
+import assert from 'node:assert/strict'
+import { describe, test } from 'node:test'
+import { buildSteps, locateIn } from '../../src/driver/playwright/locators.ts'
+
+// The locator translation followed with no browser: a stand-in with Playwright's finders writes down each call it gets,
+// in Playwright's own spelling, so a recipe can be held to the exact Playwright locator it becomes.
+
+type TextOptions = { exact?: boolean }
+
+class Written implements Matches<Written> {
+  readonly calls: string
+
+  constructor(calls: string) {
+    this.calls = calls
+  }
+
+  getByRole(role: AriaRole, options?: { name?: string | RegExp; exact?: boolean }): Written {
+    return this.#then(`getByRole(${shown(role)}${optionsOf(options)})`)
+  }
+
+  getByTestId(testId: string): Written {
+    return this.#then(`getByTestId(${shown(testId)})`)
+  }
+
+  getByText(text: string | RegExp, options?: TextOptions): Written {
+    return this.#then(`getByText(${shown(text)}${optionsOf(options)})`)
+  }
+
+  getByLabel(text: string | RegExp, options?: TextOptions): Written {
+    return this.#then(`getByLabel(${shown(text)}${optionsOf(options)})`)
+  }
+
+  getByPlaceholder(text: string | RegExp, options?: TextOptions): Written {
+    return this.#then(`getByPlaceholder(${shown(text)}${optionsOf(options)})`)
+  }
+
+  locator(selector: string): Written {
+    return this.#then(`locator(${shown(selector)})`)
+  }
+
+  first(): Written {
+    return this.#then('first()')
+  }
+
+  last(): Written {
+    return this.#then('last()')
+  }
+
+  nth(index: number): Written {
+    return this.#then(`nth(${index})`)
+  }
+
+  #then(call: string): Written {
+    return new Written(`${this.calls}.${call}`)
+  }
+}
+
+function shown(value: string | RegExp): string {
+  return typeof value === 'string' ? `'${value}'` : String(value)
+}
+
+function optionsOf(options: { name?: string | RegExp; exact?: boolean } | undefined): string {
+  if (options === undefined) return ''
+  const parts = [...(options.name === undefined ? [] : [`name: ${shown(options.name)}`]), ...(options.exact === undefined ? [] : [`exact: ${String(options.exact)}`])]
+  return `, { ${parts.join(', ')} }`
+}
+
+const page = new Written('page')
+
+function written(recipe: LocatorRecipe): string {
+  return buildSteps(page, recipe).locator.calls
+}
+
+describe('one step of a recipe as a Playwright finder', () => {
+  test("a test id goes to Playwright's getByTestId, which matches it whole", () => {
+    assert.equal(written({ by: 'testId', value: 'save' }), "page.getByTestId('save')")
+  })
+
+  test('a name or text is matched whole and case-sensitive unless the recipe says otherwise (R9)', () => {
+    assert.equal(written({ by: 'role', role: 'button', name: 'Save' }), "page.getByRole('button', { name: 'Save', exact: true })")
+    assert.equal(written({ by: 'text', text: 'Saved' }), "page.getByText('Saved', { exact: true })")
+    assert.equal(written({ by: 'label', text: 'Title' }), "page.getByLabel('Title', { exact: true })")
+    assert.equal(written({ by: 'placeholder', text: 'Search' }), "page.getByPlaceholder('Search', { exact: true })")
+  })
+
+  test('exact: false is a case-insensitive match on any part, as Playwright matches by default', () => {
+    assert.equal(written({ by: 'role', role: 'button', name: 'save', exact: false }), "page.getByRole('button', { name: 'save', exact: false })")
+    assert.equal(written({ by: 'text', text: 'saved', exact: false }), "page.getByText('saved', { exact: false })")
+  })
+
+  test("under Playwright's own dialect the default is Playwright's", () => {
+    assert.equal(written({ by: 'text', text: 'saved', dialect: 'playwright' }), "page.getByText('saved', { exact: false })")
+    assert.equal(written({ by: 'text', text: 'Saved', exact: true, dialect: 'playwright' }), "page.getByText('Saved', { exact: true })")
+  })
+
+  test('a role with no name asks for the role alone', () => {
+    assert.equal(written({ by: 'role', role: 'listitem' }), "page.getByRole('listitem')")
+  })
+
+  test('a pattern goes as a regular expression with its own flags, and no exact', () => {
+    assert.equal(written({ by: 'role', role: 'button', name: { pattern: '^Save', flags: 'i' } }), "page.getByRole('button', { name: /^Save/i })")
+    assert.equal(written({ by: 'text', text: { pattern: '\\d tasks', flags: '' } }), 'page.getByText(/\\d tasks/)')
+  })
+
+  test('a CSS selector goes to locator() as it is', () => {
+    assert.equal(written({ by: 'css', selector: 'form .save' }), "page.locator('form .save')")
+  })
+})
+
+describe('a recipe of several steps and picks', () => {
+  test('each step looks inside what the step before it kept', () => {
+    const recipe: LocatorRecipe = { by: 'text', text: 'Save', within: [{ by: 'testId', value: 'dialog' }] }
+    assert.equal(written(recipe), "page.getByTestId('dialog').getByText('Save', { exact: true })")
+  })
+
+  test('a pick keeps the first, the last, or the one at an index, counted from the end when negative', () => {
+    assert.equal(written({ by: 'css', selector: 'li', pick: 'first' }), "page.locator('li').first()")
+    assert.equal(written({ by: 'css', selector: 'li', pick: 'last' }), "page.locator('li').last()")
+    assert.equal(written({ by: 'css', selector: 'li', pick: 2 }), "page.locator('li').nth(2)")
+    assert.equal(written({ by: 'css', selector: 'li', pick: -2 }), "page.locator('li').nth(-2)")
+  })
+
+  test('each step keeps what it matched before its pick, which an empty look reads', () => {
+    const { steps } = buildSteps(page, { by: 'role', role: 'listitem', pick: 1, within: [{ by: 'testId', value: 'tasks', pick: 'last' }] })
+    assert.deepEqual(
+      steps.map(({ matched, kept, pick }) => ({ matched: matched.calls, kept: kept.calls, pick })),
+      [
+        { matched: "page.getByTestId('tasks')", kept: "page.getByTestId('tasks').last()", pick: 'last' },
+        { matched: "page.getByTestId('tasks').last().getByRole('listitem')", kept: "page.getByTestId('tasks').last().getByRole('listitem').nth(1)", pick: 1 },
+      ],
+    )
+  })
+})
+
+describe('a recipe the translation refuses', () => {
+  test('one the parent refuses is usage, before any finder is asked', () => {
+    const located = locateIn(page, { by: 'css', selector: '//button' })
+    assert.equal(located.ok ? 'built' : located.failure.class, 'usage')
+    const exact = locateIn(page, { by: 'text', text: { pattern: 'Save', flags: '' }, exact: true })
+    assert.equal(exact.ok ? 'built' : exact.failure.class, 'usage')
+  })
+
+  test('one inside a frame is not built yet, and says so by name', () => {
+    const located = locateIn(page, { by: 'text', text: 'Pay', frame: [{ by: 'css', selector: 'iframe#pay' }] })
+    assert.equal(located.ok, false)
+    if (located.ok) return
+    assert.equal(located.failure.class, 'unsupported')
+    assert.equal(located.failure.message, "A locator inside a frame, frame(locator('iframe#pay')).getByText('Pay'), is not built yet on the Playwright driver.")
+  })
+})

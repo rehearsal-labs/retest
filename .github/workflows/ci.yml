@@ -1,5 +1,5 @@
 name: CI
-run-name: ${{ inputs.commit && 'Release gates' || inputs.suite || 'all' }} on ${{ inputs.commit || inputs.ref }}
+run-name: ${{ inputs.commit && 'Release gates' || inputs.suite || 'all' }} on ${{ inputs.commit || inputs.ref }}${{ inputs.driver && format(' with the {0} driver', inputs.driver) || '' }}
 
 # Manual debugging can choose a suite, platform and exact files. The fast suite runs build, types, the Rust builds and
 # unit files on the selected platforms and, when macOS is selected, its short integration files, to find what fails
@@ -27,6 +27,10 @@ on:
         description: Optional space-separated test paths. Requires the unit or integration suite.
         type: string
         default: ''
+      driver:
+        description: Optional. playwright runs every web target of the unit and integration jobs on the Playwright driver (RETEST_DRIVER). Empty runs Retest's own drivers.
+        type: string
+        default: ''
   workflow_call:
     inputs:
       commit:
@@ -44,7 +48,7 @@ env:
 
 # New manual work replaces old work in the same suite/platform. Promotion has a run-specific group and is never cancelled here.
 concurrency:
-  group: ${{ inputs.commit && format('retest-ci-promotion-{0}', github.run_id) || format('retest-ci-manual-{0}-{1}-{2}', github.ref, inputs.suite || 'all', inputs.platform || 'all') }}
+  group: ${{ inputs.commit && format('retest-ci-promotion-{0}', github.run_id) || format('retest-ci-manual-{0}-{1}-{2}{3}', github.ref, inputs.suite || 'all', inputs.platform || 'all', inputs.driver && format('-{0}', inputs.driver) || '') }}
   cancel-in-progress: ${{ !inputs.commit }}
 
 jobs:
@@ -207,6 +211,7 @@ jobs:
         env:
           RETEST_CI_FILES: ${{ toJSON(matrix.files) }}
           RETEST_CI_EARLIER_RESULTS: ${{ github.run_attempt != '1' && format('{0}/retest-ci-earlier', runner.temp) || '' }}
+          RETEST_DRIVER: ${{ inputs.driver }}
         shell: bash
         run: node scripts/ci/run-tests.ts "$RETEST_CI_FILES" "$RUNNER_TEMP/retest-ci-results"
       - name: Keep file results and timings
@@ -246,6 +251,8 @@ jobs:
           RETEST_CI_FILES: ${{ toJSON(matrix.files) }}
           RETEST_LINUX_RESULTS: ${{ runner.temp }}/retest-ci-results
           RETEST_LINUX_EARLIER: ${{ github.run_attempt != '1' && format('{0}/retest-ci-earlier', runner.temp) || '' }}
+          # With the driver input the image adds Playwright's Firefox and WebKit builds, and the tests run with the switch.
+          RETEST_DRIVER: ${{ inputs.driver }}
         run: sh docker/linux/run.sh sh -c 'npm run build && exec node scripts/ci/run-tests.ts "$1" /home/node/ci-results' retest-ci "$RETEST_CI_FILES"
       - name: Keep file results and timings
         if: ${{ always() }}
@@ -274,6 +281,11 @@ jobs:
           ref: ${{ needs.commit.outputs.commit }}
           persist-credentials: false
       - uses: ./.github/actions/setup-macos-integration
+      # Chromium runs at RETEST_TEST_BROWSER on either driver; the Playwright driver brings its own Firefox and WebKit.
+      - name: Install Playwright's Firefox and WebKit
+        if: ${{ inputs.driver == 'playwright' }}
+        shell: bash
+        run: npx playwright install firefox webkit
       # A re-run of this job runs only the files none of its earlier attempts passed; their kept results say which did.
       - name: Read which files earlier attempts of this job passed
         if: ${{ github.run_attempt != '1' }}
@@ -287,6 +299,7 @@ jobs:
           RETEST_CI_FILES: ${{ toJSON(matrix.files) }}
           RETEST_CI_EARLIER_RESULTS: ${{ github.run_attempt != '1' && format('{0}/retest-ci-earlier', runner.temp) || '' }}
           RETEST_CHROMIUM_TICKER_PROOF_OUT: ${{ runner.temp }}/retest-chromium-ticker-proof
+          RETEST_DRIVER: ${{ inputs.driver }}
         shell: bash
         run: |
           set -euo pipefail
@@ -339,6 +352,11 @@ jobs:
           ref: ${{ needs.commit.outputs.commit }}
           persist-credentials: false
       - uses: ./.github/actions/setup-windows-integration
+      # Chromium runs at RETEST_TEST_BROWSER on either driver; the Playwright driver brings its own Firefox and WebKit.
+      - name: Install Playwright's Firefox and WebKit
+        if: ${{ inputs.driver == 'playwright' }}
+        shell: bash
+        run: npx playwright install firefox webkit
       # A re-run of this job runs only the files none of its earlier attempts passed; their kept results say which did.
       - name: Read which files earlier attempts of this job passed
         if: ${{ github.run_attempt != '1' }}
@@ -350,6 +368,7 @@ jobs:
         env:
           RETEST_CI_FILES: ${{ toJSON(matrix.files) }}
           RETEST_CI_EARLIER_RESULTS: ${{ github.run_attempt != '1' && format('{0}/retest-ci-earlier', runner.temp) || '' }}
+          RETEST_DRIVER: ${{ inputs.driver }}
         shell: bash
         run: node scripts/ci/run-tests.ts "$RETEST_CI_FILES" "$RUNNER_TEMP/retest-ci-results"
       - name: Keep file results and timings

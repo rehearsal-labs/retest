@@ -1,0 +1,106 @@
+import type { InputDispatch } from '../../browser/contract.ts'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { Deadline, monotonicClock } from '../../protocol/deadline.ts'
+import { inputAfterFailure } from './input-state.ts'
+
+/** Thrown when a call's time ran out in Retest's own wait, before or around a Playwright call that takes no time limit. */
+export class DeadlineReached extends Error {
+  override readonly name = 'DeadlineReached'
+}
+
+/** What every Playwright call that takes them is given: the time left, never zero, and the signal that stops it. */
+export type CallLimits = { readonly timeout: number; readonly signal?: AbortSignal }
+
+/**
+ * One command as the driver runs it: its deadline, the signal that stops it, the token a navigation it starts carries
+ * back, and how far its input got. Every Playwright call inside it takes its time from here: what is left of the
+ * command's budget, at least one millisecond, since Playwright reads a time limit of zero as no limit at all.
+ */
+export class Call {
+  readonly deadline: Deadline
+  readonly signal: AbortSignal | undefined
+  readonly commandToken: number | undefined
+  readonly startedAt: number
+  #input: InputDispatch = 'not_sent'
+
+  constructor(options: { readonly timeoutMs: number; readonly signal?: AbortSignal | undefined; readonly commandToken?: number | undefined }) {
+    this.startedAt = monotonicClock()
+    this.signal = options.signal
+    this.commandToken = options.commandToken
+    this.deadline = new Deadline(options.timeoutMs, { signal: options.signal, startedAt: this.startedAt })
+  }
+
+  /** How far the command's input has got so far. */
+  get input(): InputDispatch {
+    return this.#input
+  }
+
+  /** True once input may have reached the page: from the moment an action was handed to Playwright. */
+  get inputSent(): boolean {
+    return this.#input !== 'not_sent'
+  }
+
+  /** The limits for the next Playwright call: the time left, at least one millisecond, and the command's signal. */
+  get limits(): CallLimits {
+    const timeout = this.deadline.commandTimeoutMs
+    return this.signal === undefined ? { timeout } : { timeout, signal: this.signal }
+  }
+
+  /**
+   * Hands an action to Playwright, whose own wait for the element runs inside the time left. From the hand-over the
+   * input counts as unknown until Playwright answers that it is done; a failure after it stays unknown unless
+   * `inputAfterFailure` can prove nothing went. Nothing is handed over once the time is up or the signal has fired.
+   */
+  async handOver<T>(act: (limits: CallLimits) => Promise<T>): Promise<T> {
+    this.signal?.throwIfAborted()
+    if (this.deadline.reached) throw new DeadlineReached('The time ran out before Retest handed the action over.')
+    this.#input = 'unknown'
+    try {
+      const value = await act(this.limits)
+      this.#input = 'sent'
+      return value
+    } catch (error) {
+      this.#input = inputAfterFailure(error)
+      throw error
+    }
+  }
+
+  /**
+   * Bounds a Playwright call that takes no time limit of its own, such as a read in the page, by the time left and
+   * the signal. The call itself goes on when the bound ends, and anything it rejects with afterwards is dropped.
+   */
+  within<T>(work: Promise<T>): Promise<T> {
+    work.catch(() => undefined)
+    return new Promise<T>((resolve, reject) => {
+      const timer = setTimeout(() => finish(() => reject(new DeadlineReached('The time ran out while Retest waited for the browser.'))), this.deadline.waitToEndMs)
+      const abort = (): void => finish(() => reject(this.signal?.reason))
+      const finish = (settle: () => void): void => {
+        clearTimeout(timer)
+        this.signal?.removeEventListener('abort', abort)
+        settle()
+      }
+      if (this.signal?.aborted === true) return abort()
+      this.signal?.addEventListener('abort', abort, { once: true })
+      work.then((value) => finish(() => resolve(value)), (error: unknown) => finish(() => reject(error)))
+    })
+  }
+
+  /** Waits a pause before the next look, never past the deadline, and wakes when the signal fires. */
+  async pause(pauseMs: number): Promise<void> {
+    const wait = Math.min(pauseMs, this.deadline.waitToEndMs)
+    if (wait <= 0) return
+    try {
+      await sleep(wait, undefined, this.signal === undefined ? {} : { signal: this.signal })
+    } catch {
+      // The signal fired: the caller reads it next.
+    }
+  }
+
+  /**
+   * Waits out what is left of the budget, so a command that failed as out of time never answers before its time is up.
+   * Playwright's timer can fire a fraction of a millisecond early.
+   */
+  async outlast(): Promise<void> {
+    while (!this.deadline.reached && this.signal?.aborted !== true) await this.pause(this.deadline.waitToEndMs)
+  }
+}

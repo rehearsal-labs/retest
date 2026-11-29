@@ -9,6 +9,8 @@ import type { Failure } from '../protocol/failures.ts'
 import type { BrowserInfo } from '../protocol/result.ts'
 import type { Timeouts } from '../protocol/timeouts.ts'
 import type { Bounded } from './bounded.ts'
+import type { WebTargetDriver } from './target-drivers.ts'
+import type { LaunchPlaywright, WebDriverChoice } from '../driver/choice.ts'
 import { rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { ChromiumBrowser } from '../browser/browser.ts'
@@ -93,6 +95,15 @@ export type BrowserPoolOptions = {
    */
   redact?: (text: string) => string
   redactStream?: () => OutputRedactor
+  /**
+   * Which driver runs the web targets, as RETEST_DRIVER chose it for a run on Retest's own launchers. Absent, or Retest's
+   * own, every target runs as it always has. Playwright's moves every browser target onto the Playwright driver, and an
+   * Electron target fails its setup by name until Electron runs there. A value that names no driver refuses every web
+   * target by name.
+   */
+  webDriver?: WebDriverChoice
+  /** Starts a browser on the Playwright driver: the driver's own when absent; tests pass a fake. */
+  launchPlaywright?: LaunchPlaywright
 }
 
 type Launched = { kind: 'ready'; browser: OwnedBrowser } | { kind: 'unavailable'; failure: Failure; browser?: OwnedBrowser }
@@ -147,6 +158,9 @@ export class BrowserPool {
   readonly #started: StartedTarget[] = []
   readonly #releases: Promise<unknown>[] = []
   readonly #outputSettlements = new Set<Promise<void>>()
+  // Each launched browser's output settlement and log, so a browser taken out of the pool takes both with it.
+  readonly #outputOf = new Map<OwnedBrowser, Promise<void>>()
+  readonly #logFiles = new Map<OwnedBrowser, string>()
   readonly #cleanupProblems: string[] = []
   readonly #runtimeGone = new Map<OwnedBrowser, Promise<void>>()
   readonly #free = new Map<OwnedBrowser, { promise: Promise<void>; resolve(): void }>()
@@ -264,6 +278,21 @@ export class BrowserPool {
   }
 
   /**
+   * Takes a browser out of the pool, as a run that keeps a page open hands its browser on: closing the pool then leaves
+   * it running, waits for none of its output, and tells of no loss of it. Says where it writes its log, when the pool
+   * launched it. Undefined for a browser the pool does not hold, or holds no longer.
+   */
+  detach(browser: OwnedBrowser): { logFile?: string } | undefined {
+    const key = [...this.#launched].find(([, entry]) => entry.kind === 'ready' && entry.browser === browser)?.[0]
+    if (key === undefined) return undefined
+    this.#launched.delete(key)
+    const settled = this.#outputOf.get(browser)
+    if (settled !== undefined) this.#outputSettlements.delete(settled)
+    const logFile = this.#logFiles.get(browser)
+    return logFile === undefined ? {} : { logFile }
+  }
+
+  /**
    * Closes every browser and Electron app within the cleanup budget, and waits for any launch the run gave up on. A
    * setup still queued launches nothing once this is called, and one in flight is waited for, so no browser or app
    * starts after the close. A second call waits for the first.
@@ -348,6 +377,9 @@ export class BrowserPool {
   async #plan(app: LoadedApp, loaded: LoadedTarget, instance: number): Promise<LaunchPlan> {
     const driver = targetDriver(app.name, loaded)
     if (!driver.ok) return driver
+    const chosen = this.#options.webDriver
+    if (chosen !== undefined && !chosen.ok) return { ok: false, failure: failure('setup_failed', chosen.message) }
+    if (chosen?.driver === 'playwright') return this.#planPlaywright(app, driver, instance)
     if (driver.driver === 'electron') return { ok: true, kind: 'electron', target: driver.target }
     if (driver.driver === 'firefox') return this.#planFirefox(app, driver.target, instance)
     if (driver.driver === 'webkit') return this.#planWebKit(app, driver.target, instance)
@@ -355,13 +387,7 @@ export class BrowserPool {
     // A shown run finds its program as shown, since a headless chromium() target runs Chrome's headless shell, which
     // cannot show a window.
     const target = headless ? driver.target : { ...driver.target, headless }
-    const lookup = JSON.stringify(target)
-    let finding = this.#executables.get(lookup)
-    if (finding === undefined) {
-      finding = this.#options.findExecutable(target)
-      this.#executables.set(lookup, finding)
-    }
-    const found = await finding
+    const found = await this.#chromiumExecutable(target)
     if (!found.ok) return found
     const executablePath = found.path
     const key = JSON.stringify([executablePath, headless, target.emulate ?? null, instance])
@@ -372,6 +398,60 @@ export class BrowserPool {
     // Chromium's source revision, from `Browser.getVersion`.
     const build = (browser: OwnedBrowser): string | undefined => (browser instanceof ChromiumBrowser ? browser.revision : undefined)
     return { ok: true, kind: 'browser', key, options, launch: this.#options.launch, build, target }
+  }
+
+  // Each Chromium target's program, found once for all its browsers, whichever driver starts them.
+  #chromiumExecutable(target: LoadedChromiumTarget): ReturnType<FindExecutable> {
+    const lookup = JSON.stringify(target)
+    let finding = this.#executables.get(lookup)
+    if (finding === undefined) {
+      finding = this.#options.findExecutable(target)
+      this.#executables.set(lookup, finding)
+    }
+    return finding
+  }
+
+  // With RETEST_DRIVER=playwright every browser target runs on the Playwright driver: a Chromium target the program
+  // Retest's own driver would start, found the same way, and a Firefox or WebKit target the program its config names,
+  // or Playwright's own build of the engine. An Electron target is refused by name until Electron runs there. The driver
+  // loads only for a run that uses it.
+  async #planPlaywright(app: LoadedApp, driver: Extract<WebTargetDriver, { ok: true }>, instance: number): Promise<LaunchPlan> {
+    const playwright = await import('../driver/playwright/index.ts')
+    if (driver.driver === 'electron') return { ok: false, failure: playwright.electronRefusal(app.name, driver.target.name) }
+    const engine = engineOf(driver.target)
+    const headless = this.#options.headless && driver.target.headless
+    let executablePath: string | undefined
+    if (driver.driver === 'chromium') {
+      const found = await this.#chromiumExecutable(headless ? driver.target : { ...driver.target, headless })
+      if (!found.ok) return found
+      executablePath = found.path
+    } else {
+      executablePath = driver.target.executablePath
+    }
+    const key = JSON.stringify(['playwright', engine, executablePath ?? null, headless, driver.target.emulate ?? null, instance])
+    const hidden = this.#options.hiddenVariables === undefined ? {} : { hiddenVariables: this.#options.hiddenVariables }
+    const redacting = this.#options.redact === undefined ? {} : { redact: this.#options.redact }
+    const logFile = this.#options.logFile(app.name, driver.target.name, instance)
+    const named = executablePath === undefined ? {} : { executablePath }
+    const start = this.#options.launchPlaywright ?? playwright.launchPlaywright
+    // The pool's own record of the program: the one the target names, or the build of the engine Playwright starts.
+    let recorded = executablePath
+    if (recorded === undefined) {
+      try {
+        recorded = await playwright.playwrightExecutable(engine)
+      } catch (error) {
+        return { ok: false, failure: error instanceof LaunchError ? error.failure : failure('setup_failed', errorMessage(error)) }
+      }
+    }
+    const options: LaunchOptions = { executablePath: recorded, headless, logFile, ...hidden, ...redacting }
+    const launch: LaunchBrowser = (given, timeoutMs) => {
+      const hiding = given.hiddenVariables === undefined ? {} : { hiddenVariables: given.hiddenVariables }
+      const redact = given.redact === undefined ? {} : { redact: given.redact }
+      return start({ engine, ...named, headless: given.headless, logFile: given.logFile, ...hiding, ...redact }, timeoutMs)
+    }
+    // Chromium's source revision, as the browser reported it; Firefox and WebKit report none to Playwright.
+    const build = (browser: OwnedBrowser): string | undefined => (browser instanceof playwright.PlaywrightBrowser ? browser.build : undefined)
+    return { ok: true, kind: 'browser', key, options, launch, build, target: driver.target, engine }
   }
 
   // A Firefox target launches the Firefox its path, the pinned build in Retest's cache or the system install names, by
@@ -557,6 +637,7 @@ export class BrowserPool {
     }
     const entry: Launched = { kind: 'ready', browser }
     this.#launched.set(key, entry)
+    this.#logFiles.set(browser, options.logFile)
     browser.onDisconnect((reason) => this.#lost(key, browser, reason))
     return entry
   }
@@ -565,6 +646,7 @@ export class BrowserPool {
     const settled = launching.then((browser) => browser.outputSettled, (error: unknown) => error instanceof ElectronLaunchError || error instanceof ProcessLaunchError ? error.outputSettled : undefined).then(() => undefined)
     void settled.catch(() => undefined)
     this.#outputSettlements.add(settled)
+    void launching.then((browser) => void this.#outputOf.set(browser, settled), () => undefined)
   }
 
   async #closeBrowser(browser: OwnedBrowser, timeoutMs: number): Promise<void> {

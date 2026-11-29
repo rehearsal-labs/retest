@@ -38,6 +38,8 @@ import type { SecretEntryEnd } from './running-test.ts'
 import type { SessionLease } from './sessions.ts'
 import type { AppPage, PagesContext } from './test-pages.ts'
 import type { FilesPage } from './files.ts'
+import type { HeldPage, KeepPages } from './held-page.ts'
+import type { WebDriverChoice } from '../driver/choice.ts'
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -84,6 +86,7 @@ import { collectedTest, planTests } from './plan.ts'
 import { declaredBackend, preparationsScopeProblem, preparationsShapeProblem, prepareAttempt, readPreparations, testPreparations } from './preparation.ts'
 import { endedAfterFinishing, endedBeforeTest, fileProcessFailure, laterTestsReason, reportedErrors } from './process-failures.ts'
 import { AttemptFiles } from './files.ts'
+import { keepOptionProblem, PageKeeper } from './held-page.ts'
 import { AttemptInbox } from './inbox.ts'
 import { Redactor } from './redactor.ts'
 import { runConfig } from './run-config.ts'
@@ -117,6 +120,10 @@ export type RunSessionOptions = {
   /** Starts the media process of a run that records: Retest's own `retest-media` when absent; tests pass a stand-in. */
   startMedia?: StartMedia
   discoverMedia?: import('./run-media.ts').DiscoverMedia
+  /** Which driver runs the web targets, as RETEST_DRIVER chose it for a run on Retest's own launchers; Retest's own when absent. */
+  webDriver?: WebDriverChoice
+  /** Keeps the page the run's one test failed on open past the run's end, for `handOver` (`held-page.ts`). */
+  keep?: KeepPages
 }
 
 type ReadyTarget = WebReadyTarget | ReadyNativeTarget
@@ -339,6 +346,8 @@ export class RunSession {
   readonly #diagnostics: DiagnosticsPolicy
   /** What the run records, and each app's pixel rules. */
   readonly #recording: RecordingSettings
+  /** Keeps a page open past the run's end, in a run of one test that asks. */
+  readonly #keeper: PageKeeper | undefined
   readonly #pixels: ReadonlyMap<string, AppPixelRules>
   /** Whether any app of the run is recorded; only then is a media process ever started, or evidence written. */
   readonly #recordsApps: boolean
@@ -368,7 +377,7 @@ export class RunSession {
   #nativeEntryField: { sessionId: string; secret: string; field: NativeSecretField; exposedFromUs?: number } | undefined
   #mediaReleased = false
 
-  constructor({ options, reporters, launch, findExecutable, store, launchElectron, native, startMedia, discoverMedia }: RunSessionOptions) {
+  constructor({ options, reporters, launch, findExecutable, store, launchElectron, native, startMedia, discoverMedia, webDriver, keep }: RunSessionOptions) {
     const { apps, timeouts } = options
     this.#options = options
     this.#workers = options.workers ?? defaultWorkers()
@@ -417,6 +426,7 @@ export class RunSession {
     this.#browsers = new BrowserPool({
       launch,
       ...(launchElectron === undefined ? {} : { launchElectron }),
+      ...(webDriver === undefined ? {} : { webDriver }),
       hiddenVariables: this.#hiddenVariables,
       redact: (text) => this.#redactor.redact(text),
       redactStream: () => this.#redactor.stream(),
@@ -456,6 +466,11 @@ export class RunSession {
     const requirementProblem = this.#requirements.shapeProblem ?? this.#requirements.contentProblem(this.#hostChecks, this.#evaluations.recorded(), this.#judges, (text) => redact(text) !== text)
     const appNames = apps.kind === 'config' ? [...apps.config.apps.keys()] : ['page']
     this.#hostProblems = [sessionOptionsProblem(options.sessions), preparationsProblem, requirementProblem, appBuildsProblem(options.appBuilds, appNames)]
+    const keepProblem = keep === undefined ? undefined : keepOptionProblem(keep)
+    if (keepProblem !== undefined) this.#hostProblems.push(keepProblem)
+    const environment = options.testEnvironment === undefined ? {} : { environment: options.testEnvironment }
+    const secretNames = apps.kind === 'config' ? [...apps.secrets.keys()] : []
+    this.#keeper = keep === undefined || keepProblem !== undefined ? undefined : new PageKeeper({ when: keep, redactor: this.#redactor, store, secrets: secretNames, hiddenVariables: this.#hiddenVariables, ...environment })
     // The host's block replaces the config's; one that cannot be read refuses the run before it loads anything.
     const diagnostics = resolveDiagnostics(options.diagnostics, apps.kind === 'config' ? apps.config.diagnostics : undefined)
     this.#diagnostics = diagnostics.ok ? diagnostics.policy : defaultDiagnosticsPolicy
@@ -481,6 +496,15 @@ export class RunSession {
           runFolder: store.directory,
         })
       : undefined
+  }
+
+  /**
+   * In a run that keeps a page, the page it kept once its result is written, or why it kept none. Asked once `run` has
+   * answered.
+   */
+  handOver(): Promise<{ held: HeldPage } | { notHeld: string }> {
+    // A run with no keeper here was asked to keep a page with a value it refused, which its result names.
+    return this.#keeper?.handOver() ?? Promise.resolve({ notHeld: 'The run refused its keep option, so no page was kept.' })
   }
 
   async run(): Promise<RunResult> {
@@ -559,6 +583,8 @@ export class RunSession {
     const schedule = scheduleRun(planned.plan, selection, planned.config.variants, this.#narrowed === undefined ? undefined : focus)
     const collected = planned.plan.files.some((file) => file.ok && file.tests.length > 0)
     if (this.#stopReason === undefined && schedule.selected === 0 && collected) this.#failRun(emptySelectionFailure(selection, this.#narrowed))
+    const keepProblem = this.#keeper?.scheduleProblem(schedule.visits)
+    if (this.#stopReason === undefined && keepProblem !== undefined) this.#failRun(keepProblem)
     // A skipped test is part of the selection, so host checks may name it, but nothing starts for it.
     const skipped = schedule.skipped.map((attempt) => ({ file: attempt.test.file, attempts: [attempt] }))
     const checks = this.#stopReason === undefined ? this.#hostChecksScope(planned.plan, [...schedule.visits, ...skipped]) : undefined
@@ -1089,6 +1115,8 @@ export class RunSession {
   // says it is free, so only the run's end gives such sessions back.
   // Says whether the sessions came back now.
   #releaseSessions(described: Described, lease: SessionLease, count: number, leftOpen: readonly OwnedBrowser[]): boolean {
+    // A held page keeps its test's sessions until it is released, after the run.
+    if (this.#keeper?.keepsSessions(described.attemptId, lease) === true) return false
     const owner = this.#redactor.redact(this.#options.sessions?.owner ?? '')
     let released = false
     // The event is written before the sessions go, so no attempt they go to can be recorded as reserving them first.
@@ -1271,7 +1299,18 @@ export class RunSession {
     const evidence = verdict === undefined ? [] : await captureFailure(context, [...pages, ...popups.open()], report.timedOut ? 'timed_out' : 'failed')
     const unsaved = verdict === undefined ? await this.#saveSetupState(context, described, pages) : undefined
     const browserLost = pages.some((page) => !this.#connected(page.browser))
-    const { cleanupFailures, leftOpen } = await this.#closePages(context, [...popups.open(), ...pages])
+    // A run that keeps a page leaves the one it chose open; its sessions stay held with it (`#releaseSessions`).
+    const kept = this.#keeper?.choose({
+      attemptId: described.attemptId,
+      setup: described.test.registered.setup === true,
+      pages,
+      failed: (verdict ?? unsaved) !== undefined,
+      interrupted: this.#interruption !== undefined,
+      connected: (browser) => this.#connected(browser),
+      rootOf: (app) => this.#popupRoots.get(app) ?? app,
+      notABrowser: notHeldOn,
+    })
+    const { cleanupFailures, leftOpen } = await this.#closePages(context, [...popups.open(), ...pages].filter((page) => page !== kept))
     for (const { session } of popups.all()) this.#policy?.pageLeft(recordIdentity(described, session.owner.app, session.sessionId), 'session_ended')
     const problem = verdict ?? unsaved
     const hostChecks = checked === undefined ? {} : { checked: checked.results }
@@ -1494,6 +1533,7 @@ export class RunSession {
       },
       testFile: test.file,
     })
+    this.#keeper?.prepare(attemptId, { timeouts, targets: described.targets, baseUrl: (app) => config.apps.get(app)?.baseUrl, ...(config.variants ? { fillSecret } : {}), ...(inbox === undefined ? {} : { inbox }) })
     const running = new RunningTest({
       process: child,
       pages: new Map(pages.map(({ app, page }) => [app, page])),
@@ -1677,6 +1717,7 @@ export class RunSession {
   // Every event of an attempt carries its variant, which the child never sends.
   #emitFor({ variant }: Pick<Described, 'variant'>, body: EventBody, origin?: EventOrigin): void {
     if (body.type === 'native.ended') this.#nativeEnded.add(body.sessionId)
+    this.#keeper?.note(body)
     if (body.type === 'assertion.passed' && body.neverMatched === true) this.#neverMatchedChecks += 1
     if (variant === undefined || !('attemptId' in body)) this.#events.emit(body, origin)
     else this.#events.emit({ ...body, variant, variantKey: variantKey(variant) }, origin)
@@ -1989,6 +2030,8 @@ export class RunSession {
   // Browsers close before the servers their pages talked to stop; saved states go last. A state that stays
   // behind holds session cookies, so failing to remove it fails the run.
   async #release(): Promise<void> {
+    // A held page's browser and its app's server stay open past the run's end, so nothing below closes them.
+    this.#keeper?.detach(this.#browsers, this.#servers)
     await this.#releaseMedia()
     for (const failure of await this.#native.close()) this.#events.reportFailure(failure)
     try { await this.#browsers.close() }
@@ -2041,7 +2084,7 @@ export class RunSession {
   #redactLogs(): void {
     if (!this.#redactor.active) return
     try {
-      this.#store.redactLogs((text) => this.#redactor.redact(text))
+      this.#store.redactLogs((text) => this.#redactor.redact(text), this.#keeper?.stillWritten)
       this.#store.redactDiagnostics((text) => this.#redactor.redact(text))
     } catch (error) {
       this.#events.reportFailure(failure('reporting_failed', `Retest could not redact the logs: ${errorMessage(error)}`))
@@ -2122,6 +2165,13 @@ function targetOf(config: RunConfig, app: string, target: string | undefined): L
 
 function isElectronTarget(target: LoadedTarget | undefined): boolean {
   return target !== undefined && 'browser' in target && target.browser === 'electron'
+}
+
+// What keeps an app's page from being held past the run: only a browser's page is.
+function notHeldOn({ app, browser, session }: AppPage): string | undefined {
+  if (browser instanceof NativeBrowserAdapter || session.runtime.kind !== 'web') return `${app} is a native app, and Retest keeps only a browser's page, so no page was kept.`
+  if (isElectronRuntime(browser)) return `${app} is an Electron app, and Retest keeps only a browser's page, so no page was kept.`
+  return undefined
 }
 
 // The pool hands an Electron app out as a browser; only an Electron app says when its processes are gone.

@@ -1,0 +1,804 @@
+import type { NewPageOptions, PageNavigation, PageReading, TextQuery, WebEngine, WebRuntime, WebRuntimeIdentity, WebSession } from '../../browser/contract.ts'
+import type { CommandResult } from '../../protocol/commands.ts'
+import type { Failure } from '../../protocol/failures.ts'
+import type { NavigationCause, PageFacts } from '../../protocol/page-facts.ts'
+import type { StorageState } from '../../protocol/storage-state.ts'
+import type { PlaywrightLaunch } from '../choice.ts'
+import type { Browser, BrowserContext, BrowserContextOptions, BrowserServer, BrowserType, Frame, Page, Request } from './library.ts'
+import type { NavigationState, PageSession } from './session.ts'
+import { appendFileSync } from 'node:fs'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { BrowserError } from '../../browser/browser-error.ts'
+import { closeGraceMs, LaunchError, webRuntimeIdentity } from '../../browser/contract.ts'
+import { Listeners } from '../../browser/listeners.ts'
+import { originAndPath } from '../../browser/page-url.ts'
+import { Deadline } from '../../protocol/deadline.ts'
+import { errorMessage } from '../../protocol/failures.ts'
+import { titleReadLimit } from '../../protocol/page-facts.ts'
+import { parse, s } from '../../protocol/schema.ts'
+import { isWebUrl } from '../../protocol/url.ts'
+import { withoutVariables } from '../../shared/environment.ts'
+import { errorCode } from '../../shared/error-code.ts'
+import { describeExit } from '../../shared/process-exit.ts'
+import { Call } from './call.ts'
+import { closedReason, connectionEnded, failureFromPlaywright, isBetweenDocuments, isTimeout, navigationErrorText, playwrightErrorText } from './errors.ts'
+import { loadPlaywright, playwrightVersion, quietPlaywright } from './library.ts'
+import { notBuilt, notBuiltError } from './not-built.ts'
+
+// Lane B7, browsers and state: launch, contexts, emulation, saved sign-in state, navigation and its reports, and lost
+// browsers. The foundation built the launch and the close, a page in a context of its own with a base address, `goto`,
+// reload and the moves through history, the reports of every navigation of the main frame with their cause and title,
+// the page's text for host checks, and the signal of a lost page or browser. Emulation and a saved state answer that they
+// are not built yet; so does saving the state.
+//
+// The browser is started through Playwright's browser server, on the loopback address and a path nobody can guess, and
+// Retest connects to it in the same process: Playwright gives the browser's process, which Retest needs to own and end
+// its process group, only through the server. The browser gets the old drivers' environment, every hidden variable left
+// out, and Chrome's sandbox stays on. Playwright's handlers for Ctrl-C and SIGTERM are off, so Retest's own run ends its
+// browsers. No trace, HAR or video is ever started: Playwright records none unless asked.
+
+/** How a page of a browser is opened: what refuses it, what its context is given, and what serves it. page.ts builds it. */
+export type PageOpener = {
+  /** Why a page cannot open with these options on the Playwright driver, or undefined when it can. */
+  readonly refusal: (options: NewPageOptions) => Failure | undefined
+  /** What the lanes add to the options of the page's new browser context. */
+  readonly contextOptions: (options: NewPageOptions) => BrowserContextOptions
+  /** The page every lane serves, built once its context and its Playwright page are open. */
+  readonly open: (opened: OpenedPage) => WebSession
+}
+
+/** A Playwright page in a browser context of its own, as the browser hands it to the page class. */
+export type OpenedPage = {
+  readonly engine: WebEngine
+  readonly page: Page
+  readonly context: BrowserContext
+  readonly baseUrl: string | undefined
+  /** Hears the browser's loss, at once when it is already gone. Returns a function that stops listening. */
+  readonly onBrowserLost: (listener: (reason: string) => void) => () => void
+  /** Where an error thrown by a listener of the page's goes: a line of the browser's log. */
+  readonly onListenerError: (error: unknown) => void
+}
+
+const engineNames: Readonly<Record<WebEngine, string>> = { chromium: 'Chromium', firefox: 'Firefox', webkit: 'WebKit' }
+
+/**
+ * Starts a browser of `options.engine` on the Playwright driver within `timeoutMs`: the program `executablePath` names,
+ * or Playwright's own build of the engine. Every failure is a `LaunchError` that names the problem.
+ */
+export async function startBrowser(options: PlaywrightLaunch, timeoutMs: number, opener: PageOpener): Promise<WebRuntime> {
+  const budget = new Deadline(timeoutMs)
+  const note = logNote(options.logFile, options.redact)
+  const named = engineNames[options.engine]
+  const library = await loadPlaywright()
+  const type: BrowserType = library[options.engine]
+  let server: BrowserServer
+  try {
+    server = await type.launchServer({
+      headless: options.headless,
+      ...(options.executablePath === undefined ? {} : { executablePath: options.executablePath }),
+      env: browserEnvironment(options.hiddenVariables),
+      chromiumSandbox: true,
+      handleSIGINT: false,
+      handleSIGTERM: false,
+      handleSIGHUP: false,
+      host: '127.0.0.1',
+      timeout: budget.commandTimeoutMs,
+    })
+  } catch (error) {
+    const message = launchFailure(named, error, timeoutMs)
+    note(message)
+    throw new LaunchError(message, { cause: error })
+  }
+  const pid = server.process().pid
+  if (pid === undefined) {
+    await server.kill().catch(() => undefined)
+    throw new LaunchError(`${named} did not start on the Playwright driver: it has no process.`)
+  }
+  try {
+    const browser = await type.connect(server.wsEndpoint(), { timeout: budget.commandTimeoutMs })
+    const reading = await readBrowser(browser, options.engine, budget)
+    const executablePath = options.executablePath ?? type.executablePath()
+    note(`Retest started ${reading.product} ${reading.version} on the Playwright driver, Playwright ${playwrightVersion}, as process ${pid}.`)
+    return new PlaywrightBrowser({ engine: options.engine, server, browser, pid, executablePath, note, opener, ...reading })
+  } catch (error) {
+    await server.kill().catch(() => undefined)
+    const message = launchFailure(named, error, timeoutMs)
+    note(message)
+    throw new LaunchError(message, { cause: error })
+  }
+}
+
+type BrowserReading = { readonly product: string; readonly version: string; readonly userAgent: string; readonly build: string | undefined }
+
+type BrowserParts = BrowserReading & {
+  readonly engine: WebEngine
+  readonly server: BrowserServer
+  readonly browser: Browser
+  readonly pid: number
+  readonly executablePath: string
+  readonly note: (line: string) => void
+  readonly opener: PageOpener
+}
+
+/**
+ * A browser the Playwright driver started, with its own process group. It tells of its loss once, to every listener,
+ * even one that arrives after it: its process ending, or its connection closing. Closing it ends its process group.
+ */
+export class PlaywrightBrowser implements WebRuntime {
+  readonly product: string
+  readonly version: string
+  readonly userAgent: string
+  readonly pid: number
+  readonly executablePath: string
+  /** The source revision a Chromium browser reported, when it reported one; Firefox and WebKit report none. */
+  readonly build: string | undefined
+  readonly gone: Promise<void>
+  readonly #engine: WebEngine
+  readonly #server: BrowserServer
+  readonly #browser: Browser
+  readonly #note: (line: string) => void
+  readonly #opener: PageOpener
+  readonly #losses: Listeners<string>
+  #lostReason: string | undefined
+  #closeRequested = false
+  #closing: Promise<void> | undefined
+
+  constructor(parts: BrowserParts) {
+    this.product = parts.product
+    this.version = parts.version
+    this.userAgent = parts.userAgent
+    this.pid = parts.pid
+    this.executablePath = parts.executablePath
+    this.build = parts.build
+    this.#engine = parts.engine
+    this.#server = parts.server
+    this.#browser = parts.browser
+    this.#note = parts.note
+    this.#opener = parts.opener
+    this.#losses = new Listeners((error) => this.#note(`A listener of the browser's loss failed: ${errorMessage(error)}`))
+    const exited = Promise.withResolvers<void>()
+    const child = parts.server.process()
+    child.once('exit', (code, signal) => {
+      this.#lost(`the browser process ended with ${describeExit({ code, signal })}`)
+      exited.resolve()
+    })
+    if (child.exitCode !== null || child.signalCode !== null) {
+      this.#lost('the browser process ended')
+      exited.resolve()
+    }
+    parts.browser.on('disconnected', () => this.#lost('the browser disconnected'))
+    // Gone once the process has ended and, after it, the rest of its group, which the close ends too.
+    this.gone = exited.promise.then(() => groupEnded(this.pid, closeGraceMs)).then(() => undefined)
+  }
+
+  get identity(): WebRuntimeIdentity {
+    return webRuntimeIdentity(this, this.#engine)
+  }
+
+  get connected(): boolean {
+    return this.#lostReason === undefined
+  }
+
+  onDisconnect(listener: (reason: string) => void): () => void {
+    const reason = this.#lostReason
+    if (reason === undefined) return this.#losses.add(listener)
+    listener(reason)
+    return () => undefined
+  }
+
+  /** Opens a page in a new browser context of its own within `timeoutMs`. */
+  async newPage(options: NewPageOptions, timeoutMs: number): Promise<WebSession> {
+    const lost = this.#lostReason
+    if (lost !== undefined) throw new BrowserError({ class: 'session_lost', message: `Could not open a page, because the browser is gone: ${lost}.` })
+    const refused = this.#opener.refusal(options)
+    if (refused !== undefined) throw new BrowserError(refused)
+    const call = new Call({ timeoutMs })
+    const opening = this.#openContext(this.#opener.contextOptions(options))
+    let opened: { readonly context: BrowserContext; readonly page: Page }
+    try {
+      opened = await call.within(opening)
+    } catch (error) {
+      // A context that opens after the wait gave up is closed, so nothing of it stays.
+      opening.then(({ context }) => context.close(), () => undefined).catch(() => undefined)
+      const gone = this.#lostReason ?? closedReason(error)
+      if (gone !== undefined) throw new BrowserError({ class: 'session_lost', message: `Could not open a page, because the browser is gone: ${gone}.` }, { cause: error })
+      if (isTimeout(error)) throw new BrowserError({ class: 'setup_failed', message: `Opening a new page took longer than ${timeoutMs} ms.` }, { cause: error })
+      throw new BrowserError({ class: 'setup_failed', message: `Could not open a page: ${playwrightErrorText(error)}` }, { cause: error })
+    }
+    const { context, page } = opened
+    const onListenerError = (error: unknown): void => this.#note(`A listener of a page failed: ${errorMessage(error)}`)
+    return this.#opener.open({ engine: this.#engine, page, context, baseUrl: options.baseUrl, onBrowserLost: (listener) => this.onDisconnect(listener), onListenerError })
+  }
+
+  /**
+   * Closes the browser and ends its process group: Playwright's own close first, which ends the browser and removes its
+   * profile, then every process left in the group. Waits up to `closeGraceMs` for the group to go, however small the
+   * budget is. A second call waits for the first.
+   */
+  close(timeoutMs: number): Promise<void> {
+    this.#closing ??= this.#close(timeoutMs)
+    return this.#closing
+  }
+
+  async #close(timeoutMs: number): Promise<void> {
+    this.#closeRequested = true
+    const budget = new Deadline(timeoutMs)
+    await settledWithin(this.#browser.close(), budget.remainingMs)
+    const closed = await settledWithin(this.#server.close(), budget.remainingMs)
+    if (closed !== 'done') await settledWithin(this.#server.kill(), closeGraceMs)
+    endGroup(this.pid)
+    const ended = await groupEnded(this.pid, closeGraceMs)
+    this.#lost('Retest closed the browser')
+    this.#note(ended ? 'Retest closed the browser.' : `Retest closed the browser, and its process group ${this.pid} was still there ${closeGraceMs} ms later.`)
+    if (!ended) throw new BrowserError({ class: 'cleanup_failed', message: `The browser's process group ${this.pid} was still there ${closeGraceMs} ms after Retest ended it.` })
+  }
+
+  async #openContext(options: BrowserContextOptions): Promise<{ readonly context: BrowserContext; readonly page: Page }> {
+    const context = await this.#browser.newContext(options)
+    try {
+      return { context, page: await context.newPage() }
+    } catch (error) {
+      await context.close().catch(() => undefined)
+      throw error
+    }
+  }
+
+  #lost(reason: string): void {
+    if (this.#lostReason !== undefined) return
+    this.#lostReason = this.#closeRequested ? 'Retest closed the browser' : reason
+    if (!this.#closeRequested) this.#note(`Retest lost the browser: ${reason}.`)
+    this.#losses.emit(this.#lostReason)
+  }
+}
+
+/** Why a page cannot open with these options on this lane, or undefined when it can. */
+export function runtimeRefusal(options: NewPageOptions): Failure | undefined {
+  if (options.emulation !== undefined) return notBuilt('Emulating a screen or a device')
+  if (options.storageState !== undefined) return notBuilt('Restoring a saved sign-in state')
+  return undefined
+}
+
+/**
+ * The environment a browser starts with: this process's, every variable `hidden` names left out, as the old drivers
+ * start Chrome and Firefox, and Playwright's own debug switches taken out.
+ *
+ * @example browserEnvironment(['RETEST_PASSWORD'], { PATH: '/usr/bin', RETEST_PASSWORD: 'x' }) // { PATH: '/usr/bin' }
+ */
+export function browserEnvironment(hidden: readonly string[] | undefined, environment: Readonly<Record<string, string | undefined>> = process.env): Record<string, string | undefined> {
+  const kept = withoutVariables(environment, hidden)
+  quietPlaywright(kept)
+  return kept
+}
+
+async function readBrowser(browser: Browser, engine: WebEngine, budget: Deadline): Promise<BrowserReading> {
+  const version = browser.version()
+  if (engine === 'chromium') {
+    const session = await browser.newBrowserCDPSession()
+    try {
+      const reported = await session.send('Browser.getVersion', undefined, { timeout: budget.commandTimeoutMs })
+      const slash = reported.product.indexOf('/')
+      const product = slash === -1 ? reported.product : reported.product.slice(0, slash)
+      return { product, version, userAgent: reported.userAgent, build: reported.revision === '' ? undefined : reported.revision }
+    } finally {
+      await session.detach().catch(() => undefined)
+    }
+  }
+  // Firefox and WebKit say their user agent only to a page, so one is opened in a context of its own and closed.
+  const context = await browser.newContext()
+  try {
+    const page = await context.newPage()
+    const userAgent: unknown = await page.evaluate('navigator.userAgent')
+    if (typeof userAgent !== 'string') throw new Error('The browser gave no user agent')
+    return { product: engineNames[engine], version, userAgent, build: undefined }
+  } finally {
+    await context.close().catch(() => undefined)
+  }
+}
+
+function launchFailure(named: string, error: unknown, timeoutMs: number): string {
+  if (isTimeout(error)) return `${named} did not start on the Playwright driver within ${timeoutMs} ms.`
+  const said = playwrightErrorText(error)
+  const install = /Executable doesn't exist/.test(said) ? ` Install Playwright's ${named} with npx playwright install ${named.toLowerCase()}.` : ''
+  return `${named} did not start on the Playwright driver: ${said}${said.endsWith('.') ? '' : '.'}${install}`
+}
+
+// Retest's own lines in the browser's log, each marked [retest]. Playwright keeps the browser's own output to itself, so
+// these are all the log holds. A line that cannot be written is dropped: the log is evidence, not the run.
+function logNote(logFile: string, redact: ((text: string) => string) | undefined): (line: string) => void {
+  return (line) => {
+    try {
+      appendFileSync(logFile, `[retest] ${redact === undefined ? line : redact(line)}\n`)
+    } catch {
+      // The run goes on without the line.
+    }
+  }
+}
+
+/**
+ * Whether any process of a browser's group is still there. On Windows, which has no process groups, the browser's own
+ * process. macOS answers EPERM for a group whose last processes have ended and are not yet reaped.
+ */
+export function groupAlive(pid: number): boolean {
+  try {
+    process.kill(process.platform === 'win32' ? pid : -pid, 0)
+    return true
+  } catch (error) {
+    return errorCode(error) === 'EPERM'
+  }
+}
+
+/** Ends every process of a browser's group at once, as a crash would; on Windows, the browser's own process. */
+export function endGroup(pid: number): void {
+  try {
+    process.kill(process.platform === 'win32' ? pid : -pid, 'SIGKILL')
+  } catch {
+    // Nothing of the group is left.
+  }
+}
+
+/** Waits up to `waitMs` for a browser's process group to go, and says whether it went. */
+export async function groupEnded(pid: number, waitMs: number): Promise<boolean> {
+  const end = performance.now() + waitMs
+  while (groupAlive(pid)) {
+    if (performance.now() >= end) return false
+    await sleep(20)
+  }
+  return true
+}
+
+// How a promise ended within `waitMs`: done, failed, or still going. A failure after that is dropped.
+async function settledWithin(work: Promise<unknown>, waitMs: number): Promise<'done' | 'failed' | 'timed_out'> {
+  work.catch(() => undefined)
+  let timer: NodeJS.Timeout | undefined
+  const timedOut = new Promise<'timed_out'>((resolve) => {
+    timer = setTimeout(() => resolve('timed_out'), Math.max(0, waitMs))
+  })
+  try {
+    return await Promise.race([work.then(() => 'done' as const, () => 'failed' as const), timedOut])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+// What started a navigation of the main frame, and the token of the command whose input or goto started it.
+type NavigationStart = { readonly cause: NavigationCause; readonly commandToken?: number }
+
+// A command at work in the page, by the token its caller gave it; a goto's has claimed the request it made.
+type Working = { readonly commandToken: number | undefined; claimed: boolean }
+
+// A navigation request of the main frame: what started it, and whether the browser finished or gave it up.
+type PendingRequest = { readonly url: string; readonly start: NavigationStart; ended: boolean }
+
+// The title of the latest new document, until it settles.
+type PendingTitle = { readonly commit: number; settled: boolean; readonly settle: (title: string | undefined) => void; readonly timer: NodeJS.Timeout }
+
+// A title settles at the document's DOMContentLoaded, or at the latest this long after its commit.
+const titleWaitMs = 1000
+// How long a title read may take before the title counts as none.
+const titleReadMs = 1000
+
+/**
+ * Follows the main frame of a page through Playwright's events, and tells each of its navigations as it commits: a new
+ * document, or a move to a new path within the document; a move to a new fragment is no navigation. Playwright does not
+ * say which a commit is, so a commit whose address a navigation request of the frame asked for is a new document, as is
+ * one that changes the origin, and any other is a move within the document. What started a navigation is read from its
+ * request: the request a `goto`, reload or move through history made first is that command's, a request made while an
+ * action's input was being delivered is that action's, and any other, a server's redirect excepted, which keeps the
+ * cause of the request it redirects, is the page's own.
+ */
+export class NavigationTracker implements NavigationState {
+  readonly #page: Page
+  readonly #navigations: Listeners<PageNavigation>
+  readonly #openingWork: Working[] = []
+  readonly #deliveringWork: Working[] = []
+  readonly #requests = new Map<Request, PendingRequest>()
+  readonly #stops: (() => void)[] = []
+  #url: URL | undefined
+  #commits = 0
+  #title: PendingTitle | undefined
+
+  constructor(page: Page, onListenerError: (error: unknown) => void) {
+    this.#page = page
+    this.#navigations = new Listeners(onListenerError)
+    this.#url = URL.parse(page.url()) ?? undefined
+    const requested = (request: Request): void => this.#requested(request)
+    const ended = (request: Request): void => {
+      const pending = this.#requests.get(request)
+      if (pending !== undefined) pending.ended = true
+    }
+    const navigated = (frame: Frame): void => this.#committed(frame)
+    const loaded = (): void => void this.#readTitleWhenSettled(this.#title)
+    page.on('request', requested)
+    page.on('requestfinished', ended)
+    page.on('requestfailed', ended)
+    page.on('framenavigated', navigated)
+    page.on('domcontentloaded', loaded)
+    this.#stops.push(
+      () => page.off('request', requested),
+      () => page.off('requestfinished', ended),
+      () => page.off('requestfailed', ended),
+      () => page.off('framenavigated', navigated),
+      () => page.off('domcontentloaded', loaded),
+    )
+  }
+
+  get url(): string | undefined {
+    return this.#url === undefined ? undefined : originAndPath(this.#url)
+  }
+
+  opening(): string | undefined {
+    for (const pending of this.#requests.values()) if (!pending.ended) return pending.url
+    return undefined
+  }
+
+  opened<T>(commandToken: number | undefined, work: () => Promise<T>): Promise<T> {
+    return during(this.#openingWork, { commandToken, claimed: false }, work)
+  }
+
+  delivering<T>(commandToken: number | undefined, work: () => Promise<T>): Promise<T> {
+    return during(this.#deliveringWork, { commandToken, claimed: false }, work)
+  }
+
+  async settleTitles(deadline: Deadline): Promise<void> {
+    const pending = this.#title
+    if (pending === undefined || pending.settled) return
+    // The document is about to be replaced: its title is no longer one the page can be trusted to give.
+    if (this.opening() !== undefined) return pending.settle(undefined)
+    await this.#readTitleInto(pending, Math.min(titleReadMs, deadline.remainingMs))
+  }
+
+  onNavigation(listener: (navigation: PageNavigation) => void): () => void {
+    return this.#navigations.add(listener)
+  }
+
+  /** Stops following the page, and settles a title still waiting as none. */
+  stop(): void {
+    for (const stop of this.#stops.splice(0)) stop()
+    this.#title?.settle(undefined)
+  }
+
+  #requested(request: Request): void {
+    if (!request.isNavigationRequest() || !isMainFrame(request)) return
+    this.#requests.set(request, { url: request.url(), start: this.#startOf(request), ended: false })
+  }
+
+  #startOf(request: Request): NavigationStart {
+    const from = request.redirectedFrom()
+    const redirected = from === null ? undefined : this.#requests.get(from)
+    if (redirected !== undefined) return redirected.start
+    const opening = this.#openingWork.at(-1)
+    if (opening !== undefined && !opening.claimed) {
+      opening.claimed = true
+      return startOf('goto', opening)
+    }
+    const delivering = this.#deliveringWork.at(-1)
+    return delivering === undefined ? { cause: 'page' } : startOf('action', delivering)
+  }
+
+  #committed(frame: Frame): void {
+    if (frame.parentFrame() !== null) return
+    const url = URL.parse(frame.url())
+    if (url === null) return
+    const previous = this.#url
+    const request = this.#requestFor(url)
+    this.#url = url
+    this.#commits += 1
+    if (request !== undefined || previous === undefined || previous.origin !== url.origin) {
+      this.#forgetUpTo(request)
+      this.#title?.settle(undefined)
+      const start = request?.start ?? this.#unannounced()
+      this.#navigations.emit({ url: originAndPath(url), title: this.#newTitle(), document: 'new', ...start })
+      return
+    }
+    if (originAndPath(previous) === originAndPath(url)) return
+    this.#navigations.emit({ url: originAndPath(url), title: this.#currentTitle(), document: 'same', ...this.#withinDocument() })
+  }
+
+  // The navigation request whose address the frame committed, the latest first; an error page or a blank one that the
+  // frame commits in place of the address it asked for is the latest request's.
+  #requestFor(url: URL): PendingRequest | undefined {
+    const committed = withoutFragment(url)
+    const requests = [...this.#requests.values()].reverse()
+    return requests.find((pending) => withoutFragment(URL.parse(pending.url)) === committed) ?? (isWebUrl(url) ? undefined : requests[0])
+  }
+
+  // A commit ends its own request and every request of the frame made before it. A request made after it is the next
+  // document's, which Firefox and WebKit can tell before they tell this commit, as for a page that leaves as it parses.
+  #forgetUpTo(committed: PendingRequest | undefined): void {
+    if (committed === undefined) return
+    for (const [request, pending] of this.#requests) {
+      this.#requests.delete(request)
+      if (pending === committed) return
+    }
+  }
+
+  #unannounced(): NavigationStart {
+    const opening = this.#openingWork.at(-1)
+    return opening === undefined ? { cause: 'page' } : startOf('goto', opening)
+  }
+
+  #withinDocument(): NavigationStart {
+    const opening = this.#openingWork.at(-1)
+    if (opening !== undefined) return startOf('goto', opening)
+    const delivering = this.#deliveringWork.at(-1)
+    return delivering === undefined ? { cause: 'page' } : startOf('action', delivering)
+  }
+
+  #newTitle(): Promise<string | undefined> {
+    const { promise, resolve } = Promise.withResolvers<string | undefined>()
+    const pending: PendingTitle = {
+      commit: this.#commits,
+      settled: false,
+      settle: (title) => {
+        if (pending.settled) return
+        pending.settled = true
+        clearTimeout(pending.timer)
+        resolve(title)
+      },
+      timer: setTimeout(() => void this.#readTitleWhenSettled(pending), titleWaitMs),
+    }
+    pending.timer.unref()
+    this.#title = pending
+    return promise
+  }
+
+  // A title read now, for a move within the document, which keeps the title it has; none while another document is on
+  // its way, since the browser can then answer with the one it shows for the document that is loading.
+  async #currentTitle(): Promise<string | undefined> {
+    if (this.opening() !== undefined) return undefined
+    const commits = this.#commits
+    const title = await readTitle(this.#page, titleReadMs)
+    return this.#commits === commits && this.opening() === undefined ? title : undefined
+  }
+
+  // At the document's DOMContentLoaded, or a second after its commit: its title, read now, unless another document is on
+  // its way, when the next commit or the next command settles it instead.
+  async #readTitleWhenSettled(pending: PendingTitle | undefined): Promise<void> {
+    if (this.opening() !== undefined) return
+    await this.#readTitleInto(pending, titleReadMs)
+  }
+
+  // Reads the page's title into a document's pending title, unless another document committed, or set off, meanwhile.
+  async #readTitleInto(pending: PendingTitle | undefined, waitMs: number): Promise<void> {
+    if (pending === undefined || pending.settled) return
+    const title = await readTitle(this.#page, waitMs)
+    pending.settle(this.#commits === pending.commit && this.opening() === undefined ? title : undefined)
+  }
+}
+
+/**
+ * `goto`: opens an address in the main frame and waits for the `load` event of the document it brings, or of a
+ * document that replaced it before it loaded, as a client-side redirect does. A move to a fragment of the current
+ * document is complete once the browser reports it.
+ */
+export async function goto(session: PageSession, url: string, call: Call): Promise<CommandResult> {
+  const target = resolveTarget(url, session.baseUrl)
+  if (!target.ok) return target
+  const shown = originAndPath(target.url)
+  try {
+    await session.navigation.opened(call.commandToken, () => call.handOver((limits) => session.page.goto(target.url.href, { ...limits, waitUntil: 'load' })))
+  } catch (error) {
+    return { ok: false, failure: await navigationFailure(session, error, `open ${shown}`, shown, call) }
+  }
+  const current = session.navigation.url ?? shown
+  return { ok: true, kind: 'goto', url: current, page: await loadedPage(session, current) }
+}
+
+/**
+ * `reload`, `goBack` and `goForward`: the test's own navigations, as a goto is, each waiting for the `load` event of the
+ * document it opens. A move through history with no entry that way fails and opens nothing. A navigation the browser
+ * gives up without opening a document, as for an answer with no content, waits out the time: telling it apart is this
+ * lane's still to build.
+ */
+export async function history(session: PageSession, kind: 'reload' | 'goBack' | 'goForward', call: Call): Promise<CommandResult> {
+  const before = session.navigation.url
+  const shown = before ?? 'the page'
+  const verb = kind === 'reload' ? 'reload' : kind === 'goBack' ? 'go back to' : 'go forward to'
+  const options = (limits: { readonly timeout: number; readonly signal?: AbortSignal }) => ({ ...limits, waitUntil: 'load' as const })
+  let moved = true
+  try {
+    await session.navigation.opened(call.commandToken, () =>
+      call.handOver(async (limits) => {
+        if (kind === 'reload') return session.page.reload(options(limits))
+        const answered = kind === 'goBack' ? await session.page.goBack(options(limits)) : await session.page.goForward(options(limits))
+        moved = answered !== null || session.navigation.url !== before
+        return answered
+      }),
+    )
+  } catch (error) {
+    return { ok: false, failure: await navigationFailure(session, error, `${verb} ${shown}`, shown, call) }
+  }
+  if (!moved) {
+    const where = kind === 'goBack' ? 'back: the page has no earlier' : 'forward: the page has no later'
+    return { ok: false, failure: { class: 'not_actionable', message: `Could not go ${where} entry in its history.` } }
+  }
+  const current = session.navigation.url ?? shown
+  return { ok: true, kind, url: current, page: await loadedPage(session, current) }
+}
+
+// A navigation that failed after it was handed to the browser: the page went, the time ran out, or the browser said why.
+async function navigationFailure(session: PageSession, error: unknown, command: string, address: string, call: Call): Promise<Failure> {
+  if (call.signal?.aborted === true) return failureFromPlaywright(error, { command, timeoutMs: call.deadline.budgetMs, inputSent: call.inputSent, signal: call.signal })
+  const gone = session.lost() ?? closedReason(error)
+  if (gone !== undefined) return connectionEnded(command, true, gone)
+  if (isTimeout(error)) {
+    await call.outlast()
+    return { class: 'timeout', message: `${address} did not finish loading within ${call.deadline.budgetMs} ms.`, details: { url: address } }
+  }
+  const errorText = navigationErrorText(error)
+  return { class: 'not_actionable', message: `Could not ${command}: ${errorText}.`, details: { url: address, errorText } }
+}
+
+// The page a navigation opened, as its title stands once it loaded; a page still opening another, or too busy to say
+// its title within a second, keeps only its address.
+async function loadedPage(session: PageSession, url: string): Promise<PageFacts> {
+  if (session.navigation.opening() !== undefined) return { url }
+  const title = await readTitle(session.page, titleReadMs)
+  return title === undefined ? { url } : { url, title }
+}
+
+type Resolved = { readonly ok: true; readonly url: URL } | { readonly ok: false; readonly failure: Failure }
+
+function resolveTarget(url: string, baseUrl: string | undefined): Resolved {
+  const target = URL.parse(url) ?? (baseUrl === undefined ? null : URL.parse(url, baseUrl))
+  if (target === null) return { ok: false, failure: { class: 'usage', message: unresolvable(url, baseUrl) } }
+  if (!isWebUrl(target)) return { ok: false, failure: { class: 'unsupported', message: `goto opens http and https addresses, not ${target.protocol} ones.` } }
+  return { ok: true, url: target }
+}
+
+function unresolvable(url: string, baseUrl: string | undefined): string {
+  if (baseUrl === undefined) return `goto(${JSON.stringify(url)}) needs a full URL, because no base URL was given.`
+  if (!URL.canParse(baseUrl)) return `The base URL ${JSON.stringify(baseUrl)} is not a valid URL.`
+  return `goto(${JSON.stringify(url)}) is not a valid URL.`
+}
+
+const readingSchema = s.object({ found: s.array(s.boolean()), title: s.string(), body: s.boolean() })
+
+// The page's text check, which runs in the page: whether `document.body.innerText`, whitespace normalised, holds each
+// query, and the title. Only the answers and the title leave the page.
+const readPageSource = String.raw`
+  const { queries, titleLimit } = options
+  const normalize = (text) => text.trim().replace(/\s+/g, ' ')
+  const cut = (text) => {
+    if (text.length <= titleLimit) return text
+    const code = text.charCodeAt(titleLimit - 1)
+    return text.slice(0, code >= 0xd800 && code <= 0xdbff ? titleLimit - 1 : titleLimit)
+  }
+  if (document.body === null) return { found: queries.map(() => false), title: cut(document.title), body: false }
+  const text = normalize(document.body.innerText)
+  const lowered = text.toLowerCase()
+  const found = queries.map((query) => (query.ignoreCase ? lowered.includes(normalize(query.text).toLowerCase()) : text.includes(normalize(query.text))))
+  return { found, title: cut(document.title), body: true }
+`
+
+type ReadOptions = { readonly queries: readonly TextQuery[]; readonly titleLimit: number }
+const readPageFunction = new Function('options', readPageSource) as (options: ReadOptions) => unknown
+
+/**
+ * Reads the page's address, its title and whether its visible text holds each query, within `timeoutMs`, for host
+ * checks. Sends no input. While the main frame is opening another document it reads nothing and says `navigating`.
+ */
+export async function readPage(session: PageSession, queries: readonly TextQuery[], timeoutMs: number): Promise<PageReading> {
+  const call = new Call({ timeoutMs })
+  const command = 'read the page'
+  await session.navigation.settleTitles(call.deadline)
+  const lost = session.lost()
+  if (lost !== undefined) throw new BrowserError(connectionEnded(command, false, lost))
+  if (session.navigation.opening() !== undefined) return { url: session.navigation.url, navigating: true, found: [] }
+  try {
+    const answer = await call.within(session.page.evaluate(readPageFunction, { queries: [...queries], titleLimit: titleReadLimit }))
+    const read = parse(readingSchema, answer)
+    if (!read.ok || read.value.found.length !== queries.length) throw new Error('The page answered a read Retest cannot use')
+    const { found, title, body } = read.value
+    return { url: session.navigation.url, ...(title === '' ? {} : { title }), navigating: session.navigation.opening() !== undefined, found, ...(body ? {} : { body: false as const }) }
+  } catch (error) {
+    if (isBetweenDocuments(error)) return { url: session.navigation.url, navigating: true, found: [] }
+    throw new BrowserError(failureFromPlaywright(error, { command, timeoutMs, inputSent: false, lost: session.lost() }), { cause: error })
+  }
+}
+
+/** Saving the sign-in state: not built yet. */
+export function captureState(): Promise<StorageState> {
+  return Promise.reject(notBuiltError('Saving the sign-in state, captureState(),'))
+}
+
+/** Closes a page's browser context within `timeoutMs`. A browser already gone has nothing left to close. */
+export async function disposePage(session: PageSession, timeoutMs: number): Promise<void> {
+  const closing = await settledWithin(session.context.close(), timeoutMs)
+  if (closing === 'timed_out') throw new BrowserError({ class: 'cleanup_failed', message: `The page's browser context did not close within ${timeoutMs} ms.` })
+}
+
+/**
+ * Follows whether a page is there: it crashed, it or its context closed, or its browser went. The first reason is the
+ * one every later command reads.
+ */
+export class PageLoss {
+  #reason: string | undefined
+  #closing = false
+  readonly #stops: (() => void)[] = []
+
+  constructor(opened: OpenedPage) {
+    const crashed = (): void => this.#lose('the page crashed')
+    const closed = (): void => this.#lose(this.#closing ? 'Retest closed the page' : 'the page closed')
+    opened.page.on('crash', crashed)
+    opened.page.on('close', closed)
+    opened.context.on('close', closed)
+    this.#stops.push(
+      () => opened.page.off('crash', crashed),
+      () => opened.page.off('close', closed),
+      () => opened.context.off('close', closed),
+      opened.onBrowserLost((reason) => this.#lose(reason)),
+    )
+  }
+
+  /** Why the page is gone, or undefined while it is there. */
+  get reason(): string | undefined {
+    return this.#reason
+  }
+
+  /** Retest is closing the page itself, so its close is not a loss the page caused. */
+  closing(): void {
+    this.#closing = true
+  }
+
+  stop(): void {
+    for (const stop of this.#stops.splice(0)) stop()
+  }
+
+  #lose(reason: string): void {
+    this.#reason ??= reason
+  }
+}
+
+function isMainFrame(request: Request): boolean {
+  try {
+    return request.frame().parentFrame() === null
+  } catch {
+    // A request with no frame, as a service worker's, is no navigation of the page.
+    return false
+  }
+}
+
+function startOf(cause: NavigationCause, working: Working): NavigationStart {
+  return working.commandToken === undefined ? { cause } : { cause, commandToken: working.commandToken }
+}
+
+// Commands at work in one page come one at a time, so the latest is the one the browser acts for.
+async function during<T>(working: Working[], entry: Working, work: () => Promise<T>): Promise<T> {
+  working.push(entry)
+  try {
+    return await work()
+  } finally {
+    working.splice(working.indexOf(entry), 1)
+  }
+}
+
+function withoutFragment(url: URL | null): string | undefined {
+  if (url === null) return undefined
+  const copy = new URL(url.href)
+  copy.hash = ''
+  return copy.href
+}
+
+// The page's title as the browser has it, cut to the length Retest reads, or none when it is empty or the page did not
+// say it within `waitMs`.
+async function readTitle(page: Page, waitMs: number): Promise<string | undefined> {
+  const reading = page.title()
+  reading.catch(() => undefined)
+  let timer: NodeJS.Timeout | undefined
+  const late = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => resolve(undefined), Math.max(0, waitMs))
+  })
+  try {
+    const title = await Promise.race([reading.catch(() => undefined), late])
+    return title === undefined || title === '' ? undefined : cutTitle(title)
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+function cutTitle(title: string): string {
+  if (title.length <= titleReadLimit) return title
+  const code = title.charCodeAt(titleReadLimit - 1)
+  return title.slice(0, code >= 0xd800 && code <= 0xdbff ? titleReadLimit - 1 : titleReadLimit)
+}
