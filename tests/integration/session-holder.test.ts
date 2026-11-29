@@ -96,7 +96,7 @@ function endAfter(t: TestContext, holderPid: number, browserPids: readonly numbe
   t.after(async () => {
     if (isRunning(holderPid)) {
       process.kill(holderPid, 'SIGTERM')
-      await sleep(5000)
+      await sleep(5000) // a holder told to stop gets a moment to close its browsers before it is killed
       if (isRunning(holderPid)) process.kill(holderPid, 'SIGKILL')
     }
     for (const pid of browserPids) {
@@ -140,7 +140,7 @@ test('a holder killed outright leaves no browser, the next command says it died,
   process.kill(holder.pid, 'SIGKILL')
   await waitFor('the killed holder to end', () => !isRunning(holder.pid), 10_000)
   const deadline = performance.now() + 30_000
-  while (!session.browser.processIds.every(browserGone) && performance.now() < deadline) await sleep(100)
+  while (!session.browser.processIds.every(browserGone) && performance.now() < deadline) await sleep(100) // looks again until the deadline, which is what bounds the wait
   const left = session.browser.processIds.filter((pid) => !browserGone(pid))
   if (process.platform === 'win32') t.diagnostic(`windows: 30 s after the holder was killed outright, ${left.length === 0 ? 'its browser had ended' : `browser processes ${left.join(', ')} were still running`}`)
   else assert.deepEqual(left, [], 'no browser outlived the killed holder')
