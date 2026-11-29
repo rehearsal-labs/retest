@@ -163,7 +163,7 @@ for (const engine of engines) {
   test(`${engine}: a made-up redirect is followed by a fetch and by a navigation, each hop recorded in one chain`, { skip }, async (t) => {
     const site = await servePages(t, {
       '/': `<!doctype html><title>Jumps</title><p data-testid="jump">Not asked</p><script>
-        const late = new Promise((resolve) => setTimeout(() => resolve('still waiting'), 4000))
+        const late = new Promise((resolve) => setTimeout(() => resolve('still waiting'), 4000)) // the page's own bound, so a fetch that never ends reads as one
         Promise.race([late, fetch('/jump').then((response) => response.status + ' ' + new URL(response.url).pathname, (error) => 'failed ' + error.message)])
           .then((ended) => { document.querySelector('[data-testid="jump"]').textContent = ended })
       </script>`,
@@ -183,7 +183,7 @@ for (const engine of engines) {
     t.diagnostic(`${engine} made-up redirect: fetch ${fetched}; goto ${JSON.stringify(navigated)}; ${chains.join(', ')}`)
     assert.equal(fetched, '200 /landing')
     assertOk(navigated)
-    assert.equal(navigated.ok ? navigated.url : undefined, `${site.url}/landing`)
+    assert.equal(navigated.ok && navigated.kind === 'goto' ? navigated.url : undefined, `${site.url}/landing`)
   })
 
   test(`${engine}: a logged object the engine shortened keeps none of its text, and a value is written whole`, { skip }, async (t) => {
