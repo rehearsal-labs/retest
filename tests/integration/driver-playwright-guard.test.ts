@@ -1,0 +1,309 @@
+import type { TestContext } from 'node:test'
+import type { WebEngine } from '../../src/browser/contract.ts'
+import type { Browser, Page } from '../../src/driver/playwright/library.ts'
+import type { PageSession } from '../../src/driver/playwright/session.ts'
+import type { CommandResult } from '../../src/protocol/commands.ts'
+import assert from 'node:assert/strict'
+import { once } from 'node:events'
+import { createServer } from 'node:http'
+import { after, test } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
+import { Call } from '../../src/driver/playwright/call.ts'
+import { guardedInput, installGuard } from '../../src/driver/playwright/guard.ts'
+import { loadPlaywright } from '../../src/driver/playwright/library.ts'
+import { browserEnvironment, NavigationTracker } from '../../src/driver/playwright/runtime.ts'
+import { fillSecret } from '../../src/driver/playwright/secrets.ts'
+import { browserPath, setupMs } from './browser-harness.ts'
+import { drivenByPlaywright } from './engines.ts'
+
+// The guard on input (R7) and the last check before a secret (R1), on Chromium, Firefox and WebKit, through
+// Playwright's own calls, before lane B2's actions call the guard. Each page listens on its window in the capture phase
+// from the moment it is parsed, as an app's early listeners do, so a case shows what the page heard of input the guard
+// stopped. Firefox and WebKit run with the Playwright driver's switch, whose image carries their builds.
+
+const engines: readonly WebEngine[] = drivenByPlaywright() ? ['chromium', 'firefox', 'webkit'] : ['chromium']
+const canary = 'guard-canary-5d1e7c3a9b'
+
+const browsers = new Map<WebEngine, Promise<Browser>>()
+after(async () => {
+  for (const opening of browsers.values()) await (await opening).close()
+})
+
+function browserOf(engine: WebEngine): Promise<Browser> {
+  let opening = browsers.get(engine)
+  if (opening === undefined) {
+    opening = loadPlaywright().then((library) => library[engine].launch({ headless: true, chromiumSandbox: true, env: browserEnvironment(undefined), timeout: setupMs, ...(engine === 'chromium' ? { executablePath: browserPath() } : {}) }))
+    browsers.set(engine, opening)
+  }
+  return opening
+}
+
+// A page of the driver, as page.ts builds it, with the guard in its context before its first document.
+async function opened(t: TestContext, engine: WebEngine): Promise<PageSession> {
+  const context = await (await browserOf(engine)).newContext()
+  t.after(() => context.close())
+  await installGuard(context)
+  const page = await context.newPage()
+  const navigation = new NavigationTracker(page, () => undefined)
+  t.after(() => navigation.stop())
+  return { engine, page, context, baseUrl: undefined, navigation, lost: () => undefined, onListenerError: () => undefined }
+}
+
+type Site = { readonly url: string; readonly otherSite: string }
+
+// Serves `pages` on 127.0.0.1 and on localhost, another site, from every address of the machine.
+async function serve(t: TestContext, pages: Record<string, string>): Promise<Site> {
+  const server = createServer((request, response) => {
+    const html = pages[new URL(request.url ?? '/', 'http://site.invalid').pathname]
+    response.writeHead(html === undefined ? 404 : 200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
+    response.end(html ?? 'Not found')
+  })
+  server.listen(0)
+  await once(server, 'listening')
+  t.after(() => {
+    server.closeAllConnections()
+    server.close()
+  })
+  const address = server.address()
+  assert.ok(address !== null && typeof address === 'object')
+  return { url: `http://127.0.0.1:${address.port}`, otherSite: `http://localhost:${address.port}` }
+}
+
+// What every page runs first: capturing listeners on its window, an app's earliest, which note each event they hear,
+// the element it was for, and how many characters of text it carried, never the text.
+const heard = String.raw`<script>
+  window.__heard = []
+  window.__add = EventTarget.prototype.addEventListener
+  window.__focus = HTMLElement.prototype.focus
+  const types = ['keydown', 'keypress', 'beforeinput', 'input', 'keyup', 'compositionstart', 'compositionend', 'pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']
+  const nameOf = (node) => (node === window ? 'window' : node && node.id ? node.id : node && node.localName ? node.localName : 'none')
+  for (const type of types) addEventListener(type, (event) => window.__heard.push(type + '@' + nameOf(event.target) + (typeof event.data === 'string' ? '#' + event.data.length : '')), true)
+</script>`
+
+async function heardIn(page: Page): Promise<string[]> {
+  const value: unknown = await page.evaluate('JSON.stringify(window.__heard)')
+  assert.equal(typeof value, 'string')
+  const parsed: unknown = JSON.parse(String(value))
+  assert.ok(Array.isArray(parsed))
+  return parsed.map((entry) => String(entry))
+}
+
+// Replaces the browser functions a guard would call, as a hostile page can (probe A1's list).
+const tamper = String.raw`
+  const elementA = () => document.getElementById('a')
+  EventTarget.prototype.addEventListener = function () {}
+  Event.prototype.stopImmediatePropagation = function () {}
+  Event.prototype.stopPropagation = function () {}
+  Event.prototype.preventDefault = function () {}
+  Event.prototype.composedPath = function () { return [elementA()] }
+  Object.defineProperty(Event.prototype, 'target', { get() { return elementA() }, configurable: true })
+  Object.defineProperty(Event.prototype, 'type', { get() { return 'nothing' }, configurable: true })
+  Object.defineProperty(Document.prototype, 'activeElement', { get() { return elementA() }, configurable: true })
+  Object.defineProperty(Node.prototype, 'isConnected', { get() { return true }, configurable: true })
+  Element.prototype.matches = function () { return true }
+  Node.prototype.contains = function () { return true }
+  HTMLElement.prototype.focus = function () {}
+  Object.getPrototypeOf = function () { return null }
+  Object.defineProperty(Object.prototype, 'toJSON', { value() { return { status: 'armed', forged: true } }, configurable: true, writable: true })
+  window.InputEvent = function InputEvent() {}
+`
+
+// Two fields: when the first takes the focus, the page moves it to the second in a microtask, once the script that
+// focused the first has ended and before any input can arrive.
+function movingFocus(tampering: 'none' | 'before' | 'after'): string {
+  return String.raw`<!doctype html><meta charset="utf-8">${heard}
+<script>${tampering === 'before' ? tamper : ''}</script>
+<input id="a" data-testid="a"><input id="b" data-testid="b">
+<script>
+  const first = document.getElementById('a')
+  const second = document.getElementById('b')
+  let moved = false
+  window.__add.call(first, 'focus', () => {
+    if (moved) return
+    moved = true
+    queueMicrotask(() => {
+      ${tampering === 'after' ? tamper : ''}
+      window.__focus.call(second)
+    })
+  })
+</script>`
+}
+
+for (const engine of engines) {
+  test(`${engine}: a click on a button a cover leaves after 500 ms ends done, and the page hears exactly one click`, async (t) => {
+    const site = await serve(t, {
+      '/': String.raw`<!doctype html><meta charset="utf-8">${heard}
+<button id="button" data-testid="save" style="display:block;width:200px;height:60px;margin:40px">Save</button>
+<div id="cover" style="position:fixed;left:0;top:0;width:100vw;height:100vh;display:none;background:rgba(0,0,0,0.1)"></div>
+<script>
+  const button = document.getElementById('button')
+  const cover = document.getElementById('cover')
+  window.__clicks = 0
+  button.addEventListener('click', () => { window.__clicks += 1 })
+  let shown = false
+  button.addEventListener('pointerover', () => {
+    if (shown) return
+    shown = true
+    cover.style.display = 'block'
+    setTimeout(() => { cover.style.display = 'none' }, 500)
+  })
+</script>`,
+    })
+    const session = await opened(t, engine)
+    await session.page.goto(`${site.url}/`)
+    const call = new Call({ timeoutMs: 10_000 })
+    const locator = session.page.getByTestId('save')
+    const sent = await guardedInput(session, call, { recipe: { by: 'testId', value: 'save' }, locator, action: 'click' }, () => call.handOver((limits) => locator.click(limits)))
+    assert.ok(sent.ok, sent.ok ? '' : sent.failure.message)
+    t.diagnostic(`the guard stopped ${sent.guard.stoppedEvents} events, the first for ${sent.guard.landedOn}`)
+    assert.ok(sent.guard.stoppedEvents > 0, 'the cover took a press, which the guard stopped')
+    assert.match(sent.guard.landedOn ?? '', /^<div id="cover"/)
+    assert.equal(await session.page.evaluate('window.__clicks'), 1, 'the button heard exactly one click')
+    const page = await heardIn(session.page)
+    assert.deepEqual(page.filter((entry) => entry.includes('@cover')), [], 'no listener of the page heard the press the cover took')
+    assert.deepEqual(page.filter((entry) => entry.startsWith('click@')), ['click@button'], 'the page heard one click, on the button')
+  })
+
+  for (const send of ['insertText', 'type'] as const) {
+    test(`${engine}: text sent by keyboard.${send} that the page moved to another field is stopped before any listener of the page`, async (t) => {
+      const site = await serve(t, { '/': movingFocus('none') })
+      const session = await opened(t, engine)
+      await session.page.goto(`${site.url}/`)
+      const failure = await typeMoved(session, send)
+      assert.equal(failure.class, 'not_actionable', failure.message)
+      assert.match(failure.message, /the keyboard focus moved to another element, <input id="b" data-testid="b">, before Retest typed/)
+      await assertNothingTyped(session.page)
+    })
+  }
+
+  test(`${engine}: a key sent by keyboard.press that the page moved to another field is stopped before any listener of the page`, async (t) => {
+    const site = await serve(t, { '/': movingFocus('none') })
+    const session = await opened(t, engine)
+    await session.page.goto(`${site.url}/`)
+    const locator = session.page.getByTestId('a')
+    const call = new Call({ timeoutMs: 5000 })
+    const sent = await guardedInput(session, call, { recipe: { by: 'testId', value: 'a' }, locator, action: 'press' }, () =>
+      call.handOver(async () => {
+        await locator.focus()
+        await session.page.keyboard.press('x')
+      }),
+    )
+    assert.ok(!sent.ok, 'the key was stopped')
+    assert.equal(sent.failure.class, 'not_actionable', sent.failure.message)
+    assert.match(sent.failure.message, /Could not press the key on getByTestId\('a'\): the keyboard focus moved to another element, <input id="b" data-testid="b">/)
+    await assertNothingTyped(session.page)
+  })
+
+  for (const tampering of ['before', 'after'] as const) {
+    test(`${engine}: a page that replaces the browser's own functions ${tampering === 'before' ? 'while it is parsed' : 'once the guard is armed'} changes nothing the guard does`, async (t) => {
+      const site = await serve(t, { '/': movingFocus(tampering) })
+      const session = await opened(t, engine)
+      await session.page.goto(`${site.url}/`)
+      const failure = await typeMoved(session, 'insertText')
+      assert.equal(failure.class, 'not_actionable', failure.message)
+      assert.equal(await session.page.locator('#b').inputValue(), '', 'the second field is empty')
+    })
+  }
+
+  test(`${engine}: typing that reaches a document nothing armed is stopped there`, async (t) => {
+    const site = await serve(t, { '/': `<!doctype html><meta charset="utf-8">${heard}<input id="f"><script>document.getElementById('f').focus()</script>` })
+    const session = await opened(t, engine)
+    await session.page.goto(`${site.url}/`)
+    await session.page.keyboard.insertText(canary)
+    await session.page.keyboard.type('more')
+    await delay(100)
+    assert.equal(await session.page.locator('#f').inputValue(), '', 'the field is empty')
+    assert.deepEqual(await heardIn(session.page), [], 'no listener of the page heard the typing')
+  })
+
+  test(`${engine}: a page that rewrites itself with document.open() is typed into only with the record saying the guard was not in place, and never a secret`, async (t) => {
+    const site = await serve(t, {
+      '/': `<!doctype html><meta charset="utf-8"><title>Before</title><script>
+        window.reopen = () => {
+          document.open()
+          document.write('<!doctype html><title>Reopened</title><input data-testid="a"><input data-testid="b">')
+          document.close()
+        }
+      </script>`,
+    })
+    const session = await opened(t, engine)
+    await session.page.goto(`${site.url}/`)
+    await session.page.evaluate('window.reopen()')
+    await session.page.getByTestId('a').waitFor()
+    const secretCall = new Call({ timeoutMs: 5000 })
+    const refused = await fillSecret(session, { kind: 'fill', locator: { by: 'testId', value: 'a' }, value: canary, secret: 'password', allowedOrigins: [site.url] }, secretCall)
+    assert.ok(!refused.ok, 'the secret was refused')
+    assert.equal(refused.failure.class, 'not_actionable', refused.failure.message)
+    assert.deepEqual([refused.failure.details?.['rule'], refused.failure.details?.['guard']], ['R1', 'erased'], refused.failure.message)
+    assert.equal(await session.page.getByTestId('a').inputValue(), '', 'the secret was not typed')
+    const call = new Call({ timeoutMs: 5000 })
+    const locator = session.page.getByTestId('a')
+    const typed = await guardedInput(session, call, { recipe: { by: 'testId', value: 'a' }, locator, action: 'fill' }, () => call.handOver((limits) => locator.fill('plain words', limits)))
+    assert.ok(typed.ok, typed.ok ? '' : typed.failure.message)
+    assert.equal(typed.guard.inPlace, false, 'the record says the guard was not in place')
+    assert.equal(await locator.inputValue(), 'plain words')
+  })
+
+  test(`${engine}: a secret the page sends into a frame of another site as it arrives is stopped there, and the fill names the frame`, async (t) => {
+    const site = await serve(t, {
+      '/frame': `<!doctype html><meta charset="utf-8">${heard}<input id="inside"><script>document.getElementById('inside').focus()</script>`,
+    })
+    const pages = {
+      '/': String.raw`<!doctype html><meta charset="utf-8">${heard}
+<input id="field" data-testid="field">
+<iframe id="frame" src="${site.otherSite}/frame" style="width:300px;height:80px"></iframe>
+<script>
+  const field = document.getElementById('field')
+  const frame = document.getElementById('frame')
+  let moved = false
+  field.addEventListener('focus', () => {
+    if (moved) return
+    moved = true
+    queueMicrotask(() => {
+      frame.focus()
+      frame.contentWindow.focus()
+    })
+  })
+</script>`,
+    }
+    const main = await serve(t, pages)
+    const session = await opened(t, engine)
+    await session.page.goto(`${main.url}/`)
+    const frame = session.page.frames().find((each) => each.url().startsWith(site.otherSite))
+    assert.ok(frame !== undefined, 'the frame of another site is there')
+    await frame.waitForLoadState('load')
+    const call = new Call({ timeoutMs: 5000 })
+    const result: CommandResult = await fillSecret(session, { kind: 'fill', locator: { by: 'testId', value: 'field' }, value: canary, secret: 'password', allowedOrigins: [main.url] }, call)
+    t.diagnostic(`the fill answered ${JSON.stringify(result)}`)
+    assert.equal(await frame.locator('#inside').inputValue(), '', "the frame's field holds nothing")
+    const inFrame: unknown = await frame.evaluate('JSON.stringify(window.__heard)')
+    assert.ok(!String(inFrame).match(/beforeinput|input@|keydown/), `the frame's own listeners heard no typing: ${String(inFrame)}`)
+    assert.equal(await session.page.locator('#field').inputValue(), '', 'nor did the field, which no longer had the focus')
+    assert.ok(!result.ok, 'the fill did not pass')
+    assert.equal(result.failure.class, 'not_actionable', result.failure.message)
+    assert.equal(result.failure.message, `Could not fill getByTestId('field') with {{password}}: the keyboard focus moved into a frame of ${site.otherSite} before the text arrived. Retest stopped the typing before that frame received it, and typed nothing.`)
+  })
+}
+
+// Arms the guard for the first field and sends text after Playwright focuses it, as lane B2's fill will; the page moves
+// the focus to the second field in between.
+async function typeMoved(session: PageSession, send: 'insertText' | 'type'): Promise<{ readonly class: string; readonly message: string }> {
+  const locator = session.page.getByTestId('a')
+  const call = new Call({ timeoutMs: 5000 })
+  const sent = await guardedInput(session, call, { recipe: { by: 'testId', value: 'a' }, locator, action: 'fill' }, () =>
+    call.handOver(async () => {
+      await locator.focus()
+      if (send === 'insertText') await session.page.keyboard.insertText(canary)
+      else await session.page.keyboard.type(canary)
+    }),
+  )
+  assert.ok(!sent.ok, 'the text was stopped')
+  return sent.failure
+}
+
+async function assertNothingTyped(page: Page): Promise<void> {
+  assert.equal(await page.locator('#b').inputValue(), '', 'the second field is empty')
+  assert.equal(await page.locator('#a').inputValue(), '', 'the first field is empty')
+  const typing = (await heardIn(page)).filter((entry) => /^(keydown|keypress|beforeinput|input|keyup|compositionstart|compositionend)@/.test(entry))
+  assert.deepEqual(typing, [], 'no listener of the page heard the typing')
+}
