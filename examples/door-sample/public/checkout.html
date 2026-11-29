@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Checkout · Lamp shop</title>
+  <link rel="stylesheet" href="/assets/shop.css">
+  <script type="module" src="/assets/checkout.js"></script>
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="/">Lamp shop</a>
+    <nav aria-label="Shop">
+      <a href="/">Products</a>
+      <a href="/orders">Orders</a>
+      <a href="/cart">Cart (<span data-cart-count>0</span>)</a>
+    </nav>
+  </header>
+  <main>
+    <h1>Checkout</h1>
+    <div class="checkout">
+      <form class="payment" data-payment>
+        <h2>Payment</h2>
+        <label>Name on card <input name="name" autocomplete="cc-name" required></label>
+        <label>Card number <input name="card" inputmode="numeric" autocomplete="cc-number" required></label>
+        <label><input type="checkbox" name="terms" required> I accept the terms of sale</label>
+        <div class="pay-bar">
+          <p class="total">Total <span data-pay-total>…</span></p>
+          <button type="submit" data-pay disabled>Pay now</button>
+        </div>
+      </form>
+      <section class="summary" aria-labelledby="summary-heading">
+        <h2 id="summary-heading">Your order</h2>
+        <div data-summary>
+          <p>Loading your cart…</p>
+          <p class="total">Total <output data-cart-total></output></p>
+        </div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

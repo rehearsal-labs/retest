@@ -1,0 +1,8 @@
+{
+  "name": "lamp-shop",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.ts"
+  }
+}

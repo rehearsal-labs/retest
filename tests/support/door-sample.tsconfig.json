@@ -1,0 +1,21 @@
+{
+  // The lamp shop in examples/door-sample as its own program: its config's Register block applies to every file of
+  // the program it is in. The shop has a package.json of its own, so the package's name is mapped to its source here;
+  // a copy of the shop that installs Retest leaves this file behind.
+  "compilerOptions": {
+    "target": "es2024",
+    "lib": ["es2024"],
+    "module": "nodenext",
+    "types": ["node"],
+    "paths": { "@rehearsal-labs/retest": ["../../src/index.ts"] },
+    "strict": true,
+    "noEmit": true,
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
+    "allowImportingTsExtensions": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "skipLibCheck": false
+  },
+  "include": ["../../examples/door-sample/retest.config.ts", "../../examples/door-sample/server.ts", "../../examples/door-sample/shop.ts", "../../examples/door-sample/tests"]
+}
