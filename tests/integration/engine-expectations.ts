@@ -48,12 +48,11 @@ export type Declaration = {
    */
   readonly platforms?: readonly NodeJS.Platform[]
   /**
-   * The driver the engine ends the case otherwise on: `playwright` for the Playwright driver, which RETEST_DRIVER
-   * chooses, or Retest's own driver for the engine when absent. On the other driver the case is held to Chrome's
-   * outcome, as any undeclared case is, so a run without the switch expects exactly what it did before the Playwright
-   * driver existed.
+   * The drivers the engine ends the case otherwise on, for a difference one driver has and the other does not: Retest's
+   * own driver for the engine, or the Playwright driver, which RETEST_DRIVER chooses; both when absent. On a driver it
+   * does not name, the case is held to Chrome's outcome, as any undeclared case is.
    */
-  readonly driver?: 'playwright'
+  readonly drivers?: readonly DeclaredDriver[]
 }
 
 /** The drivers a declaration can name a difference on: Retest's own, one for each engine, or Playwright's. */
@@ -62,10 +61,10 @@ export type DeclaredDriver = 'retest' | 'playwright'
 /**
  * Whether a declaration holds on `driver`.
  *
- * @example declaredOnDriver({ driver: 'playwright' }, 'retest') // false
+ * @example declaredOnDriver({ drivers: ['playwright'] }, 'retest') // false
  */
-export function declaredOnDriver(declaration: Pick<Declaration, 'driver'>, driver: DeclaredDriver): boolean {
-  return (declaration.driver ?? 'retest') === driver
+export function declaredOnDriver(declaration: Pick<Declaration, 'drivers'>, driver: DeclaredDriver): boolean {
+  return declaration.drivers === undefined || declaration.drivers.includes(driver)
 }
 
 /**
@@ -131,7 +130,7 @@ export type CheckedDeclaration = {
   readonly case: string | readonly string[]
   readonly suite?: string
   readonly platforms?: readonly NodeJS.Platform[]
-  readonly driver?: string
+  readonly drivers?: readonly string[]
 }
 
 /** The name a case goes by: its titles joined as `TestContext.fullName` joins them, or a conformance case's id. */
@@ -160,10 +159,12 @@ export function declarationProblems(declarations: readonly CheckedDeclaration[],
   for (const declaration of declarations) {
     const name = label(declaration)
     // A case can be declared once for each driver, and for each system its difference comes from.
-    const key = `${name} on ${declaration.driver ?? 'retest'} on ${declaration.platforms?.join(',') ?? 'every system'}`
+    const key = `${name} on ${declaration.drivers?.join(',') ?? 'every driver'} on ${declaration.platforms?.join(',') ?? 'every system'}`
     if (seen.has(key)) problems.push(`${name} is declared twice.`)
     seen.add(key)
-    if (declaration.driver !== undefined && declaration.driver !== 'playwright') problems.push(`${name} names the driver ${declaration.driver}; a declaration names playwright, or no driver for Retest's own.`)
+    if (declaration.drivers?.length === 0) problems.push(`${name} names no driver it holds on; leave drivers out for both.`)
+    const unknownDrivers = (declaration.drivers ?? []).filter((driver) => driver !== 'retest' && driver !== 'playwright')
+    if (unknownDrivers.length > 0) problems.push(`${name} names the driver ${unknownDrivers.join(', ')}; a declaration names retest or playwright.`)
     const { engine } = declaration
     if (!isDeclaringEngine(engine)) {
       problems.push(`${name} declares a difference for ${engine}, the engine every other is compared with, which declares none.`)

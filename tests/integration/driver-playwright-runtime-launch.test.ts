@@ -148,7 +148,7 @@ async function startProgram(t: TestContext, engine: Engine, route: Route): Promi
 async function recordTree(t: TestContext, started: Started): Promise<readonly OwnedProcessIdentity[]> {
   for (let reading = 0; reading < 5; reading++) {
     assert.deepEqual(await started.ownership.captureAsync(), [])
-    await delay(200)
+    await delay(200) // the page's helpers start a moment after it loads, and each reading records those running then
   }
   const tree = started.ownership.stillThere.filter((entry) => entry.pid !== started.child.pid)
   t.diagnostic(`recorded beneath the program: ${tree.map((entry) => `${entry.pid} ${shortCommand(entry.command)}`).join('; ')}`)
@@ -170,7 +170,7 @@ async function leftAfter(t: TestContext, started: Started, waitMs: number): Prom
       return []
     }
     if (performance.now() >= end) return left
-    await delay(100)
+    await delay(100) // a process ends on its own time, which nothing here can be told of
   }
 }
 
