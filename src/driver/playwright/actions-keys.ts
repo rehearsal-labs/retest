@@ -78,6 +78,8 @@ async function keyThenSettle(session: PageSession, key: Key, call: Call): Promis
 // A key for the page's keyboard goes to whatever holds the focus, once no other document is on its way. A key the
 // focus sends into a frame never reaches the page's own document, so what received it cannot be told.
 async function pressOnPage(session: PageSession, written: string, key: Key, verb: string, call: Call): Promise<CommandResult> {
+  // One read first, so a navigation the page has already set off is heard of before Retest decides it is not opening one.
+  await readPageView(session, call).catch(() => undefined)
   for (let attempt = 0; ; attempt += 1) {
     const opening = session.navigation.opening()
     if (opening === undefined) break
@@ -152,7 +154,7 @@ export async function select(session: PageSession, command: Extract<BrowserComma
   })
   const left = (): boolean => leaving || session.navigation.opening() !== undefined
   // What the select held as the last key's change arrived, as the watch heard it.
-  const heldAt: { labels?: readonly string[] } = {}
+  const heldAt: { labels?: readonly string[]; count?: number } = {}
   let typed = false
   try {
     for (const [index, planned] of plan.keys.entries()) {
@@ -162,9 +164,7 @@ export async function select(session: PageSession, command: Extract<BrowserComma
       // What the select held as each key's change arrived is read at once, before the page can leave.
       const sent = await deliver(session, call, input, undefined, async () => {
         await call.within(sendKey(session.page.keyboard, key))
-        const labels = (await peekWatch(session, watch))?.selections.at(-1)
-        if (labels !== undefined) heldAt.labels = labels
-        await settleAfterInput(session, call)
+        await settleSelect(session, watch, heldAt, call)
       })
       const failure = await sentFailure(session, call, sent, { action, input, located: found.locator })
       if (failure !== undefined) return { ok: false, failure: index === 0 ? failure : typedSome(failure, index, plan.keys.length) }
@@ -177,12 +177,14 @@ export async function select(session: PageSession, command: Extract<BrowserComma
   }
   // Every Space toggles one option, and a typed choice changes the select once at least, each with a change event.
   const changes = Math.max(1, plan.keys.filter((planned) => planned.key === 'Space' || planned.key === ' ').length)
-  const last = await awaitSelection(found.locator, command.choices, call, async () => ((await peekWatch(session, watch))?.changed ?? changes) >= changes)
-  const heard = await endWatch(session, watch)
+  const last = await awaitSelection(found.locator, command.choices, call, async () => {
+    const heard = await peekWatch(session, watch)
+    // A page that went heard every change it was going to.
+    if (heard === undefined) return { arrived: true, held: undefined }
+    return { arrived: heard.changed >= changes, held: heard.changed >= changes ? heard.selections.at(-1) : undefined }
+  }, want)
+  await endWatch(session, watch)
   if (last === 'selected') return { ok: true, kind: 'select', changed: true, page: found.page }
-  // A select its own change took off the page held, as that change arrived, what it was asked to.
-  const held = heard.selections.at(-1) ?? heldAt.labels
-  if (last === 'lost' && held !== undefined && sameLabels(held, want)) return { ok: true, kind: 'select', changed: true, page: found.page }
   const after = last === 'lost' ? 'then no single select it matched still held the options asked for' : `the select holds ${last.length === 0 ? 'nothing' : last.map((label) => JSON.stringify(label)).join(', ')}`
   return { ok: false, failure: { class: 'not_actionable', message: `Could not ${action}: Retest typed the keys that choose it, and ${after}. Retest does not type again.`, details: { check: 'selection', inputSent: true } } }
 }
@@ -290,15 +292,50 @@ function typedSome(failure: Failure, sent: number, of: number): Failure {
 // runs out, and is judged only once its own changes have arrived (`changed`), so a page whose change puts another
 // option back is read after it did. Gives 'selected', the labels the select held at the last read, or 'lost' when no
 // single select was there.
-async function awaitSelection(locator: Locator, choices: readonly OptionChoiceRecord[], call: Call, changed: () => Promise<boolean>): Promise<'selected' | 'lost' | readonly string[]> {
+async function awaitSelection(locator: Locator, choices: readonly OptionChoiceRecord[], call: Call, changed: () => Promise<{ readonly arrived: boolean; readonly held: readonly string[] | undefined }>, want: readonly string[]): Promise<'selected' | 'lost' | readonly string[]> {
   let last: 'lost' | readonly string[] = 'lost'
   for (let attempt = 0; ; attempt += 1) {
     const finalRead = call.deadline.reached
-    const arrived = finalRead || (await changed())
+    const heard = await changed()
+    const arrived = finalRead || heard.arrived
     const read = await readOrNothing(locator, { read: 'selection', choices }, selectionSchema, call)
     if (read?.status === 'selected' && arrived) return 'selected'
-    last = read === undefined || read.status === 'lost' ? 'lost' : read.selected
+    // A select its own change took off the page held, as that change arrived, what it was asked to.
+    const gone = read?.status === 'lost' || (read === undefined && (await countNow(locator, call)) === 0)
+    if (gone && heard.held !== undefined && sameLabels(heard.held, want)) return 'selected'
+    // A read the time cut short keeps the one before it.
+    if (read !== undefined) last = read.status === 'lost' ? 'lost' : read.selected
     if (finalRead) return last
     await call.pause(nextPause(attempt))
   }
 }
+
+// After a select's key: reads what the select held as its input or change arrived, until one more arrives, the page
+// sets off for another document, or `settleMs` pass. A navigation the key set off begins while the key is the input.
+async function settleSelect(session: PageSession, watch: string, heldAt: { labels?: readonly string[]; count?: number }, call: Call): Promise<void> {
+  const until = performance.now() + selectSettleMs
+  for (;;) {
+    const heard = await peekWatch(session, watch)
+    if (heard === undefined) return
+    const count = heard.selections.length
+    const labels = heard.selections.at(-1)
+    if (labels !== undefined && count > (heldAt.count ?? 0)) {
+      heldAt.labels = labels
+      heldAt.count = count
+    }
+    if (session.navigation.opening() !== undefined || performance.now() >= until || call.deadline.reached) return
+    await call.pause(10)
+  }
+}
+
+// How many elements the locator matches now, or -1 when the page could not say within the call's time.
+async function countNow(locator: Locator, call: Call): Promise<number> {
+  try {
+    return await call.within(locator.count())
+  } catch {
+    return -1
+  }
+}
+
+// How long a select's key waits, at most, for its change and for a navigation that change sets off.
+const selectSettleMs = 50
