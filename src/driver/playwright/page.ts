@@ -19,11 +19,13 @@ import { describeLocator } from '../../protocol/locator.ts'
 import { describeOptionChoice, describeOptionChoices } from '../../protocol/option-choices.ts'
 import { secretPlaceholder } from '../../protocol/secret.ts'
 import { shorten } from '../../protocol/text.ts'
-import { click, fill, notBuiltAction } from './actions.ts'
+import { click, notBuiltAction } from './actions.ts'
 import { Call } from './call.ts'
 import { frameSource, observeLayout, screenshot, takePicture } from './capture.ts'
 import { connectionEnded, failureFromPlaywright } from './errors.ts'
 import { observe, observePage } from './finders.ts'
+import { installGuard } from './guard.ts'
+import { guardedPlainFill } from './guard-plain-fill.ts'
 import { addRoute, collectDiagnostics, networkRefusal, onRouteRefused, removeRoute } from './network.ts'
 import { contextEvents, eventContextOptions, PageEvents } from './page-events.ts'
 import { captureState, disposePage, goto, history, NavigationTracker, PageLoss, readPage, runtimeRefusal } from './runtime.ts'
@@ -55,6 +57,9 @@ export class PlaywrightPage implements WebSession {
   // The session this page is, once the runner has named it, as a frozen copy of who holds it.
   #named: { readonly sessionId: string; readonly owner: Readonly<SessionOwner> } | undefined
   #disposing: Promise<void> | undefined
+  // Lane B6: the guard on input goes into the page's context before its first command, so it is in every document the
+  // page opens, before that document's own scripts (guard.ts).
+  readonly #guarded: Promise<void>
 
   /** `popupIn` is what a popup shares with the pages of its context; a page Retest opened starts its context's own. */
   constructor(opened: OpenedPage, popupIn?: ContextEvents) {
@@ -82,6 +87,8 @@ export class PlaywrightPage implements WebSession {
       context,
       openPopup: (popup) => new PlaywrightPage({ ...opened, page: popup }, context),
     })
+    this.#guarded = installGuard(opened.context)
+    this.#guarded.catch(() => undefined)
   }
 
   get url(): string | undefined {
@@ -216,6 +223,7 @@ export class PlaywrightPage implements WebSession {
   async #execute(command: BrowserCommand, call: Call, described: string): Promise<CommandResult> {
     const timeoutMs = call.deadline.budgetMs
     try {
+      await call.within(this.#guarded)
       await this.#navigation.settleTitles(call.deadline)
       call.signal?.throwIfAborted()
       const lost = this.#loss.reason
@@ -248,7 +256,7 @@ export class PlaywrightPage implements WebSession {
       case 'click':
         return click(session, command, call)
       case 'fill':
-        return isSecretFill(command) ? fillSecret(session, command, call) : fill(session, command, call)
+        return isSecretFill(command) ? fillSecret(session, command, call) : guardedPlainFill(session, command, call)
       case 'tap':
       case 'hover':
       case 'press':
