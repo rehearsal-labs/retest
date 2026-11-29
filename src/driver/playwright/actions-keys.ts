@@ -14,7 +14,7 @@ import { describeLocator } from '../../protocol/locator.ts'
 import { describeOptionChoice, describeOptionChoices, optionChoicesProblem } from '../../protocol/option-choices.ts'
 import { s } from '../../protocol/schema.ts'
 import { shorten } from '../../protocol/text.ts'
-import { awaitReady, deliver, endWatch, findOne, nextPause, pageFactsNow, readOrNothing, readPageView, sentFailure, startWatch, watchedSchema } from './actions.ts'
+import { awaitReady, deliver, endWatch, findOne, nextPause, pageFactsNow, readOrNothing, readPageView, sentFailure, settleAfterInput, startWatch, watchedSchema } from './actions.ts'
 import { notReady, stillOpening, unfit } from './actions-failures.ts'
 import { readInPlaywrightWorld } from './actions-world.ts'
 
@@ -68,11 +68,11 @@ export async function press(session: PageSession, command: Extract<BrowserComman
   return failure === undefined ? { ok: true, kind: 'press', page: found.page } : { ok: false, failure }
 }
 
-// One key, then one read of the page, so a navigation the key set off, as Enter in a form does, begins while the key is
-// still the command's input, as Playwright's own actions wait for the navigations they schedule.
+// One key, then a moment for a navigation the key set off, as Enter in a form does, to begin while the key is still
+// the command's input.
 async function keyThenSettle(session: PageSession, key: Key, call: Call): Promise<void> {
   await call.within(sendKey(session.page.keyboard, key))
-  await readPageView(session, call).catch(() => undefined)
+  await settleAfterInput(session, call)
 }
 
 // A key for the page's keyboard goes to whatever holds the focus, once no other document is on its way. A key the
@@ -164,6 +164,7 @@ export async function select(session: PageSession, command: Extract<BrowserComma
         await call.within(sendKey(session.page.keyboard, key))
         const labels = (await peekWatch(session, watch))?.selections.at(-1)
         if (labels !== undefined) heldAt.labels = labels
+        await settleAfterInput(session, call)
       })
       const failure = await sentFailure(session, call, sent, { action, input, located: found.locator })
       if (failure !== undefined) return { ok: false, failure: index === 0 ? failure : typedSome(failure, index, plan.keys.length) }
@@ -174,7 +175,9 @@ export async function select(session: PageSession, command: Extract<BrowserComma
     stopListening()
     if (!typed) await endWatch(session, watch)
   }
-  const last = await awaitSelection(found.locator, command.choices, call)
+  // Every Space toggles one option, and a typed choice changes the select once at least, each with a change event.
+  const changes = Math.max(1, plan.keys.filter((planned) => planned.key === 'Space' || planned.key === ' ').length)
+  const last = await awaitSelection(found.locator, command.choices, call, async () => ((await peekWatch(session, watch))?.changed ?? changes) >= changes)
   const heard = await endWatch(session, watch)
   if (last === 'selected') return { ok: true, kind: 'select', changed: true, page: found.page }
   // A select its own change took off the page held, as that change arrived, what it was asked to.
@@ -284,13 +287,16 @@ function typedSome(failure: Failure, sent: number, of: number): Failure {
 }
 
 // Retest never types again: a select that took the keys is read until it holds the options asked for, or the time
-// runs out. Gives 'selected', the labels the select held at the last read, or 'lost' when no single select was there.
-async function awaitSelection(locator: Locator, choices: readonly OptionChoiceRecord[], call: Call): Promise<'selected' | 'lost' | readonly string[]> {
+// runs out, and is judged only once its own changes have arrived (`changed`), so a page whose change puts another
+// option back is read after it did. Gives 'selected', the labels the select held at the last read, or 'lost' when no
+// single select was there.
+async function awaitSelection(locator: Locator, choices: readonly OptionChoiceRecord[], call: Call, changed: () => Promise<boolean>): Promise<'selected' | 'lost' | readonly string[]> {
   let last: 'lost' | readonly string[] = 'lost'
   for (let attempt = 0; ; attempt += 1) {
     const finalRead = call.deadline.reached
+    const arrived = finalRead || (await changed())
     const read = await readOrNothing(locator, { read: 'selection', choices }, selectionSchema, call)
-    if (read?.status === 'selected') return 'selected'
+    if (read?.status === 'selected' && arrived) return 'selected'
     last = read === undefined || read.status === 'lost' ? 'lost' : read.selected
     if (finalRead) return last
     await call.pause(nextPause(attempt))

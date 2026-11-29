@@ -397,15 +397,25 @@ function isGoneOrMany(error: unknown): boolean {
 }
 
 /** What a watch answers. */
-export const watchedSchema: Schema<{ known: boolean; dragStarted: boolean; changes: { name: string; size: number; type?: string }[][]; selections: string[][] }> = s.object({
+export const watchedSchema: Schema<{ known: boolean; dragStarted: boolean; changes: { name: string; size: number; type?: string }[][]; selections: string[][]; changed: number }> = s.object({
   known: s.boolean(),
   dragStarted: s.boolean(),
   changes: s.array(s.array(s.object({ name: s.string(), size: s.number({ integer: true, min: 0 }), type: s.optional(s.string()) }))),
   selections: s.array(s.array(s.string())),
+  changed: s.number({ integer: true, min: 0 }),
 })
 
-/** What a watch heard: whether an HTML drag began, and what its element held at each of its own changes. */
-export type Watched = { readonly known: boolean; readonly dragStarted: boolean; readonly changes: readonly (readonly { readonly name: string; readonly size: number; readonly type?: string }[])[]; readonly selections: readonly (readonly string[])[] }
+/**
+ * What a watch heard: whether an HTML drag began, the files its input held at each of its own changes, and for a
+ * select the options it held at each of its own inputs and changes, and how many changes.
+ */
+export type Watched = {
+  readonly known: boolean
+  readonly dragStarted: boolean
+  readonly changes: readonly (readonly { readonly name: string; readonly size: number; readonly type?: string }[])[]
+  readonly selections: readonly (readonly string[])[]
+  readonly changed: number
+}
 
 /**
  * Starts a watch on the one element `locator` finds, which listens apart from the page's scripts and stops nothing,
@@ -422,8 +432,21 @@ export async function endWatch(session: PageSession, token: string): Promise<Wat
   try {
     return await readInPlaywrightWorld({ page: session.page }, { read: 'watched', token }, watchedSchema, explainingMs)
   } catch {
-    return { known: false, dragStarted: false, changes: [], selections: [] }
+    return { known: false, dragStarted: false, changes: [], selections: [], changed: 0 }
   }
+}
+
+// How long a key waits, at most, for a navigation it set off to begin, as Enter in a form sets one off a moment after
+// the key, so the navigation is the key's.
+const settleMs = 50
+
+/**
+ * Waits, within the call's time, until the page begins to open another document or `settleMs` pass, whichever comes
+ * first: what Playwright's own actions do for the navigations they schedule, for input sent through its keyboard.
+ */
+export async function settleAfterInput(session: PageSession, call: Call): Promise<void> {
+  const until = performance.now() + settleMs
+  while (session.navigation.opening() === undefined && performance.now() < until && !call.deadline.reached) await call.pause(10)
 }
 
 const pageViewSchema = s.object({

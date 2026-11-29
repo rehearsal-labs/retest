@@ -44,7 +44,7 @@ export async function dragTo(session: PageSession, command: Extract<BrowserComma
   const input: GuardedInput = { kind: 'pointer', action: 'dragTo', target: from.locator }
   const sent = await deliver(session, call, input, 'dragTo', (limits) => from.locator.dragTo(to.locator, { ...limits, steps: command.steps ?? defaultDragSteps }))
   const heard = await endWatch(session, watch)
-  const through: DragThrough = heard.dragStarted ? 'drag-events' : 'mouse'
+  const through: DragThrough = (sent.reading.dragEvents ?? heard.dragStarted) ? 'drag-events' : 'mouse'
   const stopped = guardFailure(action, input, sent.reading, sent.sent.ok)
   if (sent.sent.ok && stopped === undefined) return { ok: true, kind: 'dragTo', through, page: ends.page }
   if (call.inputSent && session.lost() === undefined) await letGo(session, through)

@@ -20,6 +20,11 @@ import type { PageSession } from './session.ts'
 //   naming what is at the point, when a frame of another document took it: Playwright reads hearing nothing as done
 //   (`setupHitTargetInterceptor` in its injected script, for "some <iframe> overlays the element from another frame"),
 //   so the action's outcome is unknown, never a pass (browser-actions, the covering frame).
+// - `dragEvents`: for a drag, whether the page began an HTML drag, which the browser's drag events carried. The guard
+//   hears `dragstart` before any listener of the page, so it hears it even on a page that stops every `dragstart` from
+//   going further; until it does, a watch in Playwright's utility world listens, after the page's own listeners.
+// - A drag's release the guard stopped fails the drag whatever Playwright answered, since Playwright never sends a
+//   drag's release again: the drop did not reach the target.
 // - `armed`: false when the guard was not in place, as on a document that called `document.open()` (decision D28).
 
 /** One input as the guard is armed for it. `target` is the element named; a key for the page's keyboard names none. */
@@ -41,6 +46,7 @@ export type GuardReading = {
   readonly stopped: readonly StoppedInput[]
   readonly reachedDocument?: boolean
   readonly at?: string
+  readonly dragEvents?: boolean
 }
 
 /** How one guarded input went: what Playwright answered or threw, and what the guard saw. */

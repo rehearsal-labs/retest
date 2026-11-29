@@ -71,7 +71,8 @@ export function notReady(action: string, check: Check, covering: string | null, 
  */
 export function guardFailure(action: string, input: GuardedInput, reading: GuardReading, done: boolean): Failure | undefined {
   const last = reading.stopped.at(-1)
-  if (last !== undefined && (input.kind !== 'pointer' || !done)) return stoppedFailure(action, input, last.event, last.element)
+  const dropStopped = input.kind === 'pointer' && input.action === 'dragTo' && last !== undefined && releaseEvents.includes(last.event)
+  if (last !== undefined && (input.kind !== 'pointer' || !done || dropStopped)) return stoppedFailure(action, input, last.event, last.element)
   if (input.kind === 'pointer' && done && reading.reachedDocument === false) {
     const at = reading.at ?? 'another document'
     const named = action.replace(/^\S+ /, '')
@@ -83,6 +84,9 @@ export function guardFailure(action: string, input: GuardedInput, reading: Guard
   }
   return undefined
 }
+
+// The events of a press's release, and of a drag's drop.
+const releaseEvents: readonly string[] = ['pointerup', 'mouseup', 'touchend', 'drop', 'dragend']
 
 function stoppedFailure(action: string, input: GuardedInput, event: string, element: string): Failure {
   if (input.kind === 'pointer') {

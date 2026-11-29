@@ -271,29 +271,34 @@ const engineSource = String.raw`(() => {
   const watch = (root, token) => {
     const kept = watches()
     if (kept.has(token)) return { armed: true }
-    const seen = { drags: [], changes: [], selections: [] }
+    const seen = { drags: [], changes: [], selections: [], changed: 0 }
     const target = root.nodeType === 9 ? null : withLabel(root)
     const onDrag = (event) => {
       if (event.isTrusted) seen.drags.push(event)
     }
     // What the element held as each of its own changes arrived: a select's options, or a file input's files.
+    // A select is heard at its input, which comes with the key that changed it, and again at its change.
     const onChange = (event) => {
       if (target === null || event.target !== target) return
-      if (named(target, 'select')) seen.selections.push([...target.selectedOptions].map((option) => option.label))
-      else if (event.isTrusted) seen.changes.push(fileList(target))
+      if (named(target, 'select')) {
+        seen.selections.push([...target.selectedOptions].map((option) => option.label))
+        if (event.type === 'change') seen.changed += 1
+      } else if (event.isTrusted && event.type === 'change') seen.changes.push(fileList(target))
     }
     window.addEventListener('dragstart', onDrag, true)
+    window.addEventListener('input', onChange, true)
     window.addEventListener('change', onChange, true)
     kept.set(token, { seen, stop: () => {
       window.removeEventListener('dragstart', onDrag, true)
+      window.removeEventListener('input', onChange, true)
       window.removeEventListener('change', onChange, true)
     } })
     return { armed: true }
   }
   const heard = (token) => {
     const kept = watches().get(token)
-    if (kept === undefined) return { known: false, dragStarted: false, changes: [], selections: [] }
-    return { known: true, dragStarted: kept.seen.drags.some((event) => !event.defaultPrevented), changes: kept.seen.changes, selections: kept.seen.selections }
+    if (kept === undefined) return { known: false, dragStarted: false, changes: [], selections: [], changed: 0 }
+    return { known: true, dragStarted: kept.seen.drags.some((event) => !event.defaultPrevented), changes: kept.seen.changes, selections: kept.seen.selections, changed: kept.seen.changed }
   }
   // A field Retest focused in an earlier task, as it stands once the page's own listeners of that focus have run: the
   // element that holds the focus now when it is another, or its whole text selected, so the text that follows
@@ -315,10 +320,10 @@ const engineSource = String.raw`(() => {
   }
   const watched = (token) => {
     const kept = watches().get(token)
-    if (kept === undefined) return { known: false, dragStarted: false, changes: [], selections: [] }
+    if (kept === undefined) return { known: false, dragStarted: false, changes: [], selections: [], changed: 0 }
     kept.stop()
     watches().delete(token)
-    return { known: true, dragStarted: kept.seen.drags.some((event) => !event.defaultPrevented), changes: kept.seen.changes, selections: kept.seen.selections }
+    return { known: true, dragStarted: kept.seen.drags.some((event) => !event.defaultPrevented), changes: kept.seen.changes, selections: kept.seen.selections, changed: kept.seen.changed }
   }
   const pageView = () => {
     const view = viewport()
