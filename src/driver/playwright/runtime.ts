@@ -23,7 +23,7 @@ import { Call } from './call.ts'
 import { closedReason, connectionEnded, failureFromPlaywright, isTimeout, navigationErrorText, playwrightErrorText } from './errors.ts'
 import { loadPlaywright, playwrightVersion, quietPlaywright } from './library.ts'
 import { contextRefusal } from './runtime-context.ts'
-import { firefoxPreferences } from './runtime-firefox.ts'
+import { firefoxPreferences, firstSaveWaitMs, firstSessionSave } from './runtime-firefox.ts'
 import { keepBrowserOutput } from './runtime-output.ts'
 import { readPageText, registerPageReading } from './runtime-page-text.ts'
 
@@ -121,6 +121,10 @@ export async function startBrowser(options: PlaywrightLaunch, timeoutMs: number,
   try {
     const browser = await type.connect(server.wsEndpoint(), { timeout: budget.commandTimeoutMs })
     const reading = await readBrowser(browser, options.engine, budget)
+    // The page that reading opened and closed set off Firefox's first session save; every later one waits out the run.
+    if (options.engine === 'firefox' && !(await firstSessionSave(child.spawnargs, Math.min(firstSaveWaitMs, budget.remainingMs)))) {
+      note(`Firefox's session store made no first save within ${firstSaveWaitMs} ms of the launch, so a later save could write the addresses of pages a test closed into its profile.`)
+    }
     const executablePath = options.executablePath ?? type.executablePath()
     note(`Retest started ${reading.product} ${reading.version} on the Playwright driver, Playwright ${playwrightVersion}, as process ${pid}.`)
     return new PlaywrightBrowser({ engine: options.engine, server, browser, pid, executablePath, note, opener, ...reading })
@@ -236,8 +240,10 @@ export class PlaywrightBrowser implements WebRuntime {
 
   /**
    * Closes the browser and ends its process group: Playwright's own close first, which ends the browser and removes its
-   * profile, then every process left in the group. Waits up to `closeGraceMs` for the group to go, however small the
-   * budget is. A second call waits for the first.
+   * profile, then every process left in the group. Firefox is ended at once instead of asked to quit: as it quits it
+   * writes its session, the addresses of the pages it was closing among it on Linux and Windows, into its profile
+   * (R1, runtime-firefox.ts), and a test browser has nothing to save. Waits up to `closeGraceMs` for the group to go,
+   * however small the budget is. A second call waits for the first.
    */
   close(timeoutMs: number): Promise<void> {
     this.#closing ??= this.#close(timeoutMs)
@@ -247,8 +253,9 @@ export class PlaywrightBrowser implements WebRuntime {
   async #close(timeoutMs: number): Promise<void> {
     this.#closeRequested = true
     const budget = new Deadline(timeoutMs)
-    await settledWithin(this.#browser.close(), budget.remainingMs)
-    const closed = await settledWithin(this.#server.close(), budget.remainingMs)
+    const graceful = this.#engine !== 'firefox'
+    if (graceful) await settledWithin(this.#browser.close(), budget.remainingMs)
+    const closed = graceful ? await settledWithin(this.#server.close(), budget.remainingMs) : 'ended'
     if (closed !== 'done') await settledWithin(this.#server.kill(), closeGraceMs)
     endGroup(this.pid)
     const ended = await groupEnded(this.pid, closeGraceMs)
