@@ -361,9 +361,9 @@ const nativeSelect = '<select aria-label="Native choice"><option>Native one</opt
 // Where WebKit builds another page than Chromium from the same markup, so Playwright's one engine answers otherwise:
 // a field kind Playwright's WebKit build for the system lacks is a text field, and with its list a combobox.
 const fieldKinds: readonly { readonly platform: NodeJS.Platform; readonly kinds: readonly (readonly [number, string])[] }[] = [
-  { platform: 'darwin', kinds: [[35, 'month']] },
+  { platform: 'darwin', kinds: [[35, 'month'], [36, 'week']] },
   { platform: 'linux', kinds: [[36, 'week']] },
-  { platform: 'win32', kinds: [[32, 'date'], [33, 'time'], [34, 'datetime-local'], [35, 'month'], [37, 'colour']] },
+  { platform: 'win32', kinds: [[32, 'date'], [33, 'time'], [34, 'datetime-local'], [35, 'month'], [36, 'week'], [37, 'colour']] },
 ]
 const webKitPages: readonly EngineDifference[] = fieldKinds.flatMap(({ platform, kinds }) =>
   kinds.flatMap(([page, kind]) => {
