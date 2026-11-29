@@ -425,7 +425,10 @@ const guardSource = String.raw`function createGuard(P, reportName) {
   // A select armed with a report name tells Retest's own process the options it holds at each of its own input and
   // change events, as one console message under that name, which no page script can know. The message reaches Retest
   // even when the select's change sends the page on to another document before any read could ask (lane B2).
-  const reportChoice = (armed, type) => {
+  const reportChoice = (armed, type, event) => {
+    // The window and the select itself can both hear one event; it is told once.
+    if (armed.reportedEvent === event) return
+    armed.reportedEvent = event
     try {
       if (!isA(armed.element, P.selectPrototype)) return
       const options = apply(P.selectedOptions, armed.element, [])
@@ -435,12 +438,20 @@ const guardSource = String.raw`function createGuard(P, reportName) {
       apply(P.consoleDebug, P.consoleObject, [reportName + armed.report + ':' + type + ':' + labels + ']'])
     } catch (error) {}
   }
+  // A select inside a shadow root keeps its change event inside that root, where the window never hears it, so a select
+  // armed with a report name is listened to on itself too, always with this one listener, which the browser adds once.
+  const onChoice = (event) => {
+    if (event.isTrusted !== true) return
+    const armed = state.armed
+    if (armed === null || armed.report === null || targetOf(event) !== armed.element) return
+    reportChoice(armed, apply(P.eventType, event, []), event)
+  }
   const onEvent = (event) => {
     if (event.isTrusted !== true) return
     const type = apply(P.eventType, event, [])
     const target = targetOf(event)
     const armed = state.armed
-    if (armed !== null && armed.report !== null && (type === 'input' || type === 'change') && target === armed.element) reportChoice(armed, type)
+    if (armed !== null && armed.report !== null && (type === 'input' || type === 'change') && target === armed.element) reportChoice(armed, type, event)
     if (armed === null || !has(armed.events, type)) {
       if (!isTyping(event, type)) return
       stop(event)
@@ -570,8 +581,13 @@ const guardSource = String.raw`function createGuard(P, reportName) {
       stopped: 0,
       erasedAtArm: state.erased,
       report: typeof field(request, 'report') === 'string' ? field(request, 'report') : null,
+      reportedEvent: null,
     }
     state.armed = armed
+    if (armed.report !== null) {
+      apply(P.addEventListener, element, ['input', onChoice, listenerOptions()])
+      apply(P.addEventListener, element, ['change', onChoice, listenerOptions()])
+    }
     if (typingAction && field(request, 'focus') === true) {
       apply(P.focus, element, [])
       if (action === 'fill') selectAll(element)
