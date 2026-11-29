@@ -3,8 +3,9 @@ import type { EmptyStep, LocatorRecipe, LocatorStep } from '../../protocol/locat
 import type { PageFacts } from '../../protocol/page-facts.ts'
 import type { Call } from './call.ts'
 import type { AnswerFlags, EngineAnswer } from './finders-engine.ts'
-import type { Locator, Page } from './library.ts'
+import type { Frame, Locator, Page, Request } from './library.ts'
 import type { FinderScope, LocatedStep } from './locators.ts'
+import type { PageSession } from './session.ts'
 import { pageFactsOf } from '../../browser/document-facts.ts'
 import { describeFrames, describeStep, everyStep, frameLocator, stringLiteral } from '../../protocol/locator.ts'
 import { Refusal } from './errors.ts'
@@ -48,7 +49,7 @@ export function pageOfAnswer(answer: EngineAnswer): PageFacts {
  * is refused at once, by a `Refusal` the command words.
  */
 export type FramePath =
-  | { readonly found: true; readonly scope: FinderScope<Locator>; readonly hidden: boolean; readonly page: PageFacts | undefined }
+  | { readonly found: true; readonly scope: FinderScope<Locator>; readonly hidden: boolean; readonly page: PageFacts | undefined; readonly documents: readonly string[] }
   | { readonly found: false; readonly empty: EmptyStep; readonly page: PageFacts | undefined }
 
 export async function enterFrames(page: Page, recipe: LocatorRecipe, call: Call): Promise<FramePath> {
@@ -56,10 +57,13 @@ export async function enterFrames(page: Page, recipe: LocatorRecipe, call: Call)
   let scope: FinderScope<Locator> = page
   let hidden = false
   let shownPage: PageFacts | undefined
+  // The address of each frame's document on the way, as the look of the frame inside it read it.
+  const documents: string[] = []
   for (const [place, frame] of path.entries()) {
     const built = buildSteps(scope, frameLocator(frame, recipe))
     const answer = await lookOnce(scope, [{ kept: built.locator, steps: built.steps }], { frameCheck: true }, call)
     if (place === 0) shownPage = pageOfAnswer(answer)
+    else documents.push(answer.page.href)
     const [read] = answer.reads
     if (read === undefined) throw new Error('The look engine answered no read for a frame')
     const named = describeFrames(path.slice(0, place + 1), recipe.dialect).slice(0, -1)
@@ -75,7 +79,72 @@ export async function enterFrames(page: Page, recipe: LocatorRecipe, call: Call)
     hidden ||= !facts.visible
     scope = built.locator.contentFrame()
   }
-  return { found: true, scope, hidden, page: shownPage }
+  return { found: true, scope, hidden, page: shownPage, documents }
+}
+
+/**
+ * The navigations of a page's frames that are on their way, as Playwright tells them: from a frame's navigation request
+ * until the frame commits a document, the request ends, or the frame goes. The main frame's are the navigation lane's.
+ */
+export class FrameNavigations {
+  readonly #pending = new Map<Request, Frame>()
+
+  constructor(page: Page, onListenerError: (error: unknown) => void) {
+    const guarded = <T>(listener: (value: T) => void) => (value: T): void => {
+      try {
+        listener(value)
+      } catch (error) {
+        onListenerError(error)
+      }
+    }
+    const ended = guarded((request: Request) => this.#pending.delete(request))
+    const settled = guarded((frame: Frame) => {
+      for (const [request, asked] of this.#pending) if (asked === frame) this.#pending.delete(request)
+    })
+    page.on('request', guarded((request: Request) => this.#requested(request)))
+    page.on('requestfinished', ended)
+    page.on('requestfailed', ended)
+    page.on('framenavigated', settled)
+    page.on('framedetached', settled)
+  }
+
+  /** The address a frame now showing one of `documents` is on its way to, or undefined while none is. */
+  openingIn(documents: readonly string[]): string | undefined {
+    const shown = new Set(documents.map(withoutFragment))
+    for (const [request, frame] of this.#pending) if (shown.has(withoutFragment(frame.url()))) return request.url()
+    return undefined
+  }
+
+  #requested(request: Request): void {
+    if (!request.isNavigationRequest()) return
+    let frame: Frame
+    try {
+      frame = request.frame()
+    } catch {
+      // A request with no frame, as a service worker's, opens no frame's document.
+      return
+    }
+    if (frame.parentFrame() !== null) this.#pending.set(request, frame)
+  }
+}
+
+const frameNavigations = new WeakMap<PageSession, FrameNavigations>()
+
+/**
+ * The navigations of the page's frames, followed from the first look into a frame of the page on. A frame navigation
+ * that set off before that look is not known.
+ */
+export function frameNavigationsOf(session: PageSession): FrameNavigations {
+  const known = frameNavigations.get(session)
+  if (known !== undefined) return known
+  const made = new FrameNavigations(session.page, session.onListenerError)
+  frameNavigations.set(session, made)
+  return made
+}
+
+function withoutFragment(address: string): string {
+  const hash = address.indexOf('#')
+  return hash === -1 ? address : address.slice(0, hash)
 }
 
 /**
@@ -83,6 +152,9 @@ export async function enterFrames(page: Page, recipe: LocatorRecipe, call: Call)
  * step and it matched nothing, which the count of none already says, as the old drivers' looks leave it out.
  */
 export async function firstEmptyStep(steps: readonly LocatedStep[], call: Call): Promise<EmptyStep | undefined> {
+  // A single step with no pick that matched nothing says no more than the count of none.
+  const [only] = steps
+  if (steps.length === 1 && only?.pick === undefined) return undefined
   for (const [index, step] of steps.entries()) {
     const kept = await call.within(step.kept.count())
     if (kept > 0) continue

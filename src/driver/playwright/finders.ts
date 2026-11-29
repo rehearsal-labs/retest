@@ -18,7 +18,7 @@ import { Call } from './call.ts'
 import { connectionEnded, failureFromPlaywright, isBetweenDocuments, Refusal } from './errors.ts'
 import { changeCountOf, noteChanges, waitAfter } from './finders-changes.ts'
 import { movedRefusal, pinnedKey } from './finders-identity.ts'
-import { enterFrames, firstEmptyStep, lookOnce, pageOfAnswer, unreadableSelector } from './finders-look.ts'
+import { enterFrames, firstEmptyStep, frameNavigationsOf, lookOnce, pageOfAnswer, unreadableSelector } from './finders-look.ts'
 import { buildSteps, locate } from './locators.ts'
 
 // Lane B1, looks and finders: how one step of a recipe becomes a Playwright finder, frames, shadow roots, whole-text
@@ -60,8 +60,22 @@ export function stepFinder<L>(scope: FinderScope<L>, step: LocatorStep, dialect:
     case 'text':
       return withText(step.text, step.exact, dialect, (text, exact) => (exact === undefined ? scope.getByText(text) : scope.getByText(text, { exact })))
     case 'placeholder':
+      if (dialect !== 'playwright' && typeof step.text === 'string') return scope.getByPlaceholder(spacedPattern(step.text, step.exact !== false))
       return withText(step.text, step.exact, dialect, (text, exact) => (exact === undefined ? scope.getByPlaceholder(text) : scope.getByPlaceholder(text, { exact })))
   }
+}
+
+/**
+ * A placeholder as Retest matches text: the ends trimmed and each run of whitespace read as one space, whole and
+ * case-sensitive, or with `exact: false` any part in any case. Playwright's own placeholder finder compares the attribute
+ * as written, spaces and all, so the text is given to it as a pattern that reads spaces as Retest does.
+ *
+ * @example spacedPattern('Search everything', true) // /^\s*Search\s+everything\s*$/
+ */
+export function spacedPattern(text: string, exact: boolean): RegExp {
+  const words = text.trim().split(/\s+/).map((word) => word.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&'))
+  const joined = words.join('\\s+')
+  return exact ? new RegExp(`^\\s*${joined}\\s*$`) : new RegExp(joined, 'i')
 }
 
 /**
@@ -101,8 +115,16 @@ export type Look = { readonly observation: Observation; readonly page: PageFacts
 /** One recipe a look reads, located. */
 type Read = { readonly located: Extract<Located, { ok: true }>; readonly recipe: LocatorRecipe }
 
-/** What one look at several recipes read: an observation and keys for each, the page, and its change count. */
-type Looked = { readonly reads: readonly { readonly observation: Observation; readonly keys: readonly string[] }[]; readonly page: PageFacts; readonly changes?: number }
+/**
+ * What one look at several recipes read: an observation and keys for each, the page, its change count, and for a look
+ * inside frames the address of each frame's document it read on the way.
+ */
+type Looked = {
+  readonly reads: readonly { readonly observation: Observation; readonly keys: readonly string[] }[]
+  readonly page: PageFacts
+  readonly changes?: number
+  readonly documents?: readonly string[]
+}
 
 /**
  * Reads a located recipe's matches once, in one task of the page, with the page's address and title. Waits only while
@@ -155,6 +177,13 @@ async function lookAt(session: PageSession, reads: readonly Read[], keyed: boole
     // A navigation that began or committed while the look ran may have let it read the document being left.
     if (session.navigation.opening() !== undefined) continue
     if (navigated && !call.deadline.reached) continue
+    // A frame on the path that is on its way to another document holds the look as the main frame does.
+    const leaving = value.documents === undefined ? undefined : frameNavigationsOf(session).openingIn(value.documents)
+    if (leaving !== undefined) {
+      if (call.deadline.reached) return { ok: false, failure: unreadWhileOpening(described, leaving, call) }
+      await call.pause(retryPauseMs)
+      continue
+    }
     return { ok: true, value }
   }
 }
@@ -165,7 +194,10 @@ async function readOnce(session: PageSession, reads: readonly Read[], framed: bo
   let scope: FinderScope<Locator> = session.page
   let hidden = false
   let page: PageFacts | undefined
+  let documents: string[] = []
   if (framed) {
+    // Follows the page's frames from this look on, so a frame that sets off from now is known to the check below.
+    frameNavigationsOf(session)
     const path = await enterFrames(session.page, first.recipe, call)
     if (!path.found) {
       const unseen = (): { observation: Observation; keys: string[] } => ({ observation: { ...emptyObservation(), emptyStep: path.empty }, keys: [] })
@@ -174,6 +206,7 @@ async function readOnce(session: PageSession, reads: readonly Read[], framed: bo
     scope = path.scope
     hidden = path.hidden
     page = path.page
+    documents = [...path.documents]
   }
   const targets: LookTarget[] = reads.map(({ located }) => ({ kept: located.steps.at(-1)?.kept ?? located.locator, steps: located.steps }))
   const answer = await lookOnce(scope, targets, { keyed, frameHidden: hidden }, call)
@@ -184,7 +217,7 @@ async function readOnce(session: PageSession, reads: readonly Read[], framed: bo
     const empty = read.count === 0 ? await firstEmptyStep(target.steps, call) : undefined
     observed.push({ observation: observationOf(read, empty === undefined ? {} : { emptyStep: empty }), keys: read.keys ?? [] })
   }
-  if (framed) return { reads: observed, page: page ?? (await pageFacts(session, call)) }
+  if (framed) return { reads: observed, page: page ?? (await pageFacts(session, call)), documents: [...documents, answer.page.href] }
   return { reads: observed, page: pageOfAnswer(answer), changes: noteChanges(session, answer) }
 }
 

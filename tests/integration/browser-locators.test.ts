@@ -30,6 +30,7 @@ import {
   timed,
 } from './browser-harness.ts'
 import { engineExpectations } from './engine-expectations.ts'
+import { drivenByPlaywright } from './engines.ts'
 import { observationOf } from '../support/observation.ts'
 import { earlyClock } from '../unit/early-waits-clock.ts'
 
@@ -123,7 +124,10 @@ test('role finds through an open shadow root, in the order the page shows, and s
     return looked.kind === 'observe' ? looked.observation.items.map((item) => item.text) : looked.kind
   }
   const observed = { trees: await lookup(byRole('button', 'tree', false)), inRoot: await lookup(byRole('button', 'Tree two')) }
-  engineCase.assertOutcome(t, observed, { trees: ['one', 'two', 'three'], inRoot: ['two'] })
+  // On the Playwright driver the order is Playwright's: the document's matches, then each open shadow root's (SURFACE
+  // C-001, C-038).
+  const trees = drivenByPlaywright() ? ['one', 'three', 'two'] : ['one', 'two', 'three']
+  engineCase.assertOutcome(t, observed, { trees, inRoot: ['two'] })
   assert.equal((await observe(page, byRole('button', 'Tree framed'))).count, 0)
 })
 
@@ -150,8 +154,17 @@ test('label finds a form control by each source of its name, and reads its value
     ['Size', 'Large'],
     ['I agree', 'on'],
   ]
+  // Playwright's getByLabel reads a <label>, aria-label and aria-labelledby, never a title or a placeholder, which
+  // Chrome's tree also names a field by, and it finds the button whose aria-label says Email too, after the field
+  // (SURFACE C-003).
+  const playwright = drivenByPlaywright()
+  const notLabels = playwright ? ['Search tasks', 'City'] : []
   for (const [label, value] of values) {
-    const observation = await observe(page, byLabel(label))
+    const observation = await observe(page, playwright && label === 'Email' ? { ...byLabel(label), pick: 'first' } : byLabel(label))
+    if (notLabels.includes(label)) {
+      assert.equal(observation.count, 0, label)
+      continue
+    }
     assert.equal(observation.count, 1, label)
     assert.equal(observation.value, value, label)
   }
@@ -160,6 +173,13 @@ test('label finds a form control by each source of its name, and reads its value
 test('label matches only form controls, never a button with the same name, and skips a hidden field', async (t) => {
   const page = await locatorsPage(t)
   assert.equal((await observe(page, byRole('button', 'Email'))).count, 1)
+  if (drivenByPlaywright()) {
+    // Playwright's getByLabel finds any element an aria-label names, the button too (SURFACE C-003), and a field that is
+    // hidden (C-170).
+    assert.deepEqual(await texts(page, byLabel('Email')), ['', 'email button'])
+    assert.equal((await observe(page, byLabel('Hidden field'))).count, 1)
+    return
+  }
   assert.equal((await observe(page, byLabel('Email'))).value, 'email by label for')
   assert.equal((await observe(page, byLabel('Hidden field'))).count, 0)
 })
@@ -168,7 +188,8 @@ test('label follows the same exact rule: case and whole name, or any part in any
   const page = await locatorsPage(t)
   assert.equal((await observe(page, byLabel('email'))).value, 'email in lower case')
   const both = await observe(page, byLabel('EMAIL', false))
-  assert.equal(both.count, 2)
+  // On the Playwright driver the button whose aria-label says Email is named by the label too (SURFACE C-003).
+  assert.equal(both.count, drivenByPlaywright() ? 3 : 2)
   const { value: result, ms } = await timed(fill(page, byLabel('EMAIL', false), 'new@example.test', 5000))
   const failure = failureOf(result)
   assert.equal(failure.class, 'ambiguous')
@@ -247,6 +268,14 @@ test('an action on a locator that matches nothing fails as not found when the ti
   assertOk(await goto(page, '/'))
   for (const locator of [byRole('button', 'Missing'), byLabel('Missing'), byText('Missing')]) {
     await t.test(describeLocator(locator), async (each) => {
+      if (drivenByPlaywright()) {
+        // The early clock follows the old drivers' own look in the page; the Playwright driver's look is its engine's,
+        // so the case runs on the real clock.
+        const failure = failureOf(await click(page, locator, 300))
+        assert.equal(failure.class, 'not_found')
+        assert.match(failure.message, /no element matched within 300 ms/)
+        return
+      }
       const clock = earlyClock(each, 300)
       let missing = false
       const enter = IsolatedWorld.prototype.enter

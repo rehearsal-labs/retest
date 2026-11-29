@@ -28,6 +28,12 @@ function answerOf(result: CommandResult): Answer {
 /** One table: the pages, by their place, and the lookups of each. */
 export type RoleTable = { readonly url: string; readonly pages: number; readonly lookups: (page: number) => readonly LocatorRecipe[]; readonly html: (page: number) => string }
 
+/**
+ * A lookup Playwright answers otherwise on another engine than on Chromium, because the page that engine builds differs,
+ * by its page's place in the table and the lookup, and why, in one sentence.
+ */
+export type EngineDifference = { readonly page: number; readonly lookup: string; readonly reason: string }
+
 async function opened(t: TestContext, browser: OwnedBrowser): Promise<OwnedPage> {
   t.after(() => browser.close(closeMs))
   const page = await browser.newPage({}, setupMs)
@@ -58,12 +64,13 @@ async function answersOn(page: OwnedPage, table: RoleTable): Promise<Answer[][]>
  * Every lookup of every page of `table` on the Playwright driver: `engine` answers each as Playwright's Chromium does,
  * and refuses none; each lookup whose count differs from Chrome's own tree is written down, with both counts.
  */
-export async function playwrightRoleTable(t: TestContext, engine: 'firefox' | 'webkit', table: RoleTable): Promise<void> {
+export async function playwrightRoleTable(t: TestContext, engine: 'firefox' | 'webkit', table: RoleTable, differences: readonly EngineDifference[]): Promise<void> {
   const { tree, chromium, other } = await threeBrowsers(t, engine)
   const before = await answersOn(tree, table)
   const onChromium = await answersOn(chromium, table)
   const onOther = await answersOn(other, table)
   const apart: string[] = []
+  const declared = new Set(differences.map((difference) => `${difference.page} ${difference.lookup}`))
   const changed: string[] = []
   let lookups = 0
   for (let index = 0; index < table.pages; index += 1) {
@@ -74,11 +81,13 @@ export async function playwrightRoleTable(t: TestContext, engine: 'firefox' | 'w
       const chromiumAnswer = onChromium[index]?.[at]
       const otherAnswer = onOther[index]?.[at]
       assert.ok(chromiumAnswer !== undefined && 'count' in chromiumAnswer, `Playwright's Chromium answers ${where}: ${JSON.stringify(chromiumAnswer)}`)
-      if (otherAnswer === undefined || !('count' in otherAnswer) || otherAnswer.count !== chromiumAnswer.count) apart.push(`${where}: Chromium ${chromiumAnswer.count}, ${engine} ${JSON.stringify(otherAnswer)}`)
+      const alike = otherAnswer !== undefined && 'count' in otherAnswer && otherAnswer.count === chromiumAnswer.count
+      if (alike === declared.has(`${index} ${describeLocator(locator)}`)) apart.push(`${where}: Chromium ${chromiumAnswer.count}, ${engine} ${JSON.stringify(otherAnswer)}${alike ? ', declared as a difference' : ''}`)
       if (reference !== undefined && 'count' in reference && reference.count !== chromiumAnswer.count) changed.push(`${where}: Chrome's tree ${reference.count}, Playwright ${chromiumAnswer.count}`)
     }
   }
-  t.diagnostic(`${lookups} lookups in ${table.pages} pages: ${lookups - apart.length} answered alike on Playwright's Chromium and ${engine}, ${changed.length} answered otherwise than Chrome's own tree (C-001)`)
+  t.diagnostic(`${lookups} lookups in ${table.pages} pages: ${differences.length} answered otherwise on ${engine} than on Playwright's Chromium as declared, ${changed.length} answered otherwise than Chrome's own tree (C-001)`)
+  for (const difference of differences) t.diagnostic(`${engine} case ${difference.page} ${difference.lookup}: ${difference.reason}`)
   for (const line of changed) t.diagnostic(`C-001 ${line}`)
   assert.deepEqual(apart, [])
 }

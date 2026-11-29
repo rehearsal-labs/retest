@@ -3,6 +3,7 @@ import type { OwnedBrowser, OwnedPage } from '../../src/browser/contract.ts'
 import type { AriaRole } from '../../src/protocol/aria-role.ts'
 import type { CommandResult } from '../../src/protocol/commands.ts'
 import type { LocatorRecipe } from '../../src/protocol/locator.ts'
+import type { EngineDifference } from './driver-playwright-finders-roles.ts'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -357,6 +358,13 @@ const contractRefusals: readonly LocatorRecipe[] = [
 
 const nativeSelect = '<select aria-label="Native choice"><option>Native one</option><option>Native two</option></select>'
 
+// Where WebKit builds another page than Chromium from the same markup, so Playwright's one engine answers otherwise.
+const noWeek = 'Playwright's WebKit has no week field, so the input is a text field, and with its list a combobox.'
+const webKitPages: readonly EngineDifference[] = [
+  { page: 36, lookup: "getByRole('combobox')", reason: noWeek },
+  { page: 36, lookup: "getByRole('textbox')", reason: noWeek },
+]
+
 function caseAt(index: number): Case {
   const entry = allCases[index]
   if (entry === undefined) throw new Error(`The role table has no case ${index}`)
@@ -366,7 +374,7 @@ function caseAt(index: number): Case {
 if (drivenByPlaywright()) {
   test("on the Playwright driver, WebKit answers every lookup of every element kind as Playwright's Chromium does, and each lookup Chrome's own tree answered otherwise is written down", async (t) => {
     const url = await serveCases(t)
-    await playwrightRoleTable(t, 'webkit', { url, pages: allCases.length, lookups: (index) => lookupsOf(caseAt(index)), html: (index) => caseAt(index).html })
+    await playwrightRoleTable(t, 'webkit', { url, pages: allCases.length, lookups: (index) => lookupsOf(caseAt(index)), html: (index) => caseAt(index).html }, webKitPages)
   })
 
   test('on the Playwright driver, the fixed role and label contracts find their elements on WebKit, and the lookups its old driver refused are answered', async (t) => {

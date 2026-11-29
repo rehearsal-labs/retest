@@ -87,7 +87,12 @@ describe('one step of a recipe as a Playwright finder', () => {
     assert.equal(written({ by: 'role', role: 'button', name: 'Save' }), "page.getByRole('button', { name: 'Save', exact: true })")
     assert.equal(written({ by: 'text', text: 'Saved' }), "page.getByText('Saved', { exact: true })")
     assert.equal(written({ by: 'label', text: 'Title' }), "page.getByLabel('Title', { exact: true })")
-    assert.equal(written({ by: 'placeholder', text: 'Search' }), "page.getByPlaceholder('Search', { exact: true })")
+  })
+
+  test("a placeholder goes as a pattern that reads its spaces as Retest reads text, since Playwright's compares the attribute as written", () => {
+    assert.equal(written({ by: 'placeholder', text: '  Search  tasks ' }), 'page.getByPlaceholder(/^\\s*Search\\s+tasks\\s*$/)')
+    assert.equal(written({ by: 'placeholder', text: 'search', exact: false }), 'page.getByPlaceholder(/search/i)')
+    assert.equal(written({ by: 'placeholder', text: 'Search', dialect: 'playwright' }), "page.getByPlaceholder('Search', { exact: false })")
   })
 
   test('exact: false is a case-insensitive match on any part, as Playwright matches by default', () => {

@@ -5,6 +5,7 @@ import { describe, test } from 'node:test'
 import { ChangeCount } from '../../src/driver/playwright/finders-changes.ts'
 import { answerPart, changesPart, collectPart, lookEngineName, lookEngineSource, pinPart, readAnswer } from '../../src/driver/playwright/finders-engine.ts'
 import { dispatchPinned, pinnedKey } from '../../src/driver/playwright/finders-identity.ts'
+import { spacedPattern } from '../../src/driver/playwright/finders.ts'
 
 // The parts of the Playwright driver's looks that need no browser: the look engine's source and the selectors that
 // reach it, how its answer is read, the page's change count, and how a pinned command holds its own locator alone.
@@ -41,6 +42,20 @@ describe("the engine's answer", () => {
     assert.throws(() => readAnswer('not json', 1), /not JSON/)
     assert.throws(() => readAnswer(JSON.stringify({ reads: [read], page }), 2), /1 reads for 2 groups/)
     assert.throws(() => readAnswer(JSON.stringify({ reads: [{ ...read, extra: true }], page }), 1), /cannot read/)
+  })
+})
+
+describe("a placeholder by Retest's rule on spaces", () => {
+  test('matches whole and case-sensitive with its ends trimmed and each run of whitespace read as one space', () => {
+    const pattern = spacedPattern('Search everything', true)
+    for (const written of ['Search everything', '  Search   everything ', 'Search\teverything']) assert.ok(pattern.test(written), written)
+    for (const written of ['search everything', 'Search everything now', 'Search']) assert.ok(!pattern.test(written), written)
+  })
+
+  test('matches any part in any case with exact: false, and reads every character of the text as itself', () => {
+    assert.ok(spacedPattern('SEARCH', false).test('Search  tasks'))
+    assert.ok(spacedPattern('a.b (c)', true).test('a.b (c)'))
+    assert.ok(!spacedPattern('a.b', true).test('axb'))
   })
 })
 
