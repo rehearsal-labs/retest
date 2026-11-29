@@ -72,12 +72,12 @@ export class ElectronWindowPage extends PlaywrightPage {
   }
 
   /**
-   * Runs a command as a browser's page does. Any command but a look counts as an action that may have reached the app,
-   * which lets a window its main process makes go to a wait. Once the app closed its first window, a command the first
-   * window lost says so.
+   * Runs a command as a browser's page does. Any command but a look counts as an action that may reach the app: a window
+   * its main process makes after it began may go to a wait (electron-windows.ts). Once the app closed its first window,
+   * a command the first window lost says so.
    */
   override async dispatch(command: BrowserCommand, timeoutMs: number, signal?: AbortSignal, commandToken?: number): Promise<DispatchedCommand> {
-    if (!command.kind.startsWith('observe')) this.#app.main.acted()
+    if (!command.kind.startsWith('observe')) await this.#app.main.beforeAction()
     const answer = await super.dispatch(command, timeoutMs, signal, commandToken)
     if (answer.result.ok || this.#first === undefined || !this.#app.connected() || !this.#app.windows.firstClosed) return answer
     const { failure } = answer.result
@@ -86,8 +86,8 @@ export class ElectronWindowPage extends PlaywrightPage {
   }
 
   // An answer is input to the app, which its main process may answer with a window.
-  override answerDialog(id: string, reply: DialogReply, timeoutMs: number): Promise<RequestResult> {
-    this.#app.main.acted()
+  override async answerDialog(id: string, reply: DialogReply, timeoutMs: number): Promise<RequestResult> {
+    await this.#app.main.beforeAction()
     return super.answerDialog(id, reply, timeoutMs)
   }
 

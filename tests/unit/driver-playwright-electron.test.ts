@@ -1,10 +1,11 @@
 import type { AppWindow } from '../../src/driver/playwright/electron-windows.ts'
 import assert from 'node:assert/strict'
+import { readFileSync, statSync } from 'node:fs'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
-import { electronArguments, electronEnvironment, fuseFile, inspectFuseIn, readInspectFuse, withoutPlaywrightSignalHandlers } from '../../src/driver/playwright/electron-launch.ts'
+import { electronArguments, electronEnvironment, electronHold, fuseFile, inspectFuseIn, readInspectFuse, releaseSource, withoutPlaywrightSignalHandlers } from '../../src/driver/playwright/electron-launch.ts'
 import { inspectorFuseOff, electronPageRefusal } from '../../src/driver/playwright/electron.ts'
 import { AppWindows, MainProcessWindows } from '../../src/driver/playwright/electron-windows.ts'
 
@@ -48,8 +49,12 @@ describe("an Electron app's environment on the Playwright driver", () => {
 })
 
 describe("an Electron app's arguments on the Playwright driver", () => {
-  test('name its data folder, keep the inspector address on stderr, and come before the app and its own arguments', () => {
-    assert.deepEqual(electronArguments({ appPath: '/work/desktop', args: ['--tasks=3'], userDataDir: '/tmp/retest-profile-1-a' }, 'linux'), [
+  const hold = '/tmp/retest-electron-a/retest-electron-hold.cjs'
+
+  test("load Retest's hold first, name the data folder, keep the inspector address on stderr, and come before the app and its own arguments", () => {
+    assert.deepEqual(electronArguments({ appPath: '/work/desktop', args: ['--tasks=3'], userDataDir: '/tmp/retest-profile-1-a', hold }, 'linux'), [
+      '-r',
+      hold,
       '--user-data-dir=/tmp/retest-profile-1-a',
       '--inspect-publish-uid=stderr',
       '/work/desktop',
@@ -58,15 +63,31 @@ describe("an Electron app's arguments on the Playwright driver", () => {
   })
 
   test("add Chromium's fake keychain on macOS only", () => {
-    const start = { appPath: '/work/desktop', args: [], userDataDir: '/tmp/data' }
+    const start = { appPath: '/work/desktop', args: [], userDataDir: '/tmp/data', hold }
     assert.ok(electronArguments(start, 'darwin').includes('--use-mock-keychain'))
     assert.equal(electronArguments(start, 'win32').includes('--use-mock-keychain'), false)
   })
 
   test('never turn the sandbox off', () => {
     for (const platform of ['linux', 'darwin', 'win32'] as const) {
-      assert.equal(electronArguments({ appPath: '/a', args: [], userDataDir: '/d' }, platform).some((argument) => argument.includes('sandbox')), false, platform)
+      assert.equal(electronArguments({ appPath: '/a', args: [], userDataDir: '/d', hold }, platform).some((argument) => argument.includes('sandbox')), false, platform)
     }
+  })
+})
+
+describe("Retest's hold on an Electron app's start", () => {
+  test('is written once for the process, into a folder only this user opens, and holds the app until Retest lets it go', async () => {
+    const path = await electronHold()
+    assert.equal(await electronHold(), path)
+    assert.match(path, /retest-electron-hold\.cjs$/)
+    const source = readFileSync(path, 'utf8')
+    assert.match(source, /require\('electron'\)/)
+    assert.match(source, /globalThis\.__retestReleaseApp = /)
+    if (process.platform !== 'win32') {
+      assert.equal(statSync(path).mode & 0o077, 0, 'no other user may read or change what the app loads')
+      assert.equal(statSync(dirname(path)).mode & 0o077, 0)
+    }
+    assert.match(releaseSource, /__retestReleaseApp/)
   })
 })
 
@@ -232,26 +253,46 @@ describe("an Electron app's windows record", () => {
   })
 })
 
+// Windows by their number, as Electron numbers them in the order it makes them.
+function numbered(): { readonly made: (name: string) => string; readonly main: MainProcessWindows<string> } {
+  const numbers = new Map<string, number>()
+  const main = new MainProcessWindows<string>({ newest: async () => numbers.size, idOf: async (name) => numbers.get(name) })
+  return { made: (name) => (numbers.set(name, numbers.size + 1), name), main }
+}
+
 describe("the windows an Electron app's main process makes", () => {
-  test('go to a wait only once an action reached the app after the wait began', async () => {
-    const main = new MainProcessWindows<string>()
+  test('go to a wait only when made after an action that began after the wait did', async () => {
+    const { made, main } = numbered()
+    const early = made('a window an earlier action made, told of late')
     const wait = main.wait()
-    assert.equal(main.offer('a window on a timer'), false, 'no action reached the app since the wait began')
-    main.acted()
-    assert.equal(main.offer('the window the action made'), true)
+    assert.equal(await main.offer(made('a window on a timer')), false, 'no action reached the app since the wait began')
+    await main.beforeAction()
+    assert.equal(await main.offer(early), false, 'made before the action, though told of after it')
+    assert.equal(await main.offer(made('the window the action made')), true)
     assert.equal(await wait.window, 'the window the action made')
   })
 
   test('go to the oldest of several waits first, and a cancelled wait takes none', async () => {
-    const main = new MainProcessWindows<string>()
+    const { made, main } = numbered()
     const cancelled = main.wait()
     const older = main.wait()
     const newer = main.wait()
     cancelled.cancel()
-    main.acted()
-    assert.equal(main.offer('first'), true)
-    assert.equal(main.offer('second'), true)
-    assert.equal(main.offer('third'), false)
+    await main.beforeAction()
+    assert.equal(await main.offer(made('first')), true)
+    assert.equal(await main.offer(made('second')), true)
+    assert.equal(await main.offer(made('third')), false)
     assert.deepEqual([await older.window, await newer.window], ['first', 'second'])
+  })
+
+  test('ask the app nothing while no wait needs it', async () => {
+    let asked = 0
+    const main = new MainProcessWindows<string>({ newest: async () => (asked += 1), idOf: async () => 1 })
+    await main.beforeAction()
+    assert.equal(asked, 0)
+    main.wait()
+    await main.beforeAction()
+    await main.beforeAction()
+    assert.equal(asked, 1, 'a wait notes the newest window once, before the first action after it began')
   })
 })

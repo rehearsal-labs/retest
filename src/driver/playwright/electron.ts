@@ -30,10 +30,11 @@ import { isDialogType } from '../../protocol/dialogs.ts'
 import { errorMessage } from '../../protocol/failures.ts'
 import { parse, s } from '../../protocol/schema.ts'
 import { describeExit } from '../../shared/process-exit.ts'
-import { electronArguments, electronEnvironment, fuseFile, readInspectFuse, withoutPlaywrightSignalHandlers } from './electron-launch.ts'
+import { electronArguments, electronEnvironment, electronHold, fuseFile, readInspectFuse, releaseSource, withoutPlaywrightSignalHandlers } from './electron-launch.ts'
 import { committedFirst, ElectronWindowPage } from './electron-page.ts'
 import { AppWindows, MainProcessWindows } from './electron-windows.ts'
 import { isTimeout, playwrightErrorText } from './errors.ts'
+import { installGuard } from './guard.ts'
 import { loadPlaywright, playwrightVersion } from './library.ts'
 import { contextEvents } from './page-events.ts'
 import { registerFilesFinder } from './page-events-files.ts'
@@ -90,10 +91,11 @@ export async function launchElectron(options: ElectronLaunchOptions, timeoutMs: 
   try {
     await registerFilesFinder()
     const library = await loadPlaywright()
+    const hold = await electronHold()
     application = await withoutPlaywrightSignalHandlers(() =>
       library._electron.launch({
         executablePath: executable,
-        args: electronArguments({ appPath: options.appPath, args: options.args, userDataDir: folder.path }),
+        args: electronArguments({ appPath: options.appPath, args: options.args, userDataDir: folder.path, hold }),
         env: electronEnvironment(options.hiddenVariables),
         // Playwright turns Chromium's sandbox off on Linux unless asked; Retest never turns it off.
         chromiumSandbox: true,
@@ -122,8 +124,10 @@ type Started = {
   readonly startedAt: number
 }
 
-// Everything is heard from the moment the launch returns: the app's output, its windows and their dialogs. Then the
-// main process's own facts are read, and the first window waited for.
+// Everything is heard from the moment the launch returns, while Retest's hold keeps the app from its 'ready': the app's
+// output, its windows and their dialogs. The page lanes' scripts go into the app's context, then the app is let go, so
+// every window's first document has them and is heard from its start. Then the main process's own facts are read, and
+// the first window waited for.
 async function startApp(started: Started): Promise<ElectronRuntime> {
   const { application, options, executable, folder, log, note, deadline } = started
   const child = application.process()
@@ -132,12 +136,12 @@ async function startApp(started: Started): Promise<ElectronRuntime> {
   const context = application.context()
   const early = new EarlyDialogs(context)
   const windows = new AppWindows(started.startedAt, note)
-  const main = new MainProcessWindows<Page>()
+  const main = new MainProcessWindows<Page>({ newest: () => newestWindowId(application), idOf: (page) => windowIdOf(application, page) })
   context.on('page', (page) => {
     windows.opened(page)
     page.opener().then(
       (opener) => {
-        if (opener === null) main.offer(page)
+        if (opener === null) void main.offer(page)
       },
       () => undefined,
     )
@@ -146,6 +150,14 @@ async function startApp(started: Started): Promise<ElectronRuntime> {
   const exited = processExit(child)
   let facts: MainFacts | undefined
   try {
+    // Lane B6's guard on input is in every document of the app's windows, before the documents' own scripts.
+    await within(installGuard(context), deadline.commandTimeoutMs, "Retest could not put its guard into the app's windows in time")
+    const held = await within(application.evaluate(releaseApp), deadline.commandTimeoutMs, 'the app did not answer Retest')
+    if (held !== true) {
+      const unheld = "Retest could not hold the app at its start, so what its first window showed or logged before Retest listened, a dialog included, went unheard"
+      windows.note(unheld)
+      note(unheld)
+    }
     facts = await readMainProcess(application, deadline)
     if (facts.electron === undefined || facts.chromium === undefined) throw new NotElectronError(executable)
     const first = await application.firstWindow({ timeout: deadline.commandTimeoutMs })
@@ -180,6 +192,36 @@ async function refuseUnlaunchable(executable: string): Promise<void> {
  */
 export function inspectorFuseOff(executable: string): string {
   return `${executable} was built with its inspector fuse, EnableNodeCliInspectArguments, switched off. Retest drives an Electron app through the app's Node inspector, which that fuse closes, so it cannot launch this build. Test a build with the fuse on, such as the app's development build, or turn the fuse on in the build you test with @electron/fuses.`
+}
+
+// Run in the app's main process: lets the app go on to its 'ready', which Retest's hold kept it from.
+const releaseApp = new Function('electron', releaseSource) as (electron: unknown) => unknown
+
+// The id of the newest window the app has now, and the id of the window a page is: Electron numbers its windows in the
+// order they are made.
+const newestWindowSource = String.raw`
+  return electron.BrowserWindow.getAllWindows().reduce((newest, window) => Math.max(newest, window.id), 0)
+`
+const newestWindow = new Function('electron', newestWindowSource) as (electron: unknown) => unknown
+const windowIdSource = String.raw`
+  return window === null || window === undefined ? undefined : window.id
+`
+const windowId = new Function('electron', 'window', windowIdSource) as (electron: unknown, window: unknown) => unknown
+
+async function newestWindowId(application: ElectronApplication): Promise<number> {
+  const newest = await within(application.evaluate(newestWindow), closeGraceMs, 'the app did not say which window is its newest')
+  if (typeof newest !== 'number') throw new Error('the app named no newest window')
+  return newest
+}
+
+async function windowIdOf(application: ElectronApplication, page: Page): Promise<number | undefined> {
+  const window = await within(application.browserWindow(page), closeGraceMs, 'the window was not found')
+  try {
+    const id = await within(application.evaluate(windowId, window), closeGraceMs, 'the app did not say which window it is')
+    return typeof id === 'number' ? id : undefined
+  } finally {
+    await window.dispose().catch(() => undefined)
+  }
 }
 
 // What the app's main process says of itself, read through Playwright.

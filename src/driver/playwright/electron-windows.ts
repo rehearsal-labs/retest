@@ -110,30 +110,38 @@ export class AppWindows {
 /** A wait for the next window the app's main process makes: the window, once one is given, and how to stop waiting. */
 export type MainWindowWait<Window> = { readonly window: Promise<Window>; readonly cancel: () => void }
 
-// A wait for a main-process window, and how many actions had reached the app when it began.
-type Waiting<Window> = { readonly acts: number; readonly give: (window: Window) => void }
+/**
+ * How the windows of an app are told apart in time: the number of the newest window the app has now, and the number of
+ * a window. Electron numbers its windows in the order it makes them.
+ */
+export type WindowNumbers<Window> = { readonly newest: () => Promise<number>; readonly idOf: (window: Window) => Promise<number | undefined> }
+
+// A wait for a main-process window, and the number of the newest window the app had when the first action after the
+// wait began, once one has: only a window made after it is the wait's.
+type Waiting<Window> = { cutoff: number | undefined; readonly give: (window: Window) => void }
 
 /**
- * What the windows of one Electron app share for the windows the app's main process makes: each action that may have
- * reached the app says so with `acted`; a window that waits for one says so with `wait`; and every window that names
- * no opener is offered to the waits, the oldest first, and taken by the first whose wait saw an action reach the app
- * after it began. Several windows of an app may wait at once.
+ * The windows an Electron app's main process makes, and the waits for them. Playwright tells of a window only once it
+ * has set it up, which can be after the next action began, so a window is placed in time by its number, not by when
+ * Playwright told of it. Before each action that may reach the app, every wait that saw no action yet notes the newest
+ * window there is; a window that names no opener goes to the oldest wait whose note is older than the window. A window
+ * made before an action of the test reached the app since the wait began, or on a timer while the test did nothing,
+ * is no window the test's action opened, and stays the app's. Several windows of an app may wait at once.
  *
- * @example const main = new MainProcessWindows(); const wait = main.wait(); main.acted(); main.offer(page) // true
+ * @example const main = new MainProcessWindows({ newest, idOf }); const wait = main.wait(); await main.beforeAction(); await main.offer(window) // true for a window made after it
  */
 export class MainProcessWindows<Window> {
-  #acts = 0
+  readonly #numbers: WindowNumbers<Window>
   readonly #waits: Waiting<Window>[] = []
 
-  /** Notes that a command that may act began in a window of the app, or a dialog was answered there. */
-  acted(): void {
-    this.#acts += 1
+  constructor(numbers: WindowNumbers<Window>) {
+    this.#numbers = numbers
   }
 
-  /** Waits for the next window the main process makes once an action reached the app after now. */
+  /** Waits for the next window the main process makes after an action that began after now. */
   wait(): MainWindowWait<Window> {
     const { promise, resolve } = Promise.withResolvers<Window>()
-    const waiting: Waiting<Window> = { acts: this.#acts, give: resolve }
+    const waiting: Waiting<Window> = { cutoff: undefined, give: resolve }
     this.#waits.push(waiting)
     return {
       window: promise,
@@ -144,9 +152,25 @@ export class MainProcessWindows<Window> {
     }
   }
 
+  /**
+   * Called before a command that may act in a window of the app, or the answer to a dialog there: every wait that saw no
+   * action yet notes the newest window the app has. Asks the app nothing when no wait needs it. A note the app could not
+   * give is asked again before the next action.
+   */
+  async beforeAction(): Promise<void> {
+    const unnoted = this.#waits.filter((waiting) => waiting.cutoff === undefined)
+    if (unnoted.length === 0) return
+    const newest = await this.#numbers.newest().catch(() => undefined)
+    if (newest === undefined) return
+    for (const waiting of unnoted) waiting.cutoff ??= newest
+  }
+
   /** Offers a window the main process made; true when a wait took it. */
-  offer(window: Window): boolean {
-    const index = this.#waits.findIndex((waiting) => this.#acts > waiting.acts)
+  async offer(window: Window): Promise<boolean> {
+    if (this.#waits.every((waiting) => waiting.cutoff === undefined)) return false
+    const id = await this.#numbers.idOf(window).catch(() => undefined)
+    if (id === undefined) return false
+    const index = this.#waits.findIndex((waiting) => waiting.cutoff !== undefined && id > waiting.cutoff)
     if (index < 0) return false
     const [taking] = this.#waits.splice(index, 1)
     taking?.give(window)

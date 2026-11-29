@@ -234,17 +234,21 @@ test('the two ports Playwright opens: on the loopback address only, the inspecto
   for (const { host } of addresses) assert.ok(host === '127.0.0.1' || host === '::1', `${host} is the loopback address`)
 
   const ports = [...new Set(addresses.map(({ port }) => port))]
+  assert.equal(ports.length, 2, `two ports: ${JSON.stringify(addresses)}`)
   const versions = await Promise.all(ports.map(async (port) => ({ port, version: await getJson(port, '/json/version') })))
-  const inspector = versions.find(({ version }) => version?.body.includes('node.js') === true)?.port
+  t.diagnostic(`/json/version on each port: ${JSON.stringify(versions.map(({ port, version }) => ({ port, status: version?.status })))}`)
   const debugging = versions.find(({ version }) => version?.body.includes('webSocketDebuggerUrl') === true)
-  assert.ok(inspector !== undefined, `one port is the Node inspector: ${JSON.stringify(versions)}`)
   assert.ok(debugging !== undefined, `one port is Chromium's debugging port: ${JSON.stringify(versions)}`)
-
-  // The inspector lists no address to connect to, and refuses one it was not given.
-  const list = await getJson(inspector, '/json/list')
-  t.diagnostic(`inspector /json/list: ${JSON.stringify(list)}`)
-  assert.equal(list?.body.includes('ws://') ?? false, false, 'the inspector lists no address a program could connect to')
+  // The other is the Node inspector, which, told to print its address on stderr alone, answers none of its lists.
+  const inspector = ports.find((port) => port !== debugging.port)
+  assert.ok(inspector !== undefined)
+  for (const path of ['/json/version', '/json/list', '/json']) {
+    const answer = await getJson(inspector, path)
+    t.diagnostic(`inspector ${path}: ${JSON.stringify(answer)}`)
+    assert.equal(answer?.body.includes('ws://') ?? false, false, `the inspector's ${path} names no address a program could connect to`)
+  }
   assert.notEqual(await upgradeAnswer(inspector, `/${randomUUID()}`), 'upgraded', 'the inspector refuses an address it did not print')
+  assert.notEqual(await upgradeAnswer(inspector, '/'), 'upgraded', 'and one with no address at all')
 
   // Chromium's debugging port answers any program of the machine while the app runs, and drives its windows.
   const endpoint: unknown = JSON.parse(debugging.version?.body ?? '{}')
@@ -330,6 +334,29 @@ test('a window the main process makes goes to a wait once an action reached the 
       [3, true, 'desk/popup-1', null],
     ],
   )
+})
+
+test("a window an Electron window's document opens with window.open goes to the wait its click armed", { timeout: 120_000, skip: unverified }, async (t) => {
+  const folder = await scratchFolder(t, 'retest-b8-open-')
+  const windowsApp = join(repositoryRoot, 'fixtures/electron-windows')
+  const app = await launched(t, launchOptions(folder, { appPath: windowsApp }))
+  const page = await app.newPage({}, defaultTimeouts.setup)
+  assert.ok(page.armPopup !== undefined)
+  const arming = await page.armPopup({ timeoutMs: defaultTimeouts.action, setupMs: defaultTimeouts.setup })
+  assert.ok(arming.ok, JSON.stringify(arming))
+  const startedAt = performance.now()
+  assertOk(await click(page, 'open-notes'))
+  const wait = await arming.opened
+  t.diagnostic(`the wait settled ${Math.round(performance.now() - startedAt)} ms after the click: ${JSON.stringify(wait.ok ? { ok: true } : wait)}`)
+  if (wait.ok) {
+    const first = await wait.popup.first(defaultTimeouts.action)
+    t.diagnostic(`its first document: ${first?.url} ${await first?.title}`)
+    await wait.popup.page.dispose(defaultTimeouts.cleanup)
+  }
+  await page.dispose(defaultTimeouts.cleanup)
+  t.diagnostic(`windows: ${readFileSync(join(folder, 'windows.json'), 'utf8')}`)
+  t.diagnostic(`log: ${readFileSync(join(folder, 'electron.log'), 'utf8')}`)
+  assert.ok(wait.ok, 'the window came to the wait')
 })
 
 test('goto opens an address in an Electron window, as on a browser page', { timeout: 120_000, skip: unverified }, async (t) => {

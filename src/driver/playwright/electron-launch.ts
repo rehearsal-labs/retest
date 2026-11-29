@@ -1,5 +1,7 @@
 import type { FileHandle } from 'node:fs/promises'
-import { open, stat } from 'node:fs/promises'
+import { rmSync } from 'node:fs'
+import { mkdtemp, open, stat, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { withoutVariables } from '../../shared/environment.ts'
 import { quietPlaywright } from './library.ts'
@@ -37,19 +39,25 @@ export function electronEnvironment(
   return named
 }
 
-/** What an Electron app is started with besides its binary: its folder or entry file, its own arguments, its data folder. */
-export type ElectronStart = { readonly appPath: string; readonly args: readonly string[]; readonly userDataDir: string }
+/**
+ * What an Electron app is started with besides its binary: its folder or entry file, its own arguments, its data folder,
+ * and the hold Retest loads into its main process first (`electronHold`).
+ */
+export type ElectronStart = { readonly appPath: string; readonly args: readonly string[]; readonly userDataDir: string; readonly hold: string }
 
 /**
  * The arguments Retest gives Playwright's Electron launch, which puts its own two, `--inspect=0` and
- * `--remote-debugging-port=0`, in front of them: the app's data folder; Chromium's fake keychain on macOS, so the app's
- * safe storage never reaches the login keychain the person's own apps use; the inspector's address printed for Retest's
- * process alone, and never listed by its port to another program; then the app's path and its own arguments.
+ * `--remote-debugging-port=0`, in front of them: Retest's hold, loaded into the main process before the app's own code;
+ * the app's data folder; Chromium's fake keychain on macOS, so the app's safe storage never reaches the login keychain
+ * the person's own apps use; the inspector's address printed for Retest's process alone, and never listed by its port to
+ * another program; then the app's path and its own arguments.
  *
- * @example electronArguments({ appPath: '/work/desktop', args: ['--tasks=3'], userDataDir: '/tmp/retest-profile-1-a' }, 'linux')
+ * @example electronArguments({ appPath: '/work/desktop', args: ['--tasks=3'], userDataDir: '/tmp/retest-profile-1-a', hold: '/tmp/retest-electron-a/retest-electron-hold.cjs' }, 'linux')
  */
 export function electronArguments(start: ElectronStart, platform: NodeJS.Platform = process.platform): string[] {
   return [
+    '-r',
+    start.hold,
     `--user-data-dir=${start.userDataDir}`,
     ...(platform === 'darwin' ? ['--use-mock-keychain'] : []),
     // Node lists its inspector's address, the one secret part of it, at /json/list on its port unless told to print it
@@ -58,6 +66,84 @@ export function electronArguments(start: ElectronStart, platform: NodeJS.Platfor
     start.appPath,
     ...start.args,
   ]
+}
+
+// Retest's hold on an Electron app it launches, loaded into the app's main process before the app's own code, as
+// Playwright's own loader is when Playwright starts its own Electron build. The app's 'ready' waits until Retest has
+// begun to listen to the app's windows and put the page lanes' scripts into its context, then Retest lets it go
+// (`releaseSource`), so every window's first document is heard from its start: a dialog it shows as it loads, and what
+// the app prints once it is ready. Unlike Playwright's loader it changes no switch of the app's Chromium, and it takes
+// Retest's own arguments out of the app's process.argv, as they were never the app's.
+const holdFileName = 'retest-electron-hold.cjs'
+const holdSource = `'use strict'
+const { app } = require('electron')
+const ours = new Set(['--inspect=0', '--remote-debugging-port=0', '--inspect-publish-uid=stderr'])
+const at = process.argv.findIndex((argument) => argument.endsWith(${JSON.stringify(holdFileName)}))
+if (at > 0) {
+  const flag = process.argv[at - 1] === '-r'
+  process.argv.splice(flag ? at - 1 : at, flag ? 2 : 1)
+}
+for (let index = process.argv.length - 1; index > 0; index -= 1) if (ours.has(process.argv[index])) process.argv.splice(index, 1)
+const whenReady = app.whenReady()
+const emit = app.emit.bind(app)
+let readyArguments = []
+let held = true
+app.emit = (event, ...rest) => {
+  if (event === 'ready' && held) {
+    readyArguments = rest
+    return app.listenerCount('ready') > 0
+  }
+  return emit(event, ...rest)
+}
+let ready = false
+let release
+const released = new Promise((resolve) => { release = resolve })
+app.isReady = () => ready
+app.whenReady = () => released
+globalThis.__retestReleaseApp = async () => {
+  if (!held) return
+  const event = await whenReady
+  held = false
+  ready = true
+  release(event)
+  emit('ready', ...readyArguments)
+}
+`
+
+/**
+ * Run in the app's main process once Retest listens: lets the app go on to its 'ready', and says whether the hold was
+ * there to let go. Written as text, as code that runs in the app always is.
+ */
+export const releaseSource: string = 'return typeof globalThis.__retestReleaseApp === \'function\' ? (void globalThis.__retestReleaseApp(), true) : false'
+
+let holding: Promise<string> | undefined
+
+/**
+ * Where Retest's hold is for this process: written once, into a folder only this user can open, so no other program can
+ * change what the app loads, and removed as the process exits.
+ *
+ * @example const hold = await electronHold() // '/tmp/retest-electron-Ab3d/retest-electron-hold.cjs'
+ */
+export function electronHold(): Promise<string> {
+  holding ??= writeHold().catch((error: unknown) => {
+    holding = undefined
+    throw error
+  })
+  return holding
+}
+
+async function writeHold(): Promise<string> {
+  const folder = await mkdtemp(join(tmpdir(), 'retest-electron-'))
+  process.once('exit', () => {
+    try {
+      rmSync(folder, { recursive: true, force: true })
+    } catch {
+      // Throwing here would replace the exit code Retest chose.
+    }
+  })
+  const path = join(folder, holdFileName)
+  await writeFile(path, holdSource, { mode: 0o600 })
+  return path
 }
 
 // Electron's fuse wire: this sentinel, then the wire's version as a byte, its length as a byte, and one character for
