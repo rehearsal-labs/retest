@@ -1,0 +1,65 @@
+# Probe A3 of the round "Retest on Playwright": Playwright's frame stream and its own ffmpeg in place of Retest's
+# recorder. This workflow exists on probe branches only and never reaches main. A push to a probe/** branch starts it.
+name: probe a3 recorder
+
+on:
+  push:
+    branches: ['probe/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: probe-a3-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  types:
+    name: probe types
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: probes/a3
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
+        with:
+          node-version: 24.12.0
+      - run: npm ci --ignore-scripts
+      - run: npx tsc -p .
+
+  probe:
+    name: probe ${{ matrix.os }} ${{ matrix.engine }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        engine: [chromium, firefox, webkit]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: probes/a3
+        shell: bash
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
+        with:
+          node-version: 24.12.0
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium firefox webkit
+      - name: probe
+        run: node src/main.ts --engine ${{ matrix.engine }} --out "results/${{ runner.os }}-${{ matrix.engine }}"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: a3-${{ runner.os }}-${{ matrix.engine }}
+          path: probes/a3/results
+          if-no-files-found: warn
+          retention-days: 14

@@ -1,0 +1,22 @@
+{
+  "name": "retest-probe-a3",
+  "private": true,
+  "type": "module",
+  "description": "Probe A3: Playwright's frame stream and its own ffmpeg in place of Retest's recorder. It lives on a probe branch and is never merged.",
+  "engines": {
+    "node": ">=24.12"
+  },
+  "scripts": {
+    "probe": "node src/main.ts",
+    "types": "tsc -p ."
+  },
+  "dependencies": {
+    "ffmpeg-static": "5.3.0",
+    "jpeg-js": "0.4.4",
+    "playwright": "1.65.1"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.0",
+    "typescript": "6.0.3"
+  }
+}
