@@ -2,6 +2,7 @@ import type { WebEngine, WebRuntime } from '../../browser/contract.ts'
 import type { PlaywrightLaunch } from '../choice.ts'
 import { loadPlaywright } from './library.ts'
 import { pageOpener } from './page.ts'
+import { registerFilesFinder } from './page-events-files.ts'
 import { startBrowser } from './runtime.ts'
 
 // The Playwright driver as the runner, the agent host and the tests start it. Nothing else of the folder is imported
@@ -16,7 +17,9 @@ export { electronRefusal } from './electron.ts'
  *
  * @example const browser = await launchPlaywright({ engine: 'firefox', headless: true, logFile: 'logs/browser.log' }, 30_000)
  */
-export function launchPlaywright(options: PlaywrightLaunch, timeoutMs: number): Promise<WebRuntime> {
+export async function launchPlaywright(options: PlaywrightLaunch, timeoutMs: number): Promise<WebRuntime> {
+  // Lane B3: Retest's finder of a file input's files is in every document of every page, so it is registered first.
+  await registerFilesFinder()
   return startBrowser(options, timeoutMs, pageOpener)
 }
 

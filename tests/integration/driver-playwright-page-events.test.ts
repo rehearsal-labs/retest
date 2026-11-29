@@ -166,7 +166,7 @@ for (const { engine, label } of engines) {
     const { browser } = await launched(t, engine)
     const page = await pageOn(t, browser, site, '/opener')
     assertOk(await click(page, 'later'))
-    await delay(6000)
+    await delay(6000) // the window opens on a seven-second timer, so nothing may stand in the list before it
     assert.equal((await observe(page, 'state')).text, '', 'no window before its timer')
     await stateOf(page, 'closed', 6000)
   })
@@ -179,12 +179,12 @@ for (const { engine, label } of engines) {
     assertOk(await click(page, 'beat'))
     await stateOf(page, 'open')
     const beating = performance.now() + 5000
-    while (site.asked('/beat-ping') < 3 && performance.now() < beating) await delay(25)
+    while (site.asked('/beat-ping') < 3 && performance.now() < beating) await delay(25) // a poll for the beats, bounded by its own five seconds
     assert.ok(site.asked('/beat-ping') >= 3, 'the page it opened runs')
     await page.dispose(closeMs)
-    await delay(300)
+    await delay(300) // the beats still in flight as the opener closed reach the server
     const after = site.asked('/beat-ping')
-    await delay(600)
+    await delay(600) // a page still open would beat six times in this while
     assert.equal(site.asked('/beat-ping'), after, 'the page it opened went with it')
   })
 
@@ -194,7 +194,7 @@ for (const { engine, label } of engines) {
     const page = await pageOn(t, browser, site, '/picker')
     const failure = failureOf(await click(page, 'upload'))
     assert.deepEqual(failure, { class: 'not_actionable', message: "The page opened a file picker as Retest went to click getByTestId('upload'), and nothing was waiting for one. Retest closed the picker.", details: { picker: 'file', inputSent: true } })
-    await delay(200)
+    await delay(200) // what the page hears of the closed picker, if anything, reaches its list
     t.diagnostic(`the page heard "${(await observe(page, 'heard')).text ?? ''}" from the picker nobody waited for`)
     const files = page.files
     assert.ok(files !== undefined)

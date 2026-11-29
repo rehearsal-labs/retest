@@ -42,6 +42,11 @@ export class PageDialogs {
     this.#closed = new Listeners(onListenerError)
   }
 
+  /** The kind of the dialog open on the page, while one is, whoever it was given to. */
+  get open(): DialogType | undefined {
+    return this.#open?.type
+  }
+
   /** The dialog the test was given and has not answered, which holds the page until it does. */
   get held(): OpenedDialog | undefined {
     const open = this.#open

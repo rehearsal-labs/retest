@@ -42,8 +42,8 @@ export type PagePopupsOptions = {
   readonly onListenerError: (error: unknown) => void
 }
 
-// A wait armed for a popup: how it settles, and how it is taken once a popup came.
-type Waiter = { readonly settle: (wait: PopupWait) => void; readonly take: () => void }
+// A wait armed for a popup: when it began, how it settles, and how it is taken once a popup came.
+type Waiter = { readonly armedAt: number; readonly settle: (wait: PopupWait) => void; readonly take: () => void }
 
 // How long the title of a popup's first document, already there when the popup is handed over, may take to read.
 const titleReadMs = 1000
@@ -78,7 +78,7 @@ export class PagePopups {
       signal?.removeEventListener('abort', stop)
       if (this.#waiter === waiter) this.#waiter = undefined
     }
-    const waiter: Waiter = { settle: (wait) => settle(wait), take }
+    const waiter: Waiter = { armedAt: this.#options.windows.now(), settle: (wait) => settle(wait), take }
     const settle = (wait: PopupWait): void => {
       take()
       resolve(wait)
@@ -105,7 +105,8 @@ export class PagePopups {
   // Every page this page opens is judged at once: blocked and closed, or set up as a page of its own and kept.
   #opened(popup: Page): void {
     if (this.#lostReason !== undefined) return
-    if (this.#options.windows.opened() === 'blocked') {
+    const judged = this.#options.windows.opened()
+    if (judged.verdict === 'blocked') {
       const url = popup.url()
       popup.close().catch(() => undefined)
       this.#options.note?.(blockedWindowNote(url))
@@ -115,8 +116,10 @@ export class PagePopups {
     // The address the popup stands on now: a first document it committed before it was handed over has been told already.
     const initial = popup.url()
     const page = this.#options.open(popup)
+    // Playwright can tell of a window after the next action began, so a wait takes only a window that input sent after
+    // it began let through.
     const waiter = this.#waiter
-    if (waiter === undefined) return this.#keepUnwaited(popup, page)
+    if (waiter === undefined || judged.gestureAt < waiter.armedAt) return this.#keepUnwaited(popup, page)
     waiter.take()
     waiter.settle({ ok: true, popup: this.#handed(popup, page, initial) })
   }

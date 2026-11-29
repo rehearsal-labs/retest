@@ -19,23 +19,23 @@ function handClock(): { readonly now: () => number; advance(ms: number): void } 
 describe("R8's window part: a window is kept only on the back of a click, a tap or a key press Retest sent", () => {
   test('a window with no input of Retest behind it is blocked', () => {
     const windows = new WindowAllowance(handClock().now)
-    assert.equal(windows.opened(), 'blocked')
+    assert.equal(windows.opened().verdict, 'blocked')
   })
 
   test('a window a click opens while the click still runs is kept, and a second window from the same click is blocked', () => {
     const windows = new WindowAllowance(handClock().now)
     windows.began(() => true)
-    assert.equal(windows.opened(), 'kept')
-    assert.equal(windows.opened(), 'blocked')
+    assert.equal(windows.opened().verdict, 'kept')
+    assert.equal(windows.opened().verdict, 'blocked')
   })
 
   test('a window that opens before the click was handed over is blocked: no input of Retest was behind it yet', () => {
     let sent = false
     const windows = new WindowAllowance(handClock().now)
     windows.began(() => sent)
-    assert.equal(windows.opened(), 'blocked')
+    assert.equal(windows.opened().verdict, 'blocked')
     sent = true
-    assert.equal(windows.opened(), 'kept')
+    assert.equal(windows.opened().verdict, 'kept')
   })
 
   test(`a window up to ${windowAllowanceMs} ms after its click ended is kept, and one later is blocked`, () => {
@@ -43,10 +43,10 @@ describe("R8's window part: a window is kept only on the back of a click, a tap 
     const windows = new WindowAllowance(clock.now)
     windows.began(() => true)(true)
     clock.advance(windowAllowanceMs)
-    assert.equal(windows.opened(), 'kept')
+    assert.equal(windows.opened().verdict, 'kept')
     windows.began(() => true)(true)
     clock.advance(windowAllowanceMs + 1)
-    assert.equal(windows.opened(), 'blocked')
+    assert.equal(windows.opened().verdict, 'blocked')
   })
 
   test('a window seven seconds after a click is blocked, as one 300 ms after it is kept', () => {
@@ -54,16 +54,16 @@ describe("R8's window part: a window is kept only on the back of a click, a tap 
     const windows = new WindowAllowance(clock.now)
     windows.began(() => true)(true)
     clock.advance(300)
-    assert.equal(windows.opened(), 'kept')
+    assert.equal(windows.opened().verdict, 'kept')
     windows.began(() => true)(true)
     clock.advance(7000)
-    assert.equal(windows.opened(), 'blocked')
+    assert.equal(windows.opened().verdict, 'blocked')
   })
 
   test('a click whose input never went lets no window through', () => {
     const windows = new WindowAllowance(handClock().now)
     windows.began(() => false)(false)
-    assert.equal(windows.opened(), 'blocked')
+    assert.equal(windows.opened().verdict, 'blocked')
   })
 
   test('each input lets one window through: two clicks, two windows, and the third is blocked', () => {
@@ -73,7 +73,19 @@ describe("R8's window part: a window is kept only on the back of a click, a tap 
     clock.advance(100)
     windows.began(() => true)(true)
     clock.advance(100)
-    assert.deepEqual([windows.opened(), windows.opened(), windows.opened()], ['kept', 'kept', 'blocked'])
+    assert.deepEqual([windows.opened().verdict, windows.opened().verdict, windows.opened().verdict], ['kept', 'kept', 'blocked'])
+  })
+
+  test('a kept window names when the command whose input let it through began, so a wait takes only a window of its own', () => {
+    const clock = handClock()
+    const windows = new WindowAllowance(clock.now)
+    const before = clock.now()
+    windows.began(() => true)(true)
+    clock.advance(50)
+    const armedAt = windows.now()
+    clock.advance(10)
+    windows.began(() => true)
+    assert.deepEqual([windows.opened(), windows.opened()], [{ verdict: 'kept', gestureAt: before }, { verdict: 'kept', gestureAt: armedAt + 10 }])
   })
 
   test('a click, a tap, a key press, a tick, a drag and a select by keys are gestures; typing, a hover, a scroll, files and looks are not', () => {

@@ -7,7 +7,9 @@ import { randomUUID } from 'node:crypto'
 import { statSync } from 'node:fs'
 import { join } from 'node:path'
 import { BrowserError } from '../../browser/browser-error.ts'
+import { LaunchError } from '../../browser/contract.ts'
 import { oneFileOnly, pickerBefore, pickerDuring } from '../../browser/file-chooser.ts'
+import { errorMessage } from '../../protocol/failures.ts'
 import { parse, s } from '../../protocol/schema.ts'
 import { loadPlaywright } from './library.ts'
 
@@ -77,6 +79,20 @@ function filesFinder(library: Playwright): Promise<void> {
     throw error
   })
   return registering
+}
+
+/**
+ * Registers Retest's finder of a file input's files before any browser starts. Playwright gives a document the finders
+ * registered when its own world in that document is made, so one registered later is missing from every document a
+ * query reached before.
+ */
+export async function registerFilesFinder(): Promise<void> {
+  const library = await loadPlaywright()
+  try {
+    await filesFinder(library)
+  } catch (error) {
+    throw new LaunchError(`Retest could not give Playwright its finder of a file input's files: ${errorMessage(error)}`, { cause: error })
+  }
 }
 
 const fileSchema = s.object({ name: s.string(), size: s.number({ integer: true, min: 0 }), type: s.string() })

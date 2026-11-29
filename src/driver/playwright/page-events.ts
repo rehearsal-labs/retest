@@ -28,6 +28,22 @@ import { sendsGesture, WindowAllowance } from './page-events-windows.ts'
 //   one window each, and any other is closed at once as blocked (page-events-windows.ts). A kept one is a page of its
 //   own (page-events-popups.ts).
 
+// How long one read that lets the browser's word of a picker arrive may take; past it, the action answers as it is.
+const heardOutReadMs = 250
+
+// Whether `reading` settles within `timeoutMs`; what it gives or throws is not needed.
+async function boundedRead(reading: Promise<unknown>, timeoutMs: number): Promise<void> {
+  let timer: NodeJS.Timeout | undefined
+  const late = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, timeoutMs)
+  })
+  try {
+    await Promise.race([reading.then(() => undefined, () => undefined), late])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 /** What the page's context is opened with for this lane: downloads saved only when the page has a folder for them. */
 export function eventContextOptions(options: NewPageOptions): { readonly acceptDownloads: boolean } {
   return { acceptDownloads: options.downloads !== undefined }
@@ -127,7 +143,11 @@ export class PageEvents {
     const gesture = sendsGesture(command.kind) ? this.#windows.began(() => call.inputSent) : undefined
     let result: CommandResult
     try {
-      result = await this.#choosers.around(acting, described, run)
+      result = await this.#choosers.around(acting, described, async () => {
+        const ran = await run()
+        if (gesture !== undefined && ran.ok && call.inputSent) await this.#heardOut()
+        return ran
+      })
     } finally {
       gesture?.(call.inputSent)
     }
@@ -191,6 +211,16 @@ export class PageEvents {
   stop(): void {
     for (const stop of this.#stops.splice(0)) stop()
     this.#downloads.clear()
+  }
+
+  // Playwright tells of a file picker after a step of its own in the page, so a click that opened one can answer
+  // first. Two reads of the page's title in Playwright's own world, one after the other, come back only after the
+  // browser's word of such a picker has been told. A dialog open on the page would hold those reads, and none is read.
+  async #heardOut(): Promise<void> {
+    for (let read = 0; read < 2; read += 1) {
+      if (this.#dialogs.open !== undefined || this.#session.lost() !== undefined) return
+      await boundedRead(this.#session.page.title(), heardOutReadMs)
+    }
   }
 
   #lost(reason: string): void {

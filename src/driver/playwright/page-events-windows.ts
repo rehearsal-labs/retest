@@ -28,12 +28,12 @@ export function sendsGesture(kind: BrowserCommand['kind']): boolean {
   return gestureCommands.has(kind)
 }
 
-// One gesture Retest sent: whether its input may have gone while its command still runs, when the command ended, and
-// whether a window already used it.
-type Gesture = { readonly sent: () => boolean; endedAt: number | undefined; used: boolean }
+// One gesture Retest sent: when its command began, whether its input may have gone while the command still runs, when
+// the command ended, and whether a window already used it.
+type Gesture = { readonly beganAt: number; readonly sent: () => boolean; endedAt: number | undefined; used: boolean }
 
-/** How Retest judged a window the page opened. */
-export type WindowVerdict = 'kept' | 'blocked'
+/** How Retest judged a window the page opened: kept, with when the command whose input let it through began, or blocked. */
+export type WindowVerdict = { readonly verdict: 'kept'; readonly gestureAt: number } | { readonly verdict: 'blocked' }
 
 /**
  * The windows one page may open, judged from the gestures Retest sent to it. A gesture counts from the moment its
@@ -43,8 +43,8 @@ export type WindowVerdict = 'kept' | 'blocked'
  * const windows = new WindowAllowance()
  * const ended = windows.began(() => true)
  * ended(true)
- * windows.opened() // 'kept'
- * windows.opened() // 'blocked'
+ * windows.opened().verdict // 'kept'
+ * windows.opened().verdict // 'blocked'
  */
 export class WindowAllowance {
   readonly #clock: Clock
@@ -54,13 +54,18 @@ export class WindowAllowance {
     this.#clock = clock
   }
 
+  /** The time on this allowance's clock, which a wait for a window marks its start with. */
+  now(): number {
+    return this.#clock()
+  }
+
   /**
    * A command that sends a gesture begins. `sent` says, while it runs, whether its input may have gone yet. The function
    * it returns marks the command over, with whether its input may have gone at all: one that sent nothing lets no
    * window through.
    */
   began(sent: () => boolean): (inputSent: boolean) => void {
-    const gesture: Gesture = { sent, endedAt: undefined, used: false }
+    const gesture: Gesture = { beganAt: this.#clock(), sent, endedAt: undefined, used: false }
     this.#gestures.push(gesture)
     return (inputSent) => {
       if (gesture.endedAt !== undefined) return
@@ -72,14 +77,17 @@ export class WindowAllowance {
     }
   }
 
-  /** Judges a window the page opened now: kept when a gesture allows it, which it then uses; blocked otherwise. */
+  /**
+   * Judges a window the page opened now: kept when a gesture allows it, the oldest first, which it then uses; blocked
+   * otherwise.
+   */
   opened(): WindowVerdict {
     const now = this.#clock()
     this.#prune(now)
     const allowing = this.#gestures.find((gesture) => !gesture.used && (gesture.endedAt === undefined ? gesture.sent() : now - gesture.endedAt <= windowAllowanceMs))
-    if (allowing === undefined) return 'blocked'
+    if (allowing === undefined) return { verdict: 'blocked' }
     allowing.used = true
-    return 'kept'
+    return { verdict: 'kept', gestureAt: allowing.beganAt }
   }
 
   // A gesture whose time is over, or that let its window through and whose command ended, lets nothing more through.
