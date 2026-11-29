@@ -1,0 +1,125 @@
+# This workflow exists on probe branches only (probe/**) and never reaches main. It runs probes A2 and A4 of the round
+# "Retest on Playwright" from probes/a2/, a small project of its own that is not part of Retest's package. Only a push to
+# a probe branch starts it.
+name: Probe A2 and A4
+run-name: Probe A2 and A4 on ${{ github.ref_name }}
+
+on:
+  push:
+    branches: ['probe/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: probe-a2-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  probe:
+    name: ${{ matrix.os }} ${{ matrix.engine }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        engine: [chromium, firefox, webkit]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    defaults:
+      run:
+        working-directory: probes/a2
+        shell: bash
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/pw-browsers
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
+        with:
+          node-version: 24.12.0
+      - name: Install the probe's one dependency, Playwright at its exact version
+        run: npm ci
+      - name: Install the browser for this job
+        run: npx playwright install --with-deps ${{ matrix.engine }}
+      - name: Run every case, the five facts and the popup scenarios
+        run: node src/main.ts ${{ matrix.engine }}
+      - name: Run the pin test
+        if: always()
+        run: node src/pin.ts ${{ matrix.engine }}
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: probe-a2-${{ matrix.os }}-${{ matrix.engine }}
+          path: probes/a2/results
+          if-no-files-found: warn
+
+  stability:
+    name: pin test on Playwright ${{ matrix.playwright }}, ubuntu chromium
+    strategy:
+      fail-fast: false
+      matrix:
+        playwright: ['1.63.0', '1.64.1']
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: probes/a2
+        shell: bash
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/pw-browsers
+      PROBE_ALLOW_VERSION: '1'
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
+        with:
+          node-version: 24.12.0
+      - name: Install an older Playwright in place of the pinned one
+        run: npm install --no-save --ignore-scripts playwright@${{ matrix.playwright }}
+      - name: Install Chromium for it
+        run: npx playwright install --with-deps chromium
+      - name: Run the pin test
+        run: node src/pin.ts chromium "results/older/pin-${{ matrix.playwright }}.json"
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: probe-a2-pin-${{ matrix.playwright }}
+          path: probes/a2/results
+          if-no-files-found: warn
+
+  report:
+    name: Join the results
+    needs: [probe, stability]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: probes/a2
+        shell: bash
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
+        with:
+          node-version: 24.12.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: probe-a2-*
+          path: probes/a2/joined
+      - name: Join every cell into one report
+        run: node src/report.ts joined > /dev/null && head -c 60000 joined/report.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the report
+        if: always()
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: probe-a2-report
+          path: |
+            probes/a2/joined/report.md
+            probes/a2/joined/errors.md
+          if-no-files-found: warn

@@ -1,0 +1,17 @@
+{
+  "name": "retest-probe-a2",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Probes A2 (how far an input got) and A4 (the popup blocker) of the round Retest on Playwright. Runs on GitHub only, from .github/workflows/probe.yml.",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "probe": "node src/main.ts",
+    "report": "node src/report.ts"
+  },
+  "dependencies": {
+    "playwright": "1.65.1"
+  }
+}
