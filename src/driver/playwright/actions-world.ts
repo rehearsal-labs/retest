@@ -235,6 +235,24 @@ const engineSource = String.raw`(() => {
     }
     return { quietMs: 0, keys }
   }
+  // WebKit's list box moves its focus without choosing, and toggles with Space, only with spatial navigation on, so a
+  // select that takes several options is chosen there as a person can: Home and the arrows to the first option, then
+  // Shift and the arrows through the rest, one unbroken run. Options that are not one run cannot be chosen so.
+  const runPlan = (select, chosen) => {
+    const options = [...select.options]
+    const reachable = options.filter((option) => !option.matches(':disabled') && getComputedStyle(option).display !== 'none')
+    if (options.some((option) => !reachable.includes(option) && option.selected !== chosen.includes(option))) return null
+    const places = []
+    for (const [index, option] of reachable.entries()) if (chosen.includes(option)) places.push(index)
+    if (places.length === 0) return null
+    const first = places[0]
+    const last = places[places.length - 1]
+    if (last - first + 1 !== places.length) return 'split'
+    const keys = [{ key: 'Home', toggle: false, extend: false }]
+    for (let index = 0; index < first; index += 1) keys.push({ key: 'ArrowDown', toggle: false, extend: false })
+    for (let index = first; index < last; index += 1) keys.push({ key: 'ArrowDown', toggle: false, extend: true })
+    return { quietMs: 0, keys }
+  }
   // A select as a key-typed choice needs it: the right element, the options named, visible, enabled and not covered,
   // then focused, in this one task, with the keys that make the choice.
   const prepareSelect = (select, request) => {
@@ -245,7 +263,8 @@ const engineSource = String.raw`(() => {
     if (isSelection(select, chosen.options)) return { status: 'unchanged' }
     const ready = readiness(select, { enabled: true, editable: false, hit: true, focus: false })
     if (!ready.ok) return { status: 'blocked', check: ready.check, covering: ready.covering }
-    const plan = select.multiple ? togglePlan(select, chosen.options) : typePlan(select, chosen.options[0])
+    const plan = select.multiple ? (request.runs === true ? runPlan(select, chosen.options) : togglePlan(select, chosen.options)) : typePlan(select, chosen.options[0])
+    if (plan === 'split') return { status: 'split', element: describe(select) }
     if (plan === null) return { status: 'unreachable', element: describe(select) }
     const focused = readiness(select, { enabled: true, editable: false, hit: false, focus: true })
     if (!focused.ok) return { status: 'blocked', check: focused.check, covering: null }
@@ -397,7 +416,7 @@ export type ActionRead =
   | { readonly read: 'fit-check'; readonly checked: boolean }
   | { readonly read: 'checked' }
   | { readonly read: 'ready'; readonly ask: ReadinessAsk }
-  | { readonly read: 'select'; readonly choices: readonly unknown[]; readonly multiple: boolean }
+  | { readonly read: 'select'; readonly choices: readonly unknown[]; readonly multiple: boolean; readonly runs: boolean }
   | { readonly read: 'selection'; readonly choices: readonly unknown[] }
   | { readonly read: 'files' }
   | { readonly read: 'watch'; readonly token: string }

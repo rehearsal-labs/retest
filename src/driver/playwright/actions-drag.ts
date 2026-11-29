@@ -9,7 +9,7 @@ import type { Located } from './locators.ts'
 import type { PageSession } from './session.ts'
 import { defaultDragSteps, dragProblem } from '../../protocol/drag.ts'
 import { describeLocator } from '../../protocol/locator.ts'
-import { awaitReady, coveringOf, deliver, deliverUnguarded, endWatch, nextPause, startWatch, thrownFailure } from './actions.ts'
+import { awaitReady, coveringOf, deliver, endWatch, nextPause, startWatch, thrownFailure } from './actions.ts'
 import { lastFailedCheck } from './actions-failures.ts'
 import { DeadlineReached } from './call.ts'
 import { readLook } from './finders.ts'
@@ -40,11 +40,15 @@ export async function dragTo(session: PageSession, command: Extract<BrowserComma
   const clear = await awaitReady(session, to.locator, action, { enabled: false, editable: false, hit: true, focus: false }, call, { role: 'target', named: target })
   if (!clear.ok) return clear
   const watch = await startWatch(from.locator, call)
-  // The guard on input takes no drag, a press at one element and a release at another, so a drag goes as it is.
-  const sent = await deliverUnguarded(session, call, 'dragTo', (limits) => from.locator.dragTo(to.locator, { ...limits, steps: command.steps ?? defaultDragSteps }))
+  // The guard on input is armed for the source's press and for the release, or the HTML drop, on the target: one that
+  // would land on another element is stopped before the page hears it.
+  const guarded = { recipe: command.locator, locator: from.locator, action: 'drag', dropTarget: to.locator } as const
+  const sent = await deliver(session, call, guarded, 'dragTo', (limits) => from.locator.dragTo(to.locator, { ...limits, steps: command.steps ?? defaultDragSteps }))
   const heard = await endWatch(session, watch)
-  const through: DragThrough = heard.dragStarted ? 'drag-events' : 'mouse'
+  // The guard hears a dragstart before the page's own listeners; the watch only after them, where the guard is not in place.
+  const through: DragThrough = (sent.ok ? (sent.guard?.dragStarted ?? heard.dragStarted) : heard.dragStarted) ? 'drag-events' : 'mouse'
   if (sent.ok) return { ok: true, kind: 'dragTo', through, page: ends.page }
+  if ('failure' in sent) return { ok: false, failure: await dropStopped(sent.failure, { action, target, to }) }
   const cancelled = call.inputSent && session.lost() === undefined ? await letGo(session, call, through) : false
   const error = sent.error
   const after = call.inputSent ? await afterPress(session, error, { action, target, cancelled, through, to }) : undefined
@@ -112,6 +116,24 @@ async function afterPress(session: PageSession, error: unknown, { action, target
     }
   }
   return undefined
+}
+
+// A drag the guard stopped, in the words of a drag: a release, or an HTML drop, another element would have taken, which
+// the page never heard, because the target was covered or gone when Retest was to drop. Any other refusal is the guard's.
+async function dropStopped(failure: Failure, { action, target, to }: { readonly action: string; readonly target: string; readonly to: Extract<Located, { ok: true }> }): Promise<Failure> {
+  const event = failure.details?.['event']
+  const by = failure.details?.['interceptedBy']
+  if (typeof event !== 'string' || typeof by !== 'string' || !['pointerup', 'mouseup', 'drop'].includes(event)) return failure
+  const through: DragThrough = event === 'drop' ? 'drag-events' : 'mouse'
+  const unheard = through === 'drag-events' ? 'Retest stopped the drop, so nothing was dropped.' : 'Retest stopped the release before the page received it, so nothing was dropped.'
+  if (await targetGone(to)) {
+    return { class: 'not_actionable', message: `Could not ${action}: ${target} left the page while Retest dragged. ${unheard}`, details: { element: 'target', check: 'attached', through, inputSent: true } }
+  }
+  return {
+    class: 'not_actionable',
+    message: `Could not ${action}: another element, ${by}, covered the centre of ${target} when Retest was to drop. ${unheard}`,
+    details: { element: 'target', check: 'hit-target', covering: by, through, inputSent: true },
+  }
 }
 
 // Whether the target matches nothing now, as a target the page took away while Retest dragged.

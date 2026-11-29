@@ -9,7 +9,7 @@ import type { ActionRead, ReadinessAsk } from './actions-world.ts'
 import type { Call, CallLimits } from './call.ts'
 import type { InputAction } from './input-state.ts'
 import type { Locator } from './library.ts'
-import type { GuardTarget } from './guard.ts'
+import type { GuardRecord, GuardTarget } from './guard.ts'
 import type { Located } from './locators.ts'
 import type { PageSession } from './session.ts'
 import { randomUUID } from 'node:crypto'
@@ -231,7 +231,7 @@ export async function pointerInput(session: PageSession, call: Call, { action, l
 }
 
 /** How one input went: done, refused by the guard with the command's failure, or thrown by Playwright. */
-export type Delivered<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly failure: Failure } | { readonly ok: false; readonly error: unknown }
+export type Delivered<T> = { readonly ok: true; readonly value: T; readonly guard?: GuardRecord } | { readonly ok: false; readonly failure: Failure } | { readonly ok: false; readonly error: unknown }
 
 /**
  * Hands one input to Playwright through the guard on input (`guardedInput`, lane B6): within the time left, with a
@@ -243,7 +243,7 @@ export async function deliver<T>(session: PageSession, call: Call, target: Guard
   const loss = watchLoss(session)
   try {
     const sent = await guardedInput(session, call, target, () => call.handOver((limits) => session.navigation.delivering(call.commandToken, () => loss.sending(send, limits)), action))
-    return sent.ok ? { ok: true, value: sent.value } : { ok: false, failure: sent.failure }
+    return sent.ok ? { ok: true, value: sent.value, guard: sent.guard } : { ok: false, failure: sent.failure }
   } catch (error) {
     return { ok: false, error }
   } finally {

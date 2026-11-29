@@ -78,7 +78,7 @@ export function stillOpening(action: string, verb: string, opening: string, wait
 }
 
 /** What a fit read refuses before any input, as the engine names it. */
-export type Unfit = { readonly reason: 'field' | 'multiline' | 'scripted' | 'checkable' | 'radio' | 'select' | 'multiple' | 'unreachable'; readonly element: string }
+export type Unfit = { readonly reason: 'field' | 'multiline' | 'scripted' | 'checkable' | 'radio' | 'select' | 'multiple' | 'unreachable' | 'split'; readonly element: string }
 
 const fieldKinds = 'a textarea, an element the page lets a person type into (contenteditable), or an input of type text, search, email, url, tel, password or number'
 const checkableKinds = 'a checkbox, a radio button, or an element whose role is checkbox, radio, switch, menuitemcheckbox or menuitemradio'
@@ -121,6 +121,12 @@ export function unfit(action: string, verb: string, { reason, element }: Unfit):
       }
     case 'multiple':
       return { class: 'usage', message: `Could not ${action}: it is ${element}, which takes one option, and select() was given a list. Pass one option, not a list.`, details: { element } }
+    case 'split':
+      return {
+        class: 'unsupported',
+        message: `Could not ${action}: it is ${element}, and on WebKit a person chooses several options of a list with keys only as one unbroken run, which these options are not. Retest typed nothing.`,
+        details: { element, engine: 'webkit' },
+      }
     case 'unreachable':
       return {
         class: 'unsupported',
