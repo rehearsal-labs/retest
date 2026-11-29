@@ -4,10 +4,12 @@ import type { CommandResult } from '../../src/protocol/commands.ts'
 import type { FrameRecipe, LocatorRecipe } from '../../src/protocol/locator.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 import { EDIT_HEADING, RELEASE_PATH, TELL_PATH } from '../../fixtures/task-app/leaving-page.ts'
 import { ChromiumPage } from '../../src/browser/page.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { assertOk, awaitFirstLook, byTestId, click, failureOf, goto, launchGated, openApp, openPage, sharedBrowser, timed, within } from './browser-harness.ts'
+import { drivenByPlaywright } from './engines.ts'
 
 // A check right after an action that leaves the page must read the page the action opens, never the one it leaves: a
 // look reads nothing while the main frame has another document on its way, and reads the new one once it is there. The
@@ -28,29 +30,41 @@ async function openEdit(t: TestContext, from: OwnedBrowser, query = 'wait=600'):
   return { url: app.url, page }
 }
 
-// A browser that resolves `requested` once the page asks for the save, after Retest has heard it ask.
-function savingBrowser(t: TestContext): { browser: Promise<OwnedBrowser>; requested: Promise<void> } {
-  const requested = Promise.withResolvers<void>()
-  const browser = launchGated(t, {
+// A browser whose `requested` settles once the page has asked for the save and Retest has heard it ask: on Retest's own
+// Chromium driver as Chrome tells it, through a gate on its protocol; on the Playwright driver, which speaks no such
+// gate, once the page says it is opening another document, which it says from the save's request.
+function savingBrowser(t: TestContext): { browser: Promise<OwnedBrowser>; requested: (page: OwnedPage) => Promise<void> } {
+  if (drivenByPlaywright()) return { browser: Promise.resolve(browser()), requested: openingSave }
+  const asked = Promise.withResolvers<void>()
+  const gated = launchGated(t, {
     watch: (message) => {
       const params = message['params']
-      const asked = typeof params === 'object' && params !== null && 'url' in params ? String(params.url) : ''
-      if (message['method'] === 'Page.frameRequestedNavigation' && asked.includes('/leaving/save')) requested.resolve()
+      const named = typeof params === 'object' && params !== null && 'url' in params ? String(params.url) : ''
+      if (message['method'] === 'Page.frameRequestedNavigation' && named.includes('/leaving/save')) asked.resolve()
     },
   })
-  return { browser, requested: requested.promise }
+  return { browser: gated, requested: () => asked.promise }
+}
+
+// Settles once the page says it is opening another document, or is already on the save, which an answer that came
+// before the first look here can leave it on; gives up when the navigation's time is out.
+async function openingSave(page: OwnedPage): Promise<void> {
+  const asked = (): boolean => page.openingDocument?.() === true || (page.url ?? '').endsWith('/leaving/save')
+  const end = performance.now() + defaultTimeouts.navigation
+  while (!asked() && performance.now() < end) await delay(10) // the page asks for the save on its own time
+  assert.ok(asked(), 'the page did not say it was opening the save')
 }
 
 // Opens the edit page on a server that holds the save until this test lets it go, and sets the page off for the save
 // once its click has answered: Chrome holds a call into a document that has set off for another until that one
 // arrives, so a click that sets the page off itself can end only once the save answers, or its own time runs out.
 async function setOffForHeldSave(t: TestContext): Promise<Edit> {
-  const { browser, requested } = savingBrowser(t)
-  const edit = await openEdit(t, await browser, 'held=1')
+  const { browser: saving, requested } = savingBrowser(t)
+  const edit = await openEdit(t, await saving, 'held=1')
   assertOk(await click(edit.page, 'save-when-told'))
   const told = await fetch(new URL(TELL_PATH, edit.url), { method: 'POST' })
   assert.deepEqual(await told.json(), { told: 1 })
-  await within(requested, defaultTimeouts.navigation, 'the page did not ask for the save once told')
+  await within(requested(edit.page), defaultTimeouts.navigation, 'the page did not ask for the save once told')
   return edit
 }
 
@@ -103,7 +117,7 @@ test('a look once the page asked for the submit its click listener deferred with
   const { browser: gated, requested } = savingBrowser(t)
   const { url, page } = await openEdit(t, await gated)
   assertOk(await click(page, 'save-soon'))
-  await within(requested, defaultTimeouts.navigation, 'the page did not ask for the save')
+  await within(requested(page), defaultTimeouts.navigation, 'the page did not ask for the save')
   assert.deepEqual(readOn(await look(page)), [0, `${url}/leaving/save`])
 })
 

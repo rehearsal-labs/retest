@@ -76,7 +76,7 @@ export function declaredHere(declaration: Pick<Declaration, 'platforms'>, platfo
 }
 
 /** A shared browser suite every engine runs unchanged, by its file's name without `.test.ts`. */
-export type SharedSuite = 'browser-actions' | 'browser-locators' | 'browser-navigation' | 'browser-secrets' | 'browser-shadow-dom'
+export type SharedSuite = 'browser-actions' | 'browser-locators' | 'browser-navigation' | 'browser-secrets' | 'browser-shadow-dom' | 'browser-state'
 
 /**
  * A case of a shared suite that an engine ends otherwise: the test's title and each subtest's down to the one that
@@ -149,8 +149,11 @@ export function declarationProblems(declarations: readonly CheckedDeclaration[],
   const seen = new Set<string>()
   for (const declaration of declarations) {
     const name = label(declaration)
-    if (seen.has(name)) problems.push(`${name} is declared twice.`)
-    seen.add(name)
+    // The name holds the driver; a case can also be declared once for each system its difference comes from.
+    const key = `${name} on ${declaration.platforms?.join(',') ?? 'every system'}`
+    if (seen.has(key)) problems.push(`${name} is declared twice.`)
+    seen.add(key)
+    if (declaration.driver !== undefined && declaration.driver !== 'playwright') problems.push(`${name} names the driver ${declaration.driver}; a declaration names playwright, or leaves driver out for Retest's own drivers.`)
     const { engine } = declaration
     if (!isDeclaringEngine(engine)) {
       problems.push(`${name} declares a difference for ${engine}, the engine every other is compared with, which declares none.`)
