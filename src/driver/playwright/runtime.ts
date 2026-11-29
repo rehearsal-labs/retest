@@ -482,7 +482,7 @@ export class NavigationTracker implements NavigationState {
     this.#url = url
     this.#commits += 1
     if (request !== undefined || previous === undefined || previous.origin !== url.origin) {
-      this.#requests.clear()
+      this.#forgetUpTo(request)
       this.#title?.settle(undefined)
       const start = request?.start ?? this.#unannounced()
       this.#navigations.emit({ url: originAndPath(url), title: this.#newTitle(), document: 'new', ...start })
@@ -498,6 +498,16 @@ export class NavigationTracker implements NavigationState {
     const committed = withoutFragment(url)
     const requests = [...this.#requests.values()].reverse()
     return requests.find((pending) => withoutFragment(URL.parse(pending.url)) === committed) ?? (isWebUrl(url) ? undefined : requests[0])
+  }
+
+  // A commit ends its own request and every request of the frame made before it. A request made after it is the next
+  // document's, which Firefox and WebKit can tell before they tell this commit, as for a page that leaves as it parses.
+  #forgetUpTo(committed: PendingRequest | undefined): void {
+    if (committed === undefined) return
+    for (const [request, pending] of this.#requests) {
+      this.#requests.delete(request)
+      if (pending === committed) return
+    }
   }
 
   #unannounced(): NavigationStart {
