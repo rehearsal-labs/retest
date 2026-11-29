@@ -6,22 +6,26 @@ import type { CallContext, HolderStartMessage, LastHolder, ListAnswer, SessionCa
 import { fork } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { extname } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { errorMessage } from '../protocol/failures.ts'
-import { isPlainObject } from '../protocol/schema.ts'
+import { isPlainObject, parse } from '../protocol/schema.ts'
 import { conditionArguments } from '../runner/test-file-process.ts'
 import { retestVersion } from '../version.ts'
 import { noHolderFailure } from './endings.ts'
 import { exchange } from './exchange.ts'
 import { isAlive, readLastHolder } from './holder-files.ts'
 import { configOf, holderPlace } from './place.ts'
-import { refusal, refusedAs, startingCalls, startVariable } from './wire.ts'
+import { traceOfFolder } from './run-call.ts'
+import { endAnswerSchema, refusal, refusedAs, startingCalls, startVariable } from './wire.ts'
 
 // What a door uses to reach its project's session holder: one call, one answer. A call that needs a holder starts one
-// when none answers, and says what became of the one before; any other call answers from the holder's files. The
-// client holds nothing between calls, and the only process it leaves running is the holder it started, which ends on
-// its own. A client that started the holder keeps its start mark, so its later calls type the secrets of its
-// environment, which is the holder's.
+// when none answers, and says what became of the one before; any other call answers from the holder's files. A run
+// always gets a holder of its own: the client ends the project's holder, which closes what it held, and starts a new
+// one with its own environment, so the run types the secrets of the command that asked for it. The client holds
+// nothing between calls, and the only process it leaves running is the holder it started, which ends on its own. A
+// client that started the holder keeps its start mark, so its later calls type the secrets of its environment, which
+// is the holder's.
 
 /** How to start a holder: its project's place, the start mark to give it, and the environment it runs with. */
 export type HolderStart = { readonly place: HolderPlace; readonly token: string; readonly env: Readonly<Record<string, string | undefined>> }
@@ -55,6 +59,9 @@ export const defaultAnswerWithinMs: number = 10 * 60_000
 /** How long a starting holder has to say it is ready before the client that started it ends it. */
 export const startWithinMs = 20_000
 
+/** How long a holder that answered `end` has to leave its place before a run gives up on starting its own. */
+export const endWithinMs = 10_000
+
 const holderEntry = fileURLToPath(new URL(`./holder-main${extname(fileURLToPath(import.meta.url))}`, import.meta.url))
 
 /**
@@ -79,6 +86,7 @@ export class SessionClient {
       return { ok: false, failure: refusal('usage', `Retest could not read the config ${this.#options.config}: ${errorMessage(error)}`, 'bad-request') }
     }
     const place = this.#options.place ?? holderPlace(found.project)
+    if (call.call === 'run') return this.#runInOwnHolder(place, found.config, call)
     const first = await this.#exchange(place, found.config, call)
     if (first.kind === 'stopped') return stopped()
     const starts = startingCalls.has(call.call)
@@ -87,7 +95,7 @@ export class SessionClient {
     if (first.kind === 'cut' && holderRuns(place)) return { ok: false, failure: refusal('session_lost', first.problem, 'holder-cut') }
     const lastHolder = first.kind === 'answered' ? undefined : readLastHolder(place)
     const last = lastHolder === undefined ? {} : { lastHolder }
-    if (!starts) return { ...noHolderAnswer(call, lastHolder), ...last }
+    if (!starts) return { ...noHolderAnswer(call, found.project, lastHolder), ...last }
     const started = await this.#start(place)
     if (started.kind === 'failed') return { ok: false, failure: refusal('setup_failed', `The session holder could not start. ${started.message}`, 'holder-start'), ...last }
     const second = await this.#exchange(place, found.config, call)
@@ -95,6 +103,51 @@ export class SessionClient {
     if (second.kind === 'answered') return { ...replied(second.reply), ...last }
     const problem = second.kind === 'cut' ? second.problem : `The session holder started, and nothing answers at ${place.address}.`
     return { ok: false, failure: refusal('setup_failed', problem, 'holder-start'), ...last }
+  }
+
+  // A run in a holder this client starts for it: the project's holder ends first, closing what it held and saying how,
+  // then a new one starts with this client's environment and runs the test.
+  async #runInOwnHolder(place: HolderPlace, config: string, call: SessionCall): Promise<ClientAnswer> {
+    const ended = await this.#endHolder(place, config)
+    if (!ended.ok) return ended
+    const last = ended.lastHolder === undefined ? {} : { lastHolder: ended.lastHolder }
+    this.#starter = undefined
+    const started = await this.#start(place)
+    if (started.kind === 'failed') return { ok: false, failure: refusal('setup_failed', `The session holder could not start. ${started.message}`, 'holder-start'), ...last }
+    if (started.kind === 'lost') {
+      const message = 'Another command started a session holder for this project as this run started its own, so Retest ran nothing. Run it again.'
+      return { ok: false, failure: refusal('setup_failed', message, 'holder-taken'), ...last }
+    }
+    const answered = await this.#exchange(place, config, call)
+    if (answered.kind === 'stopped') return stopped()
+    if (answered.kind === 'answered') return { ...replied(answered.reply), ...last }
+    if (answered.kind === 'cut') return { ok: false, failure: refusal('session_lost', answered.problem, 'holder-cut'), ...last }
+    return { ok: false, failure: refusal('setup_failed', `The session holder started, and nothing answers at ${place.address}.`, 'holder-start'), ...last }
+  }
+
+  // Ends the project's holder, if one answers, and waits until it has left its place; says what became of it.
+  async #endHolder(place: HolderPlace, config: string): Promise<{ readonly ok: true; readonly lastHolder?: LastHolder } | { readonly ok: false; readonly failure: Failure }> {
+    const asked = await this.#exchange(place, config, { call: 'end', args: {} })
+    if (asked.kind === 'stopped') return stopped()
+    if (asked.kind === 'absent') {
+      const last = readLastHolder(place)
+      return last?.kind === 'died' ? { ok: true, lastHolder: last } : { ok: true }
+    }
+    // A holder that took the call and broke may still be running; only one that is gone is replaced.
+    if (asked.kind === 'cut') return holderRuns(place) ? { ok: false, failure: refusal('session_lost', asked.problem, 'holder-cut') } : { ok: true }
+    if (!asked.reply.ok) return { ok: false, failure: asked.reply.failure }
+    const read = parse(endAnswerSchema, asked.reply.answer)
+    if (!read.ok) return { ok: false, failure: refusal('session_lost', 'The session holder answered its end in a shape this Retest does not read.', 'bad-answer') }
+    const { pid, sessions } = read.value
+    const deadline = performance.now() + endWithinMs
+    while (stillThere(place, pid)) {
+      if (performance.now() > deadline) {
+        const message = `The session holder for this project (process ${pid}) closed its sessions and did not end within ${endWithinMs} ms, so Retest ran nothing. Its log is ${place.log}.`
+        return { ok: false, failure: refusal('setup_failed', message, 'holder-start') }
+      }
+      await sleep(25)
+    }
+    return { ok: true, lastHolder: { kind: 'ended', endedAt: new Date().toISOString(), why: 'stopped', sessions } }
   }
 
   #exchange(place: HolderPlace, config: string, call: SessionCall): Promise<Exchanged> {
@@ -166,18 +219,27 @@ export function forkHolder(start: HolderStart): Promise<HolderStartMessage> {
   return promise
 }
 
+// Whether the holder that answered an end is still where it was: its record names it, and it runs. It removes the
+// record once it has closed its sessions and its socket, and then it exits.
+function stillThere(place: HolderPlace, pid: number): boolean {
+  const last = readLastHolder(place)
+  return last?.kind === 'died' && last.pid === pid && isAlive(pid)
+}
+
 /** Whether the holder a record names still runs, so a call it cut short is not a reason to start another. */
 function holderRuns(place: HolderPlace): boolean {
   const last = readLastHolder(place)
   return last?.kind === 'died' && isAlive(last.pid)
 }
 
-// With no holder, a list is empty, and any other call says why there is no session to answer it.
-function noHolderAnswer(call: SessionCall, last: LastHolder | undefined): ClientAnswer {
+// With no holder, a list is empty, a run folder's trace is read from its files with no screen open, and any other call
+// says why there is no session to answer it.
+function noHolderAnswer(call: SessionCall, project: string, last: LastHolder | undefined): ClientAnswer {
   if (call.call === 'list') {
     const answer: ListAnswer = { sessions: [], holder: null }
     return { ok: true, answer }
   }
+  if (call.call === 'trace') return traceOfFolder(call.args, project, () => undefined)
   const args: Readonly<Record<string, unknown>> = call.args
   const named = args['session']
   return { ok: false, failure: noHolderFailure(typeof named === 'string' ? named : undefined, last) }
@@ -191,7 +253,7 @@ function isEnding(reply: SessionReply): boolean {
   return !reply.ok && refusedAs(reply.failure) === 'holder-ending'
 }
 
-function stopped(): ClientAnswer {
+function stopped(): { readonly ok: false; readonly failure: Failure } {
   return { ok: false, failure: refusal('interrupted', 'The call to the session holder was stopped.', 'stopped') }
 }
 

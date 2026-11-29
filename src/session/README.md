@@ -9,7 +9,8 @@ project, and every door (the command line, later the MCP server) reaches it thro
 reads its arguments, makes one call through the client, and prints the answer.
 
 A plain `retest run` never uses the holder. It stays one process that owns its browsers and ends with the exit codes it
-has today.
+has today. `retest run <file>[:line] --keep` does: the holder runs the test, and keeps the screen of a test that fails
+as a session. See "A run that keeps its screen" below.
 
 ## Files
 
@@ -19,11 +20,12 @@ has today.
 | `place.ts` | Where a project's holder listens, and the files it keeps beside its socket |
 | `settings.ts` | How long a session waits for a call, and how long it may stay open |
 | `targets.ts` | From a loaded config to the holder's browsers, and from `open({ app, target })` to one of them |
-| `holder.ts` | The holder: one `AgentHost`, the calls, one call at a time per session, and when it ends |
+| `holder.ts` | The holder: one `AgentHost`, the calls, one call at a time per session, the screens runs kept, and when it ends |
+| `run-call.ts` | The run call: from its arguments to the run `retest run` makes, the runner, and the trace of a run folder |
 | `server.ts` | The holder's socket: one holder per project, one call per connection |
 | `holder-main.ts` | The holder's process, started by a client |
 | `exchange.ts` | One call on one connection, for the client and for a holder that checks for another |
-| `client.ts` | What a door uses: connects, starts a holder when none answers, makes one call |
+| `client.ts` | What a door uses: connects, starts a holder when none answers, gives a run a holder of its own, makes one call |
 
 ## One holder per project
 
@@ -77,7 +79,7 @@ A call:
 | `retest` | The Retest version of the caller. A holder of another version answers only `hello`, `list` and `close` |
 | `config` | The absolute, real path of the config file the caller uses. Every call names it |
 | `starter` | Present only on calls from the process that started this holder; see "Where secrets come from" |
-| `call` | `hello`, `open`, `close`, `list`, `run`, `look`, `try` or `trace` |
+| `call` | `hello`, `open`, `close`, `list`, `run`, `trace`, `end`, `look` or `try` |
 | `args` | The call's arguments, an object |
 
 An answer:
@@ -98,12 +100,21 @@ on it without reading the sentence. A rule's id, when a rule refused, travels in
 | `open` | `app?`, `target?` | `{ session, withheld, holder }`: the session, the secrets it may not type, the holder |
 | `close` | `session?` | `{ session: { id, ending }, problem?, holderEnding }` |
 | `list` | none | `{ sessions, holder }` |
-| `run`, `look`, `try`, `trace` | each lane's own | Not built yet: `unsupported`, `details.refused: 'not-built'`, `details.call` |
+| `run` | `file`, `line?`, `row?`, `targets?`, `keep?: 'on-failure'` | `{ runFolder, exitCode, report, trace, screen, session, holder }` |
+| `trace` | `run` | `{ runFolder, exitCode, trace, screen, failure? }` |
+| `end` | none | `{ pid, sessions }`: the holder that ended, and how each session it ever held ended |
+| `look`, `try` | each lane's own | Not built yet: `unsupported`, `details.refused: 'not-built'`, `details.call` |
 
 `holder` is `{ pid, startedAt, retest, project, config, sessions }`. A session is `{ id, app, target, engine, address,
-baseUrl, openedAt, lastCallAt, secrets, browser: { product, version, processIds } }`. `address` is where the page is,
-its origin and path, as the browser last told Retest; reading it asks the page nothing. `secrets` are the names the
-session may type.
+baseUrl, openedAt, lastCallAt, secrets, browser: { product, version, processIds }, kept? }`. `address` is where the
+page is, its origin and path, as the browser last told Retest; reading it asks the page nothing. `secrets` are the
+names the session may type. `kept` is there for a screen a run kept: `{ runFolder, file, line }`, the run and the
+failing line.
+
+`run`'s `trace` is the short trace of the run's first test that did not pass, as data (`ShortTrace` in
+`src/reporters/trace.ts`), or null when every test passed; `screen` is `{ kind: 'kept', session }` or
+`{ kind: 'not-kept', reason }`; `report` is the run's report as `retest run --reporter agent` prints it; `exitCode` is
+the run's own. A run whose test failed is still an answer, not a failure: the call did what it was asked.
 
 `close` and `list` take no id when it is plain which session is meant: `close` without an id closes the only open
 session, and refuses by name (`which-session`) when there are several.
@@ -120,7 +131,11 @@ when one ended on its own. With no holder, `list` answers `{ sessions: [], holde
 | `wire-version` | The call speaks another version of the wire |
 | `retest-version` | The holder runs another Retest version; close its sessions and the next `open` starts a holder of this one |
 | `unknown-call` | No such call |
-| `not-built` | A call another lane builds |
+| `not-built` | A call another lane builds, or `look` or `try` on a kept screen |
+| `not-starter` | A run sent to a holder its command did not start; see "A run that keeps its screen" |
+| `holder-taken` | Another command started a holder as a run started its own, so the run did not start |
+| `bad-run` | The run's file, line or target is not one the project has |
+| `no-run` | `trace` names a folder that is not a run folder |
 | `no-holder` | No holder runs for this project, so no session is open |
 | `holder-died` | The holder for this project died; its sessions and their browsers ended with it. The next `open` starts a fresh one |
 | `holder-start` | A holder was needed and could not start |
@@ -135,10 +150,59 @@ when one ended on its own. With no holder, `list` answers `{ sessions: [], holde
 | `which-app`, `unknown-app`, `unknown-target`, `not-a-browser`, `no-web-target` | `open` cannot tell which browser to open |
 | `emulation`, `proxy` | The target emulates a screen or goes through a proxy, which a session opened through the holder cannot do yet |
 
+## A run that keeps its screen
+
+`retest run <file>[:line] --keep` and the MCP server's `run` tool make one `run` call. A run always gets a holder of its
+own (decision D35 of the round), so it types the secrets of the command that asked for it:
+
+1. The client sends `end` to the project's holder, when one answers. That holder stops a run it was running, closes
+   every session and kept screen and every browser it launched, answers with how each of its sessions ended, and
+   exits. The client waits until it has left its place (its record is gone), at most `endWithinMs`. A holder of
+   another Retest version answers `end` too.
+2. The client starts a new holder with its own environment and start mark, and sends `run` with the mark. A holder
+   refuses a run without its start mark (`not-starter`), since the run would type the secrets of another command's
+   environment.
+3. The holder runs the test through `runFiles`, as `retest run <file>[:line]` in the project's folder would: the file
+   checked as the command line checks it, the config the holder read, the secrets of its environment, the config's
+   budgets, a run folder `.retest/runs/<time>`, every rule a run has, and the agent report. With `keep: 'on-failure'`
+   it keeps the page of a test that fails (`src/runner/held-page.ts`); the result is written before the page is handed
+   over, so nothing a session does changes a verdict.
+4. The holder reads the short trace from the run's result and events, and the run folder's diagnostics files.
+
+When the test failed, the held page becomes a kept screen: a session with an id from the holder's numbers, counted
+against the session limit (four) and the holder's session budget, which the run drew its session from. `list` shows
+it with its app and address, and `close` releases it (`HeldPage.release()`: its context, its browser, the app server
+the run started for it, then its sessions given back). It ends like any session after thirty minutes with no call
+naming it, after two hours whatever happens, and when its browser is lost. When the test passed, nothing is kept and
+the holder ends once the run's answer has gone. A second `run --keep` ends the holder that kept the first screen, so
+the fix loop never waits on its own last screen. A run's answer names the sessions the holder before it closed.
+
+The caller's connection stays open for the whole run. A caller that goes away, as when `retest run --keep` is
+interrupted, stops the run as an interrupt stops `retest run`: its result is written, and nothing is kept.
+
+One run at a time: a second `run` while one runs is refused with `concurrent_commands`.
+
+### What lane D3 finds in a kept screen
+
+A kept screen is a `KeptScreen` in `holder.ts`: its `id`, `app`, `target`, `engine`, the browser's `processIds`,
+`from` (the run folder and failing line), `openedAt`, `lastCallAt`, `running`, and `page`, the runner's own
+`HeldPage`. `runLine(screen.page, line)` runs a line on it, with the test's budgets, secrets and inboxes, which travel
+inside the held page; `screen.page.page` is the live `OwnedPage` a look reads, `screen.page.redactor` hides what the
+run learned, and `screen.page.routes` are the made-up responses still on the page. Today `#later` finds a kept screen
+by its id, renews its idle time and answers `not-built` for it; a handler for kept screens goes there, with
+`running` keeping one call at a time as `HeldSession.running` does.
+
+## The trace call
+
+`trace({ run })` gives the short trace of a finished run again, from its run folder (`.retest/runs/<time>`, relative
+to the config's folder, or absolute): `retest inspect`'s reader, then the same trace. When a holder runs, it says
+whether one of its kept screens is that run's; with no holder, the client reads the folder itself and no screen is
+open. The trace never asks a page anything.
+
 ## From the config to a session
 
 The holder reads the config the way `retest run` does: `loadConfig`, then `resolveSecrets` against its environment. It
-does this once, at its first `open`, and keeps that config for its whole life. Each web target of each app becomes a
+does this once, at its first `open` or `run`, and keeps that config for its whole life. Each web target of each app becomes a
 target of its `AgentHost`, found the way a run finds it: `findTargetExecutable` for Chromium, Chrome and Edge,
 `findFirefoxExecutable` for Firefox and `webKitBuildPath` for WebKit. A target whose browser cannot be found is kept
 with its failure, which an `open` that picks it gets.
@@ -213,8 +277,7 @@ stop does, then closes the session.
 ## The session budget
 
 The holder's sessions draw on one `SessionBudget` of its own, the same kind `runFiles` takes in `sessions`. A held
-session counts against it while it is open, a kept screen included once `run --keep` exists, and runs the holder makes
-share it. The holder keeps at most four sessions at once. A plain `retest run` in another process has its own budget
+session counts against it while it is open, a kept screen included, and the runs the holder makes share it. The holder keeps at most four sessions at once. A plain `retest run` in another process has its own budget
 and is not counted against the holder's.
 
 ## Processes, and Windows

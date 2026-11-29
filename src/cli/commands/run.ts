@@ -1,11 +1,14 @@
 import type { LoadedConfig } from '../../config/loaded.ts'
+import type { ExitCode } from '../../protocol/events.ts'
 import type { RunResult } from '../../protocol/result.ts'
 import type { Reporter } from '../../reporters/reporter.ts'
 import type { ChildOutput, RunApps, RunOptions } from '../../runner/contract.ts'
+import type { SessionCall } from '../../session/wire.ts'
 import { defaultBrowsers, defaultWorkers } from '../../runner/workers.ts'
 import type { CliDependencies, Command } from '../command.ts'
+import type { ConnectSession } from './session.ts'
 import { readdirSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { dirname, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { defaultRunFolder } from '../../protocol/run-folder.ts'
 import { defaultTimeouts, formatTimeouts, mergeTimeouts, parseTimeouts, type Timeouts } from '../../protocol/timeouts.ts'
@@ -13,16 +16,21 @@ import { retestCommand } from '../../reporters/commands.ts'
 import { createStyle } from '../../reporters/style.ts'
 import { interruptedExitCode } from '../../runner/outcome.ts'
 import { resolveSecrets } from '../../runner/secrets.ts'
+import { answerText } from '../../session/answer-text.ts'
 import { listWords } from '../../shared/list-words.ts'
+import { relativePosixPath } from '../../shared/posix-path.ts'
 import { isCodingAgent } from '../agent-detection.ts'
+import { readTargetPairs } from '../app-pairs.ts'
 import { flag, list, parseArguments, value, type ParsedArguments } from '../arguments.ts'
 import { configBaseUrls, singleBaseUrl } from '../base-urls.ts'
-import { defaultConfigFile, findConfig } from '../config-file.ts'
+import { defaultConfigFile, findConfig, missingConfig } from '../config-file.ts'
 import { isContinuousIntegration, onlyInContinuousIntegration } from '../continuous-integration.ts'
 import { CliError, UsageError } from '../errors.ts'
 import { statIfPresent } from '../file-system.ts'
 import { readTestScope, selectionArguments, selectionOptions } from '../selection.ts'
 import { shouldUseColor, terminalMarks } from '../terminal.ts'
+import { readFileArguments } from '../test-files.ts'
+import { configFile } from './session.ts'
 
 const reporterNames = ['human', 'jsonl', 'agent', 'html'] as const
 type ReporterName = (typeof reporterNames)[number]
@@ -64,6 +72,7 @@ const options = {
   headed: flag('Show every browser window'),
   agent: flag('Print the short report for coding agents'),
   'no-agent': flag('Print the report for people, even when a coding agent is detected'),
+  keep: flag('Run one test, and keep its screen open as a session when it fails.\nPrints the short trace of a failure. Goes with --config and --target'),
 }
 
 export const runCommand: Command = {
@@ -78,12 +87,15 @@ export const runCommand: Command = {
     'The run folder keeps events.jsonl, result.json, logs and screenshots.',
     'When a coding agent is detected, the short agent report is printed unless you pick --reporter or --no-agent.',
     'test.only keeps only the tests it marks, and the report warns. When CI is set, a run with test.only fails before any test runs, unless --allow-only is given.',
+    'With --keep it runs one test in the session holder. When the test fails, it prints the short trace and keeps the screen open for retest session.',
   ].join('\n'),
   options,
   notes:
     'Exit codes: 0 every test passed, 1 a test failed its checks, 2 the run could not check everything, 130 interrupted, 143 stopped by SIGTERM.',
   async run(args, dependencies) {
-    const plan = await planRun(parseArguments(options, args), dependencies)
+    const parsed = parseArguments(options, args)
+    if (parsed.flag('keep')) return runKept(args, dependencies, connectClient)
+    const plan = await planRun(parsed, dependencies)
     const { reporter, onOutput } = await createReporter(plan.reporter, plan.runFolder, dependencies)
     const watched = watchRunEnd(reporter)
     const runOptions = { ...plan.options, ...(onOutput === undefined ? {} : { onOutput }) }
@@ -244,3 +256,70 @@ async function createReporter(name: ReporterName, runFolder: string, dependencie
   const reporter = name === 'html' ? (await import('../../reporters/html/reporter.ts')).createHtmlReporter({ terminal: human, stdout, runFolder, directory: resolve(dependencies.cwd, runFolder) }) : human
   return { reporter, onOutput: (output) => human.onOutput(output) }
 }
+
+// `retest run <file>[:line] --keep`: one call to the session holder, which runs the test with every rule a run has and
+// keeps the screen of a test that fails. The command reads its arguments, makes the call, prints the answer, and exits
+// with the run's own code. Everything else is the holder's.
+
+// The client loads only when a run keeps its screen.
+const connectClient: ConnectSession = async (clientOptions) => new (await import('../../session/client.ts')).SessionClient(clientOptions)
+
+// What a run that keeps its screen cannot go with: it runs one test, in the session holder, as the holder prints it.
+const notWithKeep = {
+  values: ['browser', 'grep', 'tag', 'reporter', 'output', 'timeouts', 'workers', 'browsers'],
+  lists: ['base-url'],
+  flags: ['last-failed', 'playwright', 'allow-only', 'update-screenshots', 'headed', 'agent', 'no-agent'],
+} as const
+
+/**
+ * Runs `retest run <file>[:line] --keep` through `connect`: the run call for its arguments, its answer printed, and the
+ * run's own exit code.
+ *
+ * @example await runKept(['tests/checkout.retest.ts:3', '--keep'], dependencies, connect)
+ */
+export async function runKept(args: readonly string[], dependencies: CliDependencies, connect: ConnectSession): Promise<ExitCode> {
+  const parsed = parseArguments(options, args)
+  if (!parsed.flag('keep')) throw new UsageError('A run through the session holder keeps its screen: add --keep.')
+  const given = parsed.value('config')
+  if (given === undefined && statIfPresent(resolve(dependencies.cwd, defaultConfigFile)) === undefined) throw missingConfig('--keep runs a test of the config.')
+  const config = configFile(given, dependencies)
+  const call = keptRunCall(parsed, dependencies.cwd, dirname(config))
+  const client = await connect({ config, env: dependencies.env, signal: dependencies.signal })
+  const answer = await client.call(call)
+  if (dependencies.signal.aborted) return interruptedExitCode(dependencies.signal)
+  const shown = answerText(call, answer, Date.now())
+  if (!shown.ok) throw new CliError(shown.text)
+  if (shown.exitCode === undefined) throw new CliError('The session holder answered the run without its exit code.')
+  dependencies.stdout.write(`${shown.text}\n`)
+  return shown.exitCode
+}
+
+// The run call `--keep` makes: the one file named, as a path from the config's folder, the line and row after it, and
+// the targets `--target` names. Nothing else goes with it.
+function keptRunCall(parsed: Parsed, cwd: string, project: string): SessionCall {
+  const given = [
+    ...notWithKeep.values.filter((name) => parsed.value(name) !== undefined),
+    ...notWithKeep.lists.filter((name) => parsed.list(name).length > 0),
+    ...notWithKeep.flags.filter((name) => parsed.flag(name)),
+  ]
+  if (given.length > 0) throw new UsageError(`--keep runs one test in the session holder, so it cannot go with ${listWords(given.map((name) => `--${name}`))}.`)
+  const [where, ...more] = parsed.positionals
+  if (where === undefined || more.length > 0) throw new UsageError('--keep runs one test. Name its file and the line its test( starts on, such as tests/checkout.retest.ts:3.')
+  const named = readFileArguments(cwd, [where])
+  const [file] = named.files
+  if (file === undefined) throw new UsageError(`${where} names no test file.`)
+  const [place] = named.locations
+  const targets = parsed.list('target')
+  // Each is read as an app=name pair here; the holder checks the pairs against the config it reads.
+  readTargetPairs(targets)
+  return {
+    call: 'run',
+    args: {
+      file: relativePosixPath(project, resolve(cwd, file)),
+      ...(place === undefined ? {} : { line: place.line, ...(place.row === undefined ? {} : { row: place.row }) }),
+      ...(targets.length === 0 ? {} : { targets }),
+      keep: 'on-failure',
+    },
+  }
+}
+

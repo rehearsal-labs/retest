@@ -5,6 +5,7 @@ import { describe, test } from 'node:test'
 import { answerText } from '../../src/session/answer-text.ts'
 import { refusal } from '../../src/session/wire.ts'
 import { callTool, initialized, openAnswer } from './mcp-fakes.ts'
+import { keptRunAnswer } from './session-run-fixtures.ts'
 
 // The five tools of `retest mcp`: what tools/list shows, the one session call each makes, and the text it answers
 // with. The session client is a fake; the holder's own answers are tested beside the holder.
@@ -80,7 +81,7 @@ describe('the tools', () => {
     const cases: { tool: string; args: Record<string, unknown>; call: SessionCall; answer: ClientAnswer }[] = [
       { tool: 'open', args: { app: 'web', target: 'chromium' }, call: { call: 'open', args: { app: 'web', target: 'chromium' } }, answer: { ok: true, answer: openAnswer } },
       { tool: 'close', args: { session: 's1' }, call: { call: 'close', args: { session: 's1' } }, answer: { ok: true, answer: { session: { id: 's1', ending: 'ended' }, holderEnding: true } } },
-      { tool: 'run', args: { file: 'tests/checkout.retest.ts', line: 8, keep: 'on-failure' }, call: { call: 'run', args: { file: 'tests/checkout.retest.ts', line: 8, keep: 'on-failure' } }, answer: { ok: true, answer: { trace: 'FAIL pays for a cart', session: 's1' } } },
+      { tool: 'run', args: { file: 'tests/checkout.retest.ts', line: 8, keep: 'on-failure' }, call: { call: 'run', args: { file: 'tests/checkout.retest.ts', line: 8, keep: 'on-failure' } }, answer: { ok: true, answer: keptRunAnswer } },
       { tool: 'look', args: { session: 's1', in: 'main' }, call: { call: 'look', args: { session: 's1', in: 'main' } }, answer: { ok: true, answer: { address: 'http://127.0.0.1:4173/checkout/pay' } } },
       { tool: 'try', args: { line: "await page.getByRole('button', { name: 'Pay now' }).click()" }, call: { call: 'try', args: { line: "await page.getByRole('button', { name: 'Pay now' }).click()" } }, answer: { ok: true, answer: { keep: "await page.getByRole('button', { name: 'Pay now' }).click()" } } },
     ]
@@ -123,8 +124,8 @@ describe('the tools', () => {
     assert.equal(again.text, 'Refused: R7 real-input\n"Pay now" is covered by "Cookie banner".')
   })
 
-  test('run, look and try pass through to the holder, which today refuses each as not built, by name', async () => {
-    for (const [tool, args] of [['run', { file: 'tests/checkout.retest.ts' }], ['look', {}], ['try', { line: 'await page.goBack()' }]] as const) {
+  test('look and try pass through to the holder, which today refuses each as not built, by name', async () => {
+    for (const [tool, args] of [['look', {}], ['try', { line: 'await page.goBack()' }]] as const) {
       const served = await initialized({ answers: (call) => ({ ok: false, failure: refusal('unsupported', `The session call ${call.call} is not built yet.`, 'not-built', { call: call.call }) }) })
       const called = await callTool(served, 1, tool, args)
       assert.deepEqual([called.text, called.isError], [`Refused: not-built\nThe session call ${tool} is not built yet.`, true])
