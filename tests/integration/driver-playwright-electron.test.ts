@@ -106,7 +106,7 @@ async function getJson(port: number, path: string): Promise<{ status: number; bo
 // What a port answers a WebSocket upgrade to `path` with: an upgrade, an HTTP status, or a closed connection.
 function upgradeAnswer(port: number, path: string): Promise<'upgraded' | 'closed' | number> {
   return new Promise((resolve) => {
-    const asking = httpRequest({ host: '127.0.0.1', port, path, timeout: 3000, headers: { Connection: 'Upgrade', Upgrade: 'websocket', 'Sec-WebSocket-Version': '13', 'Sec-WebSocket-Key': randomBytes(16).toString('base64') } })
+    const asking = httpRequest({ host: '127.0.0.1', port, path, timeout: 3000, headers: { Connection: 'Upgrade', Upgrade: 'websocket', 'Sec-WebSocket-Version': '13', 'Sec-WebSocket-Key': randomBytes(16).toString('base64') } }) // a loopback port answers at once or never
     asking.on('upgrade', (_response, socket) => {
       socket.destroy()
       resolve('upgraded')
@@ -127,7 +127,7 @@ function upgradeAnswer(port: number, path: string): Promise<'upgraded' | 'closed
 // Whether a TCP connection to `host:port` opens within two seconds.
 function opens(host: string, port: number): Promise<boolean> {
   return new Promise((resolve) => {
-    const socket = connect({ host, port, timeout: 2000 })
+    const socket = connect({ host, port, timeout: 2000 }) // a port that answers opens at once; one that does not is the finding
     socket.once('connect', () => {
       socket.destroy()
       resolve(true)
@@ -298,11 +298,17 @@ test('an alert the first window shows as it loads does not hold the launch, and 
   writeFileSync(join(appPath, 'index.html'), startupPage)
   const app = await launched(t, launchOptions(folder, { appPath }))
   const page = await app.newPage({}, defaultTimeouts.setup)
+  // The alert is told before any command, as it is before a test's first one: answered, and told as such.
   const heard: string[] = []
-  page.onUnwaitedDialog?.((dialog) => heard.push(`${dialog.type} ${dialog.message} ${dialog.answered}`))
+  const told = new Promise<void>((settle) => {
+    page.onUnwaitedDialog?.((dialog) => {
+      heard.push(`${dialog.type} ${dialog.message} ${dialog.answered} ${dialog.during ? 'during a command' : 'before any'}`)
+      settle()
+    })
+  })
+  await Promise.race([told, new Promise((settle) => setTimeout(settle, defaultTimeouts.setup))])
+  assert.deepEqual(heard, ['alert Welcome back dismissed before any'])
   await observeUntil(page, 'status', (shown) => shown.text === 'After the alert')
-  await new Promise((settle) => setImmediate(settle))
-  assert.deepEqual(heard, ['alert Welcome back dismissed'])
 })
 
 test('a window the main process makes goes to a wait once an action reached the app, and one made while nothing waited stays the app\'s', { timeout: 120_000, skip: unverified }, async (t) => {

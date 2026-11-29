@@ -105,7 +105,7 @@ export class PagePopups {
   // Every page this page opens is judged at once: blocked and closed, or set up as a page of its own and kept.
   #opened(popup: Page): void {
     if (this.#lostReason !== undefined) return
-    const judged = this.#options.windows.opened()
+    const judged = this.#options.windows.opened(this.#waiter?.armedAt)
     if (judged.verdict === 'blocked') {
       const url = popup.url()
       popup.close().catch(() => undefined)

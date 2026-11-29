@@ -105,7 +105,7 @@ describe("an Electron binary's inspector fuse", () => {
 
   test('counts as on when the wire is of a version Retest cannot read, or too short to hold it', () => {
     assert.equal(inspectFuseIn(wire('01001101', 2)), 'on')
-    assert.equal(inspectFuseIn(wire('010')), 'on')
+    assert.equal(inspectFuseIn(Buffer.concat([wire('010'), Buffer.from('the binary goes on')])), 'on')
   })
 
   test('is read from a file a piece at a time, a wire across two pieces included', async (t) => {

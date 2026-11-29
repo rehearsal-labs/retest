@@ -13,7 +13,7 @@ import { parse, s } from '../../src/protocol/schema.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { variantKey } from '../../src/protocol/variant.ts'
 import { budgets, eventsOf, filesHolding, freePort, repositoryRoot, resultOf, runProject, scratchFolder, testNamed, writeProject } from './cli-harness.ts'
-import { launchTestElectron } from './engines.ts'
+import { drivenByPlaywright, launchTestElectron } from './engines.ts'
 
 // The Electron fixture app driven through the CLI on a real Electron binary: the same locators, actions and checks as
 // Chrome, a deliberate failure, the capabilities an Electron app does not have refused by name, every window and
@@ -218,8 +218,9 @@ test('an Electron app is driven through the same locators, actions and checks as
     [names.fresh]: ['passed', null],
     [names.secondWindow]: ['passed', null],
     [names.wrong]: ['failed', 'check_failed'],
-    // An operation the target does not have is an error of the test, as it is on a browser.
-    [names.goto]: ['error', 'unsupported'],
+    // An operation the target does not have is an error of the test, as it is on a browser. On the Playwright driver an
+    // Electron window opens an address as a browser's page does (C-090), and this one has no server.
+    [names.goto]: drivenByPlaywright() ? ['failed', 'not_actionable'] : ['error', 'unsupported'],
     [names.secret]: ['failed', 'not_actionable'],
     [names.closed]: ['error', 'session_lost'],
   })
@@ -261,7 +262,7 @@ test('an Electron app is driven through the same locators, actions and checks as
   assert.ok(screenshot !== undefined, 'the failure has a screenshot of the window')
   assert.deepEqual([...readFileSync(join(run.output, screenshot.path)).subarray(0, 4)], [0x89, 0x50, 0x4e, 0x47])
 
-  assert.match(testNamed(run, names.goto).failure?.message ?? '', /^goto\(\) is not available on the Electron app desktop \(target electron\): the app has no address/)
+  assert.match(testNamed(run, names.goto).failure?.message ?? '', drivenByPlaywright() ? /^Could not open https:\/\/example\.test\/: net::ERR_NAME_NOT_RESOLVED/ : /^goto\(\) is not available on the Electron app desktop \(target electron\): the app has no address/)
   assert.match(testNamed(run, names.secret).failure?.message ?? '', /^Retest did not type the secret "password"/)
   assert.deepEqual(filesHolding(run.output, password), [], 'the secret reached no file of the run, the app data included')
   assert.match(testNamed(run, names.closed).failure?.message ?? '', /The Electron app closed its first window, which was the test's page; only a window page\.popup\(\) gave the test is still within its reach\.$/)
