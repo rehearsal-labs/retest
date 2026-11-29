@@ -198,6 +198,8 @@ for (const engine of engines) {
   test(`${engine}: no frame from inside a secret's stretch is kept or encoded, and frames start again after the field is empty`, { skip, timeout: 180_000 }, async (t) => {
     const site = await servePages(t, {
       '/': `<body style="margin:0;background:rgb(0,0,255)"><input data-testid="entry" style="position:absolute;left:10px;top:10px" oninput="document.body.style.background = this.value === '' ? 'rgb(0,255,0)' : 'rgb(255,0,0)'">`,
+      // The page goes green 150 ms after its field is empty, a lag shorter than the stream's hold after a stretch.
+      '/late': `<body style="margin:0;background:rgb(0,0,255)"><input data-testid="entry" style="position:absolute;left:10px;top:10px" oninput="if (this.value === '') setTimeout(() => { document.body.style.background = 'rgb(0,255,0)' }, 150); else document.body.style.background = 'rgb(255,0,0)'">`,
     })
     const restarts: Promise<unknown>[] = []
     let held: AttemptRecorder | undefined
@@ -212,8 +214,7 @@ for (const engine of engines) {
     await goto(page, '/')
     assert.ok(await keptColour(recorder.recording('web'), openedUs, clock, isBlue), 'the recording kept a frame of the page before the secret')
     const fact = { kind: 'unread' as const, reason: 'The test reads no field fact.' }
-    const trials = 6
-    for (let trial = 0; trial < trials; trial++) {
+    const trial = async (label: string): Promise<void> => {
       const entry = judge.beginSecretEntry({ identity, secret: 'synthetic', field: 'entry', fact })
       okResult(await page.execute({ kind: 'fill', locator: { by: 'testId', value: 'entry' }, value: randomUUID() }, defaultTimeouts.action))
       judge.endSecretEntry(entry, { fact, input: 'sent' })
@@ -221,10 +222,16 @@ for (const engine of engines) {
       const emptiedUs = clock()
       judge.fieldChanged(identity, 'entry', 'empty')
       await Promise.all(restarts.splice(0))
-      assert.ok(await keptColour(recorder.recording('web'), emptiedUs, clock, isGreen), `trial ${trial + 1}: the recording kept a frame once the field was empty`)
+      assert.ok(await keptColour(recorder.recording('web'), emptiedUs, clock, isGreen), `${label}: the recording kept a frame once the field was empty`)
     }
+    const trials = 20
+    for (let index = 0; index < trials; index++) await trial(`trial ${index + 1}`)
+    // On the stream a page whose own paint lags behind its field is held back too, for as long as the hold lasts.
+    const late = frameRoute(engine) === 'screencast' ? 5 : 0
+    if (late > 0) await goto(page, '/late')
+    for (let index = 0; index < late; index++) await trial(`late trial ${index + 1}`)
     const stretches = judge.stretches()
-    assert.equal(stretches.length, trials)
+    assert.equal(stretches.length, trials + late)
     const kept = await allKept(recorder.recording('web'), clock)
     const red = kept.filter(isRed)
     assert.deepEqual(red.length, 0, `no kept frame shows the secret's red page: ${red.length} of ${kept.length} did`)
@@ -237,12 +244,12 @@ for (const engine of engines) {
       assert.equal(pixels.some(isRed), false, 'no decoded video frame shows the red page')
       assert.ok(pixels.some(isBlue) && pixels.some(isGreen))
     }
-    t.diagnostic(`${engine} ${recording.mode}: ${trials} stretches, ${kept.length} kept frames, none red; the stream waits ${restartHoldMs} ms after a stretch`)
+    t.diagnostic(`${engine} ${recording.mode}: ${trials + late} stretches, ${kept.length} kept frames, none red; the stream waits ${restartHoldMs} ms after a stretch`)
     assert.equal(await media.close(), undefined)
   })
 }
 
-test('chromium: the layout measure reads what the old Chromium driver reads, number for number', { skip, timeout: 120_000 }, async (t) => {
+test('chromium: pictures and the layout measure are what the old Chromium driver takes, pixel for pixel and number for number', { skip, timeout: 120_000 }, async (t) => {
   const site = await servePages(t, { '/': stablePage })
   const playwright = await openOn(t, await launchOn(t, 'chromium'), site.url)
   const folder = await scratchFolder(t)
@@ -251,6 +258,21 @@ test('chromium: the layout measure reads what the old Chromium driver reads, num
   const own = await old.newPage({ baseUrl: site.url }, setupMs)
   t.after(() => own.dispose(closeMs))
   for (const page of [playwright, own]) await goto(page, '/')
+  // Pictures: the same size and scale as today's, so stored baselines still compare; differing pixels are counted.
+  for (const request of [{}, { locator: { by: 'testId' as const, value: 'swatch' } }]) {
+    assert.ok(playwright.takePicture !== undefined && own.takePicture !== undefined)
+    const [taken, today] = [pictured(await playwright.takePicture(request, defaultTimeouts.action)), pictured(await own.takePicture(request, defaultTimeouts.action))]
+    const [image, before] = [readPng(taken.png), readPng(today.png)]
+    if (image.width !== before.width || image.height !== before.height) {
+      t.diagnostic(`the viewports differ: Playwright's picture is ${image.width} by ${image.height}, the old driver's ${before.width} by ${before.height}`)
+      continue
+    }
+    assert.deepEqual([taken.scale, taken.clip], [today.scale, today.clip], `the same scale and clip for ${JSON.stringify(request)}`)
+    let differing = 0
+    for (let at = 0; at < image.data.length; at += 4) if (image.data[at] !== before.data[at] || image.data[at + 1] !== before.data[at + 1] || image.data[at + 2] !== before.data[at + 2]) differing += 1
+    t.diagnostic(`picture ${JSON.stringify(request)}: ${image.width} by ${image.height} at scale ${taken.scale}, ${differing} pixels differ from the old Chromium driver's`)
+    assert.equal(differing, 0, 'the same pixels as the old Chromium driver takes')
+  }
   for (const command of [{ locator: { by: 'testId' as const, value: 'swatch' } }, { locator: { by: 'testId' as const, value: 'cut' }, words: true as const }, { locator: { by: 'testId' as const, value: 'never' } }]) {
     const [measured, today] = [await layoutOf(playwright, command), await layoutOf(own, command)]
     assert.deepEqual(measured.targets, today.targets, `the same targets for ${JSON.stringify(command)}`)
