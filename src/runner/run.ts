@@ -4,6 +4,7 @@ import type { RunResult } from '../protocol/result.ts'
 import type { Reporter } from '../reporters/reporter.ts'
 import type { FindExecutable, LaunchBrowser } from './browser-pool.ts'
 import type { CollectedFile, CollectOptions, CollectResult, RunOptions, Selection } from './contract.ts'
+import type { KeepingRunOptions, KeptRun } from './held-page.ts'
 import type { CollectedTests, Plan, PlannedTest } from './plan.ts'
 import type { RunConfig } from './run-config.ts'
 import { existsSync } from 'node:fs'
@@ -39,18 +40,28 @@ export { RunFolderError } from '../store/run-store.ts'
  * are not on this machine. A run on Retest's own launchers reads RETEST_DRIVER: `playwright` runs every web target on
  * the Playwright driver; a launcher handed in stays the caller's choice.
  *
+ * With `keep`, the run is of one test, and the page it failed on stays open past the run's end: the answer is the
+ * result, final and written, beside the page held (`held-page.ts`).
+ *
  * @example const result = await runFiles(options, [reporter])
+ * @example const { result, held } = await runFiles({ ...options, keep: 'on-failure' }, [reporter])
  */
+export function runFiles(options: KeepingRunOptions, reporters: readonly Reporter[], launch?: LaunchBrowser, findExecutable?: FindExecutable): Promise<KeptRun>
+export function runFiles(options: RunOptions, reporters: readonly Reporter[], launch?: LaunchBrowser, findExecutable?: FindExecutable): Promise<RunResult>
 export async function runFiles(
-  options: RunOptions,
+  options: RunOptions | KeepingRunOptions,
   reporters: readonly Reporter[],
   launch?: LaunchBrowser,
   findExecutable: FindExecutable = findTargetExecutable,
-): Promise<RunResult> {
+): Promise<RunResult | KeptRun> {
   const store = RunStore.create(options.outputDir)
   const webDriver = launch === undefined ? { webDriver: webDriverChoice(process.env) } : {}
   try {
-    return await asOneRun(() => new RunSession({ options, reporters, launch: launch ?? launchBrowser, findExecutable, store, ...webDriver }).run())
+    const session = new RunSession({ options, reporters, launch: launch ?? launchBrowser, findExecutable, store, ...webDriver, ...(keeps(options) ? { keep: options.keep } : {}) })
+    const result = await asOneRun(() => session.run())
+    if (!keeps(options)) return result
+    const handed = await session.handOver()
+    return 'held' in handed ? { result, held: handed.held } : { result, notHeld: handed.notHeld }
   } finally {
     store.close()
   }
@@ -90,6 +101,11 @@ export async function collectFiles(options: CollectOptions): Promise<CollectResu
       return problem === undefined ? { file: file.file, collection: 'ok', tests } : { file: file.file, collection: 'ok', failure: problem, tests }
     }),
   }
+}
+
+// A run asked to keep a page: one whose options name `keep`, which then answers with a `KeptRun`.
+function keeps(options: RunOptions | KeepingRunOptions): options is KeepingRunOptions {
+  return 'keep' in options
 }
 
 type Loaded = { collected: CollectedTests; processFailure?: Failure }

@@ -1,4 +1,5 @@
 import type { TestContext } from 'node:test'
+import type { WebDriverName } from '../../src/driver/choice.ts'
 import type { Anchor, ConformanceCase, Declared, Fact } from '../conformance/cases.ts'
 import type { EngineName } from './engines.ts'
 import assert from 'node:assert/strict'
@@ -8,7 +9,7 @@ import { after } from 'node:test'
 import { isDeepStrictEqual } from 'node:util'
 import { repositoryRoot } from './cli-harness.ts'
 import { suiteDifferences } from './engine-differences.ts'
-import { engineUnderTest } from './engines.ts'
+import { drivenByPlaywright, engineUnderTest } from './engines.ts'
 
 // How an engine says that it ends a case of the shared browser suites, or a conformance case, otherwise than Chrome
 // does, and how the case holds it to exactly that. Chrome is the engine every other is compared with, so it declares
@@ -47,6 +48,21 @@ export type Declaration = {
    * does; every system when absent. Elsewhere the case is held to Chrome's outcome, as any undeclared case is.
    */
   readonly platforms?: readonly NodeJS.Platform[]
+  /**
+   * The drivers the engine ends the case otherwise on, for a difference that is a limit of one driver, as a dialog
+   * Retest's own Firefox driver cannot answer is; every driver when absent. Elsewhere the case is held to Chrome's
+   * outcome, as any undeclared case is.
+   */
+  readonly drivers?: readonly WebDriverName[]
+}
+
+/**
+ * Whether a declaration holds on the driver this run drives its engines with.
+ *
+ * @example declaredOnDriver({ drivers: ['retest'] }, 'playwright') // false
+ */
+export function declaredOnDriver(declaration: Pick<Declaration, 'drivers'>, driver: WebDriverName = drivenByPlaywright() ? 'playwright' : 'retest'): boolean {
+  return declaration.drivers === undefined || declaration.drivers.includes(driver)
 }
 
 /**
@@ -203,7 +219,7 @@ export function conformanceExpectation(
   engine: string,
   testCase: { readonly id: string; readonly outcome: Declared; readonly facts?: readonly Fact[] },
 ): { readonly outcome: Declared; readonly facts: readonly Fact[]; readonly declaration?: ConformanceDifference } {
-  const declaration = declarations.find((each) => each.engine === engine && each.case === testCase.id && declaredHere(each))
+  const declaration = declarations.find((each) => each.engine === engine && each.case === testCase.id && declaredHere(each) && declaredOnDriver(each))
   if (declaration === undefined) return { outcome: testCase.outcome, facts: testCase.facts ?? [] }
   // The judge compares the literal text separately, using the assertion count of the failing event.
   const { message: _message, ...outcome } = declaration.outcome
@@ -259,7 +275,7 @@ export type OutcomeCheck<Observed extends DeclaredValue> = {
  * @example assertCaseOutcome(suiteDifferences, { engine: 'firefox', suite: 'browser-navigation', fullName, observed, chrome })
  */
 export function assertCaseOutcome<Observed extends DeclaredValue>(declarations: readonly SuiteDifference[], check: OutcomeCheck<Observed>): SuiteDifference | undefined {
-  const declaration = declarations.find((each) => each.engine === check.engine && each.suite === check.suite && caseName(each) === check.fullName && declaredHere(each))
+  const declaration = declarations.find((each) => each.engine === check.engine && each.suite === check.suite && caseName(each) === check.fullName && declaredHere(each) && declaredOnDriver(each))
   if (declaration === undefined) {
     assert.deepStrictEqual(check.observed, check.chrome)
     return undefined
