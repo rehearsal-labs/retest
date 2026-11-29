@@ -23,6 +23,7 @@ import { Call } from './call.ts'
 import { closedReason, connectionEnded, failureFromPlaywright, isTimeout, navigationErrorText, playwrightErrorText } from './errors.ts'
 import { loadPlaywright, playwrightVersion, quietPlaywright } from './library.ts'
 import { contextRefusal } from './runtime-context.ts'
+import { keepBrowserOutput } from './runtime-output.ts'
 import { readPageText, registerPageReading } from './runtime-page-text.ts'
 
 // Lane B7, browsers and state: launch, contexts, emulation, saved sign-in state, navigation and its reports, and lost
@@ -35,7 +36,8 @@ import { readPageText, registerPageReading } from './runtime-page-text.ts'
 // Retest connects to it in the same process: Playwright gives the browser's process, which Retest needs to own and end
 // its process group, only through the server. The browser gets the old drivers' environment, every hidden variable left
 // out, and Chrome's sandbox stays on. Playwright's handlers for Ctrl-C and SIGTERM are off, so Retest's own run ends its
-// browsers. No trace, HAR or video is ever started: Playwright records none unless asked.
+// browsers. No trace, HAR or video is ever started: Playwright records none unless asked. The browser's own output is
+// read from the server's process, redacted line by line, into the browser's log.
 
 /** How a page of a browser is opened: what refuses it, what its context is given, and what serves it. page.ts builds it. */
 export type PageOpener = {
@@ -93,7 +95,9 @@ export async function startBrowser(options: PlaywrightLaunch, timeoutMs: number,
     note(message)
     throw new LaunchError(message, { cause: error })
   }
-  const pid = server.process().pid
+  const child = server.process()
+  keepBrowserOutput([child.stdout, child.stderr], logLine(options.logFile), options.redact)
+  const pid = child.pid
   if (pid === undefined) {
     await server.kill().catch(() => undefined)
     throw new LaunchError(`${named} did not start on the Playwright driver: it has no process.`)
@@ -309,12 +313,17 @@ function launchFailure(named: string, error: unknown, timeoutMs: number): string
   return `${named} did not start on the Playwright driver: ${said}${said.endsWith('.') ? '' : '.'}${install}`
 }
 
-// Retest's own lines in the browser's log, each marked [retest]. Playwright keeps the browser's own output to itself, so
-// these are all the log holds. A line that cannot be written is dropped: the log is evidence, not the run.
+// Retest's own lines in the browser's log, each marked [retest], beside the browser's own output (runtime-output.ts). A
+// line that cannot be written is dropped: the log is evidence, not the run.
 function logNote(logFile: string, redact: ((text: string) => string) | undefined): (line: string) => void {
+  const write = logLine(logFile)
+  return (line) => write(`[retest] ${redact === undefined ? line : redact(line)}`)
+}
+
+function logLine(logFile: string): (line: string) => void {
   return (line) => {
     try {
-      appendFileSync(logFile, `[retest] ${redact === undefined ? line : redact(line)}\n`)
+      appendFileSync(logFile, `${line}\n`)
     } catch {
       // The run goes on without the line.
     }

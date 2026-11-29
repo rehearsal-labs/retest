@@ -22,7 +22,7 @@ Eight lanes fill the driver at once. Each lane changes its own file and nothing 
 | `network.ts` | B4 network and records | `addRoute`, `removeRoute`, `onRouteRefused`, `collectDiagnostics`, the proxy (`networkRefusal`). |
 | `capture.ts` | B5 pictures and layout | `screenshot`, `takePicture`, `observeLayout`. Live frames (`frameSource`) are added to the page class once they are built. |
 | `secrets.ts` | B6 secrets | A `fill` that carries a secret or is bound to origins (`isSecretFill`, `fillSecret`). |
-| `runtime.ts` | B7 browsers and state | The launch and the close (`startBrowser`, `PlaywrightBrowser`), contexts and their refusals (`runtimeRefusal`), emulation, saved state (`captureState`), navigation and its reports (`NavigationTracker`, `goto`, `history`), the page's text for host checks (`readPage`), the page's loss (`PageLoss`), disposal (`disposePage`). |
+| `runtime.ts` and `runtime-*.ts` | B7 browsers and state | The launch and the close (`startBrowser`, `PlaywrightBrowser`), contexts and their refusals (`runtimeRefusal`), navigation and its reports (`NavigationTracker`, `goto`, `history`), the page's loss (`PageLoss`), disposal (`disposePage`). `runtime-context.ts`: emulation, saved state and its capture (`contextOptionsFor`, `contextRefusal`, `captureState`). `runtime-page-text.ts`: the page's text for host checks (`readPage`). `runtime-output.ts`: the browser's own output in its log. |
 | `electron.ts` | B8 Electron | What an Electron target gets on this driver (`electronRefusal`). The browser pool asks this file. |
 
 The foundation, and only the foundation, changes these files. A lane that needs one of them changed says so to the
@@ -95,7 +95,8 @@ default holds. A pattern is passed as a `RegExp` with its flags.
 ### A look
 
 A look reads the page in one call of `evaluateAll`, so the count, the text and the page's address come from the same
-moment, and its answer is checked against a schema. The function runs in the page's own world, where the page's
+moment, and its answer is checked against a schema. (The page's text for host checks is read apart from the page; see
+below.) The function runs in the page's own world, where the page's
 scripts could change what Retest reads; the old Chromium driver reads in a world of its own. Probe A1 says where a look
 can run apart from the page on each engine. While the main frame is opening another document, nothing is read.
 
@@ -109,9 +110,23 @@ SIGTERM and SIGHUP are off, so Retest's run ends its browsers.
 ### The browser and its process
 
 The browser starts through Playwright's browser server on `127.0.0.1` at a path nobody can guess, and Retest connects
-to it from the same process. The server is the one public way to the browser's process, which Retest needs to own and
-end its process group, as the harness and the pool check. Playwright keeps the browser's own output to itself, so the
-browser's log holds Retest's own lines only.
+to it from the same process. The server is the one public way to the browser's process. Lane B7 measured on every
+system and engine whether `launch()`, over a pipe, would do as well
+(`tests/integration/driver-playwright-runtime-launch.test.ts`). A close, an exit without a close, and a kill of the
+process that started the browser do the same by either route: each ends the browser, except that Google Chrome on
+macOS outlives a killed owner by either. A browser that stops answering is ended by Playwright's own close only 30
+seconds later, and only the server's `kill()` and the process it hands over end it within the close's time. The process
+also carries the browser's own output, which the log keeps, redacted line by line (`runtime-output.ts`), and its id is
+the record's and the tests'. On Windows the runner is put in its job before the launch, so the browser is born there.
+Playwright's `logger` option is never set: on `launch()` it hears only Playwright's calls, and on `launchServer()` every
+protocol message, typed text included.
+
+### The page's text for host checks
+
+`readPage` asks a finder registered with `contentScript: true`, which runs in Playwright's own world on all three
+engines (probe A1), whether the document has a body and whether its visible text holds each query. The page's scripts
+cannot change the answer, and only the answers and the title leave the page. A read that saw the main frame commit
+while it ran reads again, so every answer is of one document.
 
 ## Running it
 
