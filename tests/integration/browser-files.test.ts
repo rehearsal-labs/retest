@@ -19,6 +19,7 @@ import { AttemptFiles } from '../../src/runner/files.ts'
 import { Redactor } from '../../src/runner/redactor.ts'
 import { agentHost, openOn } from './agent-harness.ts'
 import { assertOk, byLabel, byRole, byTestId, click, failureOf, goto, observe, observeUntil, openApp, openPage, scratchFolder, sharedBrowser, within } from './browser-harness.ts'
+import { drivenByPlaywright, engineUnderTest } from './engines.ts'
 
 // File inputs, the file picker and downloads on Chrome, driven at the driver: what reaches the page and the server, what
 // the page hears, and what the browser saves. The runner's half, the files given by content and the downloads it keeps,
@@ -55,6 +56,19 @@ function give(page: OwnedPage, locator: LocatorRecipe, paths: readonly string[],
 function giveChooser(page: OwnedPage, chooser: string, paths: readonly string[]): Promise<CommandResult> {
   const files: InputFileRecord[] = paths.map((path) => ({ path, folder: '/' }))
   return page.execute({ kind: 'setChooserFiles', chooser, files, paths, mimeTypes: paths.map(() => null) }, defaultTimeouts.action)
+}
+
+// What the page hears of a picker Retest closed unanswered. Retest's own Chromium driver cancels it through Chrome, so
+// the page hears `cancel`. On the Playwright driver Firefox's picker sends `cancel` as it closes, and Chromium's and
+// WebKit's tell the page nothing.
+function closedPickerHeard(input: string): string {
+  return drivenByPlaywright() && engineUnderTest().name !== 'firefox' ? '' : `${input} cancel\n`
+}
+
+// What the page hears as a picker opens: Playwright's Firefox closes each picker as it opens, so on the Playwright driver
+// a Firefox page hears `cancel` before the files arrive, as on Retest's own Firefox driver.
+function pickerOpenHeard(input: string): string {
+  return drivenByPlaywright() && engineUnderTest().name === 'firefox' ? `${input} cancel\n` : ''
 }
 
 async function writeReport(t: TestContext, name = 'report.pdf', bytes: Buffer = report): Promise<string> {
@@ -200,7 +214,7 @@ test('an armed picker is caught, never shown, and its input gets the files', asy
   const given = await giveChooser(page, caught.id, [await writeReport(t)])
   assert.ok(given.ok && given.kind === 'setChooserFiles', JSON.stringify(given))
   assert.deepEqual(given.files, [{ name: 'report.pdf', size: report.length, type: 'application/pdf' }])
-  assert.match(await heard(page), /^hidden-upload input: report\.pdf 24\nhidden-upload change: report\.pdf 24\n$/)
+  assert.equal(await heard(page), `${pickerOpenHeard('hidden-upload')}hidden-upload input: report.pdf 24\nhidden-upload change: report.pdf 24\n`)
 })
 
 test('a picker for several files says so, and takes several', async (t) => {
@@ -220,7 +234,7 @@ test('a picker nobody waited for fails the click that opened it, is cancelled, a
   assert.equal(failure.class, 'not_actionable')
   assert.equal(failure.message, "The page opened a file picker as Retest went to click getByTestId('upload-button'), and nothing was waiting for one. Retest closed the picker.")
   assert.deepEqual(failure.details, { picker: 'file', inputSent: true })
-  await observeUntil(page, 'heard', (observation) => observation.text === 'hidden-upload cancel\n')
+  await observeUntil(page, 'heard', (observation) => observation.text === closedPickerHeard('hidden-upload'))
   const arm = filesOf(page).armFileChooser()
   assertOk(await click(page, 'upload-button'))
   const caught = await within(arm.opened, defaultTimeouts.action, 'the page opened no second file picker')
@@ -231,13 +245,15 @@ test('a picker nobody waited for fails the click that opened it, is cancelled, a
 test('a picker that opens after its action answered fails the next action before it sends anything', async (t) => {
   const { page } = await filesPage(t)
   assertOk(await click(page, 'late-picker'))
-  await observeUntil(page, 'heard', (observation) => observation.text === 'hidden-upload cancel\n')
+  const closedHeard = closedPickerHeard('hidden-upload')
+  if (closedHeard === '') await delay(600) // the page opens its picker 300 ms after the click, and tells the page nothing of it
+  else await observeUntil(page, 'heard', (observation) => observation.text === closedHeard)
   const next = failureOf(await click(page, 'add-photos'))
   assert.equal(next.class, 'not_actionable')
   assert.equal(next.message, "The page opened a file picker after the action before this one, and nothing was waiting for one. Retest closed the picker, and did not click getByTestId('add-photos').")
   assert.equal(next.details?.['inputSent'], false)
   await delay(100)
-  assert.equal(await heard(page), 'hidden-upload cancel\n')
+  assert.equal(await heard(page), closedHeard)
 })
 
 test('a page arms for one picker at a time, and a released arm catches nothing', async (t) => {
@@ -288,12 +304,15 @@ test('a download a script starts from a blob is saved too, under a name a file c
   const events: EventBody[] = []
   const files = attemptFiles(page, folder, events, folder)
   const signal = new AbortController().signal
-  for (const expected of ['tasks-report.csv', 'tasks-report-2.csv']) {
+  // Playwright's WebKit on Linux suggests the name with an underscore for its space; the page suggested "tasks report.csv",
+  // which WebKit on macOS keeps.
+  const webKitName = drivenByPlaywright() && engineUnderTest().name === 'webkit' && process.platform === 'linux'
+  for (const expected of webKitName ? ['tasks_report.csv', 'tasks_report-2.csv'] : ['tasks-report.csv', 'tasks-report-2.csv']) {
     const waiting = files.download('web', { timeoutMs: defaultTimeouts.action, signal })
     assertOk(await click(page, 'export-script'))
     const began = await waiting
     assert.ok(began.ok && began.kind === 'download')
-    assert.equal(began.suggestedFilename, 'tasks report.csv')
+    assert.equal(began.suggestedFilename, webKitName ? 'tasks_report.csv' : 'tasks report.csv')
     const saved = await files.saved(began.download, { timeoutMs: defaultTimeouts.action, signal })
     assert.ok(saved.ok && saved.kind === 'saved', JSON.stringify(saved))
     assert.equal(saved.path, join(folder, expected))
@@ -315,10 +334,15 @@ test('a download the server breaks off fails, saying how much arrived, and leave
   const saved = await files.saved(began.download, { timeoutMs: 10_000, signal })
   assert.ok(!saved.ok, JSON.stringify(saved))
   assert.equal(saved.failure.class, 'not_actionable')
-  assert.match(saved.failure.message, /^The browser stopped the download of broken\.csv after \d+ of 100000 bytes had arrived, and gives no reason\. Retest saved nothing\.$/)
+  // Playwright tells no bytes of a download: on its driver the failure says the browser's own words, where it gives
+  // some, and that it does not say how much arrived.
+  const stoppedWords = drivenByPlaywright()
+    ? /^The browser stopped the download of broken\.csv(?:, and says neither why nor how much of it had arrived|: .+\. It does not say how much of it had arrived)\. Retest saved nothing\.$/
+    : /^The browser stopped the download of broken\.csv after \d+ of 100000 bytes had arrived, and gives no reason\. Retest saved nothing\.$/
+  assert.match(saved.failure.message, stoppedWords)
   const [event] = events
   assert.ok(event?.type === 'download' && event.state === 'canceled', JSON.stringify(event))
-  assert.equal(event.totalBytes, 100000)
+  assert.equal(event.totalBytes, drivenByPlaywright() ? undefined : 100000)
   assert.deepEqual(existsSync(folder) ? readdirSync(folder) : [], [])
 })
 
@@ -400,7 +424,9 @@ test('a download a target=_blank link starts in a new tab is the page\'s, saved 
   assert.deepEqual(began, { ok: true, kind: 'download', download: 'download-1', suggestedFilename: 'tasks.csv' })
   assert.deepEqual(await files.saved('download-1', { timeoutMs: defaultTimeouts.action, signal }), { ok: true, kind: 'saved', path: join(folder, 'tasks.csv'), size: Buffer.byteLength(TASKS_CSV) })
   const [event] = await downloadEvents(events, 1)
-  assert.deepEqual([event?.state, event?.startedIn, event?.awaited], ['completed', 'popup', true])
+  // Playwright tells such a download as the page's own on every engine: the tab the link opened for it never becomes a
+  // page of its own, which Retest's own Chromium driver saw.
+  assert.deepEqual([event?.state, event?.startedIn, event?.awaited], ['completed', drivenByPlaywright() ? undefined : 'popup', true])
 })
 
 test('a download a frame of another site starts is the page\'s own, and one from a frame of a page it opened is taken as begun in a popup', async (t) => {

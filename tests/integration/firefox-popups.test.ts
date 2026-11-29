@@ -9,7 +9,7 @@ import { isRecord } from '../../src/browser/cdp/message.ts'
 import { launchFirefox } from '../../src/browser/firefox/launch.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { assertOk, check, click, closeMs, failureOf, fill, goto, observe, observeUntil, openApp, openPage, scratchFolder, servePages, setupMs, sharedBrowser, within } from './browser-harness.ts'
-import { firefoxHostSkip, firefoxPath, testFirefoxRoute } from './engines.ts'
+import { drivenByPlaywright, firefoxHostSkip, firefoxPath, testFirefoxRoute } from './engines.ts'
 
 // The pages a page opens, on Firefox 158, against the driver, case by case beside browser-popups.test.ts, which runs
 // them on Chrome. Firefox cannot hold a new page before its first document; Retest's script, its subscriptions and the
@@ -18,7 +18,9 @@ import { firefoxHostSkip, firefoxPath, testFirefoxRoute } from './engines.ts'
 // a window of its own, and closes by its own browsing context, leaving its opener's user context. A dialog holds a
 // Firefox page, so a popup's close that meets a beforeunload dialog fails by name.
 
-const skip = firefoxHostSkip()
+// These cases hold what Retest's own Firefox driver does. On the Playwright driver Firefox ends them as Chrome does,
+// and runs the shared suites in their place: firefox-browser-popups.test.ts and firefox-browser-dialogs.test.ts.
+const skip = drivenByPlaywright() ? "Retest's own Firefox driver's cases; on the Playwright driver Firefox runs the shared suites" : firefoxHostSkip()
 // The harness launches the engine RETEST_TEST_ENGINE names.
 process.env['RETEST_TEST_ENGINE'] = 'firefox'
 const browser = sharedBrowser()
