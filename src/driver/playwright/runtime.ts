@@ -2,9 +2,8 @@ import type { NewPageOptions, PageNavigation, PageReading, TextQuery, WebEngine,
 import type { CommandResult } from '../../protocol/commands.ts'
 import type { Failure } from '../../protocol/failures.ts'
 import type { NavigationCause, PageFacts } from '../../protocol/page-facts.ts'
-import type { StorageState } from '../../protocol/storage-state.ts'
 import type { PlaywrightLaunch } from '../choice.ts'
-import type { Browser, BrowserContext, BrowserContextOptions, BrowserServer, BrowserType, Frame, Page, Request } from './library.ts'
+import type { Browser, BrowserContext, BrowserContextOptions, BrowserServer, BrowserType, Frame, Page, Request, Response } from './library.ts'
 import type { NavigationState, PageSession } from './session.ts'
 import { appendFileSync } from 'node:fs'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -23,13 +22,13 @@ import { describeExit } from '../../shared/process-exit.ts'
 import { Call } from './call.ts'
 import { closedReason, connectionEnded, failureFromPlaywright, isBetweenDocuments, isTimeout, navigationErrorText, playwrightErrorText } from './errors.ts'
 import { loadPlaywright, playwrightVersion, quietPlaywright } from './library.ts'
-import { notBuilt, notBuiltError } from './not-built.ts'
+import { contextRefusal } from './runtime-context.ts'
 
 // Lane B7, browsers and state: launch, contexts, emulation, saved sign-in state, navigation and its reports, and lost
-// browsers. The foundation built the launch and the close, a page in a context of its own with a base address, `goto`,
-// reload and the moves through history, the reports of every navigation of the main frame with their cause and title,
-// the page's text for host checks, and the signal of a lost page or browser. Emulation and a saved state answer that they
-// are not built yet; so does saving the state.
+// browsers: the launch and the close, a page in a context of its own with a base address, the screen it emulates and the
+// state it starts from (runtime-context.ts), `goto`, reload and the moves through history, the reports of every
+// navigation of the main frame with their cause and title, the page's text for host checks, and the signal of a lost
+// page or browser.
 //
 // The browser is started through Playwright's browser server, on the loopback address and a path nobody can guess, and
 // Retest connects to it in the same process: Playwright gives the browser's process, which Retest needs to own and end
@@ -39,8 +38,8 @@ import { notBuilt, notBuiltError } from './not-built.ts'
 
 /** How a page of a browser is opened: what refuses it, what its context is given, and what serves it. page.ts builds it. */
 export type PageOpener = {
-  /** Why a page cannot open with these options on the Playwright driver, or undefined when it can. */
-  readonly refusal: (options: NewPageOptions) => Failure | undefined
+  /** Why a page cannot open with these options on the engine on the Playwright driver, or undefined when it can. */
+  readonly refusal: (options: NewPageOptions, engine: WebEngine) => Failure | undefined
   /** What the lanes add to the options of the page's new browser context. */
   readonly contextOptions: (options: NewPageOptions) => BrowserContextOptions
   /** The page every lane serves, built once its context and its Playwright page are open. */
@@ -190,7 +189,7 @@ export class PlaywrightBrowser implements WebRuntime {
   async newPage(options: NewPageOptions, timeoutMs: number): Promise<WebSession> {
     const lost = this.#lostReason
     if (lost !== undefined) throw new BrowserError({ class: 'session_lost', message: `Could not open a page, because the browser is gone: ${lost}.` })
-    const refused = this.#opener.refusal(options)
+    const refused = this.#opener.refusal(options, this.#engine)
     if (refused !== undefined) throw new BrowserError(refused)
     const call = new Call({ timeoutMs })
     const opening = this.#openContext(this.#opener.contextOptions(options))
@@ -251,12 +250,15 @@ export class PlaywrightBrowser implements WebRuntime {
   }
 }
 
-/** Why a page cannot open with these options on this lane, or undefined when it can. */
-export function runtimeRefusal(options: NewPageOptions): Failure | undefined {
-  if (options.emulation !== undefined) return notBuilt('Emulating a screen or a device')
-  if (options.storageState !== undefined) return notBuilt('Restoring a saved sign-in state')
-  return undefined
+/**
+ * Why a page cannot open with these options on `engine` on this lane, or undefined when it can: a screen the engine
+ * cannot emulate, or a saved state that cannot be restored as it is.
+ */
+export function runtimeRefusal(options: NewPageOptions, engine: WebEngine): Failure | undefined {
+  return contextRefusal(options, engine)
 }
+
+export { captureState, contextOptionsFor } from './runtime-context.ts'
 
 /**
  * The environment a browser starts with: this process's, every variable `hidden` names left out, as the old drivers
@@ -363,11 +365,13 @@ async function settledWithin(work: Promise<unknown>, waitMs: number): Promise<'d
 // What started a navigation of the main frame, and the token of the command whose input or goto started it.
 type NavigationStart = { readonly cause: NavigationCause; readonly commandToken?: number }
 
-// A command at work in the page, by the token its caller gave it; a goto's has claimed the request it made.
-type Working = { readonly commandToken: number | undefined; claimed: boolean }
+// A command at work in the page, by the token its caller gave it; a goto's has claimed the request it made, and keeps
+// the latest request of its navigation, a server's redirects followed.
+type Working = { readonly commandToken: number | undefined; claimed: boolean; request?: PendingRequest }
 
-// A navigation request of the main frame: what started it, and whether the browser finished or gave it up.
-type PendingRequest = { readonly url: string; readonly start: NavigationStart; ended: boolean }
+// A navigation request of the main frame: what started it, the goto, reload or move through history it is the
+// navigation of, whether an answer came, whether the browser finished or gave it up, and whether its document committed.
+type PendingRequest = { readonly url: string; readonly start: NavigationStart; readonly work: Working | undefined; answered: boolean; ended: boolean; committed: boolean }
 
 // The title of the latest new document, until it settles.
 type PendingTitle = { readonly commit: number; settled: boolean; readonly settle: (title: string | undefined) => void; readonly timer: NodeJS.Timeout }
@@ -394,6 +398,8 @@ export class NavigationTracker implements NavigationState {
   readonly #requests = new Map<Request, PendingRequest>()
   readonly #stops: (() => void)[] = []
   #url: URL | undefined
+  #latestRequest: PendingRequest | undefined
+  #latestOpened: Working | undefined
   #commits = 0
   #title: PendingTitle | undefined
 
@@ -406,15 +412,21 @@ export class NavigationTracker implements NavigationState {
       const pending = this.#requests.get(request)
       if (pending !== undefined) pending.ended = true
     }
+    const answered = (response: Response): void => {
+      const pending = this.#requests.get(response.request())
+      if (pending !== undefined) pending.answered = true
+    }
     const navigated = (frame: Frame): void => this.#committed(frame)
     const loaded = (): void => void this.#readTitleWhenSettled(this.#title)
     page.on('request', requested)
+    page.on('response', answered)
     page.on('requestfinished', ended)
     page.on('requestfailed', ended)
     page.on('framenavigated', navigated)
     page.on('domcontentloaded', loaded)
     this.#stops.push(
       () => page.off('request', requested),
+      () => page.off('response', answered),
       () => page.off('requestfinished', ended),
       () => page.off('requestfailed', ended),
       () => page.off('framenavigated', navigated),
@@ -432,7 +444,17 @@ export class NavigationTracker implements NavigationState {
   }
 
   opened<T>(commandToken: number | undefined, work: () => Promise<T>): Promise<T> {
-    return during(this.#openingWork, { commandToken, claimed: false }, work)
+    const entry: Working = { commandToken, claimed: false }
+    this.#latestOpened = entry
+    return during(this.#openingWork, entry, work)
+  }
+
+  givenUp(): string | undefined {
+    const request = this.#latestOpened?.request
+    // A request a later navigation of the frame replaced was not given up: another navigation took its place.
+    if (request === undefined || !request.answered || request.committed || request !== this.#latestRequest) return undefined
+    const address = URL.parse(request.url)
+    return address === null ? request.url : originAndPath(address)
   }
 
   delivering<T>(commandToken: number | undefined, work: () => Promise<T>): Promise<T> {
@@ -459,18 +481,27 @@ export class NavigationTracker implements NavigationState {
 
   #requested(request: Request): void {
     if (!request.isNavigationRequest() || !isMainFrame(request)) return
-    this.#requests.set(request, { url: request.url(), start: this.#startOf(request), ended: false })
-  }
-
-  #startOf(request: Request): NavigationStart {
     const from = request.redirectedFrom()
     const redirected = from === null ? undefined : this.#requests.get(from)
-    if (redirected !== undefined) return redirected.start
+    const claimed = redirected === undefined ? this.#claim() : undefined
+    const work = redirected?.work ?? claimed?.work
+    const start = redirected?.start ?? claimed?.start ?? this.#delivered()
+    const pending: PendingRequest = { url: request.url(), start, work, answered: false, ended: false, committed: false }
+    if (work !== undefined) work.request = pending
+    this.#requests.set(request, pending)
+    this.#latestRequest = pending
+  }
+
+  // The goto, reload or move through history at work, for the first navigation request it makes; none after that.
+  #claim(): { readonly start: NavigationStart; readonly work: Working } | undefined {
     const opening = this.#openingWork.at(-1)
-    if (opening !== undefined && !opening.claimed) {
-      opening.claimed = true
-      return startOf('goto', opening)
-    }
+    if (opening === undefined || opening.claimed) return undefined
+    opening.claimed = true
+    return { start: startOf('goto', opening), work: opening }
+  }
+
+  // A request no goto made: the action's whose input is being delivered, or the page's own.
+  #delivered(): NavigationStart {
     const delivering = this.#deliveringWork.at(-1)
     return delivering === undefined ? { cause: 'page' } : startOf('action', delivering)
   }
@@ -481,6 +512,7 @@ export class NavigationTracker implements NavigationState {
     if (url === null) return
     const previous = this.#url
     const request = this.#requestFor(url)
+    if (request !== undefined) request.committed = true
     this.#url = url
     this.#commits += 1
     if (request !== undefined || previous === undefined || previous.origin !== url.origin) {
@@ -519,9 +551,7 @@ export class NavigationTracker implements NavigationState {
 
   #withinDocument(): NavigationStart {
     const opening = this.#openingWork.at(-1)
-    if (opening !== undefined) return startOf('goto', opening)
-    const delivering = this.#deliveringWork.at(-1)
-    return delivering === undefined ? { cause: 'page' } : startOf('action', delivering)
+    return opening === undefined ? this.#delivered() : startOf('goto', opening)
   }
 
   #newTitle(): Promise<string | undefined> {
@@ -569,7 +599,8 @@ export class NavigationTracker implements NavigationState {
 /**
  * `goto`: opens an address in the main frame and waits for the `load` event of the document it brings, or of a
  * document that replaced it before it loaded, as a client-side redirect does. A move to a fragment of the current
- * document is complete once the browser reports it.
+ * document is complete once the browser reports it. An address the browser gets an answer for and opens no document
+ * for, as an answer with no content or a download, fails at once, naming it and the page that stayed.
  */
 export async function goto(session: PageSession, url: string, call: Call): Promise<CommandResult> {
   const target = resolveTarget(url, session.baseUrl)
@@ -578,7 +609,7 @@ export async function goto(session: PageSession, url: string, call: Call): Promi
   try {
     await session.navigation.opened(call.commandToken, () => call.handOver((limits) => session.page.goto(target.url.href, { ...limits, waitUntil: 'load' })))
   } catch (error) {
-    return { ok: false, failure: await navigationFailure(session, error, `open ${shown}`, shown, call) }
+    return { ok: false, failure: await navigationFailure(session, error, 'open', shown, call) }
   }
   const current = session.navigation.url ?? shown
   return { ok: true, kind: 'goto', url: current, page: await loadedPage(session, current) }
@@ -586,13 +617,13 @@ export async function goto(session: PageSession, url: string, call: Call): Promi
 
 /**
  * `reload`, `goBack` and `goForward`: the test's own navigations, as a goto is, each waiting for the `load` event of the
- * document it opens. A move through history with no entry that way fails and opens nothing. A navigation the browser
- * gives up without opening a document, as for an answer with no content, waits out the time: telling it apart is this
- * lane's still to build.
+ * document it opens. A move through history with no entry that way fails and sends nothing. A navigation the browser
+ * gives up without opening a document, as for an answer with no content or a download, fails at once, naming the
+ * address it asked for and the page that stayed.
  */
 export async function history(session: PageSession, kind: 'reload' | 'goBack' | 'goForward', call: Call): Promise<CommandResult> {
-  const before = session.navigation.url
-  const shown = before ?? 'the page'
+  const before = session.page.url()
+  const shown = session.navigation.url ?? 'the page'
   const verb = kind === 'reload' ? 'reload' : kind === 'goBack' ? 'go back to' : 'go forward to'
   const options = (limits: { readonly timeout: number; readonly signal?: AbortSignal }) => ({ ...limits, waitUntil: 'load' as const })
   let moved = true
@@ -601,23 +632,25 @@ export async function history(session: PageSession, kind: 'reload' | 'goBack' | 
       call.handOver(async (limits) => {
         if (kind === 'reload') return session.page.reload(options(limits))
         const answered = kind === 'goBack' ? await session.page.goBack(options(limits)) : await session.page.goForward(options(limits))
-        moved = answered !== null || session.navigation.url !== before
+        moved = answered !== null || session.page.url() !== before
         return answered
       }),
     )
   } catch (error) {
-    return { ok: false, failure: await navigationFailure(session, error, `${verb} ${shown}`, shown, call) }
+    return { ok: false, failure: await navigationFailure(session, error, verb, shown, call) }
   }
   if (!moved) {
     const where = kind === 'goBack' ? 'back: the page has no earlier' : 'forward: the page has no later'
-    return { ok: false, failure: { class: 'not_actionable', message: `Could not go ${where} entry in its history.` } }
+    return { ok: false, failure: { class: 'not_actionable', message: `Could not go ${where} entry in its history, so Retest sent nothing.` } }
   }
   const current = session.navigation.url ?? shown
   return { ok: true, kind, url: current, page: await loadedPage(session, current) }
 }
 
-// A navigation that failed after it was handed to the browser: the page went, the time ran out, or the browser said why.
-async function navigationFailure(session: PageSession, error: unknown, command: string, address: string, call: Call): Promise<Failure> {
+// A navigation that failed after it was handed to the browser: the page went, the time ran out, the browser gave the
+// navigation up once it had its answer, or the browser said why.
+async function navigationFailure(session: PageSession, error: unknown, verb: string, address: string, call: Call): Promise<Failure> {
+  const command = `${verb} ${address}`
   if (call.signal?.aborted === true) return failureFromPlaywright(error, { command, timeoutMs: call.deadline.budgetMs, inputSent: call.inputSent, signal: call.signal })
   const gone = session.lost() ?? closedReason(error)
   if (gone !== undefined) return connectionEnded(command, true, gone)
@@ -625,9 +658,39 @@ async function navigationFailure(session: PageSession, error: unknown, command: 
     await call.outlast()
     return { class: 'timeout', message: `${address} did not finish loading within ${call.deadline.budgetMs} ms.`, details: { url: address } }
   }
+  const abandoned = await givenUpAddress(session, call)
+  if (abandoned !== undefined) return gaveUp(verb, abandoned, session.navigation.url)
   const errorText = navigationErrorText(error)
-  return { class: 'not_actionable', message: `Could not ${command}: ${errorText}.`, details: { url: address, errorText } }
+  return { class: 'not_actionable', message: `Could not ${command}: ${asSentence(errorText)}`, details: { url: address, errorText } }
 }
+
+// How long a failed navigation waits for the browser to tell the answer to its request, which can come a moment after
+// the failure, before it is read as a navigation the browser could not make.
+const givenUpWaitMs = 250
+
+// The address of the navigation the browser gave up once it had its answer, as for an answer with no content or a
+// download, or undefined for a navigation that failed otherwise.
+async function givenUpAddress(session: PageSession, call: Call): Promise<string | undefined> {
+  const end = performance.now() + givenUpWaitMs
+  for (;;) {
+    const address = session.navigation.givenUp()
+    if (address !== undefined || session.navigation.opening() === undefined || call.deadline.reached || performance.now() >= end) return address
+    await call.pause(retryPauseMs)
+  }
+}
+
+function gaveUp(verb: string, address: string, stayed: string | undefined): Failure {
+  const message = `Could not ${verb} ${address}: the browser sent the request and gave the navigation up without opening a document, as it does for a response with no content or a download. The page stayed on ${stayed ?? 'the page'}.`
+  return { class: 'not_actionable', message, details: { url: address, inputSent: true } }
+}
+
+// A browser's words as the end of a sentence: WebKit's own end with a full stop, Chromium's and Firefox's do not.
+function asSentence(text: string): string {
+  return /[.!?]$/.test(text) ? text : `${text}.`
+}
+
+// How long a wait for the browser pauses between two looks.
+const retryPauseMs = 20
 
 // The page a navigation opened, as its title stands once it loaded; a page still opening another, or too busy to say
 // its title within a second, keeps only its address.
@@ -697,11 +760,6 @@ export async function readPage(session: PageSession, queries: readonly TextQuery
   }
 }
 
-/** Saving the sign-in state: not built yet. */
-export function captureState(): Promise<StorageState> {
-  return Promise.reject(notBuiltError('Saving the sign-in state, captureState(),'))
-}
-
 /** Closes a page's browser context within `timeoutMs`. A browser already gone has nothing left to close. */
 export async function disposePage(session: PageSession, timeoutMs: number): Promise<void> {
   const closing = await settledWithin(session.context.close(), timeoutMs)
@@ -719,7 +777,8 @@ export class PageLoss {
 
   constructor(opened: OpenedPage) {
     const crashed = (): void => this.#lose('the page crashed')
-    const closed = (): void => this.#lose(this.#closing ? 'Retest closed the page' : 'the page closed')
+    // A page Retest disposed reads as closed, as on every driver; one that closed on its own, or whose context did, says so.
+    const closed = (): void => this.#lose(this.#closing ? 'the page was closed' : 'the page closed')
     opened.page.on('crash', crashed)
     opened.page.on('close', closed)
     opened.context.on('close', closed)

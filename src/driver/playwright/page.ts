@@ -22,7 +22,7 @@ import { connectionEnded, failureFromPlaywright } from './errors.ts'
 import { observe, observePage } from './finders.ts'
 import { addRoute, collectDiagnostics, networkRefusal, onRouteRefused, removeRoute } from './network.ts'
 import { eventContextOptions, PageEvents, withOpenedDuring } from './page-events.ts'
-import { captureState, disposePage, goto, history, NavigationTracker, PageLoss, readPage, runtimeRefusal } from './runtime.ts'
+import { captureState, contextOptionsFor, disposePage, goto, history, NavigationTracker, PageLoss, readPage, runtimeRefusal } from './runtime.ts'
 import { fillSecret, isSecretFill } from './secrets.ts'
 
 // The thin page class: one page of the Playwright driver, as the runner holds it, composed of the lanes. It routes
@@ -33,8 +33,8 @@ import { fillSecret, isSecretFill } from './secrets.ts'
 
 /** How the browser opens a page of this driver: each lane's refusals and context options, and this class. */
 export const pageOpener: PageOpener = {
-  refusal: (options) => runtimeRefusal(options) ?? networkRefusal(options),
-  contextOptions: (options) => ({ ...eventContextOptions(options) }),
+  refusal: (options, engine) => runtimeRefusal(options, engine) ?? networkRefusal(options),
+  contextOptions: (options) => ({ ...contextOptionsFor(options), ...eventContextOptions(options) }),
   open: (opened) => new PlaywrightPage(opened),
 }
 
@@ -113,8 +113,8 @@ export class PlaywrightPage implements WebSession {
     return this.#navigation.opening() !== undefined
   }
 
-  captureState(): Promise<StorageState> {
-    return captureState()
+  captureState(timeoutMs: number): Promise<StorageState> {
+    return captureState(this.#session, timeoutMs)
   }
 
   takePicture(): Promise<TakenPicture> {

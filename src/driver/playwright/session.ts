@@ -20,6 +20,12 @@ export interface NavigationState {
    * names. The document its own request brings, and a move within the document it makes, is that command's, cause `goto`.
    */
   opened<T>(commandToken: number | undefined, work: () => Promise<T>): Promise<T>
+  /**
+   * The address, as origin and path, of the navigation the latest `opened` work asked for, when the browser got an
+   * answer for it and gave it up without opening a document, as it does for an answer with no content or a download.
+   * Undefined when that navigation opened a document, made no request, got no answer, or is still on its way.
+   */
+  givenUp(): string | undefined
   /** Runs `work`, which hands an action's input to the page. A navigation that begins meanwhile is that action's. */
   delivering<T>(commandToken: number | undefined, work: () => Promise<T>): Promise<T>
   /** Settles the title of every navigation already told, before a command goes past its start. */
