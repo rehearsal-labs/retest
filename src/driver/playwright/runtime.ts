@@ -24,7 +24,9 @@ import { closedReason, connectionEnded, failureFromPlaywright, isTimeout, naviga
 import { loadPlaywright, playwrightVersion, quietPlaywright } from './library.ts'
 import { contextRefusal } from './runtime-context.ts'
 import { firefoxPreferences, firstSaveWaitMs, firstSessionSave } from './runtime-firefox.ts'
+import { giveFixedFont, needsFixedFont } from './runtime-fonts.ts'
 import { keepBrowserOutput } from './runtime-output.ts'
+import { watchGroup } from './runtime-watch.ts'
 import { readPageText, registerPageReading } from './runtime-page-text.ts'
 
 // Lane B7, browsers and state: launch, contexts, emulation, saved sign-in state, navigation and its reports, and lost
@@ -118,6 +120,11 @@ export async function startBrowser(options: PlaywrightLaunch, timeoutMs: number,
     note(message)
     throw new LaunchError(message)
   }
+  // Should Retest be killed outright, the watcher ends the browser it can no longer end (runtime-watch.ts); it stops as
+  // soon as the browser has ended by any other way.
+  const watcher = watchGroup(pid)
+  child.once('exit', () => watcher.stop())
+  if (child.exitCode !== null || child.signalCode !== null) watcher.stop()
   try {
     const browser = await type.connect(server.wsEndpoint(), { timeout: budget.commandTimeoutMs })
     const reading = await readBrowser(browser, options.engine, budget)
@@ -267,7 +274,19 @@ export class PlaywrightBrowser implements WebRuntime {
   async #openContext(options: BrowserContextOptions): Promise<{ readonly context: BrowserContext; readonly page: Page }> {
     const context = await this.#browser.newContext(options)
     try {
-      return { context, page: await context.newPage() }
+      // On macOS a Chromium page sets monospace in Menlo, as a person's Chrome does (runtime-fonts.ts): the first page
+      // before the test's first command, and every page it opens as that page appears.
+      const fixed = needsFixedFont(this.#engine)
+      const given = new WeakMap<Page, Promise<void>>()
+      const give = (page: Page): Promise<void> => {
+        const giving = given.get(page) ?? giveFixedFont(context, page)
+        given.set(page, giving)
+        return giving
+      }
+      if (fixed) context.on('page', (opened) => void give(opened).catch((error: unknown) => this.#note(`Retest could not set the fixed font of a page the page opened: ${playwrightErrorText(error)}`)))
+      const page = await context.newPage()
+      if (fixed) await give(page)
+      return { context, page }
     } catch (error) {
       await context.close().catch(() => undefined)
       throw error
