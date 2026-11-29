@@ -106,7 +106,7 @@ test('an opened session: try opens the page and types a secret by name, look rea
   shown(t, 'retest session try fill', typed)
   if (drivenByPlaywright()) {
     assert.equal(typed.code, 1, typed.stdout)
-    assert.match(typed.stdout, /fill\(\) with a secret or a code is not built yet on the Playwright driver\./, 'a secret is refused by name, and nothing is typed')
+    assert.match(typed.stdout, /fill\(\) with a secret or a code is not built yet on the Playwright\s+driver\./, 'a secret is refused by name, and nothing is typed')
   } else {
     assert.equal(typed.code, 0, typed.stdout)
     assert.match(typed.stdout, /\n {2}fill label "Email" with secret email +done\n/)
