@@ -1,0 +1,623 @@
+import type { Failure } from '../../protocol/failures.ts'
+import type { LocatorRecipe } from '../../protocol/locator.ts'
+import type { PageFacts } from '../../protocol/page-facts.ts'
+import type { Schema } from '../../protocol/schema.ts'
+import type { Call } from './call.ts'
+import type { BridgeNames } from './guard-source.ts'
+import type { BrowserContext, Frame, Locator } from './library.ts'
+import type { PageSession } from './session.ts'
+import { randomBytes, randomUUID } from 'node:crypto'
+import { pageFactsOf } from '../../browser/document-facts.ts'
+import { originRefusal } from '../../browser/origin-refusal.ts'
+import { describeLocator } from '../../protocol/locator.ts'
+import { parse, s } from '../../protocol/schema.ts'
+import { secretPlaceholder } from '../../protocol/secret.ts'
+import { frameScope } from './finders.ts'
+import { guardFinderSource, guardInitSource } from './guard-source.ts'
+import { loadPlaywright } from './library.ts'
+
+// THE ENTRY FOR EVERY LANE THAT SENDS INPUT (R7). Call this in place of handing the input to Playwright yourself, once
+// the look before the action found exactly one match:
+//
+//   const sent = await guardedInput(session, call, { recipe, locator, action: 'click' }, () =>
+//     call.handOver(() => session.navigation.delivering(call.commandToken, () => locator.click(call.limits))))
+//   if (!sent.ok) return sent                      // the command's failure, as it is
+//   record sent.guard.stopped, sent.guard.landedOn and sent.guard.inPlace on the step
+//
+// `action` is what the input is: 'click' (a press of the mouse, also for check, dblclick and a click at a point),
+// 'tap', 'hover', 'fill' (text) or 'press' (a key; `locator` undefined for the page's keyboard). It arms the guard for
+// the element the locator finds now, in one task of the element's own document, then runs `send`, then reads what the
+// guard saw. Armed, the guard stops a press, a release, a click, a move, a touch, a key or text that would land on
+// another element before any listener of the page hears it.
+//
+// - `{ ok: true, value, guard, page }`: the input reached the element. `guard.stoppedEvents` counts the input events
+//   the guard stopped on the way, and `guard.landedOn` names where the first would have gone. `guard.inPlace` is false
+//   when the page had erased the guard with `document.open()` or none answered, so the input went unguarded; the step's
+//   record says so (DECISIONS.md D28). `page` is the document as it stood when the guard armed.
+// - `{ ok: false, failure }`: return the failure as the command's. A press that another element took is tried again
+//   inside the call while time is left, since the page heard nothing of it; Playwright's own check never sees a press
+//   the guard stopped first, and reads that as done. A key or text another element would have taken fails at once.
+//
+// A Playwright error that `send` throws is thrown on, after the guard is let go of; the caller maps it as before.
+
+/** What the input is, as the guard judges it. */
+export type GuardedAction = 'click' | 'tap' | 'hover' | 'fill' | 'press'
+
+/** The element an action's input goes to, as the look found it, and what the input is. */
+export type GuardTarget = {
+  /** The recipe as the test wrote it: it names the element in failures, and says which frame it is in. */
+  readonly recipe: LocatorRecipe | undefined
+  /** The locator `locate` built from the recipe; undefined for a key on the page's keyboard, which goes to its document. */
+  readonly locator: Locator | undefined
+  readonly action: GuardedAction
+}
+
+/** What the guard did on the way, for the step's record. */
+export type GuardRecord = {
+  /** Input events the guard stopped before any listener of the page heard them. */
+  readonly stoppedEvents: number
+  /** Where the first stopped event would have gone, such as `<div id="cover">`; undefined when none was stopped. */
+  readonly landedOn: string | undefined
+  /** False when no guard was in place in the element's document, so the input went unguarded. */
+  readonly inPlace: boolean
+}
+
+/** What `guardedInput` answers. */
+export type Guarded<T> = { readonly ok: true; readonly value: T; readonly guard: GuardRecord; readonly page: PageFacts | undefined } | { readonly ok: false; readonly failure: Failure }
+
+/** How a fill of a secret arms the guard on top of what any input does. */
+export type SecretArming = {
+  /** Focus the field and select what it holds inside the arming, since the text then goes in with no call that focuses. */
+  readonly focus: boolean
+  /** The origins the text is bound to: the arming refuses any other, and holds the document until the text is in. */
+  readonly origins: readonly string[] | undefined
+  /**
+   * The secret's name. A secret is refused where no guard is in place, rather than typed unguarded, and failures name
+   * it by its placeholder.
+   */
+  readonly secret: string | undefined
+  /** The text holds a line break, which a one-line field refuses. */
+  readonly multiline: boolean
+  /** Words a refusal of the arming; secrets.ts words those of a secret fill. */
+  readonly refusal: (refused: RefusedArming, arming: Arming) => Failure
+}
+
+/** A guarded input as one arming sees it. */
+export type Arming = GuardTarget & SecretArming
+
+/** An arming the guard refused, before anything was sent. */
+export type RefusedArming = Exclude<ArmAnswer, { status: 'armed' }>
+
+const engineName = 'retestguard'
+
+// The bridge's two event names, made once per process and written into both halves. No page script can learn them:
+// they are in no global, no element and no event a page listener can ask for by name.
+const names: BridgeNames = { request: `retest-${randomBytes(12).toString('hex')}`, reply: `retest-${randomBytes(12).toString('hex')}` }
+
+// A verdict is read even when the action used up the command's time, since without it nobody can say where the input
+// went. It has a second of its own at least.
+const verdictGraceMs = 1000
+
+// How long a press the guard stopped waits before it is sent again, as Playwright waits between its own tries.
+const againPauses = [20, 100, 100, 500] as const
+
+let registering: Promise<void> | undefined
+const installed = new WeakMap<BrowserContext, Promise<void>>()
+
+/**
+ * Puts the guard into every document and frame the context opens from now on, before their own scripts run. Called
+ * once per context, before its page opens its first address; a second call waits for the first.
+ *
+ * @example await installGuard(context)
+ */
+export function installGuard(context: BrowserContext): Promise<void> {
+  const known = installed.get(context)
+  if (known !== undefined) return known
+  const installing = install(context)
+  installed.set(context, installing)
+  return installing
+}
+
+async function install(context: BrowserContext): Promise<void> {
+  registering ??= register()
+  await registering
+  await context.addInitScript({ content: guardInitSource(names) })
+}
+
+async function register(): Promise<void> {
+  try {
+    const { selectors } = await loadPlaywright()
+    await selectors.register(engineName, { content: guardFinderSource(names) }, { contentScript: true })
+  } catch (error) {
+    registering = undefined
+    throw error
+  }
+}
+
+/**
+ * Arms the guard for `target`, runs `send`, and reads what the guard saw; see the top of this file.
+ *
+ * @example const sent = await guardedInput(session, call, { recipe, locator, action: 'press' }, () => call.handOver(() => locator.press('Enter', call.limits)))
+ */
+export function guardedInput<T>(session: PageSession, call: Call, target: GuardTarget, send: () => Promise<T>): Promise<Guarded<T>> {
+  return runGuarded(session, call, { ...target, focus: false, origins: undefined, secret: undefined, multiline: false, refusal: armingFailure }, send)
+}
+
+/** `guardedInput` with the arming a secret fill asks for. Only secrets.ts calls it. */
+export function runGuarded<T>(session: PageSession, call: Call, arming: Arming, send: () => Promise<T>): Promise<Guarded<T>> {
+  return new GuardedRun(session, call, arming).run(send)
+}
+
+/** Typing a document stopped while nothing there was armed for it. */
+export type Stray = { readonly event: string; readonly by: string; readonly origin: string }
+
+/** A document's stray typing since Retest last asked, and how many events of it there were. */
+export type Strays = { readonly stray: Stray | null; readonly strayCount: number }
+
+/** The first event another element would have taken, and that element. */
+export type Taken = { readonly event: string; readonly by: string }
+
+/** What one arming answered. */
+export type ArmAnswer =
+  | {
+      readonly status: 'armed'
+      readonly documentId: string
+      readonly origin: string
+      readonly facts: { readonly href: string; readonly title: string }
+      readonly erased: number
+      readonly held: boolean
+    }
+  | { readonly status: 'absent' }
+  | { readonly status: 'ambiguous' }
+  | { readonly status: 'failed' }
+  | { readonly status: 'erased'; readonly erased: number }
+  | { readonly status: 'unheld' }
+  | { readonly status: 'refused'; readonly origin: string }
+  | { readonly status: 'leaving'; readonly origin: string }
+  | { readonly status: 'not-a-field'; readonly field: string }
+  | { readonly status: 'one-line'; readonly field: string }
+  | { readonly status: 'read-only'; readonly field: string }
+  | { readonly status: 'unfocused'; readonly focus: string }
+
+/** What the guard saw of one arming, or of the document that replaced it. */
+export type Verdict =
+  | {
+      readonly status: 'seen'
+      readonly documentId: string
+      readonly keyReached: boolean
+      readonly textReached: boolean
+      readonly pressesReached: number
+      readonly pressesStopped: number
+      readonly moveReached: boolean
+      readonly movesStopped: number
+      readonly stopped: number
+      readonly intercepted: Taken | null
+      readonly partial: Taken | null
+      readonly leaving: string | null
+      readonly erased: number
+      readonly focus: string
+      readonly strays: Strays
+    }
+  | { readonly status: 'replaced'; readonly documentId: string; readonly strays: Strays }
+  | { readonly status: 'none'; readonly documentId: string; readonly strays: Strays }
+  | { readonly status: 'stray'; readonly documentId: string; readonly strays: Strays }
+  | { readonly status: 'disarmed' }
+  | { readonly status: 'absent' }
+  | { readonly status: 'ambiguous' }
+  | { readonly status: 'failed' }
+
+const count = (): ReturnType<typeof s.number> => s.number({ integer: true, min: 0 })
+const strayShape = s.object({ event: s.string(), by: s.string(), origin: s.string() })
+const straysShape = s.object({ stray: s.nullable(strayShape), strayCount: count() })
+const takenShape = s.nullable(s.object({ event: s.string(), by: s.string() }))
+
+const armAnswerSchema: Schema<ArmAnswer> = s.discriminatedUnion('status', [
+  s.object({
+    status: s.literal('armed'),
+    documentId: s.string(),
+    origin: s.string(),
+    facts: s.object({ href: s.string(), title: s.string() }),
+    erased: count(),
+    held: s.boolean(),
+  }),
+  s.object({ status: s.literal('absent') }),
+  s.object({ status: s.literal('ambiguous') }),
+  s.object({ status: s.literal('failed') }),
+  s.object({ status: s.literal('erased'), erased: count() }),
+  s.object({ status: s.literal('unheld') }),
+  s.object({ status: s.literal('refused'), origin: s.string() }),
+  s.object({ status: s.literal('leaving'), origin: s.string() }),
+  s.object({ status: s.literal('not-a-field'), field: s.string() }),
+  s.object({ status: s.literal('one-line'), field: s.string() }),
+  s.object({ status: s.literal('read-only'), field: s.string() }),
+  s.object({ status: s.literal('unfocused'), focus: s.string() }),
+])
+
+const verdictSchema: Schema<Verdict> = s.discriminatedUnion('status', [
+  s.object({
+    status: s.literal('seen'),
+    documentId: s.string(),
+    keyReached: s.boolean(),
+    textReached: s.boolean(),
+    pressesReached: count(),
+    pressesStopped: count(),
+    moveReached: s.boolean(),
+    movesStopped: count(),
+    stopped: count(),
+    intercepted: takenShape,
+    partial: takenShape,
+    leaving: s.nullable(s.string()),
+    erased: count(),
+    focus: s.string(),
+    strays: straysShape,
+  }),
+  s.object({ status: s.literal('replaced'), documentId: s.string(), strays: straysShape }),
+  s.object({ status: s.literal('none'), documentId: s.string(), strays: straysShape }),
+  s.object({ status: s.literal('stray'), documentId: s.string(), strays: straysShape }),
+  s.object({ status: s.literal('disarmed') }),
+  s.object({ status: s.literal('absent') }),
+  s.object({ status: s.literal('ambiguous') }),
+  s.object({ status: s.literal('failed') }),
+])
+
+type Scope = { locator(selector: string): Locator }
+
+/** How the guard judged one try of an action: it reached the element, a press may go again, or the action fails. */
+export type Judged =
+  | { readonly kind: 'reached' }
+  | { readonly kind: 'again'; readonly landedOn: string; readonly event: string }
+  | { readonly kind: 'failed'; readonly failure: Failure }
+
+class GuardedRun {
+  readonly #session: PageSession
+  readonly #call: Call
+  readonly #arming: Arming
+
+  constructor(session: PageSession, call: Call, arming: Arming) {
+    this.#session = session
+    this.#call = call
+    this.#arming = arming
+  }
+
+  async run<T>(send: () => Promise<T>): Promise<Guarded<T>> {
+    const arming = this.#arming
+    let stoppedEvents = 0
+    let landedOn: string | undefined
+    for (let attempt = 0; ; attempt += 1) {
+      const armed = await this.#arm()
+      if (armed.status === 'absent' && arming.secret === undefined && arming.origins === undefined) {
+        // No guard answered in the element's document, so nothing can be judged there: the input goes unguarded, and
+        // the record says so.
+        return { ok: true, value: await send(), guard: { stoppedEvents, landedOn, inPlace: false }, page: undefined }
+      }
+      if (armed.status !== 'armed') return { ok: false, failure: arming.refusal(armed, arming) }
+      let value: T
+      try {
+        value = await send()
+      } catch (error) {
+        this.#letGo()
+        throw error
+      }
+      const seen = await this.#verdict(armed.documentId)
+      const strays = needsStrays(seen, arming.action) ? await this.#straysElsewhere() : undefined
+      const judged = judge(seen, arming, strays)
+      stoppedEvents += seen.status === 'seen' ? seen.stopped : 0
+      if (seen.status === 'seen' && seen.intercepted !== null) landedOn ??= seen.intercepted.by
+      const inPlace = armed.erased === 0 && (seen.status !== 'seen' || seen.erased === 0)
+      if (judged.kind === 'reached') return { ok: true, value, guard: { stoppedEvents, landedOn, inPlace }, page: pageFactsOf(armed.facts) }
+      if (judged.kind === 'failed') return { ok: false, failure: judged.failure }
+      if (this.#call.deadline.reached) return { ok: false, failure: pressTaken(arming, judged, stoppedEvents) }
+      await this.#call.pause(againPauses[Math.min(attempt, againPauses.length - 1)] ?? 500)
+      if (this.#call.deadline.reached) return { ok: false, failure: pressTaken(arming, judged, stoppedEvents) }
+    }
+  }
+
+  // One query of the element's own document checks the element is the one the locator finds now, checks the origin and
+  // the focus where asked, and arms the guard for it, in one task.
+  async #arm(): Promise<ArmAnswer> {
+    const { locator, recipe, action, focus, origins, secret, multiline } = this.#arming
+    const command = { op: 'arm', action, whole: locator === undefined, focus, origins: origins ?? null, secret: secret !== undefined, multiline }
+    const scope: Scope = locator ?? this.#documentScope(recipe)
+    const call = this.#call
+    try {
+      return readArmAnswer(await call.within(scope.locator(selectorFor(command)).textContent({ timeout: call.deadline.commandTimeoutMs })))
+    } catch (error) {
+      if (!isStrictViolation(error)) throw error
+      this.#letGo()
+      return { status: 'ambiguous' }
+    }
+  }
+
+  async #verdict(documentId: string): Promise<Verdict> {
+    return ask(this.#documentScope(this.#arming.recipe), { op: 'verdict', documentId }, this.#graceMs())
+  }
+
+  // Typing that reached no element of the armed document went to another document of the page, such as a frame the
+  // focus moved into. Each of them stopped it, and says so.
+  async #straysElsewhere(): Promise<Stray | undefined> {
+    const named = this.#arming.recipe?.frame
+    const armedFrame = named === undefined || named.length === 0 ? this.#session.page.mainFrame() : undefined
+    const frames = this.#session.page.frames().filter((frame) => frame !== armedFrame)
+    const budget = this.#graceMs()
+    const answers = await Promise.all(frames.map((frame) => strayIn(frame, budget)))
+    return answers.find((stray) => stray !== undefined)
+  }
+
+  // An arming the action never used is ended in the background, with a budget of its own, so the document keeps no
+  // guard armed for input that never comes. A document that went took its arming with it.
+  #letGo(): void {
+    ask(this.#documentScope(this.#arming.recipe), { op: 'disarm' }, verdictGraceMs).catch(() => undefined)
+  }
+
+  #documentScope(recipe: LocatorRecipe | undefined): Scope {
+    if (recipe === undefined) return this.#session.page
+    const framed = frameScope<Locator>(this.#session.page, recipe)
+    return framed.ok ? framed.scope : this.#session.page
+  }
+
+  #graceMs(): number {
+    return Math.max(this.#call.deadline.remainingMs, verdictGraceMs)
+  }
+}
+
+/** The selector that sends one command to the guard of the document a query reaches. */
+function selectorFor(command: Record<string, unknown>): string {
+  const body = Buffer.from(JSON.stringify({ id: randomUUID(), command })).toString('base64url')
+  return `${engineName}=${body}`
+}
+
+async function ask(scope: Scope, command: Record<string, unknown>, timeoutMs: number): Promise<Verdict> {
+  try {
+    return readVerdict(await scope.locator(selectorFor(command)).textContent({ timeout: Math.max(1, Math.ceil(timeoutMs)) }))
+  } catch (error) {
+    if (isStrictViolation(error)) return { status: 'ambiguous' }
+    return { status: 'absent' }
+  }
+}
+
+async function strayIn(frame: Frame, timeoutMs: number): Promise<Stray | undefined> {
+  const answer = await ask(frame, { op: 'stray' }, timeoutMs)
+  return answer.status === 'stray' ? (answer.strays.stray ?? undefined) : undefined
+}
+
+function readArmAnswer(text: string | null): ArmAnswer {
+  const read = parse(armAnswerSchema, answerOf(text))
+  if (!read.ok) throw new Error(`Retest's guard answered an arming Retest cannot read: ${read.issues.map((issue) => `${issue.path} ${issue.message}`).join('; ')}`)
+  return read.value
+}
+
+function readVerdict(text: string | null): Verdict {
+  const read = parse(verdictSchema, answerOf(text))
+  if (!read.ok) throw new Error(`Retest's guard answered a verdict Retest cannot read: ${read.issues.map((issue) => `${issue.path} ${issue.message}`).join('; ')}`)
+  return read.value
+}
+
+function answerOf(text: string | null): unknown {
+  if (text === null) throw new Error("Retest's guard answered with no text")
+  return JSON.parse(text)
+}
+
+function isStrictViolation(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error)
+  return /strict mode violation/.test(message.split('\n')[0] ?? '')
+}
+
+/** Whether typing or a key that reached nothing in the armed document may have been stopped by another of the page's. */
+export function needsStrays(seen: Verdict, action: GuardedAction): boolean {
+  if (action !== 'fill' && action !== 'press') return false
+  if (seen.status !== 'seen') return false
+  const reached = action === 'fill' ? seen.textReached || seen.keyReached : seen.keyReached
+  return !reached && seen.intercepted === null && seen.leaving === null
+}
+
+/** What `judge` needs of an arming. */
+export type Judging = Pick<Arming, 'recipe' | 'action' | 'focus' | 'origins' | 'secret' | 'multiline'>
+
+/**
+ * How one try of an action came out, from what the guard of the element's document saw, and for typing that reached
+ * nothing there, what another document of the page stopped. A pure function of the answers, so it is tested alone.
+ *
+ * - A document that replaced the armed one and stopped no typing means the armed one let its document go, which it does
+ *   only once nothing it stopped is left to report: the input reached the element.
+ * - A press that started on another element was stopped whole, so the page heard none of it: it may go again.
+ * - A press that started on the element and ended on another went half, so it fails.
+ *
+ * @example judge(seen, { recipe, action: 'click', focus: false, origins: undefined, secret: undefined, multiline: false }, undefined).kind // 'reached'
+ */
+export function judge(seen: Verdict, arming: Judging, strayElsewhere: Stray | undefined): Judged {
+  const target = arming.recipe === undefined ? 'the page' : describeLocator(arming.recipe)
+  switch (seen.status) {
+    case 'replaced':
+    case 'none': {
+      const stray = seen.strays.stray
+      if (stray !== null) return { kind: 'failed', failure: typingStopped(arming, target, stray.origin) }
+      return seen.status === 'replaced' ? { kind: 'reached' } : { kind: 'failed', failure: unknownOutcome(arming, target, 'its guard was ended before Retest read it') }
+    }
+    case 'stray':
+    case 'disarmed':
+    case 'absent':
+    case 'ambiguous':
+    case 'failed':
+      return { kind: 'failed', failure: unknownOutcome(arming, target, 'Retest could not read what reached the page') }
+    case 'seen':
+      break
+  }
+  switch (arming.action) {
+    case 'fill':
+      return judgeText(seen, arming, target, strayElsewhere)
+    case 'press':
+      return judgeKey(seen, arming, strayElsewhere)
+    case 'hover': {
+      if (seen.moveReached) return { kind: 'reached' }
+      if (seen.movesStopped > 0 && seen.intercepted !== null) return { kind: 'again', landedOn: seen.intercepted.by, event: seen.intercepted.event }
+      return { kind: 'failed', failure: unknownOutcome(arming, target, 'the mouse never reached the element') }
+    }
+    case 'click':
+    case 'tap': {
+      if (seen.partial !== null) return { kind: 'failed', failure: releaseTaken(arming, target, seen.partial, seen.stopped) }
+      if (seen.pressesReached > 0) return { kind: 'reached' }
+      if (seen.pressesStopped > 0 && seen.intercepted !== null) return { kind: 'again', landedOn: seen.intercepted.by, event: seen.intercepted.event }
+      return { kind: 'failed', failure: unknownOutcome(arming, target, `the ${arming.action === 'tap' ? 'touch' : 'press'} never reached the element's document`) }
+    }
+  }
+}
+
+function judgeText(seen: Extract<Verdict, { status: 'seen' }>, arming: Judging, target: string, strayElsewhere: Stray | undefined): Judged {
+  if (seen.intercepted !== null) {
+    return {
+      kind: 'failed',
+      failure: {
+        class: 'not_actionable',
+        message: `Could not fill ${target}: the keyboard focus moved to another element, ${seen.intercepted.by}, before Retest typed. Retest stopped the typing before the page received it.`,
+        details: { check: 'focused', focus: seen.intercepted.by, event: seen.intercepted.event },
+      },
+    }
+  }
+  if (seen.leaving !== null) return { kind: 'failed', failure: originRefusal({ origin: seen.leaving, leaving: true }, intentOf(arming), recipeOf(arming)) }
+  if (seen.textReached || seen.keyReached) return { kind: 'reached' }
+  if (strayElsewhere !== undefined) {
+    return {
+      kind: 'failed',
+      failure: {
+        class: 'not_actionable',
+        message: `Could not fill ${target} with ${textOf(arming)}: the keyboard focus moved into a frame of ${originName(strayElsewhere.origin)} before the text arrived. Retest stopped the typing before that frame received it, and typed nothing.`,
+        details: { check: 'focused', frame: originDetail(strayElsewhere.origin), event: strayElsewhere.event },
+      },
+    }
+  }
+  // Playwright's own fill sets a date, time, range or colour field by script, R7's named exception, which sends the
+  // guard no input at all. With nothing stopped here or anywhere else, no text went anywhere else either.
+  if (!arming.focus && seen.stopped === 0) return { kind: 'reached' }
+  return {
+    kind: 'failed',
+    failure: {
+      class: 'outcome_unknown',
+      message: `Retest typed into ${target}, but the text never reached the element's document, and the keyboard focus is on ${seen.focus}. Retest cannot tell what received the text.`,
+      details: { focus: seen.focus },
+    },
+  }
+}
+
+function judgeKey(seen: Extract<Verdict, { status: 'seen' }>, arming: Judging, strayElsewhere: Stray | undefined): Judged {
+  const pressed = arming.recipe === undefined ? 'the key' : `the key on ${describeLocator(arming.recipe)}`
+  if (seen.intercepted !== null) {
+    return {
+      kind: 'failed',
+      failure: {
+        class: 'not_actionable',
+        message: `Could not press ${pressed}: the keyboard focus moved to another element, ${seen.intercepted.by}, before the key arrived. Retest stopped the key before the page received it.`,
+        details: { check: 'focused', focus: seen.intercepted.by, event: seen.intercepted.event },
+      },
+    }
+  }
+  if (seen.keyReached) return { kind: 'reached' }
+  if (strayElsewhere !== undefined) {
+    return {
+      kind: 'failed',
+      failure: {
+        class: 'not_actionable',
+        message: `Could not press ${pressed}: the keyboard focus was in a frame of ${originName(strayElsewhere.origin)} when the key arrived. Retest stopped the key before that frame received it.`,
+        details: { check: 'focused', frame: originDetail(strayElsewhere.origin), event: strayElsewhere.event },
+      },
+    }
+  }
+  const destination = arming.recipe === undefined ? "the page's document" : "the element's document"
+  return {
+    kind: 'failed',
+    failure: {
+      class: 'outcome_unknown',
+      message: `Retest pressed ${pressed}, but the key never reached ${destination}, and the keyboard focus is on ${seen.focus}. Retest cannot tell what received the key.`,
+      details: { focus: seen.focus },
+    },
+  }
+}
+
+// How a fill names what it types: a secret by its placeholder, anything else as the text.
+function textOf(arming: Pick<Arming, 'secret'>): string {
+  return arming.secret === undefined ? 'the text' : secretPlaceholder(arming.secret)
+}
+
+function intentOf(arming: Judging): { action: 'fill'; multiline: boolean; secret?: string; allowedOrigins?: readonly string[] } {
+  return { action: 'fill', multiline: arming.multiline, ...(arming.secret === undefined ? {} : { secret: arming.secret }), ...(arming.origins === undefined ? {} : { allowedOrigins: arming.origins }) }
+}
+
+function recipeOf(arming: Pick<Arming, 'recipe'>): LocatorRecipe {
+  if (arming.recipe === undefined) throw new Error('Retest judged a fill without the element it fills')
+  return arming.recipe
+}
+
+// An opaque origin, such as `about:blank`'s, arrives as `'null'`.
+function originName(origin: string): string {
+  return origin === 'null' ? 'a page with no web origin' : origin
+}
+
+function originDetail(origin: string): string | null {
+  return origin === 'null' ? null : origin
+}
+
+function typingStopped(arming: Judging, target: string, origin: string): Failure {
+  const doing = arming.action === 'press' ? `press ${arming.recipe === undefined ? 'the key' : `the key on ${target}`}` : `fill ${target} with ${textOf(arming)}`
+  const what = arming.action === 'press' ? 'key' : 'text'
+  return {
+    class: 'not_actionable',
+    message: `Could not ${doing}: the page moved to ${originName(origin)} before the ${what} arrived. Retest stopped the typing before that document received it, and typed nothing.`,
+    details: { origin: originDetail(origin), moved: true },
+  }
+}
+
+function releaseTaken(arming: Pick<Arming, 'action'>, target: string, taken: { readonly event: string; readonly by: string }, stoppedEvents: number): Failure {
+  const noun = arming.action === 'tap' ? 'touch' : 'press'
+  const reason = taken.event === 'click' || taken.event === 'dblclick'
+    ? `it took the ${noun} and the release, but the click went to another element, ${taken.by}. Retest stopped the click before the page received it.`
+    : `it took the ${noun}, but another element, ${taken.by}, took the release. Retest stopped the release and the click before the page received them.`
+  return { class: 'not_actionable', message: `Could not ${arming.action} ${target}: ${reason}`, details: { check: 'hit-target', interceptedBy: taken.by, event: taken.event, stoppedEvents } }
+}
+
+/**
+ * The failure for an action whose every press the guard stopped, as another element took each before the page heard
+ * it, until the time ran out. Nothing of it reached the page.
+ *
+ * @example pressTaken({ recipe, action: 'click' }, { kind: 'again', landedOn: '<div id="cover">', event: 'pointerdown' }, 3).class // 'not_actionable'
+ */
+export function pressTaken(arming: Pick<Arming, 'recipe' | 'action'>, again: Extract<Judged, { kind: 'again' }>, stoppedEvents: number): Failure {
+  const target = arming.recipe === undefined ? 'the page' : describeLocator(arming.recipe)
+  const input = arming.action === 'hover' ? 'the mouse' : arming.action === 'tap' ? 'each touch' : 'each press'
+  const verb = arming.action === 'hover' ? 'moved the mouse there' : arming.action === 'tap' ? 'touched it' : 'pressed'
+  return {
+    class: 'not_actionable',
+    message: `Could not ${arming.action} ${target}: another element, ${again.landedOn}, was on top of it each time Retest ${verb}. Retest stopped ${input} before the page received it.`,
+    details: { check: 'hit-target', interceptedBy: again.landedOn, event: again.event, stoppedEvents },
+  }
+}
+
+function unknownOutcome(arming: Pick<Arming, 'action'>, target: string, reason: string): Failure {
+  const verb = arming.action === 'press' ? 'press a key on' : arming.action
+  return {
+    class: 'outcome_unknown',
+    message: `Retest began to ${verb} ${target}, but ${reason}, so Retest cannot tell whether it took effect.`,
+    details: { reason },
+  }
+}
+
+/**
+ * The failure for an arming the guard refused, before anything was sent, for any input but a secret fill, whose
+ * refusals secrets.ts words.
+ *
+ * @example armingFailure({ status: 'ambiguous' }, arming).class // 'ambiguous'
+ */
+export function armingFailure(refused: RefusedArming, arming: Arming): Failure {
+  const target = arming.recipe === undefined ? 'the page' : describeLocator(arming.recipe)
+  const verb = arming.action === 'press' ? 'press a key on' : arming.action
+  switch (refused.status) {
+    case 'ambiguous':
+      return { class: 'ambiguous', message: `Could not ${verb} ${target}: it matches more than one element, and a locator must match exactly one. Retest did not ${arming.action} any of them.` }
+    case 'unfocused':
+      return { class: 'not_actionable', message: `Could not ${verb} ${target}: the keyboard focus went to ${refused.focus} when Retest focused it, and Retest sent nothing.`, details: { check: 'focused', focus: refused.focus, inputSent: false } }
+    case 'refused':
+      return originRefusal({ origin: refused.origin, leaving: false }, intentOf(arming), recipeOf(arming))
+    case 'leaving':
+      return originRefusal({ origin: refused.origin, leaving: true }, intentOf(arming), recipeOf(arming))
+    default:
+      return { class: 'not_actionable', message: `Could not ${verb} ${target}: it was removed from the page, or Retest's guard on input could not reach it, before Retest sent input. Retest sent nothing.`, details: { inputSent: false } }
+  }
+}
