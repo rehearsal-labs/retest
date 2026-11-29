@@ -1,7 +1,7 @@
-import type { NewPageOptions, WebRuntimeIdentity, WebSession } from '../../browser/contract.ts'
+import type { NewPageOptions, PageNavigation, WebRuntimeIdentity, WebSession } from '../../browser/contract.ts'
 import type { UnwaitedDialog } from '../../browser/dialogs.ts'
 import type { ElectronLaunchOptions, ElectronRuntime, ElectronVersions, WindowsRecord } from '../../browser/electron.ts'
-import type { OpenedPopup, PageNavigation, PopupEnd } from '../../browser/popups.ts'
+import type { OpenedPopup, PopupEnd } from '../../browser/popups.ts'
 import type { DialogType } from '../../protocol/dialogs.ts'
 import type { Failure } from '../../protocol/failures.ts'
 import type { StorageState } from '../../protocol/storage-state.ts'
@@ -155,7 +155,7 @@ async function startApp(started: Started): Promise<ElectronRuntime> {
     return new PlaywrightElectronApp({ application, options, executable, versions, userAgent: facts.userAgent, pid: facts.pid, first, windows, main, early, folder, output, note, exited })
   } catch (error) {
     endApp(child.pid, facts?.pid)
-    const gone = exited.then(() => waitForEnd(child.pid, facts?.pid, closeGraceMs)).then(() => releaseFolder(folder))
+    const gone = exited.then(() => waitForEnd(child.pid, facts?.pid, closeGraceMs)).then(() => releaseFolder(folder)).then(() => undefined)
     void gone.catch(() => undefined)
     const message = error instanceof NotElectronError ? `${error.message} ${giveBinary}` : launchFailure(error, { executable, appPath: options.appPath, logFile: options.logFile, timeoutMs: deadline.budgetMs })
     throw new ElectronLaunchError(message, gone, [], { cause: error }, output.closed.then(() => undefined))
