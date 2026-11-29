@@ -95,10 +95,10 @@ const selectTextSchema = s.object({ selected: s.boolean() })
  * field, which Playwright sets by script, is refused by name until the step's record can say "set by script".
  */
 export async function fill(session: PageSession, command: ResolvedFill, call: Call): Promise<CommandResult> {
-  const found = await findOne(session, command.locator, 'fill', call)
+  const found = await findOneAndRead(session, command.locator, 'fill', call, { read: 'fit-fill', multiline: /[\n\r]/.test(command.value) }, fitFillSchema)
   if (!found.ok) return found
   const action = `fill ${describeLocator(command.locator)}`
-  const fit = await readOnce(found.locator, { read: 'fit-fill', multiline: /[\n\r]/.test(command.value) }, fitFillSchema, call)
+  const fit = found.read
   if (fit.status === 'unsupported') return { ok: false, failure: unfit(action, 'fill', fit) }
   const ready = await awaitReady(session, found.locator, action, { enabled: true, editable: true, hit: true, focus: true }, call)
   if (!ready.ok) return ready
@@ -124,11 +124,11 @@ const checkedSchema = s.object({ checked: s.nullable(s.boolean()) })
  */
 export async function check(session: PageSession, command: Extract<BrowserCommand, { kind: 'check' | 'uncheck' }>, call: Call): Promise<CommandResult> {
   const { kind } = command
-  const found = await findOne(session, command.locator, kind, call)
+  const wanted = kind === 'check'
+  const found = await findOneAndRead(session, command.locator, kind, call, { read: 'fit-check', checked: wanted }, fitCheckSchema)
   if (!found.ok) return found
   const action = `${kind} ${describeLocator(command.locator)}`
-  const wanted = kind === 'check'
-  const fit = await readOnce(found.locator, { read: 'fit-check', checked: wanted }, fitCheckSchema, call)
+  const fit = found.read
   if (fit.status === 'unsupported') return { ok: false, failure: unfit(action, kind, fit) }
   if (fit.status === 'unchanged') return { ok: true, kind, changed: false, page: found.page }
   const via = fit.via
@@ -172,6 +172,19 @@ export async function findOne(session: PageSession, recipe: LocatorRecipe, actio
   const target = await awaitOneMatch(session, located, recipe, action, call)
   if (!target.ok) return target
   return { ok: true, locator: located.locator, page: target.page }
+}
+
+/**
+ * `findOne`, with one read of the element the action needs at once, sent beside the look rather than after it, which
+ * saves a round trip to the page on every check and fill. A read that came before the element did is sent again.
+ */
+export async function findOneAndRead<T>(session: PageSession, recipe: LocatorRecipe, action: string, call: Call, request: ActionRead, schema: Schema<T>): Promise<(FoundOne & { readonly read: T }) | { readonly ok: false; readonly failure: Failure }> {
+  const located = locate(session.page, recipe)
+  if (!located.ok) return located
+  const [target, early] = await Promise.all([awaitOneMatch(session, located, recipe, action, call), readOrNothing(located.locator, request, schema, call)])
+  if (!target.ok) return target
+  const read = early ?? (await readOnce(located.locator, request, schema, call))
+  return { ok: true, locator: located.locator, page: target.page, read }
 }
 
 /**
