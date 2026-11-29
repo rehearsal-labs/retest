@@ -409,6 +409,8 @@ test('chromium: a run interrupted mid-recording finishes the video it has, says 
   assert.ok(encoders.every((pid) => !alive(pid)), 'no encoder is left')
 })
 
+const waitingTest = `import { test } from '@rehearsal-labs/retest'; test('waits', async ({ page }) => { await page.goto('/'); await new Promise((resolve) => setTimeout(resolve, 10000)) })` // a test that waits, to be killed
+
 // The encoders of the process that records, Playwright's ffmpeg by its program's name: from ps on macOS and Linux, and
 // on Windows from the job recordingRun holds the run in.
 function encodersOf(parent: number): number[] {
@@ -426,7 +428,7 @@ function encodersOf(parent: number): number[] {
 }
 
 test('chromium: a run killed outright mid-recording leaves no encoder, and the next run removes its partial video and kept frames', { skip: skip || recordingSkip, timeout: 120_000 }, async (t) => {
-  const started = await recordingRun(t, `import { test } from '@rehearsal-labs/retest'; test('waits', async ({ page }) => { await page.goto('/'); await new Promise((resolve) => setTimeout(resolve, 10000)) })`)
+  const started = await recordingRun(t, waitingTest) // the test waits ten seconds, long enough to be killed while it records
   const media = await started.retest.waitForEvent('media.started')
   const browser = await started.retest.waitForEvent('browser.started')
   await started.retest.waitForEvent('recording.started')
