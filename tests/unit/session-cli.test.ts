@@ -116,9 +116,9 @@ describe('retest session', () => {
     assert.equal(ran.stdout, 'The session holder for this project died (process 4141), and its sessions ended with it.\nNo session is open.\n')
   })
 
-  test('close takes the id it is given, and a refusal is an error that names what went wrong', async () => {
+  test('close takes the id it is given, and a refusal is an error that names what went wrong, by its name', async () => {
     const failure = { class: 'usage' as const, message: 'There is no session s7. Open now: s1.', details: { refused: 'unknown-session' } }
-    await assert.rejects(run(['close', 's7'], { ok: false, failure }), (error: unknown) => error instanceof CliError && error.message === 'There is no session s7. Open now: s1.')
+    await assert.rejects(run(['close', 's7'], { ok: false, failure }), (error: unknown) => error instanceof CliError && error.message === 'Refused: unknown-session\nThere is no session s7. Open now: s1.')
     const closed = await run(['close', 's1'], { ok: true, answer: { session: { id: 's1', ending: 'ended' }, holderEnding: true } })
     assert.deepEqual(closed.calls, [{ call: 'close', args: { session: 's1' } }])
     assert.equal(closed.stdout, 'Session s1 is closed.\nNo session is open now, so the session holder ends.\n')

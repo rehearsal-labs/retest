@@ -1,15 +1,11 @@
 import type { ClientAnswer, SessionClientOptions } from '../../session/client.ts'
-import type { EndedSession, LastHolder, SessionCall, SessionFacts } from '../../session/wire.ts'
+import type { SessionCall } from '../../session/wire.ts'
 import type { ParsedArguments } from '../arguments.ts'
 import type { CliDependencies, Command } from '../command.ts'
-import type { Schema } from '../../protocol/schema.ts'
 import { resolve } from 'node:path'
-import { parse } from '../../protocol/schema.ts'
-import { retestCommand } from '../../reporters/commands.ts'
 import { interruptedExitCode } from '../../runner/outcome.ts'
-import { endingWords, holderEndWords } from '../../session/endings.ts'
+import { answerText } from '../../session/answer-text.ts'
 import { holdVariable, idleVariable } from '../../session/settings.ts'
-import { closeAnswerSchema, listAnswerSchema, openAnswerSchema } from '../../session/wire.ts'
 import { listWords } from '../../shared/list-words.ts'
 import { flag, parseArguments, value } from '../arguments.ts'
 import { defaultConfigFile, missingConfig } from '../config-file.ts'
@@ -68,9 +64,9 @@ export function sessionCommandWith(connect: ConnectSession): Command {
         dependencies.stdout.write(`${JSON.stringify(answer)}\n`)
         return answer.ok ? 0 : 2
       }
-      const said = lastHolderLines(answer.lastHolder, Date.now())
-      if (!answer.ok) throw new CliError([answer.failure.message, ...said].join('\n'))
-      dependencies.stdout.write([...said, ...printed(call, answer.answer)].map((line) => `${line}\n`).join(''))
+      const shown = answerText(call, answer, Date.now())
+      if (!shown.ok) throw new CliError(shown.text)
+      dependencies.stdout.write(`${shown.text}\n`)
       return 0
     },
   }
@@ -101,8 +97,13 @@ function readCall(parsed: Parsed): SessionCall {
   throw new UsageError(`Unknown session command ${action}.${guess === undefined ? ` Use ${listWords([...actions])}.` : ` Did you mean ${guess}?`}`)
 }
 
-// The config file every call names: --config, or retest.config.ts in this folder. The holder reads it, not the command.
-function configFile(given: string | undefined, dependencies: Pick<CliDependencies, 'cwd'>): string {
+/**
+ * The config file every call names: `--config`, or retest.config.ts in this folder, as an absolute path. The holder
+ * reads it, not the command. `retest mcp` names it the same way, before each call.
+ *
+ * @example configFile(undefined, { cwd: '/work/shop' }) // '/work/shop/retest.config.ts'
+ */
+export function configFile(given: string | undefined, dependencies: Pick<CliDependencies, 'cwd'>): string {
   const shown = given ?? defaultConfigFile
   const path = resolve(dependencies.cwd, shown)
   const stats = statIfPresent(path)
@@ -112,61 +113,4 @@ function configFile(given: string | undefined, dependencies: Pick<CliDependencie
   }
   if (!stats.isFile()) throw new CliError(`${shown} is not a file.`)
   return path
-}
-
-function printed(call: SessionCall, answer: unknown): string[] {
-  if (call.call === 'open') {
-    const { session, withheld } = read(openAnswerSchema, answer)
-    const browser = `${session.browser.product} ${session.browser.version}`
-    const secrets = session.secrets.length === 0 ? [] : [`It may type the secrets ${listWords(session.secrets, 'and')}.`]
-    const kept = withheld.length === 0 ? [] : [`It types no secret: this command did not start the session holder. To type ${listWords(withheld, 'and')}, close every session, then open again.`]
-    return [
-      `Session ${session.id} is open: the app ${session.app}, target ${session.target}, in ${browser}.`,
-      ...(session.baseUrl === null ? [] : [`Relative addresses go to ${session.baseUrl}.`]),
-      ...secrets,
-      ...kept,
-      `Close it with: ${retestCommand} session close ${session.id}`,
-    ]
-  }
-  if (call.call === 'close') {
-    const closed = read(closeAnswerSchema, answer)
-    return [
-      `Session ${closed.session.id} is closed.`,
-      ...(closed.problem === undefined ? [] : [`It did not close cleanly: ${closed.problem}`]),
-      ...(closed.holderEnding ? ['No session is open now, so the session holder ends.'] : []),
-    ]
-  }
-  const { sessions } = read(listAnswerSchema, answer)
-  if (sessions.length === 0) return ['No session is open.']
-  const now = Date.now()
-  return sessions.map((session) => sessionLine(session, now))
-}
-
-function sessionLine(session: SessionFacts, now: number): string {
-  const where = session.address ?? 'no page yet'
-  return `${session.id}  ${session.app}  ${session.target}  ${where}  opened ${ago(session.openedAt, now)}, last called ${ago(session.lastCallAt, now)}`
-}
-
-// What became of the holder before, when none answered.
-function lastHolderLines(last: LastHolder | undefined, now: number): string[] {
-  if (last === undefined) return []
-  if (last.kind === 'died') return [`The session holder for this project died (process ${last.pid}), and its sessions ended with it.`]
-  const unclosed = last.sessions.filter((session: EndedSession) => session.ending !== 'ended').slice(-5)
-  return [`The last session holder ended ${ago(last.endedAt, now)}: ${holderEndWords(last.why)}.`, ...unclosed.map((session) => `Session ${session.id} ended: ${endingWords(session.ending)}.`)]
-}
-
-function ago(iso: string, now: number): string {
-  const seconds = Math.max(0, Math.round((now - Date.parse(iso)) / 1000))
-  if (!Number.isFinite(seconds)) return 'at an unknown time'
-  if (seconds < 60) return `${seconds} ${seconds === 1 ? 'second' : 'seconds'} ago`
-  const minutes = Math.round(seconds / 60)
-  if (minutes < 60) return `${minutes} ${minutes === 1 ? 'minute' : 'minutes'} ago`
-  const hours = Math.round(minutes / 60)
-  return `${hours} ${hours === 1 ? 'hour' : 'hours'} ago`
-}
-
-function read<T>(schema: Schema<T>, answer: unknown): T {
-  const parsed = parse(schema, answer)
-  if (parsed.ok) return parsed.value
-  throw new CliError(`The session holder answered in a shape this command does not read: ${parsed.issues.map((issue) => `${issue.path} ${issue.message}`).join('; ')}.`)
 }
