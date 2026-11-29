@@ -407,7 +407,7 @@ export class NavigationTracker implements NavigationState {
       if (pending !== undefined) pending.ended = true
     }
     const navigated = (frame: Frame): void => this.#committed(frame)
-    const loaded = (): void => void this.#readTitleInto(this.#title)
+    const loaded = (): void => void this.#readTitleWhenSettled(this.#title)
     page.on('request', requested)
     page.on('requestfinished', ended)
     page.on('requestfailed', ended)
@@ -442,6 +442,8 @@ export class NavigationTracker implements NavigationState {
   async settleTitles(deadline: Deadline): Promise<void> {
     const pending = this.#title
     if (pending === undefined || pending.settled) return
+    // The document is about to be replaced: its title is no longer one the page can be trusted to give.
+    if (this.opening() !== undefined) return pending.settle(undefined)
     await this.#readTitleInto(pending, Math.min(titleReadMs, deadline.remainingMs))
   }
 
@@ -533,23 +535,34 @@ export class NavigationTracker implements NavigationState {
         clearTimeout(pending.timer)
         resolve(title)
       },
-      timer: setTimeout(() => void this.#readTitleInto(pending), titleWaitMs),
+      timer: setTimeout(() => void this.#readTitleWhenSettled(pending), titleWaitMs),
     }
     pending.timer.unref()
     this.#title = pending
     return promise
   }
 
-  // A title read now, for a move within the document, which keeps the title it has.
+  // A title read now, for a move within the document, which keeps the title it has; none while another document is on
+  // its way, since the browser can then answer with the one it shows for the document that is loading.
   async #currentTitle(): Promise<string | undefined> {
-    return readTitle(this.#page, titleReadMs)
+    if (this.opening() !== undefined) return undefined
+    const commits = this.#commits
+    const title = await readTitle(this.#page, titleReadMs)
+    return this.#commits === commits && this.opening() === undefined ? title : undefined
   }
 
-  // Reads the page's title into a document's pending title, unless another document committed meanwhile.
-  async #readTitleInto(pending: PendingTitle | undefined, waitMs: number = titleReadMs): Promise<void> {
+  // At the document's DOMContentLoaded, or a second after its commit: its title, read now, unless another document is on
+  // its way, when the next commit or the next command settles it instead.
+  async #readTitleWhenSettled(pending: PendingTitle | undefined): Promise<void> {
+    if (this.opening() !== undefined) return
+    await this.#readTitleInto(pending, titleReadMs)
+  }
+
+  // Reads the page's title into a document's pending title, unless another document committed, or set off, meanwhile.
+  async #readTitleInto(pending: PendingTitle | undefined, waitMs: number): Promise<void> {
     if (pending === undefined || pending.settled) return
     const title = await readTitle(this.#page, waitMs)
-    pending.settle(this.#commits === pending.commit ? title : undefined)
+    pending.settle(this.#commits === pending.commit && this.opening() === undefined ? title : undefined)
   }
 }
 
