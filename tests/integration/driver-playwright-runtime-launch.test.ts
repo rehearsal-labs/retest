@@ -41,9 +41,11 @@ if (process.env.MEASURE_ROUTE === 'server') {
 } else {
   browser = await type.launch(options)
 }
-const context = await browser.newContext()
-const page = await context.newPage()
-await page.goto(process.env.MEASURE_URL)
+if (process.env.MEASURE_NO_PAGE !== '1') {
+  const context = await browser.newContext()
+  const page = await context.newPage()
+  await page.goto(process.env.MEASURE_URL)
+}
 process.stdout.write('ready ' + (server === undefined ? 0 : server.process().pid) + '\n')
 process.stdin.setEncoding('utf8')
 process.stdin.on('data', async (text) => {
@@ -137,6 +139,17 @@ const chromeVariants: readonly { readonly named: string; readonly launch: (profi
   },
 ]
 
+// Retest's own driver's case for a killed owner opens no page before the kill, so the same is measured here.
+test("chromium through launch() with no page open: a program killed outright leaves none of the browser's processes", async (t) => {
+  const started = await startProgram(t, 'chromium', 'launch', {}, false)
+  await recordTree(t, started)
+  started.child.kill('SIGKILL')
+  await started.exited
+  const left = await leftAfter(t, started, endWaitMs)
+  t.diagnostic(`chromium with no page open: ${left.length} processes left after the program was killed`)
+  assert.deepEqual(left, [], 'chromium with no page open: processes left after the program was killed')
+})
+
 for (const variant of chromeVariants) {
   test(`chromium through launch() with ${variant.named}: a program killed outright leaves none of the browser's processes`, async (t) => {
     const profile = await mkdtemp(join(tmpdir(), 'retest-measure-profile-'))
@@ -151,14 +164,14 @@ for (const variant of chromeVariants) {
   })
 }
 
-async function startProgram(t: TestContext, engine: Engine, route: Route, launch: Readonly<Record<string, unknown>> = {}): Promise<Started> {
+async function startProgram(t: TestContext, engine: Engine, route: Route, launch: Readonly<Record<string, unknown>> = {}, page = true): Promise<Started> {
   const site = await servePages(t, { '/': '<!doctype html><title>Here</title><p>Here</p>' })
   const executable = engine === 'chromium' ? browserPath() : ''
   const helpersBefore = new Set((await webKitHelpers(engine)).map((entry) => entry.pid))
   prepareOwnedLaunch()
   const child = spawn(process.execPath, ['--input-type=module', '-e', program], {
     stdio: ['pipe', 'pipe', 'inherit'],
-    env: { ...process.env, MEASURE_ENGINE: engine, MEASURE_ROUTE: route, MEASURE_EXECUTABLE: executable, MEASURE_URL: `${site.url}/`, MEASURE_LAUNCH: JSON.stringify(launch) },
+    env: { ...process.env, MEASURE_ENGINE: engine, MEASURE_ROUTE: route, MEASURE_EXECUTABLE: executable, MEASURE_URL: `${site.url}/`, MEASURE_LAUNCH: JSON.stringify(launch), MEASURE_NO_PAGE: page ? '' : '1' },
   })
   const exited = once(child, 'exit')
   const ownership = holdLaunch(child)

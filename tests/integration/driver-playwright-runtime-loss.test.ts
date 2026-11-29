@@ -117,32 +117,50 @@ for (const engine of engines) {
   })
 }
 
-// Where a page's content process can be found by this test, read from the browser's process group: not on Windows,
-// which has no process groups, and not for WebKit on macOS, whose content process macOS starts outside the browser's.
+// Where a page's content process can be found by this test, among the browser's descendants: not on Windows, where
+// this test reads no process tree, and not for WebKit on macOS, whose content process macOS starts outside the browser's.
 function contentProcessSkip(engine: WebEngine): string | false {
-  if (process.platform === 'win32') return "Windows has no process group to find the page's content process in."
-  if (engine === 'webkit' && process.platform === 'darwin') return "macOS starts WebKit's content process outside the browser's process group."
+  if (process.platform === 'win32') return "This test reads the browser's process tree on macOS and Linux only."
+  if (engine === 'webkit' && process.platform === 'darwin') return "macOS starts WebKit's content process outside the browser's own processes."
   return false
 }
 
-// The browser's processes that run a page's content, by the words each engine's command line carries.
-async function contentProcesses(engine: WebEngine, group: number): Promise<number[]> {
-  const words = engine === 'chromium' ? '--type=renderer' : engine === 'firefox' ? '-contentproc' : 'WebKitWebProcess'
-  const { stdout } = await promisify(execFile)('ps', ['-axww', '-o', 'pid=,pgid=,command='], { maxBuffer: 256 * 1024 * 1024 })
-  return stdout.split('\n').flatMap((line) => {
+// The browser's descendants that run a page's content, by the words each engine's command line carries: Chromium's
+// renderers, Firefox's tab processes, and WebKit's web processes, WPEWebProcess in its headless Linux build.
+async function contentProcesses(engine: WebEngine, browserPid: number): Promise<number[]> {
+  const { stdout } = await promisify(execFile)('ps', ['-axww', '-o', 'pid=,ppid=,command='], { maxBuffer: 256 * 1024 * 1024 })
+  const table = stdout.split('\n').flatMap((line) => {
     const match = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line)
-    if (match === null || Number(match[2]) !== group || !(match[3] ?? '').includes(words)) return []
-    if (engine === 'firefox' && !/\btab\b/.test(match[3] ?? '')) return []
-    return [Number(match[1])]
+    return match === null ? [] : [{ pid: Number(match[1]), parent: Number(match[2]), command: match[3] ?? '' }]
   })
+  const descendants = new Set<number>([browserPid])
+  for (let grew = true; grew; ) {
+    grew = false
+    for (const entry of table) {
+      if (descendants.has(entry.parent) && !descendants.has(entry.pid)) {
+        descendants.add(entry.pid)
+        grew = true
+      }
+    }
+  }
+  const content = engine === 'chromium' ? /--type=renderer/ : engine === 'firefox' ? /\btab$/ : /WebProcess/
+  return table.filter((entry) => entry.pid !== browserPid && descendants.has(entry.pid) && content.test(entry.command.trim())).map((entry) => entry.pid)
 }
 
-// Makes the browser's main process stop answering without ending it: stopped on macOS and Linux, suspended on Windows.
+// Makes the browser stop answering without ending it: on macOS and Linux every process of its group stopped, since
+// WebKit's program there is a script that runs the browser beneath it; on Windows every process beneath it suspended,
+// since Firefox's program there can start the browser as a process of its own.
 async function stopAnswering(pid: number): Promise<void> {
   if (process.platform !== 'win32') {
-    process.kill(pid, 'SIGSTOP')
+    process.kill(-pid, 'SIGSTOP')
     return
   }
-  const script = `Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class Suspender { [DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr handle); }'; $process = [System.Diagnostics.Process]::GetProcessById(${pid}); $status = [Suspender]::NtSuspendProcess($process.Handle); if ($status -ne 0) { throw "NtSuspendProcess answered $status" }`
+  const script = [
+    `Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class Suspender { [DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr handle); }'`,
+    '$all = @(Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId)',
+    `$ids = [System.Collections.Generic.HashSet[int]]::new(); [void]$ids.Add(${pid})`,
+    'do { $grew = $false; foreach ($each in $all) { if ($ids.Contains([int]$each.ParentProcessId) -and $ids.Add([int]$each.ProcessId)) { $grew = $true } } } while ($grew)',
+    'foreach ($id in $ids) { $status = [Suspender]::NtSuspendProcess([System.Diagnostics.Process]::GetProcessById($id).Handle); if ($status -ne 0) { throw "NtSuspendProcess answered $status for $id" } }',
+  ].join('; ')
   await promisify(execFile)('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script])
 }

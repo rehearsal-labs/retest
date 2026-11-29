@@ -46,11 +46,13 @@ function savingBrowser(t: TestContext): { browser: Promise<OwnedBrowser>; reques
   return { browser: gated, requested: () => asked.promise }
 }
 
-// Settles once the page says it is opening another document, or gives up when the navigation's time is out.
+// Settles once the page says it is opening another document, or is already on the save, which an answer that came
+// before the first look here can leave it on; gives up when the navigation's time is out.
 async function openingSave(page: OwnedPage): Promise<void> {
+  const asked = (): boolean => page.openingDocument?.() === true || (page.url ?? '').endsWith('/leaving/save')
   const end = performance.now() + defaultTimeouts.navigation
-  while (page.openingDocument?.() !== true && performance.now() < end) await delay(10) // the page asks for the save on its own time
-  assert.equal(page.openingDocument?.(), true, 'the page did not say it was opening the save')
+  while (!asked() && performance.now() < end) await delay(10) // the page asks for the save on its own time
+  assert.ok(asked(), 'the page did not say it was opening the save')
 }
 
 // Opens the edit page on a server that holds the save until this test lets it go, and sets the page off for the save
