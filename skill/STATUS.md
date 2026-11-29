@@ -8,7 +8,6 @@ The skill is written for the finished door, as SURFACE.md part 6 describes it. O
 
 The test `tests/unit/skill-files.test.ts` reads this list. Every command the skill names must be in the command table or here, and an entry the command table now has fails the test until it is taken off.
 
-- `retest run --keep`: lane D2. A run that stops at its first failure and keeps that screen as a session.
 - `retest session look`: lane D3.
 - `retest session try`: lane D3, on step 2's way to bind a test file's process to a held page.
 
@@ -16,9 +15,7 @@ The test `tests/unit/skill-files.test.ts` reads this list. Every command the ski
 
 These are not checked by a test. Each is a claim in the skill that holds only once its lane is merged.
 
-- The short trace that `retest run` prints on a failure, in the shape of `fix.md` (lane D2): the failing line, the steps, `saw`, `console`, `network`, `rule` and `screen`.
-- A session's id in the trace (`kept open as session s1`), and `retest session look` and `try` reaching the one kept screen without naming it (lanes D1 to D3). How a command names one of several open sessions is not written yet, so the skill does not say.
-- A new run of a test closes the screen kept from its last run (lane D2 or D3).
+- `retest session look` and `try` reaching the one kept screen without naming it (lane D3). The trace names the kept screen's session, and `list` and `close` reach it; `look` and `try` answer that they are not built for a kept screen yet. How a command names one of several open sessions is not written yet, so the skill does not say.
 - `retest session open` with no app named opens the config's one app (lane D3). How it names one of several apps is not written yet, so the skill does not say.
 - What `look` prints: the address, what a person can act on, any dialog, and new console errors and failed requests (lane D3).
 - `try` printing the line to keep, never giving back a line that failed, seeing no variable from an earlier line, and raising no R2 warning (lane D3).

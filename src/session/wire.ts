@@ -1,7 +1,11 @@
+import type { ExitCode } from '../protocol/events.ts'
 import type { Failure, FailureClass, FailureDetail } from '../protocol/failures.ts'
 import type { Schema } from '../protocol/schema.ts'
+import type { ShortTrace, TraceScreen } from '../reporters/trace.ts'
+import { exitCodeSchema } from '../protocol/events.ts'
 import { failure, failureSchema } from '../protocol/failures.ts'
 import { describeValue, isPlainObject, parse, s } from '../protocol/schema.ts'
+import { shortTraceSchema, traceScreenSchema } from '../reporters/trace.ts'
 
 // The session wire: what a door and the session holder say to each other. One call is one connection, one JSON line
 // each way, with the wire's name and version in both. README.md beside this file is the written contract; the command
@@ -17,12 +21,12 @@ export const wireVersion = 1
 export const longestMessage: number = 4 * 1024 * 1024
 
 /** Every call the wire names. */
-export const callNames = ['hello', 'open', 'close', 'list', 'run', 'look', 'try', 'trace'] as const
+export const callNames = ['hello', 'open', 'close', 'list', 'run', 'trace', 'end', 'look', 'try'] as const
 
 export type CallName = (typeof callNames)[number]
 
 /** The calls other lanes of the door build. Until each is built, it answers that it is not built yet, by name. */
-export const laterCalls = ['run', 'look', 'try', 'trace'] as const
+export const laterCalls = ['look', 'try'] as const
 
 export type LaterCall = (typeof laterCalls)[number]
 
@@ -44,11 +48,23 @@ export const startingCalls: ReadonlySet<CallName> = new Set(['open'])
 export type OpenArgs = { app?: string; target?: string }
 export type CloseArgs = { session?: string }
 
+/**
+ * A run of one test: its file, relative to the config's folder or absolute; the line its test is declared on and the
+ * row of a `test.for` there; `app=target` pairs that pick its target, as `--target` takes them; and `keep: 'on-failure'`
+ * to keep the screen of a test that fails as a session.
+ */
+export type RunArgs = { file: string; line?: number; row?: number; targets?: string[]; keep?: 'on-failure' }
+
+/** The short trace of a finished run, again: its run folder, absolute or relative to the config's folder. */
+export type TraceArgs = { run: string }
+
 /** One call and its arguments. */
 export type SessionCall =
-  | { readonly call: 'hello' | 'list'; readonly args: Readonly<Record<string, never>> }
+  | { readonly call: 'hello' | 'list' | 'end'; readonly args: Readonly<Record<string, never>> }
   | { readonly call: 'open'; readonly args: OpenArgs }
   | { readonly call: 'close'; readonly args: CloseArgs }
+  | { readonly call: 'run'; readonly args: RunArgs }
+  | { readonly call: 'trace'; readonly args: TraceArgs }
   | { readonly call: LaterCall; readonly args: Readonly<Record<string, unknown>> }
 
 /**
@@ -76,9 +92,12 @@ export type EndingKind = 'ended' | 'held_too_long' | 'caller_silent' | 'stopped'
 
 export const endingKinds: readonly EndingKind[] = ['ended', 'held_too_long', 'caller_silent', 'stopped', 'lost']
 
+/** Where a kept screen came from: the run folder of the run that kept it, and the file and line of its test's failure. */
+export type KeptFrom = { runFolder: string; file: string; line: number }
+
 /**
  * One open session. `address` is the page's origin and path as the browser last told Retest, null before it has one;
- * `secrets` are the names the session may type.
+ * `secrets` are the names the session may type. `kept` is there for the screen a run kept, and says which run.
  */
 export type SessionFacts = {
   id: string
@@ -91,6 +110,7 @@ export type SessionFacts = {
   lastCallAt: string
   secrets: string[]
   browser: BrowserFacts
+  kept?: KeptFrom
 }
 
 /** A session that ended, and how. `message` is Retest's sentence for an ending that was not a close. */
@@ -118,6 +138,22 @@ export type ListAnswer = { sessions: SessionFacts[]; holder: HolderFacts | null 
 
 export type HelloAnswer = { holder: HolderFacts }
 
+/**
+ * `run`'s answer: the run folder, absolute; the run's own exit code, as `retest run` exits with it; the run's report,
+ * as `retest run --reporter agent` prints it; the short trace of its first test that did not pass, or null when every
+ * test passed; where that test's screen is; the session the screen was kept as, or null; and the holder.
+ */
+export type RunAnswer = { runFolder: string; exitCode: ExitCode; report: string; trace: ShortTrace | null; screen: TraceScreen; session: SessionFacts | null; holder: HolderFacts }
+
+/**
+ * `trace`'s answer: the run folder, the run's exit code, the short trace of its first test that did not pass or null,
+ * where that test's screen is, and the run's own failure, when it had one.
+ */
+export type TraceAnswer = { runFolder: string; exitCode: ExitCode; trace: ShortTrace | null; screen: TraceScreen; failure?: string }
+
+/** `end`'s answer: the holder that ended, and how each of its sessions ended. */
+export type EndAnswer = { pid: number; sessions: EndedSession[] }
+
 const engines = ['chromium', 'firefox', 'webkit'] as const
 const endingSchema = s.enum(['ended', 'held_too_long', 'caller_silent', 'stopped', 'lost'])
 
@@ -132,6 +168,8 @@ export const holderFactsSchema: Schema<HolderFacts> = s.object({
 
 export const browserFactsSchema: Schema<BrowserFacts> = s.object({ product: s.string(), version: s.string(), processIds: s.array(s.number({ integer: true, min: 0 })) })
 
+const keptFromSchema: Schema<KeptFrom> = s.object({ runFolder: s.string(), file: s.string(), line: s.number({ integer: true, min: 1 }) })
+
 export const sessionFactsSchema: Schema<SessionFacts> = s.object({
   id: s.string(),
   app: s.string(),
@@ -143,6 +181,7 @@ export const sessionFactsSchema: Schema<SessionFacts> = s.object({
   lastCallAt: s.string(),
   secrets: s.array(s.string()),
   browser: browserFactsSchema,
+  kept: s.optional(keptFromSchema),
 })
 
 export const endedSessionSchema: Schema<EndedSession> = s.object({ id: s.string(), app: s.string(), ending: endingSchema, message: s.optional(s.string()) })
@@ -162,12 +201,40 @@ export const listAnswerSchema: Schema<ListAnswer> = s.object({ sessions: s.array
 
 export const helloAnswerSchema: Schema<HelloAnswer> = s.object({ holder: holderFactsSchema })
 
+export const runAnswerSchema: Schema<RunAnswer> = s.object({
+  runFolder: s.string(),
+  exitCode: exitCodeSchema,
+  report: s.string(),
+  trace: s.nullable(shortTraceSchema),
+  screen: traceScreenSchema,
+  session: s.nullable(sessionFactsSchema),
+  holder: holderFactsSchema,
+})
+
+export const traceAnswerSchema: Schema<TraceAnswer> = s.object({
+  runFolder: s.string(),
+  exitCode: exitCodeSchema,
+  trace: s.nullable(shortTraceSchema),
+  screen: traceScreenSchema,
+  failure: s.optional(s.string()),
+})
+
+export const endAnswerSchema: Schema<EndAnswer> = s.object({ pid: s.number({ integer: true, min: 1 }), sessions: s.array(endedSessionSchema) })
+
 const requestKeys: ReadonlySet<string> = new Set(['wire', 'version', 'id', 'retest', 'config', 'starter', 'call', 'args'])
 const replyKeys: ReadonlySet<string> = new Set(['wire', 'version', 'id', 'ok', 'answer', 'failure'])
 const longestId = 100
 
 const openArgsSchema: Schema<OpenArgs> = s.object({ app: s.optional(s.string()), target: s.optional(s.string()) })
 const closeArgsSchema: Schema<CloseArgs> = s.object({ session: s.optional(s.string()) })
+const runArgsSchema: Schema<RunArgs> = s.object({
+  file: s.string(),
+  line: s.optional(s.number({ integer: true, min: 1 })),
+  row: s.optional(s.number({ integer: true, min: 1 })),
+  targets: s.optional(s.array(s.string())),
+  keep: s.optional(s.literal('on-failure')),
+})
+const traceArgsSchema: Schema<TraceArgs> = s.object({ run: s.string() })
 
 /** A call read from a line, or the failure to answer it with, and the id it carried when it carried one. */
 export type ReadRequest = { readonly ok: true; readonly request: SessionRequest } | { readonly ok: false; readonly id: string; readonly failure: Failure }
@@ -288,7 +355,7 @@ export function isLaterCall(name: CallName): name is LaterCall {
 }
 
 function readCall(call: CallName, args: Record<string, unknown>): { ok: true; call: SessionCall } | { ok: false; problems: string[] } {
-  if (call === 'hello' || call === 'list') {
+  if (call === 'hello' || call === 'list' || call === 'end') {
     const keys = Object.keys(args)
     return keys.length === 0 ? { ok: true, call: { call, args: {} } } : { ok: false, problems: keys.map((key) => `args.${key}: ${call} takes no arguments`) }
   }
@@ -298,10 +365,24 @@ function readCall(call: CallName, args: Record<string, unknown>): { ok: true; ca
   }
   if (call === 'close') {
     const parsed = parse(closeArgsSchema, args)
-    return parsed.ok ? { ok: true, call: { call, args: parsed.value } } : { ok: false, problems: parsed.issues.map((issue) => `args${issue.path.slice(1)}: ${issue.message}`) }
+    return parsed.ok ? { ok: true, call: { call, args: parsed.value } } : { ok: false, problems: argumentProblems(parsed.issues) }
+  }
+  if (call === 'run') {
+    const parsed = parse(runArgsSchema, args)
+    if (!parsed.ok) return { ok: false, problems: argumentProblems(parsed.issues) }
+    if (parsed.value.row !== undefined && parsed.value.line === undefined) return { ok: false, problems: ['args.row: a row is of the test.for on a line, so it needs args.line'] }
+    return { ok: true, call: { call, args: parsed.value } }
+  }
+  if (call === 'trace') {
+    const parsed = parse(traceArgsSchema, args)
+    return parsed.ok ? { ok: true, call: { call, args: parsed.value } } : { ok: false, problems: argumentProblems(parsed.issues) }
   }
   // A later call's arguments are its lane's to read.
   return { ok: true, call: { call, args } }
+}
+
+function argumentProblems(issues: readonly { readonly path: string; readonly message: string }[]): string[] {
+  return issues.map((issue) => `args${issue.path.slice(1)}: ${issue.message}`)
 }
 
 function badRequest(problems: readonly string[]): Failure {

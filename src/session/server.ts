@@ -76,10 +76,15 @@ function listen(server: Server, address: string): Promise<string | undefined> {
   })
 }
 
-// One connection: one call read within its time, its answer written, and the connection closed.
+// One connection: one call read within its time, its answer written, and the connection closed. A caller that closes
+// its connection before the answer has gone away, which stops a run it was waiting for.
 function serveConnection(holder: SessionHolder, socket: Socket): void {
   holder.arrived()
-  socket.once('close', () => holder.left())
+  const gone = new AbortController()
+  socket.once('close', () => {
+    gone.abort()
+    holder.left()
+  })
   socket.on('error', () => undefined)
   void readLine(socket).then(async (line) => {
     if (line.kind === 'none') {
@@ -89,7 +94,7 @@ function serveConnection(holder: SessionHolder, socket: Socket): void {
     const tooLong: CallAnswer = { ok: false, failure: refusal('usage', `A call is at most ${longestMessage} bytes.`, 'bad-request') }
     const read = line.kind === 'line' ? readRequest(line.text) : undefined
     const id = read === undefined ? '' : read.ok ? read.request.id : read.id
-    const answer: CallAnswer = read === undefined ? tooLong : read.ok ? await holder.answer(read.request) : { ok: false, failure: read.failure }
+    const answer: CallAnswer = read === undefined ? tooLong : read.ok ? await holder.answer(read.request, gone.signal) : { ok: false, failure: read.failure }
     if (socket.destroyed) return
     try {
       socket.end(writeReply(id, answer))
