@@ -27,7 +27,7 @@ import { connectionEnded, failureFromPlaywright } from './errors.ts'
 import { observe, observePage } from './finders.ts'
 import { installGuard } from './guard.ts'
 import { guardedPlainFill } from './guard-plain-fill.ts'
-import { addRoute, collectDiagnostics, madeUpDocumentOf, networkContextOptions, networkRefusal, onRouteRefused, removeRoute, throughProxy } from './network.ts'
+import { addRoute, collectDiagnostics, followProxy, madeUpDocumentOf, networkContextOptions, networkRefusal, onRouteRefused, removeRoute, throughProxy } from './network.ts'
 import { contextEvents, eventContextOptions, PageEvents } from './page-events.ts'
 import { captureState, disposePage, goto, history, NavigationTracker, PageLoss, readPage, runtimeRefusal } from './runtime.ts'
 import { fillSecret, isSecretFill } from './secrets.ts'
@@ -40,7 +40,7 @@ import { fillSecret, isSecretFill } from './secrets.ts'
 
 /** How the browser opens a page of this driver: each lane's refusals and context options, and this class. */
 export const pageOpener: PageOpener = {
-  refusal: (options) => runtimeRefusal(options) ?? networkRefusal(options),
+  refusal: (options, where) => runtimeRefusal(options) ?? networkRefusal(options, where),
   contextOptions: (options) => ({ ...eventContextOptions(options), ...networkContextOptions(options) }),
   open: (opened) => new PlaywrightPage(opened),
 }
@@ -79,6 +79,7 @@ export class PlaywrightPage implements WebSession {
       onListenerError: opened.onListenerError,
       madeUpDocument: madeUpDocumentOf(opened.page),
     }
+    followProxy(opened.context, opened.proxy)
     // Lane B3: a popup is set up as a page of its own, in its opener's context, the moment Playwright tells of it.
     const context = popupIn ?? contextEvents()
     this.#kind = popupIn === undefined ? 'page' : 'popup'

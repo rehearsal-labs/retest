@@ -1,10 +1,10 @@
-import type { NewPageOptions, ProxyOptions, RequestResult } from '../../browser/contract.ts'
+import type { NewPageOptions, ProxyOptions, RequestResult, WebEngine } from '../../browser/contract.ts'
 import type { RouteRefusal, RouteRemoval } from '../../browser/routes.ts'
 import type { DiagnosticCollection, DiagnosticSink } from '../../diagnostics/observations.ts'
 import type { CommandResult } from '../../protocol/commands.ts'
 import type { Failure } from '../../protocol/failures.ts'
 import type { RouteAnswerRecord, RoutePattern } from '../../protocol/routes.ts'
-import type { BrowserContextOptions, Frame, Page } from './library.ts'
+import type { Browser, BrowserContext, BrowserContextOptions, Frame, Page } from './library.ts'
 import type { PageSession } from './session.ts'
 import { BrowserError } from '../../browser/browser-error.ts'
 import { Call } from './call.ts'
@@ -26,9 +26,51 @@ const pageRoutes = new WeakMap<Page, PageRoutes>()
 
 const changeCommand = 'change the routes'
 
-/** Why a page cannot open with these options on this lane, or undefined when it can. Every option of this lane is built. */
-export function networkRefusal(_options: NewPageOptions): Failure | undefined {
-  return undefined
+// The proxy setting of each open context of a WebKit browser on Windows, by the browser: see `networkRefusal`.
+const windowsWebKitProxies = new WeakMap<Browser, Map<BrowserContext, string>>()
+
+/**
+ * Why a page cannot open with these options on this lane, or undefined when it can. On Windows, Playwright's WebKit keeps
+ * one proxy for its whole network process: the context set up last decides where every page's requests go. So a page
+ * whose proxy differs from that of a page already open in the same WebKit browser on Windows is refused by name, and no
+ * page's requests go around its own proxy, or through one it never asked for.
+ */
+export function networkRefusal(options: NewPageOptions, where: { readonly engine: WebEngine; readonly browser: Browser }, platform: NodeJS.Platform = process.platform): Failure | undefined {
+  if (where.engine !== 'webkit' || platform !== 'win32') return undefined
+  const asked = proxyKey(options.proxy)
+  const other = [...(windowsWebKitProxies.get(where.browser)?.values() ?? [])].find((setting) => setting !== asked)
+  if (other === undefined) return undefined
+  return {
+    class: 'unsupported',
+    message: `WebKit on Windows sends every page of one browser through the same proxy, and a page of this browser is open ${describeProxyKey(other)}. Open this page ${describeProxyKey(asked)} in a browser of its own, or give every WebKit target on Windows the same proxy.`,
+    details: { capability: 'proxy', driver: 'playwright', engine: 'webkit', platform: 'win32' },
+  }
+}
+
+/**
+ * Keeps the proxy setting of a page's context while it is open, for the refusal above. Only a WebKit browser on Windows
+ * needs it; a context is followed once, however many of its pages, popups among them, are set up.
+ */
+export function followProxy(context: BrowserContext, proxy: ProxyOptions | undefined): void {
+  const browser = context.browser()
+  if (browser === null || browser.browserType().name() !== 'webkit' || process.platform !== 'win32') return
+  const open = windowsWebKitProxies.get(browser) ?? new Map<BrowserContext, string>()
+  windowsWebKitProxies.set(browser, open)
+  if (open.has(context)) return
+  open.set(context, proxyKey(proxy))
+  context.on('close', () => open.delete(context))
+}
+
+// A proxy setting as WebKit takes it: its server and its bypass rules, without Chrome's loopback words, which WebKit
+// reads as no host at all.
+function proxyKey(proxy: ProxyOptions | undefined): string {
+  return proxy === undefined ? '' : `${proxy.server} ${proxy.bypass.filter((rule) => !rule.trim().startsWith('<')).join(',')}`
+}
+
+function describeProxyKey(key: string): string {
+  if (key === '') return 'with no proxy'
+  const [server = ''] = key.split(' ')
+  return `through the proxy ${server}`
 }
 
 /**
@@ -103,11 +145,13 @@ export function collectDiagnostics(session: PageSession, sink: DiagnosticSink, _
   return Promise.resolve(new PlaywrightRecords({ session, sink, markOf: (request) => pageRoutes.get(session.page)?.markOf(request) }))
 }
 
-// The errors each engine gives a navigation its proxy failed, rather than the site.
+// The errors each engine gives a navigation its proxy failed, rather than the site. WebKit names the proxy on Linux and
+// macOS; on Windows it says only that it could not connect, which with a proxy set is the proxy it could not reach, or
+// the tunnel the proxy could not open, unless the address goes around the proxy.
 const proxyErrors: Readonly<Record<PageSession['engine'], RegExp>> = {
   chromium: /^net::ERR_(?:PROXY_CONNECTION_FAILED|TUNNEL_CONNECTION_FAILED|PROXY_AUTH_UNSUPPORTED|PROXY_CERTIFICATE_INVALID|NO_SUPPORTED_PROXIES)$/,
   firefox: /^NS_ERROR_(?:PROXY_CONNECTION_REFUSED|UNKNOWN_PROXY_HOST|PROXY_AUTHENTICATION_FAILED|PROXY_BAD_GATEWAY|PROXY_GATEWAY_TIMEOUT|UNKNOWN_PROXY_CONNECTION_REFUSED)$/,
-  webkit: /proxy/i,
+  webkit: /proxy|^Could not connect to server$/i,
 }
 
 /**
@@ -121,8 +165,23 @@ export function throughProxy(session: PageSession, result: CommandResult): Comma
   if (proxy === undefined || result.ok || result.failure.class !== 'not_actionable') return result
   const errorText = result.failure.details?.['errorText']
   const url = result.failure.details?.['url']
-  if (typeof errorText !== 'string' || typeof url !== 'string' || !proxyErrors[session.engine].test(errorText)) return result
+  if (typeof errorText !== 'string' || typeof url !== 'string' || !proxyErrors[session.engine].test(errorText) || goesAround(url, proxy)) return result
   return { ok: false, failure: proxyFailure(proxy, url, errorText) }
+}
+
+/**
+ * Whether an address goes around the proxy by its bypass rules: its host is named, or ends with a name given as
+ * `.example.com` or `*.example.com`. Loopback addresses go through, by Playwright's rule (C-080).
+ *
+ * @example goesAround('http://localhost:4173/', { server: 'http://127.0.0.1:8080', bypass: ['<-loopback>', 'localhost'] }) // true
+ */
+export function goesAround(url: string, proxy: ProxyOptions): boolean {
+  const host = URL.parse(url)?.hostname.toLowerCase()
+  if (host === undefined) return false
+  return proxy.bypass.some((rule) => {
+    const name = rule.trim().toLowerCase().replace(/^\*/, '')
+    return name !== '' && !name.startsWith('<') && (name.startsWith('.') ? host.endsWith(name) || host === name.slice(1) : host === name)
+  })
 }
 
 function proxyFailure(proxy: ProxyOptions, url: string, errorText: string): Failure {

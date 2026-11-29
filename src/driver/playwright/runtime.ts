@@ -39,8 +39,11 @@ import { notBuilt, notBuiltError } from './not-built.ts'
 
 /** How a page of a browser is opened: what refuses it, what its context is given, and what serves it. page.ts builds it. */
 export type PageOpener = {
-  /** Why a page cannot open with these options on the Playwright driver, or undefined when it can. */
-  readonly refusal: (options: NewPageOptions) => Failure | undefined
+  /**
+   * Why a page cannot open with these options on the Playwright driver, or undefined when it can. Lane B4: `where` is the
+   * engine and the browser the page would open in, which a proxy on WebKit on Windows needs to know.
+   */
+  readonly refusal: (options: NewPageOptions, where: { readonly engine: WebEngine; readonly browser: Browser }) => Failure | undefined
   /** What the lanes add to the options of the page's new browser context. */
   readonly contextOptions: (options: NewPageOptions) => BrowserContextOptions
   /** The page every lane serves, built once its context and its Playwright page are open. */
@@ -196,7 +199,7 @@ export class PlaywrightBrowser implements WebRuntime {
   async newPage(options: NewPageOptions, timeoutMs: number): Promise<WebSession> {
     const lost = this.#lostReason
     if (lost !== undefined) throw new BrowserError({ class: 'session_lost', message: `Could not open a page, because the browser is gone: ${lost}.` })
-    const refused = this.#opener.refusal(options)
+    const refused = this.#opener.refusal(options, { engine: this.#engine, browser: this.#browser })
     if (refused !== undefined) throw new BrowserError(refused)
     const call = new Call({ timeoutMs })
     const opening = this.#openContext(this.#opener.contextOptions(options))

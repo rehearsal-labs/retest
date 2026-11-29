@@ -7,6 +7,7 @@ import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { test } from 'node:test'
 import { PROXY_HEADER, startProxy } from '../../fixtures/proxy/server.ts'
+import { BrowserError } from '../../src/browser/browser-error.ts'
 import { PROXY_CHECK_PATH } from '../../fixtures/task-app/proxy-page.ts'
 import { assertOk, failureOf, goto, observeUntil, openApp, openPage, sharedBrowser } from './browser-harness.ts'
 import { drivenByPlaywright, engineUnderTest } from './engines.ts'
@@ -16,11 +17,15 @@ const onPlaywright = drivenByPlaywright()
 const engine = engineUnderTest().name
 // Each engine's own words for a proxy that refused the connection, and for one that could not open a tunnel. Retest's
 // own drivers ran this suite on Chrome alone; on Playwright it runs on Firefox and WebKit too (C-079).
-const proxyWords = {
-  chromium: { refused: 'net::ERR_PROXY_CONNECTION_FAILED', tunnel: 'net::ERR_TUNNEL_CONNECTION_FAILED' },
-  firefox: { refused: 'NS_ERROR_PROXY_CONNECTION_REFUSED', tunnel: 'NS_ERROR_PROXY_BAD_GATEWAY' },
-  webkit: { refused: 'Could not connect to proxy server 127.0.0.1: Connection refused', tunnel: 'Download is starting' },
-}[engine]
+// WebKit on Windows, on its curl network, says only that it could not connect, which with a proxy set is the proxy.
+const windowsWebKit = engine === 'webkit' && process.platform === 'win32'
+const proxyWords = windowsWebKit
+  ? { refused: 'Could not connect to server', tunnel: 'Could not connect to server' }
+  : {
+      chromium: { refused: 'net::ERR_PROXY_CONNECTION_FAILED', tunnel: 'net::ERR_TUNNEL_CONNECTION_FAILED' },
+      firefox: { refused: 'NS_ERROR_PROXY_CONNECTION_REFUSED', tunnel: 'NS_ERROR_PROXY_BAD_GATEWAY' },
+      webkit: { refused: 'Could not connect to proxy server 127.0.0.1: Connection refused', tunnel: 'Download is starting' },
+    }[engine]
 
 async function proxyFor(t: TestContext, options?: ProxyOptions): Promise<FixtureProxy> {
   const proxy = await startProxy(options)
@@ -98,12 +103,23 @@ test('a host in the bypass rules goes around the proxy, and the rest go through 
   )
 })
 
-test('each page has its own proxy: two pages share one, and a page without one in the same browser goes direct', async (t) => {
+// WebKit on Windows keeps one proxy for its whole browser, so a page that asks for none while two pages of the browser
+// go through a proxy is refused by name, and the two keep theirs.
+test(windowsWebKit ? 'two pages share one proxy, and a page without one is refused by name, since WebKit on Windows has one proxy for its browser' : 'each page has its own proxy: two pages share one, and a page without one in the same browser goes direct', async (t) => {
   const proxy = await proxyFor(t)
   const app = await openApp(t, { requireHeader: PROXY_HEADER })
   const settings = { proxy: { server: proxy.url, bypass: ['<-loopback>'] } }
   const first = await openPage(t, browser(), app.url, settings)
   const second = await openPage(t, browser(), app.url, settings)
+  if (windowsWebKit) {
+    await assert.rejects(openPage(t, browser(), app.url), (error: unknown) => error instanceof BrowserError && error.failure.class === 'unsupported' && /^WebKit on Windows sends every page of one browser through the same proxy/.test(error.failure.message))
+    for (const page of [first, second]) {
+      assertOk(await goto(page, PROXY_CHECK_PATH))
+      await everyRequestAnswered(page)
+    }
+    assert.equal(app.refused(), 0)
+    return
+  }
   const direct = await openPage(t, browser(), app.url)
   for (const page of [first, second]) {
     assertOk(await goto(page, PROXY_CHECK_PATH))
@@ -132,8 +148,9 @@ test('a proxy that cannot open the tunnel to an https address fails goto as setu
   const page = await openPage(t, browser(), undefined, { proxy: { server: proxy.url, bypass: ['<-loopback>'] } })
   const address = `https://127.0.0.1:${await closedPort()}/`
   const failure = failureOf(await goto(page, address))
-  // WebKit's own words for a tunnel its proxy would not open do not name the proxy, so its failure reads as the site's.
-  if (engine === 'webkit') assert.deepEqual(failure, { class: 'not_actionable', message: `Could not open ${address}: ${proxyWords.tunnel}.`, details: { url: address, errorText: proxyWords.tunnel } })
+  // WebKit's own words on Linux and macOS for a tunnel its proxy would not open do not name the proxy, so its failure
+  // reads as the site's.
+  if (engine === 'webkit' && !windowsWebKit) assert.deepEqual(failure, { class: 'not_actionable', message: `Could not open ${address}: ${proxyWords.tunnel}.`, details: { url: address, errorText: proxyWords.tunnel } })
   else {
     assert.equal(failure.class, 'setup_failed', JSON.stringify(failure))
     assert.deepEqual(failure.details, { url: address, errorText: proxyWords.tunnel, proxy: proxy.url })
