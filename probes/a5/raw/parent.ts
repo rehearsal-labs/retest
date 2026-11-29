@@ -61,6 +61,7 @@ type World = {
   frames(): number
   setDialogMode(mode: DialogMode): void
   tracing: boolean
+  thirdDialogs: Dialog[]
 }
 
 // The page a raw test would be handed, with its base address, sign-in state and emulation, and the parent's own
@@ -106,9 +107,12 @@ async function buildWorld(browser: Browser, route: string): Promise<World> {
   listen(second, 'p2', heard)
   await second.goto('/?p2=1')
   const third = await raw.newPage()
+  const thirdDialogs: Dialog[] = []
+  third.on('dialog', (dialog) => { thirdDialogs.push(dialog) })
   await third.goto('/?p3=1')
+  // Chromium crashes a page at chrome://crash and Firefox at about:crashcontent; WebKit has no such address.
   let crashPage: Page | undefined
-  if (engine === 'chromium') {
+  if (engine !== 'webkit') {
     crashPage = await raw.newPage()
     listen(crashPage, 'crash', heard)
     await crashPage.goto('/?crashme=1')
@@ -126,6 +130,7 @@ async function buildWorld(browser: Browser, route: string): Promise<World> {
     heard,
     frames: () => frames,
     tracing,
+    thirdDialogs,
     setDialogMode(next: DialogMode) {
       if (next === 'absent' && mode !== 'absent') page.off('dialog', onDialog)
       if (next !== 'absent' && mode === 'absent') page.on('dialog', onDialog)
@@ -156,6 +161,13 @@ async function tour(world: World, route: string, connect: Record<string, string>
       return
     }
     record.set(`${route}.q2.childGotTheParentsPage`, 'yes')
+    record.set(`${route}.q2.parentsPageAfterChildAttached`, JSON.stringify(await page.evaluate(() => ({
+      width: innerWidth,
+      language: navigator.language,
+      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      dark: matchMedia('(prefers-color-scheme: dark)').matches,
+      agent: navigator.userAgent.includes('ProbeAgent'),
+    }))))
     await step(world, first, `${route}.q2.relativeAddress`, 'gotoRelative', {}, ['nav:raw'])
     await step(world, first, `${route}.q3.navigation`, 'home', { base: site.base }, ['nav:raw'])
     await step(world, first, `${route}.q3.clickThatNavigates`, 'clickNav', {}, ['nav:raw'])
@@ -166,6 +178,11 @@ async function tour(world: World, route: string, connect: Record<string, string>
     await step(world, first, `${route}.q4.parentRouteAnswersChild`, 'readRouted')
     await step(world, first, `${route}.q4.childUnroutesAll`, 'unrouteAll')
     await step(world, first, `${route}.q4.childRouteBesideParents`, 'childRoute')
+    await step(world, first, `${route}.q4.childPageRouteBesideParentsContextRoute`, 'childPageRoute', { path: 'routed', body: 'child-page-route' })
+    await page.route('**/api**', (served) => served.fulfill({ body: 'parent-page-route', contentType: 'text/plain' }))
+    await step(world, first, `${route}.q4.childPageRouteBesideParentsPageRoute`, 'childPageRoute', { path: 'api', body: 'child-page-route' })
+    await page.unroute('**/api**')
+    await step(world, first, `${route}.q4.requestThroughTheContext`, 'contextRequest', { base: site.base })
     await step(world, first, `${route}.q3.download`, 'download', {}, ['download:raw'])
     await step(world, first, `${route}.q3.popup`, 'popup', {}, ['popup:raw'])
 
@@ -174,6 +191,8 @@ async function tour(world: World, route: string, connect: Record<string, string>
     world.setDialogMode('record')
     await first.run('dialogListen', { answer: 'accept' })
     await step(world, first, `${route}.q3.dialog.parentListens.childAccepts`, 'clickConfirm', {}, ['dialog'])
+    world.setDialogMode('dismiss')
+    await step(world, first, `${route}.q3.dialog.parentDismisses.childAccepts`, 'clickConfirm', {}, ['dialog'])
     world.setDialogMode('absent')
     await first.run('dialogListen', { answer: 'none' })
     await step(world, first, `${route}.q3.dialog.parentAbsent.childListensOnly`, 'clickAlert', {}, ['dialog'])
@@ -234,6 +253,9 @@ async function tour(world: World, route: string, connect: Record<string, string>
     })
     await delay(500)
     await step(world, first, `${route}.q5.childStartsAClick`, 'pendingClick')
+    await page.fill('#text', '')
+    await step(world, first, `${route}.q5.childStartsTyping`, 'pendingTyping')
+    await delay(1000)
     await first.kill()
     record.set(`${route}.q5.childKilledMidAction`, 'killed')
     await delay(1500)
@@ -242,7 +264,17 @@ async function tour(world: World, route: string, connect: Record<string, string>
     await delay(2500)
     record.set(`${route}.q5.afterKill.deadChildsClickLanded`, String(await page.evaluate(() => Reflect.get(window, '__lateClicks') ?? 0)))
     record.set(`${route}.q5.afterKill.requestHeldByDeadChildsRoute`, String(await page.evaluate(() => Reflect.get(window, '__hang'))))
+    const typedFirst = await page.inputValue('#text')
+    await delay(1500)
+    const typedLater = await page.inputValue('#text')
+    record.set(`${route}.q5.afterKill.lettersTheDeadChildTyped`, `${typedFirst.length} of 26, then ${typedLater.length} of 26 1.5 s later`)
     record.set(`${route}.q5.afterKill.dialogTheDeadChildHeld`, await blocked(world.third))
+    const left = world.thirdDialogs.at(-1)
+    record.set(`${route}.q5.afterKill.parentHeardThatDialog`, left === undefined ? 'no' : `yes, ${left.type()}`)
+    if (left !== undefined) {
+      record.set(`${route}.q5.afterKill.parentDismissesIt`, describe(await within(5000, left.dismiss()), () => 'dismissed'))
+      record.set(`${route}.q5.afterKill.thirdPageAfterParentDismissed`, await blocked(world.third))
+    }
     world.setDialogMode('absent')
     const mark2 = heard.mark()
     await within(6000, page.click('#alert', { timeout: 5000 }))
@@ -291,7 +323,9 @@ function registryFolder(): string {
 function mode(path: string): string {
   try {
     const stats = statSync(path)
-    return `${(stats.mode & 0o777).toString(8).padStart(3, '0')}${typeof process.getuid === 'function' && stats.uid === process.getuid() ? ' owned by the run' : ' owned by another user'}`
+    const bits = (stats.mode & 0o777).toString(8).padStart(3, '0')
+    if (typeof process.getuid !== 'function') return `${bits} (Windows: owner and access are in the file's ACL, not these bits)`
+    return `${bits}${stats.uid === process.getuid() ? ' owned by the run' : ' owned by another user'}`
   } catch (error) {
     return `error: ${firstLine(error)}`
   }
@@ -335,8 +369,10 @@ async function bindRoute(): Promise<void> {
     record.set(`${route}.q1.socketMode`, mode(endpoint))
     record.set(`${route}.q1.socketFolderMode`, mode(dirname(endpoint)))
     record.set(`${route}.q1.socketFolderParentMode`, mode(dirname(dirname(endpoint))))
+    record.set(`${route}.q1.socketFolderGrandparentMode`, `${normalizePath(dirname(dirname(dirname(endpoint))))} ${mode(dirname(dirname(dirname(endpoint))))}`)
   } else {
     record.set(`${route}.q1.pipeAccess`, await pipeAccess(endpoint))
+    record.set(`${route}.q1.otherUserOpensPipeForReading`, otherCell(await asOtherUser({ kind: 'open-read', path: endpoint })))
   }
   record.set(`${route}.q1.otherUserOpensSocket`, otherCell(await asOtherUser({ kind: 'socket', path: endpoint })))
   record.set(`${route}.q1.otherUserConnects`, otherCell(await asOtherUser({ kind: 'playwright', engine, endpoint, marker: 'raw=1' })))
@@ -363,56 +399,71 @@ async function bindRoute(): Promise<void> {
   if (engine === 'chromium') await socketFolders(route)
 }
 
-// Where the socket goes when the run names a private folder, and what a folder another user made first does.
-async function socketFolders(route: string): Promise<void> {
-  if (process.platform === 'win32') return
-  const folder = mkdtempSync(join(tmpdir(), 'retest-raw-'))
-  chmodSync(folder, 0o700)
-  const saved = process.env.XDG_RUNTIME_DIR
-  process.env.XDG_RUNTIME_DIR = folder
+// Binds one more browser with the environment changed for the call, and records where its socket went.
+async function bindWith(change: Record<string, string | undefined>, look: (endpoint: string) => Promise<void>): Promise<void> {
+  const saved = Object.fromEntries(Object.keys(change).map((name) => [name, process.env[name]]))
+  for (const [name, value] of Object.entries(change)) {
+    if (value === undefined) delete process.env[name]
+    else process.env[name] = value
+  }
   try {
     const browser = await type.launch()
-    const { endpoint } = await browser.bind('retest-probe-private')
-    record.set(`${route}.q1.privateFolder`, endpoint.startsWith(folder) ? 'with XDG_RUNTIME_DIR set, the socket is inside that folder' : `socket elsewhere: ${normalizePath(endpoint)}`)
-    record.set(`${route}.q1.privateFolder.otherUserOpensSocket`, otherCell(await asOtherUser({ kind: 'socket', path: endpoint })))
-    const descriptor = findDescriptor(endpoint)
-    if (descriptor !== undefined) rmSync(descriptor.path, { force: true })
+    const bound = await within(15_000, browser.bind('retest-probe-folder'))
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
+    if (bound.state === 'done') {
+      await look(bound.value.endpoint)
+      const descriptor = findDescriptor(bound.value.endpoint)
+      if (descriptor !== undefined) rmSync(descriptor.path, { force: true })
+    } else throw new Error(describe(bound))
     await browser.close()
+  } finally {
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
+  }
+}
+
+// Where the socket goes: in a private folder the run names, in Playwright's own fallback, and in a folder another
+// user made first. A short folder under /tmp, since macOS cuts a socket's path at 104 bytes.
+async function socketFolders(route: string): Promise<void> {
+  if (process.platform === 'win32') return
+  const folder = mkdtempSync('/tmp/rr-')
+  chmodSync(folder, 0o700)
+  try {
+    await bindWith({ XDG_RUNTIME_DIR: folder }, async (endpoint) => {
+      record.set(`${route}.q1.privateFolder`, endpoint.startsWith(folder) ? 'with XDG_RUNTIME_DIR naming a 700 folder, the socket is inside it' : `socket elsewhere: ${normalizePath(endpoint)}`)
+      record.set(`${route}.q1.privateFolder.otherUserOpensSocket`, otherCell(await asOtherUser({ kind: 'socket', path: endpoint })))
+    })
   } catch (error) {
     record.set(`${route}.q1.privateFolder`, `error: ${firstLine(error)}`)
   } finally {
-    if (saved === undefined) delete process.env.XDG_RUNTIME_DIR
-    else process.env.XDG_RUNTIME_DIR = saved
     rmSync(folder, { recursive: true, force: true })
   }
-  if (process.platform !== 'linux' || !otherUserReady) return
-  if (process.env.XDG_RUNTIME_DIR !== undefined && process.env.XDG_RUNTIME_DIR !== '') {
-    record.set(`${route}.q1.folderMadeFirstByAnotherUser`, 'not tried: XDG_RUNTIME_DIR is set on this machine')
-    return
+  if (process.platform !== 'linux') return
+  try {
+    await bindWith({ XDG_RUNTIME_DIR: undefined }, async (endpoint) => {
+      record.set(`${route}.q1.fallbackFolder`, `without XDG_RUNTIME_DIR: ${normalizePath(endpoint)}; folder ${mode(dirname(endpoint))}; its parent ${mode(dirname(dirname(endpoint)))}; socket ${mode(endpoint)}`)
+      record.set(`${route}.q1.fallbackFolder.otherUserOpensSocket`, otherCell(await asOtherUser({ kind: 'socket', path: endpoint })))
+    })
+  } catch (error) {
+    record.set(`${route}.q1.fallbackFolder`, `error: ${firstLine(error)}`)
   }
-  // Playwright names the folder after a hash of the user's name, so another user can make it first.
+  if (!otherUserReady) return
+  // Playwright names the fallback folder after a hash of the user's name, so another user can make it first.
   const name = `probe-squat-${randomBytes(3).toString('hex')}`
   const squatted = join(tmpdir(), `pw-${createHash('sha1').update(name).digest('hex').slice(0, 8)}`, 'browser')
   record.set(`${route}.q1.folderMadeFirstByAnotherUser.made`, otherCell(await asOtherUser({ kind: 'squat', path: squatted })))
-  const savedUser = process.env.USER
-  const savedUserName = process.env.USERNAME
-  process.env.USER = name
-  delete process.env.USERNAME
   try {
-    const browser = await type.launch()
-    const bound = await within(15_000, browser.bind('retest-probe-squat'))
-    if (bound.state === 'done') {
-      const endpoint = bound.value.endpoint
-      record.set(`${route}.q1.folderMadeFirstByAnotherUser.bind`, `${endpoint.startsWith(squatted) ? 'socket in the folder the other user made' : 'socket elsewhere'}; folder ${mode(dirname(endpoint))}`)
+    await bindWith({ XDG_RUNTIME_DIR: undefined, USER: name, USERNAME: undefined }, async (endpoint) => {
+      record.set(`${route}.q1.folderMadeFirstByAnotherUser.bind`, `${endpoint.startsWith(squatted) ? 'the socket is in the folder the other user made' : `socket elsewhere: ${normalizePath(endpoint)}`}; folder ${mode(dirname(endpoint))}`)
       record.set(`${route}.q1.folderMadeFirstByAnotherUser.otherUserMovesSocket`, otherCell(await asOtherUser({ kind: 'rename', from: endpoint, to: `${endpoint}.moved` })))
-    } else record.set(`${route}.q1.folderMadeFirstByAnotherUser.bind`, describe(bound))
-    await browser.close()
+    })
   } catch (error) {
     record.set(`${route}.q1.folderMadeFirstByAnotherUser.bind`, `error: ${firstLine(error)}`)
-  } finally {
-    if (savedUser === undefined) delete process.env.USER
-    else process.env.USER = savedUser
-    if (savedUserName !== undefined) process.env.USERNAME = savedUserName
   }
 }
 

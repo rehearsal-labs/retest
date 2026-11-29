@@ -24,6 +24,7 @@ const home = `<!doctype html><meta charset="utf-8"><title>home</title>
 <button id="popup" onclick="window.open('/second?popup=1')">popup</button>
 <button id="late" hidden onclick="window.__lateClicks = (window.__lateClicks || 0) + 1">late</button>
 <input id="password" type="password">
+<input id="text">
 <script>document.querySelector('#cookie').textContent = document.cookie</script>`
 
 // The cross-site server listens on every address, so `localhost` reaches it whether it resolves to ::1 or 127.0.0.1.
@@ -47,6 +48,7 @@ export async function startSite(): Promise<Site> {
     if (url.pathname === '/second') return send(200, 'text/html', '<!doctype html><title>second</title><p>second</p>')
     if (url.pathname === '/api') return send(200, 'text/plain', 'api-answer')
     if (url.pathname === '/routed') return send(200, 'text/plain', 'server')
+    if (url.pathname === '/echo-cookie') return send(200, 'text/plain', (request.headers.cookie ?? '').includes('probe_cookie') ? 'cookie sent' : 'no cookie')
     if (url.pathname === '/hang-route') return send(200, 'text/plain', 'server-hang-route')
     if (url.pathname === '/file.csv') return send(200, 'text/csv', 'a,b\n1,2\n', { 'content-disposition': 'attachment; filename=probe.csv' })
     if (url.pathname === '/a6') return send(200, 'text/html', consoleCasePage(url.searchParams.get('case') ?? 'text', crossBase))

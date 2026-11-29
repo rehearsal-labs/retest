@@ -35,11 +35,28 @@ function difference(before: Counts, after: Counts): string {
   return changed.length === 0 ? '0' : changed.join(', ')
 }
 
+// Who called each count last: the stack of the getter's last call, with the page's own frames, if any.
+async function stacks(target: Target, before: Counts, after: Counts): Promise<string> {
+  const changed = Object.keys(after).filter((key) => (after[key] ?? 0) !== (before[key] ?? 0))
+  if (changed.length === 0) return ''
+  const read = await within(5000, target.evaluate(() => JSON.stringify(Reflect.get(globalThis, '__stacks') ?? {})))
+  if (read.state !== 'done') return 'stacks not read'
+  const all = JSON.parse(read.value) as Record<string, string>
+  return changed.map((key) => `${key}: ${all[key] ?? '?'}`).join(' | ').slice(0, 400)
+}
+
+async function noted(target: Target, name: string): Promise<string> {
+  const read = await within(5000, target.evaluate((global) => String(Reflect.get(globalThis, global) ?? 'not noted'), name))
+  return read.state === 'done' ? read.value : 'not read'
+}
+
 /** Runs one read, records the page code it ran, and records what it gave. */
 async function read(target: Target, key: string, previous: Counts, run: () => Promise<unknown>): Promise<Counts> {
   const result = await within(10_000, run())
   const now = await counts(target)
   record.set(`${key}.ran`, difference(previous, now))
+  const who = await stacks(target, previous, now)
+  if (who !== '') record.set(`${key}.who`, who)
   const shown = result.state === 'done' ? JSON.stringify(result.value) ?? 'undefined' : result.state === 'failed' ? `error: ${result.error}` : 'hung'
   record.set(`${key}.gave`, shown.slice(0, 300))
   return now
@@ -81,6 +98,12 @@ async function withListeners(name: string): Promise<void> {
   await delay(700)
   let previous = await counts(target)
   record.set(`${key}.delivery.ran`, difference({}, previous))
+  const deliveredBy = await stacks(target, {}, previous)
+  if (deliveredBy !== '') {
+    record.set(`${key}.delivery.who`, deliveredBy)
+    record.set(`${key}.delivery.countsAsTheCallReturned`, await noted(target, '__afterCall'))
+    record.set(`${key}.delivery.countsAtThePagesErrorEvent`, await noted(target, '__atErrorEvent'))
+  }
   record.set(`${key}.delivered`, `${messages.length} console, ${errors.length} page errors, counted in the ${from}`)
   if (name === 'worker' || name === 'frame') {
     record.set(`${key}.worker`, messages.map((message) => (message.worker() === null ? 'no worker' : 'worker')).join(' ') || 'no message')
@@ -123,15 +146,19 @@ async function withoutListeners(name: string): Promise<void> {
   const page = await context.newPage()
   await page.goto(`${site.base}/a6?case=${name}`)
   await delay(1500)
-  let previous = await counts(page)
+  const { target } = await where(page, name)
+  await delay(700)
+  let previous = await counts(target)
   record.set(`${key}.delivery.ran`, difference({}, previous))
+  const deliveredBy = await stacks(target, {}, previous)
+  if (deliveredBy !== '') record.set(`${key}.delivery.who`, deliveredBy)
   let stored: ConsoleMessage[] = []
-  previous = await read(page, `${key}.consoleMessages`, previous, async () => {
+  previous = await read(target, `${key}.consoleMessages`, previous, async () => {
     stored = await page.consoleMessages()
     return stored.length
   })
-  previous = await read(page, `${key}.text`, previous, async () => stored.map((message) => message.text()))
-  previous = await read(page, `${key}.pageErrors`, previous, async () => (await page.pageErrors()).map((error) => error.message))
+  previous = await read(target, `${key}.text`, previous, async () => stored.map((message) => message.text()))
+  previous = await read(target, `${key}.pageErrors`, previous, async () => (await page.pageErrors()).map((error) => error.message))
   await page.close()
 }
 
@@ -142,7 +169,7 @@ for (const name of Object.keys(consoleCases)) {
     record.set(`listening.${name}.stopped`, `error: ${firstLine(error)}`)
   }
 }
-for (const name of ['getter', 'proxy', 'conversions', 'thrownError']) {
+for (const name of ['getter', 'proxy', 'conversions', 'loggedError', 'thrownError', 'worker']) {
   try {
     await withoutListeners(name)
   } catch (error) {

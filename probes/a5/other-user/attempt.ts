@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, readFileSync, renameSync } from 'node:fs'
+import { chmodSync, closeSync, mkdirSync, openSync, readFileSync, renameSync } from 'node:fs'
 import { connect } from 'node:net'
 import { userInfo } from 'node:os'
 import { dirname } from 'node:path'
@@ -118,6 +118,17 @@ function read(path: string): void {
   }
 }
 
+// Opens the path for reading only: the right Windows gives every user on a named pipe.
+function openRead(path: string): void {
+  try {
+    const descriptor = openSync(path, 'r')
+    closeSync(descriptor)
+    print({ ok: true, opened: 'for reading' })
+  } catch (error) {
+    print({ ok: false, code: codeOf(error) })
+  }
+}
+
 function rename(from: string, to: string): void {
   try {
     renameSync(from, to)
@@ -145,6 +156,7 @@ else if (payload.kind === 'playwright') await playwright()
 else if (payload.kind === 'http') await http()
 else if (payload.kind === 'protocol') await protocol()
 else if (payload.kind === 'read') read(payload.path ?? '')
+else if (payload.kind === 'open-read') openRead(payload.path ?? '')
 else if (payload.kind === 'rename') rename(payload.from ?? '', payload.to ?? '')
 else if (payload.kind === 'squat') squat(payload.path ?? '')
 else print({ ok: false, error: `unknown attempt ${payload.kind}` })

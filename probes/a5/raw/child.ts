@@ -117,6 +117,7 @@ const steps: Record<string, (args: Record<string, string>) => Promise<unknown>> 
   },
 
   async fetchApi() {
+    await current().evaluate(() => { const out = document.querySelector('#fetch-out'); if (out !== null) out.textContent = '' })
     await current().click('#fetch', { timeout: 5000 })
     await current().waitForFunction(() => (document.querySelector('#fetch-out')?.textContent ?? '') !== '', null, { timeout: 5000 })
     return (await current().textContent('#fetch-out')) ?? ''
@@ -130,6 +131,27 @@ const steps: Record<string, (args: Record<string, string>) => Promise<unknown>> 
     await current().context().unrouteAll()
     await current().unrouteAll()
     return readRouted(current())
+  },
+
+  // A route on the page, which Playwright puts ahead of a context's routes, for the path the parent answers.
+  async childPageRoute({ path, body }) {
+    const pattern = `**/${path}**`
+    await current().route(pattern, (route) => route.fulfill({ body, contentType: 'text/plain' }))
+    let served: string
+    if (path === 'routed') served = await readRouted(current())
+    else {
+      await current().evaluate(() => { const out = document.querySelector('#fetch-out'); if (out !== null) out.textContent = '' })
+      await current().click('#fetch', { timeout: 5000 })
+      await current().waitForFunction(() => (document.querySelector('#fetch-out')?.textContent ?? '') !== '', null, { timeout: 5000 })
+      served = (await current().textContent('#fetch-out')) ?? ''
+    }
+    await current().unroute(pattern)
+    return served
+  },
+
+  async contextRequest({ base }) {
+    const response = await current().request.get(`${base}/echo-cookie`, { timeout: 5000 })
+    return `${response.status()} ${await response.text()}`
   },
 
   async childRoute() {
@@ -253,14 +275,26 @@ const steps: Record<string, (args: Record<string, string>) => Promise<unknown>> 
     }
     let commandLine: string = 'not chromium'
     if (engine === 'chromium') {
+      const parts: string[] = []
       try {
         const session = await connected().newBrowserCDPSession()
-        const answer = await session.send('Browser.getBrowserCommandLine') as { arguments: string[] }
-        const targets = await session.send('Target.getTargets') as { targetInfos: unknown[] }
-        commandLine = `${answer.arguments.some((argument) => argument.includes(canaryArg)) ? 'holds the arg canary' : 'no arg canary'}, ${targets.targetInfos.length} targets`
+        parts.push('a browser-wide CDP session opened')
+        try {
+          const targets = await session.send('Target.getTargets') as { targetInfos: unknown[] }
+          parts.push(`Target.getTargets lists ${targets.targetInfos.length} targets`)
+        } catch (error) { parts.push(`Target.getTargets: ${firstLine(error)}`) }
+        try {
+          const info = await session.send('SystemInfo.getProcessInfo') as { processInfo: unknown[] }
+          parts.push(`SystemInfo.getProcessInfo lists ${info.processInfo.length} processes`)
+        } catch (error) { parts.push(`SystemInfo.getProcessInfo: ${firstLine(error)}`) }
+        try {
+          const answer = await session.send('Browser.getBrowserCommandLine') as { arguments: string[] }
+          parts.push(answer.arguments.some((argument) => argument.includes(canaryArg)) ? 'the command line holds the arg canary' : 'the command line has no arg canary')
+        } catch (error) { parts.push(`Browser.getBrowserCommandLine: ${firstLine(error)}`) }
       } catch (error) {
-        commandLine = `error: ${firstLine(error)}`
+        parts.push(`no CDP session: ${firstLine(error)}`)
       }
+      commandLine = parts.join('; ')
     }
     let processes = 'not linux'
     if (process.platform === 'linux') {
@@ -276,10 +310,11 @@ const steps: Record<string, (args: Record<string, string>) => Promise<unknown>> 
 
   async crash({ marker, engine }) {
     const target = pageWith(marker)
-    if (engine !== 'chromium') return 'no public way to crash a page on this engine'
-    await within(5000, target.goto('chrome://crash'))
-    await delay(1000)
-    return 'asked chrome://crash'
+    const address = engine === 'chromium' ? 'chrome://crash' : engine === 'firefox' ? 'about:crashcontent' : ''
+    if (address === '') return 'no public way to crash a page on this engine'
+    const went = await within(5000, target.goto(address))
+    await delay(1500)
+    return `asked ${address}: ${went.state === 'done' ? 'loaded' : went.state === 'failed' ? went.error : 'hung'}`
   },
 
   async watchClose({ marker }) {
@@ -306,6 +341,11 @@ const steps: Record<string, (args: Record<string, string>) => Promise<unknown>> 
   async routeHang() {
     await current().route('**/hang-route**', () => { /* never answered */ })
     return 'route that never answers'
+  },
+
+  async pendingTyping() {
+    track('typing', current().locator('#text').pressSequentially('abcdefghijklmnopqrstuvwxyz', { delay: 150, timeout: 30_000 }))
+    return 'typing 26 letters, one each 150 ms'
   },
 
   async pendingClick() {
