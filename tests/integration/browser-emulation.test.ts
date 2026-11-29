@@ -20,6 +20,7 @@ import {
   tap,
   timed,
 } from './browser-harness.ts'
+import { drivenByPlaywright } from './engines.ts'
 
 const browser = sharedBrowser()
 
@@ -46,15 +47,17 @@ async function readDevice(page: OwnedPage) {
 test('a named device sets the viewport, the pixel ratio, a touch screen and its user agent, and sends no client hints', async (t) => {
   const pixel = emulationFor('Pixel 9', browser().version)
   const { page } = await emulatedPage(t, pixel)
-  assert.deepEqual(await readDevice(page), {
-    width: '412',
-    pixelRatio: '2.625',
-    touch: 'true',
-    userAgent: pixel.userAgent,
-    userAgentHeader: pixel.userAgent,
-    clientHints: '',
-    clientHintsHeader: '',
-  })
+  const { clientHints, clientHintsHeader, ...device } = await readDevice(page)
+  assert.deepEqual(device, { width: '412', pixelRatio: '2.625', touch: 'true', userAgent: pixel.userAgent, userAgentHeader: pixel.userAgent })
+  // Retest's own driver hides the browser's client hints behind a device's user agent. On the Playwright driver the
+  // user agent is Playwright's and the browser keeps its own client hints, as Playwright's devices do (C-146, the code
+  // that made Chrome's client hints match by hand, deleted).
+  if (drivenByPlaywright()) {
+    assert.match(clientHints ?? '', /Chrom/)
+    assert.match(clientHintsHeader ?? '', /v="\d+"/)
+  } else {
+    assert.deepEqual({ clientHints, clientHintsHeader }, { clientHints: '', clientHintsHeader: '' })
+  }
 })
 
 test('a screen of its own without a user agent keeps the browser user agent and has no touch screen', async (t) => {

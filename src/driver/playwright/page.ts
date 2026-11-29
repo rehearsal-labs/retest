@@ -34,7 +34,7 @@ import { observe, observePage, readElements } from './finders.ts'
 import { installGuard } from './guard.ts'
 import { addRoute, collectDiagnostics, followProxy, madeUpDocumentOf, networkContextOptions, networkRefusal, onRouteRefused, removeRoute, throughProxy } from './network.ts'
 import { contextEvents, eventContextOptions, PageEvents } from './page-events.ts'
-import { captureState, disposePage, goto, history, NavigationTracker, PageLoss, readPage, runtimeRefusal } from './runtime.ts'
+import { captureState, contextOptionsFor, disposePage, goto, history, NavigationTracker, PageLoss, readPage, runtimeRefusal } from './runtime.ts'
 import { fillSecret, isSecretFill } from './secrets.ts'
 
 // The thin page class: one page of the Playwright driver, as the runner holds it, composed of the lanes. It routes
@@ -45,8 +45,8 @@ import { fillSecret, isSecretFill } from './secrets.ts'
 
 /** How the browser opens a page of this driver: each lane's refusals and context options, and this class. */
 export const pageOpener: PageOpener = {
-  refusal: (options, where) => runtimeRefusal(options) ?? networkRefusal(options, where),
-  contextOptions: (options) => ({ ...eventContextOptions(options), ...networkContextOptions(options) }),
+  refusal: (options, where) => runtimeRefusal(options, where.engine) ?? networkRefusal(options, where),
+  contextOptions: (options) => ({ ...contextOptionsFor(options), ...eventContextOptions(options), ...networkContextOptions(options) }),
   open: (opened) => new PlaywrightPage(opened),
 }
 
@@ -86,7 +86,8 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
     }
     followProxy(opened.context, opened.proxy)
     // Lane B3: a popup is set up as a page of its own, in its opener's context, the moment Playwright tells of it.
-    const context = popupIn ?? contextEvents()
+    // Lane B8: the windows of one Electron app share their context's events, the first window's included.
+    const context = popupIn ?? opened.contextEvents ?? contextEvents()
     this.#kind = popupIn === undefined ? 'page' : 'popup'
     this.#events = new PageEvents(this.#session, {
       kind: this.#kind,
@@ -94,10 +95,15 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
       note: opened.note,
       onBrowserLost: opened.onBrowserLost,
       context,
-      openPopup: (popup) => new PlaywrightPage({ ...opened, page: popup }, context),
+      openPopup: (popup) => this.popupPage({ ...opened, page: popup }, context),
     })
     this.#guarded = installGuard(opened.context)
     this.#guarded.catch(() => undefined)
+  }
+
+  /** Lane B8: the page a popup of this page becomes. A window of an Electron app makes a window of the same app. */
+  popupPage(opened: OpenedPage, context: ContextEvents): WebSession {
+    return new PlaywrightPage(opened, context)
   }
 
   get url(): string | undefined {
@@ -154,8 +160,8 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
     return this.#navigation.opening() !== undefined
   }
 
-  captureState(): Promise<StorageState> {
-    return captureState()
+  captureState(timeoutMs: number): Promise<StorageState> {
+    return captureState(this.#session, timeoutMs)
   }
 
   takePicture(request: PictureRequest, timeoutMs: number, signal?: AbortSignal): Promise<TakenPicture> {

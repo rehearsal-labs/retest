@@ -88,6 +88,20 @@ describe("R8's window part: a window is kept only on the back of a click, a tap 
     assert.deepEqual([windows.opened(), windows.opened()], [{ verdict: 'kept', gestureAt: before }, { verdict: 'kept', gestureAt: armedAt + 10 }])
   })
 
+  test('while a wait is armed, a window takes the click that came after the wait began, and an earlier click that opened none stays unused', () => {
+    const clock = handClock()
+    const windows = new WindowAllowance(clock.now)
+    const before = clock.now()
+    windows.began(() => true)(true)
+    clock.advance(50)
+    const armedAt = windows.now()
+    clock.advance(10)
+    windows.began(() => true)(true)
+    assert.deepEqual(windows.opened(armedAt), { verdict: 'kept', gestureAt: armedAt + 10 })
+    assert.deepEqual(windows.opened(armedAt), { verdict: 'kept', gestureAt: before }, 'the earlier click still lets one window through, as no wait of its own')
+    assert.equal(windows.opened(armedAt).verdict, 'blocked')
+  })
+
   test('a click, a tap, a key press, a tick, a drag and a select by keys are gestures; typing, a hover, a scroll, files and looks are not', () => {
     for (const kind of ['click', 'tap', 'press', 'check', 'uncheck', 'dragTo', 'select'] as const) assert.equal(sendsGesture(kind), true, kind)
     for (const kind of ['fill', 'hover', 'scroll', 'setInputFiles', 'setChooserFiles', 'goto', 'reload', 'observe', 'observePage', 'close'] as const) assert.equal(sendsGesture(kind), false, kind)
