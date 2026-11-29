@@ -499,5 +499,8 @@ test('when the owning process is killed outright, the browser exits because its 
   assert.equal(existsSync(profile), true, 'nothing was left to remove it')
   const next = await launch(t)
   assert.equal(existsSync(profile), true, 'a later launch cannot prove the old profile is still disposable')
-  assert.match(await profileOf(next.pid), new RegExp(`[${pathSeparator}]retest-profile-${process.pid}-[A-Za-z0-9]+$`))
+  // Retest's own driver names a profile after the process that owns it; Playwright names its own temporary folder
+  // (C-132, Retest's own records and removal of a browser's profile, deleted for browsers).
+  const ownProfile = drivenByPlaywright() ? new RegExp(`[${pathSeparator}]playwright_chromiumdev_profile-[A-Za-z0-9]+$`) : new RegExp(`[${pathSeparator}]retest-profile-${process.pid}-[A-Za-z0-9]+$`)
+  assert.match(await profileOf(next.pid), ownProfile)
 })

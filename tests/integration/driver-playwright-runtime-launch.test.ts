@@ -4,10 +4,13 @@ import type { OwnedProcessGroup, OwnedProcessIdentity } from '../../src/shared/p
 import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { dirname } from 'node:path'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
+import { chromiumArguments } from '../../src/browser/launch.ts'
 import { playwrightExecutable } from '../../src/driver/playwright/index.ts'
 import { holdLaunch, prepareOwnedLaunch } from '../../src/shared/process-system.ts'
 import { browserPath, servePages } from './browser-harness.ts'
@@ -29,7 +32,7 @@ type Route = 'launch' | 'server'
 const program = String.raw`
 const library = await import('playwright')
 const type = library[process.env.MEASURE_ENGINE]
-const options = { headless: true, handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false, ...(process.env.MEASURE_EXECUTABLE ? { executablePath: process.env.MEASURE_EXECUTABLE } : {}) }
+const options = { headless: true, handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false, ...(process.env.MEASURE_EXECUTABLE ? { executablePath: process.env.MEASURE_EXECUTABLE } : {}), ...(process.env.MEASURE_LAUNCH ? JSON.parse(process.env.MEASURE_LAUNCH) : {}) }
 let browser
 let server
 if (process.env.MEASURE_ROUTE === 'server') {
@@ -117,14 +120,45 @@ for (const engine of engines) {
   }
 }
 
-async function startProgram(t: TestContext, engine: Engine, route: Route): Promise<Started> {
+// Chrome on macOS outlived a program killed outright through either of Playwright's routes, where Chrome started by
+// Retest's own driver ends with its pipe. Two variants tell which of Playwright's switches keeps it: Retest's own
+// switches in place of Playwright's, and Playwright's with the one feature Playwright turns off that a browser's close
+// hangs on, DestroyProfileOnBrowserClose, left on. Playwright 1.65.1 turns these features off, in this order.
+const playwrightDisabledFeatures = ['AvoidUnnecessaryBeforeUnloadCheckSync', 'DestroyProfileOnBrowserClose', 'HttpsUpgrades', 'HttpsFirstBalancedModeAutoEnable', 'LensOverlay', 'MediaRouter', 'PaintHolding', 'ThirdPartyStoragePartitioning', 'AvoidCorsURLLoaderRestartOnRedirect', 'TcpPortRandomizationWin', 'OptimizationHints', 'NetworkTimeServiceQuerying', 'AimEnabled', 'PreconnectToSearch', 'msForceBrowserSignIn', 'msEdgeUpdateLaunchServicesPreferredVersion']
+
+const chromeVariants: readonly { readonly named: string; readonly launch: (profile: string) => Readonly<Record<string, unknown>> }[] = [
+  { named: "Retest's own Chrome switches", launch: (profile) => ({ ignoreDefaultArgs: true, args: chromiumArguments(profile, true) }) },
+  {
+    named: "Playwright's switches with DestroyProfileOnBrowserClose left on",
+    launch: () => ({
+      ignoreDefaultArgs: [`--disable-features=${playwrightDisabledFeatures.join(',')}`],
+      args: [`--disable-features=${playwrightDisabledFeatures.filter((feature) => feature !== 'DestroyProfileOnBrowserClose').join(',')}`],
+    }),
+  },
+]
+
+for (const variant of chromeVariants) {
+  test(`chromium through launch() with ${variant.named}: a program killed outright leaves none of the browser's processes`, async (t) => {
+    const profile = await mkdtemp(join(tmpdir(), 'retest-measure-profile-'))
+    t.after(() => rm(profile, { recursive: true, force: true }))
+    const started = await startProgram(t, 'chromium', 'launch', variant.launch(profile))
+    await recordTree(t, started)
+    started.child.kill('SIGKILL')
+    await started.exited
+    const left = await leftAfter(t, started, endWaitMs)
+    t.diagnostic(`chromium with ${variant.named}: ${left.length} processes left after the program was killed`)
+    assert.deepEqual(left, [], `chromium with ${variant.named}: processes left after the program was killed`)
+  })
+}
+
+async function startProgram(t: TestContext, engine: Engine, route: Route, launch: Readonly<Record<string, unknown>> = {}): Promise<Started> {
   const site = await servePages(t, { '/': '<!doctype html><title>Here</title><p>Here</p>' })
   const executable = engine === 'chromium' ? browserPath() : ''
   const helpersBefore = new Set((await webKitHelpers(engine)).map((entry) => entry.pid))
   prepareOwnedLaunch()
   const child = spawn(process.execPath, ['--input-type=module', '-e', program], {
     stdio: ['pipe', 'pipe', 'inherit'],
-    env: { ...process.env, MEASURE_ENGINE: engine, MEASURE_ROUTE: route, MEASURE_EXECUTABLE: executable, MEASURE_URL: `${site.url}/` },
+    env: { ...process.env, MEASURE_ENGINE: engine, MEASURE_ROUTE: route, MEASURE_EXECUTABLE: executable, MEASURE_URL: `${site.url}/`, MEASURE_LAUNCH: JSON.stringify(launch) },
   })
   const exited = once(child, 'exit')
   const ownership = holdLaunch(child)
