@@ -56,7 +56,7 @@ async function oldDriver(t: TestContext, url: string): Promise<{ measured: Measu
   return { measured: { bottom: cut.bottom, overrun: words.observation.targets[0]?.element?.cut ?? -1, monospace: await width('monospace'), menlo: await width('menlo'), courier: await width('courier') }, product: `${browser.product} ${browser.version}` }
 }
 
-type Way = { readonly name: string; readonly headless: boolean; readonly args?: readonly string[]; readonly ignoreDefaultArgs?: true | readonly string[]; readonly fixedFont?: string }
+type Way = { readonly name: string; readonly headless: boolean; readonly args?: readonly string[]; readonly ignoreDefaultArgs?: true | readonly string[]; readonly fixedFont?: string; readonly noViewport?: true; readonly locale?: string }
 
 async function playwrightWay(url: string, way: Way): Promise<Measured> {
   const { chromium } = await loadPlaywright()
@@ -68,7 +68,7 @@ async function playwrightWay(url: string, way: Way): Promise<Measured> {
     timeout: setupMs,
   })
   try {
-    const context = await browser.newContext()
+    const context = await browser.newContext({ ...(way.noViewport === true ? { viewport: null } : {}), ...(way.locale === undefined ? {} : { locale: way.locale }) })
     const opened = await context.newPage()
     if (way.fixedFont !== undefined) await (await context.newCDPSession(opened)).send('Page.setFontFamilies', { fontFamilies: { fixed: way.fixedFont } })
     await opened.goto(url)
@@ -94,6 +94,10 @@ test('which way of starting Chrome gives the clipped monospace line its height',
     { name: 'Playwright, headless, without --blink-settings', headless: true, ignoreDefaultArgs: ['--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4'] },
     { name: 'Playwright, headless, without --force-color-profile=srgb', headless: true, ignoreDefaultArgs: ['--force-color-profile=srgb'] },
     ...(process.platform === 'linux' ? [] : [{ name: 'Playwright, a window as a person\'s Chrome shows', headless: false }]),
+    { name: 'Playwright, headless, no viewport emulated', headless: true, noViewport: true },
+    { name: 'Playwright, headless, locale en-US', headless: true, locale: 'en-US' },
+    { name: 'Playwright, headless, --lang=en-US', headless: true, args: ['--lang=en-US'] },
+    { name: 'Playwright, headless, no viewport emulated, only the old driver\'s switches', headless: true, noViewport: true, ignoreDefaultArgs: true, args: [`--user-data-dir=${await scratchFolder(t)}`, '--remote-debugging-pipe', ...oldArguments, '--no-startup-window'] },
   ]
   for (const way of ways) {
     try {
