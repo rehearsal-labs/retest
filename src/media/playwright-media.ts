@@ -1,3 +1,4 @@
+import type { LoadedTarget } from '../config/loaded.ts'
 import type { MediaExit } from './client.ts'
 import type { EncoderProbe, Ended, FrameSequence, FrameSequenceRequest, Hello, LeftoverFile, Leftovers, Released, StartRecording } from './protocol.ts'
 import type { ProcessExit } from '../shared/process-exit.ts'
@@ -20,6 +21,23 @@ export type PlaywrightMediaLocation = { readonly executable: string; readonly ff
 
 // How long one look at Playwright's ffmpeg may take while the recorder starts.
 const probeTimeoutMs = 10_000
+
+/** The recorder a run records with: the one in Retest's own process over Playwright's ffmpeg, or `retest-media`. */
+export type RunRecorder = 'playwright' | 'retest-media'
+
+/**
+ * Which recorder a run records with. On the Playwright driver a run records in Retest's own process, unless an app it
+ * records has a native target: a phone's or a Mac app's frames are PNG, which Playwright's ffmpeg cannot decode, so such
+ * a run keeps `retest-media`, which records the web frames of the Playwright driver too. On Retest's own drivers it is
+ * always `retest-media`. Phase E of the round decides the recorder for native targets.
+ *
+ * @example runRecorder({ driver: 'playwright', targets: [{ name: 'iphone', platform: 'ios-simulator', appPath, device, runtime }] }) // 'retest-media'
+ */
+export function runRecorder(options: { readonly driver: 'retest' | 'playwright' | undefined; readonly targets: Iterable<LoadedTarget> }): RunRecorder {
+  if (options.driver !== 'playwright') return 'retest-media'
+  for (const target of options.targets) if ('platform' in target) return 'retest-media'
+  return 'playwright'
+}
 
 /**
  * Finds Playwright's ffmpeg for a run that records on the Playwright driver. A media binary or ffmpeg the run was given
