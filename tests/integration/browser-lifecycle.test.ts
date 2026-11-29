@@ -161,7 +161,11 @@ test('a killed browser tells each disconnect listener once, including one added 
   // Closing waits for the process to exit, so both the closed pipe and the exit have been heard by now.
   await browser.close(closeMs)
   assert.equal(reasons.length, 1)
-  assert.match(reasons[0] ?? '', /^first: the browser (closed the pipe|process ended with signal SIGKILL)$/)
+  // Retest's own driver hears the pipe close or the process end; the Playwright driver hears its connection end or the
+  // process end, whichever comes first, and on Windows the connection's end comes first (C-140, the Chromium page
+  // code's reason for a lost page, rebuilt in the new driver).
+  const killed = drivenByPlaywright() ? /^first: the browser (disconnected|process ended with .+)$/ : /^first: the browser (closed the pipe|process ended with signal SIGKILL)$/
+  assert.match(reasons[0] ?? '', killed)
 })
 
 test('killing the browser while an action waits for its element fails as a lost session', async (t) => {

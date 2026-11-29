@@ -223,6 +223,19 @@ export const suiteDifferences: readonly SuiteDifference[] = [
     observed: { url: '{origin}/', errorText: 'Could not connect to 127.0.0.1: Connection refused' },
   },
   {
+    engine: 'webkit',
+    drivers: ['playwright'],
+    suite: 'browser-state',
+    case: ['capture saves the session cookies and the localStorage the sign-in wrote'],
+    platforms: ['win32'],
+    reason: "Playwright's WebKit build for Windows keeps cookies in a jar of its own that has no SameSite rule, so each saved cookie reads as None.",
+    documented: { item: 16, title: "On Windows a cookie's SameSite rule reads as None." },
+    observed: {
+      session: { name: 'task-app-session', value: '<token>', domain: '127.0.0.1', path: '/', expires: -1, httpOnly: true, secure: false, sameSite: 'None' },
+      rememberSameSite: 'None',
+    },
+  },
+  {
     engine: 'firefox',
     suite: 'browser-navigation',
     case: ['a title reaches the parent as the page has it, a C1 control character and all', 'the goto hands over the title'],
