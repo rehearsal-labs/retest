@@ -189,11 +189,12 @@ test('label follows the same exact rule: case and whole name, or any part in any
   assert.equal((await observe(page, byLabel('email'))).value, 'email in lower case')
   const both = await observe(page, byLabel('EMAIL', false))
   // On the Playwright driver the button whose aria-label says Email is named by the label too (SURFACE C-003).
-  assert.equal(both.count, drivenByPlaywright() ? 3 : 2)
+  const emails = drivenByPlaywright() ? 3 : 2
+  assert.equal(both.count, emails)
   const { value: result, ms } = await timed(fill(page, byLabel('EMAIL', false), 'new@example.test', 5000))
   const failure = failureOf(result)
   assert.equal(failure.class, 'ambiguous')
-  assert.equal(failure.message, "Could not fill getByLabel('EMAIL', { exact: false }): it matches 2 elements, and a locator must match exactly one. Retest did not fill any of them.")
+  assert.equal(failure.message, `Could not fill getByLabel('EMAIL', { exact: false }): it matches ${emails} elements, and a locator must match exactly one. Retest did not fill any of them.`)
   assert.ok(ms < 1000, `ambiguity should fail at once, took ${ms} ms`)
   assert.equal((await observe(page, byLabel('Email'))).value, 'email by label for')
 })
