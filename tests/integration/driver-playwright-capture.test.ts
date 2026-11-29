@@ -52,6 +52,8 @@ const stablePage = `<!doctype html><html><body style="margin:0;background:#fff">
 <div data-testid="swatch" style="position:absolute;left:24px;top:64px;width:120px;height:80px;background:rgb(217,79,48)"></div>
 <div data-testid="never" style="display:none;position:absolute;left:0;top:200px;width:50px;height:50px"></div>
 <p data-testid="cut" style="position:absolute;left:300px;top:64px;width:60px;overflow:hidden;white-space:nowrap;margin:0;font:16px monospace">a sentence much wider than its box</p>
+<p data-testid="cut-menlo" style="position:absolute;left:300px;top:100px;width:60px;overflow:hidden;white-space:nowrap;margin:0;font:16px Menlo">a sentence much wider than its box</p>
+<p data-testid="cut-courier" style="position:absolute;left:300px;top:136px;width:60px;overflow:hidden;white-space:nowrap;margin:0;font:16px Courier">a sentence much wider than its box</p>
 <div class="many" style="position:absolute;left:0;top:300px;width:10px;height:10px"></div><div class="many" style="position:absolute;left:20px;top:300px;width:10px;height:10px"></div>
 </body></html>`
 
@@ -280,13 +282,26 @@ test('chromium: pictures and the layout measure are what the old Chromium driver
     t.diagnostic(`picture ${JSON.stringify(request)}: ${image.width} by ${image.height} at scale ${taken.scale}, ${differing} pixels differ from the old Chromium driver's`)
     assert.equal(differing, 0, 'the same pixels as the old Chromium driver takes')
   }
-  for (const command of [{ locator: { by: 'testId' as const, value: 'swatch' } }, { locator: { by: 'testId' as const, value: 'cut' }, words: true as const }, { locator: { by: 'testId' as const, value: 'never' } }]) {
+  const named = (value: string, words?: true): { locator: { by: 'testId'; value: string }; words?: true } => (words === undefined ? { locator: { by: 'testId', value } } : { locator: { by: 'testId', value }, words })
+  for (const command of [named('swatch'), named('cut-menlo', true), named('cut-courier', true), named('never'), ...(process.platform === 'darwin' ? [] : [named('cut', true)])]) {
     const [measured, today] = [await layoutOf(playwright, command), await layoutOf(own, command)]
     assert.deepEqual(measured.targets, today.targets, `the same targets for ${JSON.stringify(command)}`)
     assert.equal(measured.hidesSideways, today.hidesSideways)
     if (measured.viewport.width === today.viewport.width) assert.deepEqual(measured, today)
     else t.diagnostic(`the viewports differ: Playwright ${JSON.stringify(measured.viewport)}, the old driver ${JSON.stringify(today.viewport)}`)
   }
+  if (process.platform !== 'darwin') return
+  // On macOS, headless Chrome as Playwright drives it takes CSS monospace as Courier, where Retest's own driver and a
+  // window of Chrome take it as Menlo; no launch switch, emulated viewport, locale or language changes that
+  // (driver-playwright-capture-fonts.test.ts). So text set in monospace measures as Courier on the Playwright driver,
+  // and as Menlo on Retest's own.
+  const words = async (page: OwnedPage, value: string): Promise<{ height: number; cut: number | null | undefined }> => {
+    const element = (await layoutOf(page, named(value, true))).targets[0]?.element
+    assert.ok(element !== undefined)
+    return { height: element.box.bottom - element.box.top, cut: element.cut }
+  }
+  assert.deepEqual(await words(playwright, 'cut'), await words(playwright, 'cut-courier'), 'on the Playwright driver monospace measures as Courier')
+  assert.deepEqual(await words(own, 'cut'), await words(own, 'cut-menlo'), 'on Retest\'s own driver monospace measures as Menlo')
 })
 
 // The recorder's own failures, as evidence-failures.test.ts and evidence-queue.test.ts test retest-media's: each ends
