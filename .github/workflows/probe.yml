@@ -1,0 +1,50 @@
+# Probe A1 of the round "Retest on Playwright". This workflow exists on probe branches only and never reaches main:
+# the branch probe/a1-guard-place is never merged. It runs the probe in probes/a1, its own small project, on Linux,
+# macOS and Windows, on Chromium, Firefox and WebKit, and uploads what it measured.
+name: Probe A1
+run-name: Probe A1 on ${{ github.ref_name }}
+
+on:
+  push:
+    branches: ['probe/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: probe-a1-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  probe:
+    name: Probe A1 on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: probes/a1
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
+        with:
+          node-version: 24
+      - name: Install the probe's packages
+        run: npm ci
+      - name: Install the three browsers
+        run: npx playwright install --with-deps chromium firefox webkit
+      - name: Run the probe
+        run: npm run probe
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: probe-a1-${{ matrix.os }}
+          path: probes/a1/results/
+          if-no-files-found: warn
+      - name: Check the probe's types
+        if: always() && runner.os == 'Linux'
+        run: npm run types

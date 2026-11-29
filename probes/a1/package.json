@@ -1,0 +1,20 @@
+{
+  "name": "retest-probe-a1",
+  "private": true,
+  "description": "Probe A1 of the round Retest on Playwright: where the guard on keys and the last check before a secret is typed can live.",
+  "type": "module",
+  "engines": {
+    "node": ">=24.12"
+  },
+  "scripts": {
+    "probe": "node src/main.ts",
+    "types": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "playwright": "1.65.1"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.0",
+    "typescript": "6.0.3"
+  }
+}
