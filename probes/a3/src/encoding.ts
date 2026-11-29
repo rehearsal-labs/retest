@@ -8,7 +8,7 @@ import { Cadence, placeOnTicks } from './cadence.ts'
 import { delay, microsecondsSince } from './clock.ts'
 import { codecPlans } from './codecs.ts'
 import { readCode, ticksBetween } from './codes.ts'
-import { decodeVideo, encode, run } from './ffmpeg.ts'
+import { checkingFfmpeg, decodeVideo, encode, run } from './ffmpeg.ts'
 import { decodeJpeg, isJpeg, isPng, jpegSize } from './jpeg.ts'
 import type { Site } from './pages.ts'
 import { MOVING_CODE } from './pages.ts'
@@ -240,10 +240,10 @@ export async function measureEncoding(browser: Browser, site: Site, options: { c
     for (const plan of plans) {
       if (!plan.inBuild && name === 'still') continue
       const output = join(options.workFolder, `${name}-${plan.name}-placed.${plan.extension}`)
-      const encoded = await encode({ ffmpeg: options.capabilities.path, frames: input, codecArgs: plan.args, output })
+      const encoded = await encode({ ffmpeg: plan.encoder === 'checking' ? checkingFfmpeg() : options.capabilities.path, frames: input, codecArgs: plan.args, output })
       const entry: Record<string, unknown> = { inBuild: plan.inBuild, ...sizeFacts(encoded, seconds) }
       if (encoded.ok && name === 'moving') entry['timeBase'] = checkPlacement(await decodeVideo({ file: output, width: 320, height: 180 }), ticks, sourceTicks)
-      if (encoded.ok && name === 'moving' && results['sample'] === undefined) {
+      if (encoded.ok && name === 'moving' && plan.encoder === 'playwright' && results['sample'] === undefined) {
         const sample = join(options.workFolder, `sample-${options.engine}.${plan.extension}`)
         const made = await encode({ ffmpeg: options.capabilities.path, frames: input.slice(0, 10 * FPS), codecArgs: plan.args, output: sample })
         if (made.ok) {

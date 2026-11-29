@@ -57,7 +57,7 @@ jobs:
       - name: probe
         # The sections and trials this push measures; empty runs every section with its defaults.
         env:
-          PROBE_ARGS: --only ffmpeg,tearing,secretPause --frames 2400 --variants settle-screenshot:50,settle-300:30,loop-screenshots:40
+          PROBE_ARGS: --only ffmpeg,encoding
         run: node src/main.ts --engine ${{ matrix.engine }} --out "results/${{ runner.os }}-${{ matrix.engine }}" $PROBE_ARGS
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
