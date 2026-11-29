@@ -18,7 +18,7 @@ import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { AttemptFiles } from '../../src/runner/files.ts'
 import { Redactor } from '../../src/runner/redactor.ts'
 import { assertOk, byLabel, byTestId, click, failureOf, goto, observe, observeUntil, openApp, openPage, scratchFolder, sharedBrowser, within } from './browser-harness.ts'
-import { firefoxHostSkip } from './engines.ts'
+import { drivenByPlaywright, firefoxHostSkip } from './engines.ts'
 
 // File inputs, the file picker and downloads on Firefox 158, driven at the driver over WebDriver BiDi: what reaches the
 // page and the server, what the page hears, and what the browser saves, case by case beside browser-files.test.ts,
@@ -26,7 +26,9 @@ import { firefoxHostSkip } from './engines.ts'
 // Firefox closes every file picker as it opens, so the page hears `cancel` first, it says nothing of the bytes of a
 // download it stopped, and it names the page a link with a target was in as the page a download began in.
 
-const skip = firefoxHostSkip()
+// These cases hold what Retest's own Firefox driver does. On the Playwright driver Firefox ends them as Chrome does,
+// and runs the shared suites in their place: firefox-browser-files.test.ts.
+const skip = drivenByPlaywright() ? "Retest's own Firefox driver's cases; on the Playwright driver Firefox runs the shared suites" : firefoxHostSkip()
 // The harness launches the engine RETEST_TEST_ENGINE names.
 process.env['RETEST_TEST_ENGINE'] = 'firefox'
 const browser = sharedBrowser()

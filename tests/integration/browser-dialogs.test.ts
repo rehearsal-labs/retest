@@ -11,7 +11,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { launchElectron } from '../../src/browser/electron.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { assertOk, check, click, failureOf, goto, launch, observe, observeUntil, openApp, openPage, scratchFolder, sharedBrowser, timed, within } from './browser-harness.ts'
-import { engineAbsence } from './engines.ts'
+import { drivenByPlaywright, engineAbsence } from './engines.ts'
 import { agentHost, assertActed, openOn, TASK_APP_PASSWORD, waitForText } from './agent-harness.ts'
 
 // JavaScript dialogs on Chrome, against the driver: a page armed for a dialog hands it over while the action that
@@ -305,7 +305,9 @@ test('a second wait on a page that already waits is refused', async (t) => {
 })
 
 // Both hand a test the pages a page opens and close them: firefox-popups.test.ts and webkit-popups.test.ts run that.
-test('Firefox and WebKit refuse page.dialog() by name, and send nothing', async (t) => {
+// Retest's own Firefox and WebKit drivers refuse a wait for a dialog by name. The Playwright driver hands dialogs to a
+// test on every engine (SURFACE C-031), and the shared suite runs there on Firefox and WebKit too.
+test("Firefox and WebKit refuse page.dialog() by name on Retest's own drivers, and arm for a dialog on the Playwright driver", async (t) => {
   for (const [engine, label] of [['firefox', 'Firefox'], ['webkit', 'WebKit']] as const) {
     await t.test(label, async (t) => {
       const absent = engineAbsence(engine)
@@ -321,6 +323,12 @@ test('Firefox and WebKit refuse page.dialog() by name, and send nothing', async 
         else process.env['RETEST_TEST_ENGINE'] = previous
       })
       const page = await openPage(t, owned)
+      if (drivenByPlaywright()) {
+        const arming = page.armDialog?.(300)
+        assert.ok(arming?.ok === true, JSON.stringify(arming))
+        assert.deepEqual(await arming.opened, { ok: false, failure: { class: 'timeout', message: 'No dialog opened within 300 ms.' } })
+        return
+      }
       assert.deepEqual(page.armDialog?.(1000), { ok: false, failure: { class: 'unsupported', message: `Retest hands dialogs to a test on Chrome and Chromium only, and not on ${label} yet.` } })
     })
   }

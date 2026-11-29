@@ -14,7 +14,7 @@ import { launchWebKit } from '../../src/browser/webkit/browser.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { assertOk, check, click, closeMs, failureOf, fill, goto, groupExists, observe, observeUntil, openApp, openPage, scratchFolder, setupMs, sharedBrowser, timed, within } from './browser-harness.ts'
 import { budgets, configSource, eventsOf, runProject, testNamed, writeProject } from './cli-harness.ts'
-import { engineAbsence, webKitPath } from './engines.ts'
+import { drivenByPlaywright, engineAbsence, webKitPath } from './engines.ts'
 
 // The pages a page opens, on WebKit build 2359, against the driver and through a whole run: the same fixture pages and
 // the same cases as browser-popups.test.ts and popups.test.ts on Chrome, each held to what WebKit does. The build names
@@ -26,7 +26,9 @@ import { engineAbsence, webKitPath } from './engines.ts'
 const absent = engineAbsence('webkit')
 // The harness launches the engine RETEST_TEST_ENGINE names, read as it launches.
 if (absent === undefined) process.env['RETEST_TEST_ENGINE'] = 'webkit'
-const skip = absent ?? false
+// These cases hold what Retest's own WebKit driver does. On the Playwright driver WebKit ends them as Chrome does,
+// and runs the shared suites in their place: webkit-browser-popups.test.ts and webkit-browser-dialogs.test.ts.
+const skip = drivenByPlaywright() ? "Retest's own WebKit driver's cases; on the Playwright driver WebKit runs the shared suites" : absent ?? false
 
 const browser = sharedBrowser()
 
