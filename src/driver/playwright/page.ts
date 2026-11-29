@@ -1,0 +1,296 @@
+import type { BrowserCommand, DispatchedCommand, FilesCapability, PageNavigation, PageReading, RequestResult, SessionIdentity, SessionOwner, TextQuery, WebSession } from '../../browser/contract.ts'
+import type { DialogArming, UnwaitedDialog } from '../../browser/dialogs.ts'
+import type { PopupArming, PopupWaitOptions } from '../../browser/popups.ts'
+import type { RouteRefusal, RouteRemoval } from '../../browser/routes.ts'
+import type { TakenPicture } from '../../browser/screenshot.ts'
+import type { DiagnosticCollection } from '../../diagnostics/observations.ts'
+import type { CommandResult } from '../../protocol/commands.ts'
+import type { StorageState } from '../../protocol/storage-state.ts'
+import type { OpenedPage, PageOpener } from './runtime.ts'
+import type { PageSession } from './session.ts'
+import { originAndPath } from '../../browser/page-url.ts'
+import { formatSessionId } from '../../protocol/evidence.ts'
+import { errorMessage } from '../../protocol/failures.ts'
+import { describeLocator } from '../../protocol/locator.ts'
+import { describeOptionChoice, describeOptionChoices } from '../../protocol/option-choices.ts'
+import { secretPlaceholder } from '../../protocol/secret.ts'
+import { shorten } from '../../protocol/text.ts'
+import { click, fill, notBuiltAction } from './actions.ts'
+import { Call } from './call.ts'
+import { observeLayout, screenshot, takePicture } from './capture.ts'
+import { connectionEnded, failureFromPlaywright } from './errors.ts'
+import { observe, observePage } from './finders.ts'
+import { addRoute, collectDiagnostics, networkRefusal, onRouteRefused, removeRoute } from './network.ts'
+import { eventContextOptions, PageEvents, withOpenedDuring } from './page-events.ts'
+import { captureState, disposePage, goto, history, NavigationTracker, PageLoss, readPage, runtimeRefusal } from './runtime.ts'
+import { fillSecret, isSecretFill } from './secrets.ts'
+
+// The thin page class: one page of the Playwright driver, as the runner holds it, composed of the lanes. It routes
+// each command to the lane that owns it, gives every member of the contract to the lane file that answers it, and keeps
+// what every command shares: its time, the titles settled before it starts, the page's loss, what the page opened while
+// it ran, and how a thrown Playwright error becomes the command's failure. Only the foundation changes this file; a lane
+// that builds a member changes the lane function this file calls.
+
+/** How the browser opens a page of this driver: each lane's refusals and context options, and this class. */
+export const pageOpener: PageOpener = {
+  refusal: (options) => runtimeRefusal(options) ?? networkRefusal(options),
+  contextOptions: (options) => ({ ...eventContextOptions(options) }),
+  open: (opened) => new PlaywrightPage(opened),
+}
+
+const ownerParts = ['runId', 'testId', 'attemptId', 'app'] as const
+
+/** One page in a browser context of its own, on the Playwright driver. */
+export class PlaywrightPage implements WebSession {
+  readonly #session: PageSession
+  readonly #navigation: NavigationTracker
+  readonly #loss: PageLoss
+  readonly #events: PageEvents
+  // The session this page is, once the runner has named it, as a frozen copy of who holds it.
+  #named: { readonly sessionId: string; readonly owner: Readonly<SessionOwner> } | undefined
+  #disposing: Promise<void> | undefined
+
+  constructor(opened: OpenedPage) {
+    const loss = new PageLoss(opened)
+    const navigation = new NavigationTracker(opened.page, opened.onListenerError)
+    this.#loss = loss
+    this.#navigation = navigation
+    this.#session = {
+      engine: opened.engine,
+      page: opened.page,
+      context: opened.context,
+      baseUrl: opened.baseUrl,
+      navigation,
+      lost: () => loss.reason,
+      onListenerError: opened.onListenerError,
+    }
+    this.#events = new PageEvents(this.#session)
+  }
+
+  get url(): string | undefined {
+    return this.#navigation.url
+  }
+
+  get files(): FilesCapability {
+    return this.#events.files
+  }
+
+  async execute(command: BrowserCommand, timeoutMs: number, signal?: AbortSignal, commandToken?: number): Promise<CommandResult> {
+    return (await this.dispatch(command, timeoutMs, signal, commandToken)).result
+  }
+
+  /**
+   * Runs a command within `timeoutMs`, and says how far its input got. Never throws for a page or application problem:
+   * the answer carries the failure. A dialog or file picker the page opened while the command ran fails it.
+   */
+  async dispatch(command: BrowserCommand, timeoutMs: number, signal?: AbortSignal, commandToken?: number): Promise<DispatchedCommand> {
+    const described = describeCommand(command, this.#session.baseUrl)
+    let call: Call
+    try {
+      call = new Call({ timeoutMs, signal, commandToken })
+    } catch (error) {
+      return { result: { ok: false, failure: { class: 'usage', message: `Could not ${described}: ${errorMessage(error)}` } }, input: 'not_sent' }
+    }
+    const during = this.#events.commandStarted()
+    const result = await this.#execute(command, call, described)
+    const opened = during()
+    return { result: opened === undefined ? result : withOpenedDuring(result, opened, described, call.inputSent), input: call.input }
+  }
+
+  screenshot(timeoutMs: number): Promise<Uint8Array> {
+    return screenshot(this.#session, timeoutMs)
+  }
+
+  readPage(queries: readonly TextQuery[], timeoutMs: number): Promise<PageReading> {
+    return readPage(this.#session, queries, timeoutMs)
+  }
+
+  onNavigation(listener: (navigation: PageNavigation) => void): () => void {
+    return this.#navigation.onNavigation(listener)
+  }
+
+  openingDocument(): boolean {
+    return this.#navigation.opening() !== undefined
+  }
+
+  captureState(): Promise<StorageState> {
+    return captureState()
+  }
+
+  takePicture(): Promise<TakenPicture> {
+    return takePicture()
+  }
+
+  collectDiagnostics(): Promise<DiagnosticCollection> {
+    return collectDiagnostics()
+  }
+
+  armDialog(): DialogArming {
+    return this.#events.armDialog()
+  }
+
+  answerDialog(): Promise<RequestResult> {
+    return this.#events.answerDialog()
+  }
+
+  onUnwaitedDialog(listener: (dialog: UnwaitedDialog) => void): () => void {
+    return this.#events.onUnwaitedDialog(listener)
+  }
+
+  armPopup(options: PopupWaitOptions): Promise<PopupArming> {
+    return this.#events.armPopup(options)
+  }
+
+  addRoute(): Promise<RequestResult> {
+    return addRoute()
+  }
+
+  removeRoute(): Promise<RouteRemoval> {
+    return removeRoute()
+  }
+
+  onRouteRefused(listener: (refusal: RouteRefusal) => void): () => void {
+    return onRouteRefused(listener)
+  }
+
+  /**
+   * Names the session this page is, as the runner holds it. A page is one session for its whole life, so naming it
+   * again as another throws; so does an owner with an empty part, and an id that is not the attempt's and the app's.
+   */
+  identify(session: SessionIdentity): void {
+    const { sessionId, owner } = session
+    const empty = ownerParts.filter((part) => owner[part] === '')
+    if (empty.length > 0) throw new Error(`A session's owner names its run, test, attempt and app; this one names no ${empty.join(', ')}.`)
+    const expected = formatSessionId(owner.attemptId, owner.app)
+    if (sessionId !== expected) throw new Error(`A session of attempt ${owner.attemptId} and app ${owner.app} is ${expected}, not ${sessionId}.`)
+    const known = this.#named
+    if (known === undefined) {
+      this.#named = { sessionId, owner: Object.freeze({ ...owner }) }
+      return
+    }
+    if (ownerParts.every((part) => known.owner[part] === owner[part])) return
+    throw new Error(`This page is session ${known.sessionId}; it cannot become session ${sessionId}.`)
+  }
+
+  /** Disposes the page's browser context. A second call waits for the first. */
+  dispose(timeoutMs: number): Promise<void> {
+    this.#disposing ??= this.#dispose(timeoutMs)
+    return this.#disposing
+  }
+
+  async #dispose(timeoutMs: number): Promise<void> {
+    this.#loss.closing()
+    try {
+      await disposePage(this.#session, timeoutMs)
+    } finally {
+      this.#navigation.stop()
+      this.#loss.stop()
+    }
+  }
+
+  async #execute(command: BrowserCommand, call: Call, described: string): Promise<CommandResult> {
+    const timeoutMs = call.deadline.budgetMs
+    try {
+      await this.#navigation.settleTitles(call.deadline)
+      call.signal?.throwIfAborted()
+      const lost = this.#loss.reason
+      if (lost !== undefined) return { ok: false, failure: connectionEnded(described, false, lost) }
+      const result = await this.#run(command, call)
+      if (!result.ok && result.failure.class === 'timeout') await call.outlast()
+      return result
+    } catch (error) {
+      const failure = failureFromPlaywright(error, { command: described, timeoutMs, inputSent: call.inputSent, lost: this.#loss.reason, signal: call.signal })
+      if (failure.class === 'timeout' && call.signal?.aborted !== true) await call.outlast()
+      return { ok: false, failure }
+    }
+  }
+
+  #run(command: BrowserCommand, call: Call): Promise<CommandResult> | CommandResult {
+    const session = this.#session
+    switch (command.kind) {
+      case 'goto':
+        return goto(session, command.url, call)
+      case 'reload':
+      case 'goBack':
+      case 'goForward':
+        return history(session, command.kind, call)
+      case 'observe':
+        return observe(session, command, call)
+      case 'observePage':
+        return observePage(session, command, call)
+      case 'observeLayout':
+        return observeLayout(command)
+      case 'click':
+        return click(session, command, call)
+      case 'fill':
+        return isSecretFill(command) ? fillSecret(session, command, call) : fill(session, command, call)
+      case 'tap':
+      case 'hover':
+      case 'press':
+      case 'select':
+      case 'check':
+      case 'uncheck':
+      case 'scroll':
+      case 'setInputFiles':
+      case 'dragTo':
+        return notBuiltAction(command)
+      case 'setChooserFiles':
+        return this.#events.setChooserFiles()
+      case 'close':
+        return this.#events.closePage(command)
+    }
+  }
+}
+
+/**
+ * A command as failures name it: "open http://127.0.0.1:4173/tasks", "click getByTestId('save')". A fill never names
+ * its value; a secret names its placeholder.
+ *
+ * @example describeCommand({ kind: 'click', locator: { by: 'testId', value: 'save' } }, undefined) // "click getByTestId('save')"
+ */
+export function describeCommand(command: BrowserCommand, baseUrl: string | undefined): string {
+  switch (command.kind) {
+    case 'goto': {
+      const target = URL.parse(command.url, baseUrl)
+      return `open ${target === null ? JSON.stringify(command.url) : originAndPath(target)}`
+    }
+    case 'reload':
+      return 'reload the page'
+    case 'goBack':
+      return 'go back'
+    case 'goForward':
+      return 'go forward'
+    case 'observe':
+      return `read ${describeLocator(command.locator)}`
+    case 'observePage':
+      return 'read the page'
+    case 'observeLayout':
+      return command.locator === undefined ? "measure the page's layout" : `measure ${describeLocator(command.locator)}`
+    case 'close':
+      return 'close the page'
+    case 'fill':
+      return `fill ${describeLocator(command.locator)}${command.secret === undefined ? '' : ` with ${secretPlaceholder(command.secret)}`}`
+    case 'press': {
+      const verb = `press ${shorten(command.key)}`
+      return command.locator === undefined ? verb : `${verb} on ${describeLocator(command.locator)}`
+    }
+    case 'select': {
+      const choices = command.multiple === true ? `[${command.choices.map(describeOptionChoice).join(', ')}]` : describeOptionChoices(command.choices)
+      return `select ${choices} in ${describeLocator(command.locator)}`
+    }
+    case 'scroll':
+      return command.locator === undefined ? 'scroll the page' : `scroll ${describeLocator(command.locator)}`
+    case 'setInputFiles':
+      return `set the files of ${describeLocator(command.locator)}`
+    case 'setChooserFiles':
+      return 'give the file picker files'
+    case 'dragTo':
+      return `drag ${describeLocator(command.locator)} to ${describeLocator(command.target)}`
+    case 'click':
+    case 'tap':
+    case 'hover':
+    case 'check':
+    case 'uncheck':
+      return `${command.kind} ${describeLocator(command.locator)}`
+  }
+}

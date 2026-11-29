@@ -3,16 +3,18 @@ import { test } from 'node:test'
 import { isRecord } from '../../src/browser/cdp/message.ts'
 import { BidiClient } from '../../src/browser/firefox/bidi-client.ts'
 import { launch, openApp, openPage, goto, select, observe } from './browser-harness.ts'
-import { firefoxPlatformProblem } from '../../src/browser/firefox/executable.ts'
+import { drivenByPlaywright, sharedSuiteSkip } from './engines.ts'
 
 // The fixed browser-actions suite, the action cases against the driver, run unchanged on Firefox: the harness
 // launches and configures the browser through tests/integration/engines.ts, and every assertion is the Chromium
 // suite's own.
-const unsupported = firefoxPlatformProblem()
+// Retest's own Firefox driver runs where its platform check allows; the Playwright driver runs Firefox everywhere.
+const unsupported = sharedSuiteSkip('firefox')
 if (unsupported === undefined) {
   process.env['RETEST_TEST_ENGINE'] = 'firefox'
   await import('./browser-actions.test.ts')
-  test('each Firefox selection clears incremental search with a trusted Escape release before its requested character', async (t) => {
+  const bidiOnly = drivenByPlaywright() ? "it counts the keys Retest's own Firefox driver sends over WebDriver BiDi, which the Playwright driver does not speak" : false
+  test('each Firefox selection clears incremental search with a trusted Escape release before its requested character', { skip: bidiOnly }, async (t) => {
     const original = BidiClient.prototype.send
     const keys: string[] = []
     t.mock.method(BidiClient.prototype, 'send', function (this: BidiClient, ...args: Parameters<BidiClient['send']>): Promise<unknown> {

@@ -25,7 +25,7 @@ import { signalGroup } from '../../src/browser/chromium-process.ts'
 import { launchBrowser } from '../../src/browser/launch.ts'
 import { describeLocator } from '../../src/protocol/locator.ts'
 import { heldLaunches, launchesHeldByJob } from '../../src/shared/process-system.ts'
-import { engineUnderTest } from './engines.ts'
+import { drivenByPlaywright, engineUnderTest } from './engines.ts'
 
 /**
  * The budgets these tests give opening a page and closing the browser: the ones users get. A step that works ends when
@@ -64,7 +64,7 @@ export async function scratchFolder(t: TestContext): Promise<string> {
 /** Launches a headless browser of the engine under test that is closed, and its process group checked, after the test. */
 export async function launch(t: TestContext): Promise<OwnedBrowser> {
   const engine = engineUnderTest()
-  if (engine.name === 'chromium') return launchThrough(t, (pipe) => new PipeTransport(pipe))
+  if (engine.name === 'chromium' && !drivenByPlaywright()) return launchThrough(t, (pipe) => new PipeTransport(pipe))
   const folder = await scratchFolder(t)
   return closedAfter(t, await engine.launch({ logFile: join(folder, 'browser.log'), headless: true }, setupMs))
 }
@@ -80,8 +80,13 @@ export type Gate = {
   watch?: (message: Record<string, unknown>) => void
 }
 
-/** Launches a headless browser whose messages pass through `gate`, closed and checked after the test. */
+/**
+ * Launches a headless browser whose messages pass through `gate`, closed and checked after the test. The gate holds
+ * DevTools messages of Retest's own Chromium driver, so with RETEST_DRIVER=playwright it fails by name rather than test
+ * the old driver in the Playwright driver's place.
+ */
 export function launchGated(t: TestContext, gate: Gate): Promise<OwnedBrowser> {
+  if (drivenByPlaywright()) return Promise.reject(new Error("This case holds back DevTools messages of Retest's own Chromium driver, which the Playwright driver does not speak; it runs without RETEST_DRIVER=playwright."))
   return launchThrough(t, (pipe) => gatedTransport(new PipeTransport(pipe), gate))
 }
 
@@ -168,7 +173,7 @@ export function sharedBrowser(): () => OwnedBrowser {
  */
 export function launchEngine(logFile: string): Promise<OwnedBrowser> {
   const engine = engineUnderTest()
-  if (engine.name === 'chromium') return launchBrowser({ executablePath: browserPath(), logFile, headless: true })
+  if (engine.name === 'chromium' && !drivenByPlaywright()) return launchBrowser({ executablePath: browserPath(), logFile, headless: true })
   return engine.launch({ logFile, headless: true }, setupMs)
 }
 

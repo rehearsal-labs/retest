@@ -1,0 +1,69 @@
+import type * as PlaywrightLibrary from 'playwright'
+import './dom-names.ts'
+import { LaunchError } from '../../browser/contract.ts'
+import { errorMessage } from '../../protocol/failures.ts'
+
+// The one door to the `playwright` library. Every file of the driver takes Playwright's types from here, and only
+// `loadPlaywright` loads the library, so nothing of Playwright runs in a process that does not use the driver.
+
+export type { Browser, BrowserContext, BrowserContextOptions, BrowserServer, BrowserType, Dialog, Frame, Locator, Page, Request } from 'playwright'
+
+/** The `playwright` library as Retest loads it. */
+export type Playwright = typeof PlaywrightLibrary
+
+/** The exact Playwright release the driver is built and tested against, as package.json pins it. */
+export const playwrightVersion = '1.65.1'
+
+let loading: Promise<Playwright> | undefined
+
+/**
+ * Loads the library once for the process. Playwright reads `DEBUG` and `PWDEBUG` as it loads, so both are cleaned
+ * first: no `pw:` log can print what a test typed, and Playwright's inspector never opens. A library that is not
+ * installed fails with a `LaunchError` that says how to install it.
+ *
+ * @example const { chromium } = await loadPlaywright()
+ */
+export function loadPlaywright(): Promise<Playwright> {
+  loading ??= load()
+  return loading
+}
+
+async function load(): Promise<Playwright> {
+  quietPlaywright(process.env)
+  try {
+    const library: Playwright = await import('playwright')
+    return library
+  } catch (error) {
+    loading = undefined
+    throw new LaunchError(`RETEST_DRIVER=playwright needs the playwright package, release ${playwrightVersion}, and it could not be loaded: ${errorMessage(error)}. Install it with npm install playwright@${playwrightVersion}.`, { cause: error })
+  }
+}
+
+/**
+ * Takes out of an environment what would make Playwright log or pause on its own: every `pw:` entry of `DEBUG`, with
+ * `-pw:*` added so no wildcard such as `*` turns them back on, and `PWDEBUG`, which opens Playwright's inspector, lifts
+ * its time limits and, as `PWDEBUG=console`, hands every page a `playwright` object. Changes `environment` in place.
+ *
+ * @example const environment = { DEBUG: 'pw:protocol,app:*' }; quietPlaywright(environment); environment.DEBUG // 'app:*,-pw:*'
+ */
+export function quietPlaywright(environment: Record<string, string | undefined>): void {
+  const debug = environment['DEBUG']
+  if (debug !== undefined) {
+    const kept = withoutPlaywrightDebug(debug)
+    if (kept === undefined) delete environment['DEBUG']
+    else environment['DEBUG'] = kept
+  }
+  delete environment['PWDEBUG']
+}
+
+/**
+ * `DEBUG` without the entries that name Playwright's own logs, and with `-pw:*` after the rest; nothing at all when
+ * only Playwright's entries were there.
+ *
+ * @example withoutPlaywrightDebug('pw:api,pw:protocol') // undefined
+ * @example withoutPlaywrightDebug('*') // '*,-pw:*'
+ */
+export function withoutPlaywrightDebug(debug: string): string | undefined {
+  const kept = debug.split(/[\s,]+/).filter((entry) => entry !== '' && !/^-?pw(?::|\*|$)/.test(entry))
+  return kept.length === 0 ? undefined : [...kept, '-pw:*'].join(',')
+}

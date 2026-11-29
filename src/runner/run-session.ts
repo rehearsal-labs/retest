@@ -39,6 +39,7 @@ import type { SessionLease } from './sessions.ts'
 import type { AppPage, PagesContext } from './test-pages.ts'
 import type { FilesPage } from './files.ts'
 import type { HeldPage, KeepPages } from './held-page.ts'
+import type { WebDriverChoice } from '../driver/choice.ts'
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -119,6 +120,8 @@ export type RunSessionOptions = {
   /** Starts the media process of a run that records: Retest's own `retest-media` when absent; tests pass a stand-in. */
   startMedia?: StartMedia
   discoverMedia?: import('./run-media.ts').DiscoverMedia
+  /** Which driver runs the web targets, as RETEST_DRIVER chose it for a run on Retest's own launchers; Retest's own when absent. */
+  webDriver?: WebDriverChoice
   /** Keeps the page the run's one test failed on open past the run's end, for `handOver` (`held-page.ts`). */
   keep?: KeepPages
 }
@@ -374,7 +377,7 @@ export class RunSession {
   #nativeEntryField: { sessionId: string; secret: string; field: NativeSecretField; exposedFromUs?: number } | undefined
   #mediaReleased = false
 
-  constructor({ options, reporters, launch, findExecutable, store, launchElectron, native, startMedia, discoverMedia, keep }: RunSessionOptions) {
+  constructor({ options, reporters, launch, findExecutable, store, launchElectron, native, startMedia, discoverMedia, webDriver, keep }: RunSessionOptions) {
     const { apps, timeouts } = options
     this.#options = options
     this.#workers = options.workers ?? defaultWorkers()
@@ -423,6 +426,7 @@ export class RunSession {
     this.#browsers = new BrowserPool({
       launch,
       ...(launchElectron === undefined ? {} : { launchElectron }),
+      ...(webDriver === undefined ? {} : { webDriver }),
       hiddenVariables: this.#hiddenVariables,
       redact: (text) => this.#redactor.redact(text),
       redactStream: () => this.#redactor.stream(),
