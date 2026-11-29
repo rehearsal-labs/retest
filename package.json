@@ -108,6 +108,7 @@
   "devDependencies": {
     "@types/node": "24.19.0",
     "agent-device": "0.21.36",
+    "playwright": "1.65.1",
     "typescript": "6.0.3",
     "typescript-7": "npm:typescript@7.0.2"
   }

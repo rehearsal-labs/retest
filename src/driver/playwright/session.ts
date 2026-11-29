@@ -1,0 +1,43 @@
+import type { PageNavigation, WebEngine } from '../../browser/contract.ts'
+import type { Deadline } from '../../protocol/deadline.ts'
+import type { BrowserContext, Page } from './library.ts'
+
+// What every lane of the driver is handed for one page: the Playwright page and its context, what the page was opened
+// with, how its navigations stand, and whether it is gone. The thin page class in page.ts builds it once per page and
+// passes it to each lane's functions; no lane keeps a page of its own.
+
+/**
+ * How the page's main frame stands, as the navigation lane (runtime.ts) follows it. Every lane reads it; only runtime.ts
+ * changes how it is followed.
+ */
+export interface NavigationState {
+  /** The main frame's origin and path as of its latest commit, or undefined before the first. */
+  readonly url: string | undefined
+  /** The address of the document the main frame is opening now, from its request until it commits or is given up. */
+  opening(): string | undefined
+  /**
+   * Runs `work`, which opens an address, reloads the page or moves through its history for the command `commandToken`
+   * names. The document its own request brings, and a move within the document it makes, is that command's, cause `goto`.
+   */
+  opened<T>(commandToken: number | undefined, work: () => Promise<T>): Promise<T>
+  /** Runs `work`, which hands an action's input to the page. A navigation that begins meanwhile is that action's. */
+  delivering<T>(commandToken: number | undefined, work: () => Promise<T>): Promise<T>
+  /** Settles the title of every navigation already told, before a command goes past its start. */
+  settleTitles(deadline: Deadline): Promise<void>
+  /** Hears each navigation of the main frame as it commits. Returns a function that stops listening. */
+  onNavigation(listener: (navigation: PageNavigation) => void): () => void
+}
+
+/** One page of the Playwright driver as its lanes see it. */
+export type PageSession = {
+  readonly engine: WebEngine
+  readonly page: Page
+  readonly context: BrowserContext
+  /** The address relative `goto` addresses resolve against, as the page was opened with it. */
+  readonly baseUrl: string | undefined
+  readonly navigation: NavigationState
+  /** Why the page is gone, once it is: it crashed, it closed, or its browser went. Undefined while it is there. */
+  lost(): string | undefined
+  /** Where an error thrown by a listener of the page's goes, so it never reaches the page's own events. */
+  readonly onListenerError: (error: unknown) => void
+}

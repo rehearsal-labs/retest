@@ -16,6 +16,9 @@ import { firefoxRoute } from '../../src/browser/firefox/route.ts'
 import { launchBrowser } from '../../src/browser/launch.ts'
 import { launchWebKit } from '../../src/browser/webkit/browser.ts'
 import { webKitPin } from '../../src/browser/webkit/build.ts'
+import { webDriverChoice } from '../../src/driver/choice.ts'
+import { launchPlaywright } from '../../src/driver/playwright/index.ts'
+import { endGroup } from '../../src/driver/playwright/runtime.ts'
 import { errorCode } from '../../src/shared/error-code.ts'
 import { browserPath } from '../support/test-browser.ts'
 import { firefoxGate } from './firefox-gate.ts'
@@ -24,6 +27,12 @@ import { firefoxGate } from './firefox-gate.ts'
 // on another engine: a file such as `firefox-basic.test.ts` sets RETEST_TEST_ENGINE and imports the suites, whose
 // harness launches, configures and names the browser through `engineUnderTest()`. Assertions never branch on the
 // engine; a case whose instrument only exists on one engine's protocol says so through `protocolOnly`.
+//
+// It is also the one place that says which driver the tests drive it with. With RETEST_DRIVER=playwright every engine
+// launches on the Playwright driver, and a `retest` process the tests start is told the same, so any suite runs
+// unchanged on Playwright: Chromium at the test browser's path, Firefox and WebKit as Playwright's own builds, on every
+// system. A case whose instrument speaks one of Retest's own driver protocols, such as a gate that holds DevTools
+// messages, is skipped by name there, as on an engine that does not speak it.
 
 /** The web engines the integration tests can drive. */
 export type EngineName = 'chromium' | 'firefox' | 'webkit'
@@ -79,6 +88,7 @@ export type InputGate = {
  * @example engineAbsence('webkit') // 'Retest runs WebKit on macOS only, and this machine is linux x64.'
  */
 export function engineAbsence(engine: Exclude<EngineName, 'chromium'>): string | undefined {
+  if (drivenByPlaywright()) return undefined
   if (engine === 'firefox') return firefoxPlatformProblem()
   if (process.platform === 'darwin') return undefined
   return `Retest runs WebKit on macOS only, and this machine is ${process.platform} ${process.arch}.`
@@ -143,7 +153,8 @@ const webkit: TestEngine = {
 const engines: Readonly<Partial<Record<EngineName, TestEngine>>> = { chromium, firefox, webkit }
 
 /**
- * The engine the integration tests drive: RETEST_TEST_ENGINE, or Chromium when it is unset.
+ * The engine the integration tests drive: RETEST_TEST_ENGINE, or Chromium when it is unset, on the driver
+ * RETEST_DRIVER chooses.
  *
  * @example engineUnderTest().name // 'chromium'
  */
@@ -151,7 +162,53 @@ export function engineUnderTest(): TestEngine {
   const named = process.env['RETEST_TEST_ENGINE'] ?? 'chromium'
   const found = Object.entries(engines).find(([name]) => name === named)?.[1]
   if (found === undefined) throw new Error(`RETEST_TEST_ENGINE names ${JSON.stringify(named)}, and the integration tests have no such engine: ${Object.keys(engines).join(', ')}.`)
-  return found
+  return drivenByPlaywright() ? onPlaywright(found) : found
+}
+
+/**
+ * Whether the tests drive their engine through the Playwright driver: RETEST_DRIVER=playwright. A value that names no
+ * driver fails the test that asks, as it fails a run.
+ *
+ * @example if (drivenByPlaywright()) t.diagnostic('on the Playwright driver')
+ */
+export function drivenByPlaywright(): boolean {
+  const choice = webDriverChoice(process.env)
+  if (!choice.ok) throw new Error(choice.message)
+  return choice.driver === 'playwright'
+}
+
+/**
+ * Why a shared suite cannot run on `engine` on this machine, or undefined where it can: the Playwright driver runs
+ * Firefox and WebKit on every system, and Retest's own drivers run Firefox where its platform check allows and WebKit
+ * on macOS only. The files that run a shared suite on Firefox or WebKit skip by this.
+ *
+ * @example const skip = sharedSuiteSkip('webkit') // undefined on macOS, or with RETEST_DRIVER=playwright
+ */
+export function sharedSuiteSkip(engine: Exclude<EngineName, 'chromium'>): string | undefined {
+  if (drivenByPlaywright()) return undefined
+  if (engine === 'firefox') return firefoxPlatformProblem()
+  return process.platform === 'darwin' ? undefined : `Retest runs WebKit on macOS only, and this host is ${process.platform}`
+}
+
+// An engine as the Playwright driver launches it: Chromium at the test browser's path, as a run finds it, and Firefox
+// and WebKit as Playwright's own builds, so their targets name no program. It offers no gate, since the gates speak the
+// old drivers' protocols, and a crash ends the browser's process group, which Playwright starts as a group of its own.
+function onPlaywright(engine: TestEngine): TestEngine {
+  const name = engine.name
+  const second = engine.secondBuild === undefined ? {} : { secondBuild: engine.secondBuild }
+  return {
+    name,
+    label: engine.label,
+    launch: (options, timeoutMs) => {
+      const program = name === 'chromium' ? { executablePath: browserPath() } : {}
+      const redact = options.redact === undefined ? {} : { redact: options.redact }
+      return launchPlaywright({ engine: name, ...program, headless: options.headless, logFile: options.logFile, ...redact }, timeoutMs)
+    },
+    crash: (browser) => endGroup(browser.pid),
+    target: (settings, build) => (name === 'chromium' ? engine.target(settings, build) : `{ browser: '${name}', ${settings ?? ''} }`),
+    ...second,
+    environment: { RETEST_DRIVER: 'playwright' },
+  }
 }
 
 /**
@@ -163,6 +220,10 @@ export function engineUnderTest(): TestEngine {
  */
 export function protocolOnly(t: { skip(message?: string): void }, engine: EngineName, reason: string): boolean {
   const current = engineUnderTest().name
+  if (drivenByPlaywright()) {
+    t.skip(`${reason}, which the Playwright driver does not speak`)
+    return false
+  }
   if (current === engine) return true
   t.skip(`${reason}, which ${current} does not speak`)
   return false

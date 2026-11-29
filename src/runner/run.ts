@@ -9,6 +9,7 @@ import type { RunConfig } from './run-config.ts'
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { launchBrowser } from '../browser/launch.ts'
+import { webDriverChoice } from '../driver/choice.ts'
 import { judgeVariables } from '../evaluation/judges.ts'
 import { withAlso } from '../protocol/failures.ts'
 import { variantKey } from '../protocol/variant.ts'
@@ -35,19 +36,21 @@ export { RunFolderError } from '../store/run-store.ts'
  * Runs the tests in each file, up to `workers` files at once, and writes the run folder and `.retest/last-run.json`.
  * Throws `RunFolderError` when the output folder cannot be used; every other problem is part of the result. A
  * service that launches its own browsers passes `launch`, and `findExecutable` when the executables it launches
- * are not on this machine.
+ * are not on this machine. A run on Retest's own launchers reads RETEST_DRIVER: `playwright` runs every web target on
+ * the Playwright driver; a launcher handed in stays the caller's choice.
  *
  * @example const result = await runFiles(options, [reporter])
  */
 export async function runFiles(
   options: RunOptions,
   reporters: readonly Reporter[],
-  launch: LaunchBrowser = launchBrowser,
+  launch?: LaunchBrowser,
   findExecutable: FindExecutable = findTargetExecutable,
 ): Promise<RunResult> {
   const store = RunStore.create(options.outputDir)
+  const webDriver = launch === undefined ? { webDriver: webDriverChoice(process.env) } : {}
   try {
-    return await asOneRun(() => new RunSession({ options, reporters, launch, findExecutable, store }).run())
+    return await asOneRun(() => new RunSession({ options, reporters, launch: launch ?? launchBrowser, findExecutable, store, ...webDriver }).run())
   } finally {
     store.close()
   }
