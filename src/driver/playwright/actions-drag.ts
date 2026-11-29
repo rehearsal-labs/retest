@@ -119,8 +119,10 @@ async function afterPress(session: PageSession, error: unknown, { action, target
 }
 
 // A drag the guard stopped, in the words of a drag: a release, or an HTML drop, another element would have taken, which
-// the page never heard, because the target was covered or gone when Retest was to drop. Any other refusal is the guard's.
+// the page never heard, because the target was covered, gone or moved away when Retest was to drop. Any other refusal is
+// the guard's.
 async function dropStopped(failure: Failure, { action, target, to }: { readonly action: string; readonly target: string; readonly to: Extract<Located, { ok: true }> }): Promise<Failure> {
+  if (failure.details?.['missed'] === true) return dropMissed({ action, target, to })
   const event = failure.details?.['event']
   const by = failure.details?.['interceptedBy']
   if (typeof event !== 'string' || typeof by !== 'string' || !['pointerup', 'mouseup', 'drop'].includes(event)) return failure
@@ -130,11 +132,37 @@ async function dropStopped(failure: Failure, { action, target, to }: { readonly 
   if (await targetGone(to)) {
     return { class: 'not_actionable', message: `Could not ${action}: ${target} left the page while Retest dragged. ${unheard}`, details: { element: 'target', check: 'attached', through, inputSent: true } }
   }
+  // Nothing covers the target where it stands now: it moved away from the point the drop was aimed at.
+  if ((await coveringOf(to.locator)) === null) {
+    return {
+      class: 'not_actionable',
+      message: `Could not ${action}: ${target} moved while Retest dragged, and the drop would have landed on another element, ${by}. ${unheard}`,
+      details: { element: 'target', check: 'stable', interceptedBy: by, through, inputSent: true },
+    }
+  }
   return {
     class: 'not_actionable',
     message: `Could not ${action}: another element, ${by}, covered the centre of ${target} when Retest was to drop. ${unheard}`,
     details: { element: 'target', check: 'hit-target', covering: by, through, inputSent: true },
   }
+}
+
+// A drag the guard heard reach its target by nothing at all: the target left the page or was covered when the drop
+// came, so the browser dropped nothing there, or the browser carried the page's HTML drag no further than its start.
+async function dropMissed({ action, target, to }: { readonly action: string; readonly target: string; readonly to: Extract<Located, { ok: true }> }): Promise<Failure> {
+  const through: DragThrough = 'drag-events'
+  if (await targetGone(to)) {
+    return { class: 'not_actionable', message: `Could not ${action}: ${target} left the page while Retest dragged, so the drag ended with nothing dropped.`, details: { element: 'target', check: 'attached', through, inputSent: true } }
+  }
+  const covering = await coveringOf(to.locator)
+  if (covering !== null) {
+    return {
+      class: 'not_actionable',
+      message: `Could not ${action}: another element, ${covering}, covered the centre of ${target} when Retest was to drop, so the drag ended with nothing dropped.`,
+      details: { element: 'target', check: 'hit-target', covering, through, inputSent: true },
+    }
+  }
+  return { class: 'not_actionable', message: `Could not ${action}: the page began an HTML drag, and no drag event reached ${target}, so nothing was dropped.`, details: { element: 'target', check: 'drop', through, inputSent: true } }
 }
 
 // Whether the target matches nothing now, as a target the page took away while Retest dragged.

@@ -216,6 +216,7 @@ export type Verdict =
       pressesStopped: number
       moveReached: boolean
       dragStarted: boolean
+      dropMissed: boolean
       movesStopped: number
       stopped: number
       intercepted: Taken | null
@@ -271,6 +272,7 @@ const verdictSchema: Schema<Verdict> = s.discriminatedUnion('status', [
     pressesStopped: count(),
     moveReached: s.boolean(),
     dragStarted: s.boolean(),
+    dropMissed: s.boolean(),
     movesStopped: count(),
     stopped: count(),
     intercepted: takenShape,
@@ -541,6 +543,10 @@ export function judge(seen: Verdict, arming: Judging, strayElsewhere: Stray | un
     case 'tap':
     case 'drag': {
       if (seen.partial !== null) return { kind: 'failed', failure: releaseTaken(arming, target, seen.partial, seen.stopped) }
+      // A drag whose press went and whose drop, or release, never reached its target dropped nothing there.
+      if (arming.action === 'drag' && seen.pressesReached > 0 && seen.dropMissed) {
+        return { kind: 'failed', failure: { class: 'not_actionable', message: `Could not drag ${target}: no drop reached the target.`, details: { check: 'drop', missed: true, inputSent: true } } }
+      }
       if (seen.pressesReached > 0) return { kind: 'reached' }
       if (seen.pressesStopped > 0 && seen.intercepted !== null) return { kind: 'again', landedOn: seen.intercepted.by, event: seen.intercepted.event }
       return { kind: 'failed', failure: unknownOutcome(arming, target, `the ${arming.action === 'tap' ? 'touch' : 'press'} never reached the element's document`) }

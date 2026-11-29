@@ -137,8 +137,8 @@ const guardSource = String.raw`function createGuard(P, reportName) {
   const clicking = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'auxclick', 'dblclick', 'contextmenu', 'pointermove', 'mousemove']
   const tapping = ['pointerdown', 'touchstart', 'pointerup', 'touchend', 'touchcancel', 'mousedown', 'mouseup', 'click', 'pointermove', 'mousemove']
   const hovering = ['pointermove', 'mousemove']
-  const dragging = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'dragstart', 'drop']
-  const listened = ['change', 'dragstart', 'drop', 'keydown', 'keypress', 'beforeinput', 'input', 'keyup', 'compositionstart', 'compositionupdate', 'compositionend', 'pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'auxclick', 'dblclick', 'contextmenu', 'touchstart', 'touchend', 'touchcancel', 'pointermove', 'mousemove']
+  const dragging = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'dragstart', 'dragenter', 'dragover', 'drop']
+  const listened = ['change', 'dragstart', 'dragenter', 'dragover', 'drop', 'keydown', 'keypress', 'beforeinput', 'input', 'keyup', 'compositionstart', 'compositionupdate', 'compositionend', 'pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'auxclick', 'dblclick', 'contextmenu', 'touchstart', 'touchend', 'touchcancel', 'pointermove', 'mousemove']
   const fieldTypes = ['text', 'search', 'email', 'url', 'tel', 'password', 'number']
   const idOf = () => apply(P.slice, apply(P.numberToString, P.random(), [36]), [2])
   const documentId = 'd' + idOf() + idOf()
@@ -339,6 +339,11 @@ const guardSource = String.raw`function createGuard(P, reportName) {
       armed.dragEvent = event
       return
     }
+    // The drag events a page answers on its way to the drop: one at the target is a drag that reached it.
+    if (type === 'dragenter' || type === 'dragover') {
+      if (armed.dropTarget !== null && inside(armed.dropTarget, target)) armed.dragReached = true
+      return
+    }
     const starts = type === 'pointerdown' || (type === 'mousedown' && !armed.pressOpen)
     if (starts) {
       armed.pressOpen = true
@@ -361,7 +366,14 @@ const guardSource = String.raw`function createGuard(P, reportName) {
     }
     // Only the release and the drop land somewhere; the mousedown that follows a pointerdown is the same press.
     const lands = type === 'pointerup' || type === 'mouseup' || type === 'drop'
-    if (!lands || armed.dropTarget === null || inside(armed.dropTarget, target)) return
+    if (!lands || armed.dropTarget === null) return
+    if (inside(armed.dropTarget, target)) {
+      // An HTML drag reaches its target by its drop; a drag by the mouse alone, or one whose dragstart the page
+      // cancelled, by its release.
+      const html = armed.dragEvent !== null && apply(P.defaultPrevented, armed.dragEvent, []) !== true
+      if (type === 'drop' || !html) armed.dropReached = true
+      return
+    }
     stop(event)
     armed.stopped += 1
     if (armed.partial === null) armed.partial = make([['event', type], ['by', describe(target)]])
@@ -538,6 +550,8 @@ const guardSource = String.raw`function createGuard(P, reportName) {
       action,
       dropTarget: null,
       dragEvent: null,
+      dropReached: false,
+      dragReached: false,
       decides: action === 'press' ? 'keydown' : null,
       select: action === 'fill',
       origins,
@@ -602,6 +616,10 @@ const guardSource = String.raw`function createGuard(P, reportName) {
       ['leaving', armed.leaving === null ? null : field(armed.leaving, 'origin')],
       ['erased', state.erased - armed.erasedAtArm],
       ['dragStarted', armed.dragEvent !== null && apply(P.defaultPrevented, armed.dragEvent, []) !== true],
+      // A drag whose press went and which reached its target by no drop, release or drag event: a target that left the
+      // page or was covered when the drop came, or an HTML drag the browser carried no further. A target that heard the
+      // drag and took no drop is the page's answer, not a miss.
+      ['dropMissed', armed.dropTarget !== null && armed.press === 'reached' && !armed.dropReached && !armed.dragReached],
       ['focus', describe(deepActive())],
       ['strays', strayAnswer()],
     ])
