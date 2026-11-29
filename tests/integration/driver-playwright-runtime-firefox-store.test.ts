@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
-import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import { firefoxPreferences } from '../../src/driver/playwright/runtime-firefox.ts'
+import { firefoxPreferences, firstSessionSave } from '../../src/driver/playwright/runtime-firefox.ts'
 import { loadPlaywright } from '../../src/driver/playwright/library.ts'
 import { servePages } from './browser-harness.ts'
 import { drivenByPlaywright } from './engines.ts'
@@ -13,21 +13,25 @@ import { drivenByPlaywright } from './engines.ts'
 // seconds after the first change whatever its interval, and on Linux and Windows it keeps the last window closed and
 // writes it back, so a page's address can reach `sessionstore-backups/recovery.jsonlz4` whatever the interval. Each
 // case puts a marker into a page's address, waits past that first save, closes the page's context, waits again, and
-// lists the profile's files that hold the marker, as the secret gate searches them. A case says what it found; only the
-// private-browsing case also says what a page can still use there, since that mode changes what a page can do.
+// lists the profile's files that hold the marker, as the secret gate searches them, then ends the browser, by
+// Playwright's close or by killing it, and searches the profile again and again until Playwright has removed it. A case
+// says what it found; only the private-browsing case also says what a page can still use there, since that mode changes
+// what a page can do.
 
 const skip = drivenByPlaywright() ? false : 'These cases measure the Playwright driver; set RETEST_DRIVER=playwright.'
 
-type Variant = { readonly named: string; readonly preferences: Readonly<Record<string, boolean | number>>; readonly clearBeforeClose: boolean }
+type Variant = { readonly named: string; readonly preferences: Readonly<Record<string, boolean | number>>; readonly clearBeforeClose: boolean; readonly ending: 'close' | 'kill'; readonly firstSaveAtLaunch?: true }
 
 const variants: readonly Variant[] = [
-  { named: "the driver's preferences", preferences: firefoxPreferences, clearBeforeClose: false },
+  { named: "the driver's preferences, closed by Playwright", preferences: firefoxPreferences, clearBeforeClose: false, ending: 'close' },
+  { named: 'what the driver does: its preferences, its first session save made at the launch, and killed at the end', preferences: firefoxPreferences, clearBeforeClose: false, ending: 'kill', firstSaveAtLaunch: true },
   {
     named: "the driver's preferences, the history written cut to the page shown, and the page cleared before it closes",
     preferences: { ...firefoxPreferences, 'browser.sessionstore.max_serialize_back': 0, 'browser.sessionstore.max_serialize_forward': 0 },
     clearBeforeClose: true,
+    ending: 'close',
   },
-  { named: 'permanent private browsing', preferences: { ...firefoxPreferences, 'browser.privatebrowsing.autostart': true }, clearBeforeClose: false },
+  { named: 'permanent private browsing', preferences: { ...firefoxPreferences, 'browser.privatebrowsing.autostart': true }, clearBeforeClose: false, ending: 'close' },
 ]
 
 const page = `<!doctype html><title>Store</title><p>Store</p><script>
@@ -39,9 +43,17 @@ for (const variant of variants) {
     const site = await servePages(t, { '/': page, '/worker.js': '' })
     const { firefox } = await loadPlaywright()
     const server = await firefox.launchServer({ headless: true, firefoxUserPrefs: { ...variant.preferences } })
-    t.after(() => server.close())
+    t.after(() => server.close().catch(() => undefined))
     const profile = profileOf(server.process().spawnargs)
     const browser = await firefox.connect(server.wsEndpoint())
+    if (variant.firstSaveAtLaunch === true) {
+      const launchPage = await browser.newContext()
+      await launchPage.newPage()
+      await launchPage.close()
+      const started = performance.now()
+      assert.ok(await firstSessionSave(server.process().spawnargs, 10_000), "Firefox's session store made its first save")
+      t.diagnostic(`Firefox's first session save came ${Math.round(performance.now() - started)} ms after the launch's page closed`)
+    }
     const context = await browser.newContext()
     const opened = await context.newPage()
     await opened.goto(`${site.url}/`)
@@ -61,7 +73,15 @@ for (const variant of variants) {
     await context.close()
     await delay(3000) // a save the close asks for comes two seconds after it at the earliest
     const afterClose = holding(profile, marker)
-    t.diagnostic(`firefox with ${variant.named}: while open ${JSON.stringify(whileOpen)}; after the close ${JSON.stringify(afterClose)}`)
+    const ending = variant.ending === 'close' ? server.close() : server.kill()
+    const asTheBrowserEnded = new Set<string>()
+    const end = performance.now() + 10_000
+    while (existsSync(profile) && performance.now() < end) {
+      for (const path of holding(profile, marker)) asTheBrowserEnded.add(path)
+      await delay(5) // the profile is there only until Playwright removes it as the browser ends
+    }
+    await ending
+    t.diagnostic(`firefox with ${variant.named}: while open ${JSON.stringify(whileOpen)}; after the page's close ${JSON.stringify(afterClose)}; as the browser ended ${JSON.stringify([...asTheBrowserEnded])}`)
     assert.ok(profile.length > 0)
   })
 }
