@@ -4,16 +4,13 @@ import type { DiagnosticCollection, DiagnosticSink } from '../../diagnostics/obs
 import type { CommandResult } from '../../protocol/commands.ts'
 import type { Failure } from '../../protocol/failures.ts'
 import type { RouteAnswerRecord, RoutePattern } from '../../protocol/routes.ts'
-import type { BrowserContextOptions, Page } from './library.ts'
-import type { MadeUpDocument } from './network-routes.ts'
+import type { BrowserContextOptions, Frame, Page } from './library.ts'
 import type { PageSession } from './session.ts'
 import { BrowserError } from '../../browser/browser-error.ts'
 import { Call } from './call.ts'
 import { connectionEnded, failureFromPlaywright } from './errors.ts'
 import { PlaywrightRecords } from './network-records.ts'
 import { PageRoutes } from './network-routes.ts'
-
-export type { MadeUpDocument } from './network-routes.ts'
 
 // Lane B4, the network: made-up responses (routes), the proxy, and the console and network records, on Chromium,
 // Firefox and WebKit. Each page's routes and records are kept here, by the Playwright page, and reached through the page
@@ -87,11 +84,12 @@ export function onRouteRefused(session: PageSession, listener: (refusal: RouteRe
 }
 
 /**
- * The documents the page shows now that a made-up response served, or whose code one served, for lane B6: a secret is
- * never typed into a page that a made-up response served (R1). Empty for a page that never had a route.
+ * Whether the document a frame of `page` shows now was served by a made-up response, or runs a script one served: the
+ * fact lane B6 reads, as `PageSession.madeUpDocument`, before it types a secret (R1). False for a page that never had a
+ * route.
  */
-export function madeUpDocuments(session: PageSession): readonly MadeUpDocument[] {
-  return pageRoutes.get(session.page)?.madeUpDocuments() ?? []
+export function madeUpDocumentOf(page: Page): (frame: Frame) => boolean {
+  return (frame) => pageRoutes.get(page)?.madeUpDocuments().some((document) => document.frame === frame) === true
 }
 
 /**

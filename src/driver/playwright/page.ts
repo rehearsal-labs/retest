@@ -21,7 +21,7 @@ import { Call } from './call.ts'
 import { observeLayout, screenshot, takePicture } from './capture.ts'
 import { connectionEnded, failureFromPlaywright } from './errors.ts'
 import { observe, observePage } from './finders.ts'
-import { addRoute, collectDiagnostics, networkContextOptions, networkRefusal, onRouteRefused, removeRoute, throughProxy } from './network.ts'
+import { addRoute, collectDiagnostics, madeUpDocumentOf, networkContextOptions, networkRefusal, onRouteRefused, removeRoute, throughProxy } from './network.ts'
 import { eventContextOptions, PageEvents, withOpenedDuring } from './page-events.ts'
 import { captureState, disposePage, goto, history, NavigationTracker, PageLoss, readPage, runtimeRefusal } from './runtime.ts'
 import { fillSecret, isSecretFill } from './secrets.ts'
@@ -65,6 +65,7 @@ export class PlaywrightPage implements WebSession {
       navigation,
       lost: () => loss.reason,
       onListenerError: opened.onListenerError,
+      madeUpDocument: madeUpDocumentOf(opened.page),
     }
     this.#events = new PageEvents(this.#session)
   }
