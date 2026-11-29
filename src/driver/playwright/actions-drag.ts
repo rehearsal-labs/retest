@@ -125,7 +125,8 @@ async function dropStopped(failure: Failure, { action, target, to }: { readonly 
   const by = failure.details?.['interceptedBy']
   if (typeof event !== 'string' || typeof by !== 'string' || !['pointerup', 'mouseup', 'drop'].includes(event)) return failure
   const through: DragThrough = event === 'drop' ? 'drag-events' : 'mouse'
-  const unheard = through === 'drag-events' ? 'Retest stopped the drop, so nothing was dropped.' : 'Retest stopped the release before the page received it, so nothing was dropped.'
+  // The page heard no drop, and its drag ended as a cancelled one does; a mouse's release it never heard at all.
+  const unheard = through === 'drag-events' ? 'Retest cancelled the drag, so nothing was dropped.' : 'Retest stopped the release before the page received it, so nothing was dropped.'
   if (await targetGone(to)) {
     return { class: 'not_actionable', message: `Could not ${action}: ${target} left the page while Retest dragged. ${unheard}`, details: { element: 'target', check: 'attached', through, inputSent: true } }
   }
