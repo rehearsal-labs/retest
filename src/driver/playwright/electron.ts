@@ -481,6 +481,7 @@ class PlaywrightElectronApp implements ElectronRuntime {
     const window = await within(this.#application.browserWindow(page), deadline.commandTimeoutMs, 'the window was not found')
     try {
       const answer = await within(this.#application.evaluate(sameSessionAsDefault, window), deadline.commandTimeoutMs, 'the main process did not answer')
+      this.#note(`DEBUG B8 default session answer: ${JSON.stringify(answer)} ${String(await within(this.#application.evaluate(sessionFacts, window), deadline.commandTimeoutMs, 'x').catch((error: unknown) => errorMessage(error)))}`)
       return typeof answer === 'boolean' ? answer : undefined
     } finally {
       await window.dispose().catch(() => undefined)
@@ -527,6 +528,7 @@ const sameSessionAsDefaultSource = String.raw`
   return window === null || window === undefined ? undefined : window.webContents.session === electron.session.defaultSession
 `
 const sameSessionAsDefault = new Function('electron', 'window', sameSessionAsDefaultSource) as (electron: unknown, window: unknown) => unknown
+const sessionFacts = new Function('electron', 'window', 'return JSON.stringify({ window: window === null ? null : typeof window, id: window?.id, url: window?.webContents?.getURL(), storage: window?.webContents?.session?.getStoragePath?.(), defaultStorage: electron.session.defaultSession.getStoragePath(), all: electron.BrowserWindow.getAllWindows().map((w) => [w.id, w.webContents.getURL(), w.webContents.session === electron.session.defaultSession]) })') as (electron: unknown, window: unknown) => unknown
 
 /**
  * Dialogs the app's windows show before its first window is the test's page: each is answered as one nothing waited

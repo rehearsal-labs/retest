@@ -124,6 +124,96 @@ to it from the same process. The server is the one public way to the browser's p
 end its process group, as the harness and the pool check. Playwright keeps the browser's own output to itself, so the
 browser's log holds Retest's own lines only.
 
+## Electron (lane B8)
+
+An Electron app runs on Playwright's Electron support, `_electron.launch` with the app's own binary (`launchElectron` in
+`electron.ts`). With `RETEST_DRIVER=playwright` the browser pool starts every Electron target with it, as it started
+them on Retest's own Chromium driver before.
+
+### What Retest adds to Playwright's launch
+
+Given a binary, Playwright adds none of these, so Retest does (`electron-launch.ts`):
+
+- **Its own environment.** This process's, with the variables the secrets and the AI judges read left out, and
+  `ELECTRON_RUN_AS_NODE`, Electron's five logging variables and `NODE_OPTIONS` too. Playwright would hand the app the
+  whole of `process.env`.
+- **A data folder.** A new one for each launch, removed once the app's processes are gone, or the `userDataDir` the
+  config names, which stays as the app left it.
+- **The sandbox on.** `chromiumSandbox: true`; Playwright turns Chromium's sandbox off on Linux unless asked.
+- **Chromium's fake keychain on macOS** (`--use-mock-keychain`), so the app's safe storage never reaches the login
+  keychain.
+- **Refusals before anything starts.** A binary whose files name no Electron release and which holds no Electron fuses
+  is not Electron. A build whose `EnableNodeCliInspectArguments` fuse is off cannot be launched this way, since
+  Playwright drives the app through its Node inspector, which that fuse closes. Each is refused by name, at once.
+- **A hold on the app's start.** Retest writes a small file of its own, in a folder only this user can open, and loads
+  it into the app's main process before the app's code (`-r`). It keeps the app from its `ready` until Retest listens to
+  its windows and has put lane B6's guard into the app's context, then Retest lets it go. So every window's first
+  document has the guard and is heard from its start: a dialog it shows as it loads is answered and told, and what the
+  app prints once it is ready reaches its log. It is modelled on the loader Playwright uses for its own Electron build,
+  which Playwright releases before Retest could listen; Retest's changes no switch of the app's Chromium and takes
+  Retest's own arguments out of the app's `process.argv`.
+- **Signals stay Retest's.** Playwright adds handlers for Ctrl-C, SIGTERM and SIGHUP for an Electron app whatever it is
+  asked, and its Ctrl-C handler ends the whole process with code 130. Retest takes the ones it added away after the
+  launch.
+- **The app's output** goes through the run's redactor into the app's log, from the moment the launch returns. What the
+  app printed before, while Playwright started it, Playwright keeps to itself; the log says so on its first line.
+
+### The two ports, and who can reach them
+
+Playwright starts the app with `--inspect=0` and `--remote-debugging-port=0`, so the app listens on two TCP ports where
+Retest's own driver used a private pipe. Measured by `tests/integration/driver-playwright-electron.test.ts` on macOS
+and Windows (Linux has no Electron run yet):
+
+- Both listen on `127.0.0.1` only, and neither answers on the machine's network address. Both close with the app.
+- **The Node inspector of the app's main process.** A program that knows its address can run any code in the main
+  process, with the app's rights. Retest adds `--inspect-publish-uid=stderr`: the address, which holds a random id, is
+  printed on the app's stderr, which only Retest's process reads, and the inspector's own lists answer 404. A program
+  without the address is refused, and on macOS another user of the machine got no address either.
+- **Chromium's debugging port.** It answers any program on the machine while the app runs, another user included
+  (measured as `nobody` on macOS), and its lists give the address of every window. Through it a program can read and
+  drive every window: what a page shows, what a test typed into a field, the app's storage. Nothing on Playwright's
+  launcher closes it: Playwright needs the port, and Retest found no switch of Chromium's that hides its lists. This is the weakening
+  the move to Playwright brings, against today's pipe.
+
+### Windows
+
+Each window is a page of this driver (`ElectronWindowPage`, `electron-page.ts`, a `PlaywrightPage`), so every look,
+action, dialog, file picker, download and record a page lane builds works in it. The app's first window is the test's
+page, given once; disposing it quits the app. `page.popup()` on a window takes the next window that belongs to it: one
+its document opens, judged by R8's window rule as a browser's popup is, or one the app's main process makes. Playwright
+tells of a window only once it has set it up, which can be after the next action began, so a main-process window is
+placed in time by the number Electron gives each window it makes (`electron-windows.ts`): it goes to a wait only when
+it was made after the first action since the wait began. A window made earlier, or on a timer while the test did
+nothing, stays the app's, unreachable, as today. Several windows of an app may wait at once.
+
+`goto` opens an address in a window, as on a browser's page (C-090); R1's origin rule, held in the runner, still decides
+where a secret is typed. Frames, made-up responses, console and network records and the recorder are the page lanes';
+they reach Electron windows as those lanes build them.
+
+### What stays out of a test's reach
+
+`electronApplication.evaluate`, `evaluateHandle`, `browserWindow` and `process`, and the app's native dialogs and
+menus: the runtime holds the `ElectronApplication`, and no member of the contract reaches it. Raw Playwright access stays
+refused for Electron this round. Retest itself reads, in the main process, its process id, its Electron and Chromium
+releases and user agent, the number of its newest window and of a window, and whether a window is in the default
+session; and it lets the app go from its hold. Nothing it runs there acts on the app.
+
+### Sign-in state, downloads, closing, records
+
+- A saved state is read from the app's default session (`context.storageState()`: cookies and each origin's storage)
+  and restored with `context.setStorageState()` where Playwright can; where it cannot, the page refuses it by name. The
+  runner still refuses a setup on an Electron app before it runs, which phase D changes (C-096).
+- Downloads are Playwright's (`acceptDownloads`): lane B3 saves each into the session's folder. A first window in a
+  session of its own, as a partition makes, refuses a wait for one by name, as today. Before a page names a folder, or
+  with none, a download lands in Playwright's own temporary folder of the launch, which Playwright removes as the app
+  quits; Retest's own driver refused it.
+- Closing is Playwright's `close()`, which asks the main process to quit, within Retest's close grace; then whatever is
+  left of the app is ended: its process group on macOS and Linux, and on Windows, where Playwright starts the app
+  through a shell, the shell's whole tree and the main process. Retest's data folder goes once they have.
+- `windows.json` records every window Playwright told of, with its opener, when it opened and closed, and the page of a
+  test it became; `browser.started` records the Electron and Chromium releases and the user agent the main process
+  gives, and the main process's id (on Windows not the shell's).
+
 ## Running it
 
 On GitHub: `gh workflow run ci.yml --ref <branch> -f ref=<branch> -f suite=integration -f platform=linux-x64 -f driver=playwright -f files="tests/integration/browser-navigation.test.ts"`.

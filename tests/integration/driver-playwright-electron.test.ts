@@ -365,6 +365,17 @@ test("a window an Electron window's document opens with window.open goes to the 
   assert.ok(wait.ok, 'the window came to the wait')
 })
 
+test('a first window in a session of its own refuses a wait for its downloads by name', { timeout: 120_000, skip: unverified }, async (t) => {
+  const folder = await scratchFolder(t, 'retest-b8-partition-')
+  const downloadsApp = join(repositoryRoot, 'fixtures/electron-downloads')
+  const app = await launched(t, launchOptions(folder, { appPath: downloadsApp, args: ['--files=http://127.0.0.1:9', '--partition=retest-b8'] }))
+  const downloads = join(folder, 'downloads')
+  mkdirSync(downloads)
+  const page = await app.newPage({ downloads }, defaultTimeouts.setup)
+  t.diagnostic(`log: ${readFileSync(join(folder, 'electron.log'), 'utf8')}`)
+  assert.equal(page.files?.downloadsRefused?.message, "The first window of the Electron app desk is in a session of its own, as a partition makes, and Retest sets where downloads go only in the app's default session, so it waited for none.")
+})
+
 test('goto opens an address in an Electron window, as on a browser page', { timeout: 120_000, skip: unverified }, async (t) => {
   const server = createServer((_request, response) => response.writeHead(200, { 'content-type': 'text/html' }).end('<!doctype html><title>Served</title><p data-testid="served">Served page</p>'))
   server.listen(0, '127.0.0.1')
