@@ -1,0 +1,254 @@
+import type { Infer } from '../../protocol/schema.ts'
+import { observedItemLimit } from '../../protocol/commands.ts'
+import { titleReadLimit } from '../../protocol/page-facts.ts'
+import { parse, s } from '../../protocol/schema.ts'
+
+// The look engine: one Playwright selector engine, registered with `contentScript`, so Playwright runs it in its own
+// world in each document, the world no script of the page can reach on Chromium, Firefox or WebKit (probe A1). Every
+// look of the driver goes through it, so nothing a page replaces in its own world, such as `document.querySelectorAll`
+// or `Element.prototype.getBoundingClientRect`, changes what a look reports.
+//
+// A look is one selector, and Playwright evaluates a selector in one synchronous call, so a look is one task of the
+// page. The recipe's own finders, Playwright's, run first; each element they keep reaches the engine as the root of a
+// `collect` part, which notes it. Then an `answer` part, joined by Playwright's `or()` and evaluated from the document,
+// reads every element noted for the same request, the page's address, its title and its change count, all in that same
+// task, and returns one element made for the answer and kept out of the document, whose text is the answer. Retest reads
+// that text with `textContent()`, which Playwright runs in its own world too. The answer element holds its text in a
+// child, so Playwright's own record of the call never quotes it.
+//
+// The engine also keeps, per document, the keys a keyed look gives elements (element identity), and a count of the
+// document's changes, which a look that waits for a change reads.
+
+/** The name the look engine is registered under. Only Retest's own selectors name it. */
+export const lookEngineName = 'retest-look'
+
+/**
+ * The engine's source, an expression Playwright evaluates once in its own world of each document. Retest's own limits
+ * are written into it; nothing a test or a page gives ever is.
+ */
+export const lookEngineSource = String.raw`(() => {
+  const limit = ${observedItemLimit}
+  const titleLimit = ${titleReadLimit}
+  const skipped = ['script', 'style', 'template', 'noscript']
+  const pending = new Map()
+  const keys = new WeakMap()
+  // Each document's keys start with a token of their own, so a key read in an earlier document names nothing here. No
+  // page can read a key, so the token needs only to differ from one document to the next.
+  const token = Math.random().toString(36).slice(2, 10) + Date.now().toString(36)
+  let keyCount = 0
+  let changes = 0
+  let watching = false
+  // The document's changes, counted once per task however much changed in it, from the first look at the document on.
+  const watch = () => {
+    if (watching) return
+    watching = true
+    new MutationObserver(() => { changes += 1 }).observe(document, { subtree: true, childList: true, attributes: true, characterData: true })
+  }
+  const keyOf = (element) => {
+    const kept = keys.get(element)
+    if (kept !== undefined) return kept
+    keyCount += 1
+    const key = token + '-' + keyCount
+    keys.set(element, key)
+    return key
+  }
+  const childrenOf = (node) => (node instanceof Element && node.shadowRoot ? [...node.childNodes, ...node.shadowRoot.childNodes] : [...node.childNodes])
+  // An element's text is that of its text nodes, outside script, style, template and noscript, then its open shadow
+  // root's, as the old drivers' looks read it.
+  const textOf = (element) => {
+    let text = ''
+    for (const child of childrenOf(element)) {
+      if (child.nodeType === Node.TEXT_NODE) text += child.data
+      else if (child instanceof Element && !skipped.includes(child.localName)) text += textOf(child)
+    }
+    return text
+  }
+  const isVisible = (element) => {
+    if (typeof element.checkVisibility === 'function' && !element.checkVisibility()) return false
+    if (getComputedStyle(element).visibility !== 'visible') return false
+    const box = element.getBoundingClientRect()
+    return box.width > 0 && box.height > 0
+  }
+  const parentOf = (node) => node.parentElement ?? (node.parentNode instanceof ShadowRoot ? node.parentNode.host : null)
+  // Disabled as toBeEnabled and toBeDisabled read it: a native control that is disabled, on its own or in a disabled
+  // fieldset, or the nearest aria-disabled on the element or an ancestor saying true, a shadow root's host included.
+  const isDisabled = (element) => {
+    if (element.matches(':disabled')) return true
+    for (let current = element; current instanceof Element; current = parentOf(current)) {
+      const value = current.getAttribute('aria-disabled')
+      if (value === 'true') return true
+      if (value === 'false') return false
+    }
+    return false
+  }
+  const checkableRoles = ['checkbox', 'switch', 'menuitemcheckbox', 'radio', 'menuitemradio']
+  const checkedOf = (element) => {
+    if (element instanceof HTMLInputElement && (element.type === 'checkbox' || element.type === 'radio')) return element.checked
+    const role = (element.getAttribute('role') ?? '').trim().split(/\s+/)[0]
+    return checkableRoles.includes(role) ? element.getAttribute('aria-checked') === 'true' : null
+  }
+  // An element as a failure names it: its tag, and its id, class and test id when it has them.
+  const describe = (element) => {
+    let text = '<' + element.localName
+    for (const name of ['id', 'class', 'data-testid']) {
+      const value = element.getAttribute(name)
+      if (value !== null) text += ' ' + name + '="' + value + '"'
+    }
+    return text + '>'
+  }
+  const cut = (text) => {
+    if (text.length <= titleLimit) return text
+    const code = text.charCodeAt(titleLimit - 1)
+    return text.slice(0, code >= 0xd800 && code <= 0xdbff ? titleLimit - 1 : titleLimit)
+  }
+  const isField = (element) => element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement || element instanceof HTMLSelectElement
+  // One group's matches as a look reads them: the first of them listed, and the one match's state when there is one.
+  const readOf = (found, flags) => {
+    const hidden = flags.includes('h')
+    const shown = (element) => !hidden && isVisible(element)
+    const items = found.slice(0, limit).map((element) => ({ text: textOf(element), visible: shown(element) }))
+    const read = { count: found.length, items, single: null }
+    if (flags.includes('k')) read.keys = found.slice(0, limit).map(keyOf)
+    if (found.length !== 1) return read
+    const element = found[0]
+    read.single = { visible: shown(element), text: textOf(element), value: isField(element) ? element.value : null, checked: checkedOf(element), enabled: !isDisabled(element) }
+    if (flags.includes('f')) read.frame = { isFrame: element instanceof HTMLIFrameElement || element instanceof HTMLFrameElement, element: describe(element), visible: isVisible(element) }
+    return read
+  }
+  const answerElement = (value) => {
+    const holder = document.createElement('div')
+    const text = document.createElement('b')
+    text.textContent = JSON.stringify(value)
+    holder.append(text)
+    return holder
+  }
+  const facts = () => {
+    const title = document.title
+    const href = location.href
+    return { href: cut(href), hrefLength: href.length, title: cut(title), titleLength: title.length, document: token, changes }
+  }
+  return {
+    queryAll(root, body) {
+      watch()
+      const [kind, request, part, flags] = body.split(':')
+      if (kind === 'c') {
+        let groups = pending.get(request)
+        if (groups === undefined) {
+          groups = new Map()
+          pending.set(request, groups)
+        }
+        const group = groups.get(part) ?? []
+        group.push(root)
+        groups.set(part, group)
+        return []
+      }
+      if (kind === 'a') {
+        const groups = pending.get(request) ?? new Map()
+        pending.delete(request)
+        const reads = []
+        for (let index = 0; index < Number(part); index += 1) reads.push(readOf(groups.get(String(index)) ?? [], flags ?? ''))
+        return [answerElement({ reads, page: facts() })]
+      }
+      if (kind === 'p') return keys.get(root) === request ? [root] : []
+      if (kind === 'n') return [answerElement({ reads: [], page: facts() })]
+      throw new Error('Retest asked its look engine for something it does not know')
+    },
+  }
+})()`
+
+/** The facts of a single match a frame's element is checked by: whether it holds a frame, as a failure names it, and whether it is shown. */
+const frameFactsSchema = s.object({ isFrame: s.boolean(), element: s.string(), visible: s.boolean() })
+
+const readSchema = s.object({
+  count: s.number({ integer: true, min: 0 }),
+  items: s.array(s.object({ text: s.string(), visible: s.boolean() })),
+  single: s.nullable(
+    s.object({
+      visible: s.boolean(),
+      text: s.string(),
+      value: s.nullable(s.string()),
+      checked: s.nullable(s.boolean()),
+      enabled: s.boolean(),
+    }),
+  ),
+  keys: s.optional(s.array(s.string())),
+  frame: s.optional(frameFactsSchema),
+})
+
+const answerSchema = s.object({
+  reads: s.array(readSchema),
+  page: s.object({
+    href: s.string(),
+    hrefLength: s.number({ integer: true, min: 0 }),
+    title: s.string(),
+    titleLength: s.number({ integer: true, min: 0 }),
+    document: s.string(),
+    changes: s.number({ integer: true, min: 0 }),
+  }),
+})
+
+/** One group's matches as the engine read them. */
+export type EngineRead = Infer<typeof readSchema>
+
+/** What one call of the engine answered: a read per group, and the document it ran in as it stood. */
+export type EngineAnswer = Infer<typeof answerSchema>
+
+/** What an answer reads besides each group: whether a look keys its elements, sees a hidden frame, or checks a frame. */
+export type AnswerFlags = { readonly keyed?: boolean; readonly frameHidden?: boolean; readonly frameCheck?: boolean }
+
+let requests = 0
+
+/** A name for one look's request, unique in this process, which the parts of that look's selector share. */
+export function newRequest(): string {
+  requests += 1
+  return `r${requests}`
+}
+
+/**
+ * The selector part that notes each element the selector before it kept, in group `group` of `request`.
+ *
+ * @example collectPart('r1', 0) // 'retest-look=c:r1:0'
+ */
+export function collectPart(request: string, group: number): string {
+  return `${lookEngineName}=c:${request}:${group}`
+}
+
+/**
+ * The selector that answers `request`, read from the document: `groups` groups, each as `collectPart` noted it.
+ *
+ * @example answerPart('r1', 1, { keyed: true }) // 'retest-look=a:r1:1:k'
+ */
+export function answerPart(request: string, groups: number, flags: AnswerFlags = {}): string {
+  const letters = `${flags.keyed === true ? 'k' : ''}${flags.frameHidden === true ? 'h' : ''}${flags.frameCheck === true ? 'f' : ''}`
+  return `${lookEngineName}=a:${request}:${groups}:${letters}`
+}
+
+/**
+ * The selector part that keeps an element only when it is the node a keyed look gave `key`, in this document.
+ *
+ * @example pinPart('0f3a-2') // 'retest-look=p:0f3a-2'
+ */
+export function pinPart(key: string): string {
+  return `${lookEngineName}=p:${key}`
+}
+
+/** The selector that answers with the document's address, title and change count alone. */
+export const changesPart = `${lookEngineName}=n`
+
+/**
+ * The engine's answer as its element's text gives it, or an error that says the text is not Retest's engine answering,
+ * since only Retest's own engine writes it.
+ */
+export function readAnswer(text: string | null, groups: number): EngineAnswer {
+  if (text === null) throw new Error('The look engine answered with no text')
+  let value: unknown
+  try {
+    value = JSON.parse(text)
+  } catch {
+    throw new Error('The look engine answered with text that is not JSON')
+  }
+  const read = parse(answerSchema, value)
+  if (!read.ok) throw new Error(`The look engine answered a look Retest cannot read: ${read.issues.map((issue) => `${issue.path} ${issue.message}`).join('; ')}`)
+  if (read.value.reads.length !== groups) throw new Error(`The look engine answered ${read.value.reads.length} reads for ${groups} groups`)
+  return read.value
+}

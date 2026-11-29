@@ -53,6 +53,10 @@ class Written implements Matches<Written> {
     return this.#then(`nth(${index})`)
   }
 
+  contentFrame(): Written {
+    return this.#then('contentFrame()')
+  }
+
   #then(call: string): Written {
     return new Written(`${this.calls}.${call}`)
   }
@@ -143,11 +147,18 @@ describe('a recipe the translation refuses', () => {
     assert.equal(exact.ok ? 'built' : exact.failure.class, 'usage')
   })
 
-  test('one inside a frame is not built yet, and says so by name', () => {
-    const located = locateIn(page, { by: 'text', text: 'Pay', frame: [{ by: 'css', selector: 'iframe#pay' }] })
-    assert.equal(located.ok, false)
-    if (located.ok) return
-    assert.equal(located.failure.class, 'unsupported')
-    assert.equal(located.failure.message, "A locator inside a frame, frame(locator('iframe#pay')).getByText('Pay'), is not built yet on the Playwright driver.")
+})
+
+describe('a recipe inside frames', () => {
+  test("its steps look in the frame its path's last element holds, each frame found inside the one before", () => {
+    const located = locateIn(page, { by: 'text', text: 'Pay', frame: [{ by: 'css', selector: 'iframe#pay' }, { by: 'testId', value: 'card', within: [{ by: 'css', selector: 'form' }] }] })
+    assert.ok(located.ok)
+    assert.equal(located.locator.calls, "page.locator('iframe#pay').contentFrame().locator('form').getByTestId('card').contentFrame().getByText('Pay', { exact: true })")
+  })
+
+  test("a frame's element is found by the recipe's own rules, its dialect included", () => {
+    const located = locateIn(page, { by: 'text', text: 'Pay', dialect: 'playwright', frame: [{ by: 'role', role: 'region', name: 'Payment' }] })
+    assert.ok(located.ok)
+    assert.equal(located.locator.calls, "page.getByRole('region', { name: 'Payment', exact: false }).contentFrame().getByText('Pay', { exact: false })")
   })
 })

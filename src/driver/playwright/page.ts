@@ -1,10 +1,11 @@
-import type { BrowserCommand, DispatchedCommand, FilesCapability, PageNavigation, PageReading, RequestResult, SessionIdentity, SessionOwner, TextQuery, WebSession } from '../../browser/contract.ts'
+import type { BrowserCommand, DispatchedCommand, ElementIdentity, FilesCapability, KeyedReading, PageNavigation, PageReading, RequestResult, SessionIdentity, SessionOwner, TextQuery, WebSession } from '../../browser/contract.ts'
 import type { DialogArming, UnwaitedDialog } from '../../browser/dialogs.ts'
 import type { PopupArming, PopupWaitOptions } from '../../browser/popups.ts'
 import type { RouteRefusal, RouteRemoval } from '../../browser/routes.ts'
 import type { TakenPicture } from '../../browser/screenshot.ts'
 import type { DiagnosticCollection } from '../../diagnostics/observations.ts'
 import type { CommandResult } from '../../protocol/commands.ts'
+import type { LocatorRecipe } from '../../protocol/locator.ts'
 import type { StorageState } from '../../protocol/storage-state.ts'
 import type { OpenedPage, PageOpener } from './runtime.ts'
 import type { PageSession } from './session.ts'
@@ -19,7 +20,8 @@ import { click, fill, notBuiltAction } from './actions.ts'
 import { Call } from './call.ts'
 import { observeLayout, screenshot, takePicture } from './capture.ts'
 import { connectionEnded, failureFromPlaywright } from './errors.ts'
-import { observe, observePage } from './finders.ts'
+import { dispatchPinned } from './finders-identity.ts'
+import { observe, observePage, readElements } from './finders.ts'
 import { addRoute, collectDiagnostics, networkRefusal, onRouteRefused, removeRoute } from './network.ts'
 import { eventContextOptions, PageEvents, withOpenedDuring } from './page-events.ts'
 import { captureState, disposePage, goto, history, NavigationTracker, PageLoss, readPage, runtimeRefusal } from './runtime.ts'
@@ -41,7 +43,7 @@ export const pageOpener: PageOpener = {
 const ownerParts = ['runId', 'testId', 'attemptId', 'app'] as const
 
 /** One page in a browser context of its own, on the Playwright driver. */
-export class PlaywrightPage implements WebSession {
+export class PlaywrightPage implements WebSession, ElementIdentity {
   readonly #session: PageSession
   readonly #navigation: NavigationTracker
   readonly #loss: PageLoss
@@ -95,6 +97,16 @@ export class PlaywrightPage implements WebSession {
     const result = await this.#execute(command, call, described)
     const opened = during()
     return { result: opened === undefined ? result : withOpenedDuring(result, opened, described, call.inputSent), input: call.input }
+  }
+
+  /** Element identity's keyed read (lane B1, finders.ts). */
+  readElements(locators: readonly LocatorRecipe[], timeoutMs: number, signal?: AbortSignal): Promise<KeyedReading> {
+    return readElements(this.#session, locators, timeoutMs, signal)
+  }
+
+  /** Element identity's pinned dispatch (lane B1, finders-identity.ts): `dispatch`, acting on the node `key` names or on none. */
+  dispatchTo(command: BrowserCommand, key: string, timeoutMs: number, signal?: AbortSignal, commandToken?: number): Promise<DispatchedCommand> {
+    return dispatchPinned(command, key, () => this.dispatch(command, timeoutMs, signal, commandToken))
   }
 
   screenshot(timeoutMs: number): Promise<Uint8Array> {

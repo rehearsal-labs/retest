@@ -1,33 +1,38 @@
-import type { BrowserCommand } from '../../browser/contract.ts'
+import type { BrowserCommand, KeyedRead, KeyedReading } from '../../browser/contract.ts'
 import type { CommandResult, Observation, PageLookPart, PageObservation } from '../../protocol/commands.ts'
 import type { Failure } from '../../protocol/failures.ts'
-import type { EmptyStep, LocatorDialect, LocatorRecipe, LocatorStep, TextMatch } from '../../protocol/locator.ts'
+import type { LocatorDialect, LocatorRecipe, LocatorStep, TextMatch } from '../../protocol/locator.ts'
 import type { PageFacts } from '../../protocol/page-facts.ts'
-import type { Call } from './call.ts'
+import type { EngineAnswer, EngineRead } from './finders-engine.ts'
+import type { LookTarget } from './finders-look.ts'
 import type { Locator } from './library.ts'
-import type { FinderScope, LocatedStep } from './locators.ts'
+import type { FinderScope, Located, LocatedStep, Matches } from './locators.ts'
 import type { PageSession } from './session.ts'
-import { pageFactsOf } from '../../browser/document-facts.ts'
 import { originAndPath } from '../../browser/page-url.ts'
 import { observedItemLimit } from '../../protocol/commands.ts'
-import { describeLocator } from '../../protocol/locator.ts'
+import { errorMessage } from '../../protocol/failures.ts'
+import { describeLocator, frameLocator, sameFramePath } from '../../protocol/locator.ts'
 import { titleReadLimit } from '../../protocol/page-facts.ts'
-import { parse, s } from '../../protocol/schema.ts'
 import { isWebUrl } from '../../protocol/url.ts'
-import { isBetweenDocuments } from './errors.ts'
-import { locate } from './locators.ts'
-import { notBuilt } from './not-built.ts'
+import { Call } from './call.ts'
+import { connectionEnded, failureFromPlaywright, isBetweenDocuments, Refusal } from './errors.ts'
+import { changeCountOf, noteChanges, waitAfter } from './finders-changes.ts'
+import { movedRefusal, pinnedKey } from './finders-identity.ts'
+import { enterFrames, firstEmptyStep, lookOnce, pageOfAnswer, unreadableSelector } from './finders-look.ts'
+import { buildSteps, locate } from './locators.ts'
 
 // Lane B1, looks and finders: how one step of a recipe becomes a Playwright finder, frames, shadow roots, whole-text
-// matching (R9), element identity, and the looks themselves. The foundation built the finders for every step kind and
-// the look for one locator and for the page. Frames, the change count a look can wait on, and element identity are this
-// lane's to build; element identity's two members, readElements and dispatchTo, are left off the page until then, so the
-// agent sessions take the path they take on a driver without it.
+// matching (R9), element identity, and the looks themselves.
 //
-// A look reads the page in one call, as the old drivers do, so the count, the text and the page's address all come from
-// the same moment. The call runs through Locator.evaluateAll, which runs in the page's own world, where the page's
-// scripts could change what Retest reads. The old Chromium driver reads in a world of its own. Probe A1 says where a
-// look can run apart from the page on each engine; moving it there is this lane's.
+// Finding is Playwright's: each step is one of Playwright's own finders, which look through open shadow roots on every
+// engine, and a frame on a recipe's path is Playwright's `contentFrame()`. Names and text match whole and case-sensitive
+// unless the recipe says `exact: false` (R9), so every finder that takes text is given `exact`.
+//
+// A look reads the page once, in Playwright's own world, through Retest's look engine (finders-engine.ts): the count,
+// each match's text and visibility, the one match's state and the page's address and title all come from one task of
+// the page, and nothing the page replaces in its own world changes them. A look answers at once with the matches as
+// they are now. It never waits for an element and never picks one of several; while the main frame is on its way to
+// another document it reads nothing, and a read that a navigation began or ended during is read again.
 
 /** How long a look waits between two tries while the page is between two documents. */
 const retryPauseMs = 20
@@ -60,12 +65,16 @@ export function stepFinder<L>(scope: FinderScope<L>, step: LocatorStep, dialect:
 }
 
 /**
- * Where a recipe's steps look: the page itself, or for a recipe with `frame`, the frame it names. Frames are not built
- * yet, so a recipe inside one is refused by name.
+ * Where a recipe's steps look: the page itself, or for a recipe with `frame`, the frame its path names, each frame
+ * found by its element's recipe inside the frame before it and entered as Playwright's `contentFrame()`. Building it
+ * asks the page nothing; a look checks each frame's element as it goes (`enterFrames`).
+ *
+ * @example frameScope(page, { by: 'text', text: 'Pay', frame: [{ by: 'css', selector: 'iframe#pay' }] }).scope // page.locator('iframe#pay').contentFrame()
  */
-export function frameScope<L>(scope: FinderScope<L>, recipe: LocatorRecipe): { readonly ok: true; readonly scope: FinderScope<L> } | { readonly ok: false; readonly failure: Failure } {
-  if (recipe.frame !== undefined && recipe.frame.length > 0) return { ok: false, failure: notBuilt(`A locator inside a frame, ${describeLocator(recipe)},`) }
-  return { ok: true, scope }
+export function frameScope<L extends Matches<L>>(scope: FinderScope<L>, recipe: LocatorRecipe): { readonly ok: true; readonly scope: FinderScope<L> } | { readonly ok: false; readonly failure: Failure } {
+  let within = scope
+  for (const frame of recipe.frame ?? []) within = buildSteps(within, frameLocator(frame, recipe)).locator.contentFrame()
+  return { ok: true, scope: within }
 }
 
 // A string is matched by `exact`, a pattern by its own flags.
@@ -83,90 +92,41 @@ function exactOf(exact: boolean | undefined, dialect: LocatorDialect | undefined
   return dialect === 'playwright' ? exact === true : exact !== false
 }
 
-// The look as the page answers it: the matches' count and first items, one match's state, and the page it read.
-const lookSchema = s.object({
-  count: s.number({ integer: true, min: 0 }),
-  items: s.array(s.object({ text: s.string(), visible: s.boolean() })),
-  single: s.nullable(
-    s.object({
-      visible: s.boolean(),
-      text: s.string(),
-      value: s.nullable(s.string()),
-      checked: s.nullable(s.boolean()),
-      enabled: s.boolean(),
-    }),
-  ),
-  href: s.string(),
-  title: s.string(),
-})
+/**
+ * One look at a locator's matches, as the page answered it in one task, the page it read, and, for a look at the page's
+ * own document, the page's change count as the look began.
+ */
+export type Look = { readonly observation: Observation; readonly page: PageFacts; readonly changes?: number }
 
-/** One look at a locator's matches, as the page answered it in one call, and the page it read. */
-export type Look = { readonly observation: Observation; readonly page: PageFacts }
+/** One recipe a look reads, located. */
+type Read = { readonly located: Extract<Located, { ok: true }>; readonly recipe: LocatorRecipe }
 
-// The look's function, which runs in the page. Retest compiles without the DOM's types, so it is text, as the old
-// drivers' page scripts are. It reads what the old Chromium driver's look reads, in the same way: an element's text is
-// that of its text nodes, outside script, style, template and noscript, then its open shadow root's.
-const lookSource = String.raw`
-  const { limit, titleLimit } = options
-  const skipped = ['script', 'style', 'template', 'noscript']
-  const childrenOf = (node) => (node instanceof Element && node.shadowRoot ? [...node.childNodes, ...node.shadowRoot.childNodes] : [...node.childNodes])
-  const textOf = (element) => {
-    let text = ''
-    for (const child of childrenOf(element)) {
-      if (child.nodeType === Node.TEXT_NODE) text += child.data
-      else if (child instanceof Element && !skipped.includes(child.localName)) text += textOf(child)
-    }
-    return text
-  }
-  const isVisible = (element) => {
-    if (typeof element.checkVisibility === 'function' && !element.checkVisibility()) return false
-    if (getComputedStyle(element).visibility !== 'visible') return false
-    const box = element.getBoundingClientRect()
-    return box.width > 0 && box.height > 0
-  }
-  const parentOf = (node) => node.parentElement ?? (node.parentNode instanceof ShadowRoot ? node.parentNode.host : null)
-  const isDisabled = (element) => {
-    if (element.matches(':disabled')) return true
-    for (let current = element; current instanceof Element; current = parentOf(current)) {
-      const value = current.getAttribute('aria-disabled')
-      if (value === 'true') return true
-      if (value === 'false') return false
-    }
-    return false
-  }
-  const checkableRoles = ['checkbox', 'switch', 'menuitemcheckbox', 'radio', 'menuitemradio']
-  const checkedOf = (element) => {
-    if (element instanceof HTMLInputElement && (element.type === 'checkbox' || element.type === 'radio')) return element.checked
-    const role = (element.getAttribute('role') ?? '').trim().split(/\s+/)[0]
-    return checkableRoles.includes(role) ? element.getAttribute('aria-checked') === 'true' : null
-  }
-  const cut = (text) => {
-    if (text.length <= titleLimit) return text
-    const code = text.charCodeAt(titleLimit - 1)
-    return text.slice(0, code >= 0xd800 && code <= 0xdbff ? titleLimit - 1 : titleLimit)
-  }
-  const items = elements.slice(0, limit).map((element) => ({ text: textOf(element), visible: isVisible(element) }))
-  const facts = { href: location.href, title: cut(document.title) }
-  if (elements.length !== 1) return { count: elements.length, items, single: null, ...facts }
-  const element = elements[0]
-  const isField = element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement || element instanceof HTMLSelectElement
-  const single = { visible: isVisible(element), text: textOf(element), value: isField ? element.value : null, checked: checkedOf(element), enabled: !isDisabled(element) }
-  return { count: 1, items, single, ...facts }
-`
-
-type LookOptions = { readonly limit: number; readonly titleLimit: number }
-type PageFunction = (elements: unknown[], options: LookOptions) => unknown
-
-// Made once from its text. Playwright sends a function's own text to the page and calls it there with the matches.
-const lookFunction = new Function('elements', 'options', lookSource) as PageFunction
+/** What one look at several recipes read: an observation and keys for each, the page, and its change count. */
+type Looked = { readonly reads: readonly { readonly observation: Observation; readonly keys: readonly string[] }[]; readonly page: PageFacts; readonly changes?: number }
 
 /**
- * Reads a located recipe's matches once, in one call of the page, with the page's address and title from the same
- * moment. Waits only while the main frame is between two documents, within the call's time; a page still opening one
- * when the time runs out fails as a timeout that says so, and nothing was read.
+ * Reads a located recipe's matches once, in one task of the page, with the page's address and title. Waits only while
+ * the main frame is between two documents, within the call's time; a page still opening one when the time runs out
+ * fails as a timeout that says so, and nothing was read. Inside a pinned command, a single match that is not the pinned
+ * node refuses the command at once (`dispatchPinned`). A frame's element that matches several elements or holds no
+ * frame, and a CSS selector the page cannot read, refuse the command at once, through the error it throws.
  */
 export async function readLook(session: PageSession, located: { readonly locator: Locator; readonly steps: readonly LocatedStep[] }, recipe: LocatorRecipe, call: Call): Promise<{ readonly ok: true; readonly look: Look } | { readonly ok: false; readonly failure: Failure }> {
-  const described = `read ${describeLocator(recipe)}`
+  const pinned = pinnedKey(recipe)
+  const looked = await lookAt(session, [{ located: { ok: true, ...located }, recipe }], pinned !== undefined, `read ${describeLocator(recipe)}`, call)
+  if (!looked.ok) return looked
+  const [read] = looked.value.reads
+  if (read === undefined) throw new Error('A look answered no read for its locator')
+  if (pinned !== undefined && read.observation.count === 1 && read.keys[0] !== pinned) throw movedRefusal()
+  const { page, changes } = looked.value
+  return { ok: true, look: { observation: read.observation, page, ...(changes === undefined ? {} : { changes }) } }
+}
+
+// One look at every recipe of `reads`, which share their frames, as `readLook` reads one: keyed when `keyed`.
+async function lookAt(session: PageSession, reads: readonly Read[], keyed: boolean, described: string, call: Call): Promise<{ readonly ok: true; readonly value: Looked } | { readonly ok: false; readonly failure: Failure }> {
+  const [first] = reads
+  if (first === undefined) throw new Error('A look reads at least one locator')
+  const framed = (first.recipe.frame ?? []).length > 0
   for (;;) {
     const opening = session.navigation.opening()
     if (opening !== undefined) {
@@ -174,81 +134,179 @@ export async function readLook(session: PageSession, located: { readonly locator
       await call.pause(retryPauseMs)
       continue
     }
+    let navigated = false
+    const stopListening = session.navigation.onNavigation(() => {
+      navigated = true
+    })
+    let value: Looked
     try {
-      const answer = await call.within(located.locator.evaluateAll(lookFunction, { limit: observedItemLimit, titleLimit: titleReadLimit }))
-      const read = parse(lookSchema, answer)
-      if (!read.ok) throw new Error(`The page answered a look Retest cannot read: ${read.issues.map((issue) => `${issue.path} ${issue.message}`).join('; ')}`)
-      const { count, items, single, href, title } = read.value
-      const empty = count === 0 ? await firstEmptyStep(located.steps, call) : undefined
-      const emptyStep = empty === undefined ? {} : { emptyStep: empty }
-      const observation: Observation = {
-        count,
-        visible: single?.visible ?? null,
-        text: single?.text ?? null,
-        value: single?.value ?? null,
-        checked: single?.checked ?? null,
-        enabled: single?.enabled ?? null,
-        items,
-        itemsTruncated: count > observedItemLimit,
-        ...emptyStep,
-      }
-      return { ok: true, look: { observation, page: pageFactsOf({ href, title }) } }
+      value = await readOnce(session, reads, framed, keyed, call)
     } catch (error) {
+      stopListening()
+      if (error instanceof Refusal) throw error
+      const refused = await unreadableSelector(session.page, reads.map((read) => read.recipe), error, call)
+      if (refused !== undefined) throw refused
       // A document that commits while the look runs takes the page's world with it; the look tries again in the new one.
       if (!isBetweenDocuments(error) || call.deadline.reached) throw error
       await call.pause(retryPauseMs)
+      continue
     }
+    stopListening()
+    // A navigation that began or committed while the look ran may have let it read the document being left.
+    if (session.navigation.opening() !== undefined) continue
+    if (navigated && !call.deadline.reached) continue
+    return { ok: true, value }
   }
+}
+
+async function readOnce(session: PageSession, reads: readonly Read[], framed: boolean, keyed: boolean, call: Call): Promise<Looked> {
+  const [first] = reads
+  if (first === undefined) throw new Error('A look reads at least one locator')
+  let scope: FinderScope<Locator> = session.page
+  let hidden = false
+  let page: PageFacts | undefined
+  if (framed) {
+    const path = await enterFrames(session.page, first.recipe, call)
+    if (!path.found) {
+      const unseen = (): { observation: Observation; keys: string[] } => ({ observation: { ...emptyObservation(), emptyStep: path.empty }, keys: [] })
+      return { reads: reads.map(unseen), page: path.page ?? (await pageFacts(session, call)) }
+    }
+    scope = path.scope
+    hidden = path.hidden
+    page = path.page
+  }
+  const targets: LookTarget[] = reads.map(({ located }) => ({ kept: located.steps.at(-1)?.kept ?? located.locator, steps: located.steps }))
+  const answer = await lookOnce(scope, targets, { keyed, frameHidden: hidden }, call)
+  const observed: { observation: Observation; keys: readonly string[] }[] = []
+  for (const [index, read] of answer.reads.entries()) {
+    const target = targets[index]
+    if (target === undefined) throw new Error('The look engine answered a read for no locator')
+    const empty = read.count === 0 ? await firstEmptyStep(target.steps, call) : undefined
+    observed.push({ observation: observationOf(read, empty === undefined ? {} : { emptyStep: empty }), keys: read.keys ?? [] })
+  }
+  if (framed) return { reads: observed, page: page ?? (await pageFacts(session, call)) }
+  return { reads: observed, page: pageOfAnswer(answer), changes: noteChanges(session, answer) }
+}
+
+function observationOf(read: EngineRead, empty: Pick<Observation, 'emptyStep'>): Observation {
+  const { count, items, single } = read
+  return {
+    count,
+    visible: single?.visible ?? null,
+    text: single?.text ?? null,
+    value: single?.value ?? null,
+    checked: single?.checked ?? null,
+    enabled: single?.enabled ?? null,
+    items,
+    itemsTruncated: count > observedItemLimit,
+    ...empty,
+  }
+}
+
+function emptyObservation(): Observation {
+  return { count: 0, visible: null, text: null, value: null, checked: null, enabled: null, items: [], itemsTruncated: false }
+}
+
+// The page's own address and title, as the look engine reads them in the page's document.
+async function pageFacts(session: PageSession, call: Call): Promise<PageFacts> {
+  return pageOfAnswer(await pageAnswer(session, call))
+}
+
+async function pageAnswer(session: PageSession, call: Call): Promise<EngineAnswer> {
+  return lookOnce(session.page, [], {}, call)
 }
 
 /** `observe`: one look at a locator, after the wait `after` asks for. */
 export async function observe(session: PageSession, command: Extract<BrowserCommand, { kind: 'observe' }>, call: Call): Promise<CommandResult> {
   const located = locate(session.page, command.locator)
   if (!located.ok) return located
-  const waitedMs = await waitAfter(command.after, call)
+  const waitedMs = await waitAfter(session, command.after, call)
   const read = await readLook(session, located, command.locator, call)
   if (!read.ok) return read
-  return { ok: true, kind: 'observe', observation: read.look.observation, page: read.look.page, ...(waitedMs > 0 ? { waitedMs } : {}) }
+  const { observation, page, changes } = read.look
+  return { ok: true, kind: 'observe', observation, page, ...(changes === undefined ? {} : { changes }), ...(waitedMs > 0 ? { waitedMs } : {}) }
 }
 
 /**
  * `observePage`: the page's whole address and its title, as the page has them, each read up to `titleReadLimit` code
- * units; the title is null while another document is on its way.
+ * units, in Playwright's own world in one task; the title is null while another document is on its way, and the
+ * address is then the one the main frame last committed.
  */
 export async function observePage(session: PageSession, command: Extract<BrowserCommand, { kind: 'observePage' }>, call: Call): Promise<CommandResult> {
-  const waitedMs = await waitAfter(command.after, call)
-  const href = session.page.url()
-  const opening = session.navigation.opening() !== undefined
-  const title = opening ? null : await call.within(session.page.title())
-  const cut: PageLookPart[] = [...(href.length > titleReadLimit ? ['url' as const] : []), ...(title !== null && title.length > titleReadLimit ? ['title' as const] : [])]
-  const observation: PageObservation = { url: href.slice(0, titleReadLimit), title: title === null ? null : title.slice(0, titleReadLimit), ...(cut.length === 0 ? {} : { cut }) }
+  const waitedMs = await waitAfter(session, command.after, call)
+  const read = await readPageLook(session, call)
+  const { href, hrefLength, title, titleLength } = read
+  const cut: PageLookPart[] = [...(hrefLength > titleReadLimit ? ['url' as const] : []), ...(title !== null && titleLength > titleReadLimit ? ['title' as const] : [])]
+  const observation: PageObservation = { url: href, title, ...(cut.length === 0 ? {} : { cut }) }
   const base = session.baseUrl === undefined ? null : URL.parse(session.baseUrl)
   const baseUrl = base === null || !isWebUrl(base) ? {} : { baseUrl: originAndPath(base) }
   const address = URL.parse(href)
-  const shown = title === null || title === '' ? {} : { title: title.slice(0, titleReadLimit) }
+  const shown = title === null || title === '' ? {} : { title }
   const page = address === null ? {} : { page: { url: originAndPath(address), ...shown } }
-  return { ok: true, kind: 'observePage', observation, ...baseUrl, ...(waitedMs > 0 ? { waitedMs } : {}), ...page }
+  const changes = changeCountOf(session).total
+  return { ok: true, kind: 'observePage', observation, ...baseUrl, changes, ...(waitedMs > 0 ? { waitedMs } : {}), ...page }
 }
 
-// A look that first waits for the page to change. This driver counts no changes yet, so it waits the time `after` gives
-// in full, within the look's own time, and says how long.
-async function waitAfter(after: { readonly changes: number; readonly waitMs: number } | undefined, call: Call): Promise<number> {
-  if (after === undefined || after.waitMs <= 0) return 0
-  const started = performance.now()
-  await call.pause(after.waitMs)
-  return Math.round(performance.now() - started)
-}
+type PageLook = { readonly href: string; readonly hrefLength: number; readonly title: string | null; readonly titleLength: number }
 
-// The first step of a recipe that kept no element, and how many it matched before its pick; none when that is the last
-// step and it matched nothing, which the count of none already says, as the old drivers' looks leave it out.
-async function firstEmptyStep(steps: readonly LocatedStep[], call: Call): Promise<EmptyStep | undefined> {
-  for (const [index, step] of steps.entries()) {
-    const kept = await call.within(step.kept.count())
-    if (kept > 0) continue
-    const matched = step.pick === undefined ? 0 : await call.within(step.matched.count())
-    return index === steps.length - 1 && matched === 0 ? undefined : { step: index, matched }
+// The page's address and title from the look engine, or, while another document is on its way, the address the main
+// frame last committed and no title. A read a document took away is read again in the next.
+async function readPageLook(session: PageSession, call: Call): Promise<PageLook> {
+  for (;;) {
+    if (session.navigation.opening() !== undefined) {
+      const href = session.page.url()
+      return { href: href.slice(0, titleReadLimit), hrefLength: href.length, title: null, titleLength: 0 }
+    }
+    try {
+      const answer = await pageAnswer(session, call)
+      noteChanges(session, answer)
+      if (session.navigation.opening() !== undefined) continue
+      const { href, hrefLength, title, titleLength } = answer.page
+      return { href, hrefLength, title, titleLength }
+    } catch (error) {
+      if (!isBetweenDocuments(error) || call.deadline.reached) throw error
+      await call.pause(retryPauseMs)
+    }
   }
-  return undefined
+}
+
+/**
+ * Element identity's keyed read: each locator's matches read as `observe` reads them, all in one task of the document
+ * their frames lead to, and each element listed given the key the look engine keeps for that node in that document.
+ * Locators in different frames are refused, since one task reads one document. Sends no input, and never throws for a
+ * page problem: the answer carries the failure.
+ */
+export async function readElements(session: PageSession, locators: readonly LocatorRecipe[], timeoutMs: number, signal?: AbortSignal): Promise<KeyedReading> {
+  const described = `read ${locators.map((locator) => describeLocator(locator)).join(' and ')}`
+  let call: Call
+  try {
+    call = new Call({ timeoutMs, signal })
+  } catch (error) {
+    return { ok: false, failure: { class: 'usage', message: `Could not ${described}: ${errorMessage(error)}` } }
+  }
+  try {
+    await session.navigation.settleTitles(call.deadline)
+    signal?.throwIfAborted()
+    const lost = session.lost()
+    if (lost !== undefined) return { ok: false, failure: connectionEnded(described, false, lost) }
+    const [first, ...rest] = locators
+    if (first === undefined) return { ok: false, failure: { class: 'usage', message: 'A keyed read reads at least one locator.' } }
+    if (!rest.every((locator) => sameFramePath(locator.frame, first.frame))) {
+      return { ok: false, failure: { class: 'usage', message: `Could not ${described}: its locators are in different frames, and Retest reads them together in one document only.` } }
+    }
+    const reads: Read[] = []
+    for (const recipe of locators) {
+      const located = locate(session.page, recipe)
+      if (!located.ok) return located
+      reads.push({ located, recipe })
+    }
+    const looked = await lookAt(session, reads, true, described, call)
+    if (!looked.ok) return looked
+    const keyedReads: KeyedRead[] = looked.value.reads.map(({ observation, keys }) => ({ observation, keys }))
+    return { ok: true, reads: keyedReads, page: looked.value.page }
+  } catch (error) {
+    return { ok: false, failure: failureFromPlaywright(error, { command: described, timeoutMs, inputSent: false, lost: session.lost(), signal }) }
+  }
 }
 
 function unreadWhileOpening(command: string, opening: string, call: Call): Failure {

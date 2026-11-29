@@ -1,0 +1,148 @@
+import type { Failure } from '../../protocol/failures.ts'
+import type { EmptyStep, LocatorRecipe, LocatorStep } from '../../protocol/locator.ts'
+import type { PageFacts } from '../../protocol/page-facts.ts'
+import type { Call } from './call.ts'
+import type { AnswerFlags, EngineAnswer } from './finders-engine.ts'
+import type { Locator, Page } from './library.ts'
+import type { FinderScope, LocatedStep } from './locators.ts'
+import { pageFactsOf } from '../../browser/document-facts.ts'
+import { describeFrames, describeStep, everyStep, frameLocator, stringLiteral } from '../../protocol/locator.ts'
+import { Refusal } from './errors.ts'
+import { answerPart, collectPart, newRequest, readAnswer } from './finders-engine.ts'
+import { buildSteps } from './locators.ts'
+
+// How a look reaches the page: the look engine's one call for a set of located recipes, the frames on a recipe's path
+// found one document at a time, and the refusals a look makes before it reads anything. Every call here runs in
+// Playwright's own world (finders-engine.ts); nothing evaluates in the page's world.
+
+/** A recipe's elements as Playwright locates them: the last step's locator before any pin, and every step. */
+export type LookTarget = { readonly kept: Locator; readonly steps: readonly LocatedStep[] }
+
+/**
+ * One call of the look engine: each target's elements noted in a group of its own, then every group read, with the
+ * document's address, title and change count, in the same task of the page. `scope` is where the targets' steps start,
+ * the page or a frame, whose document the answer reads.
+ */
+export async function lookOnce(scope: FinderScope<Locator>, targets: readonly LookTarget[], flags: AnswerFlags, call: Call): Promise<EngineAnswer> {
+  const request = newRequest()
+  const answer = scope.locator(answerPart(request, targets.length, flags))
+  const collectors = targets.map((target, group) => target.kept.locator(collectPart(request, group)))
+  // Playwright evaluates `a.or(b)` as a's parts, then b from the document, in one call: so each group is noted before
+  // the answer reads it.
+  const [first, ...rest] = collectors
+  const joined = first === undefined ? answer : [...rest, answer].reduce((left, right) => left.or(right), first)
+  const text = await call.within(joined.textContent({ timeout: call.deadline.commandTimeoutMs }))
+  return readAnswer(text, targets.length)
+}
+
+/** A page's address and title as a look's answer read them. */
+export function pageOfAnswer(answer: EngineAnswer): PageFacts {
+  return pageFactsOf({ href: answer.page.href, title: answer.page.title })
+}
+
+/**
+ * The frames on a recipe's path, entered one document at a time from the page: the scope its own steps look in, and
+ * whether a frame on the way is hidden, so that nothing inside it reads as shown; or, when one of the frames is not
+ * there, which one, as the empty step a look reports. `page` is the page's own address and title, read in the page's
+ * document with the first frame's element. A frame's element that matches several elements, or one that holds no frame,
+ * is refused at once, by a `Refusal` the command words.
+ */
+export type FramePath =
+  | { readonly found: true; readonly scope: FinderScope<Locator>; readonly hidden: boolean; readonly page: PageFacts | undefined }
+  | { readonly found: false; readonly empty: EmptyStep; readonly page: PageFacts | undefined }
+
+export async function enterFrames(page: Page, recipe: LocatorRecipe, call: Call): Promise<FramePath> {
+  const path = recipe.frame ?? []
+  let scope: FinderScope<Locator> = page
+  let hidden = false
+  let shownPage: PageFacts | undefined
+  for (const [place, frame] of path.entries()) {
+    const built = buildSteps(scope, frameLocator(frame, recipe))
+    const answer = await lookOnce(scope, [{ kept: built.locator, steps: built.steps }], { frameCheck: true }, call)
+    if (place === 0) shownPage = pageOfAnswer(answer)
+    const [read] = answer.reads
+    if (read === undefined) throw new Error('The look engine answered no read for a frame')
+    const named = describeFrames(path.slice(0, place + 1), recipe.dialect).slice(0, -1)
+    if (read.count === 0) {
+      const empty = await firstEmptyStep(built.steps, call)
+      const last = built.steps.length - 1
+      return { found: false, empty: { frame: place, step: empty?.step ?? last, matched: empty?.matched ?? 0 }, page: shownPage }
+    }
+    if (read.count > 1) throw frameAmbiguous(named, place, read.count)
+    const facts = read.frame
+    if (facts === undefined) throw new Error('The look engine answered no frame facts for a frame')
+    if (!facts.isFrame) throw notAFrame(named, place, facts.element)
+    hidden ||= !facts.visible
+    scope = built.locator.contentFrame()
+  }
+  return { found: true, scope, hidden, page: shownPage }
+}
+
+/**
+ * The first step of a recipe that kept no element, and how many it matched before its pick; none when that is the last
+ * step and it matched nothing, which the count of none already says, as the old drivers' looks leave it out.
+ */
+export async function firstEmptyStep(steps: readonly LocatedStep[], call: Call): Promise<EmptyStep | undefined> {
+  for (const [index, step] of steps.entries()) {
+    const kept = await call.within(step.kept.count())
+    if (kept > 0) continue
+    const matched = step.pick === undefined ? 0 : await call.within(step.matched.count())
+    return index === steps.length - 1 && matched === 0 ? undefined : { step: index, matched }
+  }
+  return undefined
+}
+
+function frameAmbiguous(frame: string, place: number, count: number): Refusal {
+  return new Refusal(`A frame's element matches ${count} elements`, ({ command }) => ({
+    class: 'ambiguous',
+    message: `Could not ${command}: ${frame} matches ${count} elements, and a frame's locator must match exactly one. Retest sent nothing.`,
+    details: { frame: place, count },
+  }))
+}
+
+function notAFrame(frame: string, place: number, element: string): Refusal {
+  return new Refusal("A frame's element holds no frame", ({ command }) => ({
+    class: 'usage',
+    message: `Could not ${command}: ${frame} found ${element}, which is not a frame. frame() takes the locator of an <iframe> or a <frame>.`,
+    details: { frame: place, element },
+  }))
+}
+
+// The words Playwright 1.65.1 and the three engines use for a selector they cannot read: Playwright's own parser, or the
+// browser's when Playwright hands it a part, as Chromium's and Firefox's "is not a valid selector" and WebKit's
+// SyntaxError, "The string did not match the expected pattern".
+const unreadableWords = /SyntaxError|is not a valid selector|while parsing css selector|Error while parsing selector|Unexpected token/
+
+/**
+ * The refusal of a look whose CSS the page cannot read, naming the first CSS step it cannot, or undefined when `error`
+ * is about something else. Each CSS step of the recipes is tried alone, in the page, to find the one; the selector is
+ * the test's own, so it is quoted.
+ */
+export async function unreadableSelector(page: Page, recipes: readonly LocatorRecipe[], error: unknown, call: Call): Promise<Refusal | undefined> {
+  if (!unreadableWords.test(firstLine(error))) return undefined
+  const steps = recipes.flatMap((recipe) => everyStep(recipe).flatMap((step) => (step.by === 'css' ? [{ step, recipe }] : [])))
+  const [first] = steps
+  if (first === undefined) return undefined
+  for (const candidate of steps) {
+    try {
+      await call.within(page.locator(candidate.step.selector).count())
+    } catch (tried) {
+      if (unreadableWords.test(firstLine(tried))) return unreadable(candidate.step, candidate.recipe)
+    }
+  }
+  return unreadable(first.step, first.recipe)
+}
+
+function unreadable(step: Extract<LocatorStep, { by: 'css' }>, recipe: LocatorRecipe): Refusal {
+  const selector = describeStep(step, recipe.dialect)
+  return new Refusal('A CSS selector the page cannot read', ({ command }): Failure => ({
+    class: 'usage',
+    message: `Could not ${command}: the page cannot read the CSS selector in ${selector}. ${stringLiteral(step.selector)} is not a valid selector.`,
+    details: { selector },
+  }))
+}
+
+function firstLine(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error)
+  return message.split('\n')[0] ?? ''
+}
