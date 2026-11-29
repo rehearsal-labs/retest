@@ -31,7 +31,7 @@ import { installGuard } from './guard.ts'
 import { guardedPlainFill } from './guard-plain-fill.ts'
 import { addRoute, collectDiagnostics, followProxy, madeUpDocumentOf, networkContextOptions, networkRefusal, onRouteRefused, removeRoute, throughProxy } from './network.ts'
 import { contextEvents, eventContextOptions, PageEvents } from './page-events.ts'
-import { captureState, disposePage, goto, history, NavigationTracker, PageLoss, readPage, runtimeRefusal } from './runtime.ts'
+import { captureState, contextOptionsFor, disposePage, goto, history, NavigationTracker, PageLoss, readPage, runtimeRefusal } from './runtime.ts'
 import { fillSecret, isSecretFill } from './secrets.ts'
 
 // The thin page class: one page of the Playwright driver, as the runner holds it, composed of the lanes. It routes
@@ -42,8 +42,8 @@ import { fillSecret, isSecretFill } from './secrets.ts'
 
 /** How the browser opens a page of this driver: each lane's refusals and context options, and this class. */
 export const pageOpener: PageOpener = {
-  refusal: (options, where) => runtimeRefusal(options) ?? networkRefusal(options, where),
-  contextOptions: (options) => ({ ...eventContextOptions(options), ...networkContextOptions(options) }),
+  refusal: (options, where) => runtimeRefusal(options, where.engine) ?? networkRefusal(options, where),
+  contextOptions: (options) => ({ ...contextOptionsFor(options), ...eventContextOptions(options), ...networkContextOptions(options) }),
   open: (opened) => new PlaywrightPage(opened),
 }
 
@@ -157,8 +157,8 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
     return this.#navigation.opening() !== undefined
   }
 
-  captureState(): Promise<StorageState> {
-    return captureState()
+  captureState(timeoutMs: number): Promise<StorageState> {
+    return captureState(this.#session, timeoutMs)
   }
 
   takePicture(request: PictureRequest, timeoutMs: number, signal?: AbortSignal): Promise<TakenPicture> {

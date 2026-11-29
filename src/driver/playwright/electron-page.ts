@@ -4,13 +4,11 @@ import type { OpenedPopup, PopupArming, PopupWait, PopupWaitOptions } from '../.
 import type { DiagnosticCollection, DiagnosticSink } from '../../diagnostics/observations.ts'
 import type { DiagnosticScope } from '../../protocol/diagnostics.ts'
 import type { Failure } from '../../protocol/failures.ts'
-import type { StorageState } from '../../protocol/storage-state.ts'
 import type { AppWindows, MainProcessWindows } from './electron-windows.ts'
 import type { Page } from './library.ts'
 import type { ContextEvents } from './page-events.ts'
 import type { OpenedPage } from './runtime.ts'
 import { errorMessage } from '../../protocol/failures.ts'
-import { defaultTimeouts } from '../../protocol/timeouts.ts'
 import { PlaywrightPage } from './page.ts'
 
 // Lane B8: a window of an Electron app as a page of the Playwright driver. It is the driver's own page, so every look,
@@ -18,8 +16,8 @@ import { PlaywrightPage } from './page.ts'
 // `goto` opens an address as it does there (C-090); R1's origin rule, held in the runner, still says where a secret may
 // be typed. What a window adds: the app's first window is the test's page, given once, and disposing it quits the app; a
 // wait for a window takes one the window's document opens, as a browser's popup, or one the app's main process makes
-// once an action of the test reached the app after the wait began; and the app's sign-in state is the app's whole
-// context's.
+// once an action of the test reached the app after the wait began. Its sign-in state is lane B7's read of the page's
+// context, which for a window is the app's default session.
 
 /** What every window of one Electron app shares. */
 export type ElectronApp = {
@@ -32,8 +30,6 @@ export type ElectronApp = {
   readonly connected: () => boolean
   /** Makes a window the app's main process made into a page a test is given. */
   readonly adopt: (page: Page) => OpenedPopup
-  /** Reads the sign-in state of the app's default session. */
-  readonly captureState: (timeoutMs: number) => Promise<StorageState>
 }
 
 /**
@@ -163,11 +159,6 @@ export class ElectronWindowPage extends PlaywrightPage {
       ...(collection.unavailable === undefined ? {} : { unavailable: collection.unavailable }),
       stop: () => collection.stop(),
     }
-  }
-
-  /** The sign-in state of the app's default session, the context every window of the app shares. */
-  override captureState(timeoutMs: number = defaultTimeouts.action): Promise<StorageState> {
-    return this.#app.captureState(timeoutMs)
   }
 
   /** Names the window as the runner holds it, and tells the app's windows record which page of the test it became. */

@@ -314,7 +314,6 @@ class PlaywrightElectronApp implements ElectronRuntime {
       main: parts.main,
       connected: () => this.connected,
       adopt: (page) => this.#adopt(page),
-      captureState: (timeoutMs) => this.#captureState(timeoutMs),
     }
     this.outputSettled = parts.output.closed.then((problems) => void this.#problems.push(...problems))
     void parts.exited.then((exit) => this.#lost(`the Electron app ended with ${describeExit(exit)}`))
@@ -441,22 +440,6 @@ class PlaywrightElectronApp implements ElectronRuntime {
       await within(this.#context.setStorageState({ cookies: state.cookies.map((cookie) => ({ ...cookie, sameSite: cookie.sameSite ?? 'Lax' })), origins: state.origins }), deadline.commandTimeoutMs, 'restoring the state took too long')
     } catch (error) {
       const message = `Retest could not restore the saved sign-in state into the Electron app ${app}: ${playwrightErrorText(error)}. Set userDataDir to keep the app's data from one launch to the next.`
-      throw new BrowserError({ class: 'unsupported', message, details: { app, target } }, { cause: error })
-    }
-  }
-
-  // Reads the app's default session as a saved sign-in state: its cookies and each origin's storage, and nothing more
-  // of what Playwright reads, such as IndexedDB.
-  async #captureState(timeoutMs: number): Promise<StorageState> {
-    const { app, target } = this.#named
-    try {
-      const read = await within(this.#context.storageState(), timeoutMs, 'reading the state took too long')
-      return {
-        cookies: read.cookies.map(({ name, value, domain, path, expires, httpOnly, secure, sameSite }) => ({ name, value, domain, path, expires, httpOnly, secure, sameSite })),
-        origins: read.origins.map(({ origin, localStorage }) => ({ origin, localStorage: localStorage.map((item) => ({ name: item.name, value: item.value })) })),
-      }
-    } catch (error) {
-      const message = `Retest could not read a sign-in state from the Electron app ${app}: ${playwrightErrorText(error)}. Set userDataDir to keep the app's data from one launch to the next.`
       throw new BrowserError({ class: 'unsupported', message, details: { app, target } }, { cause: error })
     }
   }

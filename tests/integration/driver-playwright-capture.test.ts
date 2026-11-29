@@ -283,25 +283,13 @@ test('chromium: pictures and the layout measure are what the old Chromium driver
     assert.equal(differing, 0, 'the same pixels as the old Chromium driver takes')
   }
   const named = (value: string, words?: true): { locator: { by: 'testId'; value: string }; words?: true } => (words === undefined ? { locator: { by: 'testId', value } } : { locator: { by: 'testId', value }, words })
-  for (const command of [named('swatch'), named('cut-menlo', true), named('cut-courier', true), named('never'), ...(process.platform === 'darwin' ? [] : [named('cut', true)])]) {
+  for (const command of [named('swatch'), named('cut-menlo', true), named('cut-courier', true), named('never'), named('cut', true)]) {
     const [measured, today] = [await layoutOf(playwright, command), await layoutOf(own, command)]
     assert.deepEqual(measured.targets, today.targets, `the same targets for ${JSON.stringify(command)}`)
     assert.equal(measured.hidesSideways, today.hidesSideways)
     if (measured.viewport.width === today.viewport.width) assert.deepEqual(measured, today)
     else t.diagnostic(`the viewports differ: Playwright ${JSON.stringify(measured.viewport)}, the old driver ${JSON.stringify(today.viewport)}`)
   }
-  if (process.platform !== 'darwin') return
-  // On macOS, headless Chrome as Playwright drives it takes CSS monospace as Courier, where Retest's own driver and a
-  // window of Chrome take it as Menlo; no launch switch, emulated viewport, locale or language changes that
-  // (driver-playwright-capture-fonts.test.ts). So text set in monospace measures as Courier on the Playwright driver,
-  // and as Menlo on Retest's own.
-  const words = async (page: OwnedPage, value: string): Promise<{ height: number; cut: number | null | undefined }> => {
-    const element = (await layoutOf(page, named(value, true))).targets[0]?.element
-    assert.ok(element !== undefined)
-    return { height: element.box.bottom - element.box.top, cut: element.cut }
-  }
-  assert.deepEqual(await words(playwright, 'cut'), await words(playwright, 'cut-courier'), 'on the Playwright driver monospace measures as Courier')
-  assert.deepEqual(await words(own, 'cut'), await words(own, 'cut-menlo'), 'on Retest\'s own driver monospace measures as Menlo')
 })
 
 // The recorder's own failures, as evidence-failures.test.ts and evidence-queue.test.ts test retest-media's: each ends

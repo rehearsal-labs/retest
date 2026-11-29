@@ -8,7 +8,7 @@ import { lookEngineName, lookEngineSource } from './finders-engine.ts'
 // `loadPlaywright` loads the library, so nothing of Playwright runs in a process that does not use the driver.
 
 export type { Browser, BrowserContext, BrowserContextOptions, BrowserServer, BrowserType, Dialog, Download, ElectronApplication, ElementHandle, FileChooser, Frame, Locator, Page, Request } from 'playwright'
-// Lane B4: what made-up responses and the console and network records are read from.
+// Lane B4: what made-up responses and the console and network records are read from; lane B7: a goto's answer.
 export type { ConsoleMessage, JSHandle, Response, Route } from 'playwright'
 
 /** The `playwright` library as Retest loads it. */
