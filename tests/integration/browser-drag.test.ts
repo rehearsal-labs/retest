@@ -13,7 +13,7 @@ import { DRAG_PAGE } from '../../fixtures/task-app/drag-page.ts'
 import { launchElectron } from '../../src/browser/electron.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { assertOk, byTestId, byText, click, failureOf, goto, launch, observe, observeUntil, openApp, openPage, scratchFolder, sharedBrowser } from './browser-harness.ts'
-import { engineAbsence } from './engines.ts'
+import { drivenByPlaywright, engineAbsence } from './engines.ts'
 
 // Drag and drop on Chrome, driven at the driver: an HTML drag the page begins is carried by the browser's drag events
 // to the page's drop handler, with its data; a list that follows the mouse itself hears every step; a covered target
@@ -149,6 +149,16 @@ test('Firefox and WebKit refuse dragTo by name, and send nothing', async (t) => 
         if (previous === undefined) delete process.env['RETEST_TEST_ENGINE']
         else process.env['RETEST_TEST_ENGINE'] = previous
       })
+      if (drivenByPlaywright()) {
+        // C-027: the Playwright driver drags on Firefox and WebKit too, an HTML drag carried to the drop by its events.
+        const app = await openApp(t)
+        const page = await openPage(t, owned, app.url)
+        assertOk(await goto(page, '/drag'))
+        const carried = await drag(page, byText('Write release notes'), byTestId('done-column'))
+        assert.equal(carried.ok && carried.kind === 'dragTo' ? carried.through : carried, 'drag-events')
+        await observeUntil(page, 'board-status', (seen) => seen.text === 'saved notes in done 201')
+        return
+      }
       const page = await openPage(t, owned)
       assert.deepEqual(failureOf(await drag(page, byTestId('card-notes'), byTestId('done-column'), { timeoutMs: 1000 })), {
         class: 'unsupported',

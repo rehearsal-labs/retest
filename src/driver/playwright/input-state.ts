@@ -39,6 +39,15 @@ const refusedBeforeInput = [
 ]
 
 /**
+ * Thrown in place of what Playwright threw when Retest itself stopped the call because the page was lost while it
+ * acted, and Playwright's answer came without its call log: Playwright may already have sent the input, so it counts
+ * as unknown.
+ */
+export class InputMayHaveGone extends Error {
+  override readonly name = 'InputMayHaveGone'
+}
+
+/**
  * How far the input of `action` got when Playwright threw `error`, by the rule of probe A2. Without an action, as for
  * a call to Playwright's keyboard or mouse, which keeps no call log, input that was handed over counts as unknown.
  *
@@ -65,6 +74,7 @@ export function inputAfterFailure(error: unknown, action?: InputAction): InputDi
  * @example readInputState('fill', timeoutWithLog([fillCheckLine, 'element is not editable'])).state // 'not_sent'
  */
 export function readInputState(action: InputAction, error: unknown): InputReading {
+  if (error instanceof InputMayHaveGone) return { state: 'unknown', reason: 'Retest stopped the call as the page was lost, and Playwright said nothing of how far it got' }
   const first = firstLine(error)
   if (refusedBeforeInput.some((pattern) => pattern.test(first))) return { state: 'not_sent', reason: 'an error Playwright raises before any input' }
   const lines = callLog(error)

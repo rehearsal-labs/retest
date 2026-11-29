@@ -28,9 +28,12 @@ export async function setInputFiles(session: PageSession, command: Extract<Resol
   const action = `set the files of ${describeLocator(command.locator)}`
   const found = await findOne(session, command.locator, 'set the files of', call)
   if (!found.ok) return found
+  // Whether the input read last was there, and enabled; a read the time cut short keeps the one before it.
+  let seen: 'attached' | 'enabled' = 'attached'
   for (let attempt = 0; ; attempt += 1) {
     const finalRead = call.deadline.reached
     const read = await readOrNothing(found.locator, { read: 'files' }, filesSchema, call)
+    if (read?.status === 'ok') seen = 'enabled'
     if (read?.status === 'unsupported') {
       return {
         ok: false,
@@ -48,7 +51,7 @@ export async function setInputFiles(session: PageSession, command: Extract<Resol
       }
     }
     if (read?.enabled === true) break
-    if (finalRead) return { ok: false, failure: notReady(action, read === undefined ? 'attached' : 'enabled', null, call.deadline.budgetMs) }
+    if (finalRead) return { ok: false, failure: notReady(action, seen, null, call.deadline.budgetMs) }
     await call.pause(nextPause(attempt))
   }
   const watch = await startWatch(found.locator, call)

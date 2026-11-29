@@ -108,9 +108,7 @@ async function afterPress(session: PageSession, error: unknown, { action, target
       }
     }
   }
-  const lookedAgain = rest.findLastIndex((line) => line.startsWith('waiting for '))
-  const resolved = lookedAgain >= 0 && rest.slice(lookedAgain).some((line) => line.startsWith('locator resolved to'))
-  if (lookedAgain >= 0 && !resolved && session.lost() === undefined) {
+  if (session.lost() === undefined && (await targetGone(to))) {
     return {
       class: 'not_actionable',
       message: `Could not ${action}: ${target} left the page while Retest dragged. ${letGoSaid}`,
@@ -118,6 +116,15 @@ async function afterPress(session: PageSession, error: unknown, { action, target
     }
   }
   return undefined
+}
+
+// Whether the target matches nothing now, as a target the page took away while Retest dragged.
+async function targetGone(to: Extract<Located, { ok: true }>): Promise<boolean> {
+  try {
+    return (await Promise.race([to.locator.count(), new Promise<number>((resolve) => setTimeout(() => resolve(-1), 500).unref())])) === 0
+  } catch {
+    return false
+  }
 }
 
 // Lets the mouse button go after a drag that pressed and did not drop: an HTML drag is cancelled first, so it drops

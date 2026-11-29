@@ -30,7 +30,7 @@ import {
   uncheck,
 } from './browser-harness.ts'
 import { engineExpectations } from './engine-expectations.ts'
-import { crashBrowser, launchWithGate } from './engines.ts'
+import { crashBrowser, drivenByPlaywright, launchWithGate } from './engines.ts'
 import { observationOf } from '../support/observation.ts'
 
 const browser = sharedBrowser()
@@ -373,15 +373,27 @@ test('fill refuses a checkbox at once and leaves it unchanged', async (t) => {
   const { value: result, ms } = await timed(fill(page, 'agree', 'yes', 5000))
   const failure = failureOf(result)
   assert.equal(failure.class, 'unsupported')
-  assert.equal(
-    failure.message,
-    `Could not fill getByTestId('agree'): it is <input type="checkbox">, and fill supports a textarea, or an input of type text, search, email, url, tel, password or number.`,
-  )
+  // C-014: on the Playwright driver fill also takes an element the page lets a person type into, and says so.
+  const kinds = drivenByPlaywright()
+    ? 'a textarea, an element the page lets a person type into (contenteditable), or an input of type text, search, email, url, tel, password or number'
+    : 'a textarea, or an input of type text, search, email, url, tel, password or number'
+  assert.equal(failure.message, `Could not fill getByTestId('agree'): it is <input type="checkbox">, and fill supports ${kinds}.`)
   assert.ok(ms < 1000, `an unsupported field should fail at once, took ${ms} ms`)
   assert.equal((await observe(page, 'state')).text, 'false')
 })
 
 test('fill refuses an element that is not a field', async (t) => {
+  if (drivenByPlaywright()) {
+    // C-014: the Playwright driver fills an element the page lets a person type into, and refuses one it does not.
+    const { page } = await customPage(t, `<div data-testid="box" contenteditable>Text</div><div data-testid="plain">Plain</div>`)
+    assertOk(await fill(page, 'box', 'New'))
+    assert.equal((await observe(page, 'box')).text, 'New')
+    const refused = failureOf(await fill(page, 'plain', 'New'))
+    assert.equal(refused.class, 'unsupported')
+    assert.deepEqual(refused.details, { field: '<div>' })
+    assert.equal((await observe(page, 'plain')).text, 'Plain')
+    return
+  }
   const { page } = await customPage(t, `<div data-testid="box" contenteditable>Text</div>`)
   const failure = failureOf(await fill(page, 'box', 'New'))
   assert.equal(failure.class, 'unsupported')
@@ -630,7 +642,10 @@ test('a character is typed with the key a person presses for it, and Shift for a
     assert.equal((await observe(page, 'mirror')).text, 'aA7!é')
   })
   await t.test('the page hears each key and its modifiers', async (each) => {
-    engineCase.assertOutcome(each, (await observe(page, 'keys')).text, 'a:KeyA: A:KeyA:shift 7:Digit7: !:Digit1:shift é::')
+    // C-022: on the Playwright driver a key is Playwright's: an uppercase letter or a shifted symbol goes with no Shift
+    // held, and a character no key of its US layout types goes in as text, with no key of its own.
+    const heard = drivenByPlaywright() ? 'a:KeyA: A:KeyA: 7:Digit7: !:Digit1:' : 'a:KeyA: A:KeyA:shift 7:Digit7: !:Digit1:shift é::'
+    engineCase.assertOutcome(each, (await observe(page, 'keys')).text, heard)
   })
 })
 

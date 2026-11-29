@@ -3,6 +3,8 @@ import type { CommandResult } from '../../protocol/commands.ts'
 import type { Failure } from '../../protocol/failures.ts'
 import type { Key, ModifierName } from '../../protocol/keys.ts'
 import type { OptionChoiceRecord } from '../../protocol/option-choices.ts'
+import type { PageFacts } from '../../protocol/page-facts.ts'
+import type { Watched } from './actions.ts'
 import type { GuardedInput } from './actions-guard.ts'
 import type { Call } from './call.ts'
 import type { Locator, Page } from './library.ts'
@@ -12,8 +14,9 @@ import { describeLocator } from '../../protocol/locator.ts'
 import { describeOptionChoice, describeOptionChoices, optionChoicesProblem } from '../../protocol/option-choices.ts'
 import { s } from '../../protocol/schema.ts'
 import { shorten } from '../../protocol/text.ts'
-import { awaitReady, deliver, endWatch, findOne, nextPause, pageFactsNow, readOrNothing, readPageView, sentFailure, startWatch } from './actions.ts'
+import { awaitReady, deliver, endWatch, findOne, nextPause, pageFactsNow, readOrNothing, readPageView, sentFailure, startWatch, watchedSchema } from './actions.ts'
 import { notReady, stillOpening, unfit } from './actions-failures.ts'
+import { readInPlaywrightWorld } from './actions-world.ts'
 
 // Keys and select. A key goes to an element only once it is visible and enabled and has kept the keyboard focus
 // Retest moved to it (R7, C-016): Playwright's own press focuses by script and checks nothing. The key itself goes
@@ -60,9 +63,16 @@ export async function press(session: PageSession, command: Extract<BrowserComman
   const ready = await awaitReady(session, found.locator, action, { enabled: true, editable: false, hit: false, focus: true }, call)
   if (!ready.ok) return ready
   const input: GuardedInput = { kind: 'keys', action: 'press', target: found.locator, key: command.key }
-  const sent = await deliver(session, call, input, undefined, () => call.within(sendKey(session.page.keyboard, key)))
+  const sent = await deliver(session, call, input, undefined, () => keyThenSettle(session, key, call))
   const failure = await sentFailure(session, call, sent, { action, input, located: found.locator })
   return failure === undefined ? { ok: true, kind: 'press', page: found.page } : { ok: false, failure }
+}
+
+// One key, then one read of the page, so a navigation the key set off, as Enter in a form does, begins while the key is
+// still the command's input, as Playwright's own actions wait for the navigations they schedule.
+async function keyThenSettle(session: PageSession, key: Key, call: Call): Promise<void> {
+  await call.within(sendKey(session.page.keyboard, key))
+  await readPageView(session, call).catch(() => undefined)
 }
 
 // A key for the page's keyboard goes to whatever holds the focus, once no other document is on its way. A key the
@@ -77,7 +87,7 @@ async function pressOnPage(session: PageSession, written: string, key: Key, verb
   const view = await readPageView(session, call)
   const page = await pageFactsNow(session, call)
   const input: GuardedInput = { kind: 'keys', action: 'press', target: undefined, key: written }
-  const sent = await deliver(session, call, input, undefined, () => call.within(sendKey(session.page.keyboard, key)))
+  const sent = await deliver(session, call, input, undefined, () => keyThenSettle(session, key, call))
   const failure = await sentFailure(session, call, sent, { action: verb, input, located: undefined })
   if (failure !== undefined) return { ok: false, failure }
   if (view.frameFocus !== null) {
@@ -134,25 +144,73 @@ export async function select(session: PageSession, command: Extract<BrowserComma
   // A select forgets the keys typed into it a second after the last one, so no earlier key joins this type-ahead.
   if (plan.quietMs > 0) await call.pause(plan.quietMs)
   const watch = await startWatch(found.locator, call)
-  for (const [index, planned] of plan.keys.entries()) {
-    const key: Key = plannedKey(planned)
-    const input: GuardedInput = { kind: 'keys', action: 'select', target: found.locator, key: planned.key }
-    const sent = await deliver(session, call, input, undefined, () => call.within(sendKey(session.page.keyboard, key)))
-    const failure = await sentFailure(session, call, sent, { action, input, located: found.locator })
-    if (failure !== undefined) {
-      await endWatch(session, watch)
-      return { ok: false, failure: index === 0 ? failure : typedSome(failure, index, plan.keys.length) }
+  // A plan belongs to the select in this document. Once a key has gone and the page sets off for another document,
+  // Retest types no more, so no key reaches a select another document holds, even one the locator matches.
+  let leaving = false
+  const stopListening = session.navigation.onNavigation((navigation) => {
+    if (navigation.document === 'new') leaving = true
+  })
+  const left = (): boolean => leaving || session.navigation.opening() !== undefined
+  // What the select held as the last key's change arrived, as the watch heard it.
+  const heldAt: { labels?: readonly string[] } = {}
+  let typed = false
+  try {
+    for (const [index, planned] of plan.keys.entries()) {
+      if (index > 0 && left()) return keysLeft(found.page, action, { sent: index, of: plan.keys.length, held: heldAt.labels, want })
+      const key: Key = plannedKey(planned)
+      const input: GuardedInput = { kind: 'keys', action: 'select', target: found.locator, key: planned.key }
+      // What the select held as each key's change arrived is read at once, before the page can leave.
+      const sent = await deliver(session, call, input, undefined, async () => {
+        await call.within(sendKey(session.page.keyboard, key))
+        const labels = (await peekWatch(session, watch))?.selections.at(-1)
+        if (labels !== undefined) heldAt.labels = labels
+      })
+      const failure = await sentFailure(session, call, sent, { action, input, located: found.locator })
+      if (failure !== undefined) return { ok: false, failure: index === 0 ? failure : typedSome(failure, index, plan.keys.length) }
     }
+    if (left()) return keysLeft(found.page, action, { sent: plan.keys.length, of: plan.keys.length, held: heldAt.labels, want })
+    typed = true
+  } finally {
+    stopListening()
+    if (!typed) await endWatch(session, watch)
   }
   const last = await awaitSelection(found.locator, command.choices, call)
   const heard = await endWatch(session, watch)
   if (last === 'selected') return { ok: true, kind: 'select', changed: true, page: found.page }
   // A select its own change took off the page held, as that change arrived, what it was asked to.
-  const held = heard.selections.at(-1)
+  const held = heard.selections.at(-1) ?? heldAt.labels
   if (last === 'lost' && held !== undefined && sameLabels(held, want)) return { ok: true, kind: 'select', changed: true, page: found.page }
   const after = last === 'lost' ? 'then no single select it matched still held the options asked for' : `the select holds ${last.length === 0 ? 'nothing' : last.map((label) => JSON.stringify(label)).join(', ')}`
   return { ok: false, failure: { class: 'not_actionable', message: `Could not ${action}: Retest typed the keys that choose it, and ${after}. Retest does not type again.`, details: { check: 'selection', inputSent: true } } }
 }
+
+// The page set off for another document after keys went. What the select held as the last of them arrived decides: a
+// select that held the options asked for chose them.
+function keysLeft(page: PageFacts, action: string, { sent, of, held, want }: { readonly sent: number; readonly of: number; readonly held: readonly string[] | undefined; readonly want: readonly string[] }): CommandResult {
+  if (held !== undefined && sameLabels(held, want)) return { ok: true, kind: 'select', changed: true, page }
+  const keys = sent === of ? 'the keys that choose it' : `${sent} of the ${of} keys that choose it`
+  const heldSaid = held === undefined ? '' : `, and the select held ${held.length === 0 ? 'nothing' : held.map((label) => JSON.stringify(label)).join(', ')} as the last of them arrived`
+  return {
+    ok: false,
+    failure: {
+      class: 'not_actionable',
+      message: `Could not ${action}: the page began to open another document after Retest typed ${keys}${heldSaid}. Retest typed no more.`,
+      details: { check: 'selection', inputSent: true },
+    },
+  }
+}
+
+// What the watch heard so far, without ending it, or undefined when the page could not answer.
+async function peekWatch(session: PageSession, token: string): Promise<Watched | undefined> {
+  try {
+    return await readInPlaywrightWorld({ page: session.page }, { read: 'heard', token }, watchedSchema, peekMs)
+  } catch {
+    return undefined
+  }
+}
+
+// How long a read of what a key's change left may take: it races the page leaving.
+const peekMs = 250
 
 function sameLabels(held: readonly string[], want: readonly string[]): boolean {
   return held.length === want.length && want.every((label) => held.includes(label))

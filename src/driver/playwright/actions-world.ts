@@ -290,6 +290,29 @@ const engineSource = String.raw`(() => {
     } })
     return { armed: true }
   }
+  const heard = (token) => {
+    const kept = watches().get(token)
+    if (kept === undefined) return { known: false, dragStarted: false, changes: [], selections: [] }
+    return { known: true, dragStarted: kept.seen.drags.some((event) => !event.defaultPrevented), changes: kept.seen.changes, selections: kept.seen.selections }
+  }
+  // A field Retest focused in an earlier task, as it stands once the page's own listeners of that focus have run: the
+  // element that holds the focus now when it is another, or its whole text selected, so the text that follows
+  // replaces it, whatever the page did to the caret as it took the focus.
+  const selectText = (element) => {
+    if (!keepsFocus(element)) {
+      const focused = focusedElement()
+      return { ok: false, focus: focused === null || focused === document.body ? null : describe(focused) }
+    }
+    if (named(element, 'input') || named(element, 'textarea')) element.select()
+    else {
+      const range = document.createRange()
+      range.selectNodeContents(element)
+      const selection = window.getSelection()
+      selection.removeAllRanges()
+      selection.addRange(range)
+    }
+    return { ok: true }
+  }
   const watched = (token) => {
     const kept = watches().get(token)
     if (kept === undefined) return { known: false, dragStarted: false, changes: [], selections: [] }
@@ -313,7 +336,8 @@ const engineSource = String.raw`(() => {
       case 'checked':
         return readChecked(element(root))
       case 'ready':
-        return readiness(element(root), request.ask)
+        // A fill acts on the control of the label it was given, as Playwright's does.
+        return readiness(request.ask.editable ? withLabel(element(root)) : element(root), request.ask)
       case 'select':
         return prepareSelect(element(root), request)
       case 'selection':
@@ -324,6 +348,10 @@ const engineSource = String.raw`(() => {
         return watch(root, request.token)
       case 'watched':
         return watched(request.token)
+      case 'heard':
+        return heard(request.token)
+      case 'select-text':
+        return selectText(withLabel(element(root)))
       case 'page':
         return pageView()
     }
@@ -372,6 +400,8 @@ export type ActionRead =
   | { readonly read: 'files' }
   | { readonly read: 'watch'; readonly token: string }
   | { readonly read: 'watched'; readonly token: string }
+  | { readonly read: 'heard'; readonly token: string }
+  | { readonly read: 'select-text' }
   | { readonly read: 'page' }
 
 /**

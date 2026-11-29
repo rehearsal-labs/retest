@@ -22,7 +22,7 @@ import { labelOf, readInPlaywrightWorld } from './actions-world.ts'
 import { DeadlineReached } from './call.ts'
 import { connectionEnded, failureFromPlaywright, isTimeout } from './errors.ts'
 import { readLook } from './finders.ts'
-import { callLog } from './input-state.ts'
+import { callLog, InputMayHaveGone } from './input-state.ts'
 import { locate } from './locators.ts'
 
 // Lane B2, actions: every input a test sends to an element. This file holds the look for one match before an action,
@@ -82,12 +82,16 @@ const unfitSchema = s.object({
 })
 const fitFillSchema = s.union([s.object({ status: s.literal('ok') }), unfitSchema])
 
+const selectTextSchema = s.union([s.object({ ok: s.literal(true) }), s.object({ ok: s.literal(false), focus: s.nullable(s.string()) })])
+
 /**
- * `fill` of plain text: the field's text replaced with the value, put in by the browser's own input. Before Playwright
- * has it, the field must be one a person could type into: a textarea, an element the page lets a person type into, or
- * an input of a text kind, holding one line, and visible, enabled, editable and uncovered (R7). Playwright's own fill
- * checks no cover. A date, time, range or colour field, which Playwright sets by script, is refused by name until the
- * step's record can say "set by script".
+ * `fill` of plain text: the field's text replaced with the value, put in at once by the browser's own input, as
+ * Playwright's fill puts it in. The field must be one a person could type into: a textarea, an element the page lets
+ * a person type into, or an input of a text kind, holding one line, and visible, enabled, editable and uncovered (R7);
+ * Playwright's own fill checks no cover. Retest focuses it, and once the page's own listeners of that focus have run,
+ * checks that it kept the focus and selects its whole text, so the text replaces it whatever the page did to the caret.
+ * Then the text goes in through Playwright's keyboard, or Delete for an empty value. A date, time, range or colour
+ * field, which Playwright sets by script, is refused by name until the step's record can say "set by script".
  */
 export async function fill(session: PageSession, command: ResolvedFill, call: Call): Promise<CommandResult> {
   const found = await findOne(session, command.locator, 'fill', call)
@@ -95,12 +99,22 @@ export async function fill(session: PageSession, command: ResolvedFill, call: Ca
   const action = `fill ${describeLocator(command.locator)}`
   const fit = await readOnce(found.locator, { read: 'fit-fill', multiline: /[\n\r]/.test(command.value) }, fitFillSchema, call)
   if (fit.status === 'unsupported') return { ok: false, failure: unfit(action, 'fill', fit) }
-  const ready = await awaitReady(session, found.locator, action, { enabled: true, editable: true, hit: true, focus: false }, call)
+  const ready = await awaitReady(session, found.locator, action, { enabled: true, editable: true, hit: true, focus: true }, call)
   if (!ready.ok) return ready
+  const selected = await readOrNothing(found.locator, { read: 'select-text' }, selectTextSchema, call)
+  if (selected === undefined) return { ok: false, failure: notReady(action, 'attached', null, call.deadline.budgetMs) }
+  if (!selected.ok) return { ok: false, failure: focusLeft(action, selected.focus) }
   const input: GuardedInput = { kind: 'text', action: 'fill', target: found.locator }
-  const sent = await deliver(session, call, input, 'fill', (limits) => found.locator.fill(command.value, limits))
+  const keyboard = session.page.keyboard
+  const sent = await deliver(session, call, input, undefined, () => call.within(command.value === '' ? keyboard.press('Delete') : keyboard.insertText(command.value)))
   const failure = await sentFailure(session, call, sent, { action, input, located: found.locator })
   return failure === undefined ? { ok: true, kind: 'fill', page: found.page } : { ok: false, failure }
+}
+
+/** The failure for a field the page took the focus from as Retest focused it, before any text went. */
+export function focusLeft(action: string, focus: string | null): Failure {
+  const moved = focus === null ? 'the keyboard focus left it' : `the keyboard focus moved to another element, ${focus},`
+  return { class: 'not_actionable', message: `Could not ${action}: ${moved} before Retest typed. Retest typed nothing.`, details: { check: 'focused', focus, inputSent: false } }
 }
 
 const fitCheckSchema = s.union([s.object({ status: s.literal('ok'), via: s.optional(s.literal('label')) }), s.object({ status: s.literal('unchanged') }), unfitSchema])
@@ -228,7 +242,7 @@ export async function pointerInput(session: PageSession, call: Call, { action, l
 export async function deliver<T>(session: PageSession, call: Call, input: GuardedInput, action: InputAction | undefined, send: (limits: CallLimits) => Promise<T>): Promise<Guarded<T>> {
   const loss = watchLoss(session)
   try {
-    return await guardedInput(session, input, call, () => call.handOver((limits) => session.navigation.delivering(call.commandToken, () => send(loss.limits(limits))), action))
+    return await guardedInput(session, input, call, () => call.handOver((limits) => session.navigation.delivering(call.commandToken, () => loss.sending(send, limits)), action))
   } finally {
     loss.stop()
   }
@@ -240,7 +254,7 @@ export async function deliver<T>(session: PageSession, call: Call, input: Guarde
 export async function deliverUnguarded<T>(session: PageSession, call: Call, action: InputAction, send: (limits: CallLimits) => Promise<T>): Promise<{ readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: unknown }> {
   const loss = watchLoss(session)
   try {
-    return { ok: true, value: await call.handOver((limits) => session.navigation.delivering(call.commandToken, () => send(loss.limits(limits))), action) }
+    return { ok: true, value: await call.handOver((limits) => session.navigation.delivering(call.commandToken, () => loss.sending(send, limits)), action) }
   } catch (error) {
     return { ok: false, error }
   } finally {
@@ -250,10 +264,13 @@ export async function deliverUnguarded<T>(session: PageSession, call: Call, acti
 
 /**
  * Stops the running Playwright call when the page crashes or closes, its context closes or its browser goes. On WebKit
- * Playwright otherwise waits out its whole time, or reports a hover or a tap as done (probe A2, decision D47).
+ * Playwright otherwise waits out its whole time, or reports a hover or a tap as done (probe A2, decision D47). A call
+ * Retest stopped so, whose answer came without its call log, may have sent its input already, so its error becomes an
+ * `InputMayHaveGone`; a page lost before the call began sent it nothing.
  */
-function watchLoss(session: PageSession): { limits(limits: CallLimits): CallLimits; stop(): void } {
+function watchLoss(session: PageSession): { sending<T>(send: (limits: CallLimits) => Promise<T>, limits: CallLimits): Promise<T>; stop(): void } {
   const controller = new AbortController()
+  const lostBefore = session.lost() !== undefined
   const lose = (): void => controller.abort(new Error('Retest lost the page while it acted.'))
   const browser = session.context.browser()
   session.page.on('crash', lose)
@@ -261,8 +278,16 @@ function watchLoss(session: PageSession): { limits(limits: CallLimits): CallLimi
   session.context.on('close', lose)
   browser?.on('disconnected', lose)
   if (session.lost() !== undefined) lose()
+  const limitsOf = ({ timeout, signal }: CallLimits): CallLimits => ({ timeout, signal: signal === undefined ? controller.signal : AbortSignal.any([signal, controller.signal]) })
   return {
-    limits: ({ timeout, signal }) => ({ timeout, signal: signal === undefined ? controller.signal : AbortSignal.any([signal, controller.signal]) }),
+    async sending<T>(send: (limits: CallLimits) => Promise<T>, limits: CallLimits): Promise<T> {
+      try {
+        return await send(limitsOf(limits))
+      } catch (error) {
+        if (controller.signal.aborted && !lostBefore && callLog(error).length === 0) throw new InputMayHaveGone('Retest lost the page while it acted.', { cause: error })
+        throw error
+      }
+    },
     stop: () => {
       session.page.off('crash', lose)
       session.page.off('close', lose)
@@ -371,7 +396,8 @@ function isGoneOrMany(error: unknown): boolean {
   return /strict mode violation|Element is not attached|Execution context was destroyed|Frame was detached|because of a navigation/.test(first)
 }
 
-const watchedSchema = s.object({
+/** What a watch answers. */
+export const watchedSchema: Schema<{ known: boolean; dragStarted: boolean; changes: { name: string; size: number; type?: string }[][]; selections: string[][] }> = s.object({
   known: s.boolean(),
   dragStarted: s.boolean(),
   changes: s.array(s.array(s.object({ name: s.string(), size: s.number({ integer: true, min: 0 }), type: s.optional(s.string()) }))),
