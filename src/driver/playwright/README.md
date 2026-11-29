@@ -133,8 +133,7 @@ as in Playwright. A refusal's name goes to Playwright as it is. Chromium has an 
 fails five names as `NS_ERROR_FAILURE` and `addressunreachable` as `NS_ERROR_UNKNOWN_HOST`; WebKit fails every name as
 "Blocked by Web Inspector". The page's code reads each one as a failed request.
 
-`PageSession.madeUpDocument(frame)` says whether the document a frame shows now was served by a route, or runs a script a
-route served. A document with no address of its own (`about:blank`, `srcdoc`) counts as made up when the document that
+`PageSession.madeUpDocument(frame)` says whether the document a frame shows now was served by a route. A document with no address of its own (`about:blank`, `srcdoc`) counts as made up when the document that
 wrote it does. Lane B6 refuses a secret in such a document (R1).
 
 The proxy is a context option: its server, and the bypass rules joined with commas. Playwright's loopback rule holds

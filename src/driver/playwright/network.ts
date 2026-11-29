@@ -84,9 +84,8 @@ export function onRouteRefused(session: PageSession, listener: (refusal: RouteRe
 }
 
 /**
- * Whether the document a frame of `page` shows now was served by a made-up response, or runs a script one served: the
- * fact lane B6 reads, as `PageSession.madeUpDocument`, before it types a secret (R1). False for a page that never had a
- * route.
+ * Whether the document a frame of `page` shows now was served by a made-up response: the fact lane B6 reads, as
+ * `PageSession.madeUpDocument`, before it types a secret (R1). False for a page that never had a route.
  */
 export function madeUpDocumentOf(page: Page): (frame: Frame) => boolean {
   return (frame) => pageRoutes.get(page)?.madeUpDocuments().some((document) => document.frame === frame) === true

@@ -212,7 +212,7 @@ for (const engine of engines) {
     for (let index = 0; index + 10 <= long.length; index += 1) assert.equal(object.includes(long.slice(index, index + 10)) && !object.includes(long), false, `no part of the shortened value is kept: ${object}`)
   })
 
-  test(`${engine}: the routes name each document a made-up response served, or whose script one served, and no other`, { skip }, async (t) => {
+  test(`${engine}: the routes name each document a made-up response served, and a frame it wrote, and no document whose script one served`, { skip }, async (t) => {
     const site = await servePages(t, { '/real': '<!doctype html><title>Real</title><p>Real</p>', '/scripted': '<!doctype html><title>Scripted</title><script src="/app.js"></script>' })
     const library = await loadPlaywright()
     const raw: Browser = await library[engine].launch({ headless: true, ...(engine === 'chromium' ? { executablePath: browserPath() } : {}) })
@@ -227,15 +227,40 @@ for (const engine of engines) {
     assert.deepEqual(await routes.add('**/made-up', { contentType: 'text/html', body: '<!doctype html><title>Made up</title><iframe srcdoc="<p>Written</p>"></iframe>' }, bound), { ok: true })
     assert.deepEqual(await routes.add('**/app.js', { contentType: 'text/javascript', body: 'document.title = "Ran"' }, bound), { ok: true })
     await page.goto('/made-up')
-    const madeUp = routes.madeUpDocuments().map(({ url, route, served, frame }) => ({ url: new URL(url).pathname, route, served, main: frame === page.mainFrame() }))
-    assert.deepEqual(madeUp.find((document) => document.main), { url: '/made-up', route: "'**/made-up'", served: 'document', main: true })
-    assert.deepEqual(madeUp.filter((document) => !document.main).map((document) => document.served), ['document'], 'the frame the made-up document wrote is made up too')
+    const madeUp = routes.madeUpDocuments().map(({ url, route, frame }) => ({ url, route, main: frame === page.mainFrame() }))
+    assert.deepEqual(madeUp.find((document) => document.main), { url: `${site.url}/made-up`, route: "'**/made-up'", main: true })
+    assert.deepEqual(madeUp.filter((document) => !document.main).map((document) => document.route), ["'**/made-up'"], 'the frame the made-up document wrote is made up too')
     await page.goto('/scripted')
-    assert.deepEqual(routes.madeUpDocuments().map(({ url, served }) => [new URL(url).pathname, served]), [['/scripted', 'script']])
-    assert.equal(await page.title(), 'Ran')
-    assert.equal((await routes.remove('**/app.js', bound)).ok, true)
+    assert.equal(await page.title(), 'Ran', 'the made-up script ran')
+    assert.deepEqual(routes.madeUpDocuments(), [], 'a document from the server is not made up because one of its scripts was')
+    assert.equal((await routes.remove('**/made-up', bound)).ok, true)
     await page.goto('/real')
     assert.deepEqual(routes.madeUpDocuments(), [], 'a real document after a made-up one is not made up')
     assert.deepEqual(errors, [])
+  })
+
+  test(`${engine}: a secret is refused by name in a document a route served, and typed into a document from the server whose fetch a route answered (R1)`, { skip }, async (t) => {
+    const canary = 'CANARY-b4-6f1d'
+    const real = `<!doctype html><title>Real</title><input data-testid="field"><p data-testid="data">Asking</p><script>fetch('/api/data').then((response) => response.text()).then((text) => { document.querySelector('[data-testid="data"]').textContent = text })</script>`
+    const site = await servePages(t, { '/real': real })
+    const browser = await started(t, engine)
+    const page = await opened(t, browser, site.url)
+    assert.ok(page.addRoute !== undefined)
+    assert.deepEqual(await page.addRoute('**/made-up', { contentType: 'text/html', body: '<!doctype html><title>Made up</title><input data-testid="field">' }, defaultTimeouts.action), { ok: true })
+    assert.deepEqual(await page.addRoute('**/api/data', { body: 'made-up data' }, defaultTimeouts.action), { ok: true })
+    const fill = { kind: 'fill' as const, locator: { by: 'testId' as const, value: 'field' }, value: canary, secret: 'password', allowedOrigins: [site.url] }
+
+    assertOk(await goto(page, '/made-up'))
+    const refused = await page.execute(fill, defaultTimeouts.action)
+    assert.equal(refused.ok, false, 'the secret is not typed into a made-up document')
+    assert.deepEqual(refused.ok ? undefined : [refused.failure.class, refused.failure.details], ['not_actionable', { rule: 'R1', madeUp: true, inputSent: false }])
+    assert.match(refused.ok ? '' : refused.failure.message, /the page shows a made-up response/)
+    assert.doesNotMatch(refused.ok ? '' : refused.failure.message, new RegExp(canary))
+    assert.equal((await observeUntil(page, 'field', () => true)).value, '', 'nothing was typed')
+
+    assertOk(await goto(page, '/real'))
+    await observeUntil(page, 'data', (seen) => seen.text === 'made-up data')
+    assertOk(await page.execute(fill, defaultTimeouts.action))
+    assert.equal((await observeUntil(page, 'field', () => true)).value, canary, 'the secret is typed into the document from the server')
   })
 }

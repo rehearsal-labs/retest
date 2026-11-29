@@ -23,7 +23,7 @@ import { playwrightErrorText } from './errors.ts'
 // and nothing else.
 //
 // The routes also keep a fact lane B6 reads before it types a secret (R1): which documents the page shows now were
-// served by a made-up response, or run code a made-up response served.
+// served by a made-up response.
 
 /** A route as the page holds it: what it matches and answers, and how the records name it. */
 type HeldRoute = { readonly pattern: RoutePattern; readonly answer: RouteAnswerRecord; readonly described: string }
@@ -35,14 +35,14 @@ type HeldRoute = { readonly pattern: RoutePattern; readonly answer: RouteAnswerR
 export type RouteMark = { readonly route: string; readonly status?: number; readonly refused?: string }
 
 /**
- * A document the page shows now that the test made up: its frame, its address, the pattern of the route that served it,
- * and whether that route served the document itself or code the document runs. A document with no address of its own,
- * such as `about:blank` or one a frame's `srcdoc` wrote, is made up when the document that wrote it is.
+ * A document the page shows now that the test made up: its frame, its address, and the pattern of the route that served
+ * it. A document with no address of its own, such as `about:blank` or one a frame's `srcdoc` wrote, is made up when the
+ * document that wrote it is.
  */
-export type MadeUpDocument = { readonly frame: Frame; readonly url: string; readonly route: string; readonly served: 'document' | 'script' }
+export type MadeUpDocument = { readonly frame: Frame; readonly url: string; readonly route: string }
 
 /** What a document a frame shows was given by the page's routes, once it committed. */
-type DocumentState = { readonly url: string; readonly madeUp?: { readonly route: string; readonly served: 'document' | 'script' } }
+type DocumentState = { readonly url: string; readonly madeUp?: { readonly route: string } }
 
 // Addresses with no answer from the network: their document is written by the document that opened it.
 const unaddressed = /^(?:about|blob|data|javascript):/i
@@ -135,7 +135,6 @@ export class PageRoutes {
     if (held === undefined) return void (await route.fallback().catch(ignore))
     const { answer } = held
     this.#marks.set(request, 'abort' in answer ? { route: held.described } : { route: held.described, status: answer.status ?? 200 })
-    this.#documents.answered(request, held.described)
     try {
       if ('abort' in answer) await route.abort(answer.abort)
       else await route.fulfill(fulfilment(answer))
@@ -160,8 +159,7 @@ export class PageRoutes {
 /**
  * Which document each frame of a page shows was served by a made-up response, from the commit of each new document:
  * the response to the navigation that brought it, read from the page's own network events. A frame's document with no
- * address of its own carries the mark of the document before it in the frame, or of its parent's. A route that answers
- * a script for a document marks that document too, since the script runs in it.
+ * address of its own carries the mark of the document before it in the frame, or of its parent's.
  */
 class PageDocuments {
   readonly #page: Page
@@ -186,16 +184,6 @@ class PageDocuments {
     this.#page.on('framenavigated', (frame) => this.#guard(() => this.#committed(frame)))
   }
 
-  /** A route answered `request`: a script it served marks the document that asked for it. */
-  answered(request: Request, route: string): void {
-    if (request.resourceType() !== 'script' || request.serviceWorker() !== null) return
-    const frame = frameOf(request)
-    if (frame === undefined) return
-    const shown = this.#shown.get(frame)
-    if (shown?.madeUp?.served === 'document') return
-    this.#shown.set(frame, { url: shown?.url ?? frame.url(), madeUp: { route, served: 'script' } })
-  }
-
   madeUp(): readonly MadeUpDocument[] {
     return this.#page.frames().flatMap((frame): MadeUpDocument[] => {
       const madeUp = this.#shown.get(frame)?.madeUp
@@ -217,7 +205,7 @@ class PageDocuments {
     const arriving = this.#arriving.get(frame)
     if (arriving !== undefined && withoutFragment(arriving.url) === withoutFragment(url)) {
       this.#arriving.delete(frame)
-      this.#shown.set(frame, arriving.route === undefined ? { url } : { url, madeUp: { route: arriving.route, served: 'document' } })
+      this.#shown.set(frame, arriving.route === undefined ? { url } : { url, madeUp: { route: arriving.route } })
       return
     }
     if (!unaddressed.test(url)) return
