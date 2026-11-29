@@ -2190,7 +2190,7 @@ Native secret entry keeps pixels by default: secure fields rely on the platform'
 
 A program can run tests itself, with no command line. This guide calls such a program a host. A host runs Retest on its own machines, often for apps it did not write. The root export stays the authoring API, and a host uses two subpaths:
 
-- `@rehearsal-labs/retest/runner` exports `runFiles`, `collectFiles`, `validateConfig`, `resolveSecrets`, `readRunFolder`, `defaultTimeouts`, `mergeTimeouts`, `RunFolderError`, `RunFolderReadError` and `LaunchError`, and the types a caller needs: `RunOptions`, `StopReason`, `HostCheck`, `RunFolder`, `CollectOptions`, `CollectResult`, `LoadedConfig`, `ResolvedSecret`, `ResolvedSecrets`, `Reporter`, `ChildOutput`, `LaunchBrowser` and the browser contract a custom launcher implements, `PageNavigation` included. It also exports the session contract's types, which a driver implements. A `WebRuntime` names what it runs on in `identity`, and a `WebSession` answers `dispatch(command, timeoutMs, signal?, token?)` with the result `execute` gives and how far the command's input got: `not_sent`, `sent` or `unknown`. A launcher a host passes still returns an `OwnedBrowser`, and a run does not record how far an input got yet. `SessionBudget` counts browser sessions across runs, and `HostPreparation`, `PreparationAnswer`, `PreparationContext`, `CleanupContext`, `SessionOptions` and `Requirement` type the options below. `LoadedInbox`, `InboxSource`, `InboxReader`, `InboxMessage`, `InboxMessageLink` and `InboxContext` type an inbox a host reads for a run.
+- `@rehearsal-labs/retest/runner` exports `runFiles`, `runLine`, `collectFiles`, `validateConfig`, `resolveSecrets`, `readRunFolder`, `defaultTimeouts`, `mergeTimeouts`, `RunFolderError`, `RunFolderReadError` and `LaunchError`, and the types a caller needs: `RunOptions`, `StopReason`, `HostCheck`, `RunFolder`, `CollectOptions`, `CollectResult`, `LoadedConfig`, `ResolvedSecret`, `ResolvedSecrets`, `Reporter`, `ChildOutput`, `LaunchBrowser` and the browser contract a custom launcher implements, `PageNavigation` included. It also exports the session contract's types, which a driver implements. A `WebRuntime` names what it runs on in `identity`, and a `WebSession` answers `dispatch(command, timeoutMs, signal?, token?)` with the result `execute` gives and how far the command's input got: `not_sent`, `sent` or `unknown`. A launcher a host passes still returns an `OwnedBrowser`, and a run does not record how far an input got yet. `SessionBudget` counts browser sessions across runs, and `HostPreparation`, `PreparationAnswer`, `PreparationContext`, `CleanupContext`, `SessionOptions` and `Requirement` type the options below. `LoadedInbox`, `InboxSource`, `InboxReader`, `InboxMessage`, `InboxMessageLink` and `InboxContext` type an inbox a host reads for a run. `KeepPages`, `KeepingRunOptions`, `KeptRun`, `HeldPage`, `HeldRoute`, `HeldBrowser`, `LinePage`, `LineOptions`, `LineAnswer`, `LineStep`, `LineLook` and `Redactor` type a page a run keeps open and the lines run on it.
 - `@rehearsal-labs/retest/protocol` exports the event, result, command and failure types, their schemas, `parse`, `testId` and `testTitle`, `defaultTimeouts` and `mergeTimeouts`, `eventSchemaUrl` and `resultSchemaUrl`, the file URLs of the JSON Schema files, and `eventsFile`, `resultFile` and `logsFolder`, the names of a run folder's files, and `formatSessionId`, which writes a session's id. `PageFacts`, `NavigationCause`, `OptionChoiceRecord` and `EvidenceReference` are among its types, and so are `ExecutionRecord`, `PreparationRecord`, `CleanupRecord` and `Ending`, with their schemas.
 
 The root export adds `OptionChoice`, `ScrollDelta` and `SecretContext` for code that passes options, distances or a secret's context on, and `InboxContext` and `InboxMessage` for code that reads a mailbox.
@@ -2365,6 +2365,7 @@ await Promise.all([
 - An attempt waits at most `waitMs`, the setup budget by default. One that gets nothing in that time does not run, with `setup_failed`. So does one that needs more sessions than either limit allows, at once.
 - An attempt gives its sessions back once it has closed its browser contexts and its host cleanups have run, a stopped run's too, within the cleanup budget. A context that could not be closed keeps its sessions until its browser closes, which may be the end of the run.
 - A stopped run withdraws every request it was waiting on.
+- A page a run keeps open (`keep`, below) holds every session its test took until `release()`, and the run records no `session.released` for them.
 - `session.reserved` records, before `test.started`, the owner, how many sessions the attempt took, how long it waited and what was active once it had them. `session.released` records when it gave them back: `after: 'contexts_closed'`, `'browser_closed'` when its contexts could not be closed, or `'run_ended'` when not even their browser or native app could be confirmed closed, given back once every runtime of the run had been asked to close. `run.started` records the owner and the limits.
 
 Without `sessions`, nothing is counted, and runs work as before.
@@ -2406,6 +2407,30 @@ await host.close()
 - An agent session writes no events and no run folder.
 
 Run on macOS arm64 with Google Chrome 154, Firefox 133 and WebKit build 2359, then again with Firefox 158.0.1 on macOS, and with Chrome and Firefox 158.0.1 on Windows x64. Everything above passed on Chrome, Firefox and WebKit, with a live frame source on Chrome only and element identity on Chrome and Firefox. Four sessions typing at once on Firefox once answered as sent while text did not reach every field; that was a defect of the Firefox driver, now fixed. Firefox 133 ran a preload script twice in a new window's first document, and the copy without an input guard stopped the keys.
+
+### Keep the page a test failed on
+
+A host that helps someone fix a failing test can keep the page the test failed on, and run lines of test code on it afterwards. `keep` on `runFiles` runs one test and answers with its result and the page:
+
+```ts
+import { runFiles, runLine } from '@rehearsal-labs/retest/runner'
+
+const { result, held, notHeld } = await runFiles({ ...options, selection: { locations: [{ file, line }] }, keep: 'on-failure' }, [reporter])
+if (held !== undefined) {
+  const answer = await runLine(held, "await expect(page.getByText('Order #')).toBeVisible()")
+  await held.release()
+}
+```
+
+- The run is an ordinary run in every other way. Its hooks, host checks, screenshot, events and `result.json` are what they would be without `keep`, and the result is final and written before `runFiles` answers.
+- `keep: 'on-failure'` keeps a page when the test failed, and `keep: 'always'` keeps one whatever the outcome, once the test's body ran. A test that passed, one that never ran, a stopped run, a lost browser, an Electron app and a native app keep nothing. `notHeld` says why.
+- In a test with several apps, Retest keeps the page of the app whose action or check failed first, or the test's first app. Every other page closes as usual.
+- A selection that would run more than one test, or one test on more than one target, is a usage failure before any test runs. The setups a test starts from run as usual and are never kept.
+- The page keeps its browser context, its browser, the made-up responses the test added (`held.routes`), the sessions its test took, and the server the run started for its app. The run reports none of them as left behind.
+- `held.release()` closes all of them within the cleanup budget, gives the sessions back, and answers with any cleanup failure. A page nobody releases ends with the program that holds it.
+- `held.onLost(listener)` hears a browser that goes away while the page is held, and `held.lost` keeps why.
+
+`runLine(page, line)` runs one line of test code on a held page, or on any page a host owns through the browser contract, passed as `{ page, app, timeouts }` with `apps` for its config's secrets and inboxes. The line runs as a test's body, in a test file's process of its own. It sees the page as `page` and under its app's name, with `expect`, `secret`, `inbox` and `test`. Every rule of a test holds, with one exception: a line that makes no check is not failed for it. A line sees no variable of an earlier line, and a second line on a page while one runs is refused with `concurrent_commands`. The answer gives the line's status and failure, its actions and checks as their events (`steps`), the looks its checks rested on (`looks`), every event of the line, and what it printed.
 
 ### Preparing an attempt's state
 

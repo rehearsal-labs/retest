@@ -1,29 +1,35 @@
 import type { BrowserCommand, DispatchedCommand, ElementIdentity, FilesCapability, KeyedReading, PageNavigation, PageReading, RequestResult, SessionIdentity, SessionOwner, TextQuery, WebSession } from '../../browser/contract.ts'
-import type { DialogArming, UnwaitedDialog } from '../../browser/dialogs.ts'
+import type { DialogArming, DialogReply, UnwaitedDialog } from '../../browser/dialogs.ts'
 import type { PopupArming, PopupWaitOptions } from '../../browser/popups.ts'
 import type { RouteRefusal, RouteRemoval } from '../../browser/routes.ts'
-import type { TakenPicture } from '../../browser/screenshot.ts'
+import type { PictureRequest, TakenPicture } from '../../browser/screenshot.ts'
 import type { DiagnosticCollection } from '../../diagnostics/observations.ts'
+import type { FrameSource } from '../../media/capture.ts'
 import type { CommandResult } from '../../protocol/commands.ts'
+import type { RecordIdentity } from '../../protocol/identity.ts'
 import type { LocatorRecipe } from '../../protocol/locator.ts'
 import type { StorageState } from '../../protocol/storage-state.ts'
+import type { ContextEvents } from './page-events.ts'
 import type { OpenedPage, PageOpener } from './runtime.ts'
 import type { PageSession } from './session.ts'
 import { originAndPath } from '../../browser/page-url.ts'
+import { Deadline } from '../../protocol/deadline.ts'
 import { formatSessionId } from '../../protocol/evidence.ts'
 import { errorMessage } from '../../protocol/failures.ts'
 import { describeLocator } from '../../protocol/locator.ts'
 import { describeOptionChoice, describeOptionChoices } from '../../protocol/option-choices.ts'
 import { secretPlaceholder } from '../../protocol/secret.ts'
 import { shorten } from '../../protocol/text.ts'
-import { click, fill, notBuiltAction } from './actions.ts'
+import { click, notBuiltAction } from './actions.ts'
 import { Call } from './call.ts'
-import { observeLayout, screenshot, takePicture } from './capture.ts'
+import { frameSource, observeLayout, screenshot, takePicture } from './capture.ts'
 import { connectionEnded, failureFromPlaywright } from './errors.ts'
 import { dispatchPinned } from './finders-identity.ts'
 import { observe, observePage, readElements } from './finders.ts'
+import { installGuard } from './guard.ts'
+import { guardedPlainFill } from './guard-plain-fill.ts'
 import { addRoute, collectDiagnostics, networkRefusal, onRouteRefused, removeRoute } from './network.ts'
-import { eventContextOptions, PageEvents, withOpenedDuring } from './page-events.ts'
+import { contextEvents, eventContextOptions, PageEvents } from './page-events.ts'
 import { captureState, disposePage, goto, history, NavigationTracker, PageLoss, readPage, runtimeRefusal } from './runtime.ts'
 import { fillSecret, isSecretFill } from './secrets.ts'
 
@@ -48,11 +54,17 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
   readonly #navigation: NavigationTracker
   readonly #loss: PageLoss
   readonly #events: PageEvents
+  // A page Retest opened in a context of its own, or a popup a page of the context opened, which closes by itself.
+  readonly #kind: 'page' | 'popup'
   // The session this page is, once the runner has named it, as a frozen copy of who holds it.
   #named: { readonly sessionId: string; readonly owner: Readonly<SessionOwner> } | undefined
   #disposing: Promise<void> | undefined
+  // Lane B6: the guard on input goes into the page's context before its first command, so it is in every document the
+  // page opens, before that document's own scripts (guard.ts).
+  readonly #guarded: Promise<void>
 
-  constructor(opened: OpenedPage) {
+  /** `popupIn` is what a popup shares with the pages of its context; a page Retest opened starts its context's own. */
+  constructor(opened: OpenedPage, popupIn?: ContextEvents) {
     const loss = new PageLoss(opened)
     const navigation = new NavigationTracker(opened.page, opened.onListenerError)
     this.#loss = loss
@@ -66,7 +78,19 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
       lost: () => loss.reason,
       onListenerError: opened.onListenerError,
     }
-    this.#events = new PageEvents(this.#session)
+    // Lane B3: a popup is set up as a page of its own, in its opener's context, the moment Playwright tells of it.
+    const context = popupIn ?? contextEvents()
+    this.#kind = popupIn === undefined ? 'page' : 'popup'
+    this.#events = new PageEvents(this.#session, {
+      kind: this.#kind,
+      downloads: opened.downloads,
+      note: opened.note,
+      onBrowserLost: opened.onBrowserLost,
+      context,
+      openPopup: (popup) => new PlaywrightPage({ ...opened, page: popup }, context),
+    })
+    this.#guarded = installGuard(opened.context)
+    this.#guarded.catch(() => undefined)
   }
 
   get url(): string | undefined {
@@ -93,10 +117,8 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
     } catch (error) {
       return { result: { ok: false, failure: { class: 'usage', message: `Could not ${described}: ${errorMessage(error)}` } }, input: 'not_sent' }
     }
-    const during = this.#events.commandStarted()
-    const result = await this.#execute(command, call, described)
-    const opened = during()
-    return { result: opened === undefined ? result : withOpenedDuring(result, opened, described, call.inputSent), input: call.input }
+    const result = await this.#events.around({ command, described, call }, () => this.#execute(command, call, described))
+    return { result, input: call.input }
   }
 
   /** Element identity's keyed read (lane B1, finders.ts). */
@@ -129,20 +151,27 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
     return captureState()
   }
 
-  takePicture(): Promise<TakenPicture> {
-    return takePicture()
+  takePicture(request: PictureRequest, timeoutMs: number, signal?: AbortSignal): Promise<TakenPicture> {
+    return takePicture(this.#session, request, timeoutMs, signal)
+  }
+
+  /** Frames of this page for the session `identity` names, for the recorder and for live frames (lane B5). */
+  frameSource(identity: RecordIdentity): FrameSource {
+    const named = this.#named
+    const own = named === undefined ? undefined : { testId: named.owner.testId, attemptId: named.owner.attemptId, app: named.owner.app, sessionId: named.sessionId }
+    return frameSource(this.#session, own, identity)
   }
 
   collectDiagnostics(): Promise<DiagnosticCollection> {
     return collectDiagnostics()
   }
 
-  armDialog(): DialogArming {
-    return this.#events.armDialog()
+  armDialog(timeoutMs: number, signal?: AbortSignal): DialogArming {
+    return this.#events.armDialog(timeoutMs, signal)
   }
 
-  answerDialog(): Promise<RequestResult> {
-    return this.#events.answerDialog()
+  answerDialog(id: string, reply: DialogReply, timeoutMs: number): Promise<RequestResult> {
+    return this.#events.answerDialog(id, reply, timeoutMs)
   }
 
   onUnwaitedDialog(listener: (dialog: UnwaitedDialog) => void): () => void {
@@ -192,9 +221,12 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
 
   async #dispose(timeoutMs: number): Promise<void> {
     this.#loss.closing()
+    const deadline = new Deadline(timeoutMs)
     try {
-      await disposePage(this.#session, timeoutMs)
+      await this.#events.dispose(this.#kind, deadline.commandTimeoutMs)
+      if (this.#kind === 'page') await disposePage(this.#session, deadline.commandTimeoutMs)
     } finally {
+      this.#events.stop()
       this.#navigation.stop()
       this.#loss.stop()
     }
@@ -203,6 +235,7 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
   async #execute(command: BrowserCommand, call: Call, described: string): Promise<CommandResult> {
     const timeoutMs = call.deadline.budgetMs
     try {
+      await call.within(this.#guarded)
       await this.#navigation.settleTitles(call.deadline)
       call.signal?.throwIfAborted()
       const lost = this.#loss.reason
@@ -231,11 +264,11 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
       case 'observePage':
         return observePage(session, command, call)
       case 'observeLayout':
-        return observeLayout(command)
+        return observeLayout(session, command, call)
       case 'click':
         return click(session, command, call)
       case 'fill':
-        return isSecretFill(command) ? fillSecret(session, command, call) : fill(session, command, call)
+        return isSecretFill(command) ? fillSecret(session, command, call) : guardedPlainFill(session, command, call)
       case 'tap':
       case 'hover':
       case 'press':
@@ -247,9 +280,9 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
       case 'dragTo':
         return notBuiltAction(command)
       case 'setChooserFiles':
-        return this.#events.setChooserFiles()
+        return this.#events.setChooserFiles(command, call)
       case 'close':
-        return this.#events.closePage(command)
+        return this.#events.closePage(call)
     }
   }
 }

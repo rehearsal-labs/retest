@@ -23,6 +23,14 @@ const emailField = playwright
 const emails = playwright ? 3 : 2
 const hiddenFields = playwright ? 1 : 0
 const trees = playwright ? `['one', 'three', 'two']` : `['one', 'two', 'three']`
+// Playwright's role finder leaves out what aria-hidden, display, hidden and visibility hide, but not what inert hides
+// (SURFACE C-001), so the inert Delete button is a second match there.
+const deletes = playwright
+  ? `  await expect(page.getByRole('button', { name: 'Delete' })).toHaveText(['shown', 'inert'])
+  await page.getByRole('button', { name: 'Delete' }).first().click()`
+  : `  await expect(page.getByRole('button', { name: 'Delete' })).toHaveText('shown')
+  await page.getByRole('button', { name: 'Delete' }).click()`
+const deleteClicked = playwright ? { by: 'role', role: 'button', name: 'Delete', pick: 'first' } : { by: 'role', role: 'button', name: 'Delete' }
 
 const locatorTests = `import { expect, test } from '@rehearsal-labs/retest'
 
@@ -44,8 +52,7 @@ test('role matches the whole name Chrome computes, case and all, and any part wi
 })
 
 test('role leaves out aria-hidden, undisplayed, hidden, invisible and inert elements', async ({ page }) => {
-  await expect(page.getByRole('button', { name: 'Delete' })).toHaveText('shown')
-  await page.getByRole('button', { name: 'Delete' }).click()
+${deletes}
 })
 
 test('a locator is found again for each command, so a renamed button is found by its new name', async ({ page }) => {
@@ -137,7 +144,7 @@ test('role, label and text locators follow their rules in real Chrome, and ambig
   assert.deepEqual(
     completed.map((event) => [event.command, event.locator]),
     [
-      ['click', { by: 'role', role: 'button', name: 'Delete' }],
+      ['click', deleteClicked],
       ['click', { by: 'role', role: 'button', name: 'Start' }],
       ['fill', { by: 'label', text: 'Phone' }],
     ],

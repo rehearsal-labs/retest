@@ -21,7 +21,7 @@ import { eventArtifactReferences, inventoryArtifacts, resultArtifactReferences }
 import { agentHost, openOn } from './agent-harness.ts'
 import { assertOk, byLabel, byRole, byTestId, click, failureOf, goto, observe, observeUntil, openApp, openPage, scratchFolder, sharedBrowser, within } from './browser-harness.ts'
 import { budgets, configSource, eventsOf, resultOf, runCli, runProject, testNamed, writeProject } from './cli-harness.ts'
-import { engineAbsence, webKitPath } from './engines.ts'
+import { drivenByPlaywright, engineAbsence, webKitPath } from './engines.ts'
 
 // File inputs, the file picker and downloads on WebKit build 2359, against the driver and through a whole run: the same
 // fixture pages and the same cases as browser-files.test.ts and files.test.ts on Chrome, each held to what WebKit does.
@@ -33,7 +33,9 @@ import { engineAbsence, webKitPath } from './engines.ts'
 const absent = engineAbsence('webkit')
 // The harness launches the engine RETEST_TEST_ENGINE names, read as it launches.
 if (absent === undefined) process.env['RETEST_TEST_ENGINE'] = 'webkit'
-const skip = absent ?? false
+// These cases hold what Retest's own WebKit driver does. On the Playwright driver WebKit ends them as Chrome does,
+// and runs the shared suites in their place: webkit-browser-files.test.ts.
+const skip = drivenByPlaywright() ? "Retest's own WebKit driver's cases; on the Playwright driver WebKit runs the shared suites" : absent ?? false
 
 const browser = sharedBrowser()
 const report = Buffer.from('%PDF-1.4 a small report\n')

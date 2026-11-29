@@ -12,6 +12,7 @@ import { PipeTransport } from '../../src/browser/cdp/transport.ts'
 import { launchBrowser } from '../../src/browser/launch.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { assertOk, browserPath, check, click, closeMs, failureOf, fill, goto, groupExists, observe, observeUntil, openApp, openPage, scratchFolder, setupMs, sharedBrowser, timed, within } from './browser-harness.ts'
+import { protocolOnly } from './engines.ts'
 
 // The pages a page opens, on Chrome, against the driver: a page armed for a popup hands over the next page it opens,
 // held before its first document, so the popup's first page has Retest's input guard as much as any other. The popup
@@ -151,7 +152,10 @@ test('a page opened while nothing waited runs on, and a later wait is given only
   await popup.page.dispose(defaultTimeouts.cleanup)
 })
 
+// Both cases read Chrome's own list of targets over Retest's DevTools pipe. On the Playwright driver,
+// driver-playwright-page-events.test.ts shows a page nothing waited for closing with its opener on every engine.
 test("a page opened while nothing waited is kept: its dialog is answered and told as its opener's, and it closes with its opener", async (t) => {
+  if (!protocolOnly(t, 'chromium', "the case reads Chrome's own list of targets")) return
   const { browser: owned, targets } = await launchWithTargets(t)
   const { app, page } = await popupsPage(t, owned)
   const heard: UnwaitedDialog[] = []
@@ -169,6 +173,7 @@ test("a page opened while nothing waited is kept: its dialog is answered and tol
 })
 
 test('disposing pages leaves no popup target behind: a popup closes its own target, and an opener takes the rest with its context', async (t) => {
+  if (!protocolOnly(t, 'chromium', "the case reads Chrome's own list of targets")) return
   const { browser: owned, targets } = await launchWithTargets(t)
   const { page } = await popupsPage(t, owned)
   const handed = await popupFrom(page, 'help')

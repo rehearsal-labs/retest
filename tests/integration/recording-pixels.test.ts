@@ -20,6 +20,7 @@ import { AttemptRecorder, RunMedia, startMediaProcess } from '../../src/runner/r
 import { launchOwnership } from '../../src/shared/process-system.ts'
 import { ArtifactSequences } from '../../src/store/artifacts.ts'
 import { launch, openPage, scratchFolder, servePages } from './browser-harness.ts'
+import { drivenByPlaywright } from './engines.ts'
 import { builtMediaBinary, recordingSkip } from './recording-harness.ts'
 
 type Pixel = readonly number[]
@@ -52,8 +53,12 @@ async function keptPicture(recording: AttemptRecording | undefined, fromUs: numb
   return false
 }
 
+// This proves Chrome's own screencast and retest-media. On the Playwright driver the same proof, with the field
+// emptied rather than a new document, runs on every engine in driver-playwright-capture.test.ts.
+const oldRecorderSkip = drivenByPlaywright() ? 'this proves Retest\'s own Chromium screencast and retest-media; driver-playwright-capture.test.ts proves the Playwright driver\'s recorder' : recordingSkip
+
 // A real capture/runner proof without a judge: the media store is inspected before its frames are released.
-test('a real secret fill withholds its pixels from video and kept frames until a new document', { timeout: 60000, skip: recordingSkip }, async t => {
+test('a real secret fill withholds its pixels from video and kept frames until a new document', { timeout: 60000, skip: oldRecorderSkip }, async t => {
   const site = await servePages(t, {
     '/': `<body style="margin:0;background:#0000ff"><input data-testid="entry" oninput="document.body.style.background='#ff0000'">`,
     '/safe': `<body style="margin:0;background:#00ff00">Safe document`,

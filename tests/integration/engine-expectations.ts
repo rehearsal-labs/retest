@@ -212,8 +212,8 @@ export function conformanceMessageProblems(declaration: ConformanceDifference, m
 }
 
 /**
- * The outcome and facts a conformance case must end with on `engine`: the declaration's for that engine and case, or
- * else the case's own. Chrome is never declared for.
+ * The outcome and facts a conformance case must end with on `engine`, run on `driver` (absent for Retest's own drivers):
+ * the declaration's for that engine, case and driver, or else the case's own. Chrome is never declared for.
  *
  * @example conformanceExpectation(conformanceDifferences, 'firefox', fCase).outcome.status // 'error'
  */
@@ -221,8 +221,9 @@ export function conformanceExpectation(
   declarations: readonly ConformanceDifference[],
   engine: string,
   testCase: { readonly id: string; readonly outcome: Declared; readonly facts?: readonly Fact[] },
+  driver?: DeclaringDriver,
 ): { readonly outcome: Declared; readonly facts: readonly Fact[]; readonly declaration?: ConformanceDifference } {
-  const declaration = declarations.find((each) => each.engine === engine && each.case === testCase.id && declaredHere(each))
+  const declaration = declarations.find((each) => each.engine === engine && each.case === testCase.id && declaredHere(each) && forDriver(each, driver))
   if (declaration === undefined) return { outcome: testCase.outcome, facts: testCase.facts ?? [] }
   // The judge compares the literal text separately, using the assertion count of the failing event.
   const { message: _message, ...outcome } = declaration.outcome

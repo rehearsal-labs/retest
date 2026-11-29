@@ -92,6 +92,13 @@ test('names are compared with the ends trimmed and each run of whitespace read a
 
 test('role leaves out elements that are aria-hidden, not displayed, hidden, invisible or inert', async (t) => {
   const page = await locatorsPage(t)
+  if (drivenByPlaywright()) {
+    // Playwright's role finder leaves out what aria-hidden, display, hidden and visibility hide, but not what inert
+    // hides, which the browser's own tree leaves out (SURFACE C-001).
+    assert.deepEqual(await observe(page, byRole('button', 'Delete')), observationOf([{ text: 'shown', visible: true }, { text: 'inert', visible: true }]))
+    assertOk(await click(page, { ...byRole('button', 'Delete'), pick: 'first' }))
+    return
+  }
   assert.deepEqual(await observe(page, byRole('button', 'Delete')), observationOf([{ text: 'shown', visible: true }]))
   assertOk(await click(page, byRole('button', 'Delete')))
 })

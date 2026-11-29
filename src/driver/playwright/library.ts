@@ -7,7 +7,7 @@ import { lookEngineName, lookEngineSource } from './finders-engine.ts'
 // The one door to the `playwright` library. Every file of the driver takes Playwright's types from here, and only
 // `loadPlaywright` loads the library, so nothing of Playwright runs in a process that does not use the driver.
 
-export type { Browser, BrowserContext, BrowserContextOptions, BrowserServer, BrowserType, Dialog, Frame, Locator, Page, Request } from 'playwright'
+export type { Browser, BrowserContext, BrowserContextOptions, BrowserServer, BrowserType, Dialog, Download, ElementHandle, FileChooser, Frame, Locator, Page, Request } from 'playwright'
 
 /** The `playwright` library as Retest loads it. */
 export type Playwright = typeof PlaywrightLibrary
