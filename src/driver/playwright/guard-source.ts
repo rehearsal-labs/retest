@@ -74,6 +74,7 @@ const captureSource = String.raw`function capturePrimordials() {
     inputSelect: HTMLInputElement.prototype.select,
     textAreaSelect: HTMLTextAreaElement.prototype.select,
     inputType: getter(HTMLInputElement.prototype, 'type'),
+    labelControl: getter(HTMLLabelElement.prototype, 'control'),
     inputReadOnly: getter(HTMLInputElement.prototype, 'readOnly'),
     textAreaReadOnly: getter(HTMLTextAreaElement.prototype, 'readOnly'),
     getSelection: window.getSelection,
@@ -352,6 +353,8 @@ const guardSource = String.raw`function createGuard(P) {
       return
     }
     if (type === 'click') armed.pressOpen = false
+    // A click a label took passes on to its own control, as the browser's own behaviour for a label (lane B2).
+    if (type === 'click' && armed.press === 'reached' && apply(P.localName, armed.hitTarget, []) === 'label' && apply(P.labelControl, armed.hitTarget, []) === target) return
     if (armed.press === 'stopped') {
       stop(event)
       armed.stopped += 1

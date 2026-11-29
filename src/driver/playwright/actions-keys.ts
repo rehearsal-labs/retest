@@ -62,8 +62,10 @@ export async function press(session: PageSession, command: Extract<BrowserComman
   const ready = await awaitReady(session, found.locator, action, { enabled: true, editable: false, hit: false, focus: true }, call)
   if (!ready.ok) return ready
   const named = describeLocator(command.locator)
-  const sent = await deliver(session, call, { recipe: command.locator, locator: found.locator, action: 'press' }, undefined, () => keyThenSettle(session, key, call))
-  const failure = await sentFailure(session, call, sent, { action, located: found.locator, renamed: [[`the key on ${named}`, `${shorten(command.key)} on ${named}`]] })
+  // A character no key types goes in as text, so the guard judges it as text.
+  const guarded = playwrightKey(key) === undefined ? 'fill' : 'press'
+  const sent = await deliver(session, call, { recipe: command.locator, locator: found.locator, action: guarded }, undefined, () => keyThenSettle(session, key, call))
+  const failure = await sentFailure(session, call, sent, { action, located: found.locator, renamed: [[`the key on ${named}`, `${shorten(command.key)} on ${named}`], [`fill ${named}`, action]] })
   return failure === undefined ? { ok: true, kind: 'press', page: found.page } : { ok: false, failure }
 }
 
@@ -321,7 +323,18 @@ async function settleSelect(session: PageSession, watch: string, heldAt: { label
       heldAt.labels = labels
       heldAt.count = count
     }
-    if (session.navigation.opening() !== undefined || performance.now() >= until || call.deadline.reached) return
+    // The page set off for another document from the key's change, which has arrived by now: one more read, while the
+    // document is still there.
+    if (session.navigation.opening() !== undefined) {
+      const last = await peekWatch(session, watch)
+      const labels = last?.selections.at(-1)
+      if (last !== undefined && labels !== undefined && last.selections.length > (heldAt.count ?? 0)) {
+        heldAt.labels = labels
+        heldAt.count = last.selections.length
+      }
+      return
+    }
+    if (performance.now() >= until || call.deadline.reached) return
     await call.pause(10)
   }
 }
