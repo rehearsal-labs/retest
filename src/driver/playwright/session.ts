@@ -1,6 +1,6 @@
 import type { PageNavigation, WebEngine } from '../../browser/contract.ts'
 import type { Deadline } from '../../protocol/deadline.ts'
-import type { BrowserContext, Page } from './library.ts'
+import type { BrowserContext, Frame, Page } from './library.ts'
 
 // What every lane of the driver is handed for one page: the Playwright page and its context, what the page was opened
 // with, how its navigations stand, and whether it is gone. The thin page class in page.ts builds it once per page and
@@ -51,4 +51,9 @@ export type PageSession = {
   lost(): string | undefined
   /** Where an error thrown by a listener of the page's goes, so it never reaches the page's own events. */
   readonly onListenerError: (error: unknown) => void
+  /**
+   * Whether the document a frame shows now came from a made-up response, a route or a HAR, or from `setContent`: a
+   * secret is never typed into one (R1, secrets.ts). Lane B4 supplies it with its routes; absent, no document is.
+   */
+  readonly madeUpDocument?: (frame: Frame) => boolean
 }

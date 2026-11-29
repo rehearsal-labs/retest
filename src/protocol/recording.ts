@@ -128,7 +128,7 @@ export type RecordingCapture = {
 }
 
 /** The video a recording left: its encoding and size, its frame rate and length, and how the finished file was put in place. */
-export type RecordingVideo = { codec: 'h264' | 'vp8'; container: 'mp4' | 'webm'; width: number; height: number; fps: number; outputFrames: number; durationUs: number; placedBy?: 'link' | 'copy' }
+export type RecordingVideo = { codec: 'h264' | 'vp8' | 'vp9'; container: 'mp4' | 'webm'; width: number; height: number; fps: number; outputFrames: number; durationUs: number; placedBy?: 'link' | 'copy' }
 
 /**
  * One recording of one app session in one attempt, as it ended. Its identity is the run's (the event's `runId`), the
@@ -208,7 +208,7 @@ export const recordingRecordSchema: Schema<RecordingRecord> = s.object({
   })),
   video: s.optional(
     s.object({
-      codec: s.enum(['h264', 'vp8']),
+      codec: s.enum(['h264', 'vp8', 'vp9']),
       container: s.enum(['mp4', 'webm']),
       width: count,
       height: count,
@@ -253,7 +253,7 @@ export type MediaStartedRecord = {
   protocol: number
   build: { target: string; profile: string; revision?: string; dirty?: boolean }
   ffmpeg: string
-  encoder: { state: 'ready' | 'unavailable' | 'failed'; codec?: 'h264' | 'vp8'; container?: 'mp4' | 'webm'; encoder?: string; version?: string; message?: string }
+  encoder: { state: 'ready' | 'unavailable' | 'failed'; codec?: 'h264' | 'vp8' | 'vp9'; container?: 'mp4' | 'webm'; encoder?: string; version?: string; message?: string }
   /** Start version 1 is C-locale UTC0; an absent or unknown version cannot confirm ownership. */
   owner: { startTimeVersion?: number; pid: number; startedAt?: string }
 }
@@ -267,7 +267,7 @@ export const mediaStartedRecordSchema: Schema<MediaStartedRecord> = s.object({
   ffmpeg: s.string(),
   encoder: s.object({
     state: s.enum(['ready', 'unavailable', 'failed']),
-    codec: s.optional(s.enum(['h264', 'vp8'])),
+    codec: s.optional(s.enum(['h264', 'vp8', 'vp9'])),
     container: s.optional(s.enum(['mp4', 'webm'])),
     encoder: s.optional(s.string()),
     version: s.optional(s.string()),

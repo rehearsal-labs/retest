@@ -1,0 +1,660 @@
+// The guard on input as page source, built on the route probe A1 measured (DECISIONS.md D27): an init script puts the
+// guard into every document and frame before the page's own scripts, in the page's own world, and exposes nothing
+// there. Retest reaches it only from Playwright's own world, through a finder registered with `contentScript: true`,
+// by two events whose names are made fresh in this process and written nowhere a page can read them.
+//
+// The page shares the guard's world, so the guard takes every browser function it calls before any page script runs
+// and calls each through `Reflect.apply`; what it answers is an object with no prototype, so no `toJSON` the page adds
+// runs on it. The guard never reads the text that is typed: no `data`, no `key`, no field's value.
+//
+// Retest compiles without the DOM's types, so the page's code is text, as the old drivers' page scripts are.
+
+/** The two event names of one process's bridge: the request the finder sends, and the guard's reply. */
+export type BridgeNames = { readonly request: string; readonly reply: string }
+
+/** Takes the browser functions the guard needs, before any page script can change them. */
+const captureSource = String.raw`function capturePrimordials() {
+  const describeOwn = Object.getOwnPropertyDescriptor
+  const getter = (prototype, name) => {
+    const descriptor = describeOwn(prototype, name)
+    return descriptor === undefined ? undefined : descriptor.get
+  }
+  const navigationApi = typeof navigation === 'object' && navigation !== null
+    && typeof NavigateEvent === 'function' && typeof NavigationDestination === 'function'
+  return {
+    apply: Reflect.apply,
+    create: Object.create,
+    hasOwn: Object.hasOwn,
+    getPrototypeOf: Object.getPrototypeOf,
+    parse: JSON.parse,
+    stringify: JSON.stringify,
+    random: Math.random,
+    numberToString: Number.prototype.toString,
+    slice: String.prototype.slice,
+    charCodeAt: String.prototype.charCodeAt,
+    addEventListener: EventTarget.prototype.addEventListener,
+    dispatchEvent: EventTarget.prototype.dispatchEvent,
+    preventDefault: Event.prototype.preventDefault,
+    stopImmediatePropagation: Event.prototype.stopImmediatePropagation,
+    composedPath: Event.prototype.composedPath,
+    eventType: getter(Event.prototype, 'type'),
+    eventTarget: getter(Event.prototype, 'target'),
+    cancelable: getter(Event.prototype, 'cancelable'),
+    defaultPrevented: getter(Event.prototype, 'defaultPrevented'),
+    clientX: getter(MouseEvent.prototype, 'clientX'),
+    clientY: getter(MouseEvent.prototype, 'clientY'),
+    inputEventPrototype: InputEvent.prototype,
+    activeElement: getter(Document.prototype, 'activeElement'),
+    shadowActiveElement: getter(ShadowRoot.prototype, 'activeElement'),
+    shadowRoot: getter(Element.prototype, 'shadowRoot'),
+    hasFocus: Document.prototype.hasFocus,
+    title: getter(Document.prototype, 'title'),
+    documentElement: getter(Document.prototype, 'documentElement'),
+    isConnected: getter(Node.prototype, 'isConnected'),
+    nodeType: getter(Node.prototype, 'nodeType'),
+    parentNode: getter(Node.prototype, 'parentNode'),
+    parentElement: getter(Node.prototype, 'parentElement'),
+    shadowHost: getter(ShadowRoot.prototype, 'host'),
+    shadowRootPrototype: ShadowRoot.prototype,
+    assignedSlot: getter(Element.prototype, 'assignedSlot'),
+    localName: getter(Element.prototype, 'localName'),
+    getAttribute: Element.prototype.getAttribute,
+    matches: Element.prototype.matches,
+    closest: Element.prototype.closest,
+    boundingBox: Element.prototype.getBoundingClientRect,
+    rectLeft: getter(DOMRectReadOnly.prototype, 'left'),
+    rectRight: getter(DOMRectReadOnly.prototype, 'right'),
+    rectTop: getter(DOMRectReadOnly.prototype, 'top'),
+    rectBottom: getter(DOMRectReadOnly.prototype, 'bottom'),
+    isContentEditable: getter(HTMLElement.prototype, 'isContentEditable'),
+    focus: HTMLElement.prototype.focus,
+    blur: HTMLElement.prototype.blur,
+    inputPrototype: HTMLInputElement.prototype,
+    textAreaPrototype: HTMLTextAreaElement.prototype,
+    inputSelect: HTMLInputElement.prototype.select,
+    textAreaSelect: HTMLTextAreaElement.prototype.select,
+    inputType: getter(HTMLInputElement.prototype, 'type'),
+    inputReadOnly: getter(HTMLInputElement.prototype, 'readOnly'),
+    textAreaReadOnly: getter(HTMLTextAreaElement.prototype, 'readOnly'),
+    getSelection: window.getSelection,
+    selectAllChildren: Selection.prototype.selectAllChildren,
+    customEventDetail: getter(CustomEvent.prototype, 'detail'),
+    CustomEventConstructor: CustomEvent,
+    MutationObserverConstructor: MutationObserver,
+    observe: MutationObserver.prototype.observe,
+    URLConstructor: URL,
+    urlOrigin: getter(URL.prototype, 'origin'),
+    navigation: navigationApi ? navigation : null,
+    destination: navigationApi ? getter(NavigateEvent.prototype, 'destination') : undefined,
+    destinationUrl: navigationApi ? getter(NavigationDestination.prototype, 'url') : undefined,
+    sameDocument: navigationApi ? getter(NavigationDestination.prototype, 'sameDocument') : undefined,
+    window,
+    document,
+    location,
+  }
+}`
+
+/**
+ * Makes the guard of one document from the functions `capturePrimordials` took. It listens on the window in the capture
+ * phase, where an event arrives before any listener the page added. Armed for one element, an event of the armed
+ * action that would land on another element is stopped before any later listener hears it, and counted. A press is
+ * judged at its start: one that starts on another element is stopped whole. Typing that arrives while nothing is armed
+ * for it is stopped and noted: it was meant for a document this one replaced, or for an element outside it. On Firefox
+ * text arrives as a composition whose start cannot be cancelled, so the guard moves the focus away from the wrong field
+ * there, and Firefox then inserts nothing. An arming bound to origins holds its document until the text has arrived,
+ * and an arming that stopped input holds it until Retest has read what it stopped. `document.open()` erases every
+ * listener of the window; the guard notices, counts it, and listens again. `command(json, target)` runs one command.
+ */
+const guardSource = String.raw`function createGuard(P) {
+  const apply = P.apply
+  const blank = () => P.create(null)
+  const field = (object, name) => (object !== null && typeof object === 'object' && P.hasOwn(object, name) ? object[name] : undefined)
+  // An answer is an object with no prototype, so JSON.stringify finds no toJSON the page put on Object.prototype.
+  const make = (entries) => {
+    const out = blank()
+    for (let index = 0; index < entries.length; index += 1) {
+      const entry = entries[index]
+      out[entry[0]] = entry[1]
+    }
+    return out
+  }
+  const has = (list, value) => {
+    for (let index = 0; index < list.length; index += 1) if (list[index] === value) return true
+    return false
+  }
+  const typing = ['keydown', 'keypress', 'beforeinput', 'input', 'keyup', 'compositionstart', 'compositionupdate', 'compositionend']
+  // Text has reached a field once its beforeinput or input does; a composition's start comes before the text, on Firefox.
+  const textEvents = ['beforeinput', 'input']
+  const moves = ['pointermove', 'mousemove']
+  const clicking = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'auxclick', 'dblclick', 'contextmenu', 'pointermove', 'mousemove']
+  const tapping = ['pointerdown', 'touchstart', 'pointerup', 'touchend', 'touchcancel', 'mousedown', 'mouseup', 'click', 'pointermove', 'mousemove']
+  const hovering = ['pointermove', 'mousemove']
+  const listened = ['keydown', 'keypress', 'beforeinput', 'input', 'keyup', 'compositionstart', 'compositionupdate', 'compositionend', 'pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'auxclick', 'dblclick', 'contextmenu', 'touchstart', 'touchend', 'touchcancel', 'pointermove', 'mousemove']
+  const fieldTypes = ['text', 'search', 'email', 'url', 'tel', 'password', 'number']
+  const idOf = () => apply(P.slice, apply(P.numberToString, P.random(), [36]), [2])
+  const documentId = 'd' + idOf() + idOf()
+  const isNode = (value) => {
+    if (value === null || typeof value !== 'object') return false
+    try {
+      apply(P.isConnected, value, [])
+      return true
+    } catch (error) {
+      return false
+    }
+  }
+  const isElement = (value) => {
+    if (!isNode(value)) return false
+    try {
+      return apply(P.nodeType, value, []) === 1
+    } catch (error) {
+      return false
+    }
+  }
+  const isShadowRoot = (value) => {
+    try {
+      let prototype = P.getPrototypeOf(value)
+      while (prototype !== null) {
+        if (prototype === P.shadowRootPrototype) return true
+        prototype = P.getPrototypeOf(prototype)
+      }
+    } catch (error) {}
+    return false
+  }
+  const isA = (value, wanted) => {
+    try {
+      let prototype = P.getPrototypeOf(value)
+      while (prototype !== null) {
+        if (prototype === wanted) return true
+        prototype = P.getPrototypeOf(prototype)
+      }
+    } catch (error) {}
+    return false
+  }
+  const isInputEvent = (event) => isA(event, P.inputEventPrototype) || 'inputType' in event
+  const isTyping = (event, type) =>
+    type === 'keydown' || type === 'keypress' || type === 'keyup' || type === 'beforeinput' || type === 'compositionstart' || type === 'compositionupdate' || type === 'compositionend' || (type === 'input' && isInputEvent(event))
+  // The parent of a node across a shadow root's boundary, and through the slot it is shown in, as Playwright's own
+  // hit check walks it.
+  const upFrom = (node) => {
+    try {
+      const slot = isElement(node) ? apply(P.assignedSlot, node, []) : null
+      if (slot !== null && slot !== undefined) return slot
+      const element = apply(P.parentElement, node, [])
+      if (element !== null) return element
+      const parent = apply(P.parentNode, node, [])
+      return parent !== null && isShadowRoot(parent) ? apply(P.shadowHost, parent, []) : null
+    } catch (error) {
+      return null
+    }
+  }
+  const inside = (element, node) => {
+    let current = node
+    for (let steps = 0; current !== null && current !== undefined && steps < 10000; steps += 1) {
+      if (current === element) return true
+      current = upFrom(current)
+    }
+    return false
+  }
+  // What a press must land on, as Playwright's own check reads it: a field itself, anything else its closest button
+  // or link.
+  const hitTargetOf = (element) => {
+    try {
+      if (apply(P.matches, element, ['input, textarea, select']) || apply(P.isContentEditable, element, []) === true) return element
+      const closest = apply(P.closest, element, ['button, [role=button], a, [role=link]'])
+      return closest === null ? element : closest
+    } catch (error) {
+      return element
+    }
+  }
+  const withinBox = (element, event) => {
+    try {
+      const box = apply(P.boundingBox, element, [])
+      const x = apply(P.clientX, event, [])
+      const y = apply(P.clientY, event, [])
+      return x >= apply(P.rectLeft, box, []) && x <= apply(P.rectRight, box, []) && y >= apply(P.rectTop, box, []) && y <= apply(P.rectBottom, box, [])
+    } catch (error) {
+      return false
+    }
+  }
+  const describe = (node) => {
+    if (node === null || node === undefined) return 'nothing'
+    if (node === P.window) return 'the page'
+    if (!isElement(node)) return 'the page'
+    try {
+      let text = '<' + apply(P.localName, node, [])
+      const names = ['id', 'class', 'data-testid']
+      for (let index = 0; index < names.length; index += 1) {
+        const value = apply(P.getAttribute, node, [names[index]])
+        if (value !== null) text += ' ' + names[index] + '="' + value + '"'
+      }
+      return text + '>'
+    } catch (error) {
+      return 'the page'
+    }
+  }
+  const describeField = (element) => {
+    try {
+      if (isA(element, P.inputPrototype)) return '<input type="' + apply(P.inputType, element, []) + '">'
+      return '<' + apply(P.localName, element, []) + '>'
+    } catch (error) {
+      return 'the element'
+    }
+  }
+  const kindOf = (element) => {
+    try {
+      if (isA(element, P.textAreaPrototype)) return 'multi-line'
+      if (isA(element, P.inputPrototype)) return has(fieldTypes, apply(P.inputType, element, [])) ? 'one-line' : 'other'
+      return apply(P.isContentEditable, element, []) === true ? 'multi-line' : 'other'
+    } catch (error) {
+      return 'other'
+    }
+  }
+  const originOf = (url) => {
+    try {
+      return apply(P.urlOrigin, new P.URLConstructor(url), [])
+    } catch (error) {
+      return 'null'
+    }
+  }
+  const targetOf = (event) => {
+    try {
+      const path = apply(P.composedPath, event, [])
+      if (path.length > 0) return path[0]
+    } catch (error) {}
+    return apply(P.eventTarget, event, [])
+  }
+  const deepActive = () => {
+    let active = apply(P.activeElement, P.document, [])
+    for (let steps = 0; active !== null && steps < 100; steps += 1) {
+      const root = apply(P.shadowRoot, active, [])
+      if (root === null) break
+      const inner = apply(P.shadowActiveElement, root, [])
+      if (inner === null) break
+      active = inner
+    }
+    return active
+  }
+  const cut = (text, limit) => {
+    if (text.length <= limit) return text
+    const code = apply(P.charCodeAt, text, [limit - 1])
+    return apply(P.slice, text, [0, code >= 0xd800 && code <= 0xdbff ? limit - 1 : limit])
+  }
+  const stop = (event) => {
+    apply(P.preventDefault, event, [])
+    apply(P.stopImmediatePropagation, event, [])
+  }
+  // Text inserted as a composition starts with compositionstart, which cannot be cancelled. Moving the focus away from
+  // the wrong field there is the guard's one way to keep such text out of it.
+  const blurIfComposing = (type, target) => {
+    if (type !== 'compositionstart' || !isElement(target)) return
+    try {
+      apply(P.blur, target, [])
+    } catch (error) {}
+  }
+  const listenerOptions = () => {
+    const options = blank()
+    options.capture = true
+    options.passive = false
+    return options
+  }
+  const state = { armed: null, stray: null, strayCount: 0, erased: 0, sentinel: 'retest-guard-' + idOf() + idOf(), sentinelHeard: false }
+  const intercept = (armed, type, target) => {
+    if (armed.intercepted === null) armed.intercepted = make([['event', type], ['by', describe(target)]])
+  }
+  const onTyping = (armed, event, type, target) => {
+    if (armed.leaving !== null || armed.decided === 'stopped') {
+      stop(event)
+      blurIfComposing(type, target)
+      armed.stopped += 1
+      return
+    }
+    if (armed.decided === 'reached') return
+    if (armed.whole || inside(armed.element, target)) {
+      if (type === 'keydown') armed.keyReached = true
+      if (has(textEvents, type)) armed.textReached = true
+      // A page that moved the caret since the field was selected would otherwise keep part of what it held.
+      if (armed.select && type === 'beforeinput' && apply(P.cancelable, event, []) === true) selectAll(armed.element)
+    } else {
+      stop(event)
+      blurIfComposing(type, target)
+      armed.stopped += 1
+      intercept(armed, type, target)
+    }
+    if (armed.decides !== null && type === armed.decides) armed.decided = armed.intercepted === null ? 'reached' : 'stopped'
+  }
+  const onPointer = (armed, event, type, target) => {
+    if (has(moves, type)) {
+      // A move outside the element's box is not this action's: the pointer on its way, or the page scrolling under it.
+      if (!withinBox(armed.element, event)) return
+      if (inside(armed.hitTarget, target)) {
+        armed.moveReached = true
+        return
+      }
+      stop(event)
+      armed.stopped += 1
+      armed.movesStopped += 1
+      intercept(armed, type, target)
+      return
+    }
+    const starts = type === 'pointerdown' || ((type === 'touchstart' || type === 'mousedown') && !armed.pressOpen)
+    if (starts) {
+      armed.pressOpen = true
+      if (inside(armed.hitTarget, target)) {
+        armed.press = 'reached'
+        armed.pressesReached += 1
+        return
+      }
+      armed.press = 'stopped'
+      armed.pressesStopped += 1
+      stop(event)
+      armed.stopped += 1
+      intercept(armed, type, target)
+      return
+    }
+    if (type === 'click') armed.pressOpen = false
+    if (armed.press === 'stopped') {
+      stop(event)
+      armed.stopped += 1
+      return
+    }
+    if (inside(armed.hitTarget, target)) return
+    stop(event)
+    armed.stopped += 1
+    if (armed.press === null) intercept(armed, type, target)
+    else if (armed.partial === null) armed.partial = make([['event', type], ['by', describe(target)]])
+  }
+  const onEvent = (event) => {
+    if (event.isTrusted !== true) return
+    const type = apply(P.eventType, event, [])
+    const target = targetOf(event)
+    const armed = state.armed
+    if (armed === null || !has(armed.events, type)) {
+      if (!isTyping(event, type)) return
+      stop(event)
+      blurIfComposing(type, target)
+      state.strayCount += 1
+      if (state.stray === null) state.stray = make([['event', type], ['by', describe(target)], ['origin', P.location.origin]])
+      return
+    }
+    if (armed.typing) onTyping(armed, event, type, target)
+    else onPointer(armed, event, type, target)
+  }
+  // A fill bound to origins holds its document until its text has arrived, and an arming that stopped input holds it
+  // until Retest has read what it stopped, so that answer is never lost with the document.
+  const onNavigate = (event) => {
+    let url = ''
+    try {
+      const destination = apply(P.destination, event, [])
+      if (apply(P.sameDocument, destination, []) === true) return
+      url = apply(P.destinationUrl, destination, [])
+    } catch (error) {
+      return
+    }
+    const armed = state.armed
+    if (armed === null) return
+    const holding = armed.stopped > 0 || (armed.origins !== null && !armed.textReached)
+    if (!holding) return
+    const cancelable = apply(P.cancelable, event, [])
+    apply(P.preventDefault, event, [])
+    if (armed.leaving === null) armed.leaving = make([['origin', originOf(url)], ['held', cancelable && apply(P.defaultPrevented, event, []) === true]])
+  }
+  const onSentinel = () => {
+    state.sentinelHeard = true
+  }
+  const listen = () => {
+    for (let index = 0; index < listened.length; index += 1) apply(P.addEventListener, P.window, [listened[index], onEvent, listenerOptions()])
+    apply(P.addEventListener, P.window, [state.sentinel, onSentinel, listenerOptions()])
+  }
+  const listening = () => {
+    state.sentinelHeard = false
+    apply(P.dispatchEvent, P.window, [new P.CustomEventConstructor(state.sentinel)])
+    return state.sentinelHeard
+  }
+  // document.open() erases every listener of the window and the document, in every world. It keeps this one.
+  const keepListening = () => {
+    if (listening()) return
+    state.erased += 1
+    listen()
+  }
+  listen()
+  if (P.navigation !== null) apply(P.addEventListener, P.navigation, ['navigate', onNavigate, listenerOptions()])
+  const observerOptions = blank()
+  observerOptions.childList = true
+  apply(P.observe, new P.MutationObserverConstructor(keepListening), [P.document, observerOptions])
+
+  const selectAll = (element) => {
+    try {
+      if (isA(element, P.inputPrototype)) return apply(P.inputSelect, element, [])
+      if (isA(element, P.textAreaPrototype)) return apply(P.textAreaSelect, element, [])
+      const selection = apply(P.getSelection, P.window, [])
+      if (selection !== null) apply(P.selectAllChildren, selection, [element])
+    } catch (error) {}
+  }
+  const readOnly = (element) => {
+    try {
+      if (isA(element, P.inputPrototype)) return apply(P.inputReadOnly, element, []) === true
+      if (isA(element, P.textAreaPrototype)) return apply(P.textAreaReadOnly, element, []) === true
+    } catch (error) {}
+    return false
+  }
+  const settle = () => {
+    state.armed = null
+  }
+  const strayAnswer = () => {
+    const stray = state.stray
+    const count = state.strayCount
+    state.stray = null
+    state.strayCount = 0
+    return make([['stray', stray], ['strayCount', count]])
+  }
+  const facts = () => make([['href', P.location.href], ['title', cut(apply(P.title, P.document, []), 65536)]])
+  const arm = (request, target) => {
+    keepListening()
+    const action = field(request, 'action')
+    const typingAction = action === 'fill' || action === 'press'
+    const whole = field(request, 'whole') === true
+    const element = whole ? P.document : target
+    if (whole ? false : !isElement(element)) return make([['status', 'absent']])
+    if (field(request, 'secret') === true && state.erased > 0) return make([['status', 'erased'], ['erased', state.erased]])
+    if (field(request, 'secret') === true && P.navigation === null) return make([['status', 'unheld']])
+    const origin = P.location.origin
+    const asked = field(request, 'origins')
+    const origins = asked === undefined || asked === null ? null : asked
+    if (origins !== null && !has(origins, origin)) return make([['status', 'refused'], ['origin', origin]])
+    if (action === 'fill' && field(request, 'focus') === true) {
+      const kind = kindOf(element)
+      if (kind === 'other') return make([['status', 'not-a-field'], ['field', describeField(element)]])
+      if (kind === 'one-line' && field(request, 'multiline') === true) return make([['status', 'one-line'], ['field', describeField(element)]])
+      if (readOnly(element)) return make([['status', 'read-only'], ['field', describeField(element)]])
+    }
+    settle()
+    const armed = {
+      element,
+      whole,
+      hitTarget: typingAction || whole ? element : hitTargetOf(element),
+      typing: typingAction,
+      events: action === 'click' ? clicking : action === 'tap' ? tapping : action === 'hover' ? hovering : typing,
+      decides: action === 'press' ? 'keydown' : null,
+      select: action === 'fill',
+      origins,
+      leaving: null,
+      decided: null,
+      keyReached: false,
+      textReached: false,
+      intercepted: null,
+      partial: null,
+      press: null,
+      pressOpen: false,
+      pressesReached: 0,
+      pressesStopped: 0,
+      moveReached: false,
+      movesStopped: 0,
+      stopped: 0,
+      erasedAtArm: state.erased,
+    }
+    state.armed = armed
+    if (typingAction && field(request, 'focus') === true) {
+      apply(P.focus, element, [])
+      if (action === 'fill') selectAll(element)
+      if (armed.leaving !== null) {
+        settle()
+        return make([['status', 'leaving'], ['origin', field(armed.leaving, 'origin')]])
+      }
+      const active = deepActive()
+      const framed = P.window.top !== P.window
+      if (active !== element || (framed && apply(P.hasFocus, P.document, []) !== true)) {
+        settle()
+        return make([['status', 'unfocused'], ['focus', describe(active)]])
+      }
+    }
+    return make([
+      ['status', 'armed'],
+      ['documentId', documentId],
+      ['origin', origin],
+      ['facts', facts()],
+      ['erased', state.erased],
+      ['held', P.navigation !== null],
+    ])
+  }
+  const verdict = (request) => {
+    keepListening()
+    if (field(request, 'documentId') !== documentId) return make([['status', 'replaced'], ['documentId', documentId], ['strays', strayAnswer()]])
+    const armed = state.armed
+    if (armed === null) return make([['status', 'none'], ['documentId', documentId], ['strays', strayAnswer()]])
+    settle()
+    return make([
+      ['status', 'seen'],
+      ['documentId', documentId],
+      ['keyReached', armed.keyReached],
+      ['textReached', armed.textReached],
+      ['pressesReached', armed.pressesReached],
+      ['pressesStopped', armed.pressesStopped],
+      ['moveReached', armed.moveReached],
+      ['movesStopped', armed.movesStopped],
+      ['stopped', armed.stopped],
+      ['intercepted', armed.intercepted],
+      ['partial', armed.partial],
+      ['leaving', armed.leaving === null ? null : field(armed.leaving, 'origin')],
+      ['erased', state.erased - armed.erasedAtArm],
+      ['focus', describe(deepActive())],
+      ['strays', strayAnswer()],
+    ])
+  }
+  // Just before the text goes, the focus is checked once more: a page that moved it after the arming, in a microtask
+  // or a frame of another site, is refused before anything is typed.
+  const ready = (request) => {
+    keepListening()
+    const armed = state.armed
+    if (field(request, 'documentId') !== documentId || armed === null) return make([['status', 'absent']])
+    if (armed.leaving !== null) {
+      settle()
+      return make([['status', 'leaving'], ['origin', field(armed.leaving, 'origin')]])
+    }
+    const active = deepActive()
+    const framed = P.window.top !== P.window
+    if (active !== armed.element || (framed && apply(P.hasFocus, P.document, []) !== true)) {
+      settle()
+      return make([['status', 'unfocused'], ['focus', describe(active)]])
+    }
+    return make([['status', 'ready']])
+  }
+  const command = (json, target) => {
+    const request = P.parse(json)
+    const op = field(request, 'op')
+    let result
+    if (op === 'arm') result = arm(request, target)
+    else if (op === 'ready') result = ready(request)
+    else if (op === 'verdict') result = verdict(request)
+    else if (op === 'stray') result = make([['status', 'stray'], ['documentId', documentId], ['strays', strayAnswer()]])
+    else if (op === 'disarm') {
+      settle()
+      result = make([['status', 'disarmed']])
+    } else result = make([['status', 'unknown']])
+    return P.stringify(result)
+  }
+  return { command, targetOf }
+}`
+
+/**
+ * The init script: makes the guard of each document and frame before its own scripts run, and answers the bridge's
+ * request event, which it stops before any other listener can hear it. It puts nothing on the window.
+ */
+export function guardInitSource(names: BridgeNames): string {
+  return String.raw`(() => {
+  const capture = ${captureSource}
+  const createGuard = ${guardSource}
+  const P = capture()
+  const guard = createGuard(P)
+  const options = P.create(null)
+  options.capture = true
+  const onRequest = (event) => {
+    P.apply(P.stopImmediatePropagation, event, [])
+    const command = P.apply(P.customEventDetail, event, [])
+    if (typeof command !== 'string') return
+    let answer
+    try {
+      answer = guard.command(command, guard.targetOf(event))
+    } catch (error) {
+      answer = '{"status":"failed"}'
+    }
+    const init = P.create(null)
+    init.detail = answer
+    P.apply(P.dispatchEvent, P.window, [new P.CustomEventConstructor(${JSON.stringify(names.reply)}, init)])
+  }
+  // document.open() erases this listener too; adding the same listener again is harmless, so every change to the
+  // document's own children adds it again.
+  const listen = () => P.apply(P.addEventListener, P.window, [${JSON.stringify(names.request)}, onRequest, options])
+  listen()
+  const observerOptions = P.create(null)
+  observerOptions.childList = true
+  P.apply(P.observe, new P.MutationObserverConstructor(listen), [P.document, observerOptions])
+})()`
+}
+
+/**
+ * The finder's half, which Playwright runs in its own world, out of the page's reach. One query sends one command to
+ * the guard of the queried element's document, as an event dispatched on that element, and returns the guard's answer
+ * as the text of an element it makes and never attaches. Playwright can ask a finder again for the same query, so each
+ * command carries an id, and a repeat for the same element answers as the first did. A second element for one id means
+ * the locator matched more than one: that element's document is told to disarm, and the answer says so.
+ */
+export function guardFinderSource(names: BridgeNames): string {
+  return String.raw`(() => {
+  const answers = new Map()
+  let heard = null
+  const onReply = (event) => {
+    event.stopImmediatePropagation()
+    heard = event.detail
+  }
+  const decode = (body) => JSON.parse(atob(body.replace(/-/g, '+').replace(/_/g, '/')))
+  const ask = (root, command) => {
+    window.addEventListener(${JSON.stringify(names.reply)}, onReply, true)
+    heard = null
+    root.dispatchEvent(new CustomEvent(${JSON.stringify(names.request)}, { detail: JSON.stringify(command), composed: true }))
+    return typeof heard === 'string' ? heard : '{"status":"absent"}'
+  }
+  const holding = (text) => {
+    const holder = document.createElement('span')
+    holder.textContent = text
+    return holder
+  }
+  const run = (root, body) => {
+    const request = decode(body)
+    const known = answers.get(request.id)
+    if (known !== undefined) {
+      const same = known.find((entry) => entry.root === root)
+      if (same !== undefined) return same.holder
+      ask(root, { op: 'disarm' })
+      for (const entry of known) ask(entry.root, { op: 'disarm' })
+      const holder = holding('{"status":"ambiguous"}')
+      known.push({ root, holder })
+      return holder
+    }
+    const holder = holding(ask(root, request.command))
+    answers.set(request.id, [{ root, holder }])
+    if (answers.size > 200) answers.delete(answers.keys().next().value)
+    return holder
+  }
+  return { query: (root, body) => run(root, body), queryAll: (root, body) => [run(root, body)] }
+})()`
+}

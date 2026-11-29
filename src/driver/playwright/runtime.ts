@@ -59,6 +59,10 @@ export type OpenedPage = {
   readonly onBrowserLost: (listener: (reason: string) => void) => () => void
   /** Where an error thrown by a listener of the page's goes: a line of the browser's log. */
   readonly onListenerError: (error: unknown) => void
+  /** Lane B3: the folder the page's context saves downloads in, when the page was opened with one. */
+  readonly downloads?: string | undefined
+  /** Lane B3: adds a line to the browser's log, where a window Retest closed as blocked is recorded. */
+  readonly note?: ((line: string) => void) | undefined
 }
 
 const engineNames: Readonly<Record<WebEngine, string>> = { chromium: 'Chromium', firefox: 'Firefox', webkit: 'WebKit' }
@@ -224,7 +228,7 @@ export class PlaywrightBrowser implements WebRuntime {
     }
     const { context, page } = opened
     const onListenerError = (error: unknown): void => this.#note(`A listener of a page failed: ${errorMessage(error)}`)
-    return this.#opener.open({ engine: this.#engine, page, context, baseUrl: options.baseUrl, onBrowserLost: (listener) => this.onDisconnect(listener), onListenerError })
+    return this.#opener.open({ engine: this.#engine, page, context, baseUrl: options.baseUrl, onBrowserLost: (listener) => this.onDisconnect(listener), onListenerError, downloads: options.downloads, note: (line) => this.#note(line) })
   }
 
   /**
