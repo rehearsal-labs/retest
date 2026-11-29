@@ -7,12 +7,12 @@ import { createServer } from 'node:http'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { launchElectron } from '../../src/browser/electron.ts'
 import { slug, targetBrowserLogFile } from '../../src/protocol/run-folder.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { variantKey } from '../../src/protocol/variant.ts'
 import { assertOk, click, observeUntil } from './browser-harness.ts'
 import { budgets, eventsOf, filesHolding, repositoryRoot, runProject, scratchFolder, testNamed, waitFor, writeProject } from './cli-harness.ts'
+import { launchTestElectron } from './engines.ts'
 
 // Downloads in an Electron app's first window, on a real Electron binary: a link's download and one the app's main
 // process starts for the window are kept in the run folder as on Chrome, and a download holding a secret is withheld.
@@ -272,7 +272,7 @@ test("a window given no downloads folder refuses every download, whatever the ap
   mkdirSync(saveDir)
   const logFile = join(folder, 'electron.log')
   const options = { executablePath: electronBinary, appPath: fixtureApp, args: [`--files=${files}`, `--save-dir=${saveDir}`], windowsFile: join(folder, 'windows.json'), logFile, app: 'desk', target: 'electron', launch: 1 }
-  const app = await launchElectron(options, defaultTimeouts.setup)
+  const app = await launchTestElectron(options, defaultTimeouts.setup)
   t.after(() => app.close(defaultTimeouts.cleanup))
   const page = await app.newPage({}, defaultTimeouts.setup)
   assert.equal(page.files?.onDownload, undefined, 'no test can wait for a download there')

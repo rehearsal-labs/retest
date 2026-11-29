@@ -6,10 +6,10 @@ import { registerFilesFinder } from './page-events-files.ts'
 import { startBrowser } from './runtime.ts'
 
 // The Playwright driver as the runner, the agent host and the tests start it. Nothing else of the folder is imported
-// from outside it, except the Electron lane's refusal, which the browser pool asks for an Electron target.
+// from outside it, except the Electron lane's launcher, which the browser pool starts an Electron target with.
 
 export { PlaywrightBrowser } from './runtime.ts'
-export { electronRefusal } from './electron.ts'
+export { launchElectron } from './electron.ts'
 
 /**
  * Starts a browser of `options.engine` on the Playwright driver within `timeoutMs`, whose every page opens in a browser

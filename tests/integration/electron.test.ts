@@ -8,12 +8,12 @@ import { basename, join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { launchElectron } from '../../src/browser/electron.ts'
 import { slug, targetBrowserLogFile } from '../../src/protocol/run-folder.ts'
 import { parse, s } from '../../src/protocol/schema.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { variantKey } from '../../src/protocol/variant.ts'
 import { budgets, eventsOf, filesHolding, freePort, repositoryRoot, resultOf, runProject, scratchFolder, testNamed, writeProject } from './cli-harness.ts'
+import { launchTestElectron } from './engines.ts'
 
 // The Electron fixture app driven through the CLI on a real Electron binary: the same locators, actions and checks as
 // Chrome, a deliberate failure, the capabilities an Electron app does not have refused by name, every window and
@@ -467,7 +467,7 @@ test("what the app prints of a typed secret reaches its log as the placeholder, 
     else process.env['ELECTRON_ENABLE_LOGGING'] = saved
   })
   const logFile = join(folder, 'electron.log')
-  const app = await launchElectron(
+  const app = await launchTestElectron(
     {
       executablePath: electronBinary,
       appPath: fixtureApp,

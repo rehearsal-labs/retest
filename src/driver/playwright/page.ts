@@ -70,7 +70,8 @@ export class PlaywrightPage implements WebSession {
       onListenerError: opened.onListenerError,
     }
     // Lane B3: a popup is set up as a page of its own, in its opener's context, the moment Playwright tells of it.
-    const context = popupIn ?? contextEvents()
+    // Lane B8: the windows of one Electron app share their context's events, the first window's included.
+    const context = popupIn ?? opened.contextEvents ?? contextEvents()
     this.#kind = popupIn === undefined ? 'page' : 'popup'
     this.#events = new PageEvents(this.#session, {
       kind: this.#kind,
@@ -78,8 +79,13 @@ export class PlaywrightPage implements WebSession {
       note: opened.note,
       onBrowserLost: opened.onBrowserLost,
       context,
-      openPopup: (popup) => new PlaywrightPage({ ...opened, page: popup }, context),
+      openPopup: (popup) => this.popupPage({ ...opened, page: popup }, context),
     })
+  }
+
+  /** Lane B8: the page a popup of this page becomes. A window of an Electron app makes a window of the same app. */
+  popupPage(opened: OpenedPage, context: ContextEvents): WebSession {
+    return new PlaywrightPage(opened, context)
   }
 
   get url(): string | undefined {

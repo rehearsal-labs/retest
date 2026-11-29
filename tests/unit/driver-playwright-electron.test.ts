@@ -1,0 +1,257 @@
+import type { AppWindow } from '../../src/driver/playwright/electron-windows.ts'
+import assert from 'node:assert/strict'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, test } from 'node:test'
+import { electronArguments, electronEnvironment, fuseFile, inspectFuseIn, readInspectFuse, withoutPlaywrightSignalHandlers } from '../../src/driver/playwright/electron-launch.ts'
+import { inspectorFuseOff, electronPageRefusal } from '../../src/driver/playwright/electron.ts'
+import { AppWindows, MainProcessWindows } from '../../src/driver/playwright/electron-windows.ts'
+
+// Lane B8: what Retest adds to Playwright's Electron launch, and the record of an app's windows, without an app.
+
+const sentinel = Buffer.from('dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX', 'latin1')
+
+// A fuse wire as Electron builds it: the sentinel, the wire's version, its length, and one character for each fuse.
+function wire(fuses: string, version = 1): Buffer {
+  return Buffer.concat([sentinel, Buffer.from([version, fuses.length]), Buffer.from(fuses, 'latin1')])
+}
+
+describe("an Electron app's environment on the Playwright driver", () => {
+  test('is this process\'s, with the hidden variables, Electron\'s own switches and Playwright\'s debug left out', () => {
+    const environment = {
+      PATH: '/usr/bin',
+      HOME: '/home/ada',
+      RETEST_PASSWORD: 'hunter2',
+      JUDGE_KEY: 'sk-1',
+      ELECTRON_RUN_AS_NODE: '1',
+      ELECTRON_ENABLE_LOGGING: '1',
+      ELECTRON_LOG_FILE: '/tmp/e.log',
+      ELECTRON_DEBUG_NOTIFICATIONS: '1',
+      ELECTRON_LOG_ASAR_READS: '1',
+      ELECTRON_ENABLE_STACK_DUMPING: '1',
+      NODE_OPTIONS: '--require /tmp/x.js',
+      DEBUG: 'pw:api,app',
+      PWDEBUG: '1',
+    }
+    assert.deepEqual(electronEnvironment(['RETEST_PASSWORD', 'JUDGE_KEY'], environment, 'linux'), { PATH: '/usr/bin', HOME: '/home/ada', DEBUG: 'app,-pw:*' })
+    assert.equal(environment.RETEST_PASSWORD, 'hunter2', 'the process keeps its own environment')
+  })
+
+  test('on Windows a hidden name hides the variable in any case, as Windows compares names', () => {
+    assert.deepEqual(electronEnvironment(['RETEST_PASSWORD'], { Path: 'C:\\Windows', retest_password: 'x', Electron_Run_As_Node: '1' }, 'win32'), { Path: 'C:\\Windows' })
+  })
+
+  test('never leaves a variable without a value, which Playwright would not take', () => {
+    assert.deepEqual(electronEnvironment(undefined, { PATH: '/usr/bin', EMPTY: undefined }, 'linux'), { PATH: '/usr/bin' })
+  })
+})
+
+describe("an Electron app's arguments on the Playwright driver", () => {
+  test('name its data folder, keep the inspector address on stderr, and come before the app and its own arguments', () => {
+    assert.deepEqual(electronArguments({ appPath: '/work/desktop', args: ['--tasks=3'], userDataDir: '/tmp/retest-profile-1-a' }, 'linux'), [
+      '--user-data-dir=/tmp/retest-profile-1-a',
+      '--inspect-publish-uid=stderr',
+      '/work/desktop',
+      '--tasks=3',
+    ])
+  })
+
+  test("add Chromium's fake keychain on macOS only", () => {
+    const start = { appPath: '/work/desktop', args: [], userDataDir: '/tmp/data' }
+    assert.ok(electronArguments(start, 'darwin').includes('--use-mock-keychain'))
+    assert.equal(electronArguments(start, 'win32').includes('--use-mock-keychain'), false)
+  })
+
+  test('never turn the sandbox off', () => {
+    for (const platform of ['linux', 'darwin', 'win32'] as const) {
+      assert.equal(electronArguments({ appPath: '/a', args: [], userDataDir: '/d' }, platform).some((argument) => argument.includes('sandbox')), false, platform)
+    }
+  })
+})
+
+describe("an Electron binary's inspector fuse", () => {
+  test('is on when the fourth fuse is on, off when it is off or removed, and absent with no wire', () => {
+    assert.equal(inspectFuseIn(Buffer.concat([Buffer.from('lead'), wire('01011101'), Buffer.from('tail')])), 'on')
+    assert.equal(inspectFuseIn(wire('01100111')), 'off')
+    assert.equal(inspectFuseIn(wire('011r0111')), 'off')
+    assert.equal(inspectFuseIn(Buffer.from('a binary with no fuses')), 'absent')
+  })
+
+  test('is off when either wire of a universal binary says off', () => {
+    assert.equal(inspectFuseIn(Buffer.concat([wire('01011101'), Buffer.from('x86 slice'), wire('01001101')])), 'off')
+  })
+
+  test('counts as on when the wire is of a version Retest cannot read, or too short to hold it', () => {
+    assert.equal(inspectFuseIn(wire('01001101', 2)), 'on')
+    assert.equal(inspectFuseIn(wire('010')), 'on')
+  })
+
+  test('is read from a file a piece at a time, a wire across two pieces included', async (t) => {
+    const folder = await mkdtemp(join(tmpdir(), 'retest-fuses-'))
+    t.after(() => rm(folder, { recursive: true, force: true }))
+    const pieceBytes = 8 * 1024 * 1024
+    const file = join(folder, 'Electron')
+    await writeFile(file, Buffer.concat([Buffer.alloc(pieceBytes - 10), wire('01001101'), Buffer.alloc(64)]))
+    assert.equal(await readInspectFuse(file), 'off')
+    const on = join(folder, 'on')
+    await writeFile(on, Buffer.concat([Buffer.alloc(100), wire('01011101')]))
+    assert.equal(await readInspectFuse(on), 'on')
+    assert.equal(await readInspectFuse(join(folder, 'missing')), 'absent')
+  })
+
+  test("lives in the Electron framework on macOS, and in the binary elsewhere", () => {
+    assert.equal(fuseFile('/opt/Electron.app/Contents/MacOS/Electron', 'darwin'), join('/opt/Electron.app/Contents/MacOS', '..', 'Frameworks', 'Electron Framework.framework', 'Electron Framework'))
+    assert.equal(fuseFile('/opt/electron/electron', 'linux'), '/opt/electron/electron')
+  })
+
+  test('off refuses the build by name, saying why and what to do', () => {
+    assert.equal(
+      inspectorFuseOff('/opt/Desk.app/Contents/MacOS/Desk'),
+      "/opt/Desk.app/Contents/MacOS/Desk was built with its inspector fuse, EnableNodeCliInspectArguments, switched off. Retest drives an Electron app through the app's Node inspector, which that fuse closes, so it cannot launch this build. Test a build with the fuse on, such as the app's development build, or turn the fuse on in the build you test with @electron/fuses.",
+    )
+  })
+})
+
+describe("Playwright's signal handlers around an Electron launch", () => {
+  test("are taken away once the launch returns, and Retest's own and earlier ones stay", async () => {
+    const earlier = function sigintHandler(): void {}
+    const retests = (): void => {}
+    process.on('SIGINT', earlier)
+    try {
+      await withoutPlaywrightSignalHandlers(async () => {
+        process.on('SIGINT', function sigintHandler(): void {})
+        process.on('SIGTERM', function sigtermHandler(): void {})
+        process.on('SIGTERM', retests)
+      })
+      assert.deepEqual(process.listeners('SIGINT').filter((listener) => listener.name === 'sigintHandler'), [earlier])
+      assert.deepEqual(process.listeners('SIGTERM').filter((listener) => listener.name === 'sigtermHandler'), [])
+      assert.ok(process.listeners('SIGTERM').includes(retests))
+    } finally {
+      process.off('SIGINT', earlier)
+      process.off('SIGTERM', retests)
+    }
+  })
+
+  test('are taken away when the launch fails too', async () => {
+    await assert.rejects(
+      withoutPlaywrightSignalHandlers(async () => {
+        process.on('SIGHUP', function sighupHandler(): void {})
+        throw new Error('the launch failed')
+      }),
+      /the launch failed/,
+    )
+    assert.deepEqual(process.listeners('SIGHUP').filter((listener) => listener.name === 'sighupHandler'), [])
+  })
+})
+
+describe("an Electron app's page options", () => {
+  test('a base URL, an emulated screen and a proxy are refused by name, and a saved state is not', () => {
+    assert.match(electronPageRefusal({ baseUrl: 'http://127.0.0.1:4173' }) ?? '', /^has no address of its own, so it takes no base URL/)
+    assert.match(electronPageRefusal({ proxy: { server: 'http://127.0.0.1:8080', bypass: [] } }) ?? '', /^sends its requests its own way/)
+    assert.equal(electronPageRefusal({ storageState: { cookies: [], origins: [] } }), undefined)
+    assert.equal(electronPageRefusal({ downloads: '/tmp/downloads' }), undefined)
+  })
+})
+
+// A window as the record reads it: it says when it closes, and names its opener when asked.
+class StandInWindow implements AppWindow {
+  readonly #opener: AppWindow | null
+  readonly #closing: (() => void)[] = []
+
+  constructor(opener: AppWindow | null = null) {
+    this.#opener = opener
+  }
+
+  once(_event: 'close', listener: () => void): this {
+    this.#closing.push(listener)
+    return this
+  }
+
+  opener(): Promise<AppWindow | null> {
+    return Promise.resolve(this.#opener)
+  }
+
+  close(): void {
+    for (const listener of this.#closing.splice(0)) listener()
+  }
+}
+
+describe("an Electron app's windows record", () => {
+  test('numbers windows in order, names the opener of each, and logs where each came from', async () => {
+    const lines: string[] = []
+    const windows = new AppWindows(performance.now(), (line) => lines.push(line))
+    const first = new StandInWindow()
+    const fromMain = new StandInWindow()
+    const fromFirst = new StandInWindow(first)
+    windows.alreadyOpen([first])
+    windows.opened(fromMain)
+    windows.opened(fromFirst)
+    windows.opened(fromFirst)
+    await new Promise((settle) => setImmediate(settle))
+    assert.deepEqual(
+      windows.records.map(({ window, reachable, existing, opener }) => ({ window, reachable, existing, opener })),
+      [
+        { window: 1, reachable: true, existing: true, opener: undefined },
+        { window: 2, reachable: false, existing: undefined, opener: undefined },
+        { window: 3, reachable: false, existing: undefined, opener: 1 },
+      ],
+    )
+    assert.deepEqual(lines, [
+      'the app opened window 2, from its main process; a test reaches it only through page.popup()',
+      'the app opened window 3, from window 1; a test reaches it only through page.popup()',
+    ])
+  })
+
+  test('marks a later window reachable as the page a wait gave it, and the first window keeps no page name', () => {
+    const lines: string[] = []
+    const windows = new AppWindows(performance.now(), (line) => lines.push(line))
+    const first = new StandInWindow()
+    const later = new StandInWindow(first)
+    windows.opened(first)
+    windows.opened(later)
+    windows.reached(first, 'desktop')
+    windows.reached(later, 'desktop/popup-1')
+    assert.deepEqual(windows.records.map(({ window, reachable, page }) => [window, reachable, page]), [
+      [1, true, undefined],
+      [2, true, 'desktop/popup-1'],
+    ])
+    assert.ok(lines.includes("window 2 is the test's page desktop/popup-1"))
+  })
+
+  test('records when a window closed, and says when the first one did', () => {
+    const lines: string[] = []
+    const windows = new AppWindows(performance.now(), (line) => lines.push(line))
+    const first = new StandInWindow()
+    windows.opened(first)
+    assert.equal(windows.firstClosed, false)
+    first.close()
+    assert.equal(windows.firstClosed, true)
+    assert.equal(typeof windows.records[0]?.closedMs, 'number')
+    assert.ok(lines.includes("the app closed its first window, which was the test's page"))
+  })
+})
+
+describe("the windows an Electron app's main process makes", () => {
+  test('go to a wait only once an action reached the app after the wait began', async () => {
+    const main = new MainProcessWindows<string>()
+    const wait = main.wait()
+    assert.equal(main.offer('a window on a timer'), false, 'no action reached the app since the wait began')
+    main.acted()
+    assert.equal(main.offer('the window the action made'), true)
+    assert.equal(await wait.window, 'the window the action made')
+  })
+
+  test('go to the oldest of several waits first, and a cancelled wait takes none', async () => {
+    const main = new MainProcessWindows<string>()
+    const cancelled = main.wait()
+    const older = main.wait()
+    const newer = main.wait()
+    cancelled.cancel()
+    main.acted()
+    assert.equal(main.offer('first'), true)
+    assert.equal(main.offer('second'), true)
+    assert.equal(main.offer('third'), false)
+    assert.deepEqual([await older.window, await newer.window], ['first', 'second'])
+  })
+})

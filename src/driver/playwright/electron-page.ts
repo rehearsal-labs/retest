@@ -1,0 +1,184 @@
+import type { BrowserCommand, DispatchedCommand, FilesCapability, PageNavigation, RequestResult, SessionIdentity, WebSession } from '../../browser/contract.ts'
+import type { DialogReply, UnwaitedDialog } from '../../browser/dialogs.ts'
+import type { OpenedPopup, PopupArming, PopupWait, PopupWaitOptions } from '../../browser/popups.ts'
+import type { Failure } from '../../protocol/failures.ts'
+import type { StorageState } from '../../protocol/storage-state.ts'
+import type { AppWindows, MainProcessWindows } from './electron-windows.ts'
+import type { Page } from './library.ts'
+import type { ContextEvents } from './page-events.ts'
+import type { OpenedPage } from './runtime.ts'
+import { errorMessage } from '../../protocol/failures.ts'
+import { defaultTimeouts } from '../../protocol/timeouts.ts'
+import { PlaywrightPage } from './page.ts'
+
+// Lane B8: a window of an Electron app as a page of the Playwright driver. It is the driver's own page, so every look,
+// action, dialog, file picker, download and record a page lane builds works in it as it does in a browser's page, and
+// `goto` opens an address as it does there (C-090); R1's origin rule, held in the runner, still says where a secret may
+// be typed. What a window adds: the app's first window is the test's page, given once, and disposing it quits the app; a
+// wait for a window takes one the window's document opens, as a browser's popup, or one the app's main process makes
+// once an action of the test reached the app after the wait began; and the app's sign-in state is the app's whole
+// context's.
+
+/** What every window of one Electron app shares. */
+export type ElectronApp = {
+  /** The app and target as the config names them, which refusals name. */
+  readonly app: string
+  readonly target: string
+  readonly windows: AppWindows
+  readonly main: MainProcessWindows<Page>
+  /** Whether the app is still there. */
+  readonly connected: () => boolean
+  /** Makes a window the app's main process made into a page a test is given. */
+  readonly adopt: (page: Page) => OpenedPopup
+  /** Reads the sign-in state of the app's default session. */
+  readonly captureState: (timeoutMs: number) => Promise<StorageState>
+}
+
+/**
+ * What the app's first window adds: how the app quits, which disposing the window does; the dialogs Retest answered
+ * before the window became the test's page; and why a test cannot wait for its downloads, when it cannot.
+ */
+export type FirstWindow = {
+  readonly quit: (timeoutMs: number) => Promise<void>
+  readonly answered: readonly UnwaitedDialog[]
+  readonly downloadsRefused: Failure | undefined
+}
+
+/** What makes a window: the context events it shares when it is not the first, its app, and, for the first, `first`. */
+export type WindowParts = { readonly popupIn?: ContextEvents | undefined; readonly app: ElectronApp; readonly first?: FirstWindow | undefined }
+
+// The sentence a command's loss gains once the app closed its first window and runs on.
+const firstClosedNote = "The Electron app closed its first window, which was the test's page; only a window page.popup() gave the test is still within its reach."
+// How long the title of a window's first document, there when the window is handed over, may take to read.
+const titleReadMs = 1000
+
+/** One window of an Electron app on the Playwright driver. */
+export class ElectronWindowPage extends PlaywrightPage {
+  readonly #app: ElectronApp
+  readonly #page: Page
+  readonly #first: FirstWindow | undefined
+  #answeredGiven = false
+
+  constructor(opened: OpenedPage, parts: WindowParts) {
+    super(opened, parts.popupIn)
+    this.#app = parts.app
+    this.#page = opened.page
+    this.#first = parts.first
+  }
+
+  /** A window this window's document opens is a window of the same app. */
+  override popupPage(opened: OpenedPage, context: ContextEvents): WebSession {
+    return new ElectronWindowPage(opened, { popupIn: context, app: this.#app })
+  }
+
+  /**
+   * Runs a command as a browser's page does. Any command but a look counts as an action that may have reached the app,
+   * which lets a window its main process makes go to a wait. Once the app closed its first window, a command the first
+   * window lost says so.
+   */
+  override async dispatch(command: BrowserCommand, timeoutMs: number, signal?: AbortSignal, commandToken?: number): Promise<DispatchedCommand> {
+    if (!command.kind.startsWith('observe')) this.#app.main.acted()
+    const answer = await super.dispatch(command, timeoutMs, signal, commandToken)
+    if (answer.result.ok || this.#first === undefined || !this.#app.connected() || !this.#app.windows.firstClosed) return answer
+    const { failure } = answer.result
+    if (failure.class !== 'session_lost' && failure.class !== 'outcome_unknown') return answer
+    return { ...answer, result: { ok: false, failure: { ...failure, message: `${failure.message} ${firstClosedNote}` } } }
+  }
+
+  // An answer is input to the app, which its main process may answer with a window.
+  override answerDialog(id: string, reply: DialogReply, timeoutMs: number): Promise<RequestResult> {
+    this.#app.main.acted()
+    return super.answerDialog(id, reply, timeoutMs)
+  }
+
+  /** Every dialog nothing waited for, beginning, once, with the ones Retest answered before this was the test's page. */
+  override onUnwaitedDialog(listener: (dialog: UnwaitedDialog) => void): () => void {
+    const stop = super.onUnwaitedDialog(listener)
+    const answered = this.#first?.answered ?? []
+    if (!this.#answeredGiven && answered.length > 0) {
+      this.#answeredGiven = true
+      queueMicrotask(() => {
+        for (const dialog of answered) listener(dialog)
+      })
+    }
+    return stop
+  }
+
+  /** The window's file pickers, and its downloads, or why a test cannot wait for them there. */
+  override get files(): FilesCapability {
+    const files = super.files
+    const refused = this.#first?.downloadsRefused
+    if (refused === undefined) return files
+    return { armFileChooser: () => files.armFileChooser(), downloadsRefused: refused }
+  }
+
+  /**
+   * Waits for the next window that belongs to this one: a window its document opens, judged as a browser's popup is,
+   * or a window the app's main process makes once an action reached the app after the wait began. The first of them
+   * is the test's, and the other wait stops.
+   */
+  override async armPopup(options: PopupWaitOptions): Promise<PopupArming> {
+    const fromDocument = new AbortController()
+    const signal = options.signal === undefined ? fromDocument.signal : AbortSignal.any([options.signal, fromDocument.signal])
+    const document = await super.armPopup({ ...options, signal })
+    if (!document.ok) return document
+    const main = this.#app.main.wait()
+    const opened = new Promise<PopupWait>((resolve) => {
+      let settled = false
+      const settle = (wait: PopupWait): void => {
+        if (settled) return
+        settled = true
+        main.cancel()
+        resolve(wait)
+      }
+      document.opened.then(
+        (wait) => settle(wait.ok ? { ok: true, popup: withCommittedFirst(wait.popup) } : wait),
+        (error: unknown) => settle({ ok: false, failure: { class: 'setup_failed', message: `Retest could not wait for a window of the Electron app ${this.#app.app}: ${errorMessage(error)}` } }),
+      )
+      // A window the main process made after the document's wait was answered is left to the app.
+      void main.window.then((page) => {
+        if (settled) return
+        settle({ ok: true, popup: this.#app.adopt(page) })
+        fromDocument.abort({ class: 'interrupted', message: 'A window the app\'s main process made came first.' })
+      })
+    })
+    return { ok: true, opened }
+  }
+
+  /** The sign-in state of the app's default session, the context every window of the app shares. */
+  override captureState(timeoutMs: number = defaultTimeouts.action): Promise<StorageState> {
+    return this.#app.captureState(timeoutMs)
+  }
+
+  /** Names the window as the runner holds it, and tells the app's windows record which page of the test it became. */
+  override identify(session: SessionIdentity): void {
+    super.identify(session)
+    this.#app.windows.reached(this.#page, session.owner.app)
+  }
+
+  /** The first window quits the app; any other closes, with the windows it opened while nothing waited. */
+  override dispose(timeoutMs: number): Promise<void> {
+    return this.#first === undefined ? super.dispose(timeoutMs) : this.#first.quit(timeoutMs)
+  }
+}
+
+/**
+ * A window as a wait hands it over, whose first document may have committed before it was set up as a page: an app's
+ * window usually shows a file of the app's, and its document is there by then. Such a document is the window's first
+ * navigation, with its title once read; a window still on its first empty document tells the next one it commits.
+ */
+export function withCommittedFirst(popup: OpenedPopup): OpenedPopup {
+  return { ...popup, first: (timeoutMs) => committedFirst(popup.page, () => popup.first(timeoutMs)) }
+}
+
+/**
+ * The first navigation of a window just handed over: the document it shows already, or else the next one it commits.
+ *
+ * @example await committedFirst(window, () => firstNavigation(follow, gone, 5000))
+ */
+export async function committedFirst(page: WebSession, next: () => Promise<PageNavigation | undefined>): Promise<PageNavigation | undefined> {
+  const url = page.url
+  if (url === undefined || url.startsWith('about:')) return next()
+  const title = page.readPage([], titleReadMs).then((reading) => reading.title, () => undefined)
+  return { url, title, cause: 'page', document: 'new' }
+}

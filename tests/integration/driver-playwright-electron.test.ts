@@ -1,0 +1,349 @@
+import type { ElectronLaunchOptions, ElectronRuntime } from '../../src/browser/electron.ts'
+import type { TestContext } from 'node:test'
+import assert from 'node:assert/strict'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { randomBytes, randomUUID } from 'node:crypto'
+import { once } from 'node:events'
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, writeFileSync } from 'node:fs'
+import { createServer, request as httpRequest } from 'node:http'
+import { connect } from 'node:net'
+import { homedir, networkInterfaces } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { pathToFileURL } from 'node:url'
+import { LaunchError } from '../../src/browser/contract.ts'
+import { inspectorFuseOff, launchElectron } from '../../src/driver/playwright/electron.ts'
+import { fuseFile, readInspectFuse } from '../../src/driver/playwright/electron-launch.ts'
+import { loadPlaywright } from '../../src/driver/playwright/library.ts'
+import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
+import { assertOk, byTestId, click, observeUntil } from './browser-harness.ts'
+import { repositoryRoot, scratchFolder } from './cli-harness.ts'
+
+// Lane B8: an Electron app on the Playwright driver, on a real Electron binary. What Retest adds to Playwright's launch
+// (the environment, the data folder, the keychain, the sandbox), the two ports Playwright opens and who can reach them,
+// a binary refused by name before anything starts, an alert the first window shows as it loads, a window the main
+// process makes, an address opened in a window, and nothing of the app left once it closes.
+
+const electronVersion = '44.5.1'
+const givenBinary = process.env['RETEST_TEST_ELECTRON']
+const electronBinary = givenBinary ?? join(homedir(), 'Library/Caches/retest-proofs/electron', electronVersion, 'dist/Electron.app/Contents/MacOS/Electron')
+// Electron's tests run where Retest has an Electron build: macOS and Windows on GitHub. Elsewhere they skip by name.
+const unverified = process.platform !== 'darwin' && givenBinary === undefined ? `unverified: RETEST_TEST_ELECTRON is not set, and Retest has no route yet to an Electron build on ${process.platform}, so no Electron app was run` : false
+const fixtureApp = join(repositoryRoot, 'fixtures/electron')
+const firstPage = pathToFileURL(join(fixtureApp, 'renderer/index.html')).href
+const sentinel = Buffer.from('dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX', 'latin1')
+
+function launchOptions(folder: string, extra: Partial<ElectronLaunchOptions> = {}): ElectronLaunchOptions {
+  return { executablePath: electronBinary, appPath: fixtureApp, args: [], windowsFile: join(folder, 'windows.json'), logFile: join(folder, 'electron.log'), app: 'desk', target: 'electron', launch: 1, ...extra }
+}
+
+async function launched(t: TestContext, options: ElectronLaunchOptions): Promise<ElectronRuntime> {
+  const app = await launchElectron(options, defaultTimeouts.setup)
+  t.after(() => app.close(defaultTimeouts.cleanup).catch(() => undefined))
+  return app
+}
+
+// Whether a process is still there.
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    return error instanceof Error && 'code' in error && error.code === 'EPERM'
+  }
+}
+
+// The command line a process was started with.
+function commandLine(pid: number): string {
+  if (process.platform === 'win32') {
+    return execFileSync('powershell', ['-NoProfile', '-Command', `(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}").CommandLine`], { encoding: 'utf8' }).trim()
+  }
+  return execFileSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8' }).trim()
+}
+
+// Every TCP address a process listens on, as host and port.
+function listening(pid: number): { host: string; port: number }[] {
+  const parse = (address: string): { host: string; port: number } => {
+    const colon = address.lastIndexOf(':')
+    return { host: address.slice(0, colon).replace(/^\[|\]$/g, ''), port: Number(address.slice(colon + 1)) }
+  }
+  if (process.platform === 'win32') {
+    const printed = execFileSync('powershell', ['-NoProfile', '-Command', `Get-NetTCPConnection -State Listen -OwningProcess ${pid} | ForEach-Object { "$($_.LocalAddress):$($_.LocalPort)" }`], { encoding: 'utf8' })
+    return printed.split(/\r?\n/).filter((line) => line.trim() !== '').map((line) => parse(line.trim()))
+  }
+  if (process.platform === 'darwin') {
+    const printed = spawnSync('lsof', ['-nP', '-a', '-p', String(pid), '-iTCP', '-sTCP:LISTEN', '-Fn'], { encoding: 'utf8' }).stdout
+    return printed.split('\n').filter((line) => line.startsWith('n')).map((line) => parse(line.slice(1)))
+  }
+  // Linux: the process's sockets, by inode, against the kernel's table of listening ones.
+  const inodes = new Set(readdirSync(`/proc/${pid}/fd`).flatMap((fd) => {
+    try {
+      const link = readlinkSync(`/proc/${pid}/fd/${fd}`)
+      return link.startsWith('socket:[') ? [link.slice(8, -1)] : []
+    } catch {
+      return []
+    }
+  }))
+  return ['/proc/net/tcp', '/proc/net/tcp6'].flatMap((table) => readFileSync(table, 'utf8').split('\n').slice(1).flatMap((row) => {
+    const fields = row.trim().split(/\s+/)
+    const [local, , state, , , , , , , inode] = fields
+    if (local === undefined || state !== '0A' || inode === undefined || !inodes.has(inode)) return []
+    const [hex, port] = local.split(':')
+    const host = hex === '0100007F' ? '127.0.0.1' : hex === '00000000' ? '0.0.0.0' : hex ?? ''
+    return [{ host, port: Number.parseInt(port ?? '0', 16) }]
+  }))
+}
+
+async function getJson(port: number, path: string): Promise<{ status: number; body: string } | undefined> {
+  try {
+    const response = await fetch(`http://127.0.0.1:${port}${path}`, { signal: AbortSignal.timeout(3000) })
+    return { status: response.status, body: await response.text() }
+  } catch {
+    return undefined
+  }
+}
+
+// What a port answers a WebSocket upgrade to `path` with: an upgrade, an HTTP status, or a closed connection.
+function upgradeAnswer(port: number, path: string): Promise<'upgraded' | 'closed' | number> {
+  return new Promise((resolve) => {
+    const asking = httpRequest({ host: '127.0.0.1', port, path, timeout: 3000, headers: { Connection: 'Upgrade', Upgrade: 'websocket', 'Sec-WebSocket-Version': '13', 'Sec-WebSocket-Key': randomBytes(16).toString('base64') } })
+    asking.on('upgrade', (_response, socket) => {
+      socket.destroy()
+      resolve('upgraded')
+    })
+    asking.on('response', (response) => {
+      response.resume()
+      resolve(response.statusCode ?? 0)
+    })
+    asking.on('error', () => resolve('closed'))
+    asking.on('timeout', () => {
+      asking.destroy()
+      resolve('closed')
+    })
+    asking.end()
+  })
+}
+
+// Whether a TCP connection to `host:port` opens within two seconds.
+function opens(host: string, port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = connect({ host, port, timeout: 2000 })
+    socket.once('connect', () => {
+      socket.destroy()
+      resolve(true)
+    })
+    socket.once('error', () => resolve(false))
+    socket.once('timeout', () => {
+      socket.destroy()
+      resolve(false)
+    })
+  })
+}
+
+// A file that holds Electron's fuse wire with the inspector's fuse off, and can be run: what a build with that fuse off
+// holds, for the refusal, which reads the wire and never starts the binary.
+function fakeBinary(folder: string, wire: Buffer | undefined): string {
+  const app = join(folder, 'Desk.app')
+  const executable = process.platform === 'darwin' ? join(app, 'Contents', 'MacOS', 'Desk') : join(folder, process.platform === 'win32' ? 'desk.exe' : 'desk')
+  const fuses = fuseFile(executable)
+  mkdirSync(join(executable, '..'), { recursive: true })
+  mkdirSync(join(fuses, '..'), { recursive: true })
+  writeFileSync(executable, process.platform === 'win32' ? 'MZ' : '#!/bin/sh\nexit 0\n')
+  chmodSync(executable, 0o755)
+  if (wire !== undefined) writeFileSync(fuses, Buffer.concat([Buffer.alloc(4096), wire, Buffer.alloc(64)]))
+  return executable
+}
+
+test('a build with its inspector fuse off, and a binary that is not Electron, are refused by name before anything starts', async (t) => {
+  const folder = await scratchFolder(t, 'retest-b8-fuses-')
+  const appPath = join(folder, 'app')
+  mkdirSync(appPath)
+  writeFileSync(join(appPath, 'package.json'), JSON.stringify({ name: 'desk', main: 'main.js' }))
+  const off = fakeBinary(join(folder, 'off'), Buffer.concat([sentinel, Buffer.from([1, 8]), Buffer.from('01001101', 'latin1')]))
+  const startedAt = performance.now()
+  await assert.rejects(launchElectron({ ...launchOptions(folder), executablePath: off, appPath }, defaultTimeouts.setup), (error: unknown) => {
+    assert.ok(error instanceof LaunchError)
+    assert.equal(error.message, inspectorFuseOff(off))
+    return true
+  })
+  const plain = fakeBinary(join(folder, 'plain'), undefined)
+  await assert.rejects(launchElectron({ ...launchOptions(folder), executablePath: plain, appPath }, defaultTimeouts.setup), (error: unknown) => {
+    assert.ok(error instanceof LaunchError)
+    assert.match(error.message, /is not Electron: its files name no Electron release, and it holds no Electron fuses\. Give the Electron binary/)
+    return true
+  })
+  assert.ok(performance.now() - startedAt < 5000, 'both were refused at once, with nothing started and waited for')
+})
+
+test("the pinned Electron's inspector fuse reads as on", { skip: unverified }, async () => {
+  assert.equal(await readInspectFuse(fuseFile(electronBinary)), 'on')
+})
+
+test("an Electron app starts with Retest's environment, data folder, keychain and sandbox, and leaves nothing once it closes", { timeout: 120_000, skip: unverified }, async (t) => {
+  const folder = await scratchFolder(t, 'retest-b8-start-')
+  const saved = { hidden: process.env['RETEST_B8_HIDDEN'], visible: process.env['RETEST_B8_VISIBLE'], node: process.env['ELECTRON_RUN_AS_NODE'] }
+  process.env['RETEST_B8_HIDDEN'] = 'hidden-b8-value'
+  process.env['RETEST_B8_VISIBLE'] = 'yes'
+  process.env['ELECTRON_RUN_AS_NODE'] = '1'
+  let app: ElectronRuntime
+  try {
+    app = await launched(t, launchOptions(folder, { args: ['--show-variables=RETEST_B8_HIDDEN,RETEST_B8_VISIBLE,ELECTRON_RUN_AS_NODE'], hiddenVariables: ['RETEST_B8_HIDDEN'] }))
+  } finally {
+    for (const [name, value] of [['RETEST_B8_HIDDEN', saved.hidden], ['RETEST_B8_VISIBLE', saved.visible], ['ELECTRON_RUN_AS_NODE', saved.node]] as const) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
+  }
+  assert.deepEqual([app.product, app.version, app.electron.version, app.identity.engine], ['Electron', electronVersion, electronVersion, 'chromium'])
+  assert.match(app.userAgent, /Electron\/44\.5\.1/)
+  assert.match(app.electron.chromium, /^\d+\.\d+\.\d+\.\d+$/)
+  const page = await app.newPage({}, defaultTimeouts.setup)
+  assert.equal(page.url, firstPage, "the window's first address is known before anything navigates")
+  await observeUntil(page, 'variable-RETEST_B8_HIDDEN', (shown) => shown.text === 'absent')
+  await observeUntil(page, 'variable-ELECTRON_RUN_AS_NODE', (shown) => shown.text === 'absent')
+  await observeUntil(page, 'variable-RETEST_B8_VISIBLE', (shown) => shown.text === 'present')
+
+  const started = commandLine(app.pid)
+  t.diagnostic(`main process: ${started}`)
+  assert.match(started, /--user-data-dir=/)
+  assert.equal(started.includes('--no-sandbox'), false, 'the sandbox stays on')
+  assert.equal(started.includes('--use-mock-keychain'), process.platform === 'darwin', "Chromium's fake keychain on macOS only")
+  const log = () => readFileSync(join(folder, 'electron.log'), 'utf8')
+  const dataFolder = /^\[retest\] the app's data folder is (.+)$/m.exec(log())?.[1]
+  assert.ok(dataFolder !== undefined && existsSync(dataFolder), log())
+  assert.ok(started.includes(dataFolder) || started.includes(dataFolder.replace(/^\/private/, '')), 'the app runs on the folder the log names')
+
+  await page.dispose(defaultTimeouts.cleanup)
+  await app.gone
+  assert.equal(alive(app.pid), false, 'the main process is gone')
+  if (process.platform !== 'win32') assert.equal(spawnSync('pgrep', ['-g', String(app.pid)], { encoding: 'utf8' }).stdout.trim(), '', 'no process of its group is left')
+  assert.equal(existsSync(dataFolder), false, "Retest's data folder went with the app")
+  const record: unknown = JSON.parse(readFileSync(join(folder, 'windows.json'), 'utf8'))
+  assert.ok(typeof record === 'object' && record !== null && 'pid' in record && 'windows' in record)
+  assert.equal(record.pid, app.pid)
+  assert.deepEqual(Array.isArray(record.windows) ? record.windows.map((window: { window: number; reachable: boolean }) => [window.window, window.reachable]) : [], [[1, true]])
+})
+
+test('the two ports Playwright opens: on the loopback address only, the inspector refuses a program without its address, and both close with the app', { timeout: 120_000, skip: unverified }, async (t) => {
+  const folder = await scratchFolder(t, 'retest-b8-ports-')
+  const app = await launched(t, launchOptions(folder))
+  const page = await app.newPage({}, defaultTimeouts.setup)
+  const addresses = listening(app.pid)
+  t.diagnostic(`listening: ${JSON.stringify(addresses)}`)
+  assert.ok(addresses.length >= 2, `the inspector and the debugging port listen: ${JSON.stringify(addresses)}`)
+  for (const { host } of addresses) assert.ok(host === '127.0.0.1' || host === '::1', `${host} is the loopback address`)
+
+  const ports = [...new Set(addresses.map(({ port }) => port))]
+  const versions = await Promise.all(ports.map(async (port) => ({ port, version: await getJson(port, '/json/version') })))
+  const inspector = versions.find(({ version }) => version?.body.includes('node.js') === true)?.port
+  const debugging = versions.find(({ version }) => version?.body.includes('webSocketDebuggerUrl') === true)
+  assert.ok(inspector !== undefined, `one port is the Node inspector: ${JSON.stringify(versions)}`)
+  assert.ok(debugging !== undefined, `one port is Chromium's debugging port: ${JSON.stringify(versions)}`)
+
+  // The inspector lists no address to connect to, and refuses one it was not given.
+  const list = await getJson(inspector, '/json/list')
+  t.diagnostic(`inspector /json/list: ${JSON.stringify(list)}`)
+  assert.equal(list?.body.includes('ws://') ?? false, false, 'the inspector lists no address a program could connect to')
+  assert.notEqual(await upgradeAnswer(inspector, `/${randomUUID()}`), 'upgraded', 'the inspector refuses an address it did not print')
+
+  // Chromium's debugging port answers any program of the machine while the app runs, and drives its windows.
+  const endpoint: unknown = JSON.parse(debugging.version?.body ?? '{}')
+  assert.ok(typeof endpoint === 'object' && endpoint !== null && 'webSocketDebuggerUrl' in endpoint && typeof endpoint.webSocketDebuggerUrl === 'string')
+  const { chromium } = await loadPlaywright()
+  const other = await chromium.connectOverCDP(endpoint.webSocketDebuggerUrl, { timeout: 10_000 })
+  const seen = other.contexts().flatMap((context) => context.pages().map((window) => window.url()))
+  await other.close()
+  t.diagnostic(`a second program on the debugging port saw: ${JSON.stringify(seen)}`)
+  assert.ok(seen.includes(firstPage), "a second program of the same user reaches the app's window through the debugging port")
+  if (process.platform === 'darwin') {
+    const asNobody = spawnSync('sudo', ['-n', '-u', 'nobody', '/usr/bin/curl', '-s', '-m', '5', `http://127.0.0.1:${debugging.port}/json/version`], { encoding: 'utf8' })
+    t.diagnostic(`another user on the debugging port: exit ${asNobody.status}, ${asNobody.stdout.includes('webSocketDebuggerUrl') ? 'answered with its address' : 'no answer'}`)
+    const inspectorAsNobody = spawnSync('sudo', ['-n', '-u', 'nobody', '/usr/bin/curl', '-s', '-m', '5', `http://127.0.0.1:${inspector}/json/list`], { encoding: 'utf8' })
+    t.diagnostic(`another user on the inspector's list: exit ${inspectorAsNobody.status}, ${inspectorAsNobody.stdout.includes('ws://') ? 'an address' : 'no address'}`)
+  }
+  const external = Object.values(networkInterfaces()).flatMap((entries) => entries ?? []).find((entry) => entry.family === 'IPv4' && !entry.internal)?.address
+  if (external !== undefined) {
+    for (const port of ports) assert.equal(await opens(external, port), false, `port ${port} does not answer on the machine's network address ${external}`)
+  }
+  assertOk(await page.execute({ kind: 'observe', locator: byTestId('task-total') }, defaultTimeouts.action))
+
+  await page.dispose(defaultTimeouts.cleanup)
+  await app.gone
+  for (const port of ports) assert.equal(await opens('127.0.0.1', port), false, `port ${port} closed with the app`)
+})
+
+// An app whose window shows an alert as its page loads, before any test can ask for anything.
+const startupMain = `import { app, BrowserWindow } from 'electron'
+import { fileURLToPath } from 'node:url'
+app.whenReady().then(() => {
+  const window = new BrowserWindow({ width: 640, height: 480 })
+  void window.loadFile(fileURLToPath(new URL('./index.html', import.meta.url)))
+})
+app.on('window-all-closed', () => app.quit())
+`
+const startupPage = `<!doctype html><meta charset="utf-8"><title>Desk</title>
+<p data-testid="status">Starting</p>
+<script>alert('Welcome back'); document.querySelector('[data-testid=status]').textContent = 'After the alert'</script>`
+
+test('an alert the first window shows as it loads does not hold the launch, and is handed over as answered', { timeout: 120_000, skip: unverified }, async (t) => {
+  const folder = await scratchFolder(t, 'retest-b8-alert-')
+  const appPath = join(folder, 'app')
+  mkdirSync(appPath)
+  writeFileSync(join(appPath, 'package.json'), JSON.stringify({ name: 'retest-startup-alert', private: true, main: 'main.mjs' }))
+  writeFileSync(join(appPath, 'main.mjs'), startupMain)
+  writeFileSync(join(appPath, 'index.html'), startupPage)
+  const app = await launched(t, launchOptions(folder, { appPath }))
+  const page = await app.newPage({}, defaultTimeouts.setup)
+  const heard: string[] = []
+  page.onUnwaitedDialog?.((dialog) => heard.push(`${dialog.type} ${dialog.message} ${dialog.answered}`))
+  await observeUntil(page, 'status', (shown) => shown.text === 'After the alert')
+  await new Promise((settle) => setImmediate(settle))
+  assert.deepEqual(heard, ['alert Welcome back dismissed'])
+})
+
+test('a window the main process makes goes to a wait once an action reached the app, and one made while nothing waited stays the app\'s', { timeout: 120_000, skip: unverified }, async (t) => {
+  const folder = await scratchFolder(t, 'retest-b8-windows-')
+  const app = await launched(t, launchOptions(folder))
+  const page = await app.newPage({}, defaultTimeouts.setup)
+  assertOk(await click(page, 'open-second-window'))
+  assert.ok(page.armPopup !== undefined)
+  const arming = await page.armPopup({ timeoutMs: defaultTimeouts.action, setupMs: defaultTimeouts.setup })
+  assert.ok(arming.ok, JSON.stringify(arming))
+  assertOk(await click(page, 'open-second-window'))
+  const wait = await arming.opened
+  assert.ok(wait.ok, JSON.stringify(wait))
+  const first = await wait.popup.first(defaultTimeouts.action)
+  assert.equal(first?.url, pathToFileURL(join(fixtureApp, 'renderer/second.html')).href)
+  assert.equal(await first?.title, 'Second window')
+  await observeUntil(wait.popup.page, 'second-window-text', (shown) => shown.count === 1)
+  wait.popup.page.identify?.({ sessionId: 'attempt-1:desk/popup-1', owner: { runId: 'run-1', testId: 'test-1', attemptId: 'attempt-1', app: 'desk/popup-1' }, runtime: app.identity })
+  await wait.popup.page.dispose(defaultTimeouts.cleanup)
+  assert.equal(wait.popup.closed(), true, 'closing the window left the app running')
+  await page.dispose(defaultTimeouts.cleanup)
+  const record: unknown = JSON.parse(readFileSync(join(folder, 'windows.json'), 'utf8'))
+  assert.ok(typeof record === 'object' && record !== null && 'windows' in record && Array.isArray(record.windows))
+  assert.deepEqual(
+    record.windows.map((window: { window: number; reachable: boolean; page?: string; opener?: number }) => [window.window, window.reachable, window.page ?? null, window.opener ?? null]),
+    [
+      [1, true, null, null],
+      [2, false, null, null],
+      [3, true, 'desk/popup-1', null],
+    ],
+  )
+})
+
+test('goto opens an address in an Electron window, as on a browser page', { timeout: 120_000, skip: unverified }, async (t) => {
+  const server = createServer((_request, response) => response.writeHead(200, { 'content-type': 'text/html' }).end('<!doctype html><title>Served</title><p data-testid="served">Served page</p>'))
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => server.close())
+  const address = server.address()
+  assert.ok(address !== null && typeof address === 'object')
+  const folder = await scratchFolder(t, 'retest-b8-goto-')
+  const app = await launched(t, launchOptions(folder))
+  const page = await app.newPage({}, defaultTimeouts.setup)
+  const opened = await page.execute({ kind: 'goto', url: `http://127.0.0.1:${address.port}/served` }, defaultTimeouts.navigation)
+  assertOk(opened)
+  assert.equal(page.url, `http://127.0.0.1:${address.port}/served`)
+  await observeUntil(page, 'served', (shown) => shown.text === 'Served page')
+})
