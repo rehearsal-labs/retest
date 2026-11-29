@@ -8,9 +8,9 @@ import { test } from 'node:test'
 import { launchPlaywright } from '../../src/driver/playwright/index.ts'
 import { loadPlaywright } from '../../src/driver/playwright/library.ts'
 import { PageRoutes } from '../../src/driver/playwright/network-routes.ts'
-import { abortReasons } from '../../src/protocol/routes.ts'
+import { abortReasons, type AbortReason } from '../../src/protocol/routes.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
-import { assertOk, browserPath, closeMs, goto, observeUntil, scratchFolder, servePages, setupMs } from './browser-harness.ts'
+import { assertOk, browserPath, closeMs, goto, observeUntil, scratchFolder, servePages, setupMs, within } from './browser-harness.ts'
 import { drivenByPlaywright } from './engines.ts'
 
 // Lane B4 on the Playwright driver, on Chromium, Firefox and WebKit: every named refusal fails the page's request with the
@@ -34,8 +34,73 @@ async function opened(t: TestContext, browser: WebRuntime, baseUrl: string): Pro
   return page
 }
 
-function heard(observations: Observation[]): DiagnosticSink {
-  return { observe: (observation) => observations.push(observation), unreadable: () => undefined, lost: () => undefined }
+/** What a collector heard, and a wait for what it has heard to hold something, woken by each observation. */
+type Hearing = { readonly sink: DiagnosticSink; readonly observations: readonly Observation[]; until(holds: (heard: readonly Observation[]) => boolean, what: string): Promise<void> }
+
+function hearing(): Hearing {
+  const observations: Observation[] = []
+  const waiting = new Set<() => void>()
+  const sink: DiagnosticSink = {
+    observe: (observation) => {
+      observations.push(observation)
+      for (const check of [...waiting]) check()
+    },
+    unreadable: () => undefined,
+    lost: () => undefined,
+  }
+  const until = (holds: (heard: readonly Observation[]) => boolean, what: string): Promise<void> => {
+    const held = new Promise<void>((resolve) => {
+      const check = (): void => {
+        if (!holds(observations)) return
+        waiting.delete(check)
+        resolve()
+      }
+      waiting.add(check)
+      check()
+    })
+    return within(held, defaultTimeouts.assertion, `${what}: ${JSON.stringify(observations)}`)
+  }
+  return { sink, observations, until }
+}
+
+// Each engine's own error for each named refusal, as Playwright 1.65.1 fails the request: Chromium has one for every
+// name, Firefox fails several names with one error, and WebKit fails every name with the same one.
+const chromiumRefusals: Readonly<Record<AbortReason, string>> = {
+  aborted: 'net::ERR_ABORTED',
+  accessdenied: 'net::ERR_ACCESS_DENIED',
+  addressunreachable: 'net::ERR_ADDRESS_UNREACHABLE',
+  blockedbyclient: 'net::ERR_BLOCKED_BY_CLIENT.Inspector',
+  blockedbyresponse: 'net::ERR_BLOCKED_BY_RESPONSE',
+  connectionaborted: 'net::ERR_CONNECTION_ABORTED',
+  connectionclosed: 'net::ERR_CONNECTION_CLOSED',
+  connectionfailed: 'net::ERR_CONNECTION_FAILED',
+  connectionrefused: 'net::ERR_CONNECTION_REFUSED',
+  connectionreset: 'net::ERR_CONNECTION_RESET',
+  failed: 'net::ERR_FAILED',
+  internetdisconnected: 'net::ERR_INTERNET_DISCONNECTED',
+  namenotresolved: 'net::ERR_NAME_NOT_RESOLVED',
+  timedout: 'net::ERR_TIMED_OUT',
+}
+const firefoxRefusals: Readonly<Record<AbortReason, string>> = {
+  aborted: 'NS_ERROR_ABORT',
+  accessdenied: 'NS_ERROR_PORT_ACCESS_NOT_ALLOWED',
+  addressunreachable: 'NS_ERROR_UNKNOWN_HOST',
+  blockedbyclient: 'NS_ERROR_FAILURE',
+  blockedbyresponse: 'NS_ERROR_FAILURE',
+  connectionaborted: 'NS_ERROR_NET_INTERRUPT',
+  connectionclosed: 'NS_ERROR_FAILURE',
+  connectionfailed: 'NS_ERROR_FAILURE',
+  connectionrefused: 'NS_ERROR_CONNECTION_REFUSED',
+  connectionreset: 'NS_ERROR_NET_RESET',
+  failed: 'NS_ERROR_FAILURE',
+  internetdisconnected: 'NS_ERROR_OFFLINE',
+  namenotresolved: 'NS_ERROR_UNKNOWN_HOST',
+  timedout: 'NS_ERROR_NET_TIMEOUT',
+}
+
+function refusalReason(engine: WebEngine, name: AbortReason): string {
+  if (engine === 'webkit') return 'Blocked by Web Inspector'
+  return (engine === 'firefox' ? firefoxRefusals : chromiumRefusals)[name]
 }
 
 // A page that fetches one address for each named refusal and writes how each ended.
@@ -52,9 +117,9 @@ for (const engine of engines) {
     const site = await servePages(t, { '/': refusalsPage })
     const browser = await started(t, engine)
     const page = await opened(t, browser, site.url)
-    const observations: Observation[] = []
+    const { sink, observations } = hearing()
     assert.ok(page.collectDiagnostics !== undefined && page.addRoute !== undefined)
-    const collection = await page.collectDiagnostics(heard(observations), setupMs)
+    const collection = await page.collectDiagnostics(sink, setupMs)
     t.after(() => collection.stop())
     for (const name of abortReasons) assert.deepEqual(await page.addRoute(`**/refused/${name}`, { abort: name }, defaultTimeouts.action), { ok: true })
     assertOk(await goto(page, '/'))
@@ -67,9 +132,10 @@ for (const engine of engines) {
       assert.ok(failed?.kind === 'failed', `the request for ${name} failed in the records: ${JSON.stringify(observations.filter((observation) => 'key' in observation && observation.key === sent.key))}`)
       assert.equal(failed.route, `'**/refused/${name}'`)
       assert.equal(failed.canceled, undefined, 'a refusal is no cancelled request')
-      return `${name}: ${failed.reason}`
+      return [name, failed.reason]
     })
-    t.diagnostic(`${engine} refusals: ${reasons.join('; ')}`)
+    t.diagnostic(`${engine} refusals: ${reasons.map(([name, reason]) => `${name}: ${reason}`).join('; ')}`)
+    assert.deepEqual(reasons, abortReasons.map((name) => [name, refusalReason(engine, name)]))
   })
 
   test(`${engine}: a frame of another site is answered by the page's routes (C-040)`, { skip }, async (t) => {
@@ -81,20 +147,43 @@ for (const engine of engines) {
     assert.ok(page.addRoute !== undefined)
     assert.deepEqual(await page.addRoute('**/outer', { contentType: 'text/html', body: outer }, defaultTimeouts.action), { ok: true })
     assert.deepEqual(await page.addRoute('http://localhost:*/inner', { contentType: 'text/html', body: '<!doctype html><p>From the route</p>' }, defaultTimeouts.action), { ok: true })
-    const observations: Observation[] = []
+    const { sink, observations, until } = hearing()
     assert.ok(page.collectDiagnostics !== undefined)
-    const collection = await page.collectDiagnostics(heard(observations), setupMs)
+    const collection = await page.collectDiagnostics(sink, setupMs)
     t.after(() => collection.stop())
     assertOk(await goto(page, '/outer'))
     const inner = observations.find((observation) => observation.kind === 'request' && observation.url.startsWith(`${other}/inner`))
     assert.ok(inner?.kind === 'request', 'the frame of another site asked for its document')
     assert.equal(inner.frame, 'child')
-    for (let tries = 0; !observations.some((observation) => observation.kind === 'response' && observation.key === inner.key); tries += 1) {
-      assert.ok(tries < 100, 'the frame of another site got an answer')
-      await new Promise((resolve) => setTimeout(resolve, 50))
-    }
+    await until((heard) => heard.some((observation) => observation.kind === 'response' && observation.key === inner.key), 'the frame of another site got an answer')
     const answered = observations.find((observation) => observation.kind === 'response' && observation.key === inner.key)
     assert.equal(answered?.kind === 'response' ? answered.route : undefined, "'http://localhost:*/inner'")
+  })
+
+  test(`${engine}: a made-up redirect is followed by a fetch and by a navigation, each hop recorded in one chain`, { skip }, async (t) => {
+    const site = await servePages(t, {
+      '/': `<!doctype html><title>Jumps</title><p data-testid="jump">Not asked</p><script>
+        const late = new Promise((resolve) => setTimeout(() => resolve('still waiting'), 4000))
+        Promise.race([late, fetch('/jump').then((response) => response.status + ' ' + new URL(response.url).pathname, (error) => 'failed ' + error.message)])
+          .then((ended) => { document.querySelector('[data-testid="jump"]').textContent = ended })
+      </script>`,
+      '/landing': '<!doctype html><title>Landed</title><p data-testid="landed">Landed</p>',
+    })
+    const browser = await started(t, engine)
+    const page = await opened(t, browser, site.url)
+    const { sink, observations } = hearing()
+    assert.ok(page.collectDiagnostics !== undefined && page.addRoute !== undefined)
+    const collection = await page.collectDiagnostics(sink, setupMs)
+    t.after(() => collection.stop())
+    assert.deepEqual(await page.addRoute('**/jump', { status: 302, headers: { location: '/landing' } }, defaultTimeouts.action), { ok: true })
+    assertOk(await goto(page, '/'))
+    const fetched = (await observeUntil(page, 'jump', (seen) => seen.text !== 'Not asked', 6000)).text
+    const navigated = await goto(page, '/jump')
+    const chains = observations.flatMap((observation) => (observation.kind === 'request' || observation.kind === 'response' ? [`${observation.kind} ${observation.key} ${observation.kind === 'request' ? new URL(observation.url).pathname : `${observation.status} ${observation.route ?? ''}`}`] : []))
+    t.diagnostic(`${engine} made-up redirect: fetch ${fetched}; goto ${JSON.stringify(navigated)}; ${chains.join(', ')}`)
+    assert.equal(fetched, '200 /landing')
+    assertOk(navigated)
+    assert.equal(navigated.ok ? navigated.url : undefined, `${site.url}/landing`)
   })
 
   test(`${engine}: a logged object the engine shortened keeps none of its text, and a value is written whole`, { skip }, async (t) => {
@@ -102,15 +191,12 @@ for (const engine of engines) {
     const site = await servePages(t, { '/': `<!doctype html><title>Logs</title><script>console.log('whole', ${JSON.stringify(long)}); console.log('object', { long: ${JSON.stringify(long)}, short: 'kept' })</script>` })
     const browser = await started(t, engine)
     const page = await opened(t, browser, site.url)
-    const observations: Observation[] = []
+    const { sink, observations, until } = hearing()
     assert.ok(page.collectDiagnostics !== undefined)
-    const collection = await page.collectDiagnostics(heard(observations), setupMs)
+    const collection = await page.collectDiagnostics(sink, setupMs)
     t.after(() => collection.stop())
     assertOk(await goto(page, '/'))
-    for (let tries = 0; observations.filter((observation) => observation.kind === 'console').length < 2; tries += 1) {
-      assert.ok(tries < 100, `two messages arrived: ${JSON.stringify(observations)}`)
-      await new Promise((resolve) => setTimeout(resolve, 50))
-    }
+    await until((heard) => heard.filter((observation) => observation.kind === 'console').length >= 2, 'two messages arrived')
     const texts = observations.flatMap((observation) => (observation.kind === 'console' ? [observation.text] : []))
     t.diagnostic(`${engine} texts: ${JSON.stringify(texts)}`)
     assert.equal(texts[0], `whole ${long}`)

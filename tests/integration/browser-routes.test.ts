@@ -22,6 +22,8 @@ import { drivenByPlaywright, engineAbsence, engineUnderTest } from './engines.ts
 
 const browser = sharedBrowser()
 const onPlaywright = drivenByPlaywright()
+// How a fetch the network failed reads to the page's own code: each engine's own words for the same TypeError.
+const fetchFailed = { chromium: 'Failed to fetch', firefox: 'NetworkError when attempting to fetch resource.', webkit: 'Load failed' }[engineUnderTest().name]
 
 type RoutesPage = { page: OwnedPage; app: TaskApp; counts: () => Promise<RouteCounts> }
 
@@ -67,7 +69,7 @@ test("a refusal fails the page's request with the error it names, and nothing re
   await addRoute(page, '**/api/slow', { abort: 'connectionrefused' })
   assertOk(await goto(page, '/routes'))
   assertOk(await click(page, 'slow'))
-  await observeUntil(page, 'slow-status', (seen) => seen.text === 'slow failed: Failed to fetch')
+  await observeUntil(page, 'slow-status', (seen) => seen.text === `slow failed: ${fetchFailed}`)
   await observeUntil(page, 'tasks-status', (seen) => seen.text === 'loaded 1')
   const reached = await counts()
   assert.equal(reached['GET /routes/api/slow'], undefined)
@@ -159,7 +161,7 @@ test("the page's diagnostics name the route that answered or refused a request, 
   await addRoute(page, '**/api/slow', { abort: 'connectionrefused' })
   assertOk(await goto(page, '/routes'))
   assertOk(await click(page, 'slow'))
-  await observeUntil(page, 'slow-status', (seen) => seen.text === 'slow failed: Failed to fetch')
+  await observeUntil(page, 'slow-status', (seen) => seen.text === `slow failed: ${fetchFailed}`)
   await observeUntil(page, 'frame-status', (seen) => seen.text === 'frame got from the server')
   const keyOf = (path: string): string => {
     const sent = observations.find((observation) => observation.kind === 'request' && observation.url.endsWith(path))
@@ -256,7 +258,7 @@ test(onPlaywright ? 'a page the page opens has routes of its own, so its request
   const { page, counts } = await routesPage(t)
   await addRoute(page, '**/api/tasks', { abort: 'connectionrefused' })
   assertOk(await goto(page, '/routes'))
-  await observeUntil(page, 'tasks-status', (seen) => seen.text === 'tasks failed: Failed to fetch')
+  await observeUntil(page, 'tasks-status', (seen) => seen.text === `tasks failed: ${fetchFailed}`)
   assertOk(await click(page, 'open-popup'))
   // The popup is the routes page again: it fetches its frame's text from the server, and its task list is refused.
   const opened = async (): Promise<boolean> => {

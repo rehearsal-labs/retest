@@ -11,13 +11,16 @@ import { playwrightErrorText } from './errors.ts'
 // of the named network errors. Retest's own table decides which route answers a request, by Retest's pattern rules (a
 // glob of the whole address or a regular expression, the latest route first), so Playwright is handed one route whose
 // matcher asks the table, and nothing of Playwright's own glob rules applies. A refusal's name goes to Playwright as it
-// is, and each engine fails the request with its own error for it: Chromium has one for every name, Playwright's
-// Firefox takes every name, and WebKit has four, its cancellation for `aborted` and `blockedbyclient`, its access control
-// error for `accessdenied`, its time-out for `timedout`, and one general network error for every other name. The page's
-// own code reads each the same way, as a request that failed. Playwright answers a redirect's first hop
-// only, so a route never answers a later hop of a server's redirect. A request a service worker answers for the page
-// never reaches the page's routes, as in Playwright. A popup is a page of its own with routes of its own (C-042): the
-// page's routes answer the page and every frame in it, of its own site or another, and nothing else.
+// is, and each engine fails the request with its own error for it, as measured on Playwright 1.65.1. Chromium has one
+// for every name (`net::ERR_CONNECTION_REFUSED` for `connectionrefused`). Firefox fails five names with one error,
+// `NS_ERROR_FAILURE` (`blockedbyclient`, `blockedbyresponse`, `connectionclosed`, `connectionfailed` and `failed`), and
+// `addressunreachable` as it fails `namenotresolved`, `NS_ERROR_UNKNOWN_HOST`; the other seven have errors of their own.
+// WebKit has no equal for any name: every refusal fails as "Blocked by Web Inspector". The page's own code reads each
+// the same way, as a request that failed; only the records' reason, the browser's own words, tells them apart.
+// Playwright answers a redirect's first hop only, so a route never answers a later hop of a server's redirect. A request
+// a service worker answers for the page never reaches the page's routes, as in Playwright. A popup is a page of its own
+// with routes of its own (C-042): the page's routes answer the page and every frame in it, of its own site or another,
+// and nothing else.
 //
 // The routes also keep a fact lane B6 reads before it types a secret (R1): which documents the page shows now were
 // served by a made-up response, or run code a made-up response served.
@@ -25,8 +28,11 @@ import { playwrightErrorText } from './errors.ts'
 /** A route as the page holds it: what it matches and answers, and how the records name it. */
 type HeldRoute = { readonly pattern: RoutePattern; readonly answer: RouteAnswerRecord; readonly described: string }
 
-/** What one of the page's routes did to a request, for its records: its pattern as the test wrote it, and why the browser refused its answer, when it did. */
-export type RouteMark = { readonly route: string; readonly refused?: string }
+/**
+ * What one of the page's routes did to a request, for its records: its pattern as the test wrote it, the status it
+ * answered with when it gave a response, and why the browser refused its answer, when it did.
+ */
+export type RouteMark = { readonly route: string; readonly status?: number; readonly refused?: string }
 
 /**
  * A document the page shows now that the test made up: its frame, its address, the pattern of the route that served it,
@@ -127,9 +133,9 @@ export class PageRoutes {
   async #answer(route: Route, request: Request): Promise<void> {
     const held = this.#match(request.url())
     if (held === undefined) return void (await route.fallback().catch(ignore))
-    this.#marks.set(request, { route: held.described })
-    this.#documents.answered(request, held.described)
     const { answer } = held
+    this.#marks.set(request, 'abort' in answer ? { route: held.described } : { route: held.described, status: answer.status ?? 200 })
+    this.#documents.answered(request, held.described)
     try {
       if ('abort' in answer) await route.abort(answer.abort)
       else await route.fulfill(fulfilment(answer))

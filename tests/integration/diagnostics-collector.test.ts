@@ -17,10 +17,14 @@ import { AttemptDiagnostics } from '../../src/diagnostics/attempt.ts'
 import { defaultDiagnosticsPolicy, type DiagnosticsPolicy } from '../../src/diagnostics/policy.ts'
 import { Redactor } from '../../src/runner/redactor.ts'
 import { assertOk, browserPath, closeMs, goto, groupExists, launch, launchGated, observeUntil, openApp, openPage, processesUsing, profileOf, setupMs } from './browser-harness.ts'
+import { drivenByPlaywright } from './engines.ts'
 
 // The Chromium collector on real Chrome, below the runner: a crashed page, a lost connection, a capture that cannot
 // start, listeners that end with the capture, and two contexts at once. Each test drives the same `AttemptDiagnostics`
-// the runner uses, so what it checks is what a run writes.
+// the runner uses, so what it checks is what a run writes. On the Playwright driver the same cases run on its collector,
+// except the one that holds back the old collector's own start, which the Playwright driver's capture does not send.
+
+const onPlaywright = drivenByPlaywright()
 
 type Written = { path: string; text: string }
 
@@ -187,7 +191,7 @@ test('a connection to the page that ends leaves a partial capture, with open req
   assert.equal(pending?.type === 'network.pending' ? pending.reason : undefined, 'connection_lost')
 })
 
-test('a capture that cannot start is unavailable, with the reason, and never reads as an empty capture', async (t) => {
+test('a capture that cannot start is unavailable, with the reason, and never reads as an empty capture', { skip: onPlaywright ? "The Playwright driver's capture sends the browser nothing to start, so it cannot be held back this way; diagnostics-engines checks a capture on a page already closed." : false }, async (t) => {
   const app = await openApp(t)
   const browser = await launchGated(t, { hold: (method) => (method === 'Network.enable' ? delay(1500) : undefined) })
   const page = await openPage(t, browser, app.url)
@@ -267,6 +271,11 @@ test('an error answer with no body is one HTTP error, never a transport failure 
     const ended = records.filter((record) => 'requestId' in record && record.type !== 'console' && record.requestId === document.requestId).map((record) => record.type)
     assert.deepEqual(ended, ['network.request', 'network.response', 'network.failed'], 'the failure is still recorded, as Chrome reported it')
     const errorPage = records.filter((record): record is NetworkRequestRecord => record.type === 'network.request' && record.url.startsWith('data:'))
+    // On Playwright a data: address reaches no network and is never a request, so Chrome's error page asks for nothing.
+    if (onPlaywright) {
+      assert.deepEqual(errorPage, [], 'no data: address is a request')
+      continue
+    }
     assert.ok(errorPage.length > 0, "Chrome's error page asked for its images")
     for (const request of errorPage) {
       const mark = records.find((record) => record.type === 'network.pending' && record.requestId === request.requestId)

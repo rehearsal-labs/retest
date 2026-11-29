@@ -9,10 +9,18 @@ import { test } from 'node:test'
 import { PROXY_HEADER, startProxy } from '../../fixtures/proxy/server.ts'
 import { PROXY_CHECK_PATH } from '../../fixtures/task-app/proxy-page.ts'
 import { assertOk, failureOf, goto, observeUntil, openApp, openPage, sharedBrowser } from './browser-harness.ts'
-import { drivenByPlaywright } from './engines.ts'
+import { drivenByPlaywright, engineUnderTest } from './engines.ts'
 
 const browser = sharedBrowser()
 const onPlaywright = drivenByPlaywright()
+const engine = engineUnderTest().name
+// Each engine's own words for a proxy that refused the connection, and for one that could not open a tunnel. Retest's
+// own drivers ran this suite on Chrome alone; on Playwright it runs on Firefox and WebKit too (C-079).
+const proxyWords = {
+  chromium: { refused: 'net::ERR_PROXY_CONNECTION_FAILED', tunnel: 'net::ERR_TUNNEL_CONNECTION_FAILED' },
+  firefox: { refused: 'NS_ERROR_PROXY_CONNECTION_REFUSED', tunnel: 'NS_ERROR_PROXY_BAD_GATEWAY' },
+  webkit: { refused: 'Could not connect to proxy server 127.0.0.1: Connection refused', tunnel: 'unknown' },
+}[engine]
 
 async function proxyFor(t: TestContext, options?: ProxyOptions): Promise<FixtureProxy> {
   const proxy = await startProxy(options)
@@ -113,8 +121,8 @@ test('a proxy that refuses the connection fails goto as setup_failed, naming the
   const page = await openPage(t, browser(), app.url, { proxy: { server, bypass: ['<-loopback>'] } })
   assert.deepEqual(failureOf(await goto(page, '/')), {
     class: 'setup_failed',
-    message: `Could not open ${app.url}/ through the proxy ${server}: net::ERR_PROXY_CONNECTION_FAILED. The proxy failed, not the app.`,
-    details: { url: `${app.url}/`, errorText: 'net::ERR_PROXY_CONNECTION_FAILED', proxy: server },
+    message: `Could not open ${app.url}/ through the proxy ${server}: ${proxyWords.refused}. The proxy failed, not the app.`,
+    details: { url: `${app.url}/`, errorText: proxyWords.refused, proxy: server },
   })
   assert.equal(app.requests(), 0)
 })
@@ -124,21 +132,34 @@ test('a proxy that cannot open the tunnel to an https address fails goto as setu
   const page = await openPage(t, browser(), undefined, { proxy: { server: proxy.url, bypass: ['<-loopback>'] } })
   const address = `https://127.0.0.1:${await closedPort()}/`
   const failure = failureOf(await goto(page, address))
-  assert.equal(failure.class, 'setup_failed')
-  assert.deepEqual(failure.details, { url: address, errorText: 'net::ERR_TUNNEL_CONNECTION_FAILED', proxy: proxy.url })
+  assert.equal(failure.class, 'setup_failed', JSON.stringify(failure))
+  assert.deepEqual(failure.details, { url: address, errorText: proxyWords.tunnel, proxy: proxy.url })
   assert.ok(proxy.requests().some(({ method, target }) => method === 'CONNECT' && address.includes(target)))
 })
 
 // Retest does not sign in to a proxy. Chrome gives up on the challenge with the same error it gives a site's own
-// challenge, so the failure is the page's, as for any address that would not open.
+// challenge, so the failure is the page's, as for any address that would not open. Firefox names the proxy as having
+// refused, so the failure names the proxy. WebKit shows the proxy's own answer as the page, as it shows any other
+// answer with an error status, so goto opens it. On every engine the app hears nothing.
 test('a proxy that asks for credentials gets none, and goto fails as for a site that asks for them', async (t) => {
   const proxy = await proxyFor(t, { challenge: true })
   const app = await openApp(t)
   const page = await openPage(t, browser(), app.url, { proxy: { server: proxy.url, bypass: ['<-loopback>'] } })
-  assert.deepEqual(failureOf(await goto(page, '/')), {
-    class: 'not_actionable',
-    message: `Could not open ${app.url}/: net::ERR_INVALID_AUTH_CREDENTIALS.`,
-    details: { url: `${app.url}/`, errorText: 'net::ERR_INVALID_AUTH_CREDENTIALS' },
-  })
+  const opened = await goto(page, '/')
+  if (engine === 'webkit') assertOk(opened)
+  else if (engine === 'firefox') {
+    assert.deepEqual(failureOf(opened), {
+      class: 'setup_failed',
+      message: `Could not open ${app.url}/ through the proxy ${proxy.url}: NS_ERROR_PROXY_CONNECTION_REFUSED. The proxy failed, not the app.`,
+      details: { url: `${app.url}/`, errorText: 'NS_ERROR_PROXY_CONNECTION_REFUSED', proxy: proxy.url },
+    })
+  } else {
+    assert.deepEqual(failureOf(opened), {
+      class: 'not_actionable',
+      message: `Could not open ${app.url}/: net::ERR_INVALID_AUTH_CREDENTIALS.`,
+      details: { url: `${app.url}/`, errorText: 'net::ERR_INVALID_AUTH_CREDENTIALS' },
+    })
+  }
   assert.equal(app.requests(), 0)
+  assert.ok(proxy.requests().length > 0, 'the request went to the proxy')
 })

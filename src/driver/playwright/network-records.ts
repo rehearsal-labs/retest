@@ -57,6 +57,28 @@ export const cutObject = '(cut)'
 /** One request hop the collector follows: its key, its chain of redirects and its place in it. */
 type Hop = { readonly key: string; readonly chain: string; readonly number: number }
 
+// Today's records name a resource type as Chrome's protocol does; Playwright gives the same names in lower case.
+const resourceTypes: Readonly<Record<string, string>> = {
+  document: 'Document',
+  stylesheet: 'Stylesheet',
+  image: 'Image',
+  media: 'Media',
+  font: 'Font',
+  script: 'Script',
+  texttrack: 'TextTrack',
+  xhr: 'XHR',
+  fetch: 'Fetch',
+  prefetch: 'Prefetch',
+  eventsource: 'EventSource',
+  websocket: 'WebSocket',
+  manifest: 'Manifest',
+  signedexchange: 'SignedExchange',
+  ping: 'Ping',
+  cspreport: 'CSPViolationReport',
+  preflight: 'Preflight',
+  other: 'Other',
+}
+
 export type PlaywrightRecordsOptions = {
   readonly session: PageSession
   readonly sink: DiagnosticSink
@@ -77,7 +99,10 @@ export class PlaywrightRecords implements DiagnosticCollection {
   readonly #sink: DiagnosticSink
   readonly #markOf: PlaywrightRecordsOptions['markOf']
   readonly #maxTrackedRequests: number
+  // Every hop heard, kept after it ends so a redirect's next hop finds its chain, and the hops still open.
   readonly #hops = new WeakMap<Request, Hop>()
+  readonly #openHops = new WeakSet<Request>()
+  readonly #answered = new WeakSet<Request>()
   readonly #stops: (() => void)[] = []
   #open = 0
   #chains = 0
@@ -221,6 +246,7 @@ export class PlaywrightRecords implements DiagnosticCollection {
     if (/^data:/i.test(request.url())) return
     const previous = request.redirectedFrom()
     const before = previous === null ? undefined : this.#hops.get(previous)
+    if (previous !== null && before !== undefined) this.#untoldRedirect(previous, before)
     if (before === undefined && this.#open >= this.#maxTrackedRequests) {
       if (this.#sink.limited !== undefined) this.#sink.limited('request', 1)
       else this.#sink.unreadable('request')
@@ -230,6 +256,7 @@ export class PlaywrightRecords implements DiagnosticCollection {
     const number = before === undefined ? 1 : before.number + 1
     const hop: Hop = { key: `${chain}#${number}`, chain, number }
     this.#hops.set(request, hop)
+    this.#openHops.add(request)
     this.#open += 1
     const frame = this.#frameOf(request)
     this.#observe({
@@ -237,7 +264,7 @@ export class PlaywrightRecords implements DiagnosticCollection {
       key: hop.key,
       method: request.method(),
       url: request.url(),
-      resourceType: request.resourceType(),
+      resourceType: resourceTypeOf(request.resourceType()),
       time: Date.now(),
       ...(frame === undefined ? {} : { frame }),
       ...(before === undefined ? {} : { redirectedFrom: before.key }),
@@ -249,7 +276,8 @@ export class PlaywrightRecords implements DiagnosticCollection {
   #response(response: Response): void {
     const request = response.request()
     const hop = this.#hops.get(request)
-    if (hop === undefined) return
+    if (hop === undefined || !this.#openHops.has(request)) return
+    this.#answered.add(request)
     const status = response.status()
     const headers = response.headers()
     const mediaType = headers['content-type']?.split(';')[0]?.trim()
@@ -292,10 +320,22 @@ export class PlaywrightRecords implements DiagnosticCollection {
     })
   }
 
+  // Playwright's Firefox tells no response for a hop a route answered with a redirect the browser followed: the route's
+  // own answer is that response, so it is recorded from the route, with the hop the redirect led to.
+  #untoldRedirect(previous: Request, before: Hop): void {
+    if (!this.#openHops.has(previous) || this.#answered.has(previous)) return
+    const mark = this.#markOf(previous)
+    if (mark?.status === undefined) return
+    this.#answered.add(previous)
+    this.#observe({ kind: 'response', key: before.key, status: mark.status, time: Date.now(), redirectedTo: `${before.chain}#${before.number + 1}`, route: mark.route })
+    this.#close(previous)
+    this.#observe({ kind: 'finished', key: before.key, time: Date.now() })
+  }
+
   #close(request: Request): Hop | undefined {
     const hop = this.#hops.get(request)
-    if (hop === undefined) return undefined
-    this.#hops.delete(request)
+    if (hop === undefined || !this.#openHops.has(request)) return undefined
+    this.#openHops.delete(request)
     this.#open -= 1
     return hop
   }
@@ -375,6 +415,15 @@ function frameNamed(page: Page, url: string): FrameRole | undefined {
 function withoutFragment(url: string): string {
   const hash = url.indexOf('#')
   return hash === -1 ? url : url.slice(0, hash)
+}
+
+/**
+ * A resource type as today's records name it, from Playwright's name for it.
+ *
+ * @example resourceTypeOf('xhr') // 'XHR'
+ */
+export function resourceTypeOf(type: string): string {
+  return resourceTypes[type] ?? `${type.slice(0, 1).toUpperCase()}${type.slice(1)}`
 }
 
 // The browser's own measure of a hop, from its start to its end; one it did not give measures nothing, and is left out.
