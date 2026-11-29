@@ -263,12 +263,12 @@ export class PlaywrightStreamSource implements FrameSource {
   async #startStream(timeoutMs: number): Promise<string | undefined> {
     const { page } = this.#session
     const size = page.viewportSize()
-    const starting = page.screencast.start({ onFrame: (frame) => this.#frame(frame), ...(size === null ? {} : { size: { width: size.width, height: size.height } }) })
+    const starting = page.screencast.start({ onFrame: (frame) => this.#frame(frame), ...(size === null ? {} : { size: { width: size.width, height: size.height } }) }).then(() => true)
     starting.catch(() => undefined)
     this.#streaming = true
     try {
       const answered = await within(starting, timeoutMs)
-      if (answered === undefined) return `Playwright did not start its frame stream of the page within ${timeoutMs} ms.`
+      if (answered !== true) return `Playwright did not start its frame stream of the page within ${timeoutMs} ms.`
       this.#streamStartedUs = this.#capture?.clock()
       return undefined
     } catch (error) {
@@ -280,11 +280,12 @@ export class PlaywrightStreamSource implements FrameSource {
   async #stopStream(timeoutMs: number): Promise<void> {
     if (!this.#streaming) return
     this.#streaming = false
-    const stopping = this.#session.page.screencast.stop()
+    const stopping = this.#session.page.screencast.stop().then(() => true)
     stopping.catch(() => undefined)
     try {
+      // The stop answers with nothing, so the wait reads its own answer to tell an answer from the time running out.
       const answered = await within(stopping, timeoutMs)
-      if (answered === undefined) this.#problem(`Playwright did not confirm the end of its frame stream within ${timeoutMs} ms.`)
+      if (answered !== true) this.#problem(`Playwright did not confirm the end of its frame stream within ${timeoutMs} ms.`)
     } catch (error) {
       if (this.#session.lost() === undefined) this.#problem(`Playwright could not end its frame stream: ${playwrightErrorText(error)}`)
     }

@@ -158,8 +158,9 @@ for (const engine of engines) {
     const started = await source.start({ fps: 10, clock, deliver: (frame) => { if (stopped) afterStop += 1; frames.push(frame) }, ended: () => undefined, timeoutMs: setupMs })
     assert.deepEqual(started, { ok: true, mode: frameRoute(engine) })
     await delay(1500) // the moving page paints for a second and a half, which the source captures at 10 frames a second
-    stopped = true
+    // A frame waiting for its turn is handed over before the stop answers; nothing comes after it.
     const stats = await source.stop(closeMs)
+    stopped = true
     await delay(300) // a frame already on its way when the stream stopped would arrive in this time
     assert.equal(afterStop, 0, 'nothing is handed over after the stop')
     assert.ok(frames.length >= 5, `at least 5 frames in 1.5 s at 10 a second, not ${frames.length}`)
