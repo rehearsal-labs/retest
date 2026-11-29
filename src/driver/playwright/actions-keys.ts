@@ -62,10 +62,10 @@ export async function press(session: PageSession, command: Extract<BrowserComman
   const ready = await awaitReady(session, found.locator, action, { enabled: true, editable: false, hit: false, focus: true }, call)
   if (!ready.ok) return ready
   const named = describeLocator(command.locator)
-  // A character no key types goes in as text, so the guard judges it as text.
-  const guarded = playwrightKey(key) === undefined ? 'fill' : 'press'
-  const sent = await deliver(session, call, { recipe: command.locator, locator: found.locator, action: guarded }, undefined, () => keyThenSettle(session, key, call))
-  const failure = await sentFailure(session, call, sent, { action, located: found.locator, renamed: [[`the key on ${named}`, `${shorten(command.key)} on ${named}`], [`fill ${named}`, action]] })
+  // A character no key types goes in as text, at the caret. The guard judges it as a key, which it never hears, so it
+  // reads as unknown: its arming for text selects the field's whole text first, and the character would replace it.
+  const sent = await deliver(session, call, { recipe: command.locator, locator: found.locator, action: 'press' }, undefined, () => keyThenSettle(session, key, call))
+  const failure = await sentFailure(session, call, sent, { action, located: found.locator, renamed: [[`the key on ${named}`, `${shorten(command.key)} on ${named}`]] })
   return failure === undefined ? { ok: true, kind: 'press', page: found.page } : { ok: false, failure }
 }
 

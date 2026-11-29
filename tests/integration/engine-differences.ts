@@ -64,16 +64,15 @@ export const suiteDifferences: readonly SuiteDifference[] = [
     case: ['fill stops the typing when the focus moves after Retest focused the field, and names where it went', 'Release checklist'],
     reason: 'Firefox types a fill key by key, so the first event the input guard stops is keydown rather than the beforeinput of text Chrome inserts.',
     documented: { item: 1, title: 'Typing is key by key, so a stopped fill names `keydown`.' },
-    drivers: ['retest'],
     observed: { check: 'focused', focus: '<input data-testid="other">', event: 'keydown' },
   },
   {
     engine: 'firefox',
+    driver: 'playwright',
     suite: 'browser-actions',
     case: ['fill stops the typing when the focus moves after Retest focused the field, and names where it went', 'Release checklist'],
     reason: "Playwright's Firefox puts the text in as a composition, so the guard on input stops it at the composition's end rather than at the beforeinput of text Chrome inserts.",
     documented: { item: 17, title: 'On the Playwright driver, a stopped fill names `compositionend`.' },
-    drivers: ['playwright'],
     observed: { check: 'focused', focus: '<input data-testid="other">', event: 'compositionend' },
   },
   {
@@ -82,7 +81,6 @@ export const suiteDifferences: readonly SuiteDifference[] = [
     case: ['a character is typed with the key a person presses for it, and Shift for an uppercase letter or a shifted symbol', 'the page hears each key and its modifiers'],
     reason: 'WebDriver BiDi sets Shift only by pressing its key, so the page also hears Shift go down before an uppercase letter or a shifted symbol.',
     documented: { item: 2, title: 'Shift is a key of its own.' },
-    drivers: ['retest'],
     observed: 'a:KeyA: Shift:ShiftLeft:shift A:KeyA:shift 7:Digit7: Shift:ShiftLeft:shift !:Digit1:shift é::',
   },
   {
@@ -100,7 +98,6 @@ export const suiteDifferences: readonly SuiteDifference[] = [
     case: ['a list chooses exactly those options of a select multiple and clears the others; one option chooses just that one'],
     reason: "Firefox's driver refuses keyboard input to a multiple select before any key, since Firefox shows no option holding the list's focus to check before Space toggles it.",
     documented: { item: 4, title: 'A multiple select that needs keyboard moves is refused.' },
-    drivers: ['retest'],
     observed: {
       several: refusedToggle("['Basil', { value: 'olives' }]"),
       shownAfterSeveral: 'cheese',
@@ -239,7 +236,6 @@ export const suiteDifferences: readonly SuiteDifference[] = [
     reason: 'Retest hands dialogs to a test and answers those nothing waited for on Chrome and Chromium only, so on Firefox the alert holds the page and every command fails at once.',
     documented: { item: 10, title: 'A JavaScript dialog holds the page.' },
     // Retest's own driver; the Playwright driver answers dialogs on every engine (SURFACE C-031).
-    drivers: ['retest'],
     observed: {
       click: { class: 'unsupported', message: heldDialog("click getByTestId('warn')"), details: { dialog: 'alert', inputSent: true } },
       next: { dialog: 'alert', inputSent: false },
@@ -253,7 +249,6 @@ export const suiteDifferences: readonly SuiteDifference[] = [
     reason: 'Retest hands dialogs to a test and answers those nothing waited for on Chrome and Chromium only, so on Firefox the alert holds the page and the fill fails as unsupported.',
     documented: { item: 10, title: 'A JavaScript dialog holds the page.' },
     // Retest's own driver; the Playwright driver answers dialogs on every engine (SURFACE C-031).
-    drivers: ['retest'],
     observed: { class: 'unsupported', message: heldDialog("fill getByTestId('field') with {{password}}") },
   },
   {
@@ -263,7 +258,6 @@ export const suiteDifferences: readonly SuiteDifference[] = [
     reason: 'Retest hands dialogs to a test and answers those nothing waited for on Chrome and Chromium only, so on WebKit the alert holds the page and every command fails at once.',
     documented: { item: 11, title: 'A JavaScript dialog holds the page.' },
     // Retest's own driver; the Playwright driver answers dialogs on every engine (SURFACE C-031).
-    drivers: ['retest'],
     observed: {
       click: { class: 'unsupported', message: heldDialog("click getByTestId('warn')"), details: { dialog: 'alert', inputSent: true } },
       next: { dialog: 'alert', inputSent: false },
@@ -277,7 +271,6 @@ export const suiteDifferences: readonly SuiteDifference[] = [
     reason: 'Retest hands dialogs to a test and answers those nothing waited for on Chrome and Chromium only, so on WebKit the alert holds the page and the fill fails as unsupported.',
     documented: { item: 11, title: 'A JavaScript dialog holds the page.' },
     // Retest's own driver; the Playwright driver answers dialogs on every engine (SURFACE C-031).
-    drivers: ['retest'],
     observed: { class: 'unsupported', message: heldDialog("fill getByTestId('field') with {{password}}") },
   },
   {
@@ -287,7 +280,6 @@ export const suiteDifferences: readonly SuiteDifference[] = [
     reason: 'Retest hands dialogs to a test and answers those nothing waited for on Chrome and Chromium only, so on Firefox the confirm holds the page and the goto fails as unsupported.',
     documented: { item: 10, title: 'A JavaScript dialog holds the page.' },
     // Retest's own driver; the Playwright driver answers dialogs on every engine (SURFACE C-031).
-    drivers: ['retest'],
     observed: {
       class: 'unsupported',
       message: 'The page opened a confirm dialog while Retest tried to open {origin}/. Retest does not answer dialogs yet, and the dialog blocks the page.',
@@ -301,7 +293,6 @@ export const suiteDifferences: readonly SuiteDifference[] = [
     reason: 'Retest hands dialogs to a test and answers those nothing waited for on Chrome and Chromium only, so on WebKit the confirm holds the page and the goto fails as unsupported.',
     documented: { item: 11, title: 'A JavaScript dialog holds the page.' },
     // Retest's own driver; the Playwright driver answers dialogs on every engine (SURFACE C-031).
-    drivers: ['retest'],
     observed: {
       class: 'unsupported',
       message: 'The page opened a confirm dialog while Retest tried to open {origin}/. Retest does not answer dialogs yet, and the dialog blocks the page.',
