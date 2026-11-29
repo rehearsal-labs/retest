@@ -81,7 +81,9 @@ test('an opened session: try opens the page and types a secret by name, look rea
   await mkdir(tmp, { recursive: true })
   const project: Project = { folder, env: { ...process.env, TMPDIR: tmp, ...(process.platform === 'win32' ? { TEMP: tmp, TMP: tmp } : {}), DOOR_EMAIL: email } }
   const browsers: number[] = []
+  const holders: number[] = []
   t.after(() => {
+    for (const pid of holders) if (isRunning(pid)) process.kill(pid, 'SIGKILL')
     for (const pid of browsers) if (!browserGone(pid)) process.kill(process.platform === 'win32' ? pid : -pid, 'SIGKILL')
   })
 
@@ -95,6 +97,7 @@ test('an opened session: try opens the page and types a secret by name, look rea
   const sessions = isPlainObject(printed) ? parse(listAnswerSchema, printed['answer']) : undefined
   assert.ok(sessions?.ok === true, listed.stdout)
   browsers.push(...(sessions.value.sessions[0]?.browser.processIds ?? []))
+  if (sessions.value.holder !== null) holders.push(sessions.value.holder.pid)
 
   const went = await retest(project, ['session', 'try', "await page.goto('/')"])
   shown(t, 'retest session try goto', went)
@@ -136,4 +139,6 @@ test('an opened session: try opens the page and types a secret by name, look rea
   const closed = await retest(project, ['session', 'close'])
   assert.equal(closed.code, 0, closed.stderr)
   await waitFor('the browser to end after the close', () => browsers.every(browserGone), 30_000)
+  // The holder writes how it ended into the project's temporary folder as it goes; the folder is removed after it.
+  await waitFor('the holder to end with its last session', () => !holders.some(isRunning), 30_000)
 })
