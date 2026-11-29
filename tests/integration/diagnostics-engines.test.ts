@@ -24,7 +24,7 @@ import { fakeLauncher } from '../support/fake-browser.ts'
 import { quickTimeouts } from '../support/run-harness.ts'
 import { assertOk, closeMs, goto, observeUntil, openApp, setupMs } from './browser-harness.ts'
 import { budgets, configSource, eventsOf, filesHolding, finishRun, runProject, startRun, testNamed, writeProject, type FinishedRun } from './cli-harness.ts'
-import { engineUnderTest } from './engines.ts'
+import { drivenByPlaywright, engineAbsence, engineUnderTest } from './engines.ts'
 
 // The Release 1 console and network fixtures (the task app's diagnostics pages) on Chrome, Firefox and WebKit, through
 // `retest run` and below it through the same `AttemptDiagnostics` the runner uses. Every engine is held to the same
@@ -54,10 +54,12 @@ function engineNamed(name: EngineName): TestEngine {
   }
 }
 
+// On the Playwright driver every engine runs on every system.
+const onPlaywright = drivenByPlaywright()
 const cases: readonly EngineCase[] = [
   { engine: engineNamed('chromium'), unavailable: undefined },
-  { engine: engineNamed('firefox'), unavailable: firefoxPlatformProblem() },
-  { engine: engineNamed('webkit'), unavailable: process.platform === 'darwin' ? undefined : `Retest runs WebKit on macOS only, and this host is ${process.platform}` },
+  { engine: engineNamed('firefox'), unavailable: onPlaywright ? engineAbsence('firefox') : firefoxPlatformProblem() },
+  { engine: engineNamed('webkit'), unavailable: onPlaywright ? engineAbsence('webkit') : process.platform === 'darwin' ? undefined : `Retest runs WebKit on macOS only, and this host is ${process.platform}` },
 ]
 
 // Every area a web page's records can come from, each of which a scope names as covered or not covered.
@@ -67,30 +69,63 @@ const runBudgets = budgets({ assertion: 10_000, action: 5000, test: 30_000 })
 
 /** The fixed areas each engine covers, plus its unavailable-console reason and worker request attribution. */
 type Areas = { covered: readonly ScopeArea[]; notCovered: readonly ScopeArea[] }
-type Expected = { consoleUnavailable: string | undefined; workerRequestsAsPage: boolean; console: Areas; network: Areas }
+type Expected = { consoleUnavailable: string | undefined; workerRequestsAsPage: boolean; console: Areas; network: Areas; texts: Texts }
+
+/**
+ * How each engine's records write what the fixture logs: the message with every kind of argument, the object whose
+ * getter must be shown and not called, and the kind a rejected promise is recorded as.
+ */
+type Texts = { message: string; getter: string; rejection: RuntimeErrorRecord['kind'] }
+const retestTexts: Texts = { message: `${DIAGNOSTICS_WORDS.log} 42 {saved: true, title: "Release checklist"} [1, 2, 3]`, getter: '{danger: (...)}', rejection: 'unhandled_rejection' }
 
 // Fixed expectations for 0.1.0: changing a declared scope must fail independently of which records arrived.
 // Firefox records no console message and no runtime error: it runs logged enumerable getters before a consumer can
 // filter entries, and ignores subscription depth options. It names a dedicated worker's request by the page that
 // started the worker. An engine not named here
 // cannot pass a console check by declaring less: its console must be there.
-const expected: Readonly<Record<EngineName, Expected>> = {
+const retestDrivers: Readonly<Record<EngineName, Expected>> = {
   chromium: {
-    consoleUnavailable: undefined, workerRequestsAsPage: false,
+    consoleUnavailable: undefined, workerRequestsAsPage: false, texts: retestTexts,
     console: { covered: ['top_level_document', 'same_process_frames', 'dedicated_workers'], notCovered: ['out_of_process_frames', 'shared_workers', 'service_workers'] },
     network: { covered: ['top_level_document', 'same_process_frames'], notCovered: ['out_of_process_frames', 'dedicated_workers', 'shared_workers', 'service_workers'] },
   },
   firefox: {
-    consoleUnavailable: firefoxConsoleUnavailable, workerRequestsAsPage: true,
+    consoleUnavailable: firefoxConsoleUnavailable, workerRequestsAsPage: true, texts: retestTexts,
     console: { covered: [], notCovered: ['top_level_document', 'same_process_frames', 'out_of_process_frames', 'dedicated_workers', 'shared_workers', 'service_workers'] },
     network: { covered: ['top_level_document', 'same_process_frames', 'out_of_process_frames'], notCovered: ['dedicated_workers', 'shared_workers', 'service_workers'] },
   },
   webkit: {
-    consoleUnavailable: undefined, workerRequestsAsPage: false,
+    consoleUnavailable: undefined, workerRequestsAsPage: false, texts: retestTexts,
     console: { covered: ['top_level_document', 'same_process_frames', 'out_of_process_frames'], notCovered: ['dedicated_workers', 'shared_workers', 'service_workers'] },
     network: { covered: ['top_level_document', 'same_process_frames', 'out_of_process_frames'], notCovered: ['dedicated_workers', 'shared_workers', 'service_workers'] },
   },
 }
+
+// On the Playwright driver every engine covers the page, every frame of its own site or another, and its dedicated
+// workers, whose requests it names by their page (C-102); service workers on Chromium only, shared workers nowhere.
+// Firefox's console is captured (C-101, D33). A message's text is Playwright's preview of each argument, so an object
+// reads without quotes around its strings and a getter as undefined, and Firefox writes an object as JSHandle@object
+// (C-152). Playwright tells a rejected promise apart from a thrown error on WebKit alone (C-104).
+const pageAreas: readonly ScopeArea[] = ['top_level_document', 'same_process_frames', 'out_of_process_frames', 'dedicated_workers']
+const previewTexts: Texts = { message: `${DIAGNOSTICS_WORDS.log} 42 {saved: true, title: Release checklist} [1, 2, 3]`, getter: '{danger: undefined}', rejection: 'uncaught' }
+const playwrightDriver: Readonly<Record<EngineName, Expected>> = {
+  chromium: {
+    consoleUnavailable: undefined, workerRequestsAsPage: true, texts: previewTexts,
+    console: { covered: [...pageAreas, 'service_workers'], notCovered: ['shared_workers'] },
+    network: { covered: [...pageAreas, 'service_workers'], notCovered: ['shared_workers'] },
+  },
+  firefox: {
+    consoleUnavailable: undefined, workerRequestsAsPage: true, texts: { message: `${DIAGNOSTICS_WORDS.log} 42 JSHandle@object Array`, getter: 'JSHandle@object', rejection: 'uncaught' },
+    console: { covered: pageAreas, notCovered: ['shared_workers', 'service_workers'] },
+    network: { covered: pageAreas, notCovered: ['shared_workers', 'service_workers'] },
+  },
+  webkit: {
+    consoleUnavailable: undefined, workerRequestsAsPage: true, texts: { ...previewTexts, rejection: 'unhandled_rejection' },
+    console: { covered: pageAreas, notCovered: ['shared_workers', 'service_workers'] },
+    network: { covered: pageAreas, notCovered: ['shared_workers', 'service_workers'] },
+  },
+}
+const expected: Readonly<Record<EngineName, Expected>> = onPlaywright ? playwrightDriver : retestDrivers
 
 test('a run stopped while its web page opens records an interrupted test with unavailable diagnostics', async (t) => {
   const root = await writeProject(t, { 'tests/stop.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'
@@ -347,14 +382,14 @@ eachEngine('the fixture page leaves one artifact whose records hold every requir
   })
 
   await consoleCheck("a message's text holds every argument it was given, as the console shows them", () => {
-    assert.equal(consoleNamed(lines, DIAGNOSTICS_WORDS.log).text.text, `${DIAGNOSTICS_WORDS.log} 42 {saved: true, title: "Release checklist"} [1, 2, 3]`)
+    assert.equal(consoleNamed(lines, DIAGNOSTICS_WORDS.log).text.text, expected[engine.name].texts.message)
   })
 
   await consoleCheck('the other console calls each leave a record of their type, an assertion as an error, and the getter shown, not called', () => {
     for (const word of ['diagnostic count', 'diagnostic assertion', 'diagnostic trace']) consoleNamed(lines, word)
     assert.equal(consoleNamed(lines, 'diagnostic assertion').level, 'error')
     for (const consoleType of ['table', 'count', 'assert', 'trace', 'dir']) assert.ok(consoles(lines).some((line) => line.consoleType === consoleType), `a ${consoleType} record keeps its type`)
-    assert.equal(consoles(lines).find((line) => line.consoleType === 'dir')?.text.text, '{danger: (...)}', 'the getter is shown, not called')
+    assert.equal(consoles(lines).find((line) => line.consoleType === 'dir')?.text.text, expected[engine.name].texts.getter, 'the getter is shown, not called')
     assert.equal(consoles(lines).some((line) => line.text.text.includes(DIAGNOSTICS_WORDS.getterRan)), false)
     for (const word of [`${DIAGNOSTICS_WORDS.frameFetched} 200`, `${DIAGNOSTICS_WORDS.workerFetched} 200`, `${DIAGNOSTICS_WORDS.remoteFrameFetched} 200`]) assert.equal(consoleNamed(lines, word).origin, 'page', 'the page heard from its frames and its worker')
   })
@@ -432,7 +467,7 @@ eachEngine('the fixture page leaves one artifact whose records hold every requir
     assert.equal(uncaught.stack[0]?.url, `${url}/diagnostics/thrower.js?…`)
     const rejection = errors.find((error) => error.message.text.includes(DIAGNOSTICS_WORDS.rejection))
     assert.ok(rejection !== undefined, 'the rejection is recorded')
-    assert.equal(rejection.kind, 'unhandled_rejection', `the rejection is told apart from a thrown error: ${JSON.stringify(rejection.message)}`)
+    assert.equal(rejection.kind, expected[engine.name].texts.rejection, `the rejection is told apart from a thrown error where the engine says so: ${JSON.stringify(rejection.message)}`)
   })
 
   await t.test('a 404 and a 500 are finished responses with their statuses; the refused connection is a transport failure with its reason and no status', () => {
@@ -776,10 +811,22 @@ eachEngine('a secret the page puts in messages, errors, queries, paths, headers,
     assertNoConsole(onlySummary(result).console, lines, consoleReason)
   } else {
     assert.equal(consoleNamed(lines, 'the secret is').text.text, 'the secret is {{password}}', "the page's own words keep their place, with the secret written as its name")
-    const object = consoleNamed(lines, 'note:')
-    assert.ok(object.text.text.includes('quoted') && object.text.text.includes('{{password}}'), `the logged object's message holds the password by its name: ${JSON.stringify(object.text.text)}`)
-    assert.ok(consoles(lines).some((line) => line.text.text.includes('{{token}}')), 'a message holds the long token by its name')
-    assert.ok(consoles(lines).some((line) => line.level === 'error' && line.text.text.startsWith('Error: failed with {{password}}')), 'the logged error names the secret by its name')
+    if (onPlaywright) {
+      // The logged object holds a value the engine shortened in its preview, so none of it is kept (C-152). Firefox gives
+      // no preview of a logged object, a function or an error, so its records name neither secret there.
+      t.diagnostic(`${engine.label} secret texts: ${JSON.stringify(consoles(lines).map((line) => line.text.text))}`)
+      assert.equal(consoles(lines).some((line) => line.text.text.includes('note:')), false, 'nothing of the shortened object is kept')
+      assert.ok(consoles(lines).some((line) => line.text.text === (engine.name === 'firefox' ? 'JSHandle@object' : '(cut)')), 'the shortened object is recorded, and says how little it keeps')
+      if (engine.name !== 'firefox') {
+        assert.ok(consoles(lines).some((line) => line.text.text.includes('{{token}}')), 'a message holds the long token by its name')
+        assert.ok(consoles(lines).some((line) => line.level === 'error' && line.text.text.startsWith('Error: failed with {{password}}')), 'the logged error names the secret by its name')
+      }
+    } else {
+      const object = consoleNamed(lines, 'note:')
+      assert.ok(object.text.text.includes('quoted') && object.text.text.includes('{{password}}'), `the logged object's message holds the password by its name: ${JSON.stringify(object.text.text)}`)
+      assert.ok(consoles(lines).some((line) => line.text.text.includes('{{token}}')), 'a message holds the long token by its name')
+      assert.ok(consoles(lines).some((line) => line.level === 'error' && line.text.text.startsWith('Error: failed with {{password}}')), 'the logged error names the secret by its name')
+    }
     assert.ok(records(lines).some((line) => line.type === 'runtime_error' && line.message.text.includes('uncaught with {{password}}')), 'the uncaught error names the secret by its name')
     const thrower = records(lines).find((line): line is RuntimeErrorRecord => line.type === 'runtime_error' && line.message.text.includes(DIAGNOSTICS_WORDS.uncaught))
     assert.equal(thrower?.stack[0]?.url, `${app.url}/diagnostics/thrower.js?…`, 'the stack keeps the script, not its query')

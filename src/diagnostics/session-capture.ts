@@ -513,8 +513,9 @@ export class SessionCapture implements DiagnosticSink {
 }
 
 // The events each collector reads, by the kind of record they feed, in each engine's own names: Chrome's and WebKit's
-// protocol events and Firefox's WebDriver BiDi ones. A frame that leaves for another site's process ends the requests
-// it held, so Chrome's `Page.frameDetached` feeds the network records whatever its name says.
+// protocol events, Firefox's WebDriver BiDi ones, and the Playwright driver's page events. A frame that leaves for another
+// site's process ends the requests it held, so Chrome's `Page.frameDetached` feeds the network records whatever its name
+// says.
 const networkEvents: ReadonlySet<string> = new Set([
   'Network.requestWillBeSent',
   'Network.requestServedFromCache',
@@ -528,6 +529,10 @@ const networkEvents: ReadonlySet<string> = new Set([
   'network.responseStarted',
   'network.responseCompleted',
   'network.fetchError',
+  'request',
+  'response',
+  'requestfinished',
+  'requestfailed',
 ])
 const consoleEvents: ReadonlySet<string> = new Set([
   'Runtime.consoleAPICalled',
@@ -540,6 +545,8 @@ const consoleEvents: ReadonlySet<string> = new Set([
   'Console.messageAdded',
   'Console.messageRepeatCountUpdated',
   'log.entryAdded',
+  'console',
+  'pageerror',
 ])
 
 // An event of a kind Retest does not know may have fed either, so neither kind can stay complete.

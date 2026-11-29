@@ -12,6 +12,10 @@ import { budgets, configSource, runProject, startRun, writeProject } from './cli
 import { encoderPid, finishRecordingRun, ownershipOf, recordingSkip } from './recording-harness.ts'
 import { binary, ffmpeg, importOption, observationLoader, preserveReport, proofRoot, verifyVideo } from './evidence-support.test.ts'
 import { resumeProcess, suspendProcess } from '../support/windows-suspend.ts'
+import { drivenByPlaywright } from './engines.ts'
+
+// On the Playwright driver these cases skip by name: they kill or stall retest-media's own processes.
+const oldRecorderSkip: string | false = drivenByPlaywright() ? "this tests retest-media, its worker process and that worker's ffmpeg; on the Playwright driver a run records in Retest's own process, and driver-playwright-capture.test.ts tests that recorder's failures" : recordingSkip
 
 // The encoder is stalled as a stopped process is: SIGSTOP and SIGCONT on macOS and Linux; on Windows, which has no such
 // signal, every thread of it suspended and resumed.
@@ -72,7 +76,7 @@ function resume(pid: number): void {
 }
 
 // Injection sets a supported media-protocol bound, without replacing dispatch, capture, encoding or verdict logic.
-test('a real Chrome recording with a stalled encoder names queue drops and preserves its application pass', {timeout:90000,skip:recordingSkip},async t=>{
+test('a real Chrome recording with a stalled encoder names queue drops and preserves its application pass', {timeout:90000,skip: oldRecorderSkip},async t=>{
  mkdirSync(proofRoot,{recursive:true})
  const observed=join(proofRoot,'observations'),loader=observationLoader(observed)
  appendFileSync(loader,`\nregisterHooks({

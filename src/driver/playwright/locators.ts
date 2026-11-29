@@ -3,6 +3,7 @@ import type { Failure } from '../../protocol/failures.ts'
 import type { LocatorPick, LocatorRecipe } from '../../protocol/locator.ts'
 import type { Locator, Page } from './library.ts'
 import { locatorProblem, locatorSteps } from '../../protocol/locator.ts'
+import { pinnedTo } from './finders-identity.ts'
 import { frameScope, stepFinder } from './finders.ts'
 
 // The one entry point every lane uses to turn a locator recipe into Playwright locators. It checks the recipe as the
@@ -21,11 +22,13 @@ export interface FinderScope<L> {
   locator(selector: string): L
 }
 
-/** What a step found: matches a pick can narrow, and that the next step looks inside. */
+/** What a step found: matches a pick can narrow, that the next step looks inside, and, for a frame's element, its frame. */
 export interface Matches<L> extends FinderScope<L> {
   first(): L
   last(): L
   nth(index: number): L
+  /** The frame the element holds, as a scope its own steps look in, as Playwright's `contentFrame()` gives it. */
+  contentFrame(): FinderScope<L>
 }
 
 /**
@@ -47,7 +50,7 @@ export type Located = LocatedIn<Locator>
  * @example locate(page, { by: 'role', role: 'button', name: 'Save' }) // { ok: true, locator: page.getByRole('button', { name: 'Save', exact: true }), steps }
  */
 export function locate(page: Page, recipe: LocatorRecipe): Located {
-  return locateIn(page, recipe)
+  return pinnedTo(locateIn(page, recipe), recipe)
 }
 
 /**

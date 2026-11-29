@@ -29,6 +29,7 @@ import {
   sharedBrowser,
   timed,
 } from './browser-harness.ts'
+import { protocolOnly } from './engines.ts'
 
 // Locators inside frames against the frames fixture: an order form in a frame of the page's own origin, a notes frame
 // inside it, a payment form in a frame of another site, which Chrome runs in a process of its own, a receipt frame a
@@ -76,6 +77,7 @@ async function checkoutPage(t: TestContext, on: OwnedBrowser = browser()): Promi
 }
 
 test('the payment frame runs in a process of its own, as a target of its own, and the order frame does not', async (t) => {
+  if (!protocolOnly(t, 'chromium', "the case reads which frames Chrome attaches Retest's own driver to")) return
   const attached: string[] = []
   const gated = await launchGated(t, {
     watch(message) {
