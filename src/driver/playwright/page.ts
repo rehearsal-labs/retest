@@ -2,9 +2,11 @@ import type { BrowserCommand, DispatchedCommand, FilesCapability, PageNavigation
 import type { DialogArming, DialogReply, UnwaitedDialog } from '../../browser/dialogs.ts'
 import type { PopupArming, PopupWaitOptions } from '../../browser/popups.ts'
 import type { RouteRefusal, RouteRemoval } from '../../browser/routes.ts'
-import type { TakenPicture } from '../../browser/screenshot.ts'
+import type { PictureRequest, TakenPicture } from '../../browser/screenshot.ts'
 import type { DiagnosticCollection } from '../../diagnostics/observations.ts'
+import type { FrameSource } from '../../media/capture.ts'
 import type { CommandResult } from '../../protocol/commands.ts'
+import type { RecordIdentity } from '../../protocol/identity.ts'
 import type { StorageState } from '../../protocol/storage-state.ts'
 import type { ContextEvents } from './page-events.ts'
 import type { OpenedPage, PageOpener } from './runtime.ts'
@@ -19,7 +21,7 @@ import { secretPlaceholder } from '../../protocol/secret.ts'
 import { shorten } from '../../protocol/text.ts'
 import { click, fill, notBuiltAction } from './actions.ts'
 import { Call } from './call.ts'
-import { observeLayout, screenshot, takePicture } from './capture.ts'
+import { frameSource, observeLayout, screenshot, takePicture } from './capture.ts'
 import { connectionEnded, failureFromPlaywright } from './errors.ts'
 import { observe, observePage } from './finders.ts'
 import { addRoute, collectDiagnostics, networkRefusal, onRouteRefused, removeRoute } from './network.ts'
@@ -130,8 +132,15 @@ export class PlaywrightPage implements WebSession {
     return captureState()
   }
 
-  takePicture(): Promise<TakenPicture> {
-    return takePicture()
+  takePicture(request: PictureRequest, timeoutMs: number, signal?: AbortSignal): Promise<TakenPicture> {
+    return takePicture(this.#session, request, timeoutMs, signal)
+  }
+
+  /** Frames of this page for the session `identity` names, for the recorder and for live frames (lane B5). */
+  frameSource(identity: RecordIdentity): FrameSource {
+    const named = this.#named
+    const own = named === undefined ? undefined : { testId: named.owner.testId, attemptId: named.owner.attemptId, app: named.owner.app, sessionId: named.sessionId }
+    return frameSource(this.#session, own, identity)
   }
 
   collectDiagnostics(): Promise<DiagnosticCollection> {
@@ -235,7 +244,7 @@ export class PlaywrightPage implements WebSession {
       case 'observePage':
         return observePage(session, command, call)
       case 'observeLayout':
-        return observeLayout(command)
+        return observeLayout(session, command, call)
       case 'click':
         return click(session, command, call)
       case 'fill':
