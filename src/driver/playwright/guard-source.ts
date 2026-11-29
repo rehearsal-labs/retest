@@ -539,11 +539,30 @@ const guardSource = String.raw`function createGuard(P) {
       ['strays', strayAnswer()],
     ])
   }
+  // Just before the text goes, the focus is checked once more: a page that moved it after the arming, in a microtask
+  // or a frame of another site, is refused before anything is typed.
+  const ready = (request) => {
+    keepListening()
+    const armed = state.armed
+    if (field(request, 'documentId') !== documentId || armed === null) return make([['status', 'absent']])
+    if (armed.leaving !== null) {
+      settle()
+      return make([['status', 'leaving'], ['origin', field(armed.leaving, 'origin')]])
+    }
+    const active = deepActive()
+    const framed = P.window.top !== P.window
+    if (active !== armed.element || (framed && apply(P.hasFocus, P.document, []) !== true)) {
+      settle()
+      return make([['status', 'unfocused'], ['focus', describe(active)]])
+    }
+    return make([['status', 'ready']])
+  }
   const command = (json, target) => {
     const request = P.parse(json)
     const op = field(request, 'op')
     let result
     if (op === 'arm') result = arm(request, target)
+    else if (op === 'ready') result = ready(request)
     else if (op === 'verdict') result = verdict(request)
     else if (op === 'stray') result = make([['status', 'stray'], ['documentId', documentId], ['strays', strayAnswer()]])
     else if (op === 'disarm') {

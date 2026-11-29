@@ -60,22 +60,30 @@ test('a failed action on a field whose value attribute holds the secret quotes o
 })
 `
 
+type Form = { readonly name: string; readonly bytes: Buffer }
+
 /** Every form a value could be written in: as it is, percent- and form-encoded, JSON-escaped, as UTF-16 and as base64. */
-function forms(secretValue: string): Buffer[] {
-  const texts = [secretValue, encodeURIComponent(secretValue), secretValue.replaceAll(' ', '+'), JSON.stringify(secretValue).slice(1, -1)]
-  const bytes = [...new Set(texts)].map((text) => Buffer.from(text))
-  return [...bytes, Buffer.from(secretValue, 'utf16le'), Buffer.from(Buffer.from(secretValue).toString('base64')), Buffer.from(Buffer.from(secretValue).toString('base64url'))]
+function forms(secretValue: string): Form[] {
+  return [
+    { name: 'as typed', bytes: Buffer.from(secretValue) },
+    { name: 'percent-encoded', bytes: Buffer.from(encodeURIComponent(secretValue)) },
+    { name: 'form-encoded', bytes: Buffer.from(secretValue.replaceAll(' ', '+')) },
+    { name: 'JSON-escaped', bytes: Buffer.from(JSON.stringify(secretValue).slice(1, -1)) },
+    { name: 'UTF-16', bytes: Buffer.from(secretValue, 'utf16le') },
+    { name: 'base64', bytes: Buffer.from(Buffer.from(secretValue).toString('base64')) },
+    { name: 'base64url', bytes: Buffer.from(Buffer.from(secretValue).toString('base64url')) },
+  ]
 }
 
 /** Every run of ten characters of the value, the parts a cut could leave behind. */
-function parts(secretValue: string): Buffer[] {
-  return Array.from({ length: secretValue.length - 9 }, (_, index) => Buffer.from(secretValue.slice(index, index + 10)))
+function parts(secretValue: string): Form[] {
+  return Array.from({ length: secretValue.length - 9 }, (_, index) => ({ name: 'a part', bytes: Buffer.from(secretValue.slice(index, index + 10)) }))
 }
 
 const wanted = [...forms(value), ...parts(value)]
 
-// The files under `folder` that hold the value in any form or part, as paths relative to it. A file that goes while it
-// is read is skipped; one larger than 64 MiB is read in no case Retest writes.
+// The files under `folder` that hold the value in any form or part, as paths relative to it, each with the forms it
+// holds. A file that goes while it is read is skipped; one larger than 64 MiB is read in no case Retest writes.
 function holding(folder: string): string[] {
   if (!existsSync(folder)) return []
   const found: string[] = []
@@ -85,7 +93,8 @@ function holding(folder: string): string[] {
       const stat = statSync(file)
       if (!stat.isFile() || stat.size > 64 * 1024 * 1024) continue
       const bytes = readFileSync(file)
-      if (wanted.some((form) => bytes.includes(form))) found.push(path)
+      const held = [...new Set(wanted.filter((form) => bytes.includes(form.bytes)).map((form) => form.name))]
+      if (held.length > 0) found.push(`${path}: ${held.join(', ')}`)
     } catch {
       // The browser removed or locked the file between the listing and the read.
     }
@@ -95,7 +104,7 @@ function holding(folder: string): string[] {
 
 function shows(text: string): boolean {
   const bytes = Buffer.from(text)
-  return wanted.some((form) => bytes.includes(form))
+  return wanted.some((form) => bytes.includes(form.bytes))
 }
 
 function targetOf(engine: WebEngine, baseUrl: string): string {

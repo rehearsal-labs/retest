@@ -86,7 +86,7 @@ export type SecretArming = {
 export type Arming = GuardTarget & SecretArming
 
 /** An arming the guard refused, before anything was sent. */
-export type RefusedArming = Exclude<ArmAnswer, { status: 'armed' }>
+export type RefusedArming = Exclude<ArmAnswer, { status: 'armed' } | { status: 'ready' }>
 
 const engineName = 'retestguard'
 
@@ -178,6 +178,7 @@ export type ArmAnswer =
   | { status: 'one-line'; field: string }
   | { status: 'read-only'; field: string }
   | { status: 'unfocused'; focus: string }
+  | { status: 'ready' }
 
 /** What the guard saw of one arming, or of the document that replaced it. */
 export type Verdict =
@@ -231,6 +232,7 @@ const armAnswerSchema: Schema<ArmAnswer> = s.discriminatedUnion('status', [
   s.object({ status: s.literal('one-line'), field: s.string() }),
   s.object({ status: s.literal('read-only'), field: s.string() }),
   s.object({ status: s.literal('unfocused'), focus: s.string() }),
+  s.object({ status: s.literal('ready') }),
 ])
 
 const verdictSchema: Schema<Verdict> = s.discriminatedUnion('status', [
@@ -290,7 +292,14 @@ class GuardedRun {
         // the record says so.
         return { ok: true, value: await send(), guard: { stoppedEvents, landedOn, inPlace: false }, page: undefined }
       }
+      if (armed.status === 'ready') throw new Error("Retest's guard answered an arming as a check")
       if (armed.status !== 'armed') return { ok: false, failure: arming.refusal(armed, arming) }
+      // Input that goes with no call that focuses is checked once more just before it goes.
+      const ready = arming.focus ? await this.#ready(armed.documentId) : undefined
+      if (ready !== undefined && ready.status !== 'ready') {
+        if (ready.status === 'armed') throw new Error("Retest's guard answered a check as an arming")
+        return { ok: false, failure: arming.refusal(ready, arming) }
+      }
       let value: T
       try {
         value = await send()
@@ -325,6 +334,14 @@ class GuardedRun {
       if (!isStrictViolation(error)) throw error
       this.#letGo()
       return { status: 'ambiguous' }
+    }
+  }
+
+  async #ready(documentId: string): Promise<ArmAnswer> {
+    try {
+      return readArmAnswer(await this.#documentScope(this.#arming.recipe).locator(selectorFor({ op: 'ready', documentId })).textContent({ timeout: Math.max(1, Math.ceil(this.#graceMs())) }))
+    } catch {
+      return { status: 'absent' }
     }
   }
 

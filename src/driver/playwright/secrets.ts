@@ -10,6 +10,7 @@ import { originAndPath } from '../../browser/page-url.ts'
 import { describeLocator } from '../../protocol/locator.ts'
 import { secretPlaceholder } from '../../protocol/secret.ts'
 import { awaitOneMatch } from './actions.ts'
+import { DeadlineReached } from './call.ts'
 import { armingFailure, runGuarded } from './guard.ts'
 import { locate } from './locators.ts'
 
@@ -152,6 +153,12 @@ function secretRefusal(refused: RefusedArming, arming: Arming): Failure {
       }
     case 'read-only':
       return { class: 'not_actionable', message: `Could not fill ${field} with ${shown}: it is read-only.`, details: { check: 'editable', inputSent: false } }
+    case 'unfocused':
+      return {
+        class: 'not_actionable',
+        message: `Could not fill ${field} with ${shown}: the keyboard focus moved to ${refused.focus} before Retest typed. Retest did not type ${shown}.`,
+        details: { check: 'focused', focus: refused.focus, inputSent: false },
+      }
     default:
       return armingFailure(refused, arming)
   }
@@ -199,18 +206,29 @@ const unreadyWords: Readonly<Record<Exclude<FieldState, 'ready'>, { readonly che
  * arming, which names what it is.
  */
 async function awaitEditable(field: Locator, recipe: LocatorRecipe, call: Call): Promise<Failure | undefined> {
+  let last: Exclude<FieldState, 'ready'> | undefined
   for (let attempt = 0; ; attempt += 1) {
     call.signal?.throwIfAborted()
     const finalLook = call.deadline.reached
-    const state = await fieldState(field, call)
-    if (state === 'ready') return undefined
-    if (finalLook) {
-      const { check, reason } = unreadyWords[state]
-      const waitedMs = call.deadline.budgetMs
-      return { class: 'not_actionable', message: `Could not fill ${describeLocator(recipe)} within ${waitedMs} ms: ${reason}.`, details: { check, waitedMs, inputSent: false } }
+    let state: FieldState
+    try {
+      state = await fieldState(field, call)
+    } catch (error) {
+      // A look the time cut short at the end keeps what the looks before it saw.
+      if (error instanceof DeadlineReached && last !== undefined) return unready(recipe, last, call)
+      throw error
     }
+    if (state === 'ready') return undefined
+    last = state
+    if (finalLook) return unready(recipe, state, call)
     await call.pause(Math.min(firstPauseMs * 2 ** attempt, longestPauseMs))
   }
+}
+
+function unready(recipe: LocatorRecipe, state: Exclude<FieldState, 'ready'>, call: Call): Failure {
+  const { check, reason } = unreadyWords[state]
+  const waitedMs = call.deadline.budgetMs
+  return { class: 'not_actionable', message: `Could not fill ${describeLocator(recipe)} within ${waitedMs} ms: ${reason}.`, details: { check, waitedMs, inputSent: false } }
 }
 
 async function fieldState(field: Locator, call: Call): Promise<FieldState> {

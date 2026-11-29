@@ -244,7 +244,9 @@ for (const engine of engines) {
     assert.equal(await locator.inputValue(), 'plain words')
   })
 
-  test(`${engine}: a secret the page sends into a frame of another site as it arrives is stopped there, and the fill names the frame`, async (t) => {
+  // Measured in run 46287806743, before the check just before the text: on Chromium the frame of another site took the
+  // text with no event the guard could cancel first, only its input event; on WebKit no document received it.
+  test(`${engine}: a secret is not typed when the page moves the focus into a frame of another site after the field took it`, async (t) => {
     const site = await serve(t, {
       '/frame': `<!doctype html><meta charset="utf-8">${heard}<input id="inside"><script>document.getElementById('inside').focus()</script>`,
     })
@@ -280,8 +282,11 @@ for (const engine of engines) {
     assert.ok(!String(inFrame).match(/beforeinput|input@|keydown/), `the frame's own listeners heard no typing: ${String(inFrame)}`)
     assert.equal(await session.page.locator('#field').inputValue(), '', 'nor did the field, which no longer had the focus')
     assert.ok(!result.ok, 'the fill did not pass')
-    assert.equal(result.failure.class, 'not_actionable', result.failure.message)
-    assert.equal(result.failure.message, `Could not fill getByTestId('field') with {{password}}: the keyboard focus moved into a frame of ${site.otherSite} before the text arrived. Retest stopped the typing before that frame received it, and typed nothing.`)
+    assert.deepEqual(result.failure, {
+      class: 'not_actionable',
+      message: `Could not fill getByTestId('field') with {{password}}: the keyboard focus moved to <iframe id="frame"> before Retest typed. Retest did not type {{password}}.`,
+      details: { check: 'focused', focus: '<iframe id="frame">', inputSent: false },
+    })
   })
 }
 
