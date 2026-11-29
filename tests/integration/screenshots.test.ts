@@ -297,6 +297,20 @@ test('the parent refuses a look whose name leaves the baseline\'s folder or whos
 })
 
 /**
+ * Writes the baseline of one element's check on the engine under test, with --update-screenshots, and gives the
+ * picture it wrote: for an engine that takes a picture of one element, as the Playwright driver does on every engine
+ * (SURFACE.md C-058).
+ */
+export async function elementBaseline(t: TestContext): Promise<{ readonly width: number; readonly height: number; readonly scale: string | undefined; readonly colour: number[] }> {
+  const file = 'tests/element.retest.ts'
+  const root = await project(t, file, elementTests.slice(0, elementTests.indexOf("test('the page matches")))
+  const run = await runProject(t, root, { timeouts, args: update })
+  assert.equal(run.exit.code, 0, run.stderr)
+  const written = picture(root, baseline(file, 'swatch'))
+  return { width: written.width, height: written.height, scale: written.text['retest:scale'], colour: rgb(written, 60, 40) }
+}
+
+/**
  * Runs one check of an element's picture on the engine under test and gives its failed assertion: for an engine that
  * takes no picture of one element, which its own file checks is refused by name.
  */
