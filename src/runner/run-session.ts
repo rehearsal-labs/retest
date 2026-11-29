@@ -499,7 +499,8 @@ export class RunSession {
    * answered.
    */
   handOver(): Promise<{ held: HeldPage } | { notHeld: string }> {
-    return this.#keeper?.handOver() ?? Promise.resolve({ notHeld: 'The run was not asked to keep a page.' })
+    // A run with no keeper here was asked to keep a page with a value it refused, which its result names.
+    return this.#keeper?.handOver() ?? Promise.resolve({ notHeld: 'The run refused its keep option, so no page was kept.' })
   }
 
   async run(): Promise<RunResult> {

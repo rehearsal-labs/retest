@@ -9,6 +9,7 @@ import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { configFileName, loadConfig } from '../../src/config/load.ts'
+import { keepOptionProblem } from '../../src/runner/held-page.ts'
 import { runFiles } from '../../src/runner/run.ts'
 import { resolveSecrets } from '../../src/runner/secrets.ts'
 import { SessionBudget } from '../../src/runner/sessions.ts'
@@ -234,6 +235,12 @@ describe('a run that keeps its page', () => {
     run.held.onLost((reason) => late.push(reason))
     assert.deepEqual(late, ['The browser process exited.'], 'a listener that comes after the loss hears it at once')
     await run.held.release()
+  })
+
+  test('refuses a keep option it cannot read, by name', () => {
+    assert.equal(keepOptionProblem('on-failure'), undefined)
+    assert.equal(keepOptionProblem('always'), undefined)
+    assert.deepEqual(keepOptionProblem('sometimes'), { class: 'usage', message: `keep: expected 'on-failure' or 'always', received "sometimes".` })
   })
 
   test('keeps nothing of a run that was stopped', async () => {

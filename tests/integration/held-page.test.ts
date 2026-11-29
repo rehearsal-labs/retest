@@ -15,13 +15,15 @@ test('saves a task', async ({ page }) => {
   await page.goto('/')
   await page.getByTestId('task-title').fill('Draft')
   await page.getByTestId('save-task').click()
-  await expect(page.getByTestId('saved-task')).toHaveText('Release checklist')
+  await expect(page.getByTestId('saved-task')).toHaveText('Release checklist', { timeout: 1000 })
 })
 `
 
-// The lines, in order: one that reads what the failed test left, three that act and check on that page, and one check
-// that fails. With 'release' the program releases the page and ends on its own; with 'exit' it exits without releasing
-// it, since an open browser keeps a program running.
+// The lines, in order: one that reads what the failed test left, three that act and check on that page, a check that
+// fails, a check still looking when the test's time limit stops it, and a check that the page still answers after that.
+// Checks may look for longer than the test's time, so only the time limit stops the sixth. With 'release' the program
+// releases the page and ends on its own; with 'exit' it exits without releasing it, since an open browser keeps a
+// program running.
 const host = `import { runFiles, runLine } from '@rehearsal-labs/retest/runner'
 
 const [browserPath = '', baseUrl = '', ending = '', outputDir = ''] = process.argv.slice(2)
@@ -32,7 +34,7 @@ const { result, held, notHeld } = await runFiles(
     files: ['tests/held.retest.ts'],
     rootDir: process.cwd(),
     apps: { kind: 'browser', browserPath, baseUrl },
-    timeouts: ${JSON.stringify({ ...defaultTimeouts, assertion: 2000 })},
+    timeouts: ${JSON.stringify({ ...defaultTimeouts, assertion: 20_000, test: 6000 })},
     outputDir,
     headless: true,
     signal: new AbortController().signal,
@@ -52,7 +54,9 @@ const lines = [
   "await page.getByTestId('task-title').fill('Release checklist')",
   "await page.getByTestId('save-task').click()",
   "await expect(page.getByTestId('saved-task')).toHaveText('Release checklist')",
-  "await expect(page.getByTestId('saved-task')).toHaveText('Never saved')",
+  "await expect(page.getByTestId('saved-task')).toHaveText('Never saved', { timeout: 1000 })",
+  "await expect(page.getByTestId('missing')).toBeVisible()",
+  "await expect(page.getByTestId('saved-task')).toHaveText('Release checklist')",
 ]
 for (const line of lines) {
   const answer = await runLine(held, line)
@@ -64,16 +68,20 @@ if (ending === 'release') say('released', (await held.release()).map((failure) =
 else process.exit(0)
 `
 
-type Told = { label: string; value: unknown }
+type Told = { label: string; value: string[] }
 
+// What the program said on stderr, each a label and a list of words.
 function told(stderr: string): Told[] {
   return stderr.split('\n').flatMap((text) => {
     const match = /^(result|not held|held|line|still held|released) (\[.*\])$/.exec(text)
-    return match?.[1] === undefined || match[2] === undefined ? [] : [{ label: match[1], value: JSON.parse(match[2]) as unknown }]
+    if (match?.[1] === undefined || match[2] === undefined) return []
+    const parsed: unknown = JSON.parse(match[2])
+    const words = Array.isArray(parsed) ? parsed.filter((each): each is string => typeof each === 'string') : []
+    return [{ label: match[1], value: words }]
   })
 }
 
-function valuesOf(said: readonly Told[], label: string): unknown[] {
+function valuesOf(said: readonly Told[], label: string): string[][] {
   return said.filter((each) => each.label === label).map((each) => each.value)
 }
 
@@ -93,13 +101,25 @@ const lineAnswers = [
   ['passed', '', 'action.completed', '-', 'no look'],
   ['passed', '', 'assertion.passed', 'parent', 'looked'],
   ['failed', 'check_failed', 'assertion.failed', '-', 'looked'],
+  // How a stopped check is recorded is the runner's, as in a test; the line fails with the test's time limit.
+  ['failed', 'timeout'],
+  ['passed', '', 'assertion.passed', 'parent', 'looked'],
 ]
+
+// Each line's answer, the stopped one by its status and failure alone.
+function assertLines(answers: readonly string[][]): void {
+  assert.equal(answers.length, lineAnswers.length, JSON.stringify(answers))
+  for (const [index, expected] of lineAnswers.entries()) {
+    const answer = answers[index] ?? []
+    assert.deepEqual(answer.slice(0, expected.length), expected, `line ${index + 1}: ${JSON.stringify(answer)}`)
+  }
+}
 
 test('a failed test keeps its page, lines read and act on it, and release leaves no browser behind', async (t) => {
   const said = await runHeld(t, 'release')
   assert.deepEqual(valuesOf(said, 'result'), [['failed', 'check_failed', 'true']], 'the result was final and written first')
   assert.deepEqual(valuesOf(said, 'held'), [['page', 'alive']], 'the browser was still running once the run had ended')
-  assert.deepEqual(valuesOf(said, 'line'), lineAnswers, 'each line read or acted on the page the failed test left')
+  assertLines(valuesOf(said, 'line'))
   assert.deepEqual(valuesOf(said, 'still held'), [['true', 'alive']])
   assert.deepEqual(valuesOf(said, 'released'), [[]], 'release closed everything with no failure')
 })
@@ -107,6 +127,6 @@ test('a failed test keeps its page, lines read and act on it, and release leaves
 test('a held page nobody releases ends with the program that holds it', async (t) => {
   const said = await runHeld(t, 'exit')
   assert.deepEqual(valuesOf(said, 'held'), [['page', 'alive']])
-  assert.deepEqual(valuesOf(said, 'line'), lineAnswers)
+  assertLines(valuesOf(said, 'line'))
   assert.deepEqual(valuesOf(said, 'released'), [])
 })
