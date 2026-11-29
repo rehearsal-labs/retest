@@ -2,7 +2,7 @@ import type { Browser } from 'playwright'
 import type { Arrived } from './cadence.ts'
 import type { CodecPlan } from './codecs.ts'
 import type { Capabilities, DecodedVideo, Encoded, TimedFrame } from './ffmpeg.ts'
-import { copyFileSync } from 'node:fs'
+import { copyFileSync, existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Cadence, placeOnTicks } from './cadence.ts'
 import { delay, microsecondsSince } from './clock.ts'
@@ -178,26 +178,39 @@ function checkArrival(video: DecodedVideo, frames: readonly Arrived[], sourceTic
   }
 }
 
-/** Whether Playwright's ffmpeg can make the small pictures Retest keeps: a fitted JPEG from a frame, and one from a PNG. */
-async function fitting(capabilities: Capabilities, jpegFrame: Buffer | undefined, png: Buffer | undefined): Promise<Record<string, unknown>> {
+/**
+ * Whether Playwright's ffmpeg can make the small pictures Retest keeps: a frame fitted for an AI check, and a thumbnail
+ * of a recording or of a screenshot. Its build has no JPEG encoder, so each is tried as a JPEG and as a PNG file.
+ */
+async function fitting(capabilities: Capabilities, jpegFrame: Buffer | undefined, png: Buffer | undefined, video: string | undefined, workFolder: string): Promise<Record<string, unknown>> {
   const results: Record<string, unknown> = {}
   const scale = 'scale=320:180:force_original_aspect_ratio=decrease'
-  const tries: { name: string; input: Buffer | undefined; args: string[] }[] = [
-    { name: 'jpeg to fitted jpeg, image2pipe out', input: jpegFrame, args: ['-hide_banner', '-loglevel', 'error', '-f', 'image2pipe', '-c:v', 'mjpeg', '-i', 'pipe:0', '-vf', scale, '-frames:v', '1', '-c:v', 'mjpeg', '-q:v', '5', '-f', 'image2pipe', 'pipe:1'] },
-    { name: 'jpeg to fitted jpeg, mjpeg out', input: jpegFrame, args: ['-hide_banner', '-loglevel', 'error', '-f', 'mjpeg', '-i', 'pipe:0', '-vf', scale, '-frames:v', '1', '-c:v', 'mjpeg', '-q:v', '5', '-f', 'mjpeg', 'pipe:1'] },
-    { name: 'png to fitted jpeg', input: png, args: ['-hide_banner', '-loglevel', 'error', '-f', 'image2pipe', '-c:v', 'png', '-i', 'pipe:0', '-vf', scale, '-frames:v', '1', '-c:v', 'mjpeg', '-q:v', '5', '-f', 'image2pipe', 'pipe:1'] },
+  const quiet = ['-hide_banner', '-loglevel', 'error']
+  const tries: { name: string; input?: Buffer | undefined; args: string[]; file?: string }[] = [
+    { name: 'frame to fitted jpeg on a pipe', input: jpegFrame, args: [...quiet, '-f', 'image2pipe', '-c:v', 'mjpeg', '-i', 'pipe:0', '-vf', scale, '-frames:v', '1', '-c:v', 'mjpeg', '-f', 'image2pipe', 'pipe:1'] },
+    { name: 'frame to fitted png file', input: jpegFrame, file: join(workFolder, 'fit-frame.png'), args: [...quiet, '-f', 'image2pipe', '-c:v', 'mjpeg', '-i', 'pipe:0', '-vf', scale, '-frames:v', '1', '-c:v', 'png', '-f', 'image2', '-n', join(workFolder, 'fit-frame.png')] },
+    { name: 'screenshot png to fitted png file', input: png, file: join(workFolder, 'fit-screenshot.png'), args: [...quiet, '-f', 'image2pipe', '-c:v', 'png', '-i', 'pipe:0', '-vf', scale, '-frames:v', '1', '-c:v', 'png', '-f', 'image2', '-n', join(workFolder, 'fit-screenshot.png')] },
+    ...(video === undefined ? [] : [{ name: 'recording to png thumbnail file', file: join(workFolder, 'thumbnail.png'), args: [...quiet, '-i', video, '-vf', scale, '-frames:v', '1', '-c:v', 'png', '-f', 'image2', '-n', join(workFolder, 'thumbnail.png')] }]),
   ]
   for (const attempt of tries) {
-    if (attempt.input === undefined) {
-      results[attempt.name] = { ok: false, problem: 'no input picture' }
-      continue
-    }
     const ran = await run(capabilities.path, attempt.args, attempt.input)
-    const size = jpegSize(ran.stdout)
-    results[attempt.name] = { ok: ran.code === 0 && isJpeg(ran.stdout), code: ran.code, bytes: ran.stdout.length, size: size === undefined ? undefined : `${size.width}x${size.height}`, ...(ran.code === 0 ? {} : { problem: ran.stderr.split(/\r?\n/).filter((line) => line.trim() !== '').slice(0, 3).join(' | ') }) }
+    const written = attempt.file === undefined ? ran.stdout : existsSync(attempt.file) ? readFileSync(attempt.file) : Buffer.alloc(0)
+    const size = isPng(written) ? pngSize(written) : jpegSize(written)
+    results[attempt.name] = {
+      ok: ran.code === 0 && (isJpeg(written) || isPng(written)),
+      format: isPng(written) ? 'png' : isJpeg(written) ? 'jpeg' : 'none',
+      bytes: written.length,
+      ...(size === undefined ? {} : { size: `${size.width}x${size.height}` }),
+      ...(ran.code === 0 ? {} : { problem: ran.stderr.split(/\r?\n/).filter((line) => line.trim() !== '').slice(0, 3).join(' | ') }),
+    }
   }
-  results['png input was png'] = png === undefined ? false : isPng(png)
   return results
+}
+
+function pngSize(bytes: Uint8Array): { width: number; height: number } | undefined {
+  if (!isPng(bytes) || bytes.length < 24) return undefined
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  return { width: view.getUint32(16), height: view.getUint32(20) }
 }
 
 /**
@@ -206,7 +219,8 @@ async function fitting(capabilities: Capabilities, jpegFrame: Buffer | undefined
  */
 export async function measureEncoding(browser: Browser, site: Site, options: { capabilities: Capabilities; workFolder: string; outFolder: string; engine: string; seconds: number }): Promise<Record<string, unknown>> {
   const plans: CodecPlan[] = codecPlans(options.capabilities, FULL_SIZE, FPS)
-  const results: Record<string, unknown> = { plans: plans.map((plan) => ({ codec: plan.codec, container: plan.container, inBuild: plan.inBuild, why: plan.why, args: plan.args.join(' ') })) }
+  const results: Record<string, unknown> = { plans: plans.map((plan) => ({ name: plan.name, codec: plan.codec, container: plan.container, inBuild: plan.inBuild, why: plan.why, args: plan.args.join(' ') })) }
+  let movingVideo: string | undefined
   for (const name of ['moving', 'still'] as const) {
     const got = await capture(browser, site.url(`/${name}`), options.seconds)
     const seconds = (got.endUs - (got.handed[0]?.arrivalUs ?? got.startedUs)) / 1_000_000
@@ -224,7 +238,8 @@ export async function measureEncoding(browser: Browser, site: Site, options: { c
     const sourceTicks = name === 'moving' ? got.handed.map((frame) => tickIn(decodeJpeg(frame.bytes))) : []
     if (name === 'moving') pageResult['sourceFramesWithAReadableTick'] = sourceTicks.filter((tick) => tick !== undefined).length
     for (const plan of plans) {
-      const output = join(options.workFolder, `${name}-${plan.codec}-placed.${plan.extension}`)
+      if (!plan.inBuild && name === 'still') continue
+      const output = join(options.workFolder, `${name}-${plan.name}-placed.${plan.extension}`)
       const encoded = await encode({ ffmpeg: options.capabilities.path, frames: input, codecArgs: plan.args, output })
       const entry: Record<string, unknown> = { inBuild: plan.inBuild, ...sizeFacts(encoded, seconds) }
       if (encoded.ok && name === 'moving') entry['timeBase'] = checkPlacement(await decodeVideo({ file: output, width: 320, height: 180 }), ticks, sourceTicks)
@@ -236,7 +251,8 @@ export async function measureEncoding(browser: Browser, site: Site, options: { c
           results['sample'] = `sample-${options.engine}.${plan.extension}`
         }
       }
-      pageResult[`${plan.codec}-placed`] = entry
+      pageResult[`${plan.name}-placed`] = entry
+      if (name === 'moving' && plan.name === 'vp9' && encoded.ok) movingVideo = output
     }
     const vp9 = plans.find((plan) => plan.codec === 'vp9' && plan.inBuild) ?? plans.find((plan) => plan.inBuild)
     if (vp9 !== undefined && name === 'moving') {
@@ -246,7 +262,7 @@ export async function measureEncoding(browser: Browser, site: Site, options: { c
       if (encoded.ok) entry['timeBase'] = checkArrival(await decodeVideo({ file: output, width: 320, height: 180 }), got.handed, sourceTicks, got.endUs)
       pageResult[`${vp9.codec}-arrival`] = entry
     }
-    if (name === 'moving') results['fitting'] = await fitting(options.capabilities, got.handed[0]?.bytes, got.screenshot)
+    if (name === 'moving') results['fitting'] = await fitting(options.capabilities, got.handed[0]?.bytes, got.screenshot, movingVideo, options.workFolder)
     results[name] = pageResult
   }
   return results

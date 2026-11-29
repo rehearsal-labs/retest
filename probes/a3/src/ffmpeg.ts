@@ -1,9 +1,9 @@
 import type { Rgb } from './codes.ts'
 import { spawn } from 'node:child_process'
 import { existsSync, readdirSync, statSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import ffmpegStatic from 'ffmpeg-static'
 import { epochNow } from './clock.ts'
 import { matroskaCluster, matroskaHeader } from './matroska.ts'
 
@@ -33,8 +33,10 @@ export function bundledFfmpeg(): { path: string; folder: string; bytes: number }
 
 /** An ffmpeg that is not Playwright's, used only to check what Playwright's wrote. */
 export function checkingFfmpeg(): string {
-  if (ffmpegStatic === null) throw new Error('ffmpeg-static has no binary for this platform')
-  return ffmpegStatic
+  // ffmpeg-static is CommonJS and its exports are the path itself.
+  const path = createRequire(import.meta.url)('ffmpeg-static') as string | null
+  if (path === null) throw new Error('ffmpeg-static has no binary for this platform')
+  return path
 }
 
 /** The environment an encoder is given: where programs and temporary files are, and nothing else. */

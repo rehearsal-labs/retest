@@ -68,10 +68,12 @@ result['browserVersion'] = browser.version()
 try {
   await section('stream', 4 * minute, () => measureStream(browser, site))
   await section('slowReceiver', 2 * minute, () => measureSlowReceiver(browser, site))
-  await section('tearing', 6 * minute, () => measureTearing(browser, site, { outFolder, target: 1200, maxMs: 240_000 }))
-  await section('secretPause', 8 * minute, async () => {
+  // WebKit gave stale whole pictures before, so it gets twice the frames.
+  const streamTarget = engineName === 'webkit' ? 2400 : 1200
+  await section('tearing', 14 * minute, () => measureTearing(browser, site, { outFolder, target: streamTarget, maxMs: 450_000, loopTarget: 600, loopMaxMs: 150_000 }))
+  await section('secretPause', 16 * minute, async () => {
     if (capabilities === undefined) throw new Error('the ffmpeg section did not finish')
-    return measureSecretPause(browser, site, { capabilities, workFolder })
+    return measureSecretPause(browser, site, { capabilities, workFolder, engine: engineName })
   })
   await section('encoding', 15 * minute, async () => {
     if (capabilities === undefined) throw new Error('the ffmpeg section did not finish')
