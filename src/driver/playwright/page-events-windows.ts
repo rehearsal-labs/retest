@@ -79,12 +79,15 @@ export class WindowAllowance {
 
   /**
    * Judges a window the page opened now: kept when a gesture allows it, the oldest first, which it then uses; blocked
-   * otherwise.
+   * otherwise. While a wait that began at `waitingSince` is armed, a gesture that began after it is used first, so an
+   * earlier click that opened no window does not make the window look older than the wait (lane B8).
    */
-  opened(): WindowVerdict {
+  opened(waitingSince?: number): WindowVerdict {
     const now = this.#clock()
     this.#prune(now)
-    const allowing = this.#gestures.find((gesture) => !gesture.used && (gesture.endedAt === undefined ? gesture.sent() : now - gesture.endedAt <= windowAllowanceMs))
+    const allows = (gesture: Gesture): boolean => !gesture.used && (gesture.endedAt === undefined ? gesture.sent() : now - gesture.endedAt <= windowAllowanceMs)
+    const sinceWait = waitingSince === undefined ? undefined : this.#gestures.find((gesture) => allows(gesture) && gesture.beganAt >= waitingSince)
+    const allowing = sinceWait ?? this.#gestures.find(allows)
     if (allowing === undefined) return { verdict: 'blocked' }
     allowing.used = true
     return { verdict: 'kept', gestureAt: allowing.beganAt }

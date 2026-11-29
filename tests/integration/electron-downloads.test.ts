@@ -7,12 +7,12 @@ import { createServer } from 'node:http'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { launchElectron } from '../../src/browser/electron.ts'
 import { slug, targetBrowserLogFile } from '../../src/protocol/run-folder.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { variantKey } from '../../src/protocol/variant.ts'
 import { assertOk, click, observeUntil } from './browser-harness.ts'
 import { budgets, eventsOf, filesHolding, repositoryRoot, runProject, scratchFolder, testNamed, waitFor, writeProject } from './cli-harness.ts'
+import { drivenByPlaywright, launchTestElectron } from './engines.ts'
 
 // Downloads in an Electron app's first window, on a real Electron binary: a link's download and one the app's main
 // process starts for the window are kept in the run folder as on Chrome, and a download holding a secret is withheld.
@@ -220,23 +220,30 @@ test("an Electron window's downloads are kept in the run folder, and what the ap
   assert.deepEqual(readdirSync(saveDir), [], "nothing was saved at the app's own path")
 
   // A handler that cancels or prevents a download is told to Retest only as a stop with no reason, and the failure
-  // says the app can do that, never that it did.
-  const stopped = "The download of retest-electron-tasks.csv stopped after 0 bytes had arrived, and Chromium gives no reason. The Electron app's main process can cancel a download in its will-download handler, and Retest cannot see whether it did. Retest saved nothing."
+  // says the app can do that, never that it did. Playwright tells no byte counts (D63, not kept), so on its driver the
+  // stop says neither why nor how much had arrived.
+  const playwright = drivenByPlaywright()
+  const stopped = playwright
+    ? 'The browser stopped the download of retest-electron-tasks.csv, and says neither why nor how much of it had arrived. Retest saved nothing.'
+    : "The download of retest-electron-tasks.csv stopped after 0 bytes had arrived, and Chromium gives no reason. The Electron app's main process can cancel a download in its will-download handler, and Retest cannot see whether it did. Retest saved nothing."
   for (const name of [names.cancel, names.prevent]) {
     assert.equal(testNamed(run, name).failure?.message, stopped)
-    assert.deepEqual(downloadOf(name).map((event) => [event.state, event.receivedBytes, event.failure?.class]), [['canceled', 0, 'not_actionable']])
+    assert.deepEqual(downloadOf(name).map((event) => [event.state, event.receivedBytes, event.failure?.class]), [['canceled', playwright ? undefined : 0, 'not_actionable']])
   }
   assert.equal([...log.matchAll(/^done retest-electron-tasks\.csv: cancelled, save path ""$/gm)].length, 2, 'the app heard both downloads it stopped end as cancelled')
 
   // A paused download never finishes, and the test is told that the app can pause one.
   assert.match(
     testNamed(run, names.pause).failure?.message ?? '',
-    /^The download of retest-electron-slow\.csv was not saved within 1500 ms: \d+ of 100000 bytes had arrived\. The Electron app's main process can pause a download in its will-download handler, and Retest cannot see whether it did\.$/,
+    playwright
+      ? /^The download of retest-electron-slow\.csv was not saved within 1500 ms, and the browser does not say how much of it had arrived\. The Electron app's main process can pause a download in its will-download handler, and Retest cannot see whether it did\.$/
+      : /^The download of retest-electron-slow\.csv was not saved within 1500 ms: \d+ of 100000 bytes had arrived\. The Electron app's main process can pause a download in its will-download handler, and Retest cannot see whether it did\.$/,
   )
-  assert.deepEqual(downloadOf(names.pause).map((event) => [event.state, event.totalBytes]), [['unfinished', 100000]])
+  assert.deepEqual(downloadOf(names.pause).map((event) => [event.state, event.totalBytes]), [['unfinished', playwright ? undefined : 100000]])
 
   // A download the main process starts for no window: the app saw it complete, Chromium told Retest nothing of it,
-  // and the launch's record says Retest removed what it saved.
+  // and the launch's record says Retest removed what it saved. On the Playwright driver it lands in Playwright's own
+  // temporary folder of the launch, which Playwright removes as the app quits, so there is nothing for Retest to remove.
   assert.equal(
     testNamed(run, names.session).failure?.message,
     "No download began within 1500 ms of page.download(). Check that its action starts one, as a link to a file does. A download the Electron app's main process starts with session.downloadURL() belongs to no window, and Chromium tells Retest nothing of it.",
@@ -244,8 +251,8 @@ test("an Electron window's downloads are kept in the run folder, and what the ap
   assert.deepEqual(downloadOf(names.session), [], 'no event tells of it')
   assert.match(log, /^done retest-electron-session\.csv: completed, save path ""$/m)
   const unseen = windowsRecords(run, 'desk').flatMap((record) => (record.notes ?? []).filter((note) => note.includes('session.downloadURL()')))
-  assert.equal(unseen.length, 1, JSON.stringify(windowsRecords(run, 'desk')))
-  assert.match(unseen[0] ?? '', /^a download Chromium told nothing of, as one the app's main process starts with session\.downloadURL\(\), was saved in the downloads folder as [0-9a-f-]{36}; Retest removed it, since no record names it and nothing read it for secrets$/)
+  assert.equal(unseen.length, playwright ? 0 : 1, JSON.stringify(windowsRecords(run, 'desk')))
+  if (!playwright) assert.match(unseen[0] ?? '', /^a download Chromium told nothing of, as one the app's main process starts with session\.downloadURL\(\), was saved in the downloads folder as [0-9a-f-]{36}; Retest removed it, since no record names it and nothing read it for secrets$/)
 
   // A download holding a secret is withheld, as on Chrome.
   assert.equal(testNamed(run, names.secret).failure?.message, 'Retest did not keep the download of retest-electron-key.txt: it holds the value of a secret, and a secret never reaches a file of the run. Retest removed the file.')
@@ -272,7 +279,7 @@ test("a window given no downloads folder refuses every download, whatever the ap
   mkdirSync(saveDir)
   const logFile = join(folder, 'electron.log')
   const options = { executablePath: electronBinary, appPath: fixtureApp, args: [`--files=${files}`, `--save-dir=${saveDir}`], windowsFile: join(folder, 'windows.json'), logFile, app: 'desk', target: 'electron', launch: 1 }
-  const app = await launchElectron(options, defaultTimeouts.setup)
+  const app = await launchTestElectron(options, defaultTimeouts.setup)
   t.after(() => app.close(defaultTimeouts.cleanup))
   const page = await app.newPage({}, defaultTimeouts.setup)
   assert.equal(page.files?.onDownload, undefined, 'no test can wait for a download there')
@@ -281,6 +288,8 @@ test("a window given no downloads folder refuses every download, whatever the ap
   await observeUntil(page, 'handling', (observation) => observation.text === 'save-path')
   assertOk(await click(page, 'export-csv'))
   await waitFor('the app to hear how its download ended', () => readFileSync(logFile, 'utf8').includes('done retest-electron-tasks.csv'))
-  assert.match(readFileSync(logFile, 'utf8'), /^done retest-electron-tasks\.csv: cancelled, save path /m)
+  // On the Playwright driver the app's downloads go to Playwright's own temporary folder of the launch from the start,
+  // which Playwright removes as the app quits (C-092, filled with Playwright's downloads), so the app hears it complete.
+  assert.match(readFileSync(logFile, 'utf8'), drivenByPlaywright() ? /^done retest-electron-tasks\.csv: completed, save path /m : /^done retest-electron-tasks\.csv: cancelled, save path /m)
   assert.deepEqual(readdirSync(saveDir), [], 'the download was refused, not saved where the app asked')
 })

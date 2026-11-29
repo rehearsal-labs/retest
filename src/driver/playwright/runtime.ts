@@ -4,6 +4,7 @@ import type { Failure } from '../../protocol/failures.ts'
 import type { NavigationCause, PageFacts } from '../../protocol/page-facts.ts'
 import type { PlaywrightLaunch } from '../choice.ts'
 import type { Browser, BrowserContext, BrowserContextOptions, BrowserServer, BrowserType, Frame, Page, Request, Response } from './library.ts'
+import type { ContextEvents } from './page-events.ts'
 import type { NavigationState, PageSession } from './session.ts'
 import { appendFileSync } from 'node:fs'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -69,6 +70,8 @@ export type OpenedPage = {
   readonly downloads?: string | undefined
   /** Lane B3: adds a line to the browser's log, where a window Retest closed as blocked is recorded. */
   readonly note?: ((line: string) => void) | undefined
+  /** Lane B8: what the windows of one Electron app share, the first window's included; a browser's page starts its own. */
+  readonly contextEvents?: ContextEvents | undefined
   /** Lane B4: the proxy the page's browser context goes through, when the page was opened with one. */
   readonly proxy?: ProxyOptions | undefined
 }

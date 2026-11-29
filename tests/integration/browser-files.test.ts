@@ -13,13 +13,12 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { ELECTRON_FILES_MAIN, ELECTRON_FILES_PAGE, TASKS_CSV } from '../../fixtures/task-app/files-page.ts'
-import { launchElectron } from '../../src/browser/electron.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { AttemptFiles } from '../../src/runner/files.ts'
 import { Redactor } from '../../src/runner/redactor.ts'
 import { agentHost, openOn } from './agent-harness.ts'
 import { assertOk, byLabel, byRole, byTestId, click, failureOf, goto, observe, observeUntil, openApp, openPage, scratchFolder, sharedBrowser, within } from './browser-harness.ts'
-import { drivenByPlaywright, engineUnderTest } from './engines.ts'
+import { drivenByPlaywright, engineUnderTest, launchTestElectron } from './engines.ts'
 
 // File inputs, the file picker and downloads on Chrome, driven at the driver: what reaches the page and the server, what
 // the page hears, and what the browser saves. The runner's half, the files given by content and the downloads it keeps,
@@ -495,7 +494,7 @@ test('an Electron window takes files by label and through a caught picker, as a 
   writeFileSync(join(appPath, 'package.json'), JSON.stringify({ name: 'retest-files-electron', private: true, main: 'main.mjs' }))
   writeFileSync(join(appPath, 'main.mjs'), ELECTRON_FILES_MAIN)
   writeFileSync(join(appPath, 'index.html'), ELECTRON_FILES_PAGE)
-  const electron = await launchElectron({ executablePath: electronBinary, appPath, args: [], windowsFile: join(folder, 'windows.json'), logFile: join(folder, 'electron.log'), app: 'desk', target: 'electron', launch: 1 })
+  const electron = await launchTestElectron({ executablePath: electronBinary, appPath, args: [], windowsFile: join(folder, 'windows.json'), logFile: join(folder, 'electron.log'), app: 'desk', target: 'electron', launch: 1 })
   t.after(() => electron.close(defaultTimeouts.cleanup))
   const page = await electron.newPage({}, defaultTimeouts.setup)
   const path = await writeReport(t)
