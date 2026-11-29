@@ -149,62 +149,62 @@ export function runGuarded<T>(session: PageSession, call: Call, arming: Arming, 
 }
 
 /** Typing a document stopped while nothing there was armed for it. */
-export type Stray = { readonly event: string; readonly by: string; readonly origin: string }
+export type Stray = { event: string; by: string; origin: string }
 
 /** A document's stray typing since Retest last asked, and how many events of it there were. */
-export type Strays = { readonly stray: Stray | null; readonly strayCount: number }
+export type Strays = { stray: Stray | null; strayCount: number }
 
 /** The first event another element would have taken, and that element. */
-export type Taken = { readonly event: string; readonly by: string }
+export type Taken = { event: string; by: string }
 
-/** What one arming answered. */
+/** What one arming answered. Its shape is the schema's below, exactly. */
 export type ArmAnswer =
   | {
-      readonly status: 'armed'
-      readonly documentId: string
-      readonly origin: string
-      readonly facts: { readonly href: string; readonly title: string }
-      readonly erased: number
-      readonly held: boolean
+      status: 'armed'
+      documentId: string
+      origin: string
+      facts: { href: string; title: string }
+      erased: number
+      held: boolean
     }
-  | { readonly status: 'absent' }
-  | { readonly status: 'ambiguous' }
-  | { readonly status: 'failed' }
-  | { readonly status: 'erased'; readonly erased: number }
-  | { readonly status: 'unheld' }
-  | { readonly status: 'refused'; readonly origin: string }
-  | { readonly status: 'leaving'; readonly origin: string }
-  | { readonly status: 'not-a-field'; readonly field: string }
-  | { readonly status: 'one-line'; readonly field: string }
-  | { readonly status: 'read-only'; readonly field: string }
-  | { readonly status: 'unfocused'; readonly focus: string }
+  | { status: 'absent' }
+  | { status: 'ambiguous' }
+  | { status: 'failed' }
+  | { status: 'erased'; erased: number }
+  | { status: 'unheld' }
+  | { status: 'refused'; origin: string }
+  | { status: 'leaving'; origin: string }
+  | { status: 'not-a-field'; field: string }
+  | { status: 'one-line'; field: string }
+  | { status: 'read-only'; field: string }
+  | { status: 'unfocused'; focus: string }
 
 /** What the guard saw of one arming, or of the document that replaced it. */
 export type Verdict =
   | {
-      readonly status: 'seen'
-      readonly documentId: string
-      readonly keyReached: boolean
-      readonly textReached: boolean
-      readonly pressesReached: number
-      readonly pressesStopped: number
-      readonly moveReached: boolean
-      readonly movesStopped: number
-      readonly stopped: number
-      readonly intercepted: Taken | null
-      readonly partial: Taken | null
-      readonly leaving: string | null
-      readonly erased: number
-      readonly focus: string
-      readonly strays: Strays
+      status: 'seen'
+      documentId: string
+      keyReached: boolean
+      textReached: boolean
+      pressesReached: number
+      pressesStopped: number
+      moveReached: boolean
+      movesStopped: number
+      stopped: number
+      intercepted: Taken | null
+      partial: Taken | null
+      leaving: string | null
+      erased: number
+      focus: string
+      strays: Strays
     }
-  | { readonly status: 'replaced'; readonly documentId: string; readonly strays: Strays }
-  | { readonly status: 'none'; readonly documentId: string; readonly strays: Strays }
-  | { readonly status: 'stray'; readonly documentId: string; readonly strays: Strays }
-  | { readonly status: 'disarmed' }
-  | { readonly status: 'absent' }
-  | { readonly status: 'ambiguous' }
-  | { readonly status: 'failed' }
+  | { status: 'replaced'; documentId: string; strays: Strays }
+  | { status: 'none'; documentId: string; strays: Strays }
+  | { status: 'stray'; documentId: string; strays: Strays }
+  | { status: 'disarmed' }
+  | { status: 'absent' }
+  | { status: 'ambiguous' }
+  | { status: 'failed' }
 
 const count = (): ReturnType<typeof s.number> => s.number({ integer: true, min: 0 })
 const strayShape = s.object({ event: s.string(), by: s.string(), origin: s.string() })
