@@ -9,6 +9,7 @@ import type { Page } from './library.ts'
 import type { ContextEvents } from './page-events.ts'
 import type { OpenedPage } from './runtime.ts'
 import { errorMessage } from '../../protocol/failures.ts'
+import { titleReadLimit } from '../../protocol/page-facts.ts'
 import { PlaywrightPage } from './page.ts'
 
 // Lane B8: a window of an Electron app as a page of the Playwright driver. It is the driver's own page, so every look,
@@ -167,6 +168,28 @@ export class ElectronWindowPage extends PlaywrightPage {
     this.#app.windows.reached(this.#page, session.owner.app)
   }
 
+  /**
+   * The title of the document the window shows now, read from Playwright's page as a popup's first title is, or none
+   * when it is empty or does not come within `timeoutMs`.
+   */
+  async titleNow(timeoutMs: number): Promise<string | undefined> {
+    const reading = this.#page.title()
+    reading.catch(() => undefined)
+    let timer: NodeJS.Timeout | undefined
+    const late = new Promise<undefined>((settle) => {
+      timer = setTimeout(() => settle(undefined), Math.max(1, timeoutMs))
+    })
+    try {
+      const title = await Promise.race([reading.catch(() => undefined), late])
+      if (title === undefined || title.trim() === '') return undefined
+      if (title.length <= titleReadLimit) return title
+      const code = title.charCodeAt(titleReadLimit - 1)
+      return title.slice(0, code >= 0xd800 && code <= 0xdbff ? titleReadLimit - 1 : titleReadLimit)
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
   /** The first window quits the app; any other closes, with the windows it opened while nothing waited. */
   override dispose(timeoutMs: number): Promise<void> {
     return this.#first === undefined ? super.dispose(timeoutMs) : this.#first.quit(timeoutMs)
@@ -195,7 +218,9 @@ export function electronScope(scope: DiagnosticScope): DiagnosticScope {
  * navigation, with its title once read; a window still on its first empty document tells the next one it commits.
  */
 export function withCommittedFirst(popup: OpenedPopup): OpenedPopup {
-  return { ...popup, first: (timeoutMs) => committedFirst(popup.page, () => popup.first(timeoutMs)) }
+  const { page } = popup
+  if (!(page instanceof ElectronWindowPage)) return popup
+  return { ...popup, first: (timeoutMs) => committedFirst(page, () => popup.first(timeoutMs)) }
 }
 
 /**
@@ -203,9 +228,8 @@ export function withCommittedFirst(popup: OpenedPopup): OpenedPopup {
  *
  * @example await committedFirst(window, () => firstNavigation(follow, gone, 5000))
  */
-export async function committedFirst(page: WebSession, next: () => Promise<PageNavigation | undefined>): Promise<PageNavigation | undefined> {
+export async function committedFirst(page: ElectronWindowPage, next: () => Promise<PageNavigation | undefined>): Promise<PageNavigation | undefined> {
   const url = page.url
   if (url === undefined || url.startsWith('about:')) return next()
-  const title = page.readPage([], titleReadMs).then((reading) => reading.title, () => undefined)
-  return { url, title, cause: 'page', document: 'new' }
+  return { url, title: page.titleNow(titleReadMs), cause: 'page', document: 'new' }
 }
