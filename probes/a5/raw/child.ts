@@ -1,4 +1,5 @@
 import type { Browser, BrowserContext, BrowserType, Dialog, Page } from 'playwright'
+import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -154,6 +155,11 @@ const steps: Record<string, (args: Record<string, string>) => Promise<unknown>> 
     return `${response.status()} ${await response.text()}`
   },
 
+  async stopTracing() {
+    const stopped = await within(10_000, current().context().tracing.stop())
+    return stopped.state === 'done' ? 'stopped the trace' : stopped.state === 'failed' ? `error: ${stopped.error}` : 'hung'
+  },
+
   async childRoute() {
     await current().context().route('**/routed**', (route) => route.fulfill({ body: 'child-route', contentType: 'text/plain' }))
     const served = await readRouted(current())
@@ -304,6 +310,14 @@ const steps: Record<string, (args: Record<string, string>) => Promise<unknown>> 
         try { if (readFileSync(`/proc/${entry}/environ`, 'utf8').includes(canaryEnv)) found += 1 } catch { /* another user's process */ }
       }
       processes = `${found} processes hold the env canary`
+    }
+    if (process.platform === 'darwin') {
+      try {
+        const listed = execFileSync('ps', ['-Ewwax', '-o', 'command'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+        processes = `${listed.split('\n').filter((line) => line.includes(canaryEnv)).length} processes show the env canary to ps -E`
+      } catch (error) {
+        processes = `ps failed: ${firstLine(error)}`
+      }
     }
     return { registry, commandLine, processes }
   },

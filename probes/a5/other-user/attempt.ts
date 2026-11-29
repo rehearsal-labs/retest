@@ -1,4 +1,4 @@
-import { chmodSync, closeSync, mkdirSync, openSync, readFileSync, renameSync } from 'node:fs'
+import { chmodSync, closeSync, mkdirSync, openSync, read as readFrom, readFileSync, renameSync } from 'node:fs'
 import { connect } from 'node:net'
 import { userInfo } from 'node:os'
 import { dirname } from 'node:path'
@@ -118,15 +118,26 @@ function read(path: string): void {
   }
 }
 
-// Opens the path for reading only: the right Windows gives every user on a named pipe.
-function openRead(path: string): void {
+// Opens the path for reading only, the right Windows gives every user on a named pipe, and waits for anything to read.
+async function openRead(path: string): Promise<void> {
+  let descriptor: number
   try {
-    const descriptor = openSync(path, 'r')
-    closeSync(descriptor)
-    print({ ok: true, opened: 'for reading' })
+    descriptor = openSync(path, 'r')
   } catch (error) {
     print({ ok: false, code: codeOf(error) })
+    return
   }
+  const buffer = Buffer.alloc(4096)
+  const received = await new Promise<string>((resolve) => {
+    const timer = setTimeout(() => resolve('nothing in 3 s'), 3000)
+    readFrom(descriptor, buffer, 0, buffer.length, null, (error, bytes) => {
+      clearTimeout(timer)
+      resolve(error === null ? `${bytes} bytes` : `read failed: ${codeOf(error)}`)
+    })
+  })
+  print({ ok: true, opened: 'for reading', received })
+  try { closeSync(descriptor) } catch { /* the read may still hold it */ }
+  process.exit(0)
 }
 
 function rename(from: string, to: string): void {
@@ -156,7 +167,7 @@ else if (payload.kind === 'playwright') await playwright()
 else if (payload.kind === 'http') await http()
 else if (payload.kind === 'protocol') await protocol()
 else if (payload.kind === 'read') read(payload.path ?? '')
-else if (payload.kind === 'open-read') openRead(payload.path ?? '')
+else if (payload.kind === 'open-read') await openRead(payload.path ?? '')
 else if (payload.kind === 'rename') rename(payload.from ?? '', payload.to ?? '')
 else if (payload.kind === 'squat') squat(payload.path ?? '')
 else print({ ok: false, error: `unknown attempt ${payload.kind}` })

@@ -237,6 +237,11 @@ async function tour(world: World, route: string, connect: Record<string, string>
         record.set(`${route}.q3.parentsTraceRecordsChildCalls`, `${evaluate}; ${click}`)
         rmSync(tracePath, { force: true })
       } else record.set(`${route}.q3.parentsTraceRecordsChildCalls`, describe(stopped))
+      record.set(`${route}.q4.parentStartsTraceAgain`, describe(await within(10_000, world.raw.tracing.start({ snapshots: false, screenshots: false })), () => 'started'))
+      await step(world, first, `${route}.q4.childStopsTheParentsTrace`, 'stopTracing')
+      const again = join(tmpdir(), `a5-trace-again-${route}-${engine}.zip`)
+      record.set(`${route}.q4.parentStopsTraceAfterChild`, describe(await within(15_000, world.raw.tracing.stop({ path: again })), () => 'stopped'))
+      rmSync(again, { force: true })
     }
 
     await step(world, first, `${route}.q5.childWaitsOnSecondPage`, 'watchClose', { marker: 'p2=1' })
