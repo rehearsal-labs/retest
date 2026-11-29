@@ -21,6 +21,7 @@ type EngineReport = {
   engine: EngineName
   playwright: string
   browserVersion: string
+  browsers: Record<string, string>
   node: string
   runUrl: string | null
   cases: CaseResult[]
@@ -29,6 +30,27 @@ type EngineReport = {
 }
 
 const engines: Record<EngineName, BrowserType> = { chromium, firefox, webkit }
+
+// Playwright's own list, from its Chromium switches at 1.65.1. A second --disable-features replaces the first, so the
+// browser launched with site isolation off names Playwright's again.
+const playwrightDisabledFeatures = [
+  'AvoidUnnecessaryBeforeUnloadCheckSync',
+  'DestroyProfileOnBrowserClose',
+  'HttpsUpgrades',
+  'HttpsFirstBalancedModeAutoEnable',
+  'LensOverlay',
+  'MediaRouter',
+  'PaintHolding',
+  'ThirdPartyStoragePartitioning',
+  'AvoidCorsURLLoaderRestartOnRedirect',
+  'TcpPortRandomizationWin',
+  'OptimizationHints',
+  'NetworkTimeServiceQuerying',
+  'AimEnabled',
+  'PreconnectToSearch',
+  'msForceBrowserSignIn',
+  'msEdgeUpdateLaunchServicesPreferredVersion',
+]
 
 function engineNames(values: string[]): EngineName[] {
   const known: EngineName[] = ['chromium', 'firefox', 'webkit']
@@ -84,6 +106,7 @@ function secretTable(report: EngineReport): string {
 function summary(report: EngineReport): string {
   return [
     `## ${report.engine} ${report.browserVersion} on ${report.system}, Playwright ${report.playwright}`,
+    Object.entries(report.browsers).map(([label, version]) => `${label}: ${version}`).join('; '),
     report.failure === null ? '' : `The engine stopped: ${report.failure}`,
     '',
     caseTable(report),
@@ -103,6 +126,7 @@ async function probeEngine(name: EngineName, context: { site: Awaited<ReturnType
     engine: name,
     playwright: context.version,
     browserVersion: 'not launched',
+    browsers: {},
     node: process.version,
     runUrl: runUrl(),
     cases: [],
@@ -110,20 +134,37 @@ async function probeEngine(name: EngineName, context: { site: Awaited<ReturnType
     failure: null,
   }
   const browsers: Browser[] = []
-  try {
-    const browser = await engines[name].launch()
+  const launch = async (label: string, options: Parameters<BrowserType['launch']>[0]): Promise<Browser> => {
+    const browser = await engines[name].launch(options)
     browsers.push(browser)
-    report.browserVersion = browser.version()
-    const routes: { route: GuardRoute; browser: Browser }[] = [{ route: contentRoute, browser }]
+    report.browsers[label] = browser.version()
+    return browser
+  }
+  try {
+    const routes: { route: GuardRoute; browser: Browser; label: string }[] = []
     if (name === 'chromium') {
-      // Chromium keeps a frame of another site in a process of its own. With site isolation off, every frame stays in the page's.
-      const inProcess = await chromium.launch({ args: ['--disable-site-isolation-trials', '--disable-features=IsolateOrigins,site-per-process'] })
-      browsers.push(inProcess)
-      routes.push({ route: cdpRoute('cdp'), browser }, { route: cdpRoute('cdp-in-process'), browser: inProcess })
+      // Playwright's default headless Chromium is the headless shell. The new headless mode is the whole browser,
+      // which keeps a frame of another site in a process of its own. With site isolation off, every frame stays in the page's.
+      const shell = await launch('headless shell', {})
+      const whole = await launch('new headless', { channel: 'chromium' })
+      const inProcess = await launch('new headless, site isolation off', { channel: 'chromium', args: ['--disable-site-isolation-trials', `--disable-features=${[...playwrightDisabledFeatures, 'IsolateOrigins', 'site-per-process'].join(',')}`] })
+      report.browserVersion = shell.version()
+      routes.push(
+        { route: contentRoute, browser: shell, label: 'content' },
+        { route: cdpRoute('cdp'), browser: shell, label: 'cdp' },
+        { route: initRoute(), browser: shell, label: 'init' },
+        { route: contentRoute, browser: whole, label: 'content new' },
+        { route: cdpRoute('cdp'), browser: whole, label: 'cdp new' },
+        { route: cdpRoute('cdp-in-process'), browser: inProcess, label: 'cdp new in-process' },
+        { route: initRoute(), browser: whole, label: 'init new' },
+      )
+    } else {
+      const browser = await launch(name, {})
+      report.browserVersion = browser.version()
+      routes.push({ route: contentRoute, browser, label: 'content' }, { route: initRoute(), browser, label: 'init' })
     }
-    routes.push({ route: initRoute(), browser })
-    for (const { route, browser: routeBrowser } of routes) {
-      report.cases.push(...(await runCases({ browser: routeBrowser, route, site: context.site, canary })))
+    for (const { route, browser, label } of routes) {
+      report.cases.push(...(await runCases({ browser, route, label, site: context.site, canary })))
     }
   } catch (error) {
     report.failure = error instanceof Error ? error.message.split('\n')[0] ?? error.message : String(error)

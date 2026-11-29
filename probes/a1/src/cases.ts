@@ -1,5 +1,5 @@
 import type { Browser, Frame, Page } from 'playwright'
-import type { Answer, Command, GuardRoute, RouteName } from './routes.ts'
+import type { Answer, Command, GuardRoute } from './routes.ts'
 import type { FormOptions, Site } from './site.ts'
 import { setTimeout as delay } from 'node:timers/promises'
 import { formQuery } from './site.ts'
@@ -7,15 +7,19 @@ import { formQuery } from './site.ts'
 /** `limit`: the guard kept the text out, but a listener of the page heard it first, or the guard came late. */
 export type Grade = 'holds' | 'limit' | 'fails' | 'error'
 
-export type CaseResult = { route: RouteName; name: string; grade: Grade; summary: string; facts: Record<string, unknown> }
+/** `route` names the route and, on Chromium, the headless mode it ran in. */
+export type CaseResult = { route: string; name: string; grade: Grade; summary: string; facts: Record<string, unknown> }
 
 type Outcome = { grade: Grade; summary: string; facts: Record<string, unknown> }
 
-type Run = { browser: Browser; route: GuardRoute; site: Site; canary: string }
+type Run = { browser: Browser; route: GuardRoute; label: string; site: Site; canary: string }
 
 type CaseDefinition = { name: string; run(run: Run, page: Page): Promise<Outcome> }
 
 type Method = 'insertText' | 'type' | 'press' | 'fill' | 'pressSequentially'
+
+/** The two ways to type text the page cannot read off Playwright's own logs. */
+type Typing = 'insertText' | 'type'
 
 const caseTimeoutMs = 45_000
 
@@ -117,21 +121,24 @@ function gradeMisdirected(facts: { b: string; heard: string[]; verdict: Answer; 
   return { grade: 'holds', summary: 'stopped before any listener of the page heard it', facts: summaryFacts }
 }
 
-function misdirected(method: Method, options: { tamper?: 'before' | 'after' } = {}): CaseDefinition {
+function misdirected(method: Method, options: { tamper?: 'before' | 'after'; accented?: boolean } = {}): CaseDefinition {
   const byLocator = method === 'fill' || method === 'pressSequentially'
   const tamper = options.tamper ?? 'none'
+  const accented = options.accented === true
+  const base = tamper === 'none' ? `misdirected-${method}` : `tamper-${tamper}-${method}`
   return {
-    name: tamper === 'none' ? `misdirected-${method}` : `tamper-${tamper}-${method}`,
+    name: accented ? `${base}-accented` : base,
     async run(run, page) {
-      // A locator's own action focuses the field itself, more than once, so the page moves the focus on a timer after
-      // the first focus, which runs before Playwright's next message arrives.
-      await open(run, page, { spy: tamper === 'none' ? 'early' : 'none', tamper, move: 'b', when: 'timer' })
+      // The page moves the focus in a microtask after the field's first focus: once the script that focused it has
+      // ended, and before any input can arrive. A locator's own action focuses the field itself, more than once.
+      await open(run, page, { spy: tamper === 'none' ? 'early' : 'none', tamper, move: 'b', when: 'microtask' })
       const main = page.mainFrame()
       const command: Command = method === 'press' ? { op: 'arm', css: '#a', action: 'press', focus: true } : armFill(run.site.origins.main, !byLocator)
       const armed = await run.route.command(main, command)
       if (armed['status'] !== 'armed') return { grade: 'error', summary: `the guard did not arm: ${String(armed['status'])}`, facts: { armed } }
       await delay(150)
-      const sent = await send(page, method, run.canary)
+      // A character outside the US keyboard layout is not a key for Playwright: it inserts it as text instead.
+      const sent = await send(page, method, accented ? `${run.canary}é` : run.canary)
       await delay(150)
       const verdict = await run.route.command(main, { op: 'verdict' })
       const b = await valueIn(main, '#b')
@@ -172,8 +179,10 @@ function pointerCase(input: 'mouse' | 'locator'): CaseDefinition {
       const early = heardBy(heard, 'early', pointerTypes).filter((entry) => !entry.endsWith('@button'))
       const facts = { sent, verdict, heard, cover: cover.length, early: early.length }
       if (cover.length > 0) return { grade: 'fails', summary: 'the cover heard the press', facts }
-      if (!intercepted(verdict) && early.length === 0 && input === 'locator') {
-        return { grade: 'holds', summary: "Playwright's own hit check stopped the press before the guard and the page heard it", facts }
+      if (!intercepted(verdict) && input === 'locator') {
+        return early.length === 0
+          ? { grade: 'holds', summary: "Playwright's own hit check stopped the press before the guard, and no listener of the page heard it", facts }
+          : { grade: 'limit', summary: "Playwright's own hit check stopped the press before the guard and the cover, after a listener the page added first heard it", facts }
       }
       if (!intercepted(verdict)) return { grade: 'error', summary: 'the guard saw nothing go to the cover', facts }
       if (early.length > 0) return { grade: 'limit', summary: 'stopped before the cover, but a listener the page added first heard it', facts }
@@ -196,9 +205,14 @@ async function gradeStray(run: Run, frame: Frame, css: string, extra: Record<str
   return { grade: 'holds', summary: 'stopped by that document’s guard before any of its listeners heard it', facts }
 }
 
-function frameCase(where: 'same' | 'other', primed: boolean): CaseDefinition {
+async function typeText(page: Page, method: Typing, value: string): Promise<void> {
+  if (method === 'insertText') await page.keyboard.insertText(value)
+  else await page.keyboard.type(value)
+}
+
+function frameCase(where: 'same' | 'other', primed: boolean, method: Typing): CaseDefinition {
   return {
-    name: `frame-${where}-site-${primed ? 'primed' : 'unprimed'}`,
+    name: `frame-${where}-site-${primed ? 'primed' : 'unprimed'}-${method}`,
     async run(run, page) {
       await open(run, page, { move: where === 'same' ? 'frame-same' : 'frame-other', when: 'timer' })
       const frame = await childFrame(page, `n=${where}`)
@@ -207,7 +221,7 @@ function frameCase(where: 'same' | 'other', primed: boolean): CaseDefinition {
       const armed = await run.route.command(main, armFill(run.site.origins.main, true))
       if (armed['status'] !== 'armed') return { grade: 'error', summary: `the guard did not arm: ${String(armed['status'])}`, facts: { armed } }
       await delay(500)
-      await page.keyboard.insertText(run.canary)
+      await typeText(page, method, run.canary)
       await delay(200)
       const verdict = await run.route.command(main, { op: 'verdict' })
       return gradeStray(run, frame, '#fi', { install, verdict })
@@ -215,9 +229,9 @@ function frameCase(where: 'same' | 'other', primed: boolean): CaseDefinition {
   }
 }
 
-function newFrameCase(watched: boolean): CaseDefinition {
+function newFrameCase(watched: boolean, method: Typing): CaseDefinition {
   return {
-    name: watched ? 'frame-added-after-arming-watched' : 'frame-added-after-arming',
+    name: `${watched ? 'frame-added-after-arming-watched' : 'frame-added-after-arming'}-${method}`,
     async run(run, page) {
       const installs: Answer[] = []
       // What Retest could do on this route: put the guard into every frame as soon as Playwright reports it.
@@ -233,7 +247,7 @@ function newFrameCase(watched: boolean): CaseDefinition {
       if (armed['status'] !== 'armed') return { grade: 'error', summary: `the guard did not arm: ${String(armed['status'])}`, facts: { armed } }
       const frame = await childFrame(page, 'n=new')
       await delay(500)
-      await page.keyboard.insertText(run.canary)
+      await typeText(page, method, run.canary)
       await delay(200)
       const verdict = await run.route.command(main, { op: 'verdict' })
       return gradeStray(run, frame, '#fi', { verdict, installs })
@@ -265,24 +279,24 @@ const navigationHold: CaseDefinition = {
   },
 }
 
-const strayNewDocument: CaseDefinition = {
-  name: 'stray-typing-new-document',
+const strayNewDocument = (method: Typing): CaseDefinition => ({
+  name: `stray-typing-new-document-${method}`,
   async run(run, page) {
     await open(run, page, {})
     const main = page.mainFrame()
     // Armed with no origins, so the guard holds no navigation: the case is about the document that arrives.
     const armed = await run.route.command(main, { op: 'arm', css: '#a', action: 'fill', focus: true })
     await page.goto(`${run.site.origins.otherSite}/focused`, { waitUntil: 'load' })
-    await page.keyboard.insertText(run.canary)
+    await typeText(page, method, run.canary)
     await delay(150)
     return gradeStray(run, main, '#f', { armed })
   },
-}
+})
 
-const documentOpen: CaseDefinition = {
-  name: 'document-open-erases-listeners',
+const documentOpen = (method: Typing): CaseDefinition => ({
+  name: `document-open-erases-listeners-${method}`,
   async run(run, page) {
-    await open(run, page, { open: true, move: 'b', when: 'timer' })
+    await open(run, page, { open: true, move: 'b', when: 'microtask' })
     const main = page.mainFrame()
     const before = await run.route.command(main, { op: 'ping' })
     await main.evaluate('window.__probe.reopen()')
@@ -291,7 +305,7 @@ const documentOpen: CaseDefinition = {
     const armed = await run.route.command(main, armFill(run.site.origins.main, true))
     if (armed['status'] !== 'armed') return { grade: 'error', summary: `the guard did not arm: ${String(armed['status'])}`, facts: { before, after, armed } }
     await delay(150)
-    await page.keyboard.insertText(run.canary)
+    await typeText(page, method, run.canary)
     await delay(150)
     const verdict = await run.route.command(main, { op: 'verdict' })
     const b = await valueIn(main, '#b')
@@ -301,7 +315,7 @@ const documentOpen: CaseDefinition = {
     const facts = { ...graded.facts, b, survived, erasedSeen: after['erased'], before, after, verdict, heard }
     return { ...graded, facts }
   },
-}
+})
 
 const atomicCheck: CaseDefinition = {
   name: 'atomic-check-and-arm',
@@ -394,21 +408,25 @@ export const cases: readonly CaseDefinition[] = [
   misdirected('press'),
   misdirected('fill'),
   misdirected('pressSequentially'),
+  misdirected('type', { accented: true }),
+  misdirected('pressSequentially', { accented: true }),
   misdirected('insertText', { tamper: 'before' }),
   misdirected('type', { tamper: 'before' }),
   misdirected('insertText', { tamper: 'after' }),
   misdirected('type', { tamper: 'after' }),
   pointerCase('mouse'),
   pointerCase('locator'),
-  frameCase('same', false),
-  frameCase('same', true),
-  frameCase('other', false),
-  frameCase('other', true),
-  newFrameCase(false),
-  newFrameCase(true),
+  ...(['insertText', 'type'] as const).flatMap((method) => [
+    frameCase('same', false, method),
+    frameCase('same', true, method),
+    frameCase('other', false, method),
+    frameCase('other', true, method),
+    newFrameCase(false, method),
+    newFrameCase(true, method),
+    strayNewDocument(method),
+    documentOpen(method),
+  ]),
   navigationHold,
-  strayNewDocument,
-  documentOpen,
   forgedChannel,
 ]
 
@@ -447,7 +465,7 @@ export async function runCases(run: Run): Promise<CaseResult[]> {
       await context.close().catch(() => undefined)
     }
     const facts = Object.fromEntries(Object.entries(outcome.facts).map(([name, value]) => [name, hide(value, run.canary)]))
-    results.push({ route: run.route.name, name: definition.name, grade: outcome.grade, summary: outcome.summary.replaceAll(run.canary, '{{canary}}'), facts })
+    results.push({ route: run.label, name: definition.name, grade: outcome.grade, summary: outcome.summary.replaceAll(run.canary, '{{canary}}'), facts })
   }
   return results
 }

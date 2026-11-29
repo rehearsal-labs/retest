@@ -171,9 +171,10 @@ export const guardSource: string = String.raw`function createGuard(P) {
     const armed = state.armed
     if (armed === null || !has(armed.events, type)) {
       if (!isTyping(event, type)) return
+      const cancelable = apply(P.cancelable, event, [])
       stop(event)
       state.strayCount += 1
-      if (state.stray.length < 20) append(state.stray, { event: type, by: describe(target), origin: P.location.origin })
+      if (state.stray.length < 20) append(state.stray, { event: type, by: describe(target), origin: P.location.origin, cancelable })
       return
     }
     if (armed.leaving !== null || armed.decided === 'stopped') {
@@ -184,8 +185,10 @@ export const guardSource: string = String.raw`function createGuard(P) {
     if (reaches(armed.element, target)) {
       append(armed.reached, type)
     } else {
+      const cancelable = apply(P.cancelable, event, [])
       stop(event)
-      if (armed.intercepted === null) armed.intercepted = { event: type, by: describe(target) }
+      if (armed.intercepted === null) armed.intercepted = { event: type, by: describe(target), cancelable }
+      if (!cancelable) armed.uncancelable += 1
     }
     if (armed.decides !== null && type === armed.decides) armed.decided = armed.intercepted === null ? 'reached' : 'stopped'
   }
@@ -282,6 +285,7 @@ export const guardSource: string = String.raw`function createGuard(P) {
       leaving: null,
       reached: [],
       intercepted: null,
+      uncancelable: 0,
       decided: null,
       erasedAtArm: state.erased,
     }
@@ -314,6 +318,7 @@ export const guardSource: string = String.raw`function createGuard(P) {
       status: 'seen',
       reached: armed.reached,
       intercepted: armed.intercepted,
+      uncancelable: armed.uncancelable,
       leaving: armed.leaving,
       element: describe(armed.element),
       erased: state.erased - armed.erasedAtArm,

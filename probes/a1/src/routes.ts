@@ -190,15 +190,16 @@ export function cdpRoute(name: 'cdp' | 'cdp-in-process'): GuardRoute {
     return visit(frameTree)
   }
 
-  // A frame of another site has a session of its own; Playwright refuses one for a frame that is part of its page's.
-  async function sessionFor(frame: Frame): Promise<{ attached: Attached; root: boolean }> {
+  // A frame in a process of its own has a session of its own; Playwright refuses one for a frame that is part of its
+  // page's. `process` says which it was, so a result can show whether a frame of another site left the page's process.
+  async function sessionFor(frame: Frame): Promise<{ attached: Attached; root: boolean; process: 'main' | 'own' | 'page' }> {
     const page = frame.page()
-    if (frame === page.mainFrame()) return { attached: await attach(page.context(), page), root: true }
+    if (frame === page.mainFrame()) return { attached: await attach(page.context(), page), root: true, process: 'main' }
     try {
-      return { attached: await attach(page.context(), frame), root: true }
+      return { attached: await attach(page.context(), frame), root: true, process: 'own' }
     } catch {
       sessions.delete(frame)
-      return { attached: await attach(page.context(), page), root: false }
+      return { attached: await attach(page.context(), page), root: false, process: 'page' }
     }
   }
 
@@ -219,14 +220,14 @@ export function cdpRoute(name: 'cdp' | 'cdp-in-process'): GuardRoute {
       let lastError: unknown = null
       for (let attempt = 0; attempt < 3; attempt += 1) {
         try {
-          const { attached, root } = await sessionFor(frame)
+          const { attached, root, process } = await sessionFor(frame)
           const frameId = await frameIdOf(attached, frame.url(), root)
           if (frameId === null) return { status: 'no-frame' }
           const contextId = await contextFor(attached, frameId)
           const response = await attached.session.send('Runtime.evaluate', { expression, contextId, returnByValue: true })
           if (response.exceptionDetails !== undefined) return { status: 'exception', message: response.exceptionDetails.text }
           const value: unknown = response.result.value
-          return parseAnswer(value)
+          return { ...parseAnswer(value), process }
         } catch (error) {
           lastError = error
           await delay(50)

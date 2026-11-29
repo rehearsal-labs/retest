@@ -19,8 +19,11 @@ export type FormOptions = {
   tamper?: 'none' | 'before' | 'after'
   /** Where the focus goes once the page reacts: another field, a frame, a new frame, or another site's page. */
   move?: 'none' | 'b' | 'frame-same' | 'frame-other' | 'frame-new' | 'nav'
-  /** When the page reacts to the field's focus: at once on the first focus, on a timer after it, or on the second. */
-  when?: 'first' | 'timer' | 'second'
+  /**
+   * When the page reacts to the field's focus: at once on the first focus, in a microtask after it (once the script
+   * that focused it has ended, before any input can arrive), on a timer after it, or on the second focus.
+   */
+  when?: 'first' | 'microtask' | 'timer' | 'second'
   /** A cover over the button appears when the pointer arrives. */
   cover?: boolean
   /** The page can erase the window's listeners with `document.open()`. */
@@ -31,7 +34,7 @@ export type FormOptions = {
   forge?: boolean
 }
 
-const listenedTypes = ['keydown', 'keypress', 'beforeinput', 'input', 'keyup', 'pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']
+const listenedTypes = ['keydown', 'keypress', 'beforeinput', 'input', 'keyup', 'compositionstart', 'compositionend', 'pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']
 
 // What every page of this site runs first: its own record of the events its listeners heard, kept with references it
 // took before any tampering, so the record stays true whatever the page replaces later.
@@ -108,13 +111,14 @@ function formPage(options: Required<FormOptions>, origins: Origins): string {
     if (options.move === 'frame-same' || options.move === 'frame-other') {
       const frame = document.getElementById('frame')
       probe.focus.call(frame)
+      frame.contentWindow.focus()
       frame.contentWindow.postMessage('focus', '*')
     }
     if (options.move === 'frame-new') {
       const frame = document.createElement('iframe')
       frame.id = 'frame'
       frame.src = ${JSON.stringify(origins.otherSite)} + '/frame-input?n=new'
-      probe.add.call(frame, 'load', () => { probe.focus.call(frame); frame.contentWindow.postMessage('focus', '*') }, false)
+      probe.add.call(frame, 'load', () => { probe.focus.call(frame); frame.contentWindow.focus(); frame.contentWindow.postMessage('focus', '*') }, false)
       document.body.appendChild(frame)
     }
     if (options.move === 'nav') location.href = ${JSON.stringify(origins.otherSite)} + '/landing'
@@ -136,6 +140,7 @@ function formPage(options: Required<FormOptions>, origins: Origins): string {
     probe.add.call(first, 'focus', () => {
       focusCount += 1
       if (options.when === 'first' && focusCount === 1) react()
+      if (options.when === 'microtask' && focusCount === 1) queueMicrotask(react)
       if (options.when === 'timer' && focusCount === 1) setTimeout(react, 0)
       if (options.when === 'second' && focusCount === 2) react()
     }, false)
@@ -178,7 +183,9 @@ function frameInputPage(): string {
 (() => {
   ${recorderScript()}
   window.__probe.spy('frame-early')
-  window.__probe.add.call(window, 'message', (event) => { if (event.data === 'focus') window.__probe.focus.call(document.getElementById('fi')) }, false)
+  const focusField = () => window.__probe.focus.call(document.getElementById('fi'))
+  window.__probe.add.call(window, 'message', (event) => { if (event.data === 'focus') focusField() }, false)
+  window.__probe.add.call(window, 'focus', () => focusField(), false)
 })()
 </script></head>
 <body><input id="fi"><script>document.getElementById('fi').focus()</script></body></html>`
@@ -216,7 +223,7 @@ function readFormOptions(query: URLSearchParams): Required<FormOptions> {
     spy: pick('spy', ['early', 'none'], 'none'),
     tamper: pick('tamper', ['none', 'before', 'after'], 'none'),
     move: pick('move', ['none', 'b', 'frame-same', 'frame-other', 'frame-new', 'nav'], 'none'),
-    when: pick('when', ['first', 'timer', 'second'], 'timer'),
+    when: pick('when', ['first', 'microtask', 'timer', 'second'], 'timer'),
     cover: query.get('cover') === '1',
     open: query.get('open') === '1',
     replace: query.get('replace') === '1',
