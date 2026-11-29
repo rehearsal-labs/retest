@@ -157,10 +157,10 @@ for (const engine of engines) {
     let afterStop = 0
     const started = await source.start({ fps: 10, clock, deliver: (frame) => { if (stopped) afterStop += 1; frames.push(frame) }, ended: () => undefined, timeoutMs: setupMs })
     assert.deepEqual(started, { ok: true, mode: frameRoute(engine) })
-    await delay(1500)
+    await delay(1500) // the moving page paints for a second and a half, which the source captures at 10 frames a second
     stopped = true
     const stats = await source.stop(closeMs)
-    await delay(300)
+    await delay(300) // a frame already on its way when the stream stopped would arrive in this time
     assert.equal(afterStop, 0, 'nothing is handed over after the stop')
     assert.ok(frames.length >= 5, `at least 5 frames in 1.5 s at 10 a second, not ${frames.length}`)
     assert.ok(frames.every((frame, index) => index === 0 || frame.timestampUs >= (frames[index - 1]?.timestampUs ?? 0)), 'stamps never go back')
@@ -178,13 +178,14 @@ for (const engine of engines) {
     const [recording] = await recorder.finish()
     assert.ok(recording !== undefined)
     assert.equal(recording.status, 'complete', JSON.stringify(recording.gaps))
-    assert.ok(recording.path?.endsWith('.webm'))
+    const path = recording.path
+    assert.ok(path !== undefined && path.endsWith('.webm'), path)
     assert.deepEqual([recording.video?.codec, recording.video?.container], ['vp9', 'webm'])
     assert.equal(recording.mode, frameRoute(engine))
-    const video = readFileSync(join(runFolder, recording.path))
+    const video = readFileSync(join(runFolder, path))
     assert.equal(video.subarray(0, 4).toString('hex'), '1a45dfa3', 'a WebM file, as Rehearsal tells it by its first bytes')
     assert.ok(video.byteLength > 0 && video.byteLength <= 20 * 1024 * 1024)
-    const pixels = decodedVideo(join(runFolder, recording.path))
+    const pixels = decodedVideo(join(runFolder, path))
     if (pixels === undefined) t.diagnostic('no ffmpeg of the machine to decode the video with; its frames were checked through the kept frames')
     else {
       assert.equal(pixels.length, recording.video?.outputFrames, 'the video holds one frame per tick Retest placed')
@@ -324,7 +325,7 @@ async function keptColour(recording: AttemptRecording | undefined, fromUs: numbe
   const deadline = new Deadline(defaultTimeouts.navigation)
   while (!deadline.expired) {
     if ((await keptColours(recording, fromUs, clock())).some(shows)) return true
-    await delay(50)
+    await delay(50) // the store is read again for a frame the browser has yet to send
   }
   return false
 }
