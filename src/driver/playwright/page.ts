@@ -3,8 +3,9 @@ import type { DialogArming, UnwaitedDialog } from '../../browser/dialogs.ts'
 import type { PopupArming, PopupWaitOptions } from '../../browser/popups.ts'
 import type { RouteRefusal, RouteRemoval } from '../../browser/routes.ts'
 import type { TakenPicture } from '../../browser/screenshot.ts'
-import type { DiagnosticCollection } from '../../diagnostics/observations.ts'
+import type { DiagnosticCollection, DiagnosticSink } from '../../diagnostics/observations.ts'
 import type { CommandResult } from '../../protocol/commands.ts'
+import type { RouteAnswerRecord, RoutePattern } from '../../protocol/routes.ts'
 import type { StorageState } from '../../protocol/storage-state.ts'
 import type { OpenedPage, PageOpener } from './runtime.ts'
 import type { PageSession } from './session.ts'
@@ -20,7 +21,7 @@ import { Call } from './call.ts'
 import { observeLayout, screenshot, takePicture } from './capture.ts'
 import { connectionEnded, failureFromPlaywright } from './errors.ts'
 import { observe, observePage } from './finders.ts'
-import { addRoute, collectDiagnostics, networkRefusal, onRouteRefused, removeRoute } from './network.ts'
+import { addRoute, collectDiagnostics, networkContextOptions, networkRefusal, onRouteRefused, removeRoute, throughProxy } from './network.ts'
 import { eventContextOptions, PageEvents, withOpenedDuring } from './page-events.ts'
 import { captureState, disposePage, goto, history, NavigationTracker, PageLoss, readPage, runtimeRefusal } from './runtime.ts'
 import { fillSecret, isSecretFill } from './secrets.ts'
@@ -34,7 +35,7 @@ import { fillSecret, isSecretFill } from './secrets.ts'
 /** How the browser opens a page of this driver: each lane's refusals and context options, and this class. */
 export const pageOpener: PageOpener = {
   refusal: (options) => runtimeRefusal(options) ?? networkRefusal(options),
-  contextOptions: (options) => ({ ...eventContextOptions(options) }),
+  contextOptions: (options) => ({ ...eventContextOptions(options), ...networkContextOptions(options) }),
   open: (opened) => new PlaywrightPage(opened),
 }
 
@@ -60,6 +61,7 @@ export class PlaywrightPage implements WebSession {
       page: opened.page,
       context: opened.context,
       baseUrl: opened.baseUrl,
+      proxy: opened.proxy,
       navigation,
       lost: () => loss.reason,
       onListenerError: opened.onListenerError,
@@ -121,8 +123,8 @@ export class PlaywrightPage implements WebSession {
     return takePicture()
   }
 
-  collectDiagnostics(): Promise<DiagnosticCollection> {
-    return collectDiagnostics()
+  collectDiagnostics(sink: DiagnosticSink, timeoutMs: number): Promise<DiagnosticCollection> {
+    return collectDiagnostics(this.#session, sink, timeoutMs)
   }
 
   armDialog(): DialogArming {
@@ -141,16 +143,16 @@ export class PlaywrightPage implements WebSession {
     return this.#events.armPopup(options)
   }
 
-  addRoute(): Promise<RequestResult> {
-    return addRoute()
+  addRoute(pattern: RoutePattern, answer: RouteAnswerRecord, timeoutMs: number): Promise<RequestResult> {
+    return addRoute(this.#session, pattern, answer, timeoutMs)
   }
 
-  removeRoute(): Promise<RouteRemoval> {
-    return removeRoute()
+  removeRoute(pattern: RoutePattern, timeoutMs: number): Promise<RouteRemoval> {
+    return removeRoute(this.#session, pattern, timeoutMs)
   }
 
   onRouteRefused(listener: (refusal: RouteRefusal) => void): () => void {
-    return onRouteRefused(listener)
+    return onRouteRefused(this.#session, listener)
   }
 
   /**
@@ -209,7 +211,7 @@ export class PlaywrightPage implements WebSession {
     const session = this.#session
     switch (command.kind) {
       case 'goto':
-        return goto(session, command.url, call)
+        return goto(session, command.url, call).then((result) => throughProxy(session, result))
       case 'reload':
       case 'goBack':
       case 'goForward':

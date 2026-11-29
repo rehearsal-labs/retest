@@ -9,8 +9,10 @@ import { test } from 'node:test'
 import { PROXY_HEADER, startProxy } from '../../fixtures/proxy/server.ts'
 import { PROXY_CHECK_PATH } from '../../fixtures/task-app/proxy-page.ts'
 import { assertOk, failureOf, goto, observeUntil, openApp, openPage, sharedBrowser } from './browser-harness.ts'
+import { drivenByPlaywright } from './engines.ts'
 
 const browser = sharedBrowser()
+const onPlaywright = drivenByPlaywright()
 
 async function proxyFor(t: TestContext, options?: ProxyOptions): Promise<FixtureProxy> {
   const proxy = await startProxy(options)
@@ -59,13 +61,16 @@ test('with <-loopback> in the bypass rules, every request of the page goes throu
   assert.ok(carried.includes(`GET http://localhost:${port}${PROXY_CHECK_PATH}frame`), 'the frame of another site')
 })
 
-test('without <-loopback>, loopback addresses go around the proxy, as Chrome sends them, and with it they go through', async (t) => {
+// Retest's own Chromium driver follows Chrome's default, which sends loopback addresses around a proxy. Playwright's rule
+// sends them through it unless the bypass rules name a loopback host (C-080).
+test(onPlaywright ? 'without <-loopback>, loopback addresses go through the proxy as with it, by Playwright\'s rule' : 'without <-loopback>, loopback addresses go around the proxy, as Chrome sends them, and with it they go through', async (t) => {
   const proxy = await proxyFor(t)
   const app = await openApp(t)
   const around = await openPage(t, browser(), app.url, { proxy: { server: proxy.url, bypass: [] } })
   assertOk(await goto(around, PROXY_CHECK_PATH))
   await everyRequestAnswered(around)
-  assert.deepEqual(carriedTo(proxy, app), [])
+  if (onPlaywright) assert.ok(carriedTo(proxy, app).includes(`GET ${app.url}${PROXY_CHECK_PATH}`), JSON.stringify(carriedTo(proxy, app)))
+  else assert.deepEqual(carriedTo(proxy, app), [])
   const through = await openPage(t, browser(), app.url, { proxy: { server: proxy.url, bypass: ['<-loopback>'] } })
   assertOk(await goto(through, PROXY_CHECK_PATH))
   assert.ok(carriedTo(proxy, app).includes(`GET ${app.url}${PROXY_CHECK_PATH}`))

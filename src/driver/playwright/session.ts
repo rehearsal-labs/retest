@@ -1,4 +1,4 @@
-import type { PageNavigation, WebEngine } from '../../browser/contract.ts'
+import type { PageNavigation, ProxyOptions, WebEngine } from '../../browser/contract.ts'
 import type { Deadline } from '../../protocol/deadline.ts'
 import type { BrowserContext, Page } from './library.ts'
 
@@ -35,6 +35,8 @@ export type PageSession = {
   readonly context: BrowserContext
   /** The address relative `goto` addresses resolve against, as the page was opened with it. */
   readonly baseUrl: string | undefined
+  /** Lane B4: the proxy the page's browser context goes through, as the page was opened with it, or undefined for none. */
+  readonly proxy?: ProxyOptions | undefined
   readonly navigation: NavigationState
   /** Why the page is gone, once it is: it crashed, it closed, or its browser went. Undefined while it is there. */
   lost(): string | undefined

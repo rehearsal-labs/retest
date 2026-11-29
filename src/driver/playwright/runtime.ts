@@ -1,4 +1,4 @@
-import type { NewPageOptions, PageNavigation, PageReading, TextQuery, WebEngine, WebRuntime, WebRuntimeIdentity, WebSession } from '../../browser/contract.ts'
+import type { NewPageOptions, PageNavigation, PageReading, ProxyOptions, TextQuery, WebEngine, WebRuntime, WebRuntimeIdentity, WebSession } from '../../browser/contract.ts'
 import type { CommandResult } from '../../protocol/commands.ts'
 import type { Failure } from '../../protocol/failures.ts'
 import type { NavigationCause, PageFacts } from '../../protocol/page-facts.ts'
@@ -57,6 +57,8 @@ export type OpenedPage = {
   readonly onBrowserLost: (listener: (reason: string) => void) => () => void
   /** Where an error thrown by a listener of the page's goes: a line of the browser's log. */
   readonly onListenerError: (error: unknown) => void
+  /** Lane B4: the proxy the page's browser context goes through, when the page was opened with one. */
+  readonly proxy?: ProxyOptions | undefined
 }
 
 const engineNames: Readonly<Record<WebEngine, string>> = { chromium: 'Chromium', firefox: 'Firefox', webkit: 'WebKit' }
@@ -207,7 +209,7 @@ export class PlaywrightBrowser implements WebRuntime {
     }
     const { context, page } = opened
     const onListenerError = (error: unknown): void => this.#note(`A listener of a page failed: ${errorMessage(error)}`)
-    return this.#opener.open({ engine: this.#engine, page, context, baseUrl: options.baseUrl, onBrowserLost: (listener) => this.onDisconnect(listener), onListenerError })
+    return this.#opener.open({ engine: this.#engine, page, context, baseUrl: options.baseUrl, onBrowserLost: (listener) => this.onDisconnect(listener), onListenerError, proxy: options.proxy })
   }
 
   /**
