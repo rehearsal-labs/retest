@@ -359,7 +359,7 @@ const contractRefusals: readonly LocatorRecipe[] = [
 const nativeSelect = '<select aria-label="Native choice"><option>Native one</option><option>Native two</option></select>'
 
 // Where WebKit builds another page than Chromium from the same markup, so Playwright's one engine answers otherwise.
-const noWeek = 'Playwright's WebKit has no week field, so the input is a text field, and with its list a combobox.'
+const noWeek = "Playwright's WebKit has no week field, so the input is a text field, and with its list a combobox."
 const webKitPages: readonly EngineDifference[] = [
   { page: 36, lookup: "getByRole('combobox')", reason: noWeek },
   { page: 36, lookup: "getByRole('textbox')", reason: noWeek },
