@@ -10,7 +10,7 @@ import { randomBytes } from 'node:crypto'
 import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { chromium, firefox, webkit } from 'playwright'
 import { runCases } from './cases.ts'
-import { cdpRoute, contentRoute, initRoute, registerContentEngine } from './routes.ts'
+import { bridgeRoute, cdpRoute, contentRoute, initRoute, registerContentEngine } from './routes.ts'
 import { debugSettings, measureSecretLogs, secretCases } from './secret-log.ts'
 import { startSite } from './site.ts'
 
@@ -153,15 +153,21 @@ async function probeEngine(name: EngineName, context: { site: Awaited<ReturnType
         { route: contentRoute, browser: shell, label: 'content' },
         { route: cdpRoute('cdp'), browser: shell, label: 'cdp' },
         { route: initRoute(), browser: shell, label: 'init' },
+        { route: bridgeRoute(), browser: shell, label: 'bridge' },
         { route: contentRoute, browser: whole, label: 'content new' },
         { route: cdpRoute('cdp'), browser: whole, label: 'cdp new' },
         { route: cdpRoute('cdp-in-process'), browser: inProcess, label: 'cdp new in-process' },
         { route: initRoute(), browser: whole, label: 'init new' },
+        { route: bridgeRoute(), browser: whole, label: 'bridge new' },
       )
     } else {
       const browser = await launch(name, {})
       report.browserVersion = browser.version()
-      routes.push({ route: contentRoute, browser, label: 'content' }, { route: initRoute(), browser, label: 'init' })
+      routes.push(
+        { route: contentRoute, browser, label: 'content' },
+        { route: initRoute(), browser, label: 'init' },
+        { route: bridgeRoute(), browser, label: 'bridge' },
+      )
     }
     for (const { route, browser, label } of routes) {
       report.cases.push(...(await runCases({ browser, route, label, site: context.site, canary })))

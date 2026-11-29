@@ -49,7 +49,9 @@ export const captureSource: string = String.raw`function capturePrimordials() {
     localName: getter(Element.prototype, 'localName'),
     getAttribute: Element.prototype.getAttribute,
     focus: HTMLElement.prototype.focus,
+    blur: HTMLElement.prototype.blur,
     select: HTMLInputElement.prototype.select,
+    customEventDetail: getter(CustomEvent.prototype, 'detail'),
     MutationObserverConstructor: MutationObserver,
     observe: MutationObserver.prototype.observe,
     CustomEventConstructor: CustomEvent,
@@ -89,9 +91,12 @@ export const guardSource: string = String.raw`function createGuard(P) {
     for (let index = 0; index < list.length; index += 1) if (list[index] === value) return true
     return false
   }
-  const typing = ['keydown', 'keypress', 'beforeinput', 'input', 'keyup']
+  // Text inserted as a composition starts with compositionstart, which cannot be cancelled. Moving the focus away from
+  // the wrong field there is the guard's one way to keep such text out of it.
+  const composition = ['compositionstart', 'compositionupdate', 'compositionend']
+  const typing = ['keydown', 'keypress', 'beforeinput', 'input', 'keyup', 'compositionstart', 'compositionupdate', 'compositionend']
   const pointer = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']
-  const listened = ['keydown', 'keypress', 'beforeinput', 'input', 'keyup', 'pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']
+  const listened = ['keydown', 'keypress', 'beforeinput', 'input', 'keyup', 'compositionstart', 'compositionupdate', 'compositionend', 'pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']
   const isNode = (value) => {
     if (value === null || typeof value !== 'object') return false
     try {
@@ -112,7 +117,16 @@ export const guardSource: string = String.raw`function createGuard(P) {
     return 'inputType' in event
   }
   const isTyping = (event, type) =>
-    type === 'keydown' || type === 'keypress' || type === 'keyup' || type === 'beforeinput' || (type === 'input' && isInputEvent(event))
+    type === 'keydown' || type === 'keypress' || type === 'keyup' || type === 'beforeinput' || has(composition, type) || (type === 'input' && isInputEvent(event))
+  const blurIfComposing = (type, target) => {
+    if (type !== 'compositionstart' || !isNode(target)) return false
+    try {
+      apply(P.blur, target, [])
+      return true
+    } catch (error) {
+      return false
+    }
+  }
   const describe = (node) => {
     if (node === null || node === undefined) return 'nothing'
     if (node === P.window) return 'the window'
@@ -173,8 +187,9 @@ export const guardSource: string = String.raw`function createGuard(P) {
       if (!isTyping(event, type)) return
       const cancelable = apply(P.cancelable, event, [])
       stop(event)
+      const blurred = blurIfComposing(type, target)
       state.strayCount += 1
-      if (state.stray.length < 20) append(state.stray, { event: type, by: describe(target), origin: P.location.origin, cancelable })
+      if (state.stray.length < 20) append(state.stray, { event: type, by: describe(target), origin: P.location.origin, cancelable, blurred })
       return
     }
     if (armed.leaving !== null || armed.decided === 'stopped') {
@@ -187,6 +202,7 @@ export const guardSource: string = String.raw`function createGuard(P) {
     } else {
       const cancelable = apply(P.cancelable, event, [])
       stop(event)
+      if (blurIfComposing(type, target)) armed.blurred += 1
       if (armed.intercepted === null) armed.intercepted = { event: type, by: describe(target), cancelable }
       if (!cancelable) armed.uncancelable += 1
     }
@@ -286,6 +302,7 @@ export const guardSource: string = String.raw`function createGuard(P) {
       reached: [],
       intercepted: null,
       uncancelable: 0,
+      blurred: 0,
       decided: null,
       erasedAtArm: state.erased,
     }
@@ -319,6 +336,7 @@ export const guardSource: string = String.raw`function createGuard(P) {
       reached: armed.reached,
       intercepted: armed.intercepted,
       uncancelable: armed.uncancelable,
+      blurred: armed.blurred,
       leaving: armed.leaving,
       element: describe(armed.element),
       erased: state.erased - armed.erasedAtArm,

@@ -5,7 +5,7 @@ import { selectors } from 'playwright'
 import { captureSource, guardSource } from './guard-source.ts'
 
 /** The places the guard can live: a finder Playwright runs apart from the page, Chrome's own protocol, or the page's own world. */
-export type RouteName = 'content' | 'cdp' | 'cdp-in-process' | 'init'
+export type RouteName = 'content' | 'cdp' | 'cdp-in-process' | 'init' | 'bridge'
 
 export type Command = {
   op: 'install' | 'ping' | 'look' | 'arm' | 'verdict' | 'stray'
@@ -27,7 +27,12 @@ export type GuardRoute = {
 }
 
 const engineName = 'retestprobe'
+const bridgeEngineName = 'retestbridge'
 const worldName = 'retest-probe-world'
+
+// The bridge's two event names, made once per process and written into both of its halves. No page script can learn
+// them: they are in no global, no element and no event a page listener can ask for by name.
+const bridgeNames = { request: `retest-${randomBytes(12).toString('hex')}`, reply: `retest-${randomBytes(12).toString('hex')}` }
 
 function isAnswer(value: unknown): value is Answer {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -66,13 +71,84 @@ const engineSource = String.raw`(() => {
   return { query: (root, body) => run(body), queryAll: (root, body) => [run(body)] }
 })()`
 
+// The bridge's half in Playwright's utility world. It asks with an event on the window whose detail is the command,
+// and the guard in the page's own world answers at once with an event of its own. Both are dispatched and heard in the
+// same task. Its listener is added again before every request, since document.open() erases it.
+const bridgeEngineSource = String.raw`(() => {
+  const results = new Map()
+  let answer = null
+  const onReply = (event) => {
+    event.stopImmediatePropagation()
+    answer = event.detail
+  }
+  const decode = (body) => JSON.parse(atob(body.replace(/-/g, '+').replace(/_/g, '/')))
+  const run = (body) => {
+    const request = decode(body)
+    const cached = results.get(request.id)
+    if (cached !== undefined) return cached
+    window.addEventListener(${JSON.stringify(bridgeNames.reply)}, onReply, true)
+    answer = null
+    window.dispatchEvent(new CustomEvent(${JSON.stringify(bridgeNames.request)}, { detail: JSON.stringify(request.command) }))
+    const holder = document.createElement('retest-probe-answer')
+    holder.textContent = typeof answer === 'string' ? answer : JSON.stringify({ status: 'absent', answered: typeof answer })
+    results.set(request.id, holder)
+    return holder
+  }
+  return { query: (root, body) => run(body), queryAll: (root, body) => [run(body)] }
+})()`
+
 let registered = false
 
-/** Registers the finder with Playwright, once per process, before any context is made. */
+/** Registers both finders with Playwright, once per process, before any context is made. */
 export async function registerContentEngine(): Promise<void> {
   if (registered) return
   await selectors.register(engineName, { content: engineSource }, { contentScript: true })
+  await selectors.register(bridgeEngineName, { content: bridgeEngineSource }, { contentScript: true })
   registered = true
+}
+
+/**
+ * The bridge: the guard is made in the page's own world by an init script, before any page script runs, as on route 3,
+ * and exposes nothing there. Retest reaches it only from Playwright's utility world, as on route 1, through two
+ * events whose names no page script knows. The guard stops the request before any other listener can hear it, and
+ * its reply goes to the utility world's listener alone. Retest never evaluates anything in the page's own world.
+ */
+export function bridgeRoute(): GuardRoute {
+  const source = String.raw`(() => {
+    const capture = ${captureSource}
+    const createGuard = ${guardSource}
+    const P = capture()
+    const guard = createGuard(P)
+    const options = P.create(null)
+    options.capture = true
+    const onRequest = (event) => {
+      P.apply(P.stopImmediatePropagation, event, [])
+      const command = P.apply(P.customEventDetail, event, [])
+      if (typeof command !== 'string') return
+      const init = P.create(null)
+      init.detail = guard.command(command)
+      P.apply(P.dispatchEvent, P.window, [new P.CustomEventConstructor(${JSON.stringify(bridgeNames.reply)}, init)])
+    }
+    const listen = () => P.apply(P.addEventListener, P.window, [${JSON.stringify(bridgeNames.request)}, onRequest, options])
+    listen()
+    const observerOptions = P.create(null)
+    observerOptions.childList = true
+    P.apply(P.observe, new P.MutationObserverConstructor(listen), [P.document, observerOptions])
+  })()`
+  return {
+    name: 'bridge',
+    async prepare(page: Page): Promise<void> {
+      await page.addInitScript({ content: source })
+    },
+    async command(frame: Frame, command: Command): Promise<Answer> {
+      const body = Buffer.from(JSON.stringify({ id: randomUUID(), command })).toString('base64url')
+      try {
+        return parseAnswer(await frame.locator(`${bridgeEngineName}=${body}`).textContent({ timeout: 5000 }))
+      } catch (error) {
+        return failed(error)
+      }
+    },
+  }
 }
 
 /**

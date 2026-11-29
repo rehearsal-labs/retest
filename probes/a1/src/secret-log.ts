@@ -34,6 +34,8 @@ export type SecretLogResult = {
   inErrorMessage: boolean
   inErrorStack: boolean
   inErrorProperties: boolean
+  /** The error's own properties, other than its message and stack, that held the value. */
+  propertiesWithValue: string[]
   inDebugOutput: boolean
   lines: string[]
   error: string | null
@@ -166,6 +168,11 @@ export async function measureSecretLogs(engineName: string, secret: string): Pro
         })
       })
       const parsed = readChildLine(stdout)
+      const properties: unknown = parsed === null || parsed.properties === '' ? {} : JSON.parse(parsed.properties)
+      const propertiesWithValue =
+        typeof properties === 'object' && properties !== null
+          ? Object.entries(properties).filter(([, value]) => typeof value === 'string' && value.includes(secret)).map(([key]) => key)
+          : []
       const debugOutput = stderr + stdout.split(/\r?\n/).filter((line) => !line.startsWith(resultPrefix)).join('\n')
       results.push({
         case: name,
@@ -174,6 +181,7 @@ export async function measureSecretLogs(engineName: string, secret: string): Pro
         inErrorMessage: parsed?.message.includes(secret) ?? false,
         inErrorStack: parsed?.stack.includes(secret) ?? false,
         inErrorProperties: parsed?.properties.includes(secret) ?? false,
+        propertiesWithValue,
         inDebugOutput: debugOutput.includes(secret),
         lines: [
           ...hiddenLines(parsed?.message ?? '', secret).map((line) => `message: ${line}`),
