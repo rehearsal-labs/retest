@@ -15,13 +15,14 @@ test('saves a task', async ({ page }) => {
   await page.goto('/')
   await page.getByTestId('task-title').fill('Draft')
   await page.getByTestId('save-task').click()
-  await expect(page.getByTestId('saved-task')).toHaveText('Release checklist', { timeout: 1000 })
+  await expect(page.getByTestId('saved-task')).toHaveText('Release checklist', { timeout: 1000 }) // fails on purpose, well within the test's time
 })
 `
 
 // The lines, in order: one that reads what the failed test left, three that act and check on that page, a check that
-// fails, a check still looking when the test's time limit stops it, and a check that the page still answers after that.
-// Checks may look for longer than the test's time, so only the time limit stops the sixth. With 'release' the program
+// fails, a line that checks the page over and over until the test's time limit stops it, and a check that the page still
+// answers after that. A check that fails only ends with the test's time when its own time is cut to it, and which of
+// the two clocks a check hears first is a race, so the stopped line's checks all pass. With 'release' the program
 // releases the page and ends on its own; with 'exit' it exits without releasing it, since an open browser keeps a
 // program running.
 const host = `import { runFiles, runLine } from '@rehearsal-labs/retest/runner'
@@ -34,7 +35,7 @@ const { result, held, notHeld } = await runFiles(
     files: ['tests/held.retest.ts'],
     rootDir: process.cwd(),
     apps: { kind: 'browser', browserPath, baseUrl },
-    timeouts: ${JSON.stringify({ ...defaultTimeouts, assertion: 20_000, test: 6000 })},
+    timeouts: ${JSON.stringify({ ...defaultTimeouts, test: 6000 })},
     outputDir,
     headless: true,
     signal: new AbortController().signal,
@@ -54,8 +55,8 @@ const lines = [
   "await page.getByTestId('task-title').fill('Release checklist')",
   "await page.getByTestId('save-task').click()",
   "await expect(page.getByTestId('saved-task')).toHaveText('Release checklist')",
-  "await expect(page.getByTestId('saved-task')).toHaveText('Never saved', { timeout: 1000 })",
-  "await expect(page.getByTestId('missing')).toBeVisible()",
+  "await expect(page.getByTestId('saved-task')).toHaveText('Never saved', { timeout: 1000 })", // fails on purpose, well within the test's time
+  "for (;;) await expect(page.getByTestId('saved-task')).toHaveText('Release checklist')",
   "await expect(page.getByTestId('saved-task')).toHaveText('Release checklist')",
 ]
 for (const line of lines) {
@@ -101,7 +102,7 @@ const lineAnswers = [
   ['passed', '', 'action.completed', '-', 'no look'],
   ['passed', '', 'assertion.passed', 'parent', 'looked'],
   ['failed', 'check_failed', 'assertion.failed', '-', 'looked'],
-  // How a stopped check is recorded is the runner's, as in a test; the line fails with the test's time limit.
+  // The steps a stopped line made are the runner's to record, as in a test; it fails with the test's time limit.
   ['failed', 'timeout'],
   ['passed', '', 'assertion.passed', 'parent', 'looked'],
 ]
