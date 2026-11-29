@@ -147,6 +147,9 @@ export class BrowserPool {
   readonly #started: StartedTarget[] = []
   readonly #releases: Promise<unknown>[] = []
   readonly #outputSettlements = new Set<Promise<void>>()
+  // Each launched browser's output settlement and log, so a browser taken out of the pool takes both with it.
+  readonly #outputOf = new Map<OwnedBrowser, Promise<void>>()
+  readonly #logFiles = new Map<OwnedBrowser, string>()
   readonly #cleanupProblems: string[] = []
   readonly #runtimeGone = new Map<OwnedBrowser, Promise<void>>()
   readonly #free = new Map<OwnedBrowser, { promise: Promise<void>; resolve(): void }>()
@@ -261,6 +264,21 @@ export class BrowserPool {
     const proxy = known.proxy === undefined ? {} : { proxy: known.proxy }
     const runtime = webRuntimeIdentity(launched.browser, known.engine ?? 'chromium')
     return { ok: true, value: { browser: launched.browser, runtime, ...emulation, ...proxy } }
+  }
+
+  /**
+   * Takes a browser out of the pool, as a run that keeps a page open hands its browser on: closing the pool then leaves
+   * it running, waits for none of its output, and tells of no loss of it. Says where it writes its log, when the pool
+   * launched it. Undefined for a browser the pool does not hold, or holds no longer.
+   */
+  detach(browser: OwnedBrowser): { logFile?: string } | undefined {
+    const key = [...this.#launched].find(([, entry]) => entry.kind === 'ready' && entry.browser === browser)?.[0]
+    if (key === undefined) return undefined
+    this.#launched.delete(key)
+    const settled = this.#outputOf.get(browser)
+    if (settled !== undefined) this.#outputSettlements.delete(settled)
+    const logFile = this.#logFiles.get(browser)
+    return logFile === undefined ? {} : { logFile }
   }
 
   /**
@@ -557,6 +575,7 @@ export class BrowserPool {
     }
     const entry: Launched = { kind: 'ready', browser }
     this.#launched.set(key, entry)
+    this.#logFiles.set(browser, options.logFile)
     browser.onDisconnect((reason) => this.#lost(key, browser, reason))
     return entry
   }
@@ -565,6 +584,7 @@ export class BrowserPool {
     const settled = launching.then((browser) => browser.outputSettled, (error: unknown) => error instanceof ElectronLaunchError || error instanceof ProcessLaunchError ? error.outputSettled : undefined).then(() => undefined)
     void settled.catch(() => undefined)
     this.#outputSettlements.add(settled)
+    void launching.then((browser) => void this.#outputOf.set(browser, settled), () => undefined)
   }
 
   async #closeBrowser(browser: OwnedBrowser, timeoutMs: number): Promise<void> {
