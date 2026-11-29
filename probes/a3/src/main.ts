@@ -14,11 +14,12 @@ import { measureEncoding } from './encoding.ts'
 import { capabilities as readCapabilities } from './ffmpeg.ts'
 import { measureOwnOutputs } from './outputs.ts'
 import { serve } from './pages.ts'
+import type { Variant } from './secret.ts'
 import { measureSecretPause } from './secret.ts'
 import { measureSlowReceiver, measureStream } from './stream.ts'
 import { measureTearing } from './tearing.ts'
 
-const { values } = parseArgs({ options: { engine: { type: 'string' }, out: { type: 'string' }, only: { type: 'string' }, seconds: { type: 'string' } } })
+const { values } = parseArgs({ options: { engine: { type: 'string' }, out: { type: 'string' }, only: { type: 'string' }, seconds: { type: 'string' }, variants: { type: 'string' }, frames: { type: 'string' } } })
 const engines: Record<string, BrowserType> = { chromium, firefox, webkit }
 const engineName = values.engine ?? 'chromium'
 const engine = engines[engineName]
@@ -28,6 +29,11 @@ mkdirSync(outFolder, { recursive: true })
 const workFolder = mkdtempSync(join(tmpdir(), 'probe-a3-work-'))
 const only = values.only === undefined ? undefined : new Set(values.only.split(','))
 const encodeSeconds = Number(values.seconds ?? '60')
+// Pause variants as `name:trials`, comma separated, such as `settle-screenshot:50,loop-screenshots:40`.
+const variants = values.variants === undefined ? undefined : values.variants.split(',').map((entry) => {
+  const [variant = '', trials = '20'] = entry.split(':')
+  return { variant: variant as Variant, trials: Number(trials) }
+})
 
 const result: Record<string, unknown> = {
   probe: 'a3-recorder',
@@ -69,11 +75,11 @@ try {
   await section('stream', 4 * minute, () => measureStream(browser, site))
   await section('slowReceiver', 2 * minute, () => measureSlowReceiver(browser, site))
   // WebKit gave stale whole pictures before, so it gets twice the frames.
-  const streamTarget = engineName === 'webkit' ? 2400 : 1200
+  const streamTarget = values.frames !== undefined ? Number(values.frames) : engineName === 'webkit' ? 2400 : 1200
   await section('tearing', 14 * minute, () => measureTearing(browser, site, { outFolder, target: streamTarget, maxMs: 450_000, loopTarget: 600, loopMaxMs: 150_000 }))
   await section('secretPause', 16 * minute, async () => {
     if (capabilities === undefined) throw new Error('the ffmpeg section did not finish')
-    return measureSecretPause(browser, site, { capabilities, workFolder, engine: engineName })
+    return measureSecretPause(browser, site, { capabilities, workFolder, engine: engineName, ...(variants === undefined ? {} : { variants }) })
   })
   await section('encoding', 15 * minute, async () => {
     if (capabilities === undefined) throw new Error('the ffmpeg section did not finish')

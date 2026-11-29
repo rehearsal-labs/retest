@@ -84,7 +84,48 @@ function judge(frames: readonly Taken[], keep: (name: string, bytes: Buffer) => 
     }
     previous = centre
   })
-  return { unreadable, torn, backwards, staleOverMs: STALE_MS, stale, wrapped: future, bad: torn + backwards + stale + future + unreadable, repeatedPicture: repeated, tornSpanTicks: spread(spans.filter((span) => span > 0)), tickMs: TICK_MS, ageMs: spread(ages), badFrames: bad }
+  return { unreadable, torn, backwards, staleOverMs: STALE_MS, stale, wrapped: future, bad: torn + backwards + stale + future + unreadable, repeatedPicture: repeated, tornSpanTicks: spread(spans.filter((span) => span > 0)), tickMs: TICK_MS, ageMs: spread(ages), stampChecks: stampChecks(frames), badFrames: bad }
+}
+
+/**
+ * Whether Playwright's own stamp would have caught the pictures that went back or came late. Today's Chromium source
+ * drops a frame whose stamp is before the newest stamp it took; the probe applies that rule, and a rule that drops a
+ * frame whose arrival minus stamp is more than 200 ms above the median, and says what each would have dropped.
+ */
+function stampChecks(frames: readonly Taken[]): Record<string, unknown> {
+  const reads = frames.map((frame) => {
+    const reading = readCode(decodeJpeg(frame.bytes), CLOCK_BLOCKS[4] ?? { x: 0, y: 0, width: 1, height: 1 })
+    return reading.ok ? reading.tick : undefined
+  })
+  const offsets = frames.map((frame) => frame.arrivalEpochMs - frame.timestamp).sort((left, right) => left - right)
+  const medianOffset = offsets[Math.floor(offsets.length / 2)] ?? 0
+  let newestStamp = Number.NEGATIVE_INFINITY
+  let newestTick: number | undefined
+  let stampBehind = 0
+  let late = 0
+  let backwardsKept = 0
+  let backwardsCaught = 0
+  let staleKept = 0
+  let staleCaught = 0
+  frames.forEach((frame, index) => {
+    const behind = frame.timestamp < newestStamp
+    const lateBy = frame.arrivalEpochMs - frame.timestamp - medianOffset
+    const tooLate = lateBy > 200
+    if (behind) stampBehind += 1
+    if (tooLate) late += 1
+    const tick = reads[index]
+    const goesBack = tick !== undefined && newestTick !== undefined && ticksBetween(newestTick, tick) < 0
+    const stale = tick !== undefined && frame.arrivalEpochMs - epochOfTick(tick, frame.arrivalEpochMs) > STALE_MS
+    if (goesBack && behind) backwardsCaught += 1
+    else if (goesBack) backwardsKept += 1
+    if (stale && (behind || tooLate)) staleCaught += 1
+    else if (stale) staleKept += 1
+    if (!behind) {
+      newestStamp = frame.timestamp
+      if (tick !== undefined) newestTick = tick
+    }
+  })
+  return { medianArrivalMinusStampMs: Math.round(medianOffset), stampBehindNewest: stampBehind, arrivedOver200MsLate: late, pictureWentBackAndStampCaughtIt: backwardsCaught, pictureWentBackAndStampMissedIt: backwardsKept, staleAndStampCaughtIt: staleCaught, staleAndStampMissedIt: staleKept }
 }
 
 /** `page.screenshot()` back to back, as a screenshot loop would ask for pictures. */

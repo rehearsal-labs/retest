@@ -226,8 +226,8 @@ const defaultVariants: { variant: Variant; trials: number }[] = [
  * secret, red while it is typed, green once the field is empty. No red frame may be kept after the stretch, or be in the
  * video.
  */
-export async function measureSecretPause(browser: Browser, site: Site, options: { capabilities: Capabilities; workFolder: string; engine: string; variants?: readonly Variant[] }): Promise<Record<string, unknown>> {
-  const chosen = defaultVariants.filter(({ variant }) => (options.variants === undefined || options.variants.includes(variant)) && (variant !== 'cdp-stop-long' || options.engine === 'chromium'))
+export async function measureSecretPause(browser: Browser, site: Site, options: { capabilities: Capabilities; workFolder: string; engine: string; variants?: readonly { variant: Variant; trials: number }[] }): Promise<Record<string, unknown>> {
+  const chosen = (options.variants ?? defaultVariants).filter(({ variant }) => variant !== 'cdp-stop-long' || options.engine === 'chromium')
   const results: Record<string, unknown> = {}
   for (const { variant, trials } of chosen) {
     const { context, page } = await newPage(browser)
