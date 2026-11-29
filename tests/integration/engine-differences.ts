@@ -222,12 +222,20 @@ export const suiteDifferences: readonly SuiteDifference[] = [
   },
   {
     engine: 'firefox',
+    driver: 'playwright',
+    suite: 'browser-secrets',
+    case: ['a fill bound to its origin still lets the page move within the document, and leave once the text has arrived', 'the page leaves after receiving the text once', 'the text reached one request'],
+    reason: "Playwright's Firefox, measured again, also cancels the request a page sends just before it leaves for another document.",
+    documented: { item: 9, title: 'A request the page starts as it leaves is cancelled.' },
+    observed: 0,
+  },
+  {
+    engine: 'firefox',
     suite: 'browser-actions',
     case: ['a click that opens an alert nothing waited for fails at once, and the next command and a screenshot do not wait on it'],
     reason: 'Retest hands dialogs to a test and answers those nothing waited for on Chrome and Chromium only, so on Firefox the alert holds the page and every command fails at once.',
     documented: { item: 10, title: 'A JavaScript dialog holds the page.' },
     // Retest's own driver; the Playwright driver answers dialogs on every engine (SURFACE C-031).
-    drivers: ['retest'],
     observed: {
       click: { class: 'unsupported', message: heldDialog("click getByTestId('warn')"), details: { dialog: 'alert', inputSent: true } },
       next: { dialog: 'alert', inputSent: false },
@@ -241,7 +249,6 @@ export const suiteDifferences: readonly SuiteDifference[] = [
     reason: 'Retest hands dialogs to a test and answers those nothing waited for on Chrome and Chromium only, so on Firefox the alert holds the page and the fill fails as unsupported.',
     documented: { item: 10, title: 'A JavaScript dialog holds the page.' },
     // Retest's own driver; the Playwright driver answers dialogs on every engine (SURFACE C-031).
-    drivers: ['retest'],
     observed: { class: 'unsupported', message: heldDialog("fill getByTestId('field') with {{password}}") },
   },
   {
@@ -251,7 +258,6 @@ export const suiteDifferences: readonly SuiteDifference[] = [
     reason: 'Retest hands dialogs to a test and answers those nothing waited for on Chrome and Chromium only, so on WebKit the alert holds the page and every command fails at once.',
     documented: { item: 11, title: 'A JavaScript dialog holds the page.' },
     // Retest's own driver; the Playwright driver answers dialogs on every engine (SURFACE C-031).
-    drivers: ['retest'],
     observed: {
       click: { class: 'unsupported', message: heldDialog("click getByTestId('warn')"), details: { dialog: 'alert', inputSent: true } },
       next: { dialog: 'alert', inputSent: false },
@@ -265,7 +271,6 @@ export const suiteDifferences: readonly SuiteDifference[] = [
     reason: 'Retest hands dialogs to a test and answers those nothing waited for on Chrome and Chromium only, so on WebKit the alert holds the page and the fill fails as unsupported.',
     documented: { item: 11, title: 'A JavaScript dialog holds the page.' },
     // Retest's own driver; the Playwright driver answers dialogs on every engine (SURFACE C-031).
-    drivers: ['retest'],
     observed: { class: 'unsupported', message: heldDialog("fill getByTestId('field') with {{password}}") },
   },
   {
@@ -275,7 +280,6 @@ export const suiteDifferences: readonly SuiteDifference[] = [
     reason: 'Retest hands dialogs to a test and answers those nothing waited for on Chrome and Chromium only, so on Firefox the confirm holds the page and the goto fails as unsupported.',
     documented: { item: 10, title: 'A JavaScript dialog holds the page.' },
     // Retest's own driver; the Playwright driver answers dialogs on every engine (SURFACE C-031).
-    drivers: ['retest'],
     observed: {
       class: 'unsupported',
       message: 'The page opened a confirm dialog while Retest tried to open {origin}/. Retest does not answer dialogs yet, and the dialog blocks the page.',
@@ -289,7 +293,6 @@ export const suiteDifferences: readonly SuiteDifference[] = [
     reason: 'Retest hands dialogs to a test and answers those nothing waited for on Chrome and Chromium only, so on WebKit the confirm holds the page and the goto fails as unsupported.',
     documented: { item: 11, title: 'A JavaScript dialog holds the page.' },
     // Retest's own driver; the Playwright driver answers dialogs on every engine (SURFACE C-031).
-    drivers: ['retest'],
     observed: {
       class: 'unsupported',
       message: 'The page opened a confirm dialog while Retest tried to open {origin}/. Retest does not answer dialogs yet, and the dialog blocks the page.',
