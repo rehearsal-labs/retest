@@ -163,11 +163,14 @@ export async function select(session: PageSession, command: Extract<BrowserComma
       const key: Key = plannedKey(planned)
       const heard = reports.count()
       const target = { recipe: command.locator, locator: found.locator, action: 'press', reportChoice: reports.token } as const
+      const lastKey = index === plan.keys.length - 1
       const sent = await deliver(session, call, target, undefined, async () => {
         await call.within(sendKey(session.page.keyboard, key))
-        await reports.settle(heard, call)
+        await reports.settle(heard, call, lastKey ? selectSettleMs : changeSettleMs)
       })
       const failure = await sentFailure(session, call, sent, { action, located: found.locator, renamed: [[`press the key on ${describeLocator(command.locator)}`, action]] })
+      // A later key that could not go, because the page had already set off for another document, is that leaving.
+      if (failure !== undefined && index > 0 && (await leavingSoon(left, call))) return keysLeft(found.page, action, { sent: index, of: plan.keys.length, held: reports.held(), want })
       if (failure !== undefined) return { ok: false, failure: index === 0 ? failure : typedSome(failure, index, plan.keys.length) }
     }
     if (left()) return keysLeft(found.page, action, { sent: plan.keys.length, of: plan.keys.length, held: reports.held(), want })
@@ -233,14 +236,16 @@ class ChoiceReports {
   }
 
   /**
-   * Waits, within the call's time, until a report beyond the first `heard` arrives and the page has had a moment to
-   * set off for another document, or `selectSettleMs` pass. A navigation the key's change sets off begins while the key
-   * is still the command's input.
+   * Waits, within the call's time, until a report beyond the first `heard` arrives and the page has set off for another
+   * document, or `waitMs` pass. A navigation the key's change sets off begins while the key is still the command's
+   * input, and before a next key, so no key goes to a document on its way out.
    */
-  async settle(heard: number, call: Call): Promise<void> {
-    const until = performance.now() + selectSettleMs
+  async settle(heard: number, call: Call, waitMs: number): Promise<void> {
+    const until = performance.now() + waitMs
     while (performance.now() < until && !call.deadline.reached) {
       if (this.#opening() && this.#heard.length > heard) return
+      // A key that changed nothing sets nothing off; only a change can send the page on.
+      if (this.#heard.length === heard && performance.now() > until - waitMs + selectSettleMs) return
       await call.pause(10)
     }
   }
@@ -252,8 +257,10 @@ class ChoiceReports {
 
 const labelsSchema = s.array(s.string())
 
-// How long a select's key waits, at most, for its change and for a navigation that change sets off.
+// How long a select's key waits, at most, for its change and for a navigation that change sets off; before a next key,
+// once its change arrived, a little longer, since Firefox tells the request a navigation makes a moment after it.
 const selectSettleMs = 50
+const changeSettleMs = 150
 
 // The page set off for another document after keys went. What the select held as the last of them arrived decides: a
 // select that held the options asked for chose them.
@@ -365,6 +372,16 @@ async function awaitSelection(locator: Locator, choices: readonly OptionChoiceRe
     await call.pause(nextPause(attempt))
   }
 }
+
+// Whether the page sets off for another document within a moment, as Firefox tells a request a little after the change
+// that made it.
+async function leavingSoon(left: () => boolean, call: Call): Promise<boolean> {
+  const until = performance.now() + leavingWaitMs
+  while (!left() && performance.now() < until && !call.deadline.reached) await call.pause(10)
+  return left()
+}
+
+const leavingWaitMs = 250
 
 // How many elements the locator matches now, or -1 when the page could not say within the call's time.
 async function countNow(locator: Locator, call: Call): Promise<number> {

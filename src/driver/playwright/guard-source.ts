@@ -359,7 +359,9 @@ const guardSource = String.raw`function createGuard(P, reportName) {
       armed.stopped += 1
       return
     }
-    if (armed.dropTarget === null || inside(armed.dropTarget, target)) return
+    // Only the release and the drop land somewhere; the mousedown that follows a pointerdown is the same press.
+    const lands = type === 'pointerup' || type === 'mouseup' || type === 'drop'
+    if (!lands || armed.dropTarget === null || inside(armed.dropTarget, target)) return
     stop(event)
     armed.stopped += 1
     if (armed.partial === null) armed.partial = make([['event', type], ['by', describe(target)]])
