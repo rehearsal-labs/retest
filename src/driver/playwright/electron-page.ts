@@ -115,9 +115,9 @@ export class ElectronWindowPage extends PlaywrightPage {
   }
 
   /**
-   * Waits for the next window that belongs to this one: a window its document opens, judged as a browser's popup is,
-   * or a window the app's main process makes once an action reached the app after the wait began. The first of them
-   * is the test's, and the other wait stops.
+   * Waits for the next window that belongs to this one: a window its document opens on the back of a click, as a
+   * browser's popup, or a window made once an action reached the app after the wait began, by the app's main process or
+   * by a document with no input of Retest's behind it. The first of them is the test's, and the other wait stops.
    */
   override async armPopup(options: PopupWaitOptions): Promise<PopupArming> {
     const fromDocument = new AbortController()

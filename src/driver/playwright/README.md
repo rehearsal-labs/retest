@@ -234,7 +234,11 @@ and Windows (Linux has no Electron run yet):
 Each window is a page of this driver (`ElectronWindowPage`, `electron-page.ts`, a `PlaywrightPage`), so every look,
 action, dialog, file picker, download and record a page lane builds works in it. The app's first window is the test's
 page, given once; disposing it quits the app. `page.popup()` on a window takes the next window that belongs to it: one
-its document opens, judged by R8's window rule as a browser's popup is, or one the app's main process makes. Playwright
+its document opens, or one the app's main process makes. R8's window part is a browser's, so it does not apply: a
+person's Electron app blocks no window, and an app opening one by itself is ordinary desktop behaviour. A window a
+document opens on the back of a click goes to the wait as a browser's popup does; one with no input of Retest's behind
+it is kept, recorded, and goes to a wait by the rule a main-process window follows (`UnaskedWindows` in
+`page-events-windows.ts`). R8's dialog and file picker parts hold in Electron as everywhere. Playwright
 tells of a window only once it has set it up, which can be after the next action began, so a main-process window is
 placed in time by the number Electron gives each window it makes (`electron-windows.ts`): it goes to a wait only when
 it was made after the first action since the wait began. A window made earlier, or on a timer while the test did

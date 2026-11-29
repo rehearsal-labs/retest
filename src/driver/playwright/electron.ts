@@ -277,6 +277,7 @@ class PlaywrightElectronApp implements ElectronRuntime {
   readonly #shellPid: number | undefined
   readonly #first: Page
   readonly #windows: AppWindows
+  readonly #main: MainProcessWindows<Page>
   readonly #early: EarlyDialogs
   readonly #folder: DataFolder
   readonly #output: AppParts['output']
@@ -302,6 +303,7 @@ class PlaywrightElectronApp implements ElectronRuntime {
     this.#shellPid = parts.application.process().pid
     this.#first = parts.first
     this.#windows = parts.windows
+    this.#main = parts.main
     this.#early = parts.early
     this.#folder = parts.folder
     this.#output = parts.output
@@ -404,6 +406,9 @@ class PlaywrightElectronApp implements ElectronRuntime {
       downloads,
       note: (line) => this.#note(line),
       contextEvents: this.#events,
+      // R8's window part is not an Electron app's: a window a window's document opens with no input of Retest's behind
+      // it is the app's own, kept and recorded, and goes to a wait by the rule a main-process window follows.
+      unaskedWindows: { target: 'electron', keep: (popup) => void this.#main.offer(popup) },
     }
   }
 
