@@ -1,5 +1,4 @@
 import type { Failure } from '../../protocol/failures.ts'
-import type { GuardReading, GuardedInput } from './actions-guard.ts'
 import { originAndPath } from '../../browser/page-url.ts'
 
 // The failures of the actions lane, in the words Retest's own drivers use, so a test reads the same failure whichever
@@ -60,57 +59,6 @@ export function notReady(action: string, check: Check, covering: string | null, 
   const said = subject === undefined || covering !== null ? reason : `${subject.named}: ${reason}`
   const details = subject === undefined ? { check, covering, waitedMs } : { element: subject.role, check, covering, waitedMs }
   return { class: 'not_actionable', message: `Could not ${action} within ${waitedMs} ms: ${said}.`, details }
-}
-
-/**
- * The failure for an action the guard stopped, or for a press that never reached the element's document, or undefined
- * when the guard saw nothing that fails it (actions-guard.ts says when each applies). `done` is whether Playwright
- * answered that it finished the input.
- *
- * @example guardFailure("click getByTestId('save')", input, { armed: true, stopped: [{ event: 'pointerdown', element: '<div>', instead: 'pointer' }] }, false)?.class // 'not_actionable'
- */
-export function guardFailure(action: string, input: GuardedInput, reading: GuardReading, done: boolean): Failure | undefined {
-  const last = reading.stopped.at(-1)
-  const dropStopped = input.kind === 'pointer' && input.action === 'dragTo' && last !== undefined && releaseEvents.includes(last.event)
-  if (last !== undefined && (input.kind !== 'pointer' || !done || dropStopped)) return stoppedFailure(action, input, last.event, last.element)
-  if (input.kind === 'pointer' && done && reading.reachedDocument === false) {
-    const at = reading.at ?? 'another document'
-    const named = action.replace(/^\S+ /, '')
-    return {
-      class: 'outcome_unknown',
-      message: `Retest pressed at the centre of ${named}, but the press never reached the element's document, and ${at} is at that point. Retest cannot tell what received the ${input.action === 'tap' ? 'tap' : 'click'}.`,
-      details: { at },
-    }
-  }
-  return undefined
-}
-
-// The events of a press's release, and of a drag's drop.
-const releaseEvents: readonly string[] = ['pointerup', 'mouseup', 'touchend', 'drop', 'dragend']
-
-function stoppedFailure(action: string, input: GuardedInput, event: string, element: string): Failure {
-  if (input.kind === 'pointer') {
-    const drag = input.action === 'dragTo'
-    const what = drag ? 'the press and its release' : 'the click'
-    if (event === 'pointerup' || event === 'mouseup' || event === 'touchend') {
-      return {
-        class: 'not_actionable',
-        message: `Could not ${action}: it took the press, but another element, ${element}, took the release. Retest stopped the release and ${drag ? 'the drop' : 'the click'} before the page received them.`,
-        details: { check: 'hit-target', interceptedBy: element, event },
-      }
-    }
-    return {
-      class: 'not_actionable',
-      message: `Could not ${action}: another element, ${element}, was on top of it when Retest pressed. Retest stopped ${what} before the page received ${drag ? 'them' : 'it'}.`,
-      details: { check: 'hit-target', interceptedBy: element, event },
-    }
-  }
-  const typed = input.kind === 'text' ? 'before Retest typed. Retest stopped the typing' : 'before the key arrived. Retest stopped the key'
-  return {
-    class: 'not_actionable',
-    message: `Could not ${action}: the keyboard focus moved to another element, ${element}, ${typed} before the page received it.`,
-    details: { check: 'focused', focus: element, event },
-  }
 }
 
 /**

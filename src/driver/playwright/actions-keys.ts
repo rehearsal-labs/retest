@@ -5,7 +5,6 @@ import type { Key, ModifierName } from '../../protocol/keys.ts'
 import type { OptionChoiceRecord } from '../../protocol/option-choices.ts'
 import type { PageFacts } from '../../protocol/page-facts.ts'
 import type { Watched } from './actions.ts'
-import type { GuardedInput } from './actions-guard.ts'
 import type { Call } from './call.ts'
 import type { Locator, Page } from './library.ts'
 import type { PageSession } from './session.ts'
@@ -24,7 +23,7 @@ import { readInPlaywrightWorld } from './actions-world.ts'
 // with those keys too, never by Playwright's `selectOption`, which sets the option by script (R7, C-019, decision
 // D14): a select that takes one option is typed into, as a person types the start of an option's label, and one that
 // takes several moves its focus with a modifier held and toggles each option with Space. Every key goes through the
-// guard's door (actions-guard.ts).
+// guard on input (guard.ts, lane B6), which stops a key the focus would take to another element.
 
 // The modifier a select that takes several options moves and toggles with, which leaves the rest of its selection alone.
 const listModifier: ModifierName = process.platform === 'darwin' ? 'Meta' : 'Control'
@@ -62,9 +61,9 @@ export async function press(session: PageSession, command: Extract<BrowserComman
   if (!found.ok) return found
   const ready = await awaitReady(session, found.locator, action, { enabled: true, editable: false, hit: false, focus: true }, call)
   if (!ready.ok) return ready
-  const input: GuardedInput = { kind: 'keys', action: 'press', target: found.locator, key: command.key }
-  const sent = await deliver(session, call, input, undefined, () => keyThenSettle(session, key, call))
-  const failure = await sentFailure(session, call, sent, { action, input, located: found.locator })
+  const named = describeLocator(command.locator)
+  const sent = await deliver(session, call, { recipe: command.locator, locator: found.locator, action: 'press' }, undefined, () => keyThenSettle(session, key, call))
+  const failure = await sentFailure(session, call, sent, { action, located: found.locator, renamed: [[`the key on ${named}`, `${shorten(command.key)} on ${named}`]] })
   return failure === undefined ? { ok: true, kind: 'press', page: found.page } : { ok: false, failure }
 }
 
@@ -88,9 +87,9 @@ async function pressOnPage(session: PageSession, written: string, key: Key, verb
   }
   const view = await readPageView(session, call)
   const page = await pageFactsNow(session, call)
-  const input: GuardedInput = { kind: 'keys', action: 'press', target: undefined, key: written }
-  const sent = await deliver(session, call, input, undefined, () => keyThenSettle(session, key, call))
-  const failure = await sentFailure(session, call, sent, { action: verb, input, located: undefined })
+  const sent = await deliver(session, call, { recipe: undefined, locator: undefined, action: 'press' }, undefined, () => keyThenSettle(session, key, call))
+  const said = shorten(written)
+  const failure = await sentFailure(session, call, sent, { action: verb, located: undefined, renamed: [['press the key', `press ${said}`], ['pressed the key', `pressed ${said}`]] })
   if (failure !== undefined) return { ok: false, failure }
   if (view.frameFocus !== null) {
     return {
@@ -160,13 +159,12 @@ export async function select(session: PageSession, command: Extract<BrowserComma
     for (const [index, planned] of plan.keys.entries()) {
       if (index > 0 && left()) return keysLeft(found.page, action, { sent: index, of: plan.keys.length, held: heldAt.labels, want })
       const key: Key = plannedKey(planned)
-      const input: GuardedInput = { kind: 'keys', action: 'select', target: found.locator, key: planned.key }
       // What the select held as each key's change arrived is read at once, before the page can leave.
-      const sent = await deliver(session, call, input, undefined, async () => {
+      const sent = await deliver(session, call, { recipe: command.locator, locator: found.locator, action: 'press' }, undefined, async () => {
         await call.within(sendKey(session.page.keyboard, key))
         await settleSelect(session, watch, heldAt, call)
       })
-      const failure = await sentFailure(session, call, sent, { action, input, located: found.locator })
+      const failure = await sentFailure(session, call, sent, { action, located: found.locator, renamed: [[`press the key on ${describeLocator(command.locator)}`, action]] })
       if (failure !== undefined) return { ok: false, failure: index === 0 ? failure : typedSome(failure, index, plan.keys.length) }
     }
     if (left()) return keysLeft(found.page, action, { sent: plan.keys.length, of: plan.keys.length, held: heldAt.labels, want })

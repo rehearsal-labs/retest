@@ -15,16 +15,12 @@ import {
   declaredHere,
   filledIn,
   narrowedRun,
-  ofDriverInUse,
   readProofs,
   unconsulted,
 } from '../integration/engine-expectations.ts'
 
 // The rules of the per-engine expectations of tests/integration/engine-expectations.ts: a declared outcome is held
 // exactly, a declaration that stops holding fails, Chrome declares nothing, and a declaration that names no case fails.
-// The declarations here are of Retest's own drivers, so the switch is off for this file's process; the test of the
-// driver a declaration is of turns it on for itself.
-delete process.env['RETEST_DRIVER']
 
 const proofs = readProofs()
 const webKitFirst = { item: 1, title: "A failed navigation is told in WebKit's words." }
@@ -184,22 +180,6 @@ test('a declaration that names systems holds on those alone, and one that names 
   assert.deepEqual(home?.platforms, ['darwin'], "Home moves the caret on Windows, as Chrome's does")
   const nowhere = { engine: 'firefox', suite: 'browser-actions', case: ['a case'], reason: 'A reason.', documented: { item: 1, title: 'Typing is key by key, so a stopped fill names `keydown`.' }, platforms: [] }
   assert.deepEqual(declarationProblems([nowhere], readProofs()), ['firefox browser-actions › a case names no system it holds on; leave platforms out for every system.'])
-})
-
-test("a declaration holds only with its driver, so the old drivers' say nothing of a run on Playwright", () => {
-  const onPlaywright: SuiteDifference = { ...refused, driver: 'playwright' }
-  assert.equal(ofDriverInUse(refused), true)
-  assert.equal(ofDriverInUse(onPlaywright), false)
-  process.env['RETEST_DRIVER'] = 'playwright'
-  try {
-    assert.equal(ofDriverInUse(refused), false)
-    assert.equal(ofDriverInUse(onPlaywright), true)
-    assert.equal(check('webkit', chromeMessage)(), undefined, "the old driver's declaration is not in force on Playwright")
-    assert.equal(check('webkit', webKitMessage, [onPlaywright])(), onPlaywright)
-    assert.deepEqual(unconsulted([refused], 'browser-navigation', new Set()), [])
-  } finally {
-    delete process.env['RETEST_DRIVER']
-  }
 })
 
 test('a word in braces is the value the case passes, and one it does not pass fails by name', () => {

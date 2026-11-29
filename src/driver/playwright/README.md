@@ -17,11 +17,12 @@ Eight lanes fill the driver at once. Each lane changes its own file and nothing 
 | File | Lane | What it answers |
 | --- | --- | --- |
 | `finders.ts` | B1 looks and finders | How a recipe's step becomes a Playwright finder (`stepFinder`), frames (`frameScope`), shadow roots, whole-text matching (R9), the looks: `observe`, `observePage`, `readLook`. Element identity (`readElements`, `dispatchTo`) is added to the page class once it is built. |
-| `actions.ts` | B2 actions | `click`, `tap`, `hover`, `fill` of plain text, `check` and `uncheck`, the look for one match before an action (`awaitOneMatch`), and the hand-over every action shares (`deliver`). Beside it: `actions-keys.ts` (`press`, `select`), `actions-scroll.ts`, `actions-drag.ts`, `actions-files.ts` (`setInputFiles`), `actions-failures.ts` (the failures' words), `actions-world.ts` (reads apart from the page's scripts) and `actions-guard.ts` (the guard's one door, which lane B6 fills). |
+| `actions.ts` | B2 actions | `click`, `tap`, `hover`, `fill` of plain text, `check` and `uncheck`, the look for one match before an action (`awaitOneMatch`), and the hand-over every action shares (`deliver`). Beside it: `actions-keys.ts` (`press`, `select`), `actions-scroll.ts`, `actions-drag.ts`, `actions-files.ts` (`setInputFiles`), `actions-failures.ts` (the failures' words), and `actions-world.ts` (reads apart from the page's scripts). |
 | `page-events.ts` | B3 what the page opens | `armDialog`, `answerDialog`, `onUnwaitedDialog`, `armPopup`, `files` (file pickers and downloads), `setChooserFiles`, `close`, and the context's download setting (`eventContextOptions`). |
 | `network.ts` | B4 network and records | `addRoute`, `removeRoute`, `onRouteRefused`, `collectDiagnostics`, the proxy (`networkRefusal`). |
 | `capture.ts` | B5 pictures and layout | `screenshot`, `takePicture`, `observeLayout`. Live frames (`frameSource`) are added to the page class once they are built. |
 | `secrets.ts` | B6 secrets | A `fill` that carries a secret or is bound to origins (`isSecretFill`, `fillSecret`). |
+| `guard.ts`, `guard-source.ts` | B6 secrets | The guard on input (R7) every lane that sends input calls: `guardedInput`, and the page source it runs. |
 | `runtime.ts` | B7 browsers and state | The launch and the close (`startBrowser`, `PlaywrightBrowser`), contexts and their refusals (`runtimeRefusal`), emulation, saved state (`captureState`), navigation and its reports (`NavigationTracker`, `goto`, `history`), the page's text for host checks (`readPage`), the page's loss (`PageLoss`), disposal (`disposePage`). |
 | `electron.ts` | B8 Electron | What an Electron target gets on this driver (`electronRefusal`). The browser pool asks this file. |
 
@@ -99,6 +100,16 @@ moment, and its answer is checked against a schema. The function runs in the pag
 scripts could change what Retest reads; the old Chromium driver reads in a world of its own. Probe A1 says where a look
 can run apart from the page on each engine. While the main frame is opening another document, nothing is read.
 
+### The guard on input (R7)
+
+An init script puts the guard into every document and frame before the page's own scripts, and Retest reaches it only
+from Playwright's own world, through a finder registered with `contentScript: true` (`guard.ts`, probe A1). Typing that
+reaches a document nothing armed is stopped there, so every path that sends keys or text must call `guardedInput`, which
+arms the guard for the element, runs the Playwright call, and says what the guard stopped. The guard runs before
+Playwright's own check of where a press lands, which then sees nothing of a press the guard stopped and calls the click
+done; `guardedInput` tries such a press again while time is left, as Playwright would. The top of `guard.ts` says how to
+call it and what to do with its answer.
+
 ### What is kept shut (R1)
 
 No trace, HAR or video is ever started. `pw:` entries are taken out of `DEBUG`, with `-pw:*` added, and `PWDEBUG` is
@@ -120,7 +131,9 @@ The actions lane's own rules, beside the conventions above:
 - Retest reads what an action needs of the page through a selector engine Playwright runs in its own utility world
   (`actions-world.ts`), registered when the library loads, before any page opens: Playwright gives a document only the
   engines registered when it first queries it. Nothing of it runs in the page's own world.
-- Every input goes through `guardedInput` (`actions-guard.ts`), the one place lane B6's guard is armed and read.
+- Every click, tap, hover, fill and key goes through lane B6's `guardedInput` (`guard.ts`), which also tries a press
+  another element took again. A drag, a wheel, a mouse moved to a point of the page and files go as they are: the guard
+  takes none of them.
 - How far input got is read from Playwright's call log of the action (`input-state.ts`), pinned by
   `tests/integration/driver-playwright-actions-input-signs.test.ts`. A key or a wheel sent through Playwright's keyboard
   or mouse keeps no call log, so it counts as unknown once handed over.

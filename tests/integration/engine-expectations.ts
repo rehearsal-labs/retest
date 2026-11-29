@@ -1,4 +1,5 @@
 import type { TestContext } from 'node:test'
+import type { WebDriverName } from '../../src/driver/choice.ts'
 import type { Anchor, ConformanceCase, Declared, Fact } from '../conformance/cases.ts'
 import type { EngineName } from './engines.ts'
 import assert from 'node:assert/strict'
@@ -48,21 +49,20 @@ export type Declaration = {
    */
   readonly platforms?: readonly NodeJS.Platform[]
   /**
-   * The driver whose outcome this is: `playwright` for the Playwright driver, absent for Retest's own drivers. A
-   * declaration holds only with its driver, so the old drivers' declarations say nothing of a run on Playwright, which
-   * is held to Chrome's outcome on Playwright unless it declares its own.
+   * The drivers the engine ends the case otherwise on, for a difference that is a limit of one driver, as a dialog
+   * Retest's own Firefox driver cannot answer is; every driver when absent. Elsewhere the case is held to Chrome's
+   * outcome, as any undeclared case is.
    */
-  readonly driver?: 'playwright'
+  readonly drivers?: readonly WebDriverName[]
 }
 
 /**
- * Whether a declaration is of the driver in use: `RETEST_DRIVER=playwright` for one that names `playwright`, Retest's
- * own drivers for one that names none.
+ * Whether a declaration holds on the driver this run drives its engines with.
  *
- * @example ofDriverInUse({ driver: 'playwright' }) // true with RETEST_DRIVER=playwright
+ * @example declaredOnDriver({ drivers: ['retest'] }, 'playwright') // false
  */
-export function ofDriverInUse(declaration: Pick<Declaration, 'driver'>): boolean {
-  return (declaration.driver === 'playwright') === drivenByPlaywright()
+export function declaredOnDriver(declaration: Pick<Declaration, 'drivers'>, driver: WebDriverName = drivenByPlaywright() ? 'playwright' : 'retest'): boolean {
+  return declaration.drivers === undefined || declaration.drivers.includes(driver)
 }
 
 /**
@@ -219,7 +219,7 @@ export function conformanceExpectation(
   engine: string,
   testCase: { readonly id: string; readonly outcome: Declared; readonly facts?: readonly Fact[] },
 ): { readonly outcome: Declared; readonly facts: readonly Fact[]; readonly declaration?: ConformanceDifference } {
-  const declaration = declarations.find((each) => each.engine === engine && each.case === testCase.id && declaredHere(each) && ofDriverInUse(each))
+  const declaration = declarations.find((each) => each.engine === engine && each.case === testCase.id && declaredHere(each) && declaredOnDriver(each))
   if (declaration === undefined) return { outcome: testCase.outcome, facts: testCase.facts ?? [] }
   // The judge compares the literal text separately, using the assertion count of the failing event.
   const { message: _message, ...outcome } = declaration.outcome
@@ -275,7 +275,7 @@ export type OutcomeCheck<Observed extends DeclaredValue> = {
  * @example assertCaseOutcome(suiteDifferences, { engine: 'firefox', suite: 'browser-navigation', fullName, observed, chrome })
  */
 export function assertCaseOutcome<Observed extends DeclaredValue>(declarations: readonly SuiteDifference[], check: OutcomeCheck<Observed>): SuiteDifference | undefined {
-  const declaration = declarations.find((each) => each.engine === check.engine && each.suite === check.suite && caseName(each) === check.fullName && declaredHere(each) && ofDriverInUse(each))
+  const declaration = declarations.find((each) => each.engine === check.engine && each.suite === check.suite && caseName(each) === check.fullName && declaredHere(each) && declaredOnDriver(each))
   if (declaration === undefined) {
     assert.deepStrictEqual(check.observed, check.chrome)
     return undefined
@@ -298,7 +298,7 @@ export function assertCaseOutcome<Observed extends DeclaredValue>(declarations: 
  * @example unconsulted(suiteDifferences, 'browser-navigation', new Set()) // ['firefox: an address nobody answers …', …]
  */
 export function unconsulted(declarations: readonly SuiteDifference[], suite: SharedSuite, consulted: ReadonlySet<string>): string[] {
-  return declarations.filter((each) => each.suite === suite && ofDriverInUse(each) && !consulted.has(caseName(each))).map((each) => `${each.engine}: ${caseName(each)}`)
+  return declarations.filter((each) => each.suite === suite && !consulted.has(caseName(each))).map((each) => `${each.engine}: ${caseName(each)}`)
 }
 
 /**

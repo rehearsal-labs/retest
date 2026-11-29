@@ -4,14 +4,13 @@ import type { DragThrough } from '../../protocol/drag.ts'
 import type { Failure } from '../../protocol/failures.ts'
 import type { LocatorRecipe } from '../../protocol/locator.ts'
 import type { PageFacts } from '../../protocol/page-facts.ts'
-import type { GuardedInput } from './actions-guard.ts'
 import type { Call } from './call.ts'
 import type { Located } from './locators.ts'
 import type { PageSession } from './session.ts'
 import { defaultDragSteps, dragProblem } from '../../protocol/drag.ts'
 import { describeLocator } from '../../protocol/locator.ts'
-import { awaitReady, coveringOf, deliver, endWatch, nextPause, startWatch, thrownFailure } from './actions.ts'
-import { guardFailure, lastFailedCheck } from './actions-failures.ts'
+import { awaitReady, coveringOf, deliver, deliverUnguarded, endWatch, nextPause, startWatch, thrownFailure } from './actions.ts'
+import { lastFailedCheck } from './actions-failures.ts'
 import { DeadlineReached } from './call.ts'
 import { readLook } from './finders.ts'
 import { callLog } from './input-state.ts'
@@ -41,17 +40,14 @@ export async function dragTo(session: PageSession, command: Extract<BrowserComma
   const clear = await awaitReady(session, to.locator, action, { enabled: false, editable: false, hit: true, focus: false }, call, { role: 'target', named: target })
   if (!clear.ok) return clear
   const watch = await startWatch(from.locator, call)
-  const input: GuardedInput = { kind: 'pointer', action: 'dragTo', target: from.locator }
-  const sent = await deliver(session, call, input, 'dragTo', (limits) => from.locator.dragTo(to.locator, { ...limits, steps: command.steps ?? defaultDragSteps }))
+  // The guard on input takes no drag, a press at one element and a release at another, so a drag goes as it is.
+  const sent = await deliverUnguarded(session, call, 'dragTo', (limits) => from.locator.dragTo(to.locator, { ...limits, steps: command.steps ?? defaultDragSteps }))
   const heard = await endWatch(session, watch)
-  const through: DragThrough = (sent.reading.dragEvents ?? heard.dragStarted) ? 'drag-events' : 'mouse'
-  const stopped = guardFailure(action, input, sent.reading, sent.sent.ok)
-  if (sent.sent.ok && stopped === undefined) return { ok: true, kind: 'dragTo', through, page: ends.page }
-  if (call.inputSent && session.lost() === undefined) await letGo(session, through)
-  if (stopped !== undefined) return { ok: false, failure: stopped }
-  if (sent.sent.ok) return { ok: true, kind: 'dragTo', through, page: ends.page }
-  const error = sent.sent.error
-  const after = call.inputSent ? await afterPress(session, error, { action, target, through, to }) : undefined
+  const through: DragThrough = heard.dragStarted ? 'drag-events' : 'mouse'
+  if (sent.ok) return { ok: true, kind: 'dragTo', through, page: ends.page }
+  const cancelled = call.inputSent && session.lost() === undefined ? await letGo(session, call, through) : false
+  const error = sent.error
+  const after = call.inputSent ? await afterPress(session, error, { action, target, cancelled, through, to }) : undefined
   if (after !== undefined) return { ok: false, failure: after }
   const failure = await thrownFailure(session, call, error, action, from.locator, { role: 'source', named: source })
   return { ok: false, failure: call.inputSent ? { ...failure, details: { ...failure.details, through, inputSent: true } } : failure }
@@ -92,12 +88,12 @@ async function awaitBoth(session: PageSession, { from, to }: Ends, command: { re
 }
 
 // The failure of a drag whose press went and whose drop did not: the target covered, or gone, when Retest was to drop.
-async function afterPress(session: PageSession, error: unknown, { action, target, through, to }: { readonly action: string; readonly target: string; readonly through: DragThrough; readonly to: Extract<Located, { ok: true }> }): Promise<Failure | undefined> {
+async function afterPress(session: PageSession, error: unknown, { action, target, cancelled, through, to }: { readonly action: string; readonly target: string; readonly cancelled: boolean; readonly through: DragThrough; readonly to: Extract<Located, { ok: true }> }): Promise<Failure | undefined> {
   const lines = callLog(error)
   const pressed = lines.lastIndexOf('move and down action done')
   if (pressed < 0) return undefined
   const rest = lines.slice(pressed + 1)
-  const letGoSaid = through === 'drag-events' ? 'Retest cancelled the drag, so nothing was dropped.' : 'Retest released the mouse where the moves ended, and the page may have taken that as a drop.'
+  const letGoSaid = cancelled ? 'Retest cancelled the drag, so nothing was dropped.' : 'Retest released the mouse where the moves ended, and the page may have taken that as a drop.'
   if (lastFailedCheck(rest) === 'hit-target') {
     const covering = await coveringOf(to.locator)
     if (covering !== null) {
@@ -127,14 +123,19 @@ async function targetGone(to: Extract<Located, { ok: true }>): Promise<boolean> 
   }
 }
 
-// Lets the mouse button go after a drag that pressed and did not drop: an HTML drag is cancelled first, so it drops
-// nothing. Both are input of their own, sent so the page takes input again; a page that does not answer is let be.
-async function letGo(session: PageSession, through: DragThrough): Promise<void> {
-  const keyboard = session.page.keyboard
-  const mouse = session.page.mouse
+// Lets the mouse button go after a drag that pressed and did not drop, so the page takes input again: an HTML drag is
+// cancelled first with Escape, a key for the page's keyboard sent through the guard on input, so it drops nothing, then
+// the button is let go where the mouse stands. Both are input of their own. A page that does not answer is let be.
+// Says whether the drag was cancelled.
+async function letGo(session: PageSession, call: Call, through: DragThrough): Promise<boolean> {
+  let cancelled = false
   const release = async (): Promise<void> => {
-    if (through === 'drag-events') await keyboard.press('Escape')
-    await mouse.up()
+    if (through === 'drag-events') {
+      const sent = await deliver(session, call, { recipe: undefined, locator: undefined, action: 'press' }, undefined, () => session.page.keyboard.press('Escape'))
+      cancelled = sent.ok
+    }
+    await session.page.mouse.up()
   }
   await Promise.race([release().catch(() => undefined), new Promise((resolve) => setTimeout(resolve, 1000).unref())])
+  return cancelled
 }

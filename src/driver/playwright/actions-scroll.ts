@@ -1,13 +1,12 @@
 import type { BrowserCommand } from '../../browser/contract.ts'
 import type { CommandResult } from '../../protocol/commands.ts'
 import type { Failure } from '../../protocol/failures.ts'
-import type { GuardedInput } from './actions-guard.ts'
 import type { Call } from './call.ts'
 import type { PageSession } from './session.ts'
 import { wheelDelta, wheelUnits } from '../../browser/wheel-delta.ts'
 import { describeLocator } from '../../protocol/locator.ts'
 import { scrollProblem } from '../../protocol/scroll-delta.ts'
-import { deliver, findOne, nextPause, pageFactsNow, readPageView, sentFailure } from './actions.ts'
+import { deliver, deliverUnguarded, findOne, nextPause, pageFactsNow, readPageView, sentFailure } from './actions.ts'
 import { stillOpening } from './actions-failures.ts'
 
 // Scroll: one turn of the mouse wheel, at the centre of the element, or of the viewport without one. The mouse first
@@ -26,9 +25,9 @@ export async function scroll(session: PageSession, command: Extract<BrowserComma
   const action = `scroll ${describeLocator(command.locator)}`
   const found = await findOne(session, command.locator, 'scroll', call)
   if (!found.ok) return found
-  const input: GuardedInput = { kind: 'pointer', action: 'hover', target: found.locator }
-  const moved = await deliver(session, call, input, 'hover', (limits) => found.locator.hover(limits))
-  const notMoved = await sentFailure(session, call, moved, { action, input, located: found.locator })
+  const moved = await deliver(session, call, { recipe: command.locator, locator: found.locator, action: 'hover' }, 'hover', (limits) => found.locator.hover(limits))
+  const hovered = `hover ${describeLocator(command.locator)}`
+  const notMoved = await sentFailure(session, call, moved, { action, located: found.locator, renamed: [[hovered, action]] })
   if (notMoved !== undefined) return { ok: false, failure: notMoved }
   const failure = await turnWheel(session, command, call, action)
   return failure === undefined ? { ok: true, kind: 'scroll', page: found.page } : { ok: false, failure }
@@ -44,9 +43,9 @@ async function scrollPage(session: PageSession, command: Extract<BrowserCommand,
     await call.pause(nextPause(attempt))
   }
   const view = await readPageView(session, call)
-  const input: GuardedInput = { kind: 'pointer', action: 'hover', target: session.page.locator(':root') }
-  const moved = await deliver(session, call, input, undefined, () => call.within(session.page.mouse.move(view.centre.x, view.centre.y)))
-  const notMoved = await sentFailure(session, call, moved, { action, input, located: undefined })
+  // The guard on input takes a mouse that moves onto an element; one that moves to a point of the page is sent as it is.
+  const moved = await deliverUnguarded(session, call, undefined, () => call.within(session.page.mouse.move(view.centre.x, view.centre.y)))
+  const notMoved = await sentFailure(session, call, moved, { action, located: undefined })
   if (notMoved !== undefined) return { ok: false, failure: notMoved }
   const page = await pageFactsNow(session, call)
   const failure = await turnWheel(session, command, call, action)
@@ -57,9 +56,9 @@ async function scrollPage(session: PageSession, command: Extract<BrowserCommand,
 async function turnWheel(session: PageSession, command: { readonly x: number; readonly y: number }, call: Call, action: string): Promise<Failure | undefined> {
   const view = await readPageView(session, call)
   const delta = wheelDelta({ x: command.x, y: command.y }, view.scale, unitsOf(session))
-  const input: GuardedInput = { kind: 'pointer', action: 'hover', target: session.page.locator(':root') }
-  const sent = await deliver(session, call, input, undefined, () => call.within(session.page.mouse.wheel(delta.x, delta.y)))
-  return sentFailure(session, call, sent, { action, input, located: undefined })
+  // The guard on input takes no wheel, so the wheel goes as it is, once the mouse is on the element.
+  const sent = await deliverUnguarded(session, call, undefined, () => call.within(session.page.mouse.wheel(delta.x, delta.y)))
+  return sentFailure(session, call, sent, { action, located: undefined })
 }
 
 // How the browser reads a wheel's distance. Only Chromium's builds differ, by their version.

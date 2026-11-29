@@ -562,7 +562,7 @@ export type EventBody =
             fps: number
             width: number
             height: number
-            codec: 'h264' | 'vp8'
+            codec: 'h264' | 'vp8' | 'vp9'
             container: 'mp4' | 'webm'
             route: 'decoded' | 'encoded'
             keepFrames: boolean
@@ -1143,7 +1143,7 @@ export const retestEventSchema: Schema<RetestEvent> = s.discriminatedUnion('type
     fps: s.number({ integer: true, min: 1 }),
     width: s.number({ integer: true, min: 1 }),
     height: s.number({ integer: true, min: 1 }),
-    codec: s.enum(['h264', 'vp8']),
+    codec: s.enum(['h264', 'vp8', 'vp9']),
     container: s.enum(['mp4', 'webm']),
     route: s.enum(['decoded', 'encoded']),
     keepFrames: s.boolean(),

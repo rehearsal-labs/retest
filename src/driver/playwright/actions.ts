@@ -4,24 +4,24 @@ import type { Failure } from '../../protocol/failures.ts'
 import type { EmptyStep, LocatorRecipe } from '../../protocol/locator.ts'
 import type { PageFacts } from '../../protocol/page-facts.ts'
 import type { Schema } from '../../protocol/schema.ts'
-import type { Guarded, GuardedInput } from './actions-guard.ts'
 import type { Check } from './actions-failures.ts'
 import type { ActionRead, ReadinessAsk } from './actions-world.ts'
 import type { Call, CallLimits } from './call.ts'
 import type { InputAction } from './input-state.ts'
 import type { Locator } from './library.ts'
+import type { GuardTarget } from './guard.ts'
 import type { Located } from './locators.ts'
 import type { PageSession } from './session.ts'
 import { randomUUID } from 'node:crypto'
 import { pageFactsOf } from '../../browser/document-facts.ts'
 import { describeEmptyStep, describeLocator } from '../../protocol/locator.ts'
 import { s } from '../../protocol/schema.ts'
-import { guardFailure, lastFailedCheck, notReady, unfit } from './actions-failures.ts'
-import { guardedInput } from './actions-guard.ts'
+import { lastFailedCheck, notReady, unfit } from './actions-failures.ts'
 import { labelOf, readInPlaywrightWorld } from './actions-world.ts'
 import { DeadlineReached } from './call.ts'
 import { connectionEnded, failureFromPlaywright, isTimeout } from './errors.ts'
 import { readLook } from './finders.ts'
+import { guardedInput } from './guard.ts'
 import { callLog, InputMayHaveGone } from './input-state.ts'
 import { locate } from './locators.ts'
 
@@ -36,7 +36,8 @@ import { locate } from './locators.ts'
 // enabled and keeps the focus (R7), and the kind of element check and select take. Then it hands the action to
 // Playwright with no `force`, the time that is left as Playwright's `timeout`, and a signal that fires when the runner
 // stops the command or the page is lost, and Playwright's own wait for the element runs inside that time. Every input
-// goes through `guardedInput`, the guard's one door (actions-guard.ts). How far input got is read from Playwright's call
+// goes through `guardedInput`, lane B6's guard on input (guard.ts), but a drag, a wheel and files, which it does not
+// take. How far input got is read from Playwright's call
 // log (input-state.ts, R4). No action is ever sent by a script in the page: no `dispatchEvent`, no `evaluate` that
 // clicks or sets a value, and never Playwright's `check()`, which clicks again on its own (decision D47).
 
@@ -82,7 +83,7 @@ const unfitSchema = s.object({
 })
 const fitFillSchema = s.union([s.object({ status: s.literal('ok') }), unfitSchema])
 
-const selectTextSchema = s.union([s.object({ ok: s.literal(true) }), s.object({ ok: s.literal(false), focus: s.nullable(s.string()) })])
+const selectTextSchema = s.object({ selected: s.boolean() })
 
 /**
  * `fill` of plain text: the field's text replaced with the value, put in at once by the browser's own input, as
@@ -101,20 +102,15 @@ export async function fill(session: PageSession, command: ResolvedFill, call: Ca
   if (fit.status === 'unsupported') return { ok: false, failure: unfit(action, 'fill', fit) }
   const ready = await awaitReady(session, found.locator, action, { enabled: true, editable: true, hit: true, focus: true }, call)
   if (!ready.ok) return ready
+  // A field the page took the focus from as it took it is left as it is: the guard stops the text that would land on
+  // the element that holds the focus now.
   const selected = await readOrNothing(found.locator, { read: 'select-text' }, selectTextSchema, call)
   if (selected === undefined) return { ok: false, failure: notReady(action, 'attached', null, call.deadline.budgetMs) }
-  if (!selected.ok) return { ok: false, failure: focusLeft(action, selected.focus) }
-  const input: GuardedInput = { kind: 'text', action: 'fill', target: found.locator }
   const keyboard = session.page.keyboard
-  const sent = await deliver(session, call, input, undefined, () => call.within(command.value === '' ? keyboard.press('Delete') : keyboard.insertText(command.value)))
-  const failure = await sentFailure(session, call, sent, { action, input, located: found.locator })
+  const target: GuardTarget = { recipe: command.locator, locator: found.locator, action: 'fill' }
+  const sent = await deliver(session, call, target, undefined, () => call.within(command.value === '' ? keyboard.press('Delete') : keyboard.insertText(command.value)))
+  const failure = await sentFailure(session, call, sent, { action, located: found.locator })
   return failure === undefined ? { ok: true, kind: 'fill', page: found.page } : { ok: false, failure }
-}
-
-/** The failure for a field the page took the focus from as Retest focused it, before any text went. */
-export function focusLeft(action: string, focus: string | null): Failure {
-  const moved = focus === null ? 'the keyboard focus left it' : `the keyboard focus moved to another element, ${focus},`
-  return { class: 'not_actionable', message: `Could not ${action}: ${moved} before Retest typed. Retest typed nothing.`, details: { check: 'focused', focus, inputSent: false } }
 }
 
 const fitCheckSchema = s.union([s.object({ status: s.literal('ok'), via: s.optional(s.literal('label')) }), s.object({ status: s.literal('unchanged') }), unfitSchema])
@@ -138,7 +134,7 @@ export async function check(session: PageSession, command: Extract<BrowserComman
   const via = fit.via
   const touch = await touchScreen(session, call)
   const clicked = via === 'label' ? labelOf(found.locator) : found.locator
-  const failure = await pointerInput(session, call, { action: touch ? 'tap' : 'click', locator: clicked, recipe: command.locator, described: action, guarded: kind })
+  const failure = await pointerInput(session, call, { action: touch ? 'tap' : 'click', locator: clicked, recipe: command.locator, described: action })
   if (failure !== undefined) return { ok: false, failure }
   const stayed = await awaitChecked(found.locator, wanted, call)
   if (stayed !== undefined) {
@@ -220,29 +216,36 @@ type PointerInput = {
   readonly recipe: LocatorRecipe
   /** The command as failures name it, when it is not the action itself, as "check getByLabel('Agree')". */
   readonly described?: string
-  /** The action the guard is armed for, when it is not the Playwright action, as `check`. */
-  readonly guarded?: 'check' | 'uncheck'
 }
 
 /**
- * Sends one click, tap or hover through the guard to Playwright, and gives the failure, or undefined when it went.
+ * Sends one click, tap or hover through the guard to Playwright, and gives the failure, or undefined when it went. The
+ * guard tries a press another element took again itself, inside the call's time (lane B6), so nothing here does.
  */
-export async function pointerInput(session: PageSession, call: Call, { action, locator, recipe, described, guarded }: PointerInput): Promise<Failure | undefined> {
-  const named = described ?? `${action} ${describeLocator(recipe)}`
-  const input: GuardedInput = { kind: 'pointer', action: guarded ?? action, target: locator }
-  const sent = await deliver(session, call, input, action, (limits) => (action === 'click' ? locator.click(limits) : action === 'tap' ? locator.tap(limits) : locator.hover(limits)))
-  return sentFailure(session, call, sent, { action: named, input, located: locator })
+export async function pointerInput(session: PageSession, call: Call, { action, locator, recipe, described }: PointerInput): Promise<Failure | undefined> {
+  const own = `${action} ${describeLocator(recipe)}`
+  const named = described ?? own
+  const renamed: readonly (readonly [string, string])[] = named === own ? [] : [[own, named]]
+  const sent = await deliver(session, call, { recipe, locator, action }, action, (limits) => (action === 'click' ? locator.click(limits) : action === 'tap' ? locator.tap(limits) : locator.hover(limits)))
+  return sentFailure(session, call, sent, { action: named, located: locator, renamed })
 }
 
+/** How one input went: done, refused by the guard with the command's failure, or thrown by Playwright. */
+export type Delivered<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly failure: Failure } | { readonly ok: false; readonly error: unknown }
+
 /**
- * Hands one input to Playwright through the guard: within the time left, with a signal that fires when the runner stops
- * the command or the page is lost, and inside `delivering`, so a navigation it starts is the command's. `action` is the
- * Playwright action whose call log tells how far input got (R4); without one, input handed over counts as unknown.
+ * Hands one input to Playwright through the guard on input (`guardedInput`, lane B6): within the time left, with a
+ * signal that fires when the runner stops the command or the page is lost, and inside `delivering`, so a navigation it
+ * starts is the command's. `action` is the Playwright action whose call log tells how far input got (R4); without one,
+ * input handed over counts as unknown. The guard's record of what it stopped has no place on the step's record yet.
  */
-export async function deliver<T>(session: PageSession, call: Call, input: GuardedInput, action: InputAction | undefined, send: (limits: CallLimits) => Promise<T>): Promise<Guarded<T>> {
+export async function deliver<T>(session: PageSession, call: Call, target: GuardTarget, action: InputAction | undefined, send: (limits: CallLimits) => Promise<T>): Promise<Delivered<T>> {
   const loss = watchLoss(session)
   try {
-    return await guardedInput(session, input, call, () => call.handOver((limits) => session.navigation.delivering(call.commandToken, () => loss.sending(send, limits)), action))
+    const sent = await guardedInput(session, call, target, () => call.handOver((limits) => session.navigation.delivering(call.commandToken, () => loss.sending(send, limits)), action))
+    return sent.ok ? { ok: true, value: sent.value } : { ok: false, failure: sent.failure }
+  } catch (error) {
+    return { ok: false, error }
   } finally {
     loss.stop()
   }
@@ -251,7 +254,7 @@ export async function deliver<T>(session: PageSession, call: Call, input: Guarde
 /**
  * Hands input that goes through no guard to Playwright, as `deliver` does: files given to an input.
  */
-export async function deliverUnguarded<T>(session: PageSession, call: Call, action: InputAction, send: (limits: CallLimits) => Promise<T>): Promise<{ readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: unknown }> {
+export async function deliverUnguarded<T>(session: PageSession, call: Call, action: InputAction | undefined, send: (limits: CallLimits) => Promise<T>): Promise<{ readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: unknown }> {
   const loss = watchLoss(session)
   try {
     return { ok: true, value: await call.handOver((limits) => session.navigation.delivering(call.commandToken, () => loss.sending(send, limits)), action) }
@@ -297,18 +300,21 @@ function watchLoss(session: PageSession): { sending<T>(send: (limits: CallLimits
   }
 }
 
-/** How a failure names what went: the command as failures name it, the input, and the element it went to. */
-export type Sending = { readonly action: string; readonly input: GuardedInput; readonly located: Locator | undefined }
+/**
+ * How a failure names what went: the command as failures name it, and the element it went to. `renamed` holds each
+ * phrase the guard names the command by, with the command's own, as "the key on X" and "Enter on X".
+ */
+export type Sending = { readonly action: string; readonly located: Locator | undefined; readonly renamed?: readonly (readonly [string, string])[] }
 
 /**
- * The failure of one guarded input, or undefined when it went: what the guard stopped, then a lost page, then a check
- * Playwright's wait gave up on before any input, named as Retest names it, then whatever else Playwright said.
+ * The failure of one input, or undefined when it went: the guard's refusal, in the command's own words, then a lost
+ * page, then a check Playwright's wait gave up on before any input, named as Retest names it, then whatever else
+ * Playwright said.
  */
-export async function sentFailure<T>(session: PageSession, call: Call, sent: Guarded<T>, { action, input, located }: Sending): Promise<Failure | undefined> {
-  const stopped = guardFailure(action, input, sent.reading, sent.sent.ok)
-  if (stopped !== undefined) return stopped
-  if (sent.sent.ok) return undefined
-  return thrownFailure(session, call, sent.sent.error, action, located)
+export async function sentFailure<T>(session: PageSession, call: Call, sent: Delivered<T>, { action, located, renamed }: Sending): Promise<Failure | undefined> {
+  if (sent.ok) return undefined
+  if ('failure' in sent) return renamed === undefined ? sent.failure : { ...sent.failure, message: renamed.reduce((message, [said, own]) => message.replaceAll(said, own), sent.failure.message) }
+  return thrownFailure(session, call, sent.error, action, located)
 }
 
 /**
