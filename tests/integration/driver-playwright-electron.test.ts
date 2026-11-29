@@ -372,7 +372,6 @@ test('a first window in a session of its own refuses a wait for its downloads by
   const downloads = join(folder, 'downloads')
   mkdirSync(downloads)
   const page = await app.newPage({ downloads }, defaultTimeouts.setup)
-  t.diagnostic(`log: ${readFileSync(join(folder, 'electron.log'), 'utf8')}`)
   assert.equal(page.files?.downloadsRefused?.message, "The first window of the Electron app desk is in a session of its own, as a partition makes, and Retest sets where downloads go only in the app's default session, so it waited for none.")
 })
 
