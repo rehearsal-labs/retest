@@ -304,8 +304,9 @@ test('a download a script starts from a blob is saved too, under a name a file c
   const events: EventBody[] = []
   const files = attemptFiles(page, folder, events, folder)
   const signal = new AbortController().signal
-  // Playwright's WebKit suggests the name with an underscore for its space; the page suggested "tasks report.csv".
-  const webKitName = drivenByPlaywright() && engineUnderTest().name === 'webkit'
+  // Playwright's WebKit on Linux suggests the name with an underscore for its space; the page suggested "tasks report.csv",
+  // which WebKit on macOS keeps.
+  const webKitName = drivenByPlaywright() && engineUnderTest().name === 'webkit' && process.platform === 'linux'
   for (const expected of webKitName ? ['tasks_report.csv', 'tasks_report-2.csv'] : ['tasks-report.csv', 'tasks-report-2.csv']) {
     const waiting = files.download('web', { timeoutMs: defaultTimeouts.action, signal })
     assertOk(await click(page, 'export-script'))
