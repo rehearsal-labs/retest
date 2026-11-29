@@ -2,6 +2,8 @@ import type { BrowserCommand, ChooserArm, FilesCapability, NewPageOptions, PageD
 import type { DialogArming, DialogReply, UnwaitedDialog } from '../../browser/dialogs.ts'
 import type { PopupArming, PopupWaitOptions } from '../../browser/popups.ts'
 import type { CommandResult } from '../../protocol/commands.ts'
+import type { DialogType } from '../../protocol/dialogs.ts'
+import type { Failure } from '../../protocol/failures.ts'
 import type { Call } from './call.ts'
 import type { Dialog, Download, FileChooser, Page } from './library.ts'
 import type { PageSession } from './session.ts'
@@ -44,6 +46,17 @@ async function boundedRead(reading: Promise<unknown>, timeoutMs: number): Promis
   }
 }
 
+/**
+ * A command's timeout while a dialog another page of the test was given is open: on Chromium and WebKit a page shares
+ * its process with the pages it opens to its own site, and a dialog in one holds them all, so the timeout says which.
+ *
+ * @example withDialogElsewhere(timedOut, 'alert').details?.['dialogElsewhere'] // 'alert'
+ */
+export function withDialogElsewhere(failure: Failure, type: DialogType): Failure {
+  const message = `${failure.message} Another page of this test shows ${type === 'alert' ? 'an' : 'a'} ${type} dialog it was given, which holds this page too while it is open. Answer that dialog first.`
+  return { ...failure, message, details: { ...failure.details, dialogElsewhere: type } }
+}
+
 /** What the page's context is opened with for this lane: downloads saved only when the page has a folder for them. */
 export function eventContextOptions(options: NewPageOptions): { readonly acceptDownloads: boolean } {
   return { acceptDownloads: options.downloads !== undefined }
@@ -52,8 +65,8 @@ export function eventContextOptions(options: NewPageOptions): { readonly acceptD
 /**
  * What the events of one page need besides its session: whether it is a page Retest opened in a context of its own,
  * which tells of its context's downloads, or a popup; the folder downloads are saved in; how a popup becomes a page of
- * its own; where the browser's log is; and how the browser's loss is heard. `seen` holds every page of the context that
- * has been set up, shared by a page and its popups.
+ * its own; where the browser's log is; and how the browser's loss is heard. `context` is what a page and its popups
+ * share.
  */
 export type PageEventsOptions = {
   readonly kind: 'page' | 'popup'
@@ -61,7 +74,19 @@ export type PageEventsOptions = {
   readonly openPopup: (popup: Page) => WebSession
   readonly note: ((line: string) => void) | undefined
   readonly onBrowserLost: (listener: (reason: string) => void) => () => void
-  readonly seen: WeakSet<Page>
+  readonly context: ContextEvents
+}
+
+/**
+ * What the pages of one browser context share: every page of it that has been set up, and the dialogs of each, since a
+ * dialog one of them shows can hold the others, as it does on Chromium and WebKit for the pages a page opens to its
+ * own site, which share its process.
+ */
+export type ContextEvents = { readonly seen: WeakSet<Page>; readonly dialogs: Set<PageDialogs> }
+
+/** What a page Retest opened shares with the popups it and they open. */
+export function contextEvents(): ContextEvents {
+  return { seen: new WeakSet<Page>(), dialogs: new Set<PageDialogs>() }
 }
 
 /** One command as this lane wraps it: the command, as failures name it, and its call. */
@@ -77,6 +102,7 @@ export class PageEvents {
   readonly #downloads: Listeners<PageDownload>
   readonly #folder: string | undefined
   readonly #stops: (() => void)[] = []
+  readonly #context: ContextEvents
   #browserLost: string | undefined
 
   constructor(session: PageSession, options: PageEventsOptions) {
@@ -84,7 +110,10 @@ export class PageEvents {
     this.#dialogs = new PageDialogs(session.onListenerError)
     this.#downloads = new Listeners(session.onListenerError)
     const { page, context } = session
-    options.seen.add(page)
+    this.#context = options.context
+    options.context.seen.add(page)
+    options.context.dialogs.add(this.#dialogs)
+    this.#stops.push(() => options.context.dialogs.delete(this.#dialogs))
     const dialog = (opened: Dialog): void => this.#dialogs.opened(opened)
     const chooser = (opened: FileChooser): void => this.#choosers.opened(opened)
     page.on('dialog', dialog)
@@ -115,7 +144,7 @@ export class PageEvents {
     // the moment before that popup is set up, which Playwright would otherwise answer by itself.
     const unseen = (opened: Dialog): void => {
       const from = opened.page()
-      if (from !== null && options.seen.has(from)) return
+      if (from !== null && options.context.seen.has(from)) return
       this.#dialogs.forward(answerUnseen(opened))
     }
     context.on('dialog', unseen)
@@ -162,6 +191,8 @@ export class PageEvents {
       const failure = result.failure.class === 'timeout' ? withKeptPage(result.failure) : keptByBeforeunload(described, call.inputSent)
       return { ok: false, failure }
     }
+    const elsewhere = result.ok || result.failure.class !== 'timeout' ? undefined : this.#heldElsewhere()
+    if (!result.ok && elsewhere !== undefined) return { ok: false, failure: withDialogElsewhere(result.failure, elsewhere) }
     return result
   }
 
@@ -221,6 +252,16 @@ export class PageEvents {
       if (this.#dialogs.open !== undefined || this.#session.lost() !== undefined) return
       await boundedRead(this.#session.page.title(), heardOutReadMs)
     }
+  }
+
+  // A dialog another page of the context was given and has not answered, which can hold this page too.
+  #heldElsewhere(): DialogType | undefined {
+    for (const dialogs of this.#context.dialogs) {
+      if (dialogs === this.#dialogs) continue
+      const held = dialogs.held
+      if (held !== undefined) return held.type
+    }
+    return undefined
   }
 
   #lost(reason: string): void {

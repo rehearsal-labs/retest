@@ -242,6 +242,8 @@ for (const { engine, label } of engines) {
     const { value: look, ms } = await timed(page.execute({ kind: 'observe', locator: { by: 'testId', value: 'status' } }, 3000))
     t.diagnostic(`with the popup's alert open, a look at its opener ${look.ok ? 'answered' : `failed ${look.failure.class}`} in ${Math.round(ms)} ms`)
     assert.ok(ms < 4500, `the look ended within its time, took ${ms} ms`)
+    // Where the popup shares its opener's process, the alert holds the opener too, and its timeout says which dialog.
+    if (!look.ok) assert.deepEqual([look.failure.class, look.failure.details?.['dialogElsewhere']], ['timeout', 'alert'])
     assert.deepEqual(await popup.page.answerDialog(wait.dialog.id, { accept: true }, defaultTimeouts.action), { ok: true })
     assertOk(await within(clicking, defaultTimeouts.action, 'the click did not finish once the alert was answered'))
     assert.equal((await observe(popup.page, 'said')).text, 'Answered')

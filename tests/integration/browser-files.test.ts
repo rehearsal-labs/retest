@@ -65,6 +65,12 @@ function closedPickerHeard(input: string): string {
   return drivenByPlaywright() && engineUnderTest().name !== 'firefox' ? '' : `${input} cancel\n`
 }
 
+// What the page hears as a picker opens: Playwright's Firefox closes each picker as it opens, so on the Playwright driver
+// a Firefox page hears `cancel` before the files arrive, as on Retest's own Firefox driver.
+function pickerOpenHeard(input: string): string {
+  return drivenByPlaywright() && engineUnderTest().name === 'firefox' ? `${input} cancel\n` : ''
+}
+
 async function writeReport(t: TestContext, name = 'report.pdf', bytes: Buffer = report): Promise<string> {
   const path = join(await scratchFolder(t), name)
   writeFileSync(path, bytes)
@@ -208,7 +214,7 @@ test('an armed picker is caught, never shown, and its input gets the files', asy
   const given = await giveChooser(page, caught.id, [await writeReport(t)])
   assert.ok(given.ok && given.kind === 'setChooserFiles', JSON.stringify(given))
   assert.deepEqual(given.files, [{ name: 'report.pdf', size: report.length, type: 'application/pdf' }])
-  assert.match(await heard(page), /^hidden-upload input: report\.pdf 24\nhidden-upload change: report\.pdf 24\n$/)
+  assert.equal(await heard(page), `${pickerOpenHeard('hidden-upload')}hidden-upload input: report.pdf 24\nhidden-upload change: report.pdf 24\n`)
 })
 
 test('a picker for several files says so, and takes several', async (t) => {
@@ -298,12 +304,14 @@ test('a download a script starts from a blob is saved too, under a name a file c
   const events: EventBody[] = []
   const files = attemptFiles(page, folder, events, folder)
   const signal = new AbortController().signal
-  for (const expected of ['tasks-report.csv', 'tasks-report-2.csv']) {
+  // Playwright's WebKit suggests the name with an underscore for its space; the page suggested "tasks report.csv".
+  const webKitName = drivenByPlaywright() && engineUnderTest().name === 'webkit'
+  for (const expected of webKitName ? ['tasks_report.csv', 'tasks_report-2.csv'] : ['tasks-report.csv', 'tasks-report-2.csv']) {
     const waiting = files.download('web', { timeoutMs: defaultTimeouts.action, signal })
     assertOk(await click(page, 'export-script'))
     const began = await waiting
     assert.ok(began.ok && began.kind === 'download')
-    assert.equal(began.suggestedFilename, 'tasks report.csv')
+    assert.equal(began.suggestedFilename, webKitName ? 'tasks_report.csv' : 'tasks report.csv')
     const saved = await files.saved(began.download, { timeoutMs: defaultTimeouts.action, signal })
     assert.ok(saved.ok && saved.kind === 'saved', JSON.stringify(saved))
     assert.equal(saved.path, join(folder, expected))

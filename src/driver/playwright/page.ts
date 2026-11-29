@@ -6,7 +6,7 @@ import type { TakenPicture } from '../../browser/screenshot.ts'
 import type { DiagnosticCollection } from '../../diagnostics/observations.ts'
 import type { CommandResult } from '../../protocol/commands.ts'
 import type { StorageState } from '../../protocol/storage-state.ts'
-import type { Page } from './library.ts'
+import type { ContextEvents } from './page-events.ts'
 import type { OpenedPage, PageOpener } from './runtime.ts'
 import type { PageSession } from './session.ts'
 import { originAndPath } from '../../browser/page-url.ts'
@@ -23,7 +23,7 @@ import { observeLayout, screenshot, takePicture } from './capture.ts'
 import { connectionEnded, failureFromPlaywright } from './errors.ts'
 import { observe, observePage } from './finders.ts'
 import { addRoute, collectDiagnostics, networkRefusal, onRouteRefused, removeRoute } from './network.ts'
-import { eventContextOptions, PageEvents } from './page-events.ts'
+import { contextEvents, eventContextOptions, PageEvents } from './page-events.ts'
 import { captureState, disposePage, goto, history, NavigationTracker, PageLoss, readPage, runtimeRefusal } from './runtime.ts'
 import { fillSecret, isSecretFill } from './secrets.ts'
 
@@ -54,8 +54,8 @@ export class PlaywrightPage implements WebSession {
   #named: { readonly sessionId: string; readonly owner: Readonly<SessionOwner> } | undefined
   #disposing: Promise<void> | undefined
 
-  /** `popupIn` names the pages already set up in the context of a popup, which a page Retest opened has none of. */
-  constructor(opened: OpenedPage, popupIn?: { readonly seen: WeakSet<Page> }) {
+  /** `popupIn` is what a popup shares with the pages of its context; a page Retest opened starts its context's own. */
+  constructor(opened: OpenedPage, popupIn?: ContextEvents) {
     const loss = new PageLoss(opened)
     const navigation = new NavigationTracker(opened.page, opened.onListenerError)
     this.#loss = loss
@@ -70,15 +70,15 @@ export class PlaywrightPage implements WebSession {
       onListenerError: opened.onListenerError,
     }
     // Lane B3: a popup is set up as a page of its own, in its opener's context, the moment Playwright tells of it.
-    const seen = popupIn?.seen ?? new WeakSet<Page>()
+    const context = popupIn ?? contextEvents()
     this.#kind = popupIn === undefined ? 'page' : 'popup'
     this.#events = new PageEvents(this.#session, {
       kind: this.#kind,
       downloads: opened.downloads,
       note: opened.note,
       onBrowserLost: opened.onBrowserLost,
-      seen,
-      openPopup: (popup) => new PlaywrightPage({ ...opened, page: popup }, { seen }),
+      context,
+      openPopup: (popup) => new PlaywrightPage({ ...opened, page: popup }, context),
     })
   }
 
