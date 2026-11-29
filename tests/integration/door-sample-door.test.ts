@@ -317,7 +317,8 @@ test('the lamp shop through the door: run --keep, look, try, close, from the com
   shown(t, `retest session try "${payClick}", exit ${String(click.code)}`, click.stdout)
   assert.equal(click.code, 1, 'a line that failed exits 1')
   assert.match(click.stdout, /^The line failed in \d+\.\ds\.\n/)
-  assert.match(click.stdout, /\nNot actionable: .*cookies-choice.*covers its centre/, 'the refusal names the banner that covers the button')
+  assert.match(click.stdout, /\nNot actionable: [^]*cookies-choice[^]*covers its centre/, 'the refusal names the banner that covers the button')
+  for (const line of click.stdout.trimEnd().split('\n')) assert.ok([...line].length < 80, `a line shorter than 80 columns: ${line}`)
   assert.match(click.stdout, /\nA line that failed is never one to keep\.\nA try is not a pass\. Only run decides whether the test passes\.\n$/)
   said['try click'] = click.stdout
   const shut = await retest(shop, ['session', 'close'])

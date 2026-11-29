@@ -112,7 +112,8 @@ export const refusedTryText: readonly string[] = [
   'The line failed in 10.8s.',
   '  click button "Pay now"                failed after 10.0s',
   'Refused: R7 real-input',
-  'Not actionable: Could not click getByRole(\'button\', { name: \'Pay now\' }): another element, <button class="cookies-choice">, covers its centre.',
+  'Not actionable: Could not click getByRole(\'button\', { name: \'Pay now\' }):',
+  'another element, <button class="cookies-choice">, covers its centre.',
   'A line that failed is never one to keep.',
   'A try is not a pass. Only run decides whether the test passes.',
 ]

@@ -126,7 +126,8 @@ function tryText(answer: unknown): AnswerText {
   const { failure } = tried
   if (failure !== undefined) {
     const words = failureLines(failure)
-    lines.push(...words.slice(0, -1), `${failureLabel(failure.class)}: ${words.at(-1) ?? failure.message}`)
+    const said = `${failureLabel(failure.class)}: ${words.at(-1) ?? failure.message}`
+    lines.push(...words.slice(0, -1), ...said.split('\n').flatMap((paragraph) => wrapped(paragraph, traceWidth)))
   }
   if (tried.printed !== undefined) lines.push('It printed:', ...tried.printed.split('\n').map((line) => cut(`  ${line}`, traceWidth)))
   if (tried.keep !== undefined) lines.push('Keep this line in the test:', `  ${tried.keep}`)
@@ -226,6 +227,19 @@ function wrapLabelled(label: string, text: string, most: number): string[] {
     left = left.slice(take).trimStart()
   }
   return lines.map((line, index) => (index === 0 ? `  ${label.padEnd(labelWidth)}${line}` : `${under}${line}`))
+}
+
+// Text in lines of at most `width` characters, broken at spaces where it can be, none of it left out.
+function wrapped(text: string, width: number): string[] {
+  const lines: string[] = []
+  let left = text.trimEnd()
+  while ([...left].length > width) {
+    const space = left.slice(0, width + 1).lastIndexOf(' ')
+    const take = space > width / 3 ? space : width
+    lines.push(left.slice(0, take).trimEnd())
+    left = left.slice(take).trimStart()
+  }
+  return [...lines, left]
 }
 
 // Text cut to `width` characters, its end replaced by an ellipsis.
