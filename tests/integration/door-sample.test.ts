@@ -152,11 +152,20 @@ function diagnosticRecords(run: FinishedRun, result: TestResult): DiagnosticReco
   return lines.filter((line): line is DiagnosticRecord => line.type !== 'capture.started' && line.type !== 'capture.finished')
 }
 
+/** Each answered request of a test's pages, as its method, path and status, in the order the requests went. */
+function answers(records: readonly DiagnosticRecord[]): { method: string; path: string; status: number }[] {
+  const responses = records.filter((record): record is NetworkResponseRecord => record.type === 'network.response')
+  return records
+    .filter((record): record is NetworkRequestRecord => record.type === 'network.request')
+    .flatMap((request) => {
+      const path = new URL(request.url.replace(/…/g, '')).pathname
+      return responses.filter((response) => response.requestId === request.requestId).map(({ status }) => ({ method: request.method, path, status }))
+    })
+}
+
 /** The statuses the shop answered `POST /orders` with, one for each such request that got an answer. */
 function orderAnswers(records: readonly DiagnosticRecord[]): number[] {
-  const posts = records.filter((record): record is NetworkRequestRecord => record.type === 'network.request' && record.method === 'POST' && new URL(record.url.replace(/…/g, '')).pathname === '/orders')
-  const responses = records.filter((record): record is NetworkResponseRecord => record.type === 'network.response')
-  return posts.flatMap((post) => responses.filter((response) => response.requestId === post.requestId).map((response) => response.status))
+  return answers(records).filter(({ method, path }) => method === 'POST' && path === '/orders').map(({ status }) => status)
 }
 
 const bannerTest = `import { expect, test } from '@rehearsal-labs/retest'
@@ -209,6 +218,11 @@ test(`the lamp shop's test is red at its check for the paid order, which saw "Ca
 
   const records = diagnosticRecords(run, result)
   assert.deepEqual(orderAnswers(records), [500], 'the page asked for the order once, and the shop answered 500')
+  assert.deepEqual(
+    answers(records).filter(({ status }) => status >= 400).map(({ method, path, status }) => `${method} ${path} ${status}`),
+    ['POST /orders 500'],
+    'the failed payment is the only request the shop refused',
+  )
   const capture = result.diagnostics?.[0]?.console
   if (capture?.state === 'complete') {
     const logged = records.filter((record): record is ConsoleRecord => record.type === 'console' && record.origin === 'page' && record.level === 'error')

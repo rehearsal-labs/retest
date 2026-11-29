@@ -14,7 +14,7 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error(`--port
 const publicFolder = join(import.meta.dirname, 'public')
 const assetsFolder = join(publicFolder, 'assets')
 const pages = { home: 'index.html', cart: 'cart.html', checkout: 'checkout.html', orders: 'orders.html', order: 'order.html' } as const
-const contentTypes: Readonly<Record<string, string>> = { css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8' }
+const contentTypes: Readonly<Record<string, string>> = { css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8', svg: 'image/svg+xml' }
 
 const shop = new Shop()
 
