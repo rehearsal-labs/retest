@@ -116,16 +116,18 @@ export class RunStore {
    * Rewrites every log with `redact`, for once nothing writes to them any more. A log was redacted as it was
    * written with what was known then; a value learned later, such as a one-time code a server printed before a
    * fill read it, is only hidden by this pass. A run passes over its logs more than once as it ends, so a log an
-   * earlier pass left as it still is, with no value learned since, is not read again.
+   * earlier pass left as it still is, with no value learned since, is not read again. A log in `stillWritten`, by its
+   * absolute path, is left alone: something the run handed on, such as a browser a kept page holds, still writes it.
    */
-  redactLogs(redact: (text: string) => string): void {
+  redactLogs(redact: (text: string) => string, stillWritten: ReadonlySet<string> = new Set()): void {
     const learned = learnedSoFar()
+    const skipped = new Set([...stillWritten].map((path) => resolve(path)))
     const visit = (folder: string): void => {
       for (const entry of readdirSync(folder, { withFileTypes: true })) {
         const path = join(folder, entry.name)
         if (entry.isDirectory()) { visit(path); continue }
         // A link in a run folder never authorizes rewriting its target outside that folder.
-        if (!entry.isFile()) continue
+        if (!entry.isFile() || skipped.has(resolve(path))) continue
         this.#redactFile(path, redact, learned)
       }
     }
