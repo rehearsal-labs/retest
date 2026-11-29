@@ -95,10 +95,12 @@ function armFill(origin: string, focus: boolean, key?: unknown): Command {
   return command
 }
 
-const typingTypes = ['keydown', 'keypress', 'beforeinput', 'input', 'keyup']
+// A composition is how Firefox inserts text: a page that hears its start or end heard typing.
+const typingTypes = ['keydown', 'keypress', 'beforeinput', 'input', 'keyup', 'compositionstart', 'compositionupdate', 'compositionend']
 const pointerTypes = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']
 
-// An entry reads like `early:keydown@b`: which listener, which event, which element.
+// An entry reads like `early:keydown@b`: which listener, which event, which element. An event that carries text adds
+// how many characters it carried, never the text: `early:beforeinput@b#20`.
 function heardBy(heard: string[], who: string, types: string[]): string[] {
   return heard.filter((entry) => entry.startsWith(`${who}:`) && types.some((type) => entry.startsWith(`${who}:${type}@`)))
 }

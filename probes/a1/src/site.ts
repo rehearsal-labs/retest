@@ -34,7 +34,7 @@ export type FormOptions = {
   forge?: boolean
 }
 
-const listenedTypes = ['keydown', 'keypress', 'beforeinput', 'input', 'keyup', 'compositionstart', 'compositionend', 'pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']
+const listenedTypes = ['keydown', 'keypress', 'beforeinput', 'input', 'keyup', 'compositionstart', 'compositionupdate', 'compositionend', 'pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']
 
 // What every page of this site runs first: its own record of the events its listeners heard, kept with references it
 // took before any tampering, so the record stays true whatever the page replaces later.
@@ -47,7 +47,8 @@ function recorderScript(): string {
   const push = Array.prototype.push
   const heard = []
   const idOf = (node) => (node === window ? 'window' : node && node.id ? node.id : node && node.nodeName ? String(node.nodeName).toLowerCase() : 'none')
-  const record = (who) => function (event) { push.call(heard, who + ':' + typeOf.call(event) + '@' + idOf(targetOf.call(event))) }
+  const sizeOf = (event) => (typeof event.data === 'string' ? '#' + event.data.length : '')
+  const record = (who) => function (event) { push.call(heard, who + ':' + typeOf.call(event) + '@' + idOf(targetOf.call(event)) + sizeOf(event)) }
   const types = ${JSON.stringify(listenedTypes)}
   window.__probe = { heard, add, focus, record, types, tampered: [], stolen: null }
   window.__probe.spy = (who) => { for (const type of types) add.call(window, type, record(who), true) }
