@@ -13,6 +13,11 @@ import type { BrowserContext, Page } from './library.ts'
 export interface NavigationState {
   /** The main frame's origin and path as of its latest commit, or undefined before the first. */
   readonly url: string | undefined
+  /**
+   * How many times the main frame has committed, a new document or a move within one: a read whose count changed while
+   * it ran may have read two documents.
+   */
+  readonly commits: number
   /** The address of the document the main frame is opening now, from its request until it commits or is given up. */
   opening(): string | undefined
   /**

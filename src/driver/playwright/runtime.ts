@@ -14,15 +14,16 @@ import { originAndPath } from '../../browser/page-url.ts'
 import { Deadline } from '../../protocol/deadline.ts'
 import { errorMessage } from '../../protocol/failures.ts'
 import { titleReadLimit } from '../../protocol/page-facts.ts'
-import { parse, s } from '../../protocol/schema.ts'
 import { isWebUrl } from '../../protocol/url.ts'
 import { withoutVariables } from '../../shared/environment.ts'
 import { errorCode } from '../../shared/error-code.ts'
 import { describeExit } from '../../shared/process-exit.ts'
+import { prepareOwnedLaunch } from '../../shared/process-system.ts'
 import { Call } from './call.ts'
-import { closedReason, connectionEnded, failureFromPlaywright, isBetweenDocuments, isTimeout, navigationErrorText, playwrightErrorText } from './errors.ts'
+import { closedReason, connectionEnded, failureFromPlaywright, isTimeout, navigationErrorText, playwrightErrorText } from './errors.ts'
 import { loadPlaywright, playwrightVersion, quietPlaywright } from './library.ts'
 import { contextRefusal } from './runtime-context.ts'
+import { readPageText, registerPageReading } from './runtime-page-text.ts'
 
 // Lane B7, browsers and state: launch, contexts, emulation, saved sign-in state, navigation and its reports, and lost
 // browsers: the launch and the close, a page in a context of its own with a base address, the screen it emulates and the
@@ -72,6 +73,10 @@ export async function startBrowser(options: PlaywrightLaunch, timeoutMs: number,
   const type: BrowserType = library[options.engine]
   let server: BrowserServer
   try {
+    await registerPageReading(library)
+    // On Windows the runner is put in its job before its first launch, so the browser is born there and Windows ends it
+    // with the runner however the runner ends; on macOS and Linux this does nothing.
+    prepareOwnedLaunch()
     server = await type.launchServer({
       headless: options.headless,
       ...(options.executablePath === undefined ? {} : { executablePath: options.executablePath }),
@@ -438,6 +443,10 @@ export class NavigationTracker implements NavigationState {
     return this.#url === undefined ? undefined : originAndPath(this.#url)
   }
 
+  get commits(): number {
+    return this.#commits
+  }
+
   opening(): string | undefined {
     for (const pending of this.#requests.values()) if (!pending.ended) return pending.url
     return undefined
@@ -715,49 +724,12 @@ function unresolvable(url: string, baseUrl: string | undefined): string {
   return `goto(${JSON.stringify(url)}) is not a valid URL.`
 }
 
-const readingSchema = s.object({ found: s.array(s.boolean()), title: s.string(), body: s.boolean() })
-
-// The page's text check, which runs in the page: whether `document.body.innerText`, whitespace normalised, holds each
-// query, and the title. Only the answers and the title leave the page.
-const readPageSource = String.raw`
-  const { queries, titleLimit } = options
-  const normalize = (text) => text.trim().replace(/\s+/g, ' ')
-  const cut = (text) => {
-    if (text.length <= titleLimit) return text
-    const code = text.charCodeAt(titleLimit - 1)
-    return text.slice(0, code >= 0xd800 && code <= 0xdbff ? titleLimit - 1 : titleLimit)
-  }
-  if (document.body === null) return { found: queries.map(() => false), title: cut(document.title), body: false }
-  const text = normalize(document.body.innerText)
-  const lowered = text.toLowerCase()
-  const found = queries.map((query) => (query.ignoreCase ? lowered.includes(normalize(query.text).toLowerCase()) : text.includes(normalize(query.text))))
-  return { found, title: cut(document.title), body: true }
-`
-
-type ReadOptions = { readonly queries: readonly TextQuery[]; readonly titleLimit: number }
-const readPageFunction = new Function('options', readPageSource) as (options: ReadOptions) => unknown
-
 /**
  * Reads the page's address, its title and whether its visible text holds each query, within `timeoutMs`, for host
- * checks. Sends no input. While the main frame is opening another document it reads nothing and says `navigating`.
+ * checks, in Playwright's own world, where the page cannot change the answer (runtime-page-text.ts). Sends no input.
  */
-export async function readPage(session: PageSession, queries: readonly TextQuery[], timeoutMs: number): Promise<PageReading> {
-  const call = new Call({ timeoutMs })
-  const command = 'read the page'
-  await session.navigation.settleTitles(call.deadline)
-  const lost = session.lost()
-  if (lost !== undefined) throw new BrowserError(connectionEnded(command, false, lost))
-  if (session.navigation.opening() !== undefined) return { url: session.navigation.url, navigating: true, found: [] }
-  try {
-    const answer = await call.within(session.page.evaluate(readPageFunction, { queries: [...queries], titleLimit: titleReadLimit }))
-    const read = parse(readingSchema, answer)
-    if (!read.ok || read.value.found.length !== queries.length) throw new Error('The page answered a read Retest cannot use')
-    const { found, title, body } = read.value
-    return { url: session.navigation.url, ...(title === '' ? {} : { title }), navigating: session.navigation.opening() !== undefined, found, ...(body ? {} : { body: false as const }) }
-  } catch (error) {
-    if (isBetweenDocuments(error)) return { url: session.navigation.url, navigating: true, found: [] }
-    throw new BrowserError(failureFromPlaywright(error, { command, timeoutMs, inputSent: false, lost: session.lost() }), { cause: error })
-  }
+export function readPage(session: PageSession, queries: readonly TextQuery[], timeoutMs: number): Promise<PageReading> {
+  return readPageText(session, queries, timeoutMs)
 }
 
 /** Closes a page's browser context within `timeoutMs`. A browser already gone has nothing left to close. */
