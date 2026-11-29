@@ -177,7 +177,7 @@ describe('what a guard could not answer', () => {
 })
 
 describe('the page sources', () => {
-  const names = { request: 'retest-request-name', reply: 'retest-reply-name' }
+  const names = { request: 'retest-request-name', reply: 'retest-reply-name', report: 'retest-report-name' }
 
   test('parse as scripts', () => {
     assert.doesNotThrow(() => new Function(guardInitSource(names)))
@@ -191,6 +191,10 @@ describe('the page sources', () => {
 
   test('put nothing on the window and read nothing that is typed', () => {
     const source = guardInitSource(names)
-    for (const forbidden of ['window.__', 'globalThis.', '.data', '.key ', 'console.']) assert.ok(!source.includes(forbidden), `the init script holds ${forbidden}`)
+    for (const forbidden of ['window.__', 'globalThis.', '.data', '.key ']) assert.ok(!source.includes(forbidden), `the init script holds ${forbidden}`)
+    // Its one use of the console is `console.debug`, taken before any page script runs, by which a select armed for a
+    // report tells Retest the options it holds (lane B2); nothing typed goes there.
+    assert.deepEqual(source.match(/console\.\w+/g), ['console.debug'])
+    assert.ok(source.includes('"retest-report-name"'), 'the report carries a name no page knows')
   })
 })
