@@ -65,8 +65,8 @@ async function answersOn(page: OwnedPage, table: RoleTable): Promise<Answer[][]>
  * Every lookup of every page of `table` on the Playwright driver: `engine` answers each as Playwright's Chromium does,
  * and refuses none; each lookup whose count differs from Chrome's own tree is written down, with both counts.
  */
-export async function playwrightRoleTable(t: TestContext, engine: 'firefox' | 'webkit', table: RoleTable, declared: readonly EngineDifference[]): Promise<void> {
-  const differences = declared.filter((difference) => difference.platforms === undefined || difference.platforms.includes(process.platform))
+export async function playwrightRoleTable(t: TestContext, engine: 'firefox' | 'webkit', table: RoleTable, everySystem: readonly EngineDifference[]): Promise<void> {
+  const differences = everySystem.filter((difference) => difference.platforms === undefined || difference.platforms.includes(process.platform))
   const { tree, chromium, other } = await threeBrowsers(t, engine)
   const before = await answersOn(tree, table)
   const onChromium = await answersOn(chromium, table)
