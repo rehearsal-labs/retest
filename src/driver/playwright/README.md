@@ -23,7 +23,7 @@ Eight lanes fill the driver at once. Each lane changes its own file and nothing 
 | `capture.ts` | B5 pictures and layout | `screenshot`, `takePicture`, `observeLayout`. Live frames (`frameSource`) are added to the page class once they are built. |
 | `secrets.ts` | B6 secrets | A `fill` that carries a secret or is bound to origins (`isSecretFill`, `fillSecret`). |
 | `runtime.ts` | B7 browsers and state | The launch and the close (`startBrowser`, `PlaywrightBrowser`), contexts and their refusals (`runtimeRefusal`), emulation, saved state (`captureState`), navigation and its reports (`NavigationTracker`, `goto`, `history`), the page's text for host checks (`readPage`), the page's loss (`PageLoss`), disposal (`disposePage`). |
-| `electron.ts` | B8 Electron | What an Electron target gets on this driver (`electronRefusal`). The browser pool asks this file. |
+| `electron.ts`, `electron-*.ts` | B8 Electron | An Electron app on Playwright's Electron support (`launchElectron`), which the browser pool starts an Electron target with: the launch and what Retest adds to it (`electron-launch.ts`), each window as a page of this driver (`electron-page.ts`), and the windows record and the main process's windows (`electron-windows.ts`). |
 
 The foundation, and only the foundation, changes these files. A lane that needs one of them changed says so to the
 orchestrator.
@@ -31,7 +31,7 @@ orchestrator.
 | File | What it holds |
 | --- | --- |
 | `page.ts` | The thin page class. It routes every command and every member of the contract to the lane that owns it, and keeps what every command shares. |
-| `index.ts` | What the runner, the agent host and the tests import: `launchPlaywright`, `playwrightExecutable`, `PlaywrightBrowser`, `electronRefusal`. |
+| `index.ts` | What the runner, the agent host and the tests import: `launchPlaywright`, `playwrightExecutable`, `PlaywrightBrowser`, `launchElectron`. |
 | `library.ts` | The one door to the `playwright` library: its types, and `loadPlaywright`. |
 | `dom-names.ts` | Four empty DOM types Playwright's declarations name, since Retest compiles without the DOM library. |
 | `session.ts` | `PageSession`, what every lane is handed for one page, and `NavigationState`, how the main frame stands. |
