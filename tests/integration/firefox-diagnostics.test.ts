@@ -1,4 +1,5 @@
 import type { TestContext } from 'node:test'
+import type { OwnedBrowser } from '../../src/browser/contract.ts'
 import type { DiagnosticSink } from '../../src/diagnostics/observations.ts'
 import type { Schema } from '../../src/protocol/schema.ts'
 import assert from 'node:assert/strict'
@@ -17,15 +18,19 @@ import { subscribedSchema, unsubscribeParameters } from '../../src/browser/firef
 import { AttemptDiagnostics } from '../../src/diagnostics/attempt.ts'
 import { firefoxConsoleUnavailable } from '../../src/diagnostics/firefox-collector.ts'
 import { defaultDiagnosticsPolicy } from '../../src/diagnostics/policy.ts'
+import { launchPlaywright } from '../../src/driver/playwright/index.ts'
 import { Redactor } from '../../src/runner/redactor.ts'
 import { s } from '../../src/protocol/schema.ts'
 import { closeMs, observeUntil, setupMs } from './browser-harness.ts'
-import { firefoxPath, testFirefoxRoute } from './engines.ts'
+import { drivenByPlaywright, firefoxPath, testFirefoxRoute } from './engines.ts'
 
 // Network capture on the real Firefox, alone: a page's requests through the attempt that owns its capture, with the
-// console kind unavailable, and the page's own getter on a logged object never run by Retest's capture.
+// console kind unavailable, and the page's own getter on a logged object never run by Retest's capture. On the Playwright
+// driver, which runs Firefox on every system, Firefox's console is captured as well (C-101, D33): the page's messages
+// are recorded, a logged object reads only as JSHandle@object, and its getter still never runs.
 
-const skip = firefoxPlatformProblem() ?? false
+const onPlaywright = drivenByPlaywright()
+const skip = onPlaywright ? false : (firefoxPlatformProblem() ?? false)
 const secret = 'kestrel-4417-orchid'
 
 type Site = { url: string; refused: string; hits: (path: string) => number }
@@ -78,10 +83,15 @@ async function site(t: TestContext): Promise<Site> {
   return { url, refused, hits: (path) => seen.get(path) ?? 0 }
 }
 
-test("Firefox's capture records a page's requests, a 404 and a 500 apart from a refused connection, both redirect hops and the request that never ended, holds no secret, says the console was unavailable, and never runs the page's getter", { skip }, async (t) => {
+const consoleSaid = onPlaywright ? 'records the console, an object as an object only' : 'says the console was unavailable'
+
+test(`Firefox's capture records a page's requests, a 404 and a 500 apart from a refused connection, both redirect hops and the request that never ended, holds no secret, ${consoleSaid}, and never runs the page's getter`, { skip }, async (t) => {
   const folder = await probeFolder()
   const served = await site(t)
-  const browser = await launchFirefox({ executablePath: firefoxPath(), route: testFirefoxRoute(), headless: true, folderRoot: folder, logFile: join(folder, 'browser.log') }, setupMs)
+  const logFile = join(folder, 'browser.log')
+  const browser: OwnedBrowser = onPlaywright
+    ? await launchPlaywright({ engine: 'firefox', headless: true, logFile }, setupMs)
+    : await launchFirefox({ executablePath: firefoxPath(), route: testFirefoxRoute(), headless: true, folderRoot: folder, logFile }, setupMs)
   t.after(async () => { await browser.close(closeMs); await rm(folder, { recursive: true, force: true }) })
   const page = await browser.newPage({ baseUrl: served.url }, setupMs)
   t.after(() => page.dispose(closeMs))
@@ -98,7 +108,8 @@ test("Firefox's capture records a page's requests, a 404 and a 500 apart from a 
     variant: { web: 'firefox' },
     named: true,
   })
-  const session = { sessionId: 'k3v9q0x2mb:web', owner: { runId: 'run', testId: 'firefox.retest.ts > captures', attemptId: 'k3v9q0x2mb', app: 'web' }, runtime: browser.identity }
+  const runtime = { kind: 'web' as const, engine: 'firefox' as const, product: browser.product, version: browser.version, executablePath: browser.executablePath, processIds: [browser.pid] }
+  const session = { sessionId: 'k3v9q0x2mb:web', owner: { runId: 'run', testId: 'firefox.retest.ts > captures', attemptId: 'k3v9q0x2mb', app: 'web' }, runtime }
   const collect = page.collectDiagnostics
   assert.ok(collect !== undefined, 'the Firefox page collects diagnostics')
   await diagnostics.start([{ app: 'web', page: { collectDiagnostics: (sink: DiagnosticSink, timeoutMs: number) => collect.call(page, sink, timeoutMs) }, session }], 5000)
@@ -110,13 +121,20 @@ test("Firefox's capture records a page's requests, a 404 and a 500 apart from a 
   assert.equal(looked.observation.title, 'untouched', "capture never ran the getter of the object the page logged")
   const finished = diagnostics.finish('attempt_ended')
   const [summary] = finished.summaries
-  assert.deepEqual(summary?.console, { state: 'unavailable', reason: firefoxConsoleUnavailable })
+  if (onPlaywright) assert.equal(summary?.console.state, 'complete', JSON.stringify(summary?.console))
+  else assert.deepEqual(summary?.console, { state: 'unavailable', reason: firefoxConsoleUnavailable })
   assert.equal(summary?.network.state, 'complete', JSON.stringify(summary?.network))
   const artifact = [...written.values()].join('')
   assert.doesNotMatch(artifact, new RegExp(secret), 'no secret reaches the artifact')
   assert.doesNotMatch(artifact, /token=/, 'no query reaches the artifact')
   const records = artifact.trim().split('\n').map((line) => JSON.parse(line) as Record<string, unknown>)
-  assert.deepEqual(records.filter((record) => record['type'] === 'console' || record['type'] === 'runtime_error'), [], 'no console record or runtime error is kept')
+  const messages = records.filter((record) => record['type'] === 'console').map((record) => (record['text'] as { text: string }).text)
+  if (onPlaywright) {
+    assert.ok(messages.includes('object JSHandle@object'), `the logged object reads as an object only: ${JSON.stringify(messages)}`)
+    assert.ok(messages.includes('a page error with {{password}}'), 'the message holds the secret by its name')
+  } else {
+    assert.deepEqual(records.filter((record) => record['type'] === 'console' || record['type'] === 'runtime_error'), [], 'no console record or runtime error is kept')
+  }
   const requests = records.filter((record) => record['type'] === 'network.request')
   const idOf = (path: string, nth = 0) => requests.filter((record) => new URL(String(record['url'])).pathname === path)[nth]?.['requestId']
   const of = (type: string, id: unknown) => records.find((record) => record['type'] === type && record['requestId'] === id)
@@ -202,7 +220,8 @@ class ConsoleProbeSocket extends WebSocket {
   }
 }
 
-test('Firefox console serialization runs logged enumerable getters before a primitive filter could see the entry, and log subscription depth options do not prevent it', { skip }, async (t) => {
+// It speaks WebDriver BiDi to Retest's own Firefox driver; the Playwright driver's Firefox is checked by the case above.
+test('Firefox console serialization runs logged enumerable getters before a primitive filter could see the entry, and log subscription depth options do not prevent it', { skip: onPlaywright ? "It reads WebDriver BiDi's console source, which the Playwright driver does not use." : skip }, async (t) => {
   const folder = await probeFolder()
   const server = createServer((_request, response) => {
     response.writeHead(200, { 'content-type': 'text/html' })

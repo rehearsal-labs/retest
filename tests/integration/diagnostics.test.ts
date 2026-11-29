@@ -8,11 +8,18 @@ import { test } from 'node:test'
 import { DIAGNOSTICS_WORDS, OPAQUE_TOKEN } from '../../fixtures/task-app/diagnostics-page.ts'
 import { parseArtifact } from '../../src/diagnostics/artifact.ts'
 import { openApp } from './browser-harness.ts'
+import { drivenByPlaywright } from './engines.ts'
 import { budgets, configSource, eventsOf, filesHolding, finishRun, resultOf, runCli, runProject, startRun, testNamed, writeProject, type FinishedRun } from './cli-harness.ts'
 
 // Console, runtime error and network capture on real Chrome, through `retest run`, from the task app's diagnostics
 // pages: what each record says, how hops correlate, what the declared scope covers and leaves out, how secrets are
 // kept out of every file, what a strict or required policy does, and how limits, cancellation and isolation behave.
+
+// On the Playwright driver Chrome's capture reaches further (C-102): frames of another site, a dedicated worker's
+// requests, which it names as the page's, and a service worker's own messages and requests. A message's text is
+// Playwright's preview of each argument (C-152), and a runtime error is its name and message, with no word of whether a
+// promise was rejected (C-104).
+const onPlaywright = drivenByPlaywright()
 
 const mainTest = `import { expect, test } from '@rehearsal-labs/retest'
 
@@ -94,8 +101,8 @@ test('a page with every kind of record leaves one artifact whose records say wha
   assert.equal(summary.sessionId, `${result.attemptId}:web`)
   assert.equal(summary.console.state, 'complete', JSON.stringify(summary.console))
   assert.equal(summary.network.state, 'complete', JSON.stringify(summary.network))
-  assert.deepEqual(summary.scope?.console.notCovered, ['out_of_process_frames', 'shared_workers', 'service_workers'])
-  assert.deepEqual(summary.scope?.network.notCovered, ['out_of_process_frames', 'dedicated_workers', 'shared_workers', 'service_workers'])
+  assert.deepEqual(summary.scope?.console.notCovered, onPlaywright ? ['shared_workers'] : ['out_of_process_frames', 'shared_workers', 'service_workers'])
+  assert.deepEqual(summary.scope?.network.notCovered, onPlaywright ? ['shared_workers'] : ['out_of_process_frames', 'dedicated_workers', 'shared_workers', 'service_workers'])
   const lines = artifactLines(run, result)
   const [first] = lines
   const last = lines.at(-1)
@@ -115,30 +122,30 @@ test('a page with every kind of record leaves one artifact whose records say wha
     assert.equal(record.url, `${url}/diagnostics`)
     assert.ok((record.line ?? 0) >= 1 && (record.column ?? 0) >= 1, 'a line and a column from 1')
   }
-  assert.equal(consoleNamed(lines, DIAGNOSTICS_WORDS.log).text.text, `${DIAGNOSTICS_WORDS.log} 42 {saved: true, title: "Release checklist"} [1, 2, 3]`)
+  assert.equal(consoleNamed(lines, DIAGNOSTICS_WORDS.log).text.text, `${DIAGNOSTICS_WORDS.log} 42 {saved: true, title: ${onPlaywright ? 'Release checklist' : '"Release checklist"'}} [1, 2, 3]`)
   for (const consoleType of ['table', 'count', 'assert', 'trace', 'dir']) {
     assert.ok(records(lines).some((line) => line.type === 'console' && line.consoleType === consoleType), `a ${consoleType} record keeps its type`)
   }
-  assert.equal(records(lines).find((line): line is ConsoleRecord => line.type === 'console' && line.consoleType === 'dir')?.text.text, '{danger: (...)}', 'the getter is shown, not called')
+  assert.equal(records(lines).find((line): line is ConsoleRecord => line.type === 'console' && line.consoleType === 'dir')?.text.text, onPlaywright ? '{danger: undefined}' : '{danger: (...)}', 'the getter is shown, not called')
 
   // Frames and workers as the scope says: the frame of the page's own origin and the worker's console are covered,
-  // the frame of another site and the worker's own request are not.
+  // the frame of another site and the worker's own request are not, except on Playwright, which covers both.
   assert.equal(consoleNamed(lines, DIAGNOSTICS_WORDS.frame).frame, 'child')
   assert.equal(consoleNamed(lines, DIAGNOSTICS_WORDS.worker).origin, 'worker')
   assert.equal(consoleNamed(lines, `${DIAGNOSTICS_WORDS.workerFetched} 200`).origin, 'page', 'the worker did fetch')
-  assert.equal(records(lines).some((line) => line.type === 'console' && line.text.text.includes(DIAGNOSTICS_WORDS.remoteFrame)), false)
+  assert.equal(records(lines).some((line) => line.type === 'console' && line.text.text.includes(DIAGNOSTICS_WORDS.remoteFrame)), onPlaywright)
   const dataRequests = records(lines).filter((line): line is NetworkRequestRecord => line.type === 'network.request' && line.url.startsWith(`${url}/diagnostics/data`))
-  assert.equal(dataRequests.length, 3, 'the page, its own frame and the redirect fetched data; the worker and the other site are not covered')
+  assert.equal(dataRequests.length, onPlaywright ? 4 : 3, 'the page, its own frame and the redirect fetched data, and on Playwright the worker too; the other site is another address')
 
   // Two runtime errors, each with its stack, and the token in the script's address gone from the stack.
   const errors = records(lines).filter((line): line is RuntimeErrorRecord => line.type === 'runtime_error')
   const uncaught = errors.find((error) => error.message.text.includes(DIAGNOSTICS_WORDS.uncaught))
   assert.ok(uncaught !== undefined)
   assert.equal(uncaught.kind, 'uncaught')
-  assert.equal(uncaught.message.text, `Uncaught Error: ${DIAGNOSTICS_WORDS.uncaught}`)
+  assert.equal(uncaught.message.text, `${onPlaywright ? '' : 'Uncaught '}Error: ${DIAGNOSTICS_WORDS.uncaught}`)
   assert.equal(uncaught.stack[0]?.function, 'throwFromScript')
   assert.equal(uncaught.stack[0]?.url, `${url}/diagnostics/thrower.js?…`)
-  assert.ok(errors.some((error) => error.kind === 'unhandled_rejection' && error.message.text.includes(DIAGNOSTICS_WORDS.rejection)))
+  assert.ok(errors.some((error) => error.kind === (onPlaywright ? 'uncaught' : 'unhandled_rejection') && error.message.text.includes(DIAGNOSTICS_WORDS.rejection)))
 
   // A 404 and a 500 are responses with their statuses, finished; the closed port is a transport failure with no status.
   for (const [path, status] of [['/diagnostics/missing', 404], ['/diagnostics/broken', 500]] as const) {
@@ -186,9 +193,14 @@ test('a page with every kind of record leaves one artifact whose records say wha
   assert.equal(pending.reason, 'attempt_ended')
   assert.ok(['responded', 'receiving'].includes(pending.lastState), pending.lastState)
 
-  // The worker's own script and the other site's document are handed outside the scope, not left pending.
+  // The worker's own script and the other site's document are handed outside the scope, not left pending. On
+  // Playwright both are in scope, and each ends as the browser saw it end.
   for (const [path, lastState] of [['/diagnostics/worker.js', 'requested'], ['/diagnostics/remote-frame', 'responded']] as const) {
     const handed = requestTo(lines, path)
+    if (onPlaywright) {
+      assert.equal(lifecycle(lines, handed.requestId).at(-1), 'network.finished', path)
+      continue
+    }
     const mark = records(lines).find((line) => line.type === 'network.pending' && line.requestId === handed.requestId)
     assert.deepEqual(mark?.type === 'network.pending' ? [mark.reason, mark.lastState] : [], ['out_of_scope', lastState], path)
   }
@@ -196,7 +208,7 @@ test('a page with every kind of record leaves one artifact whose records say wha
   // Counts in the result agree with the records, and the expected HTTP errors failed nothing.
   assert.ok(summary.network.state === 'complete')
   const pendingUrls = records(lines).flatMap((line) => (line.type === 'network.pending' ? [records(lines).find((request) => request.type === 'network.request' && request.requestId === line.requestId)] : []))
-  assert.deepEqual([summary.network.httpErrors, summary.network.transportFailures, summary.network.pending, summary.network.outOfScope], [2, 1, 1, 2], JSON.stringify(pendingUrls))
+  assert.deepEqual([summary.network.httpErrors, summary.network.transportFailures, summary.network.pending, summary.network.outOfScope], [2, 1, 1, onPlaywright ? 0 : 2], JSON.stringify(pendingUrls))
   assert.ok(summary.console.state === 'complete')
   assert.equal(summary.console.runtimeErrors, 2)
   assert.equal(result.status, 'passed')
@@ -225,7 +237,7 @@ test('the reports say how much was captured and where, never what a message said
   const shown = await runCli(t, ['inspect', run.output, '--test', result.testId], { cwd: root })
   assert.equal(shown.exit.code, 0, shown.stderr)
   assert.match(shown.stdout, /Diagnostics web +console \d+ entries, 2 errors, 1 warning, 2 runtime errors · network \d+ requests, 2 HTTP errors, 1 failed, 1 pending/)
-  assert.match(shown.stdout, /console covers top level document, same process frames, dedicated workers; not out of process frames, shared workers, service workers/)
+  assert.match(shown.stdout, onPlaywright ? /console covers top level document, same process frames, out of process frames, dedicated workers, service workers; not shared workers/ : /console covers top level document, same process frames, dedicated workers; not out of process frames, shared workers, service workers/)
   assert.match(shown.stdout, new RegExp(`warning c\\d+ warning  ${DIAGNOSTICS_WORDS.warning}`))
   assert.match(shown.stdout, /GET +404 .*\/diagnostics\/missing/)
   assert.match(shown.stdout, /GET +failed .*\/diagnostics\/refused {2}net::ERR_CONNECTION_REFUSED/)
@@ -275,15 +287,17 @@ test('a secret the page puts in messages, errors, queries, paths, headers, cooki
     const left = windows(value).filter((part) => filesHolding(run.output, part).length > 0)
     assert.deepEqual(left, [], `no part of a ${value.length}-character secret is left`)
   }
-  const preview = consoleNamed(lines, 'note:')
-  assert.equal(preview.text.text, '{token: (cut), note: (cut), quoted: "{{password}}"}')
+  // Retest's own driver keeps an object's short values and cuts each long one; Playwright gives the preview as one text,
+  // so an object the engine shortened is written (cut), none of it kept (C-152).
+  if (onPlaywright) assert.equal(records(lines).some((line) => line.type === 'console' && line.text.text === '(cut)'), true, 'the shortened object is written (cut)')
+  else assert.equal(consoleNamed(lines, 'note:').text.text, '{token: (cut), note: (cut), quoted: "{{password}}"}')
   assert.equal(consoleNamed(lines, '() => ').text.text, `() => "${'z'.repeat(63)}{{token}}"`)
   assert.deepEqual(filesHolding(run.output, OPAQUE_TOKEN), [], 'no file holds a query value')
   const text = readFileSync(join(run.output, onlySummary(result).path ?? ''), 'utf8')
   for (const header of ['authorization', 'Bearer', 'x-api-key', 'set-cookie', 'cookie']) assert.equal(text.toLowerCase().includes(header.toLowerCase()), false, `the artifact holds no ${header}`)
   // The page's own words keep their place, with the secret written as its name.
   assert.equal(consoleNamed(lines, 'the secret is').text.text, 'the secret is {{password}}')
-  assert.ok(records(lines).some((line) => line.type === 'runtime_error' && line.message.text === 'Uncaught Error: uncaught with {{password}}'))
+  assert.ok(records(lines).some((line) => line.type === 'runtime_error' && line.message.text === `${onPlaywright ? '' : 'Uncaught '}Error: uncaught with {{password}}`))
   assert.ok(records(lines).some((line) => line.type === 'console' && line.consoleType === 'error' && line.text.text.startsWith('Error: failed with {{password}}')))
   const echo = records(lines).find((line): line is NetworkRequestRecord => line.type === 'network.request' && line.url.includes('/diagnostics/echo/'))
   assert.equal(echo?.url, `${app.url}/diagnostics/echo/{{password}}`)
@@ -526,7 +540,7 @@ test('stays quiet', async ({ page }) => {
   assert.ok(summary.path !== undefined && existsSync(join(run.output, summary.path)), 'an artifact with its markers')
 })
 
-test("a response a service worker answered says so, and the worker's own messages are not captured", async (t) => {
+test(onPlaywright ? "a response a service worker answered says so, and the worker's own messages are captured as a worker's" : "a response a service worker answered says so, and the worker's own messages are not captured", async (t) => {
   const { root } = await project(t, {
     'tests/worker.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'
 
@@ -549,6 +563,8 @@ test('reads a page the worker answered', async ({ page }) => {
   const fromServer = records(lines).find((line) => line.type === 'network.response' && line.requestId === registered.requestId)
   assert.equal(fromServer?.type === 'network.response' ? fromServer.serviceWorker : undefined, false)
   assert.equal(consoleNamed(lines, DIAGNOSTICS_WORDS.workerPage).origin, 'page', "the worker's page is the test's page")
-  assert.equal(records(lines).some((line) => line.type === 'console' && line.text.text.includes(DIAGNOSTICS_WORDS.serviceWorker)), false, "the worker's own message is not captured")
-  assert.deepEqual(onlySummary(result).scope?.console.notCovered.includes('service_workers'), true)
+  // Chrome's capture on Playwright hears a service worker's own messages, and its scope says so (C-102).
+  const own = records(lines).find((line): line is ConsoleRecord => line.type === 'console' && line.text.text.includes(DIAGNOSTICS_WORDS.serviceWorker))
+  assert.equal(own?.origin, onPlaywright ? 'worker' : undefined, onPlaywright ? "the worker's own message is captured as a worker's" : "the worker's own message is not captured")
+  assert.deepEqual(onlySummary(result).scope?.console[onPlaywright ? 'covered' : 'notCovered'].includes('service_workers'), true)
 })
