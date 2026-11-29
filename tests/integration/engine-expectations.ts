@@ -8,7 +8,7 @@ import { after } from 'node:test'
 import { isDeepStrictEqual } from 'node:util'
 import { repositoryRoot } from './cli-harness.ts'
 import { suiteDifferences } from './engine-differences.ts'
-import { engineUnderTest } from './engines.ts'
+import { drivenByPlaywright, engineUnderTest } from './engines.ts'
 
 // How an engine says that it ends a case of the shared browser suites, or a conformance case, otherwise than Chrome
 // does, and how the case holds it to exactly that. Chrome is the engine every other is compared with, so it declares
@@ -47,6 +47,22 @@ export type Declaration = {
    * does; every system when absent. Elsewhere the case is held to Chrome's outcome, as any undeclared case is.
    */
   readonly platforms?: readonly NodeJS.Platform[]
+  /**
+   * The driver whose outcome this is: `playwright` for the Playwright driver, absent for Retest's own drivers. A
+   * declaration holds only with its driver, so the old drivers' declarations say nothing of a run on Playwright, which
+   * is held to Chrome's outcome on Playwright unless it declares its own.
+   */
+  readonly driver?: 'playwright'
+}
+
+/**
+ * Whether a declaration is of the driver in use: `RETEST_DRIVER=playwright` for one that names `playwright`, Retest's
+ * own drivers for one that names none.
+ *
+ * @example ofDriverInUse({ driver: 'playwright' }) // true with RETEST_DRIVER=playwright
+ */
+export function ofDriverInUse(declaration: Pick<Declaration, 'driver'>): boolean {
+  return (declaration.driver === 'playwright') === drivenByPlaywright()
 }
 
 /**
@@ -203,7 +219,7 @@ export function conformanceExpectation(
   engine: string,
   testCase: { readonly id: string; readonly outcome: Declared; readonly facts?: readonly Fact[] },
 ): { readonly outcome: Declared; readonly facts: readonly Fact[]; readonly declaration?: ConformanceDifference } {
-  const declaration = declarations.find((each) => each.engine === engine && each.case === testCase.id && declaredHere(each))
+  const declaration = declarations.find((each) => each.engine === engine && each.case === testCase.id && declaredHere(each) && ofDriverInUse(each))
   if (declaration === undefined) return { outcome: testCase.outcome, facts: testCase.facts ?? [] }
   // The judge compares the literal text separately, using the assertion count of the failing event.
   const { message: _message, ...outcome } = declaration.outcome
@@ -259,7 +275,7 @@ export type OutcomeCheck<Observed extends DeclaredValue> = {
  * @example assertCaseOutcome(suiteDifferences, { engine: 'firefox', suite: 'browser-navigation', fullName, observed, chrome })
  */
 export function assertCaseOutcome<Observed extends DeclaredValue>(declarations: readonly SuiteDifference[], check: OutcomeCheck<Observed>): SuiteDifference | undefined {
-  const declaration = declarations.find((each) => each.engine === check.engine && each.suite === check.suite && caseName(each) === check.fullName && declaredHere(each))
+  const declaration = declarations.find((each) => each.engine === check.engine && each.suite === check.suite && caseName(each) === check.fullName && declaredHere(each) && ofDriverInUse(each))
   if (declaration === undefined) {
     assert.deepStrictEqual(check.observed, check.chrome)
     return undefined
@@ -282,7 +298,7 @@ export function assertCaseOutcome<Observed extends DeclaredValue>(declarations: 
  * @example unconsulted(suiteDifferences, 'browser-navigation', new Set()) // ['firefox: an address nobody answers …', …]
  */
 export function unconsulted(declarations: readonly SuiteDifference[], suite: SharedSuite, consulted: ReadonlySet<string>): string[] {
-  return declarations.filter((each) => each.suite === suite && !consulted.has(caseName(each))).map((each) => `${each.engine}: ${caseName(each)}`)
+  return declarations.filter((each) => each.suite === suite && ofDriverInUse(each) && !consulted.has(caseName(each))).map((each) => `${each.engine}: ${caseName(each)}`)
 }
 
 /**

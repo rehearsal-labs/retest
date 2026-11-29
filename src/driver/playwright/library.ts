@@ -2,6 +2,7 @@ import type * as PlaywrightLibrary from 'playwright'
 import './dom-names.ts'
 import { LaunchError } from '../../browser/contract.ts'
 import { errorMessage } from '../../protocol/failures.ts'
+import { registerActionEngine } from './actions-world.ts'
 
 // The one door to the `playwright` library. Every file of the driver takes Playwright's types from here, and only
 // `loadPlaywright` loads the library, so nothing of Playwright runs in a process that does not use the driver.
@@ -30,13 +31,17 @@ export function loadPlaywright(): Promise<Playwright> {
 
 async function load(): Promise<Playwright> {
   quietPlaywright(process.env)
+  let library: Playwright
   try {
-    const library: Playwright = await import('playwright')
-    return library
+    library = await import('playwright')
   } catch (error) {
     loading = undefined
     throw new LaunchError(`RETEST_DRIVER=playwright needs the playwright package, release ${playwrightVersion}, and it could not be loaded: ${errorMessage(error)}. Install it with npm install playwright@${playwrightVersion}.`, { cause: error })
   }
+  // The actions lane's selector engine, which Playwright gives a document only when registered before it first
+  // queries it, so before any page opens (actions-world.ts).
+  await registerActionEngine(library)
+  return library
 }
 
 /**

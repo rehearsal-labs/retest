@@ -15,7 +15,11 @@ import { describeLocator } from '../../protocol/locator.ts'
 import { describeOptionChoice, describeOptionChoices } from '../../protocol/option-choices.ts'
 import { secretPlaceholder } from '../../protocol/secret.ts'
 import { shorten } from '../../protocol/text.ts'
-import { click, fill, notBuiltAction } from './actions.ts'
+import { check, click, fill, hover, tap } from './actions.ts'
+import { dragTo } from './actions-drag.ts'
+import { setInputFiles } from './actions-files.ts'
+import { press, select } from './actions-keys.ts'
+import { scroll } from './actions-scroll.ts'
 import { Call } from './call.ts'
 import { observeLayout, screenshot, takePicture } from './capture.ts'
 import { connectionEnded, failureFromPlaywright } from './errors.ts'
@@ -225,15 +229,22 @@ export class PlaywrightPage implements WebSession {
       case 'fill':
         return isSecretFill(command) ? fillSecret(session, command, call) : fill(session, command, call)
       case 'tap':
+        return tap(session, command, call)
       case 'hover':
+        return hover(session, command, call)
       case 'press':
+        return press(session, command, call)
       case 'select':
+        return select(session, command, call)
       case 'check':
       case 'uncheck':
+        return check(session, command, call)
       case 'scroll':
+        return scroll(session, command, call)
       case 'setInputFiles':
+        return setInputFiles(session, command, call)
       case 'dragTo':
-        return notBuiltAction(command)
+        return dragTo(session, command, call)
       case 'setChooserFiles':
         return this.#events.setChooserFiles()
       case 'close':
