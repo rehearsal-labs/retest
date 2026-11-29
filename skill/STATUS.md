@@ -9,10 +9,8 @@ The skill is written for the finished door, as SURFACE.md part 6 describes it. O
 The test `tests/unit/skill-files.test.ts` reads this list. Every command the skill names must be in the command table or here, and an entry the command table now has fails the test until it is taken off.
 
 - `retest run --keep`: lane D2. A run that stops at its first failure and keeps that screen as a session.
-- `retest session open`: lane D3, on lane D1's holder.
 - `retest session look`: lane D3.
 - `retest session try`: lane D3, on step 2's way to bind a test file's process to a held page.
-- `retest session close`: lane D3.
 
 ## Behaviour
 

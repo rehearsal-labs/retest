@@ -25,7 +25,7 @@ describe('help', () => {
       assert.equal(code, 0)
       assert.equal(stderr, '')
       assert.match(stdout, /^retest 0\.0\.0\n/)
-      for (const name of ['init [options]', 'doctor [options]', 'install [engine...]', 'licences [engine]', 'list [files...]', 'run [files...]', 'inspect <run-folder>', 'report <run-folder>', 'guide [topic]', 'help [command]']) {
+      for (const name of ['init [options]', 'doctor [options]', 'install [engine...]', 'licences [engine]', 'list [files...]', 'run [files...]', 'inspect <run-folder>', 'report <run-folder>', 'guide [topic]', 'session <open|close|list>', 'help [command]']) {
         assert.ok(stdout.includes(`  ${name}`), `${name} is missing from:\n${stdout}`)
       }
       assert.deepEqual(listedOptions(stdout), ['help', 'version'])
@@ -132,7 +132,7 @@ describe('commands', () => {
     const far = await call(['deploy'])
     assert.equal(
       far.stderr,
-      'error: Unknown command deploy. The commands are init, doctor, install, licences, list, run, inspect, report or guide.\nSee retest --help.\n',
+      'error: Unknown command deploy. The commands are init, doctor, install, licences, list, run, inspect, report, guide or session.\nSee retest --help.\n',
     )
   })
 
@@ -141,7 +141,7 @@ describe('commands', () => {
     assert.equal(typo.code, 2)
     assert.match(typo.stderr, /Unknown option --hepl\. Did you mean --help\?/)
     const other = await call(['--browser', '/bin/chrome'])
-    assert.match(other.stderr, /Unknown option --browser\. Name a command first: init, doctor, install, licences, list, run, inspect, report or guide\./)
+    assert.match(other.stderr, /Unknown option --browser\. Name a command first: init, doctor, install, licences, list, run, inspect, report, guide or session\./)
     assert.equal(other.stdout, '')
   })
 

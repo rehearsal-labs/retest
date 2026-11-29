@@ -327,6 +327,15 @@ export class AgentSession {
     return this.#leaseMs
   }
 
+  /**
+   * Where the page is: its origin and path as the browser last told Retest, redacted, or undefined before it has one.
+   * Reading it asks the page nothing and renews no lease.
+   */
+  get address(): string | undefined {
+    const { url } = this.#page
+    return url === undefined ? undefined : this.#host.redactor.redact(url)
+  }
+
   /** Tells the session its caller is still there, as every call does, and sends nothing to the page. */
   renew(): AgentRenewed {
     const refusal = this.#refusal()
