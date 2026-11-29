@@ -8,7 +8,7 @@ import { after } from 'node:test'
 import { isDeepStrictEqual } from 'node:util'
 import { repositoryRoot } from './cli-harness.ts'
 import { suiteDifferences } from './engine-differences.ts'
-import { engineUnderTest } from './engines.ts'
+import { drivenByPlaywright, engineUnderTest } from './engines.ts'
 
 // How an engine says that it ends a case of the shared browser suites, or a conformance case, otherwise than Chrome
 // does, and how the case holds it to exactly that. Chrome is the engine every other is compared with, so it declares
@@ -47,6 +47,34 @@ export type Declaration = {
    * does; every system when absent. Elsewhere the case is held to Chrome's outcome, as any undeclared case is.
    */
   readonly platforms?: readonly NodeJS.Platform[]
+  /**
+   * The driver the engine ends the case otherwise on: `playwright` for the Playwright driver, which RETEST_DRIVER
+   * chooses, or Retest's own driver for the engine when absent. On the other driver the case is held to Chrome's
+   * outcome, as any undeclared case is, so a run without the switch expects exactly what it did before the Playwright
+   * driver existed.
+   */
+  readonly driver?: 'playwright'
+}
+
+/** The drivers a declaration can name a difference on: Retest's own, one for each engine, or Playwright's. */
+export type DeclaredDriver = 'retest' | 'playwright'
+
+/**
+ * Whether a declaration holds on `driver`.
+ *
+ * @example declaredOnDriver({ driver: 'playwright' }, 'retest') // false
+ */
+export function declaredOnDriver(declaration: Pick<Declaration, 'driver'>, driver: DeclaredDriver): boolean {
+  return (declaration.driver ?? 'retest') === driver
+}
+
+/**
+ * The driver the tests run their engine on: Playwright's when RETEST_DRIVER chooses it, and Retest's own otherwise.
+ *
+ * @example testDriver() // 'retest'
+ */
+export function testDriver(): DeclaredDriver {
+  return drivenByPlaywright() ? 'playwright' : 'retest'
 }
 
 /**
@@ -103,6 +131,7 @@ export type CheckedDeclaration = {
   readonly case: string | readonly string[]
   readonly suite?: string
   readonly platforms?: readonly NodeJS.Platform[]
+  readonly driver?: string
 }
 
 /** The name a case goes by: its titles joined as `TestContext.fullName` joins them, or a conformance case's id. */
@@ -130,8 +159,11 @@ export function declarationProblems(declarations: readonly CheckedDeclaration[],
   const seen = new Set<string>()
   for (const declaration of declarations) {
     const name = label(declaration)
-    if (seen.has(name)) problems.push(`${name} is declared twice.`)
-    seen.add(name)
+    // A case can be declared once for each driver, and for each system its difference comes from.
+    const key = `${name} on ${declaration.driver ?? 'retest'} on ${declaration.platforms?.join(',') ?? 'every system'}`
+    if (seen.has(key)) problems.push(`${name} is declared twice.`)
+    seen.add(key)
+    if (declaration.driver !== undefined && declaration.driver !== 'playwright') problems.push(`${name} names the driver ${declaration.driver}; a declaration names playwright, or no driver for Retest's own.`)
     const { engine } = declaration
     if (!isDeclaringEngine(engine)) {
       problems.push(`${name} declares a difference for ${engine}, the engine every other is compared with, which declares none.`)
@@ -202,8 +234,9 @@ export function conformanceExpectation(
   declarations: readonly ConformanceDifference[],
   engine: string,
   testCase: { readonly id: string; readonly outcome: Declared; readonly facts?: readonly Fact[] },
+  driver: DeclaredDriver = 'retest',
 ): { readonly outcome: Declared; readonly facts: readonly Fact[]; readonly declaration?: ConformanceDifference } {
-  const declaration = declarations.find((each) => each.engine === engine && each.case === testCase.id && declaredHere(each))
+  const declaration = declarations.find((each) => each.engine === engine && each.case === testCase.id && declaredHere(each) && declaredOnDriver(each, driver))
   if (declaration === undefined) return { outcome: testCase.outcome, facts: testCase.facts ?? [] }
   // The judge compares the literal text separately, using the assertion count of the failing event.
   const { message: _message, ...outcome } = declaration.outcome
@@ -248,6 +281,8 @@ export type OutcomeCheck<Observed extends DeclaredValue> = {
   /** What Chrome gives, which every engine without a declaration for the case must give too. */
   readonly chrome: Observed
   readonly values?: CaseValues
+  /** The driver the case ran on; Retest's own when absent. */
+  readonly driver?: DeclaredDriver
 }
 
 /**
@@ -259,7 +294,7 @@ export type OutcomeCheck<Observed extends DeclaredValue> = {
  * @example assertCaseOutcome(suiteDifferences, { engine: 'firefox', suite: 'browser-navigation', fullName, observed, chrome })
  */
 export function assertCaseOutcome<Observed extends DeclaredValue>(declarations: readonly SuiteDifference[], check: OutcomeCheck<Observed>): SuiteDifference | undefined {
-  const declaration = declarations.find((each) => each.engine === check.engine && each.suite === check.suite && caseName(each) === check.fullName && declaredHere(each))
+  const declaration = declarations.find((each) => each.engine === check.engine && each.suite === check.suite && caseName(each) === check.fullName && declaredHere(each) && declaredOnDriver(each, check.driver ?? 'retest'))
   if (declaration === undefined) {
     assert.deepStrictEqual(check.observed, check.chrome)
     return undefined
@@ -335,7 +370,7 @@ export function engineExpectations(suite: SharedSuite, declarations: readonly Su
         assert.ok(!attempted.has(t.fullName), `${t.fullName} asserted its outcome on the engine twice; a case asserts it once.`)
         attempted.add(t.fullName)
         const engine = engineUnderTest()
-        const declaration = assertCaseOutcome(declarations, { engine: engine.name, suite, fullName: t.fullName, observed, chrome, ...(values === undefined ? {} : { values }) })
+        const declaration = assertCaseOutcome(declarations, { engine: engine.name, suite, fullName: t.fullName, observed, chrome, driver: testDriver(), ...(values === undefined ? {} : { values }) })
         consulted.add(t.fullName)
         if (declaration !== undefined) t.diagnostic(`${engine.label} ends this case as declared: ${declaration.reason}`)
       } catch (error) {

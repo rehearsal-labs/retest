@@ -1,5 +1,6 @@
 import type { ChildProcess } from 'node:child_process'
 import type { TestContext } from 'node:test'
+import type { Pages } from './browser-harness.ts'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
@@ -7,9 +8,9 @@ import { existsSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 import type { Failure } from '../../src/protocol/failures.ts'
 import { BrowserError } from '../../src/browser/browser-error.ts'
-import { signalGroup } from '../../src/browser/chromium-process.ts'
 import { holdLaunch, launchOwnership, prepareOwnedLaunch } from '../../src/shared/process-system.ts'
 import { closeGraceMs } from '../../src/browser/contract.ts'
 import {
@@ -36,6 +37,7 @@ import {
   waitForGroupEnd,
   within,
 } from './browser-harness.ts'
+import { crashBrowser, drivenByPlaywright } from './engines.ts'
 import { killBrowserFromOutside } from './outside-kill.ts'
 
 // A profile path ends in its folder's name after the platform's own separator.
@@ -95,6 +97,17 @@ const BUSY_ON_PRESS = `<!doctype html><button data-testid="hold" style="width: 2
 
 const interrupted: Failure = { class: 'interrupted', message: 'The run was interrupted.' }
 
+// How long a click on the disabled button has waited when the Playwright driver's case acts on it. Retest's own driver
+// scrolls the button into view on its first look, which the page reports; Playwright waits for the button to be enabled
+// before it scrolls, so nothing in the page says the wait began, and a pause well inside the click's time stands in.
+const playwrightWaitMs = 500
+
+// Waits until the click on the disabled button has begun to wait for it.
+async function clickWaits(site: Pages): Promise<void> {
+  if (drivenByPlaywright()) await delay(playwrightWaitMs)
+  else await awaitPosts(site, '/looked', 1)
+}
+
 const STORAGE = `<!doctype html><p data-testid="before"></p><script>
   document.querySelector('[data-testid="before"]').textContent = (localStorage.getItem('seen') ?? 'nothing') + ' ' + (document.cookie || 'no cookie')
   localStorage.setItem('seen', 'stored')
@@ -140,7 +153,7 @@ test('a killed browser tells each disconnect listener once, including one added 
   })
   const removed = browser.onDisconnect(() => reasons.push('removed'))
   removed()
-  signalGroup(browser.pid, 'SIGKILL')
+  await crashBrowser(browser)
   await within(heard.promise, 5000, 'the listener never heard of the disconnect')
   assert.equal(browser.connected, false)
   const late = new Promise<string>((resolve) => browser.onDisconnect(resolve))
@@ -157,8 +170,8 @@ test('killing the browser while an action waits for its element fails as a lost 
   const page = await openPage(t, browser, site.url)
   assertOk(await goto(page, '/'))
   const clicking = timed(click(page, 'far', 10_000))
-  await awaitPosts(site, '/looked', 1)
-  signalGroup(browser.pid, 'SIGKILL')
+  await clickWaits(site)
+  await crashBrowser(browser)
   const { value, ms } = await clicking
   const failure = failureOf(value)
   assert.equal(failure.class, 'session_lost')
@@ -173,7 +186,7 @@ test('killing the browser after the press was sent leaves the outcome unknown', 
   assertOk(await goto(page, '/'))
   const clicking = click(page, 'freeze', 10_000)
   await awaitPosts(site, '/pressed', 1)
-  signalGroup(browser.pid, 'SIGKILL')
+  await crashBrowser(browser)
   const failure = failureOf(await clicking)
   assert.equal(failure.class, 'outcome_unknown')
   assert.match(failure.message, /^Retest lost the page after it began to click getByTestId\('freeze'\), so it cannot tell/)
@@ -187,7 +200,7 @@ test('a click stopped before it pressed ends at once, sends nothing and says so'
   assertOk(await goto(page, '/'))
   const stop = new AbortController()
   const clicking = timed(page.execute({ kind: 'click', locator: byTestId('far') }, 10_000, stop.signal))
-  await awaitPosts(site, '/looked', 1)
+  await clickWaits(site)
   stop.abort(interrupted)
   const { value, ms } = await clicking
   assert.deepEqual(failureOf(value), {
@@ -258,7 +271,10 @@ test('a page that cannot open within its budget fails as a setup failure, and th
   )
   assert.ok(refused instanceof BrowserError, String(refused))
   assert.equal(refused.failure.class, 'setup_failed')
-  assert.match(refused.failure.message, /^Could not open a page: \S+ got no response within 1 ms$/)
+  // Retest's own driver names the protocol call that got no answer; the Playwright driver has none to name (C-137,
+  // Retest's client for Chrome's protocol, deleted with the old drivers).
+  const tooLong = drivenByPlaywright() ? /^Opening a new page took longer than 1 ms\.$/ : /^Could not open a page: \S+ got no response within 1 ms$/
+  assert.match(refused.failure.message, tooLong)
   const site = await servePages(t, { '/': '<!doctype html><p data-testid="text">Here</p>' })
   const page = await openPage(t, browser, site.url)
   assertOk(await goto(page, '/'))
@@ -269,7 +285,7 @@ test('once the browser is gone, commands fail at once, new pages are refused and
   const browser = await launch(t)
   const profile = await profileOf(browser.pid)
   const page = await openPage(t, browser)
-  signalGroup(browser.pid, 'SIGKILL')
+  await crashBrowser(browser)
   await waitForGroupEnd(browser.pid)
   await within(new Promise((resolve) => browser.onDisconnect(resolve)), 5000, 'the browser never reported the disconnect')
   const { value, ms } = await timed(observe(page, 'anything').catch(() => undefined))
