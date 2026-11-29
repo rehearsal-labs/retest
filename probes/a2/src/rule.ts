@@ -15,6 +15,12 @@ const DONE = /^(?:trial )?(.+) action done$/
 /** Fill logs this line, then checks the field and puts the text in, in one step that logs nothing more. */
 const FILL_CHECK = 'waiting for element to be visible, enabled and editable'
 
+/**
+ * The lines Playwright logs when that check fails, so no text went. Any other line after the check, such as
+ * "operation was aborted: …" when the runner stops the action, says nothing about the text.
+ */
+const CHECK_FAILED = /^element (?:is not [a-z]+|is outside of the viewport|is inert|was detached from the DOM, retrying)$/
+
 /** Press logs this line once the element is found, then focuses it by script and sends the keys. */
 const PRESS_LINE = /^elementHandle\.press\(/
 
@@ -43,8 +49,9 @@ export function readInputState(action: ActionName, error: ErrorFacts | null): Re
   if (action === 'fill') {
     const at = lines.lastIndexOf(FILL_CHECK)
     if (at < 0) return { state: 'not_sent', reason: 'the call log never reached the last check before the text goes in' }
-    if (at === lines.length - 1) return { state: 'unknown', reason: 'the call log ends at the last check, after which the text goes in' }
-    return { state: 'not_sent', reason: `the last check failed: ${lines[at + 1] ?? ''}` }
+    const next = lines[at + 1] ?? ''
+    if (CHECK_FAILED.test(next)) return { state: 'not_sent', reason: `the last check failed: ${next}` }
+    return { state: 'unknown', reason: 'the last check passed or was cut short, and the text goes in right after it' }
   }
   if (action === 'setInputFiles') {
     return lines.some((line) => line.startsWith('locator resolved to'))

@@ -153,6 +153,17 @@ async function main(): Promise<void> {
   )
   record('an action stopped after its press went reads unknown', abortedAfter.state === 'unknown' && heardAny(abortedAfter, ['pointerdown']), show(abortedAfter))
 
+  const stopFill = new AbortController()
+  const fillStopped = await attempt(
+    'fill',
+    { block: { events: ['beforeinput'], element: 'text', ms: 4000 } },
+    (page) => page.locator('#text').fill('hello', { timeout: 6000, signal: stopFill.signal }),
+    () => {
+      setTimeout(() => stopFill.abort(new Error('the runner stopped the action')), 1500)
+    },
+  )
+  record('a fill stopped after the text went reads unknown, though the stop adds a line after the last check', fillStopped.state === 'unknown' && heardAny(fillStopped, ['beforeinput']) && fillStopped.lines[fillStopped.lines.length - 1] === 'operation was aborted: the runner stopped the action', show(fillStopped))
+
   // What Playwright does on its own that the rule cannot see: these pin the behaviour, so a change to it is noticed.
   const presses = (outcome: Outcome) => outcome.heard.filter((event) => event.type === 'pointerdown').length
   const swallowed = await attempt('click', { swallow: { events: ['pointermove', 'mousemove'], element: 'target', ms: 500 } }, (page) => page.locator('#target').click({ timeout: 5000 }))
