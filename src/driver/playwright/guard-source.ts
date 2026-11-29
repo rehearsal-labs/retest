@@ -123,7 +123,8 @@ const guardSource = String.raw`function createGuard(P) {
     return false
   }
   const typing = ['keydown', 'keypress', 'beforeinput', 'input', 'keyup', 'compositionstart', 'compositionupdate', 'compositionend']
-  const textEvents = ['beforeinput', 'input', 'compositionstart', 'compositionupdate', 'compositionend']
+  // Text has reached a field once its beforeinput or input does; a composition's start comes before the text, on Firefox.
+  const textEvents = ['beforeinput', 'input']
   const moves = ['pointermove', 'mousemove']
   const clicking = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'auxclick', 'dblclick', 'contextmenu', 'pointermove', 'mousemove']
   const tapping = ['pointerdown', 'touchstart', 'pointerup', 'touchend', 'touchcancel', 'mousedown', 'mouseup', 'click', 'pointermove', 'mousemove']

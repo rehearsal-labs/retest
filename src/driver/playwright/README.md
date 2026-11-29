@@ -22,6 +22,7 @@ Eight lanes fill the driver at once. Each lane changes its own file and nothing 
 | `network.ts` | B4 network and records | `addRoute`, `removeRoute`, `onRouteRefused`, `collectDiagnostics`, the proxy (`networkRefusal`). |
 | `capture.ts` | B5 pictures and layout | `screenshot`, `takePicture`, `observeLayout`. Live frames (`frameSource`) are added to the page class once they are built. |
 | `secrets.ts` | B6 secrets | A `fill` that carries a secret or is bound to origins (`isSecretFill`, `fillSecret`). |
+| `guard.ts`, `guard-source.ts` | B6 secrets | The guard on input (R7) every lane that sends input calls: `guardedInput`, and the page source it runs. `guard-plain-fill.ts` holds the foundation's plain fill, guarded, until B2 routes its own fill through `guardedInput`. |
 | `runtime.ts` | B7 browsers and state | The launch and the close (`startBrowser`, `PlaywrightBrowser`), contexts and their refusals (`runtimeRefusal`), emulation, saved state (`captureState`), navigation and its reports (`NavigationTracker`, `goto`, `history`), the page's text for host checks (`readPage`), the page's loss (`PageLoss`), disposal (`disposePage`). |
 | `electron.ts` | B8 Electron | What an Electron target gets on this driver (`electronRefusal`). The browser pool asks this file. |
 
@@ -98,6 +99,16 @@ A look reads the page in one call of `evaluateAll`, so the count, the text and t
 moment, and its answer is checked against a schema. The function runs in the page's own world, where the page's
 scripts could change what Retest reads; the old Chromium driver reads in a world of its own. Probe A1 says where a look
 can run apart from the page on each engine. While the main frame is opening another document, nothing is read.
+
+### The guard on input (R7)
+
+An init script puts the guard into every document and frame before the page's own scripts, and Retest reaches it only
+from Playwright's own world, through a finder registered with `contentScript: true` (`guard.ts`, probe A1). Typing that
+reaches a document nothing armed is stopped there, so every path that sends keys or text must call `guardedInput`, which
+arms the guard for the element, runs the Playwright call, and says what the guard stopped. The guard runs before
+Playwright's own check of where a press lands, which then sees nothing of a press the guard stopped and calls the click
+done; `guardedInput` tries such a press again while time is left, as Playwright would. The top of `guard.ts` says how to
+call it and what to do with its answer.
 
 ### What is kept shut (R1)
 
