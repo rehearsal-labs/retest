@@ -169,8 +169,10 @@ export async function select(session: PageSession, command: Extract<BrowserComma
         await reports.settle(heard, call, lastKey ? selectSettleMs : changeSettleMs)
       })
       const failure = await sentFailure(session, call, sent, { action, located: found.locator, renamed: [[`press the key on ${describeLocator(command.locator)}`, action]] })
-      // A later key that could not go, because the page had already set off for another document, is that leaving.
-      if (failure !== undefined && index > 0 && (await leavingSoon(left, call))) return keysLeft(found.page, action, { sent: index, of: plan.keys.length, held: reports.held(), want })
+      // A key that could not go, or whose release landed in the next document, because the page set off for another
+      // document, is that leaving. The select's own report after the key went says the key reached it.
+      const reached = reports.count() > heard
+      if (failure !== undefined && (index > 0 || reached) && (await leavingSoon(left, call))) return keysLeft(found.page, action, { sent: reached ? index + 1 : index, of: plan.keys.length, held: reports.held(), want })
       if (failure !== undefined) return { ok: false, failure: index === 0 ? failure : typedSome(failure, index, plan.keys.length) }
     }
     if (left()) return keysLeft(found.page, action, { sent: plan.keys.length, of: plan.keys.length, held: reports.held(), want })
