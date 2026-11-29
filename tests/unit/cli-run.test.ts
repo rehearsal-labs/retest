@@ -45,7 +45,7 @@ function resultWith(exitCode: RunResult['exitCode']): RunResult {
 
 describe('run options', () => {
   test('the command list includes licence reading without starting a run', () => {
-    assert.deepEqual(commands.map(command => command.name), ['init', 'doctor', 'install', 'licences', 'list', 'run', 'inspect', 'report', 'guide', 'session'])
+    assert.deepEqual(commands.map(command => command.name), ['init', 'doctor', 'install', 'licences', 'list', 'run', 'inspect', 'report', 'guide', 'session', 'mcp'])
   })
   test('passes the files, folders, browser, base URL and budgets to the runner', async () => {
     const { runs, code } = await run([

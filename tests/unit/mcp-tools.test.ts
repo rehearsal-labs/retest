@@ -1,0 +1,167 @@
+import type { ClientAnswer } from '../../src/session/client.ts'
+import type { SessionCall } from '../../src/session/wire.ts'
+import assert from 'node:assert/strict'
+import { describe, test } from 'node:test'
+import { answerText } from '../../src/session/answer-text.ts'
+import { refusal } from '../../src/session/wire.ts'
+import { callTool, initialized, openAnswer } from './mcp-fakes.ts'
+
+// The five tools of `retest mcp`: what tools/list shows, the one session call each makes, and the text it answers
+// with. The session client is a fake; the holder's own answers are tested beside the holder.
+
+const now = Date.parse('2026-11-29T10:05:00.000Z')
+const sessionWords = 'The session\'s id, such as s1. Needed only when several are open.'
+
+// What tools/list gives, word for word. A change here is a change to what every agent reads.
+const listed = [
+  {
+    name: 'run',
+    description: 'Run one test and read its short trace. Use it on a red test with keep set to on-failure, so its screen stays open, and again after each fix of the app. Only run decides whether a test passed. Never change a check to get green.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        file: { type: 'string', description: 'The test file, such as tests/checkout.retest.ts.' },
+        line: { type: 'integer', minimum: 1, description: 'The line its test( starts on, to run that one test of the file.' },
+        keep: { type: 'string', enum: ['on-failure'], description: 'on-failure keeps the screen of a failing test open as a session.' },
+      },
+      required: ['file'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'open',
+    description: 'Open a screen on an app of retest.config.ts. Use it to write a new test one line at a time.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        app: { type: 'string', description: "The app to open. Default: the config's default app." },
+        target: { type: 'string', description: "The app's target to open it in. Default: its first browser target." },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'look',
+    description: 'Read the open screen: its address, what a person can act on, any dialog, and new console errors and failed requests. Use it after a failed run, and before each line you try.',
+    inputSchema: {
+      type: 'object',
+      properties: { session: { type: 'string', description: sessionWords }, in: { type: 'string', description: 'Narrows the look to one part of the page.' } },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'try',
+    description: 'Run one line of test code, an action or a check, on the open screen. It says what happened and gives the line to keep in the test. Use it to test an idea without a new run. A green try is not a pass.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        session: { type: 'string', description: sessionWords },
+        line: { type: 'string', description: "One line of test code, such as await page.getByRole('button', { name: 'Pay now' }).click()" },
+      },
+      required: ['line'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'close',
+    description: 'Close a screen and give its browser back. Use it when the test is green, or when the new test is written.',
+    inputSchema: { type: 'object', properties: { session: { type: 'string', description: sessionWords } }, additionalProperties: false },
+  },
+]
+
+describe('the tools', () => {
+  test('tools/list gives five tools and their input schemas, exactly', async () => {
+    const served = await initialized()
+    served.send({ jsonrpc: '2.0', id: 1, method: 'tools/list' })
+    assert.deepEqual(await served.result(1), { tools: listed })
+  })
+
+  test('each tool makes one session call with its arguments, and answers with the text that call reads as', async () => {
+    const cases: { tool: string; args: Record<string, unknown>; call: SessionCall; answer: ClientAnswer }[] = [
+      { tool: 'open', args: { app: 'web', target: 'chromium' }, call: { call: 'open', args: { app: 'web', target: 'chromium' } }, answer: { ok: true, answer: openAnswer } },
+      { tool: 'close', args: { session: 's1' }, call: { call: 'close', args: { session: 's1' } }, answer: { ok: true, answer: { session: { id: 's1', ending: 'ended' }, holderEnding: true } } },
+      { tool: 'run', args: { file: 'tests/checkout.retest.ts', line: 8, keep: 'on-failure' }, call: { call: 'run', args: { file: 'tests/checkout.retest.ts', line: 8, keep: 'on-failure' } }, answer: { ok: true, answer: { trace: 'FAIL pays for a cart', session: 's1' } } },
+      { tool: 'look', args: { session: 's1', in: 'main' }, call: { call: 'look', args: { session: 's1', in: 'main' } }, answer: { ok: true, answer: { address: 'http://127.0.0.1:4173/checkout/pay' } } },
+      { tool: 'try', args: { line: "await page.getByRole('button', { name: 'Pay now' }).click()" }, call: { call: 'try', args: { line: "await page.getByRole('button', { name: 'Pay now' }).click()" } }, answer: { ok: true, answer: { keep: "await page.getByRole('button', { name: 'Pay now' }).click()" } } },
+    ]
+    for (const each of cases) {
+      const served = await initialized({ answers: () => each.answer, now: () => now })
+      const called = await callTool(served, 1, each.tool, each.args)
+      assert.deepEqual(served.calls, [each.call], `${each.tool} makes exactly its call`)
+      assert.deepEqual(called.text, answerText(each.call, each.answer, now).text, `${each.tool} answers with the shared text`)
+      assert.equal(called.isError, false)
+    }
+  })
+
+  test('open and close read as retest session prints them', async () => {
+    const opened = await callTool(await initialized(), 1, 'open', {})
+    assert.equal(
+      opened.text,
+      [
+        'Session s1 is open: the app web, target chromium, in HeadlessChrome 140.0.7339.0.',
+        'Relative addresses go to http://127.0.0.1:4173.',
+        'It may type the secrets password.',
+        'Close it with: npx retest session close s1',
+      ].join('\n'),
+    )
+    const closing = await initialized({ answers: () => ({ ok: true, answer: { session: { id: 's1', ending: 'ended' }, holderEnding: true } }) })
+    assert.equal((await callTool(closing, 1, 'close', {})).text, 'Session s1 is closed.\nNo session is open now, so the session holder ends.')
+  })
+
+  test('a refusal is the tool\'s text, with its name and the error flag, never a protocol error', async () => {
+    const served = await initialized({ answers: () => ({ ok: false, failure: refusal('usage', 'There is no session s7. Open now: s1.', 'unknown-session', { session: 's7' }) }) })
+    const called = await callTool(served, 1, 'close', { session: 's7' })
+    assert.deepEqual([called.text, called.isError], ['Refused: unknown-session\nThere is no session s7. Open now: s1.', true])
+  })
+
+  test("a rule's id names a refusal first, and is not repeated when the message already starts with it", async () => {
+    const rule = { ...refusal('not_actionable', '"Pay now" is covered by "Cookie banner".', 'rule'), details: { rule: 'R7 real-input' } }
+    const said = await callTool(await initialized({ answers: () => ({ ok: false, failure: rule }) }), 1, 'try', { line: 'await payNow.click()' })
+    assert.equal(said.text, 'Refused: R7 real-input\n"Pay now" is covered by "Cookie banner".')
+    const written = { ...rule, message: 'Refused: R7 real-input\n"Pay now" is covered by "Cookie banner".' }
+    const again = await callTool(await initialized({ answers: () => ({ ok: false, failure: written }) }), 1, 'try', { line: 'await payNow.click()' })
+    assert.equal(again.text, 'Refused: R7 real-input\n"Pay now" is covered by "Cookie banner".')
+  })
+
+  test('run, look and try pass through to the holder, which today refuses each as not built, by name', async () => {
+    for (const [tool, args] of [['run', { file: 'tests/checkout.retest.ts' }], ['look', {}], ['try', { line: 'await page.goBack()' }]] as const) {
+      const served = await initialized({ answers: (call) => ({ ok: false, failure: refusal('unsupported', `The session call ${call.call} is not built yet.`, 'not-built', { call: call.call }) }) })
+      const called = await callTool(served, 1, tool, args)
+      assert.deepEqual([called.text, called.isError], [`Refused: not-built\nThe session call ${tool} is not built yet.`, true])
+      assert.deepEqual(served.calls.map((call) => call.call), [tool])
+    }
+  })
+
+  test('arguments that do not fit the schema make no call, and the tool says what is wrong', async () => {
+    const cases: [string, unknown, string][] = [
+      ['open', { app: 7 }, 'The open tool did not run, since its arguments do not fit: app: expected string, received 7.'],
+      ['try', {}, 'The try tool did not run, since its arguments do not fit: line: missing required key.'],
+      ['close', { session: 's1', force: true }, 'The close tool did not run, since its arguments do not fit: force: unknown key.'],
+      ['run', { file: 'a.retest.ts', line: 0 }, 'line:'],
+      ['run', { file: 'a.retest.ts', keep: 'always' }, 'keep:'],
+      ['look', 'everything', 'the arguments:'],
+    ]
+    for (const [tool, args, words] of cases) {
+      const served = await initialized()
+      const called = await callTool(served, 1, tool, args)
+      assert.equal(called.isError, true, tool)
+      assert.ok(called.text.startsWith(`The ${tool} tool did not run`) && called.text.includes(words), `${tool}: ${called.text}`)
+      assert.deepEqual(served.calls, [], `${tool} made no call`)
+    }
+  })
+
+  test('a tool called with no arguments takes them as empty', async () => {
+    const served = await initialized()
+    served.send({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'open' } })
+    await served.result(1)
+    assert.deepEqual(served.calls, [{ call: 'open', args: {} }])
+  })
+
+  test('with no config, a tool answers what the command line says, and makes no call', async () => {
+    const problem = 'A session opens an app of the config. No retest.config.ts here. Run npx retest init to write one.'
+    const served = await initialized({ configProblem: problem })
+    const called = await callTool(served, 1, 'open', {})
+    assert.deepEqual([called.text, called.isError], [problem, true])
+    assert.deepEqual(served.calls, [])
+  })
+})

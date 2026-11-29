@@ -12,6 +12,7 @@ import { inspectCommand } from './commands/inspect.ts'
 import { installCommand } from './commands/install.ts'
 import { licencesCommand } from './commands/licences.ts'
 import { listCommand } from './commands/list.ts'
+import { mcpCommand } from './commands/mcp.ts'
 import { reportCommand } from './commands/report.ts'
 import { runCommand } from './commands/run.ts'
 import { sessionCommand } from './commands/session.ts'
@@ -25,7 +26,7 @@ export type { CliDependencies } from './command.ts'
 /** Runs one command line to the end and returns the exit code. It never exits the process itself. */
 export type Cli = (argv: readonly string[]) => Promise<ExitCode>
 
-export const commands: readonly Command[] = [initCommand, doctorCommand, installCommand, licencesCommand, listCommand, runCommand, inspectCommand, reportCommand, guideCommand, sessionCommand]
+export const commands: readonly Command[] = [initCommand, doctorCommand, installCommand, licencesCommand, listCommand, runCommand, inspectCommand, reportCommand, guideCommand, sessionCommand, mcpCommand]
 
 const commandNames = commands.map((command) => command.name)
 
