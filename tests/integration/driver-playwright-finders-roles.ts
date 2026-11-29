@@ -30,9 +30,10 @@ export type RoleTable = { readonly url: string; readonly pages: number; readonly
 
 /**
  * A lookup Playwright answers otherwise on another engine than on Chromium, because the page that engine builds differs,
- * by its page's place in the table and the lookup, and why, in one sentence.
+ * by its page's place in the table and the lookup, and why, in one sentence; on the systems it names, or on every
+ * system when it names none.
  */
-export type EngineDifference = { readonly page: number; readonly lookup: string; readonly reason: string }
+export type EngineDifference = { readonly page: number; readonly lookup: string; readonly reason: string; readonly platforms?: readonly NodeJS.Platform[] }
 
 async function opened(t: TestContext, browser: OwnedBrowser): Promise<OwnedPage> {
   t.after(() => browser.close(closeMs))
@@ -64,7 +65,8 @@ async function answersOn(page: OwnedPage, table: RoleTable): Promise<Answer[][]>
  * Every lookup of every page of `table` on the Playwright driver: `engine` answers each as Playwright's Chromium does,
  * and refuses none; each lookup whose count differs from Chrome's own tree is written down, with both counts.
  */
-export async function playwrightRoleTable(t: TestContext, engine: 'firefox' | 'webkit', table: RoleTable, differences: readonly EngineDifference[]): Promise<void> {
+export async function playwrightRoleTable(t: TestContext, engine: 'firefox' | 'webkit', table: RoleTable, declared: readonly EngineDifference[]): Promise<void> {
+  const differences = declared.filter((difference) => difference.platforms === undefined || difference.platforms.includes(process.platform))
   const { tree, chromium, other } = await threeBrowsers(t, engine)
   const before = await answersOn(tree, table)
   const onChromium = await answersOn(chromium, table)

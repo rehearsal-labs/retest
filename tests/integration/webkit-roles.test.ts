@@ -358,12 +358,22 @@ const contractRefusals: readonly LocatorRecipe[] = [
 
 const nativeSelect = '<select aria-label="Native choice"><option>Native one</option><option>Native two</option></select>'
 
-// Where WebKit builds another page than Chromium from the same markup, so Playwright's one engine answers otherwise.
-const noWeek = "Playwright's WebKit has no week field, so the input is a text field, and with its list a combobox."
-const webKitPages: readonly EngineDifference[] = [
-  { page: 36, lookup: "getByRole('combobox')", reason: noWeek },
-  { page: 36, lookup: "getByRole('textbox')", reason: noWeek },
+// Where WebKit builds another page than Chromium from the same markup, so Playwright's one engine answers otherwise:
+// a field kind Playwright's WebKit build for the system lacks is a text field, and with its list a combobox.
+const fieldKinds: readonly { readonly platform: NodeJS.Platform; readonly kinds: readonly (readonly [number, string])[] }[] = [
+  { platform: 'darwin', kinds: [[35, 'month']] },
+  { platform: 'linux', kinds: [[36, 'week']] },
+  { platform: 'win32', kinds: [[32, 'date'], [33, 'time'], [34, 'datetime-local'], [35, 'month'], [37, 'colour']] },
 ]
+const webKitPages: readonly EngineDifference[] = fieldKinds.flatMap(({ platform, kinds }) =>
+  kinds.flatMap(([page, kind]) => {
+    const reason = `Playwright's WebKit on ${platform} has no ${kind} field, so the input is a text field, and with its list a combobox.`
+    return [
+      { page, lookup: "getByRole('combobox')", reason, platforms: [platform] },
+      { page, lookup: "getByRole('textbox')", reason, platforms: [platform] },
+    ]
+  }),
+)
 
 function caseAt(index: number): Case {
   const entry = allCases[index]
