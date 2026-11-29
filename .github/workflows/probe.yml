@@ -1,0 +1,112 @@
+# This workflow exists only on probe branches (probe/**) and never reaches main. It runs probes A5 (raw Playwright
+# access) and A6 (Firefox's console) of the round "Retest on Playwright" from probes/a5, on GitHub, so nothing of it
+# runs on a developer's machine. A push to a probe branch starts it; nothing else does.
+name: Probe A5 and A6
+
+on:
+  push:
+    branches: ['probe/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: probe-a5-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  probe:
+    name: Probe on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+        working-directory: probes/a5
+    env:
+      PROBE_RESULTS: ${{ github.workspace }}/probes/a5/results
+      # A throwaway local account on a machine GitHub discards after the job; it guards nothing.
+      PROBE_OTHER_PASSWORD: Pr0be-Oth3r!x
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
+        with:
+          node-version: 24
+      - name: Install the probe's packages
+        run: npm ci --no-audit --no-fund
+      - name: Install Playwright's browsers
+        run: npx playwright install --with-deps chromium firefox webkit
+      - name: Prepare another user of the machine
+        if: runner.os != 'Windows'
+        run: bash other-user/prepare-unix.sh
+      - name: Prepare another user of the machine
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./other-user/prepare-windows.ps1
+      - name: A5 raw access on Chromium
+        continue-on-error: true
+        timeout-minutes: 18
+        run: node raw/parent.ts chromium
+      - name: A5 raw access on Firefox
+        continue-on-error: true
+        timeout-minutes: 18
+        run: node raw/parent.ts firefox
+      - name: A5 raw access on WebKit
+        continue-on-error: true
+        timeout-minutes: 18
+        run: node raw/parent.ts webkit
+      - name: A5 Electron
+        continue-on-error: true
+        timeout-minutes: 10
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a node electron/probe.ts; else node electron/probe.ts; fi
+      - name: A6 console on Chromium
+        continue-on-error: true
+        timeout-minutes: 12
+        run: node console/probe.ts chromium
+      - name: A6 console on Firefox
+        continue-on-error: true
+        timeout-minutes: 12
+        run: node console/probe.ts firefox
+      - name: A6 console on WebKit
+        continue-on-error: true
+        timeout-minutes: 12
+        run: node console/probe.ts webkit
+      - name: Summarize this system
+        if: always()
+        run: node summarize.ts results > summary-${{ runner.os }}.md && cat summary-${{ runner.os }}.md
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: probe-a5-${{ runner.os }}
+          path: |
+            probes/a5/results
+            probes/a5/summary-${{ runner.os }}.md
+
+  summary:
+    name: Join the results
+    needs: probe
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: probe-a5-*
+          path: all
+      - name: One table per probe
+        run: |
+          node probes/a5/summarize.ts all > summary.md
+          cat summary.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: probe-a5-summary
+          path: summary.md

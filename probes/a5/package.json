@@ -1,0 +1,13 @@
+{
+  "name": "retest-probe-a5",
+  "private": true,
+  "description": "Probes A5 (raw Playwright access) and A6 (Firefox's console) of the round Retest on Playwright. Not part of Retest's package; never merged.",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "dependencies": {
+    "electron": "45.5.0",
+    "playwright": "1.65.1"
+  }
+}
