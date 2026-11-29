@@ -204,8 +204,15 @@ class ChoiceReports {
       if (!text.startsWith(this.#prefix)) return
       const rest = text.slice(this.#prefix.length)
       const split = rest.indexOf(':')
-      const labels = parse(labelsSchema, JSON.parse(rest.slice(split + 1)))
-      if (split > 0 && labels.ok) this.#heard.push({ event: rest.slice(0, split), labels: labels.value })
+      if (split <= 0) return
+      let read: unknown
+      try {
+        read = JSON.parse(rest.slice(split + 1))
+      } catch {
+        return
+      }
+      const labels = parse(labelsSchema, read)
+      if (labels.ok) this.#heard.push({ event: rest.slice(0, split), labels: labels.value })
     }
     this.#page.on('console', this.#listener)
   }
