@@ -85,9 +85,15 @@ const wanted = [...forms(value), ...parts(value)]
 // The files under `folder` that hold the value in any form or part, as paths relative to it, each with the forms it
 // holds. A file that goes while it is read is skipped; one larger than 64 MiB is read in no case Retest writes.
 function holding(folder: string): string[] {
-  if (!existsSync(folder)) return []
+  return search(folder) ?? []
+}
+
+// `holding`, or undefined when the folder could not be listed.
+function search(folder: string): string[] | undefined {
+  const paths = listed(folder)
+  if (paths === undefined) return undefined
   const found: string[] = []
-  for (const path of readdirSync(folder, { recursive: true, encoding: 'utf8' })) {
+  for (const path of paths) {
     const file = join(folder, path)
     try {
       const stat = statSync(file)
@@ -100,6 +106,20 @@ function holding(folder: string): string[] {
     }
   }
   return found
+}
+
+// Every path under `folder`, or undefined when it could not be listed. A browser removes its profile as it closes, so
+// a listing that a folder's removal cuts short is taken again, up to three times.
+function listed(folder: string): string[] | undefined {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    if (!existsSync(folder)) return []
+    try {
+      return readdirSync(folder, { recursive: true, encoding: 'utf8' })
+    } catch {
+      // A folder went while it was listed.
+    }
+  }
+  return undefined
 }
 
 function shows(text: string): boolean {
@@ -126,8 +146,9 @@ async function gate(t: TestContext, engine: WebEngine): Promise<void> {
   const live = new Set<string>()
   let scans = 0
   while (running) {
-    for (const path of holding(started.retest.tmp)) live.add(path)
-    scans += 1
+    const hits = search(started.retest.tmp)
+    for (const path of hits ?? []) live.add(path)
+    if (hits !== undefined) scans += 1
     await delay(200) // the folder is searched again and again while the run lives, not waited on
   }
   const run = await finishRun(started)
@@ -152,7 +173,7 @@ async function gate(t: TestContext, engine: WebEngine): Promise<void> {
     assert.equal(shows(run.stderr), false, 'stderr holds no form of the value')
   })
   await t.test("Playwright's folders and the browser's profile never held the value", () => {
-    assert.ok(scans > 0, 'the temporary folder was searched while the run was live')
+    assert.ok(scans > 0, 'the temporary folder was searched whole while the run was live')
     assert.deepEqual([...live], [], 'no file of the temporary folder held the value while the run was live')
     assert.deepEqual(holding(started.retest.tmp), [], 'no file left in the temporary folder holds the value')
   })
