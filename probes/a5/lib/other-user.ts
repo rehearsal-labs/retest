@@ -65,8 +65,10 @@ export async function asOtherUser(payload: Record<string, unknown>, timeoutMs = 
   let stderr = ''
   try { stdout = readFileSync(out, 'utf8') } catch { stdout = '' }
   try { stderr = readFileSync(err, 'utf8') } catch { stderr = '' }
-  rmSync(out, { force: true })
-  rmSync(err, { force: true })
+  // A file the other user's process still holds cannot be removed yet; it is left for the machine to discard.
+  for (const file of [out, err]) {
+    try { rmSync(file, { force: true }) } catch { /* still held */ }
+  }
   const answer = parseAnswer(stdout)
   if (answer === undefined) return { ran: false, error: `no answer (exit ${String(result.code)}): ${firstLine(stderr || result.stderr || result.stdout)}` }
   return { ran: true, answer }

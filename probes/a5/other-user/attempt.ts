@@ -1,4 +1,4 @@
-import { chmodSync, closeSync, mkdirSync, openSync, read as readFrom, readFileSync, renameSync } from 'node:fs'
+import { chmodSync, mkdirSync, openSync, read as readFrom, readFileSync, renameSync } from 'node:fs'
 import { connect } from 'node:net'
 import { userInfo } from 'node:os'
 import { dirname } from 'node:path'
@@ -136,7 +136,7 @@ async function openRead(path: string): Promise<void> {
     })
   })
   print({ ok: true, opened: 'for reading', received })
-  try { closeSync(descriptor) } catch { /* the read may still hold it */ }
+  // Closing a pipe handle while its read still waits blocks on Windows, so the attempt exits with the read open.
   process.exit(0)
 }
 
