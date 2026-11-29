@@ -2,18 +2,21 @@ import type { ExitCode } from '../protocol/events.ts'
 import type { Failure } from '../protocol/failures.ts'
 import type { Schema } from '../protocol/schema.ts'
 import type { ClientAnswer } from './client.ts'
-import type { CallName, LastHolder, SessionCall, SessionFacts } from './wire.ts'
+import type { CallName, LastHolder, LookAnswer, LookConsole, LookNetwork, LookRequest, LookSince, SessionCall, SessionFacts, TreeLine, TryAnswer } from './wire.ts'
 import { formatLine } from '../protocol/location.ts'
 import { parse } from '../protocol/schema.ts'
-import { retestCommand } from '../reporters/commands.ts'
-import { traceLines } from '../reporters/trace.ts'
+import { failureLabel } from '../reporters/format.ts'
+import { traceLines, traceWidth } from '../reporters/trace.ts'
 import { listWords } from '../shared/list-words.ts'
 import { endingWords, holderEndWords } from './endings.ts'
-import { closeAnswerSchema, endAnswerSchema, helloAnswerSchema, listAnswerSchema, openAnswerSchema, refusedAs, runAnswerSchema, traceAnswerSchema } from './wire.ts'
+import { closeAnswerSchema, endAnswerSchema, helloAnswerSchema, listAnswerSchema, lookAnswerSchema, openAnswerSchema, refusedAs, runAnswerSchema, traceAnswerSchema, tryAnswerSchema } from './wire.ts'
 
 // What a person at a terminal and a coding agent over MCP read for one call's answer. `retest session` and
 // `retest mcp` both print this text and nothing of their own, so the same call reads the same through either door.
-// A lane that builds a later call adds its words here, in its own case, and both doors print them with no change.
+//
+// A next step is named as the call it is, with its arguments, the same in both doors: `look s1`, `try s1 "<line>"`,
+// `close s1`, `run`. In a terminal, `run` is `retest run` and every other call `retest session <call>`; over MCP each is
+// the tool of the same name. The skill says so once, and no answer names a terminal command or a tool.
 
 /**
  * The text a call's answer reads as, and whether the call failed. A run's answer also carries the run's own exit code,
@@ -29,6 +32,7 @@ export type AnswerText = { readonly ok: boolean; readonly text: string; readonly
  */
 export function answerText(call: SessionCall, answer: ClientAnswer, now: number): AnswerText {
   if (call.call === 'run' && answer.ok) return runText(answer.answer, answer.lastHolder)
+  if (call.call === 'try' && answer.ok) return tryText(answer.answer)
   const said = lastHolderLines(answer.lastHolder, now)
   if (!answer.ok) return { ok: false, text: [...failureLines(answer.failure), ...said].join('\n') }
   const words = answerWords(call.call, answer.answer, now)
@@ -75,7 +79,7 @@ function answerWords(call: CallName, answer: unknown, now: number): Words {
           ...(session.baseUrl === null ? [] : [`Relative addresses go to ${session.baseUrl}.`]),
           ...secrets,
           ...kept,
-          `Close it with: ${retestCommand} session close ${session.id}`,
+          `Look at it with look ${session.id}. Close it with close ${session.id}.`,
         ]
       })
     case 'close':
@@ -103,10 +107,149 @@ function answerWords(call: CallName, answer: unknown, now: number): Words {
         ...(sessions.length === 0 ? [] : [`It closed ${listWords(sessions.map((session) => session.id), 'and')}.`]),
       ])
     case 'look':
+      return read(lookAnswerSchema, answer, lookLines)
     case 'try':
-      // Each of these is another lane's to word. Until it is, its answer is printed as the holder gave it, and says so.
-      return { ok: true, lines: [`Retest has no words for the answer of ${call} yet. The session holder answered:`, JSON.stringify(answer)] }
+      // Worded by `tryText`, which also carries the exit code of a line that failed.
+      return { ok: true, lines: [] }
   }
+}
+
+// A try's answer: whether the line passed and in how long, each action and check it made, its failure, what it printed,
+// and the line to keep, given back only when it passed. The last line says a try is not a pass. A line that failed
+// exits 1, as a failed test does; the call itself went through.
+function tryText(answer: unknown): AnswerText {
+  const parsed = parse(tryAnswerSchema, answer)
+  if (!parsed.ok) return { ok: false, text: shapeProblem(parsed.issues) }
+  const tried: TryAnswer = parsed.value
+  const passed = tried.status === 'passed'
+  const lines = [`The line ${passed ? 'passed' : 'failed'} in ${seconds(tried.durationMs)}.`, ...tried.steps.map((step) => cut(`  ${step.label.padEnd(36)}  ${step.outcome === 'failed' ? `failed after ${seconds(step.durationMs)}` : step.outcome}`, traceWidth))]
+  const { failure } = tried
+  if (failure !== undefined) {
+    const words = failureLines(failure)
+    const said = `${failureLabel(failure.class)}: ${words.at(-1) ?? failure.message}`
+    lines.push(...words.slice(0, -1), ...said.split('\n').flatMap((paragraph) => wrapped(paragraph, traceWidth)))
+  }
+  if (tried.printed !== undefined) lines.push('It printed:', ...tried.printed.split('\n').map((line) => cut(`  ${line}`, traceWidth)))
+  if (tried.keep !== undefined) lines.push('Keep this line in the test:', `  ${tried.keep}`)
+  else if (tried.notKept !== undefined) lines.push(tried.notKept)
+  else lines.push('A line that failed is never one to keep.')
+  lines.push('A try is not a pass. Only run decides whether the test passes.')
+  return passed ? { ok: true, text: lines.join('\n') } : { ok: true, text: lines.join('\n'), exitCode: 1 }
+}
+
+// The look's layout, as the short trace's: two spaces, a label of nine, then the content.
+const labelWidth = 9
+const under = ' '.repeat(2 + labelWidth)
+
+// A look's answer: whose screen, the page and its title, the part looked inside, the tree or why there is none, then
+// the dialogs, console errors and failed requests since the last look.
+function lookLines(look: LookAnswer): string[] {
+  const kept = look.kept === undefined ? '' : `, kept by the run of ${formatLine(look.kept)}`
+  const page = look.address ?? 'no page yet'
+  return [
+    `Session ${look.session}, ${look.app}${kept}`,
+    labelled('page', look.title === null ? page : `${page}  ${JSON.stringify(look.title)}`),
+    ...(look.within === undefined ? [] : [labelled('part', look.within)]),
+    ...treeOfLook(look),
+    ...dialogLines(look.dialogs, look.since),
+    ...consoleLines(look.console, look.since),
+    ...networkLines(look.network, look.since),
+  ]
+}
+
+function treeOfLook(look: LookAnswer): string[] {
+  const { tree } = look
+  if (tree.state === 'not-read') return wrapLabelled('tree', `not read. ${tree.reason}`, 3)
+  if (tree.lines.length === 0) return [labelled('tree', look.within === undefined ? 'nothing a person can act on, and nothing that announces itself' : 'nothing a person can act on in this part')]
+  const lines = tree.lines.map((line, index) => cut(`${index === 0 ? `  ${'tree'.padEnd(labelWidth)}` : under}${'  '.repeat(line.depth)}${treeLine(line)}`, traceWidth))
+  if (tree.left > 0) lines.push(`${under}and ${tree.left} more. Look inside one part with in, such as ${look.within === undefined ? 'in \'navigation\'' : 'a smaller part'}.`)
+  return lines
+}
+
+// One node as Playwright's own snapshots write it: its role, its name in quotes, its states, and its value.
+function treeLine(line: TreeLine): string {
+  const name = line.name === '' ? '' : ` ${JSON.stringify(line.name)}`
+  const states = line.password === undefined ? line.states : [...line.states, 'password']
+  const shownStates = states.length === 0 ? '' : ` [${states.join(', ')}]`
+  const value = line.password === 'filled' ? ': filled, not shown' : line.unread === true ? ': not shown, since Retest could not tell whether it is a password field' : line.value === undefined ? '' : `: ${line.value}`
+  return `${line.role}${name}${shownStates}${value}`
+}
+
+function sinceWords(since: LookSince): string {
+  return since === 'look' ? 'since the last look' : since === 'kept' ? 'since the screen was kept' : 'since the session opened'
+}
+
+function dialogLines(dialogs: readonly string[], since: LookSince): string[] {
+  if (dialogs.length === 0) return [labelled('dialogs', `none ${sinceWords(since)}`)]
+  return dialogs.flatMap((dialog, index) => wrapLabelled(index === 0 ? 'dialogs' : '', dialog, 2))
+}
+
+function consoleLines(capture: LookConsole, since: LookSince): string[] {
+  if (capture.state === 'not-captured') return wrapLabelled('console', `not captured: ${capture.reason}`, 2)
+  const [first] = capture.errors
+  if (capture.count === 0 || first === undefined) return [labelled('console', `none ${sinceWords(since)}`)]
+  const count = capture.count === 1 ? '1 new error: ' : `${capture.count} new errors, the first: `
+  const text = `${first.text}${first.place === undefined ? '' : ` (${first.place})`}`
+  return wrapLabelled('console', `${count}${text}`, 2)
+}
+
+function networkLines(network: LookNetwork, since: LookSince): string[] {
+  if (network.state === 'not-captured') return wrapLabelled('network', `not captured: ${network.reason}`, 2)
+  if (network.count === 0) return [labelled('network', `no failed requests ${sinceWords(since)}`)]
+  const shown = network.failed.slice(0, network.count > 3 ? 2 : 3).map(describeRequest)
+  const lines = shown.map((request, index) => (index === 0 ? labelled('network', request) : cut(`${under}${request}`, traceWidth)))
+  const left = network.count - shown.length
+  if (left > 0) lines.push(`${under}and ${left} more`)
+  return lines
+}
+
+function describeRequest(request: LookRequest): string {
+  return `${request.method} ${request.path} ${request.status === undefined ? `failed: ${request.failed ?? 'no answer'}` : String(request.status)}`
+}
+
+function labelled(label: string, text: string): string {
+  return cut(`  ${label.padEnd(labelWidth)}${text}`, traceWidth)
+}
+
+// A labelled line whose text goes on under its label, at most `most` lines, broken at spaces.
+function wrapLabelled(label: string, text: string, most: number): string[] {
+  const room = traceWidth - under.length
+  const lines: string[] = []
+  let left = text.replace(/\s+/g, ' ').trim()
+  while (left !== '' && lines.length < most) {
+    if ([...left].length <= room || lines.length === most - 1) {
+      lines.push(cut(left, room))
+      break
+    }
+    const space = left.slice(0, room + 1).lastIndexOf(' ')
+    const take = space > room / 3 ? space : room
+    lines.push(left.slice(0, take).trimEnd())
+    left = left.slice(take).trimStart()
+  }
+  return lines.map((line, index) => (index === 0 ? `  ${label.padEnd(labelWidth)}${line}` : `${under}${line}`))
+}
+
+// Text in lines of at most `width` characters, broken at spaces where it can be, none of it left out.
+function wrapped(text: string, width: number): string[] {
+  const lines: string[] = []
+  let left = text.trimEnd()
+  while ([...left].length > width) {
+    const space = left.slice(0, width + 1).lastIndexOf(' ')
+    const take = space > width / 3 ? space : width
+    lines.push(left.slice(0, take).trimEnd())
+    left = left.slice(take).trimStart()
+  }
+  return [...lines, left]
+}
+
+// Text cut to `width` characters, its end replaced by an ellipsis.
+function cut(text: string, width: number): string {
+  const characters = [...text]
+  return characters.length <= width ? text : `${characters.slice(0, Math.max(0, width - 1)).join('')}…`
+}
+
+function seconds(milliseconds: number): string {
+  return `${(milliseconds / 1000).toFixed(1)}s`
 }
 
 function sessionLine(session: SessionFacts, now: number): string {

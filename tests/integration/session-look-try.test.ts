@@ -1,0 +1,144 @@
+import type { TestContext } from 'node:test'
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { mkdir } from 'node:fs/promises'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { isPlainObject, parse } from '../../src/protocol/schema.ts'
+import { errorCode } from '../../src/shared/error-code.ts'
+import { listAnswerSchema } from '../../src/session/wire.ts'
+import { browserPath } from '../support/test-browser.ts'
+import { servePages } from './browser-harness.ts'
+import { configSource, isRunning, linkPackage, repositoryRoot, scratchFolder, sourceCommand, waitFor, writeFiles } from './cli-harness.ts'
+import { drivenByPlaywright } from './engines.ts'
+
+// A session opened with `retest session open`, on a page of this test's own, each command a process of its own:
+// a try of a goto opens the page, a look reads it, a try types a secret by its name, and neither its answer nor the
+// next look holds the value; a password field's value is never in a look. On the Playwright driver the look lists the
+// page's tree, where the page's own copy of the secret's value reads as the secret's name; on Retest's own drivers it
+// says the tree needs that driver. This branch's Playwright driver types no secret yet, and the try says so by name.
+// Then close leaves no browser.
+
+type Command = { code: number | null; stdout: string; stderr: string }
+
+type Project = { folder: string; env: NodeJS.ProcessEnv }
+
+const commandWithinMs = 120_000
+const email = 'ada.canary@example.com'
+const password = 'hunter2-canary'
+
+const page = `<!doctype html><title>Sign in · Door test</title>
+<h1>Sign in</h1>
+<form aria-label="Sign in">
+<label>Email <input name="email" value="${email}"></label>
+<label>Password <input type="password" name="password" value="${password}"></label>
+<button type="button">Sign in</button>
+</form>`
+
+function retest(project: Project, args: readonly string[]): Promise<Command> {
+  const [executable = process.execPath, ...leading] = sourceCommand
+  return new Promise((resolve, reject) => {
+    const child = spawn(executable, [...leading, ...args], { cwd: project.folder, env: project.env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+    let stdout = ''
+    let stderr = ''
+    child.stdout.setEncoding('utf8').on('data', (text: string) => (stdout += text))
+    child.stderr.setEncoding('utf8').on('data', (text: string) => (stderr += text))
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL')
+      reject(new Error(`retest ${args.join(' ')} did not end within ${commandWithinMs} ms. stderr:\n${stderr}`))
+    }, commandWithinMs)
+    child.once('error', reject)
+    child.once('close', (code) => {
+      clearTimeout(timer)
+      resolve({ code, stdout, stderr })
+    })
+  })
+}
+
+function browserGone(pid: number): boolean {
+  if (isRunning(pid)) return false
+  if (process.platform === 'win32') return true
+  try {
+    process.kill(-pid, 0)
+    return false
+  } catch (error) {
+    return errorCode(error) === 'ESRCH'
+  }
+}
+
+function shown(t: TestContext, what: string, command: Command): void {
+  t.diagnostic(`${what}, exit ${String(command.code)}:`)
+  for (const line of command.stdout.trimEnd().split('\n')) t.diagnostic(line)
+}
+
+test('an opened session: try opens the page and types a secret by name, look reads it with no value of a secret or a password', { timeout: 600_000 }, async (t) => {
+  const site = await servePages(t, { '/': page })
+  const folder = await scratchFolder(t, 'retest-session-look-')
+  const config = configSource(`{ apps: { web: chromium({ executablePath: ${JSON.stringify(browserPath())}, baseUrl: ${JSON.stringify(site.url)} }) }, secrets: { email: env('DOOR_EMAIL') } }`)
+  await writeFiles(folder, { 'retest.config.ts': config })
+  await linkPackage(folder, '@rehearsal-labs/retest', repositoryRoot)
+  const tmp = join(folder, 'tmp')
+  await mkdir(tmp, { recursive: true })
+  const project: Project = { folder, env: { ...process.env, TMPDIR: tmp, ...(process.platform === 'win32' ? { TEMP: tmp, TMP: tmp } : {}), DOOR_EMAIL: email } }
+  const browsers: number[] = []
+  const holders: number[] = []
+  t.after(() => {
+    for (const pid of holders) if (isRunning(pid)) process.kill(pid, 'SIGKILL')
+    for (const pid of browsers) if (!browserGone(pid)) process.kill(process.platform === 'win32' ? pid : -pid, 'SIGKILL')
+  })
+
+  const opened = await retest(project, ['session', 'open'])
+  shown(t, 'retest session open', opened)
+  assert.equal(opened.code, 0, opened.stderr)
+  assert.match(opened.stdout, /^Session s1 is open: the app web, target chromium, in /)
+  assert.match(opened.stdout, /\nLook at it with look s1\. Close it with close s1\.\n$/)
+  const listed = await retest(project, ['session', 'list', '--json'])
+  const printed: unknown = JSON.parse(listed.stdout)
+  const sessions = isPlainObject(printed) ? parse(listAnswerSchema, printed['answer']) : undefined
+  assert.ok(sessions?.ok === true, listed.stdout)
+  browsers.push(...(sessions.value.sessions[0]?.browser.processIds ?? []))
+  if (sessions.value.holder !== null) holders.push(sessions.value.holder.pid)
+
+  const went = await retest(project, ['session', 'try', "await page.goto('/')"])
+  shown(t, 'retest session try goto', went)
+  assert.equal(went.code, 0, went.stdout)
+  const typed = await retest(project, ['session', 'try', "await page.getByLabel('Email').fill(secret('email'))"])
+  shown(t, 'retest session try fill', typed)
+  if (drivenByPlaywright()) {
+    assert.equal(typed.code, 1, typed.stdout)
+    assert.match(typed.stdout, /fill\(\) with a secret or a code is not built yet on the Playwright\s+driver\./, 'a secret is refused by name, and nothing is typed')
+  } else {
+    assert.equal(typed.code, 0, typed.stdout)
+    assert.match(typed.stdout, /\n {2}fill label "Email" with secret email +done\n/)
+  }
+  const look = await retest(project, ['session', 'look'])
+  shown(t, 'retest session look', look)
+  assert.equal(look.code, 0, look.stderr)
+  assert.match(look.stdout, new RegExp(`\\n {2}page {5}${site.url.replaceAll('.', '\\.')}/ {2}"Sign in · Door test"\\n`))
+  if (drivenByPlaywright()) {
+    assert.match(look.stdout, /\n {13}textbox "Email": \{\{email\}\}\n/, 'the typed secret reads as its name')
+    assert.match(look.stdout, /\n {13}textbox "Password" \[password\]: filled, not shown\n/, 'a password field says it is filled, never with what')
+    assert.match(look.stdout, /\n {11}form "Sign in"\n/)
+  } else {
+    assert.match(look.stdout, /\n {2}tree {5}not read\. The page's tree needs the Playwright driver/)
+  }
+  for (const [what, text] of [['the fill', typed.stdout], ['the look', look.stdout]] as const) {
+    for (const value of [email, password]) assert.equal(text.includes(value), false, `${what} holds nothing of ${value}`)
+  }
+
+  const narrowed = await retest(project, ['session', 'look', '--in', 'form "Sign in"'])
+  shown(t, 'retest session look --in', narrowed)
+  assert.equal(narrowed.code, 0, narrowed.stderr)
+  assert.match(narrowed.stdout, /\n {2}part {5}form "Sign in"\n/)
+  const nowhere = await retest(project, ['session', 'look', '--in', 'dialog "Nothing"'])
+  if (drivenByPlaywright()) {
+    assert.equal(nowhere.code, 2, 'a part that is not on the page is refused')
+    assert.match(nowhere.stderr, /Nothing on the page matches/)
+  }
+
+  const closed = await retest(project, ['session', 'close'])
+  assert.equal(closed.code, 0, closed.stderr)
+  await waitFor('the browser to end after the close', () => browsers.every(browserGone), 30_000)
+  // The holder writes how it ended into the project's temporary folder as it goes; the folder is removed after it.
+  await waitFor('the holder to end with its last session', () => !holders.some(isRunning), 30_000)
+})

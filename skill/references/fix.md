@@ -19,17 +19,17 @@ Never change a check to get green. Do not edit, weaken, skip or delete a check, 
          console  1 error   TypeError: total is undefined (cart.js:88)
          network  POST /orders 500
          rule     none
-         screen   kept open as session s1       retest session look
+         screen   kept open as session s1       next: look s1
 
    `saw` is what the check found instead. `console` and `network` are the app's own errors, and often the cause. `rule` names a rule that refused a step: run `retest guide refused`.
-3. Look at the kept screen: `retest session look`. It prints the address, what a person can act on, any dialog, and new console errors and failed requests.
+3. Look at the kept screen: `retest session look s1`. It prints the address, what a person can act on, any dialog, and new console errors and failed requests. Narrow it to one part with `--in`, naming the part as the look names it: `retest session look s1 --in 'region "Cookies"'`.
 4. Test an idea on that screen with one line, without a new run:
 
-       retest session try "await expect(page.getByRole('alert')).toHaveText('Card declined')"
+       retest session try s1 "await expect(page.getByRole('alert')).toHaveText('Card declined')"
 
 5. Fix the cause in the app's code. Here `cart.js:88` sends no total, so `POST /orders` fails.
 6. Run the same `retest run` again. It closes the screen the last run kept. Repeat from step 2 until the test is green.
-7. Close the screen: `retest session close`.
+7. Close the screen: `retest session close s1`. With one session open, every session call may leave out its id.
 
 A green `retest session try` is not a pass. Only `retest run` decides whether the test passed.
 

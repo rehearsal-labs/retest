@@ -1800,6 +1800,7 @@ A test declared with `test.skip` counts as chosen but does not run. A run whose 
 - `--allow-only` runs the tests marked only when `CI` is set, which otherwise refuses them.
 - `--update-screenshots` writes every [screenshot baseline](#screenshots) the run's checks compare against, from the picture each settled on, and passes those checks. The reports say how many baselines it wrote.
 - `--headed` shows every browser window. Nobody has run it yet.
+- `--keep` runs one test, `file:line`, and keeps the screen of a test that fails open as a session, for a coding agent to look at and try lines on. It takes only `--config` and `--target` beside it. See [Coding agents](#coding-agents).
 - `--agent` and `--no-agent`. Retest prints the short agent report when `CLAUDECODE`, `CODEX_THREAD_ID`, `CODEX_SANDBOX`, `CURSOR_AGENT`, `GEMINI_CLI`, `AGENT` or `AI_AGENT` is set, unless you pick `--reporter` or `--no-agent`.
 
 The human report labels each variant, as in `phone=pixel (emulated)`, and ends with a line for each target when there is more than one. A failure card's rerun command names the test by `file:line` and its variant by `--target`. On Windows, a card's commands are quoted for PowerShell and Git Bash, with the one exception [Windows](#windows) names.
@@ -1818,6 +1819,26 @@ Two fixed graces of one second sit on top:
 
 - A test file's process has one second to stop once asked. Then Retest kills it.
 - A browser that has not closed within the cleanup budget is killed with its process group. So is an app server still running one second after SIGTERM, or after Ctrl+C on Windows. On Windows, the process group is everything it started. Retest then waits one second more for it to go.
+
+## Coding agents
+
+A coding agent fixes an app from a red test, and writes new tests, through three doors that make the same calls and print the same words: the command line, the skill that `retest init` installs, and `retest mcp`. `retest guide` prints the skill, and `retest guide fix` one topic of it.
+
+```sh
+retest run tests/checkout.retest.ts:3 --keep    # the short trace; a failed test's screen stays open as s1
+retest session look s1                          # the address, the page as a tree of roles and names, what came since
+retest session look s1 --in 'region "Cookies"'  # one part of the page, named as a line of the look names it
+retest session try s1 "await expect(page.getByRole('alert')).toHaveText('Card declined')"
+retest session open                             # a fresh screen on the config's default app, for writing a test
+retest session close s1
+```
+
+- `run --keep` runs the test in a session holder of its own, a process that keeps the screen after the command exits. A second `run --keep` closes the screen the last one kept. The run's result is written before the screen is kept, so nothing a session does changes a verdict.
+- `look` reads the screen once. On the Playwright driver (`RETEST_DRIVER=playwright`) it lists what a person can act on and what announces itself, as Playwright's own snapshot names them, cut at sixty lines. A password field's value is never in it, and every value Retest knows as a secret is replaced by its name. On Retest's own drivers the look gives the address, the title, the dialogs and the records, and says the tree needs the Playwright driver.
+- `try` runs one line of test code on the screen, in a test file's process of its own, under every rule a test runs under: the runner judges each look, a secret is typed by name only, and no click is forced. The line sees the session's pages by their app names and as `page`, with `expect`, `secret` and `inbox`, and no variable of an earlier line. A line that passed is given back to keep in the test; one that failed never is, and exits 1. A passing try is not a pass: only a run decides.
+- A session takes one call at a time, and a second gets `concurrent_commands`. One call needs no session id when one session is open. A session ends after 30 minutes with no call and after 2 hours.
+- `retest mcp` serves `run`, `open`, `look`, `try` and `close` as MCP tools over standard input and output, with the skill as its instructions. A request the client cancels stops its call. When its input ends, it closes the sessions it opened.
+- Retest names a next step as a call, such as `next: look s1`. In a terminal `run` is `retest run` and every other call `retest session <call>`; over MCP each is the tool of the same name.
 
 ## Run Playwright test files
 

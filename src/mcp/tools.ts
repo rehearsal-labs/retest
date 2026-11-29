@@ -61,7 +61,7 @@ export const tools: readonly Tool[] = [
     name: 'look',
     description: 'Read the open screen: its address, what a person can act on, any dialog, and new console errors and failed requests. Use it after a failed run, and before each line you try.',
     schema: s.object({ session: s.optional(s.string()), in: s.optional(s.string()) }),
-    properties: { session: sessionWords, in: 'Narrows the look to one part of the page.' },
+    properties: { session: sessionWords, in: 'One part of the page to look inside, as a line of the look names it, such as region "Cookies".' },
     call: (args) => ({ call: 'look', args }),
   }),
   tool<TryArgs>({

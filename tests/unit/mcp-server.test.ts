@@ -1,9 +1,11 @@
 import type { ClientAnswer } from '../../src/session/client.ts'
+import type { SessionCall } from '../../src/session/wire.ts'
 import type { Guide } from '../../src/mcp/guide.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { readTopic, topicNames } from '../../src/cli/init/skill.ts'
 import { callTool, initialized, legacyRevision, modernMeta, modernRevision, openAnswer, serve } from './mcp-fakes.ts'
+import { keptRunAnswer } from './session-run-fixtures.ts'
 
 // The protocol of `retest mcp`, spoken to the server over a fake session client: the handshake of each revision it
 // accepts, 2026-07-28 with no handshake, the messages it cannot read, a cancelled call and the guide's resources.
@@ -186,6 +188,37 @@ describe('calls that run side by side, and a cancelled one', () => {
     await served.server.end()
     assert.deepEqual(served.calls.map((call) => call.call), ['open', 'close'])
     assert.equal(served.written.some((message) => message['id'] === 10), false, 'request 10 got no answer')
+  })
+
+  test('a cancelled call is stopped in the holder: the signal the session client got for it aborts', async () => {
+    const served = await initialized({ answers: (_call, options) => new Promise((resolve) => options.signal?.addEventListener('abort', () => resolve({ ok: true, answer: openAnswer }), { once: true })) })
+    served.send({ jsonrpc: '2.0', id: 20, method: 'tools/call', params: { name: 'try', arguments: { line: 'await new Promise(() => {})' } } })
+    while (served.signals.length === 0) await new Promise((resolve) => setImmediate(resolve))
+    const [signal] = served.signals
+    assert.equal(signal?.aborted, false, 'the call runs with a signal of its own')
+    served.send({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 20 } })
+    assert.equal(signal?.aborted, true, 'the cancel stops the call, so its connection to the holder closes')
+    served.send({ jsonrpc: '2.0', id: 21, method: 'ping' })
+    await served.result(21)
+    assert.equal(served.written.some((message) => message['id'] === 20), false, 'request 20 got no answer')
+    await served.server.end()
+  })
+
+  test('as it ends, the server closes the sessions its own calls opened and kept, and none it did not', async () => {
+    const answers = (call: SessionCall): ClientAnswer => {
+      if (call.call === 'open') return { ok: true, answer: openAnswer }
+      if (call.call === 'run') return { ok: true, answer: { ...keptRunAnswer, session: keptRunAnswer.session === null ? null : { ...keptRunAnswer.session, id: 's2' } } }
+      if (call.call === 'close') return { ok: true, answer: { session: { id: call.args.session ?? 's1', ending: 'ended' }, holderEnding: false } }
+      return { ok: true, answer: { sessions: [], holder: null } }
+    }
+    const served = await initialized({ answers })
+    await callTool(served, 1, 'open', {})
+    await callTool(served, 2, 'run', { file: 'tests/checkout.retest.ts', line: 3, keep: 'on-failure' })
+    await callTool(served, 3, 'open', {})
+    await callTool(served, 4, 'close', { session: 's1' })
+    await served.server.end()
+    assert.deepEqual(served.calls.slice(4), [{ call: 'close', args: { session: 's2' } }], 's1 was closed by the client already; s2 is the run\'s kept screen')
+    assert.ok(served.logs.includes('retest mcp: closed session s2, which it opened, as it ended.'), served.logs.join('\n'))
   })
 
   test('an id still running is refused for a second request, and "1" and 1 are two ids', async () => {

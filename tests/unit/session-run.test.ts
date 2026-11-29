@@ -157,13 +157,6 @@ describe('the run call', () => {
     assert.equal(none.refused, 'no-run')
   })
 
-  test('look and try find a kept screen by its id, and say they are not built for one yet', async (t) => {
-    const holder = made(t, { calls: { look: async () => ({ ok: true, answer: null }) } })
-    await run(holder, 'saves a draft')
-    const look = refused(await ask(holder, { call: 'look', args: { session: 's1' } }))
-    assert.deepEqual([look.refused, look.details['call'], look.details['session']], ['not-built', 'look', 's1'])
-  })
-
   test('a caller that went away stops the run, nothing is kept, and the holder ends with no session', async (t) => {
     const holder = made(t)
     const gone = new AbortController()

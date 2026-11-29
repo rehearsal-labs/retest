@@ -54,10 +54,19 @@ describe('the session wire', () => {
     assert.match(other.failure.message, /speaks version 1 of the session wire, and the call came in version 2\./)
   })
 
-  test("a later lane's call keeps its arguments for that lane to read", () => {
-    const read = readRequest(line({ call: 'look', args: { session: 's1', in: 'main' } }))
-    assert.ok(read.ok)
-    assert.deepEqual(read.request.args, { session: 's1', in: 'main' })
+  test('a look and a try are read with their arguments, and arguments that do not fit are refused', () => {
+    const looked = readRequest(line({ call: 'look', args: { session: 's1', in: 'main' } }))
+    assert.ok(looked.ok)
+    assert.deepEqual(looked.request.args, { session: 's1', in: 'main' })
+    const tried = readRequest(line({ call: 'try', args: { line: "await page.getByRole('button').click()" } }))
+    assert.ok(tried.ok)
+    assert.deepEqual(tried.request.args, { line: "await page.getByRole('button').click()" })
+    for (const args of [{}, { line: 7 }, { line: 'x', force: true }]) {
+      const read = readRequest(line({ call: 'try', args }))
+      assert.equal(read.ok ? undefined : refusedAs(read.failure), 'bad-request', JSON.stringify(args))
+    }
+    const where = readRequest(line({ call: 'look', args: { in: 3 } }))
+    assert.equal(where.ok ? undefined : refusedAs(where.failure), 'bad-request')
   })
 
   test('an answer that is not one of the wire is read as a problem, never as an answer', () => {

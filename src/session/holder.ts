@@ -5,33 +5,43 @@ import type { LoadedConfig } from '../config/loaded.ts'
 import type { ConfigResult } from '../config/validate.ts'
 import type { Failure } from '../protocol/failures.ts'
 import type { RunResult } from '../protocol/result.ts'
+import type { Timeouts } from '../protocol/timeouts.ts'
 import type { ShortTrace, TraceScreen } from '../reporters/trace.ts'
 import type { ResolvedSecret } from '../runner/contract.ts'
 import type { HeldPage, KeptRun } from '../runner/held-page.ts'
+import type { LinePage } from '../runner/run-line.ts'
+import type { LookScreen } from './look.ts'
 import type { PlannedRun, RunTest } from './run-call.ts'
 import type { HolderSettings } from './settings.ts'
 import type { FindTarget, HostTargets } from './targets.ts'
-import type { CallAnswer, CallContext, CloseAnswer, CloseArgs, EndAnswer, EndedSession, EndingKind, HelloAnswer, HolderEndReason, HolderFacts, KeptFrom, LaterCall, ListAnswer, OpenAnswer, OpenArgs, RunAnswer, RunArgs, SessionFacts, SessionRequest } from './wire.ts'
+import type { CallAnswer, CallContext, CloseAnswer, CloseArgs, EndAnswer, EndedSession, EndingKind, HelloAnswer, HolderEndReason, HolderFacts, KeptFrom, ListAnswer, LookArgs, OpenAnswer, OpenArgs, RunAnswer, RunArgs, SessionFacts, SessionRequest, TryArgs } from './wire.ts'
 import { AgentHost, AgentHostError } from '../agent/host.ts'
 import { judgeVariables } from '../evaluation/judges.ts'
 import { errorMessage, failure, failureSchema } from '../protocol/failures.ts'
 import { parse } from '../protocol/schema.ts'
+import { defaultTimeouts, mergeTimeouts } from '../protocol/timeouts.ts'
 import { readOrigin } from '../protocol/url.ts'
 import { shortTrace } from '../reporters/trace.ts'
-import { resolveSecrets, secretVariables } from '../runner/secrets.ts'
+import { Redactor } from '../runner/redactor.ts'
+import { resolveSecrets, SecretFiller, secretVariables } from '../runner/secrets.ts'
 import { SessionBudget } from '../runner/sessions.ts'
 import { timerMs } from '../runner/timer.ts'
 import { endedSessionFailure } from './endings.ts'
+import { lookAt } from './look.ts'
 import { planHeldRun, runWithRunner, traceOfFolder, traceReporter } from './run-call.ts'
+import { ScreenWatch } from './screen-watch.ts'
 import { chooseTarget, hostTargets } from './targets.ts'
+import { tryLine } from './try-line.ts'
 import { refusal, startVariable } from './wire.ts'
 
 // The session holder: one agent host, held by one long-lived process for one project, and the calls a door makes on
 // it. It reads the project's config once, at its first open or run, the way `retest run` reads it, and keeps it for
 // its life. Each open gives a session of that host a short id; a session runs one call at a time. A run runs one test
-// through the runner, and the page of a test that failed becomes a session too, a kept screen, until it is closed. The
-// holder ends when its last session ends, when nothing has called it for its idle time, when a call ends it, or soon
-// after it started if nobody opened anything. It knows nothing of sockets: `server.ts` hands it each call.
+// through the runner, and the page of a test that failed becomes a session too, a kept screen, until it is closed. A
+// look reads a session's screen (`look.ts`), and a try runs one line of test code on it through the runner's own
+// `runLine` (`try-line.ts`), on an opened session and on a kept screen alike. The holder ends when its last session
+// ends, when nothing has called it for its idle time, when a call ends it, or soon after it started if nobody opened
+// anything. It knows nothing of sockets: `server.ts` hands it each call.
 
 /** The most sessions one holder keeps open at once. */
 export const holderSessionLimit = 4
@@ -62,15 +72,9 @@ export type HolderDependencies = {
 }
 
 /**
- * A call another lane builds, on one held session. The holder finds the session the call names, refuses a second call
- * while one runs, and hands it the session.
- */
-export type SessionCallHandler = (held: HeldSession, args: Readonly<Record<string, unknown>>) => Promise<CallAnswer>
-
-/**
  * How a holder is made. `starter` is the start mark the process that started it was given, which its calls carry;
- * `env` is the holder's own environment, its starter's, which secrets are read from. `calls` are the later calls
- * built so far; a call left out answers that it is not built yet. `emptyMs` is how long it waits for a first call.
+ * `env` is the holder's own environment, its starter's, which secrets are read from. `emptyMs` is how long it waits for
+ * a first call.
  */
 export type HolderOptions = {
   readonly project: string
@@ -79,7 +83,6 @@ export type HolderOptions = {
   readonly env: Readonly<Record<string, string | undefined>>
   readonly settings: HolderSettings
   readonly dependencies: HolderDependencies
-  readonly calls?: Readonly<Partial<Record<LaterCall, SessionCallHandler>>>
   readonly pid?: number
   readonly emptyMs?: number
   readonly now?: () => Date
@@ -87,7 +90,9 @@ export type HolderOptions = {
 
 /**
  * A session the holder keeps: its id, the agent session, the app and target it runs, its engine and base URL, the
- * secrets it may type, when it opened and was last called, and the call it runs now.
+ * secrets it may type, when it opened and was last called, and the call it runs now. `redactor` knows every value the
+ * session may type, `lineSecrets` are the secrets a line on it may type, `watch` hears its page between two looks, and
+ * `looked` says whether it was looked at yet.
  */
 export type HeldSession = {
   readonly id: string
@@ -98,15 +103,20 @@ export type HeldSession = {
   readonly baseUrl: string | undefined
   readonly secrets: readonly string[]
   readonly openedAt: Date
+  readonly redactor: Redactor
+  readonly lineSecrets: ReadonlyMap<string, ResolvedSecret>
+  readonly watch: ScreenWatch
   lastCallAt: Date
   running: string | undefined
+  looked: boolean
 }
 
 /**
  * A screen a run kept: the held page of a test that failed, as a session of the holder. It has an id from the same
  * numbers as an opened session's, counts against the same limit, and is listed and closed the same way. `page` is the
- * runner's own `HeldPage`, which `runLine` takes as it is; `from` names the run that kept it. It ends after the holder's
- * idle time with no call naming it, after its hold whatever happens, when its browser is lost, and when it is closed.
+ * runner's own `HeldPage`, which `runLine` takes as it is; `from` names the run that kept it; `watch` hears its page
+ * from the moment it was kept. It ends after the holder's idle time with no call naming it, after its hold whatever
+ * happens, when its browser is lost, and when it is closed.
  */
 export type KeptScreen = {
   readonly id: string
@@ -117,8 +127,10 @@ export type KeptScreen = {
   readonly processIds: readonly number[]
   readonly from: KeptFrom
   readonly openedAt: Date
+  readonly watch: ScreenWatch
   lastCallAt: Date
   running: string | undefined
+  looked: boolean
 }
 
 // Where a kept screen came from: the run folder, and the failing line its trace names, or the test's own line.
@@ -131,8 +143,8 @@ function keptFrom(runFolder: string, trace: ShortTrace | null, page: HeldPage, r
 /** How a holder ended: when, why, how each of its sessions ended, and what went wrong closing its browsers. */
 export type HolderEnding = { readonly endedAt: string; readonly why: HolderEndReason; readonly sessions: readonly EndedSession[]; readonly problem?: string }
 
-// The config a holder read at its first open or run, and everything made from it: the secrets it resolved and the
-// session budget its sessions and its runs share.
+// The config a holder read at its first open or run, and everything made from it: the secrets it resolved, the
+// session budget its sessions and its runs share, and the budgets a line on an opened session runs within.
 type Bound = {
   readonly config: string
   readonly fingerprint: string
@@ -142,6 +154,7 @@ type Bound = {
   readonly budget: SessionBudget
   readonly secrets: ReadonlyMap<string, ResolvedSecret>
   readonly secretNames: readonly string[]
+  readonly timeouts: Timeouts
 }
 type Binding = { readonly ok: true; readonly bound: Bound } | { readonly ok: false; readonly failure: Failure }
 
@@ -255,8 +268,10 @@ export class SessionHolder {
           return await this.#run(request, request.args, signal)
         case 'trace':
           return traceOfFolder(request.args, this.#options.project, (runFolder) => [...this.#kept.values()].find((screen) => screen.from.runFolder === runFolder)?.id)
-        default:
-          return await this.#later(request, request.call, request.args)
+        case 'look':
+          return await this.#onScreen(request, { call: 'look', args: request.args }, signal)
+        case 'try':
+          return await this.#onScreen(request, { call: 'try', args: request.args }, signal)
       }
     } catch (error) {
       return { ok: false, failure: failure('test_error', `The session holder failed on a ${request.call} call: ${errorMessage(error)}`) }
@@ -323,7 +338,11 @@ export class SessionHolder {
     })
     if (!opened.ok) return { ok: false, failure: opened.failure }
     const { session } = opened
+    const redactor = new Redactor()
+    const lineSecrets = starter ? taughtSecrets(bound, redactor) : withheldSecrets(bound.secretNames)
+    const watch = await ScreenWatch.start(session.page, (text) => redactor.redact(text), bound.timeouts.action)
     if (this.#stopping !== undefined) {
+      watch.stop()
       await session.end()
       return { ok: false, failure: refusal('interrupted', 'The session holder ended while the session opened, so Retest closed it.', 'holder-ending') }
     }
@@ -337,8 +356,12 @@ export class SessionHolder {
       baseUrl: chosen.baseUrl,
       secrets: starter ? bound.secretNames : [],
       openedAt: now,
+      redactor,
+      lineSecrets,
+      watch,
       lastCallAt: now,
       running: undefined,
+      looked: false,
     }
     this.#sessions.set(held.id, held)
     this.#opened += 1
@@ -454,6 +477,12 @@ export class SessionHolder {
       await page.release()
       return `The browser of ${page.app} was lost as the run ended, so no screen was kept.`
     }
+    const watch = await ScreenWatch.start(page.page, (text) => page.redactor.redact(text), page.timeouts.action)
+    if (this.#stopping !== undefined || !page.connected) {
+      watch.stop()
+      await page.release()
+      return this.#stopping !== undefined ? 'The session holder ended as the run did, so Retest closed the screen.' : `The browser of ${page.app} was lost as the run ended, so no screen was kept.`
+    }
     const now = this.#now()
     const screen: KeptScreen = {
       id: `s${this.#options.dependencies.nextNumber()}`,
@@ -464,8 +493,10 @@ export class SessionHolder {
       processIds: [...runtime.processIds],
       from,
       openedAt: now,
+      watch,
       lastCallAt: now,
       running: undefined,
+      looked: false,
     }
     const clock: ScreenClock = { idle: undefined, hold: undefined, stopHearing: () => undefined, released: undefined }
     this.#kept.set(screen.id, screen)
@@ -497,6 +528,7 @@ export class SessionHolder {
     clearTimeout(clock.idle)
     clearTimeout(clock.hold)
     clock.stopHearing()
+    screen.watch.stop()
     this.#remember({ id: screen.id, app: screen.app, ending, ...(message === undefined || ending === 'ended' ? {} : { message }) })
     const released = screen.page.release()
     clock.released = released
@@ -520,37 +552,57 @@ export class SessionHolder {
     return this.#sessions.size + this.#kept.size
   }
 
-  // A call another lane builds: refused by name until it is, and otherwise run on the one session it names, one at a
-  // time, on the config the session was opened with.
-  async #later(request: CallContext, call: LaterCall, args: Readonly<Record<string, unknown>>): Promise<CallAnswer> {
-    const handler = this.#options.calls?.[call]
-    if (handler === undefined) return { ok: false, failure: refusal('unsupported', `The session call ${call} is not built yet.`, 'not-built', { call }) }
-    const named = args['session']
-    if (named !== undefined && typeof named !== 'string') return { ok: false, failure: refusal('usage', `The ${call} call names its session by its id, such as "s1".`, 'bad-request') }
-    const which = this.#which(named)
+  // A look or a try on the one session it names, an opened session or a kept screen, one call at a time, on the config
+  // the session was opened with. A caller that goes away stops the call.
+  async #onScreen(request: CallContext, call: { readonly call: 'look'; readonly args: LookArgs } | { readonly call: 'try'; readonly args: TryArgs }, signal: AbortSignal | undefined): Promise<CallAnswer> {
+    const which = this.#which(call.args.session)
     if (!which.ok) return which
     const { entry } = which
-    if (entry.kind === 'kept') {
-      // A kept screen is reached through `entry.screen.page`, the runner's held page, which a handler for kept screens
-      // takes; until one is built, the call says so by name.
-      this.#renewKept(entry.screen)
-      const message = `Session ${entry.screen.id} is the screen a run kept, and the session call ${call} on a kept screen is not built yet.`
-      return { ok: false, failure: refusal('unsupported', message, 'not-built', { call, session: entry.screen.id }) }
+    const busy = entry.kind === 'kept' ? entry.screen : entry.held
+    if (busy.running !== undefined) {
+      const message = `Session ${busy.id} is still running a ${busy.running} call, so Retest did not start this ${call.call} call. A session takes one call at a time.`
+      return { ok: false, failure: refusal('concurrent_commands', message, 'concurrent', { session: busy.id, running: busy.running }) }
     }
-    const { held } = entry
-    if (held.running !== undefined) {
-      const message = `Session ${held.id} is still running a ${held.running} call, so Retest did not start this ${call} call. A session takes one call at a time.`
-      return { ok: false, failure: refusal('concurrent_commands', message, 'concurrent', { session: held.id, running: held.running }) }
-    }
-    held.running = call
-    held.lastCallAt = this.#now()
+    busy.running = call.call
+    busy.lastCallAt = this.#now()
     try {
       const binding = await this.#bound(request.config)
       if (!binding.ok) return binding
-      return await handler(held, args)
+      if (entry.kind === 'kept') return await this.#onKept(entry.screen, call, signal)
+      return await this.#onOpened(entry.held, binding.bound, call, signal)
     } finally {
-      held.running = undefined
-      held.lastCallAt = this.#now()
+      busy.running = undefined
+      busy.lastCallAt = this.#now()
+      if (entry.kind === 'kept') this.#renewKept(entry.screen)
+    }
+  }
+
+  async #onKept(screen: KeptScreen, call: { readonly call: 'look'; readonly args: LookArgs } | { readonly call: 'try'; readonly args: TryArgs }, signal: AbortSignal | undefined): Promise<CallAnswer> {
+    this.#renewKept(screen)
+    const { page } = screen
+    if (call.call === 'try') return tryLine({ session: screen.id, on: page, redactor: page.redactor }, call.args, signal)
+    const look: LookScreen = { id: screen.id, app: screen.app, page: page.page, redactor: page.redactor, readWithinMs: page.timeouts.action, watch: screen.watch, kept: screen.from, looked: screen.looked }
+    const answer = await lookAt(look, call.args, signal)
+    if (answer.ok) screen.looked = true
+    return answer
+  }
+
+  // An opened session's page is reached around its agent session, which is renewed before and after the call so its
+  // lease runs from the call's end.
+  async #onOpened(held: HeldSession, bound: Bound, call: { readonly call: 'look'; readonly args: LookArgs } | { readonly call: 'try'; readonly args: TryArgs }, signal: AbortSignal | undefined): Promise<CallAnswer> {
+    const renewed = held.session.renew()
+    if (!renewed.ok) return renewed
+    try {
+      if (call.call === 'try') {
+        const on: LinePage = { page: held.session.page, app: held.app, timeouts: bound.timeouts, apps: { kind: 'config', config: bound.loaded, secrets: held.lineSecrets }, openedAt: held.openedAt }
+        return await tryLine({ session: held.id, on, redactor: held.redactor }, call.args, signal)
+      }
+      const look: LookScreen = { id: held.id, app: held.app, page: held.session.page, redactor: held.redactor, readWithinMs: bound.timeouts.action, watch: held.watch, looked: held.looked }
+      const answer = await lookAt(look, call.args, signal)
+      if (answer.ok) held.looked = true
+      return answer
+    } finally {
+      held.session.renew()
     }
   }
 
@@ -625,7 +677,8 @@ export class SessionHolder {
       return { ok: false, failure: error instanceof AgentHostError ? error.failure : failure('setup_failed', `Retest could not make the session holder's agent host: ${errorMessage(error)}`) }
     }
     this.#config = config
-    return { ok: true, bound: { config, fingerprint, loaded: loaded.config, targets, host, budget, secrets: secrets.secrets, secretNames: [...secrets.secrets.keys()] } }
+    const timeouts = mergeTimeouts(defaultTimeouts, loaded.config.timeouts ?? {})
+    return { ok: true, bound: { config, fingerprint, loaded: loaded.config, targets, host, budget, secrets: secrets.secrets, secretNames: [...secrets.secrets.keys()], timeouts } }
   }
 
   // The session a call names, or the only one open when it names none, an opened session or a kept screen; an ended
@@ -692,6 +745,7 @@ export class SessionHolder {
   #forget(held: HeldSession, ending: EndingKind, message: string | undefined): void {
     if (this.#sessions.get(held.id) !== held) return
     this.#sessions.delete(held.id)
+    held.watch.stop()
     this.#remember({ id: held.id, app: held.app, ending, ...(message === undefined || ending === 'ended' ? {} : { message }) })
     this.#maybeEnd()
   }
@@ -718,4 +772,35 @@ export class SessionHolder {
     if (this.#opened === 0 && !this.#called && !this.#waited) return
     void this.stop(this.#opened === 0 ? 'empty' : 'last-session-ended')
   }
+}
+
+// The secrets a line on a session the starter opened may type: the holder's own, each value a function source reads
+// taught to the session's redactor as it is read, so a look never shows it.
+function taughtSecrets(bound: Bound, redactor: Redactor): ReadonlyMap<string, ResolvedSecret> {
+  teach(redactor, bound, bound.secrets)
+  const taught = new Map<string, ResolvedSecret>()
+  for (const [name, secret] of bound.secrets) {
+    if ('value' in secret) taught.set(name, secret)
+    else
+      taught.set(name, {
+        read: async (context) => {
+          const value = await secret.read(context)
+          teach(redactor, bound, new Map([[name, { value }]]))
+          return value
+        },
+      })
+  }
+  return taught
+}
+
+// Teaches a redactor the values it is given, as the runner's own secret filler teaches them: only a value long enough
+// to hide safely.
+function teach(redactor: Redactor, bound: Bound, values: ReadonlyMap<string, ResolvedSecret>): void {
+  void new SecretFiller(values, bound.loaded.secrets, redactor)
+}
+
+// The secrets a line on a session another command opened may name: none can be typed, and a fill of one says why.
+function withheldSecrets(names: readonly string[]): ReadonlyMap<string, ResolvedSecret> {
+  const reason = 'this session types no secret, since the command that opened it did not start the session holder. Close every session, then open again'
+  return new Map(names.map((name): [string, ResolvedSecret] => [name, { read: () => Promise.reject(new Error(reason)) }]))
 }

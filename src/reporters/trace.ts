@@ -27,7 +27,7 @@ import { recordEvents } from './run-record.ts'
  *                        wrong. (checkout.js:57)
  *     network  POST /orders 500
  *     rule     none
- *     screen   kept open as session s1       retest session look
+ *     screen   kept open as session s1       next: look s1
  *
  * `shortTrace` reads it from a finished run's result and events, and the diagnostics files its run folder holds; it
  * never asks a page anything. `traceLines` words it. The data travels between the session holder and a door as it is,
@@ -48,7 +48,8 @@ import { recordEvents } from './run-record.ts'
  *   test that proved nothing) is printed on this line too once step 2 writes it where these come from; it goes after
  *   `rule` and before `screen`. A test with R2's warning passes, so `retest run --keep` prints the run's report for it,
  *   with the warning; `traceSubject` is the one place to change if such a test should get the trace instead.
- * - `screen`: where the kept screen is and the command that looks at it, or why no screen was kept.
+ * - `screen`: where the kept screen is and the call that looks at it, named as a call so it reads the same from the
+ *   command line and over MCP, or why no screen was kept.
  */
 
 /** The longest line the trace prints, in characters: under the 80 columns of a terminal. */
@@ -189,7 +190,7 @@ export function traceSubject(test: TestResult): boolean {
 /**
  * The trace as the lines a terminal shows, each shorter than `traceWidth`, at most `traceHeight` of them.
  *
- * @example traceLines(trace, { kind: 'kept', session: 's1' }).at(-1) // '  screen   kept open as session s1       retest session look'
+ * @example traceLines(trace, { kind: 'kept', session: 's1' }).at(-1) // '  screen   kept open as session s1       next: look s1'
  */
 export function traceLines(trace: ShortTrace, screen: TraceScreen): string[] {
   return [
@@ -211,7 +212,6 @@ const content = indent.length + labelWidth
 const under = ' '.repeat(content)
 const stepColumn = 30
 const shownSteps = 4
-const lookCommand = 'retest session look'
 
 function headLines(trace: ShortTrace): string[] {
   const word = trace.status === 'failed' ? 'FAIL' : trace.status === 'error' ? 'ERROR' : 'INCONCLUSIVE'
@@ -307,7 +307,7 @@ function warningLines(warnings: readonly string[]): string[] {
 function screenLines(screen: TraceScreen): string[] {
   if (screen.kind === 'not-kept') return labelledWrap('screen', `not kept: ${screen.reason}`, 2)
   const kept = `kept open as session ${screen.session}`
-  return [labelled('screen', columns(kept, lookCommand, stepColumn, traceWidth - content) ?? kept)]
+  return [labelled('screen', columns(kept, `next: look ${screen.session}`, stepColumn, traceWidth - content) ?? kept)]
 }
 
 // A line with its label, its content cut to the line.

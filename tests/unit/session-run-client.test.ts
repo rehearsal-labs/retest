@@ -85,7 +85,7 @@ describe('a run through the session client', () => {
     const shown = answerText(keptRun, second, Date.now())
     assert.equal(shown.exitCode, 1)
     assert.match(shown.text, /^FAIL saves a draft /)
-    assert.match(shown.text, /\n {2}screen {3}kept open as session s2 +retest session look\nRetest closed s1 to start this run in a session holder of its own\.$/)
+    assert.match(shown.text, /\n {2}screen {3}kept open as session s2 +next: look s2\nRetest closed s1 to start this run in a session holder of its own\.$/)
 
     const closed = await client.call({ call: 'close', args: {} })
     assert.ok(closed.ok, closed.ok ? '' : closed.failure.message)

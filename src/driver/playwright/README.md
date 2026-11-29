@@ -24,6 +24,7 @@ Eight lanes fill the driver at once. Each lane changes its own file and nothing 
 | `secrets.ts` | B6 secrets | A `fill` that carries a secret or is bound to origins (`isSecretFill`, `fillSecret`). |
 | `runtime.ts` | B7 browsers and state | The launch and the close (`startBrowser`, `PlaywrightBrowser`), contexts and their refusals (`runtimeRefusal`), emulation, saved state (`captureState`), navigation and its reports (`NavigationTracker`, `goto`, `history`), the page's text for host checks (`readPage`), the page's loss (`PageLoss`), disposal (`disposePage`). |
 | `electron.ts` | B8 Electron | What an Electron target gets on this driver (`electronRefusal`). The browser pool asks this file. |
+| `tree.ts` | D3 the door's look | The page as a short tree of roles and names, with no password field's value (`readTree`), which the session holder's look reads. |
 
 The foundation, and only the foundation, changes these files. A lane that needs one of them changed says so to the
 orchestrator.

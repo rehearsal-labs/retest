@@ -92,7 +92,7 @@ describe('retest session', () => {
         'Session s1 is open: the app web, target chromium, in HeadlessChrome 140.0.7339.0.',
         'Relative addresses go to http://127.0.0.1:4173.',
         'It may type the secrets password.',
-        'Close it with: npx retest session close s1',
+        'Look at it with look s1. Close it with close s1.',
         '',
       ].join('\n'),
     )
@@ -127,12 +127,16 @@ describe('retest session', () => {
   test('a command line that is not a session call is a usage error, and nothing is called', async () => {
     const answer: ClientAnswer = { ok: true, answer: null }
     for (const [args, words] of [
-      [[], /Name what to do: session open, session close or session list\./],
-      [['look'], /Unknown session command look\. Use open, close or list\./],
+      [[], /Name what to do: session open, session look, session try, session close or session list\./],
+      [['peek'], /Unknown session command peek\. Use open, look, try, close or list\./],
       [['opne'], /Did you mean open\?/],
       [['close', '--app', 'web'], /--app and --target go with session open only\./],
+      [['close', '--in', 'main'], /--in goes with session look only\./],
       [['close', 's1', 's2'], /closes one session, and received 2 ids\./],
       [['open', 's1'], /session open takes no id\./],
+      [['look', 's1', 's2'], /session look looks at one session, and received 2 ids\./],
+      [['try'], /session try takes the line of test code to run, in quotes/],
+      [['try', 's1', 'await', 'page.goBack()'], /session try takes an id and one line, and received 3 words\. Put the line in quotes\./],
     ] as const) {
       await assert.rejects(run(args, answer), (error: unknown) => error instanceof UsageError && words.test(error.message))
     }

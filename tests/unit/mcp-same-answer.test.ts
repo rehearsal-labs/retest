@@ -10,12 +10,13 @@ import { CliError } from '../../src/cli/errors.ts'
 import { refusal } from '../../src/session/wire.ts'
 import { tempFolder } from '../support/temp-folder.ts'
 import { callTool, initialized, openAnswer } from './mcp-fakes.ts'
+import { keptLook, ownDriverLook, passedTry, refusedTry } from './session-look-fixtures.ts'
 import { capture } from './reporters-fixtures.ts'
 
 // SURFACE's rule for the door: the command line and the MCP server give the same result for the same call. Each case
 // sends one call through `retest session` and through the server's tool of the same name, both over a fake client that
-// answers the same, and the two texts must be the same string. `run`, `look` and `try` have no command yet; their
-// text is the same shared function's, tested beside the tools.
+// answers the same, and the two texts must be the same string. `run` goes through `retest run --keep`, whose same text
+// tests/unit/session-run-same-answer.test.ts checks.
 
 type Case = { readonly name: string; readonly command: readonly string[]; readonly tool: string; readonly args: Readonly<Record<string, unknown>>; readonly call: SessionCall; readonly answer: ClientAnswer }
 
@@ -63,6 +64,24 @@ function cases(): Case[] {
         failure: refusal('timeout', 'Session s3 has ended: nothing called it for its whole idle time.', 'session-ended', { session: 's3', ended: 'caller_silent' }),
         lastHolder: { kind: 'ended', endedAt: threeMinutesAgo(), why: 'last-session-ended', sessions: [{ id: 's3', app: 'web', ending: 'caller_silent' }] },
       },
+    },
+    { name: 'a look at a kept screen', command: ['look', 's1', '--in', 'form "Payment"'], tool: 'look', args: { session: 's1', in: 'form "Payment"' }, call: { call: 'look', args: { session: 's1', in: 'form "Payment"' } }, answer: { ok: true, answer: keptLook } },
+    { name: "a look on one of Retest's own drivers", command: ['look'], tool: 'look', args: {}, call: { call: 'look', args: {} }, answer: { ok: true, answer: ownDriverLook } },
+    {
+      name: 'a try that passed',
+      command: ['try', "await expect(page.getByRole('alert')).toHaveText('Card declined')"],
+      tool: 'try',
+      args: { line: "await expect(page.getByRole('alert')).toHaveText('Card declined')" },
+      call: { call: 'try', args: { line: "await expect(page.getByRole('alert')).toHaveText('Card declined')" } },
+      answer: { ok: true, answer: passedTry },
+    },
+    {
+      name: 'a try a rule refused',
+      command: ['try', 's1', "await page.getByRole('button', { name: 'Pay now' }).click()"],
+      tool: 'try',
+      args: { session: 's1', line: "await page.getByRole('button', { name: 'Pay now' }).click()" },
+      call: { call: 'try', args: { session: 's1', line: "await page.getByRole('button', { name: 'Pay now' }).click()" } },
+      answer: { ok: true, answer: refusedTry },
     },
     { name: 'a holder that could not start', command: ['open'], tool: 'open', args: {}, call: { call: 'open', args: {} }, answer: { ok: false, failure: refusal('setup_failed', 'The session holder could not start. It exited with code 1 before it was ready.', 'holder-start') } },
     { name: 'an answer of a shape nobody reads', command: ['open'], tool: 'open', args: {}, call: { call: 'open', args: {} }, answer: { ok: true, answer: { session: 's1' } } },

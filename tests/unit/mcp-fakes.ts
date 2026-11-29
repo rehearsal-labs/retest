@@ -1,6 +1,6 @@
 import type { Guide } from '../../src/mcp/guide.ts'
 import type { RequestId } from '../../src/mcp/messages.ts'
-import type { ClientAnswer } from '../../src/session/client.ts'
+import type { CallOptions, ClientAnswer } from '../../src/session/client.ts'
 import type { OpenAnswer, SessionCall } from '../../src/session/wire.ts'
 import assert from 'node:assert/strict'
 import { McpServer } from '../../src/mcp/server.ts'
@@ -10,8 +10,8 @@ import { isPlainObject } from '../../src/protocol/schema.ts'
 // own line, every call its tools make is kept, and each call is answered by the test. Nothing starts a holder or a
 // browser.
 
-/** How the fake session client answers a call. */
-export type Answers = (call: SessionCall) => ClientAnswer | Promise<ClientAnswer>
+/** How the fake session client answers a call, given the options it was called with. */
+export type Answers = (call: SessionCall, options: CallOptions) => ClientAnswer | Promise<ClientAnswer>
 
 /** A message the server wrote, read from its line. */
 export type Written = Readonly<Record<string, unknown>>
@@ -19,6 +19,8 @@ export type Written = Readonly<Record<string, unknown>>
 export type Served = {
   readonly server: McpServer
   readonly calls: SessionCall[]
+  /** The signal each call was made with, in the order of `calls`. */
+  readonly signals: (AbortSignal | undefined)[]
   readonly logs: string[]
   /** Every message the server wrote so far. */
   readonly written: Written[]
@@ -76,6 +78,7 @@ export const openAnswer: OpenAnswer = {
  */
 export function serve(options: ServeOptions = {}): Served {
   const calls: SessionCall[] = []
+  const signals: (AbortSignal | undefined)[] = []
   const logs: string[] = []
   const written: Written[] = []
   const waiting = new Map<string, (message: Written) => void>()
@@ -83,9 +86,10 @@ export function serve(options: ServeOptions = {}): Served {
   const server = new McpServer({
     version: '0.0.0',
     connect: async () => ({
-      call: async (call) => {
+      call: async (call, callOptions = {}) => {
         calls.push(call)
-        return answers(call)
+        signals.push(callOptions.signal)
+        return answers(call, callOptions)
       },
     }),
     checkConfig: () => options.configProblem,
@@ -109,6 +113,7 @@ export function serve(options: ServeOptions = {}): Served {
   return {
     server,
     calls,
+    signals,
     logs,
     written,
     send: (message) => server.receive(JSON.stringify(message)),

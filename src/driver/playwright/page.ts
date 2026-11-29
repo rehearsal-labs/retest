@@ -8,6 +8,7 @@ import type { CommandResult } from '../../protocol/commands.ts'
 import type { StorageState } from '../../protocol/storage-state.ts'
 import type { OpenedPage, PageOpener } from './runtime.ts'
 import type { PageSession } from './session.ts'
+import type { TreeReading, TreeRequest } from './tree.ts'
 import { originAndPath } from '../../browser/page-url.ts'
 import { formatSessionId } from '../../protocol/evidence.ts'
 import { errorMessage } from '../../protocol/failures.ts'
@@ -24,6 +25,7 @@ import { addRoute, collectDiagnostics, networkRefusal, onRouteRefused, removeRou
 import { eventContextOptions, PageEvents, withOpenedDuring } from './page-events.ts'
 import { captureState, disposePage, goto, history, NavigationTracker, PageLoss, readPage, runtimeRefusal } from './runtime.ts'
 import { fillSecret, isSecretFill } from './secrets.ts'
+import { readTree } from './tree.ts'
 
 // The thin page class: one page of the Playwright driver, as the runner holds it, composed of the lanes. It routes
 // each command to the lane that owns it, gives every member of the contract to the lane file that answers it, and keeps
@@ -151,6 +153,11 @@ export class PlaywrightPage implements WebSession {
 
   onRouteRefused(listener: (refusal: RouteRefusal) => void): () => void {
     return onRouteRefused(listener)
+  }
+
+  /** The page as a short tree of roles and names, for the door's look, with no password field's value (tree.ts). */
+  readTree(request: TreeRequest, timeoutMs: number, signal?: AbortSignal): Promise<TreeReading> {
+    return readTree(this.#session, request, timeoutMs, signal)
   }
 
   /**

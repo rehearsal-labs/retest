@@ -21,6 +21,10 @@ as a session. See "A run that keeps its screen" below.
 | `settings.ts` | How long a session waits for a call, and how long it may stay open |
 | `targets.ts` | From a loaded config to the holder's browsers, and from `open({ app, target })` to one of them |
 | `holder.ts` | The holder: one `AgentHost`, the calls, one call at a time per session, the screens runs kept, and when it ends |
+| `look.ts` | The look: the page's address and title, its tree on the Playwright driver, and what came since the last look |
+| `try-line.ts` | The try: one line of test code on a session's page through the runner's `runLine`, and the line to keep |
+| `screen-watch.ts` | What a session's page did between two looks: dialogs, console errors and failed requests |
+| `answer-text.ts` | The words both doors print for every call's answer |
 | `run-call.ts` | The run call: from its arguments to the run `retest run` makes, the runner, and the trace of a run folder |
 | `server.ts` | The holder's socket: one holder per project, one call per connection |
 | `holder-main.ts` | The holder's process, started by a client |
@@ -103,7 +107,8 @@ on it without reading the sentence. A rule's id, when a rule refused, travels in
 | `run` | `file`, `line?`, `row?`, `targets?`, `keep?: 'on-failure'` | `{ runFolder, exitCode, report, trace, screen, session, holder }` |
 | `trace` | `run` | `{ runFolder, exitCode, trace, screen, failure? }` |
 | `end` | none | `{ pid, sessions }`: the holder that ended, and how each session it ever held ended |
-| `look`, `try` | each lane's own | Not built yet: `unsupported`, `details.refused: 'not-built'`, `details.call` |
+| `look` | `session?`, `in?` | `{ session, app, kept?, address, title, within?, tree, dialogs, console, network, since }`; see "Look and try" |
+| `try` | `session?`, `line` | `{ session, status, steps, failure?, keep?, notKept?, printed?, durationMs }`; see "Look and try" |
 
 `holder` is `{ pid, startedAt, retest, project, config, sessions }`. A session is `{ id, app, target, engine, address,
 baseUrl, openedAt, lastCallAt, secrets, browser: { product, version, processIds }, kept? }`. `address` is where the
@@ -116,8 +121,8 @@ failing line.
 `{ kind: 'not-kept', reason }`; `report` is the run's report as `retest run --reporter agent` prints it; `exitCode` is
 the run's own. A run whose test failed is still an answer, not a failure: the call did what it was asked.
 
-`close` and `list` take no id when it is plain which session is meant: `close` without an id closes the only open
-session, and refuses by name (`which-session`) when there are several.
+`close`, `look` and `try` take no id when it is plain which session is meant: without one they reach the only open
+session, and refuse by name (`which-session`) when there are several.
 
 The client adds one field of its own when it found no holder: `lastHolder`, what became of the one before.
 `{ kind: 'died', pid, startedAt }` when a holder left its record behind, or `{ kind: 'ended', endedAt, why, sessions }`
@@ -131,7 +136,7 @@ when one ended on its own. With no holder, `list` answers `{ sessions: [], holde
 | `wire-version` | The call speaks another version of the wire |
 | `retest-version` | The holder runs another Retest version; close its sessions and the next `open` starts a holder of this one |
 | `unknown-call` | No such call |
-| `not-built` | A call another lane builds, or `look` or `try` on a kept screen |
+| `bad-part` | `look`'s `in` names no part of the page as a look writes one |
 | `not-starter` | A run sent to a holder its command did not start; see "A run that keeps its screen" |
 | `holder-taken` | Another command started a holder as a run started its own, so the run did not start |
 | `bad-run` | The run's file, line or target is not one the project has |
@@ -182,15 +187,49 @@ interrupted, stops the run as an interrupt stops `retest run`: its result is wri
 
 One run at a time: a second `run` while one runs is refused with `concurrent_commands`.
 
-### What lane D3 finds in a kept screen
+### What a kept screen holds
 
 A kept screen is a `KeptScreen` in `holder.ts`: its `id`, `app`, `target`, `engine`, the browser's `processIds`,
-`from` (the run folder and failing line), `openedAt`, `lastCallAt`, `running`, and `page`, the runner's own
-`HeldPage`. `runLine(screen.page, line)` runs a line on it, with the test's budgets, secrets and inboxes, which travel
-inside the held page; `screen.page.page` is the live `OwnedPage` a look reads, `screen.page.redactor` hides what the
-run learned, and `screen.page.routes` are the made-up responses still on the page. Today `#later` finds a kept screen
-by its id, renews its idle time and answers `not-built` for it; a handler for kept screens goes there, with
-`running` keeping one call at a time as `HeldSession.running` does.
+`from` (the run folder and failing line), `openedAt`, `lastCallAt`, `running`, `watch`, `looked`, and `page`, the
+runner's own `HeldPage`. `runLine(screen.page, line)` runs a try's line on it, with the test's budgets, secrets and
+inboxes, which travel inside the held page; `screen.page.page` is the live `OwnedPage` a look reads,
+`screen.page.redactor` hides what the run learned and what a line typed since, and `screen.page.routes` are the made-up
+responses still on the page.
+
+## Look and try
+
+`look` and `try` reach an opened session and a kept screen alike, one call at a time: a second call to a session while
+one runs gets `concurrent_commands`, and nothing reaches the page. Each renews the session's idle time. A caller whose
+connection closes, as a cancelled MCP request does, stops its call.
+
+`look({ session, in? })` reads the screen once and sends no input (`look.ts`):
+
+- The address, cut to its origin and path with no query (`?…` stands for one), and the title.
+- The tree, on the Playwright driver only: its accessibility snapshot of the page, or of the one part `in` names, kept
+  to what a person can act on and what announces itself, at most sixty lines and a count of the rest
+  (`src/driver/playwright/tree.ts`). A password field's value is never in it: the driver reads which fields are
+  password fields in Playwright's utility world, where the page's scripts cannot fake an input's type, and takes their
+  values out of every line. On Retest's own drivers the tree is `not-read`, with the sentence that it needs the
+  Playwright driver.
+- `in` names a part as a line of the look writes it, a role and its name in quotes, such as `region "Cookies"`, or as
+  the short trace writes a locator: `testId "notice"`, `label "Email"`, `text "Saved"`, `placeholder "…"`,
+  `css "form"`. It matches whole (R9). A part that matches nothing or several elements is the call's failure.
+- The JavaScript dialogs Retest answered, and the page's console errors and failed requests, since the last look, or
+  since the session opened or was kept (`since`). The holder starts a watch on each session's page as it opens or is
+  kept (`screen-watch.ts`), through the driver's own `onUnwaitedDialog` and `collectDiagnostics`; a driver that
+  collects none says so.
+- Every text is redacted with every value the session knows as a secret: a kept screen's run's, and for an opened
+  session, the starter's `env` values and each value a function source gave a line.
+
+`try({ session, line })` runs one line of test code on the screen through the runner's `runLine` (`try-line.ts`), so
+every rule is a test's: the runner judges each look, a secret is typed by name only, and no click is forced. The line
+sees the session's page as `page` and under its app's name, with `expect`, `secret` and `inbox`, and no variable of an
+earlier line; "made no check" is never raised. On an opened session the line runs with the config's budgets, its
+inboxes from the session's opening, and the holder's environment for its process. Its secrets are the starter's; a
+session another command opened has every secret withheld, and a fill of one fails with why. The answer gives each
+action and check, the failure as a test would get it (with `details.rule` when a rule refused), what the line printed,
+and `keep`, the line as written, only when it passed. A passing line that holds a secret's value is never given back
+(`notKept`).
 
 ## The trace call
 

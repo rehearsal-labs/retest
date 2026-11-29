@@ -1,11 +1,12 @@
-import type { ClientAnswer } from '../session/client.ts'
+import type { CallOptions, ClientAnswer } from '../session/client.ts'
 import type { AnswerText } from '../session/answer-text.ts'
 import type { SessionCall } from '../session/wire.ts'
 import type { Guide } from './guide.ts'
 import type { RequestId, RpcError } from './messages.ts'
 import { errorMessage } from '../protocol/failures.ts'
-import { isPlainObject } from '../protocol/schema.ts'
+import { isPlainObject, parse } from '../protocol/schema.ts'
 import { answerText } from '../session/answer-text.ts'
+import { closeAnswerSchema, openAnswerSchema, runAnswerSchema } from '../session/wire.ts'
 import { skillGuide } from './guide.ts'
 import { errorLine, isRequestId, legacyVersions, metaKeys, modernVersions, readMessage, resultLine, rpcCodes } from './messages.ts'
 import { findTool, tools } from './tools.ts'
@@ -14,10 +15,12 @@ import { findTool, tools } from './tools.ts'
 // output. It speaks both eras of the protocol, as 2026-07-28 lets a server do: a client that sends `initialize` gets a
 // handshake revision for the life of the process, and a request that names 2026-07-28 in its `_meta` is answered on
 // its own. Each tool makes one call through the session client and answers with the text `retest session` prints for
-// the same call. The server holds no session and decides nothing about one.
+// the same call. A cancelled request stops its call in the session holder. The server decides nothing about a
+// session; it remembers which ones its own calls opened, and closes those when it ends, so a client that starts it
+// again is not held back by the sessions of the one before.
 
-/** What every tool's call goes through: the session client, or a fake of it. */
-export type SessionCaller = { call(call: SessionCall): Promise<ClientAnswer> }
+/** What every tool's call goes through: the session client, or a fake of it. `options.signal` stops one call. */
+export type SessionCaller = { call(call: SessionCall, options?: CallOptions): Promise<ClientAnswer> }
 
 /**
  * How a server is made. `connect` makes the session client, once, at the first tool call. `checkConfig` reads the
@@ -42,11 +45,15 @@ type Params = Readonly<Record<string, unknown>>
 /** How long a client may keep a list or a resource before reading it again: none, so it is never stale. */
 const ttlMs = 0
 
+/** How long the server waits, as it ends, for the sessions it opened to close. */
+export const closeOnEndWithinMs = 15_000
+
 const capabilities = { tools: {}, resources: {} }
 
 /**
  * The server: it reads one line at a time and answers each request on standard output. Requests run side by side; a
- * cancelled one is left unanswered. `end` stops every wait and settles once each request has.
+ * cancelled one is stopped and left unanswered. `end` stops every call, closes the sessions the server's calls opened,
+ * and settles once each request has.
  *
  * @example const server = new McpServer({ version, connect, checkConfig, send, log }); lines.on('line', (line) => server.receive(line))
  */
@@ -56,8 +63,11 @@ export class McpServer {
   readonly #running = new Map<string, AbortController>()
   readonly #pending = new Set<Promise<void>>()
   readonly #ended = Promise.withResolvers<void>()
+  // The sessions this server's calls opened or kept, which it closes as it ends.
+  readonly #opened = new Set<string>()
   #legacy: string | undefined
   #ending = false
+  #endingWork: Promise<void> | undefined
   #caller: Promise<SessionCaller> | undefined
 
   constructor(options: McpServerOptions) {
@@ -89,12 +99,39 @@ export class McpServer {
     }
   }
 
-  /** Stops waiting for every running call, sends nothing more, and settles once each request has. */
-  async end(): Promise<void> {
+  /**
+   * Stops every running call, sends nothing more, closes the sessions its own calls opened that are still open, and
+   * settles once each request has. A second call waits for the first.
+   */
+  end(): Promise<void> {
     this.#ending = true
+    this.#endingWork ??= this.#end()
+    return this.#endingWork
+  }
+
+  async #end(): Promise<void> {
     for (const controller of this.#running.values()) controller.abort()
     await Promise.allSettled([...this.#pending])
+    await this.#closeOpened()
     this.#ended.resolve()
+  }
+
+  // Closes each session this server opened, within `closeOnEndWithinMs` in all. One closed meanwhile by another door
+  // answers that it ended, which is nothing to do.
+  async #closeOpened(): Promise<void> {
+    const caller = this.#caller
+    if (caller === undefined || this.#opened.size === 0) return
+    const signal = AbortSignal.timeout(closeOnEndWithinMs)
+    try {
+      const client = await caller
+      for (const session of [...this.#opened]) {
+        const closed = await client.call({ call: 'close', args: { session } }, { signal })
+        this.#opened.delete(session)
+        if (closed.ok) this.#options.log(`retest mcp: closed session ${session}, which it opened, as it ended.`)
+      }
+    } catch (error) {
+      this.#options.log(`retest mcp: could not close the sessions it opened: ${errorMessage(error)}`)
+    }
   }
 
   #notification(method: string, params: Params): void {
@@ -220,13 +257,30 @@ export class McpServer {
   }
 
   // One call through the session client, and the text both doors read for its answer. Undefined when the request was
-  // cancelled first: the call may still finish in the holder, and nobody is told.
+  // cancelled first: the call is stopped in the holder, and nobody is told.
   async #answer(call: SessionCall, signal: AbortSignal): Promise<AnswerText | undefined> {
     this.#caller ??= this.#options.connect()
     const caller = await this.#caller
-    const answer = await untilAborted(caller.call(call), signal)
+    const answer = await untilAborted(caller.call(call, { signal }), signal)
     if (answer === undefined) return undefined
+    this.#remember(call, answer)
     return answerText(call, answer, (this.#options.now ?? Date.now)())
+  }
+
+  // Which sessions the server's own calls opened, from their answers: an open's session, a run's kept screen; and
+  // which of them a close of its own closed.
+  #remember(call: SessionCall, answer: ClientAnswer): void {
+    if (!answer.ok) return
+    if (call.call === 'open') {
+      const opened = parse(openAnswerSchema, answer.answer)
+      if (opened.ok) this.#opened.add(opened.value.session.id)
+    } else if (call.call === 'run') {
+      const ran = parse(runAnswerSchema, answer.answer)
+      if (ran.ok && ran.value.session !== null) this.#opened.add(ran.value.session.id)
+    } else if (call.call === 'close') {
+      const closed = parse(closeAnswerSchema, answer.answer)
+      if (closed.ok) this.#opened.delete(closed.value.session.id)
+    }
   }
 
   // A result in the era's shape. 2026-07-28 asks for `resultType` on every result and lets the server name itself.

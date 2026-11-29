@@ -1,0 +1,136 @@
+import type { TestContext } from 'node:test'
+import type { WebEngine } from '../../src/browser/contract.ts'
+import type { TreeNode } from '../../src/driver/playwright/tree.ts'
+import type { LookAnswer } from '../../src/session/wire.ts'
+import assert from 'node:assert/strict'
+import { join } from 'node:path'
+import { describe, test } from 'node:test'
+import { launchPlaywright } from '../../src/driver/playwright/index.ts'
+import { PlaywrightPage } from '../../src/driver/playwright/page.ts'
+import { parse } from '../../src/protocol/schema.ts'
+import { Redactor } from '../../src/runner/redactor.ts'
+import { answerText } from '../../src/session/answer-text.ts'
+import { lookAt } from '../../src/session/look.ts'
+import { ScreenWatch } from '../../src/session/screen-watch.ts'
+import { lookAnswerSchema } from '../../src/session/wire.ts'
+import { assertOk, browserPath, closeMs, goto, scratchFolder, servePages, setupMs } from './browser-harness.ts'
+import { drivenByPlaywright } from './engines.ts'
+
+// The page as a short tree of roles and names, on the Playwright driver, on a page of this test's own, on Chromium,
+// Firefox and WebKit: what a person can act on and what announces itself, in document order, cut at the limit with a
+// count of the rest, narrowed to one part by a locator. A password field's value is never in it, though the page's own
+// scripts make every input claim to be a text field, and a value that turns up as another element's name is taken out
+// too. A frame's content is not read. Then the look a door prints of that page, with a secret's value replaced by its
+// name. The lamp shop cannot start on this branch's Playwright driver yet (it emulates a screen); this is the tree's
+// proof until step 2 is merged.
+
+const password = 'hunter2-canary'
+const framePassword = 'frame-canary-77'
+const email = 'ada@example.com'
+
+const form = `<!doctype html><html><head><title>Sign in · Tree test</title><script>
+  // The page's own world says no input is a password field, and gives no input's value away.
+  const own = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'type')
+  Object.defineProperty(HTMLInputElement.prototype, 'type', { configurable: true, get() { return 'text' }, set(value) { own.set.call(this, value) } })
+</script></head><body>
+<nav aria-label="Main"><a href="/form">Home</a> <a href="/many">Orders</a></nav>
+<main>
+<h1>Sign in</h1>
+<p role="alert">Wrong password</p>
+<form aria-label="Sign in">
+<label>Email <input name="email" value="${email}"></label>
+<label>Password <input id="password" type="password" name="password" value="${password}"></label>
+<label><input type="checkbox" checked> Remember me</label>
+<button type="submit">Sign in</button>
+</form>
+<button aria-labelledby="password">Show</button>
+<section aria-label="Cookies"><button>Only necessary cookies</button> <button>Accept all cookies</button></section>
+<iframe title="Help" srcdoc="<label>Frame secret <input type=password value=${framePassword}></label><button>Help</button>"></iframe>
+</main></body></html>`
+
+const many = `<!doctype html><title>Orders</title><h1>Orders</h1>${Array.from({ length: 75 }, (_, index) => `<a href="/orders/${index + 1}">Order ${index + 1}</a>`).join(' ')}`
+
+const engines: readonly WebEngine[] = ['chromium', 'firefox', 'webkit']
+
+// Playwright's own Firefox and WebKit are installed only for a run with the driver switch on.
+function absence(engine: WebEngine): string | undefined {
+  if (engine === 'chromium' || drivenByPlaywright()) return undefined
+  return `Playwright's own ${engine === 'firefox' ? 'Firefox' : 'WebKit'} build is installed only for a run with driver=playwright.`
+}
+
+async function opened(t: TestContext, engine: WebEngine, baseUrl: string): Promise<PlaywrightPage> {
+  const folder = await scratchFolder(t)
+  const program = engine === 'chromium' ? { executablePath: browserPath() } : {}
+  const browser = await launchPlaywright({ engine, ...program, headless: true, logFile: join(folder, 'browser.log') }, setupMs)
+  t.after(() => browser.close(closeMs))
+  const page = await browser.newPage({ baseUrl }, setupMs)
+  t.after(() => page.dispose(closeMs))
+  assert.ok(page instanceof PlaywrightPage, 'a page of the Playwright driver')
+  return page
+}
+
+function line(node: TreeNode): string {
+  return [`${'  '.repeat(node.depth)}${node.role}`, node.name === '' ? '' : ` "${node.name}"`, node.states.length === 0 ? '' : ` [${node.states.join(', ')}]`, node.password === undefined ? '' : ` password ${node.password}`, node.value === undefined ? '' : `: ${node.value}`].join('')
+}
+
+for (const engine of engines) {
+  describe(`the page's tree on the Playwright driver, ${engine}`, { skip: absence(engine) ?? false }, () => {
+    test('lists what a person can act on and what announces itself, and no password field holds its value', async (t) => {
+      const site = await servePages(t, { '/form': form, '/many': many })
+      const page = await opened(t, engine, site.url)
+      assertOk(await goto(page, '/form'))
+      const read = await page.readTree({ limit: 60 }, 10_000)
+      assert.ok(read.ok, read.ok ? '' : read.failure.message)
+      const lines = read.tree.nodes.map(line)
+      t.diagnostic(lines.join('\n'))
+      for (const expected of ['navigation "Main"', '  link "Home"', 'heading "Sign in" [level=1]', 'alert: Wrong password', 'form "Sign in"', `  textbox "Email": ${email}`, '  textbox "Password" password filled', '  checkbox "Remember me" [checked]', '  button "Sign in"', 'region "Cookies"', '  button "Only necessary cookies"']) {
+        assert.ok(lines.includes(expected), `the tree holds ${JSON.stringify(expected)}:\n${lines.join('\n')}`)
+      }
+      assert.ok(lines.includes('button "•••"'), `a password's value that names another element is taken out of its name:\n${lines.join('\n')}`)
+      assert.ok(lines.some((each) => each.startsWith('iframe')), 'a frame is listed')
+      assert.equal(lines.some((each) => each.includes('Frame secret') || each.includes('Help"')), false, "a frame's content is not read")
+      const whole = JSON.stringify(read)
+      for (const value of [password, framePassword]) assert.equal(whole.includes(value), false, `no line holds ${value}`)
+      assert.equal(read.tree.left, 0)
+    })
+
+    test('is cut at its limit with a count of the rest, and narrowed to one part, which must match one element', async (t) => {
+      const site = await servePages(t, { '/form': form, '/many': many })
+      const page = await opened(t, engine, site.url)
+      assertOk(await goto(page, '/many'))
+      const cut = await page.readTree({ limit: 60 }, 10_000)
+      assert.ok(cut.ok, cut.ok ? '' : cut.failure.message)
+      assert.deepEqual([cut.tree.nodes.length, cut.tree.left], [60, 16], 'a heading and 75 links: 60 kept, 16 counted')
+      assertOk(await goto(page, '/form'))
+      const part = await page.readTree({ within: { by: 'role', role: 'region', name: 'Cookies' }, limit: 60 }, 10_000)
+      assert.ok(part.ok, part.ok ? '' : part.failure.message)
+      assert.deepEqual(part.tree.nodes.map(line), ['region "Cookies"', '  button "Only necessary cookies"', '  button "Accept all cookies"'])
+      const none = await page.readTree({ within: { by: 'role', role: 'dialog' }, limit: 60 }, 10_000)
+      assert.deepEqual(none.ok ? undefined : none.failure.class, 'not_found')
+      const several = await page.readTree({ within: { by: 'role', role: 'button' }, limit: 60 }, 10_000)
+      assert.deepEqual(several.ok ? undefined : several.failure.class, 'ambiguous')
+    })
+
+    test('the look a door prints of the page: the tree, a secret replaced by its name, and why there are no records yet', async (t) => {
+      const site = await servePages(t, { '/form': form, '/many': many })
+      const page = await opened(t, engine, site.url)
+      const redactor = new Redactor()
+      redactor.learn('email', email)
+      const watch = await ScreenWatch.start(page, (text) => redactor.redact(text), 10_000)
+      t.after(() => watch.stop())
+      assertOk(await goto(page, '/form'))
+      const answer = await lookAt({ id: 's1', app: 'web', page, redactor, readWithinMs: 10_000, watch, looked: false }, {}, undefined)
+      assert.ok(answer.ok, answer.ok ? '' : answer.failure.message)
+      const look = parse(lookAnswerSchema, answer.answer)
+      assert.ok(look.ok)
+      const text = answerText({ call: 'look', args: {} }, answer, Date.now()).text
+      t.diagnostic(`retest session look, on ${engine}:`)
+      for (const each of text.split('\n')) t.diagnostic(each)
+      assert.match(text, /\n {2}page {5}http:\/\/127\.0\.0\.1:\d+\/form {2}"Sign in · Tree test"\n/)
+      assert.match(text, /\n {13}textbox "Email": \{\{email\}\}\n/)
+      assert.match(text, /\n {13}textbox "Password" \[password\]: filled, not shown\n/)
+      for (const value of [password, framePassword, email]) assert.equal(text.includes(value) || JSON.stringify(look.value satisfies LookAnswer).includes(value), false, `the look holds nothing of ${value}`)
+      for (const each of text.split('\n')) assert.ok([...each].length < 80, `shorter than 80 columns: ${each}`)
+    })
+  })
+}

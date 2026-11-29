@@ -99,6 +99,6 @@ describe('the same run through both doors', () => {
     const both = cases[2]
     assert.ok(both !== undefined)
     const { text } = await commandText(both)
-    assert.match(text, /\n {2}screen {3}kept open as session s1 +retest session look\nRetest closed s1 to start this run in a session holder of its own\.$/)
+    assert.match(text, /\n {2}screen {3}kept open as session s1 +next: look s1\nRetest closed s1 to start this run in a session holder of its own\.$/)
   })
 })
