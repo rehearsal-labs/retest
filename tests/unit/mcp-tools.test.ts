@@ -5,6 +5,7 @@ import { describe, test } from 'node:test'
 import { answerText } from '../../src/session/answer-text.ts'
 import { refusal } from '../../src/session/wire.ts'
 import { callTool, initialized, openAnswer } from './mcp-fakes.ts'
+import { keptLook, passedTry } from './session-look-fixtures.ts'
 import { keptRunAnswer } from './session-run-fixtures.ts'
 
 // The five tools of `retest mcp`: what tools/list shows, the one session call each makes, and the text it answers
@@ -46,7 +47,7 @@ const listed = [
     description: 'Read the open screen: its address, what a person can act on, any dialog, and new console errors and failed requests. Use it after a failed run, and before each line you try.',
     inputSchema: {
       type: 'object',
-      properties: { session: { type: 'string', description: sessionWords }, in: { type: 'string', description: 'Narrows the look to one part of the page.' } },
+      properties: { session: { type: 'string', description: sessionWords }, in: { type: 'string', description: 'One part of the page to look inside, as a line of the look names it, such as region "Cookies".' } },
       additionalProperties: false,
     },
   },
@@ -82,8 +83,8 @@ describe('the tools', () => {
       { tool: 'open', args: { app: 'web', target: 'chromium' }, call: { call: 'open', args: { app: 'web', target: 'chromium' } }, answer: { ok: true, answer: openAnswer } },
       { tool: 'close', args: { session: 's1' }, call: { call: 'close', args: { session: 's1' } }, answer: { ok: true, answer: { session: { id: 's1', ending: 'ended' }, holderEnding: true } } },
       { tool: 'run', args: { file: 'tests/checkout.retest.ts', line: 8, keep: 'on-failure' }, call: { call: 'run', args: { file: 'tests/checkout.retest.ts', line: 8, keep: 'on-failure' } }, answer: { ok: true, answer: keptRunAnswer } },
-      { tool: 'look', args: { session: 's1', in: 'main' }, call: { call: 'look', args: { session: 's1', in: 'main' } }, answer: { ok: true, answer: { address: 'http://127.0.0.1:4173/checkout/pay' } } },
-      { tool: 'try', args: { line: "await page.getByRole('button', { name: 'Pay now' }).click()" }, call: { call: 'try', args: { line: "await page.getByRole('button', { name: 'Pay now' }).click()" } }, answer: { ok: true, answer: { keep: "await page.getByRole('button', { name: 'Pay now' }).click()" } } },
+      { tool: 'look', args: { session: 's1', in: 'main' }, call: { call: 'look', args: { session: 's1', in: 'main' } }, answer: { ok: true, answer: keptLook } },
+      { tool: 'try', args: { line: "await expect(page.getByRole('alert')).toHaveText('Card declined')" }, call: { call: 'try', args: { line: "await expect(page.getByRole('alert')).toHaveText('Card declined')" } }, answer: { ok: true, answer: passedTry } },
     ]
     for (const each of cases) {
       const served = await initialized({ answers: () => each.answer, now: () => now })
@@ -102,7 +103,7 @@ describe('the tools', () => {
         'Session s1 is open: the app web, target chromium, in HeadlessChrome 140.0.7339.0.',
         'Relative addresses go to http://127.0.0.1:4173.',
         'It may type the secrets password.',
-        'Close it with: npx retest session close s1',
+        'Look at it with look s1. Close it with close s1.',
       ].join('\n'),
     )
     const closing = await initialized({ answers: () => ({ ok: true, answer: { session: { id: 's1', ending: 'ended' }, holderEnding: true } }) })
@@ -124,11 +125,11 @@ describe('the tools', () => {
     assert.equal(again.text, 'Refused: R7 real-input\n"Pay now" is covered by "Cookie banner".')
   })
 
-  test('look and try pass through to the holder, which today refuses each as not built, by name', async () => {
+  test("look and try pass through to the holder, and a holder's refusal of either reads with its name", async () => {
     for (const [tool, args] of [['look', {}], ['try', { line: 'await page.goBack()' }]] as const) {
-      const served = await initialized({ answers: (call) => ({ ok: false, failure: refusal('unsupported', `The session call ${call.call} is not built yet.`, 'not-built', { call: call.call }) }) })
+      const served = await initialized({ answers: (call) => ({ ok: false, failure: refusal('concurrent_commands', `Session s1 is still running a look call, so Retest did not start this ${call.call} call.`, 'concurrent', { session: 's1' }) }) })
       const called = await callTool(served, 1, tool, args)
-      assert.deepEqual([called.text, called.isError], [`Refused: not-built\nThe session call ${tool} is not built yet.`, true])
+      assert.deepEqual([called.text, called.isError], [`Refused: concurrent\nSession s1 is still running a look call, so Retest did not start this ${tool} call.`, true])
       assert.deepEqual(served.calls.map((call) => call.call), [tool])
     }
   })

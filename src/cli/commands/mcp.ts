@@ -12,7 +12,8 @@ import { configFile } from './session.ts'
 
 // `retest mcp`: the session commands as a Model Context Protocol server, for a coding agent's MCP client. It reads
 // one message per line from standard input and writes only messages to standard output; its own lines go to standard
-// error. Each tool is one call through the session client, as `retest session` makes it. It ends when its input does.
+// error. Each tool is one call through the session client, as `retest session` makes it. It ends when its input does,
+// or when it is interrupted, and first closes the sessions its own calls opened.
 
 const options = {
   config: value({ placeholder: '<path>', description: `Config file. Default: ${defaultConfigFile} in this folder` }),
@@ -40,6 +41,7 @@ export function mcpCommandWith(parts: McpCommandParts): Command {
       'The skill that retest guide prints is its instructions, and each topic is a resource.',
       "An agent's MCP client starts it in the project's folder, or names the config with --config.",
       "Sessions it opens type the config's secrets from its own environment, when it started the session holder.",
+      'A request the client cancels stops its call. When its input ends it closes the sessions it opened, then exits.',
     ].join('\n'),
     options,
     notes: 'Exit codes: 0 its input ended, 2 the command line is wrong, 130 interrupted.',
@@ -48,11 +50,11 @@ export function mcpCommandWith(parts: McpCommandParts): Command {
       if (parsed.positionals.length > 0) throw new UsageError(`mcp takes no arguments, and received ${parsed.positionals.join(' ')}. Name the config with --config.`)
       const given = parsed.value('config')
       const config = resolve(dependencies.cwd, given ?? defaultConfigFile)
-      const stopping = new AbortController()
-      const signal = AbortSignal.any([dependencies.signal, stopping.signal])
+      // Each tool's call carries a signal of its own, which the server stops when the request is cancelled or the server
+      // ends, so the client takes none for its life: the server's last calls close the sessions it opened.
       const server = new McpServer({
         version: dependencies.version,
-        connect: () => parts.connect({ config, env: dependencies.env, signal }),
+        connect: () => parts.connect({ config, env: dependencies.env }),
         checkConfig: () => configProblem(given, dependencies),
         send: (line) => {
           dependencies.stdout.write(line)
@@ -65,7 +67,6 @@ export function mcpCommandWith(parts: McpCommandParts): Command {
       dependencies.stderr.write(`retest mcp ${dependencies.version}: serving ${config} on standard input and output.\n`)
       if (problem !== undefined) dependencies.stderr.write(`retest mcp: ${problem} Each tool says so until it is there.\n`)
       await serve(parts.input(), server, dependencies.signal)
-      stopping.abort()
       return dependencies.signal.aborted ? interruptedExitCode(dependencies.signal) : 0
     },
   }

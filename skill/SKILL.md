@@ -28,3 +28,7 @@ Read the topic for the job in hand. Each one fits on a screen.
 - [playwright](references/playwright.md): How Retest differs from Playwright, for one who knows it.
 
 Print a topic in the terminal with `retest guide <topic>`, such as `retest guide fix`.
+
+## Calls
+
+Retest names each next step as a call, such as `look s1`, so it reads the same in a terminal and over MCP. In a terminal, `run` is `retest run` and every other call is `retest session <call>`: `look s1` is `retest session look s1`. Over MCP, each call is the tool of the same name: `look s1` is the `look` tool with `session: "s1"`. The topics write the terminal's form.

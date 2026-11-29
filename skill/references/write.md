@@ -2,19 +2,19 @@
 
 Build the test one line at a time on a real screen, and keep only the lines Retest gives back. Read `retest.config.ts` first: it names the apps, their addresses and the secrets a test may use.
 
-1. Open a screen on the app: `retest session open`.
-2. Look at it: `retest session look`. It lists what a person can act on, by role and name.
+1. Open a screen on the app: `retest session open`, or `retest session open --app admin` for one of several apps. It prints the session's id, such as `s1`.
+2. Look at it: `retest session look s1`. It lists what a person can act on, by role and name, as `getByRole` names them.
 3. Try the next step as one line of test code:
 
-       retest session try "await page.getByLabel('Password').fill(secret('password'))"
+       retest session try s1 "await page.getByLabel('Password').fill(secret('password'))"
 
    Retest prints what happened and the line to keep. Copy that line into the test as it is. A line that failed is never given back, so it never goes in the test.
 4. Look again, and try the next step. Repeat until the flow is done.
 5. End with a check of what the person should see, and try it too:
 
-       retest session try "await expect(page.getByRole('heading', { name: /^Order #\d+$/ })).toBeVisible()"
+       retest session try s1 "await expect(page.getByRole('heading', { name: /^Order #\d+$/ })).toBeVisible()"
 
-6. Close the screen: `retest session close`.
+6. Close the screen: `retest session close s1`.
 7. Write the kept lines into one file, such as `tests/checkout.retest.ts`, in the shape `retest guide shape` shows, and run it: `retest run tests/checkout.retest.ts`.
 
 A test is done when `retest run` passes it cleanly, with no warning.

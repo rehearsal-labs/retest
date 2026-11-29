@@ -1,7 +1,6 @@
-import type { SessionCallHandler } from '../../src/session/holder.ts'
 import type { RunTest } from '../../src/session/run-call.ts'
 import type { HolderSettings } from '../../src/session/settings.ts'
-import type { LaterCall, RunAnswer } from '../../src/session/wire.ts'
+import type { RunAnswer } from '../../src/session/wire.ts'
 import type { FakeBrowser, FakeOptions } from '../support/fake-browser.ts'
 import { join } from 'node:path'
 import { configFileName, loadConfig } from '../../src/config/load.ts'
@@ -87,7 +86,8 @@ export type RunHolderOptions = {
   readonly settings?: Partial<HolderSettings>
   readonly fake?: FakeOptions
   readonly emptyMs?: number
-  readonly calls?: Partial<Record<LaterCall, SessionCallHandler>>
+  /** The holder's environment, its starter's, which the config's secrets are read from. Default: none. */
+  readonly env?: Readonly<Record<string, string>>
   /** Hands out session numbers, as the project's counter file does across holders. Default: from 1 for this holder. */
   readonly nextNumber?: () => number
 }
@@ -109,7 +109,7 @@ export function runHolder(project: RunProject, options: RunHolderOptions = {}): 
     project: project.root,
     retest: retestVersion,
     starter: options.starter ?? 'start-mark',
-    env: {},
+    env: options.env ?? {},
     settings: { ...defaultHolderSettings, ...options.settings },
     dependencies: {
       loadConfig: (path) => loadConfig(path),
@@ -126,7 +126,6 @@ export function runHolder(project: RunProject, options: RunHolderOptions = {}): 
       logFolder: join(project.root, 'holder-logs'),
     },
     emptyMs: options.emptyMs ?? 60_000,
-    ...(options.calls === undefined ? {} : { calls: options.calls }),
   })
   return { holder, browsers, runs }
 }

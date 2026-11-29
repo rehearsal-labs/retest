@@ -336,6 +336,15 @@ export class AgentSession {
     return url === undefined ? undefined : this.#host.redactor.redact(url)
   }
 
+  /**
+   * The session's live page, for the session holder, which runs a line of test code on it through the runner's own
+   * `runLine` and reads it for the door's look. Reading it sends nothing and renews no lease; the holder keeps the
+   * session to one call at a time and renews it around each.
+   */
+  get page(): OwnedPage {
+    return this.#page
+  }
+
   /** Tells the session its caller is still there, as every call does, and sends nothing to the page. */
   renew(): AgentRenewed {
     const refusal = this.#refusal()

@@ -148,7 +148,7 @@ function printedTrace(t: TestContext, what: string, command: Command): string[] 
 }
 
 function keptSession(lines: readonly string[]): string {
-  const screen = lines.map((line) => /^ {2}screen {3}kept open as session (s\d+) +retest session look$/.exec(line)?.[1]).find((id) => id !== undefined)
+  const screen = lines.map((line) => /^ {2}screen {3}kept open as session (s\d+) +next: look s\d+$/.exec(line)?.[1]).find((id) => id !== undefined)
   assert.ok(screen !== undefined, `the trace says where the screen is:\n${lines.join('\n')}`)
   return screen
 }

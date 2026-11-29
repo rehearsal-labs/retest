@@ -47,6 +47,12 @@ export type SessionClientOptions = {
   readonly answerWithinMs?: number
 }
 
+/**
+ * What one call takes beside its arguments: `signal` stops it. A stopped call closes its connection, and the holder
+ * stops the call it was running for it, as the client's own signal stops every call.
+ */
+export type CallOptions = { readonly signal?: AbortSignal }
+
 /** A call's answer, or its failure, and, when no holder answered first, what became of the one before. */
 export type ClientAnswer = ({ readonly ok: true; readonly answer: unknown } | { readonly ok: false; readonly failure: Failure }) & { readonly lastHolder?: LastHolder }
 
@@ -77,8 +83,13 @@ export class SessionClient {
     this.#options = options
   }
 
-  /** Makes one call, starting a holder for a call that needs one when none answers. Never throws. */
-  async call(call: SessionCall): Promise<ClientAnswer> {
+  /**
+   * Makes one call, starting a holder for a call that needs one when none answers. Never throws. `options.signal` stops
+   * this call alone: the connection closes, and the holder stops what it was running for it.
+   */
+  async call(call: SessionCall, options: CallOptions = {}): Promise<ClientAnswer> {
+    const signals = [this.#options.signal, options.signal].filter((each) => each !== undefined)
+    const signal = signals.length === 0 ? undefined : AbortSignal.any(signals)
     let found: { readonly config: string; readonly project: string }
     try {
       found = configOf(this.#options.config)
@@ -86,8 +97,8 @@ export class SessionClient {
       return { ok: false, failure: refusal('usage', `Retest could not read the config ${this.#options.config}: ${errorMessage(error)}`, 'bad-request') }
     }
     const place = this.#options.place ?? holderPlace(found.project)
-    if (call.call === 'run') return this.#runInOwnHolder(place, found.config, call)
-    const first = await this.#exchange(place, found.config, call)
+    if (call.call === 'run') return this.#runInOwnHolder(place, found.config, call, signal)
+    const first = await this.#exchange(place, found.config, call, signal)
     if (first.kind === 'stopped') return stopped()
     const starts = startingCalls.has(call.call)
     if (first.kind === 'answered' && (!starts || !isEnding(first.reply))) return replied(first.reply)
@@ -98,7 +109,7 @@ export class SessionClient {
     if (!starts) return { ...noHolderAnswer(call, found.project, lastHolder), ...last }
     const started = await this.#start(place)
     if (started.kind === 'failed') return { ok: false, failure: refusal('setup_failed', `The session holder could not start. ${started.message}`, 'holder-start'), ...last }
-    const second = await this.#exchange(place, found.config, call)
+    const second = await this.#exchange(place, found.config, call, signal)
     if (second.kind === 'stopped') return stopped()
     if (second.kind === 'answered') return { ...replied(second.reply), ...last }
     const problem = second.kind === 'cut' ? second.problem : `The session holder started, and nothing answers at ${place.address}.`
@@ -107,8 +118,8 @@ export class SessionClient {
 
   // A run in a holder this client starts for it: the project's holder ends first, closing what it held and saying how,
   // then a new one starts with this client's environment and runs the test.
-  async #runInOwnHolder(place: HolderPlace, config: string, call: SessionCall): Promise<ClientAnswer> {
-    const ended = await this.#endHolder(place, config)
+  async #runInOwnHolder(place: HolderPlace, config: string, call: SessionCall, signal: AbortSignal | undefined): Promise<ClientAnswer> {
+    const ended = await this.#endHolder(place, config, signal)
     if (!ended.ok) return ended
     const last = ended.lastHolder === undefined ? {} : { lastHolder: ended.lastHolder }
     this.#starter = undefined
@@ -118,7 +129,7 @@ export class SessionClient {
       const message = 'Another command started a session holder for this project as this run started its own, so Retest ran nothing. Run it again.'
       return { ok: false, failure: refusal('setup_failed', message, 'holder-taken'), ...last }
     }
-    const answered = await this.#exchange(place, config, call)
+    const answered = await this.#exchange(place, config, call, signal)
     if (answered.kind === 'stopped') return stopped()
     if (answered.kind === 'answered') return { ...replied(answered.reply), ...last }
     if (answered.kind === 'cut') return { ok: false, failure: refusal('session_lost', answered.problem, 'holder-cut'), ...last }
@@ -126,8 +137,8 @@ export class SessionClient {
   }
 
   // Ends the project's holder, if one answers, and waits until it has left its place; says what became of it.
-  async #endHolder(place: HolderPlace, config: string): Promise<{ readonly ok: true; readonly lastHolder?: LastHolder } | { readonly ok: false; readonly failure: Failure }> {
-    const asked = await this.#exchange(place, config, { call: 'end', args: {} })
+  async #endHolder(place: HolderPlace, config: string, signal: AbortSignal | undefined): Promise<{ readonly ok: true; readonly lastHolder?: LastHolder } | { readonly ok: false; readonly failure: Failure }> {
+    const asked = await this.#exchange(place, config, { call: 'end', args: {} }, signal)
     if (asked.kind === 'stopped') return stopped()
     if (asked.kind === 'absent') {
       const last = readLastHolder(place)
@@ -150,9 +161,8 @@ export class SessionClient {
     return { ok: true, lastHolder: { kind: 'ended', endedAt: new Date().toISOString(), why: 'stopped', sessions } }
   }
 
-  #exchange(place: HolderPlace, config: string, call: SessionCall): Promise<Exchanged> {
+  #exchange(place: HolderPlace, config: string, call: SessionCall, signal: AbortSignal | undefined): Promise<Exchanged> {
     const context: CallContext = { id: `c-${randomUUID()}`, retest: retestVersion, config, ...(this.#starter === undefined ? {} : { starter: this.#starter }) }
-    const { signal } = this.#options
     const answerWithinMs = this.#options.answerWithinMs ?? defaultAnswerWithinMs
     return exchange(place.address, context, call, { connectWithinMs, answerWithinMs, ...(signal === undefined ? {} : { signal }) })
   }

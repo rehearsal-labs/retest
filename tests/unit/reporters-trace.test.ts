@@ -71,7 +71,7 @@ describe('the short trace', () => {
       '                     wrong. (checkout.js:57)',
       '  network  POST /orders 500',
       '  rule     none',
-      '  screen   kept open as session s1       retest session look',
+      '  screen   kept open as session s1       next: look s1',
     ])
   })
 

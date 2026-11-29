@@ -1,6 +1,4 @@
-import type { SessionCallHandler } from '../../src/session/holder.ts'
 import type { HolderSettings } from '../../src/session/settings.ts'
-import type { LaterCall } from '../../src/session/wire.ts'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { chromium, env } from '../../src/index.ts'
@@ -39,7 +37,6 @@ export function fakeConfig(root: string): unknown {
 export type FakeHolderOptions = {
   readonly starter?: string
   readonly settings?: Partial<HolderSettings>
-  readonly calls?: Partial<Record<LaterCall, SessionCallHandler>>
   readonly emptyMs?: number
   readonly env?: Record<string, string>
 }
@@ -66,7 +63,6 @@ export function fakeHolder(root: string, options: FakeHolderOptions = {}): { hol
       },
       logFolder: join(root, 'logs'),
     },
-    ...(options.calls === undefined ? {} : { calls: options.calls }),
     emptyMs: options.emptyMs ?? 60_000,
   })
   return { holder, fake }

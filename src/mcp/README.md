@@ -40,7 +40,7 @@ What the server answers:
 | `resources/list` | The guide and each topic, in one page |
 | `resources/templates/list` | None |
 | `resources/read` | The text of one resource |
-| `notifications/cancelled` | The request it names is left unanswered |
+| `notifications/cancelled` | The request it names is stopped in the session holder and left unanswered |
 
 In 2026-07-28 every result carries `resultType: 'complete'` and the server's name in `_meta`, and the lists, the
 discovery and a read carry `ttlMs: 0` and `cacheScope: 'public'`.
@@ -58,15 +58,18 @@ started, a line it could not read, and a failure of its own. Never a message's c
 
 | Tool | Arguments | Call |
 | --- | --- | --- |
-| `run` | `file`, `line?`, `keep?: 'on-failure'` | `run` |
+| `run` | `file`, `line?`, `keep?: 'on-failure'` | `run`, as `retest run <file>[:line] --keep` makes it |
 | `open` | `app?`, `target?` | `open` |
 | `look` | `session?`, `in?` | `look` |
 | `try` | `session?`, `line` | `try` |
 | `close` | `session?` | `close` |
 
-Arguments that do not fit the tool's schema make no call: the tool answers what is wrong, with `isError`. A tool whose
-call another lane builds passes through to the holder, which today answers `Refused: not-built`; when the lane lands,
-its words go in `answer-text.ts` and both doors print them.
+Arguments that do not fit the tool's schema make no call: the tool answers what is wrong, with `isError`. Every tool's
+call is built; its words are in `answer-text.ts`, and both doors print them. A refusal is `isError`. A line `try` ran
+that failed is not: the call went through, and its text says the line failed, as `retest session try` exits 1 for it.
+
+A next step is named as the call it is, such as `next: look s1`, never as a terminal command or a tool, so the same text
+reads right in both doors. The skill says once how a call maps to each.
 
 ## The config, and the secrets
 
@@ -80,9 +83,12 @@ already running, the server's sessions type no secret, as `src/session/README.md
 
 ## Cancellation
 
-A cancelled request is never answered. The server stops waiting for it; the call itself is not stopped, since the
-session client takes one signal for its whole life. A cancelled `try` or `run` may still finish in the holder, and the
-session answers `concurrent_commands` until it has.
+A cancelled request is never answered, and its call is stopped. Each tool's call carries a signal of its own; the
+cancel aborts it, the session client closes the call's connection, and the holder stops what it ran for it: a `try`'s
+line is stopped as a test is, a `look` gives up its read, and a `run` stops as an interrupt stops `retest run`, with its
+result written and nothing kept. The session then takes its next call.
 
-When standard input ends, or the command is interrupted, the server stops waiting for every call, answers nothing more
-and exits. Sessions it opened stay with the holder until they are closed or nothing calls them for their idle time.
+When standard input ends, or the command is interrupted, the server stops every call and answers nothing more. Then it
+closes the sessions its own calls opened, an `open`'s session and the screen a `run` kept, that are still open, within
+15 seconds in all, and exits. A client that starts the server again is not held back by the sessions of the one before,
+and the next `open` starts a holder with the new server's environment. A session another door opened is left alone.

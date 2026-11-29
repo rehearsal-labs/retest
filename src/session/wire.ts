@@ -25,11 +25,6 @@ export const callNames = ['hello', 'open', 'close', 'list', 'run', 'trace', 'end
 
 export type CallName = (typeof callNames)[number]
 
-/** The calls other lanes of the door build. Until each is built, it answers that it is not built yet, by name. */
-export const laterCalls = ['look', 'try'] as const
-
-export type LaterCall = (typeof laterCalls)[number]
-
 /**
  * The variable a holder's start mark arrives in. The client that starts a holder puts a random mark there; the holder
  * takes it out of its environment at once, and only calls that carry it type the secrets of that environment.
@@ -58,6 +53,15 @@ export type RunArgs = { file: string; line?: number; row?: number; targets?: str
 /** The short trace of a finished run, again: its run folder, absolute or relative to the config's folder. */
 export type TraceArgs = { run: string }
 
+/**
+ * A look at a session's screen: the session, or the only one open; and `in`, one part of the page to look inside,
+ * written as a line of the look names it, such as `region "Cookies"`.
+ */
+export type LookArgs = { session?: string; in?: string }
+
+/** One line of test code to run on a session's screen: the session, or the only one open, and the line. */
+export type TryArgs = { session?: string; line: string }
+
 /** One call and its arguments. */
 export type SessionCall =
   | { readonly call: 'hello' | 'list' | 'end'; readonly args: Readonly<Record<string, never>> }
@@ -65,7 +69,8 @@ export type SessionCall =
   | { readonly call: 'close'; readonly args: CloseArgs }
   | { readonly call: 'run'; readonly args: RunArgs }
   | { readonly call: 'trace'; readonly args: TraceArgs }
-  | { readonly call: LaterCall; readonly args: Readonly<Record<string, unknown>> }
+  | { readonly call: 'look'; readonly args: LookArgs }
+  | { readonly call: 'try'; readonly args: TryArgs }
 
 /**
  * What every call carries beside its arguments: its id, the caller's Retest version, the config file it names (its
@@ -154,6 +159,69 @@ export type TraceAnswer = { runFolder: string; exitCode: ExitCode; trace: ShortT
 /** `end`'s answer: the holder that ended, and how each of its sessions ended. */
 export type EndAnswer = { pid: number; sessions: EndedSession[] }
 
+/**
+ * One line of a look's tree: a node's role and name, how deep it sits, the value it shows, its states, and for a
+ * password field whether it is filled, never its value. `unread` marks a field whose value was not shown, since Retest
+ * could not tell whether it was a password field.
+ */
+export type TreeLine = { role: string; name: string; depth: number; value?: string; states: string[]; password?: 'filled' | 'empty'; unread?: true }
+
+/** The page's tree as a look read it, at most sixty lines and how many more there were; or why it was not read. */
+export type LookTree = { state: 'read'; lines: TreeLine[]; left: number } | { state: 'not-read'; reason: string }
+
+/** A console error a look found: its text, and where the page says it came from. */
+export type LookConsoleError = { text: string; place?: string }
+
+/** The page's console errors since the last look, the first few of them; or why none are captured. */
+export type LookConsole = { state: 'captured'; count: number; errors: LookConsoleError[] } | { state: 'not-captured'; reason: string }
+
+/** A request that failed: its method and path, and the HTTP status it got or how it failed. */
+export type LookRequest = { method: string; path: string; status?: number; failed?: string }
+
+/** The requests that failed since the last look, the first few of them; or why none are captured. */
+export type LookNetwork = { state: 'captured'; count: number; failed: LookRequest[] } | { state: 'not-captured'; reason: string }
+
+/** What a look's records count from: the session's opening, the run that kept its screen, or the last look. */
+export type LookSince = 'opened' | 'kept' | 'look'
+
+/**
+ * `look`'s answer: the session, its app, and the run that kept it when a run did; the page's address, cut to its origin
+ * and path, and its title; the part of the page it looked inside; the tree; the dialogs Retest answered; and the console
+ * errors and failed requests, each since `since`. Every text is redacted, and no password field's value is in it.
+ */
+export type LookAnswer = {
+  session: string
+  app: string
+  kept?: KeptFrom
+  address: string | null
+  title: string | null
+  within?: string
+  tree: LookTree
+  dialogs: string[]
+  console: LookConsole
+  network: LookNetwork
+  since: LookSince
+}
+
+/** An action or a check a line made: its call, written short, and how it ended. */
+export type TryStep = { label: string; outcome: 'done' | 'passed' | 'failed'; durationMs: number }
+
+/**
+ * `try`'s answer: the session, whether the line passed, each action and check it made, its failure as a test would
+ * get it, redacted, and what it printed. `keep` is the line to keep in the test, given back only when it passed, as it
+ * was written; `notKept` says why a line that passed is not given back.
+ */
+export type TryAnswer = {
+  session: string
+  status: 'passed' | 'failed'
+  steps: TryStep[]
+  failure?: Failure
+  keep?: string
+  notKept?: string
+  printed?: string
+  durationMs: number
+}
+
 const engines = ['chromium', 'firefox', 'webkit'] as const
 const endingSchema = s.enum(['ended', 'held_too_long', 'caller_silent', 'stopped', 'lost'])
 
@@ -221,6 +289,60 @@ export const traceAnswerSchema: Schema<TraceAnswer> = s.object({
 
 export const endAnswerSchema: Schema<EndAnswer> = s.object({ pid: s.number({ integer: true, min: 1 }), sessions: s.array(endedSessionSchema) })
 
+const treeLineSchema: Schema<TreeLine> = s.object({
+  role: s.string(),
+  name: s.string(),
+  depth: s.number({ integer: true, min: 0 }),
+  value: s.optional(s.string()),
+  states: s.array(s.string()),
+  password: s.optional(s.enum(['filled', 'empty'])),
+  unread: s.optional(s.literal(true)),
+})
+
+const lookTreeSchema: Schema<LookTree> = s.discriminatedUnion('state', [
+  s.object({ state: s.literal('read'), lines: s.array(treeLineSchema), left: s.number({ integer: true, min: 0 }) }),
+  s.object({ state: s.literal('not-read'), reason: s.string() }),
+])
+
+const lookConsoleSchema: Schema<LookConsole> = s.discriminatedUnion('state', [
+  s.object({ state: s.literal('captured'), count: s.number({ integer: true, min: 0 }), errors: s.array(s.object({ text: s.string(), place: s.optional(s.string()) })) }),
+  s.object({ state: s.literal('not-captured'), reason: s.string() }),
+])
+
+const lookRequestSchema: Schema<LookRequest> = s.object({ method: s.string(), path: s.string(), status: s.optional(s.number({ integer: true, min: 0 })), failed: s.optional(s.string()) })
+
+const lookNetworkSchema: Schema<LookNetwork> = s.discriminatedUnion('state', [
+  s.object({ state: s.literal('captured'), count: s.number({ integer: true, min: 0 }), failed: s.array(lookRequestSchema) }),
+  s.object({ state: s.literal('not-captured'), reason: s.string() }),
+])
+
+export const lookAnswerSchema: Schema<LookAnswer> = s.object({
+  session: s.string(),
+  app: s.string(),
+  kept: s.optional(keptFromSchema),
+  address: s.nullable(s.string()),
+  title: s.nullable(s.string()),
+  within: s.optional(s.string()),
+  tree: lookTreeSchema,
+  dialogs: s.array(s.string()),
+  console: lookConsoleSchema,
+  network: lookNetworkSchema,
+  since: s.enum(['opened', 'kept', 'look']),
+})
+
+const tryStepSchema: Schema<TryStep> = s.object({ label: s.string(), outcome: s.enum(['done', 'passed', 'failed']), durationMs: s.number({ min: 0 }) })
+
+export const tryAnswerSchema: Schema<TryAnswer> = s.object({
+  session: s.string(),
+  status: s.enum(['passed', 'failed']),
+  steps: s.array(tryStepSchema),
+  failure: s.optional(failureSchema),
+  keep: s.optional(s.string()),
+  notKept: s.optional(s.string()),
+  printed: s.optional(s.string()),
+  durationMs: s.number({ min: 0 }),
+})
+
 const requestKeys: ReadonlySet<string> = new Set(['wire', 'version', 'id', 'retest', 'config', 'starter', 'call', 'args'])
 const replyKeys: ReadonlySet<string> = new Set(['wire', 'version', 'id', 'ok', 'answer', 'failure'])
 const longestId = 100
@@ -235,6 +357,8 @@ const runArgsSchema: Schema<RunArgs> = s.object({
   keep: s.optional(s.literal('on-failure')),
 })
 const traceArgsSchema: Schema<TraceArgs> = s.object({ run: s.string() })
+const lookArgsSchema: Schema<LookArgs> = s.object({ session: s.optional(s.string()), in: s.optional(s.string()) })
+const tryArgsSchema: Schema<TryArgs> = s.object({ session: s.optional(s.string()), line: s.string() })
 
 /** A call read from a line, or the failure to answer it with, and the id it carried when it carried one. */
 export type ReadRequest = { readonly ok: true; readonly request: SessionRequest } | { readonly ok: false; readonly id: string; readonly failure: Failure }
@@ -349,11 +473,6 @@ export function isCallName(name: string): name is CallName {
   return callNames.some((each) => each === name)
 }
 
-/** Whether a call is one another lane builds. */
-export function isLaterCall(name: CallName): name is LaterCall {
-  return laterCalls.some((each) => each === name)
-}
-
 function readCall(call: CallName, args: Record<string, unknown>): { ok: true; call: SessionCall } | { ok: false; problems: string[] } {
   if (call === 'hello' || call === 'list' || call === 'end') {
     const keys = Object.keys(args)
@@ -377,8 +496,12 @@ function readCall(call: CallName, args: Record<string, unknown>): { ok: true; ca
     const parsed = parse(traceArgsSchema, args)
     return parsed.ok ? { ok: true, call: { call, args: parsed.value } } : { ok: false, problems: argumentProblems(parsed.issues) }
   }
-  // A later call's arguments are its lane's to read.
-  return { ok: true, call: { call, args } }
+  if (call === 'look') {
+    const parsed = parse(lookArgsSchema, args)
+    return parsed.ok ? { ok: true, call: { call, args: parsed.value } } : { ok: false, problems: argumentProblems(parsed.issues) }
+  }
+  const parsed = parse(tryArgsSchema, args)
+  return parsed.ok ? { ok: true, call: { call, args: parsed.value } } : { ok: false, problems: argumentProblems(parsed.issues) }
 }
 
 function argumentProblems(issues: readonly { readonly path: string; readonly message: string }[]): string[] {

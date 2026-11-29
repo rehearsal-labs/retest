@@ -1,6 +1,6 @@
 import type { TestContext } from 'node:test'
-import type { HolderEnding, SessionCallHandler, SessionHolder } from '../../src/session/holder.ts'
-import type { CallAnswer, ListAnswer, OpenAnswer, SessionCall, SessionRequest } from '../../src/session/wire.ts'
+import type { HolderEnding, SessionHolder } from '../../src/session/holder.ts'
+import type { CallAnswer, ListAnswer, OpenAnswer, SessionCall, SessionRequest, TryAnswer } from '../../src/session/wire.ts'
 import type { FakeHolderOptions } from './session-fakes.ts'
 import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
@@ -9,7 +9,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { describe, test } from 'node:test'
 import { parse } from '../../src/protocol/schema.ts'
 import { holderSessionLimit } from '../../src/session/holder.ts'
-import { closeAnswerSchema, laterCalls, listAnswerSchema, openAnswerSchema, refusedAs, wireName, wireVersion } from '../../src/session/wire.ts'
+import { closeAnswerSchema, listAnswerSchema, lookAnswerSchema, openAnswerSchema, refusedAs, tryAnswerSchema, wireName, wireVersion } from '../../src/session/wire.ts'
 import { retestVersion } from '../../src/version.ts'
 import { tempFolder } from '../support/temp-folder.ts'
 import { fakeBaseUrl, fakeHolder, fakePassword, fakeProject } from './session-fakes.ts'
@@ -43,6 +43,14 @@ async function open(made: MadeHolder, args: { app?: string } = {}, request: Hold
   const answer = await ask(made, { call: 'open', args }, request)
   assert.ok(answer.ok, answer.ok ? '' : answer.failure.message)
   const parsed = parse(openAnswerSchema, answer.answer)
+  assert.ok(parsed.ok, parsed.ok ? '' : JSON.stringify(parsed.issues))
+  return parsed.value
+}
+
+async function tryLine(made: MadeHolder, session: string, line: string): Promise<TryAnswer> {
+  const answer = await ask(made, { call: 'try', args: { session, line } })
+  assert.ok(answer.ok, answer.ok ? '' : answer.failure.message)
+  const parsed = parse(tryAnswerSchema, answer.answer)
   assert.ok(parsed.ok, parsed.ok ? '' : JSON.stringify(parsed.issues))
   return parsed.value
 }
@@ -97,24 +105,22 @@ describe('the session holder', () => {
   })
 
   test("only the call that started the holder types the config's secrets; another call's session types none and says which", async (t) => {
-    const typed: string[] = []
-    const fill: SessionCallHandler = async (held) => {
-      await held.session.act({ kind: 'goto', url: '/' })
-      const action = await held.session.act({ kind: 'fill', locator: { by: 'testId', value: 'password' }, value: { secret: 'password' } })
-      typed.push(action.result.ok ? 'typed' : action.result.failure.message)
-      return { ok: true, answer: null }
-    }
-    const made = makeHolder(t, { calls: { try: fill } })
+    const made = makeHolder(t)
     const starters = await open(made)
     const others = await open(made, {}, { starter: false })
     assert.deepEqual([starters.session.secrets, starters.withheld], [['password'], []])
     assert.deepEqual([others.session.secrets, others.withheld], [[], ['password']])
+    for (const session of [starters.session.id, others.session.id]) assert.equal((await tryLine(made, session, "await page.goto('/')")).status, 'passed')
     for (const page of made.fake.browsers[0]?.pages ?? []) page.show([{ testId: 'password', text: '' }])
-    for (const session of [starters.session.id, others.session.id]) assert.ok((await ask(made, { call: 'try', args: { session } })).ok)
-    assert.equal(typed[0], 'typed')
-    assert.match(typed[1] ?? '', /may type no secret, so Retest did not type secret\("password"\) and read nothing\./)
+    const typed = await tryLine(made, starters.session.id, "await page.getByTestId('password').fill(secret('password'))")
+    const withheld = await tryLine(made, others.session.id, "await page.getByTestId('password').fill(secret('password'))")
+    assert.deepEqual([typed.status, typed.steps.map((step) => step.label)], ['passed', ['fill testId "password" with secret password']])
+    assert.equal(withheld.status, 'failed')
+    assert.match(withheld.failure?.message ?? '', /this session types no secret, since the command that opened it did not start the session holder\./)
     assert.deepEqual(made.fake.browsers[0]?.pages.map((page) => page.typed.map((each) => each.value)), [[password], []], 'only the starter typed, and the value came from its environment')
-    const [answer] = [JSON.stringify(starters), JSON.stringify(others)].filter((text) => text.includes(password))
+    const look = await ask(made, { call: 'look', args: { session: starters.session.id } })
+    assert.ok(look.ok && parse(lookAnswerSchema, look.answer).ok, 'a look at an opened session reads its page')
+    const [answer] = [starters, others, typed, withheld, look].map((each) => JSON.stringify(each)).filter((text) => text.includes(password))
     assert.equal(answer, undefined, 'no answer holds the value')
   })
 
@@ -162,43 +168,21 @@ describe('the session holder', () => {
   })
 
   test('a session runs one call at a time: a second call while one runs gets concurrent_commands, and close still closes', async (t) => {
-    const release = Promise.withResolvers<void>()
-    const look: SessionCallHandler = async () => {
-      await release.promise
-      return { ok: true, answer: 'looked' }
-    }
-    const made = makeHolder(t, { calls: { look } })
-    await open(made)
-    const first = ask(made, { call: 'look', args: { session: 's1' } })
-    await sleep(5)
-    const second = refused(await ask(made, { call: 'look', args: {} }))
-    assert.deepEqual([second.class, second.refused, second.details['running']], ['concurrent_commands', 'concurrent', 'look'])
-    assert.match(second.message, /^Session s1 is still running a look call, so Retest did not start this look call\./)
-    release.resolve()
-    assert.deepEqual(await first, { ok: true, answer: 'looked' })
-    assert.deepEqual(await ask(made, { call: 'look', args: {} }), { ok: true, answer: 'looked' }, 'the next call runs once the first has answered')
-    const held = Promise.withResolvers<void>()
-    const waiting: SessionCallHandler = async () => {
-      await held.promise
-      return { ok: true, answer: 'waited' }
-    }
-    const busy = makeHolder(t, { calls: { look: waiting } })
-    await open(busy)
-    const running = ask(busy, { call: 'look', args: {} })
-    await sleep(5)
-    assert.ok((await ask(busy, { call: 'close', args: {} })).ok, 'close is not refused while a call runs')
-    held.resolve()
-    await running
-  })
-
-  test('the calls other lanes build answer that they are not built yet, by name', async (t) => {
     const made = makeHolder(t)
-    // A holder with no session ends after any call, so one stays open while the later calls are asked.
     await open(made)
-    for (const call of laterCalls) {
-      const answer = refused(await ask(made, { call, args: {} }))
-      assert.deepEqual([answer.class, answer.refused, answer.details['call'], answer.message], ['unsupported', 'not-built', call, `The session call ${call} is not built yet.`])
-    }
+    const first = tryLine(made, 's1', 'await new Promise((resolve) => setTimeout(resolve, 1500))')
+    await sleep(300)
+    const second = refused(await ask(made, { call: 'look', args: {} }))
+    assert.deepEqual([second.class, second.refused, second.details['running']], ['concurrent_commands', 'concurrent', 'try'])
+    assert.match(second.message, /^Session s1 is still running a try call, so Retest did not start this look call\./)
+    assert.equal((await first).status, 'passed')
+    assert.ok((await ask(made, { call: 'look', args: {} })).ok, 'the next call runs once the first has answered')
+    const busy = makeHolder(t)
+    await open(busy)
+    const running = tryLine(busy, 's1', 'await new Promise((resolve) => setTimeout(resolve, 1500))')
+    await sleep(300)
+    assert.ok((await ask(busy, { call: 'close', args: {} })).ok, 'close is not refused while a call runs')
+    await running
   })
 
   test('a session nothing calls ends after its idle time, and the holder with it', async (t) => {

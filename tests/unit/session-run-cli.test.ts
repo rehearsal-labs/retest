@@ -82,7 +82,7 @@ describe('retest run --keep', () => {
     assert.equal(code, 1)
     assert.equal(stdout.text, `${answerText(keptCall, { ok: true, answer: keptRunAnswer }, Date.now()).text}\n`)
     assert.match(stdout.text, /^FAIL pays for a cart {21}tests\/checkout\.retest\.ts:42 {3}0:07\n/)
-    assert.match(stdout.text, /\n {2}screen {3}kept open as session s1 {7}retest session look\n$/)
+    assert.match(stdout.text, /\n {2}screen {3}kept open as session s1 {7}next: look s1\n$/)
   })
 
   test('prints what a run prints on a pass, and exits 0', async () => {

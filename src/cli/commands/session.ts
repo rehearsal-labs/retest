@@ -1,4 +1,4 @@
-import type { ClientAnswer, SessionClientOptions } from '../../session/client.ts'
+import type { CallOptions, ClientAnswer, SessionClientOptions } from '../../session/client.ts'
 import type { SessionCall } from '../../session/wire.ts'
 import type { ParsedArguments } from '../arguments.ts'
 import type { CliDependencies, Command } from '../command.ts'
@@ -16,19 +16,20 @@ import { suggest } from '../suggest.ts'
 // `retest session`: the command line's door to the session holder. Each command reads its arguments, makes one call
 // through the session client, and prints the answer. Everything a session does is the holder's; nothing here decides.
 
-const actions = ['open', 'close', 'list'] as const
+const actions = ['open', 'look', 'try', 'close', 'list'] as const
 
 const options = {
   config: value({ placeholder: '<path>', description: `Config file. Default: ${defaultConfigFile}` }),
   app: value({ placeholder: '<name>', description: "With open: the app to open.\nDefault: the config's default app" }),
   target: value({ placeholder: '<name>', description: "With open: the app's target to open it in.\nDefault: its first browser target" }),
+  in: value({ placeholder: '<part>', description: 'With look: one part of the page, as a line of the look names it,\nsuch as \'region "Cookies"\'' }),
   json: flag('Print the answer as one JSON document'),
 }
 
 type Parsed = ParsedArguments<typeof options>
 
 /** Makes the client a command makes its call through. */
-export type ConnectSession = (options: SessionClientOptions) => Promise<{ call(call: SessionCall): Promise<ClientAnswer> }>
+export type ConnectSession = (options: SessionClientOptions) => Promise<{ call(call: SessionCall, options?: CallOptions): Promise<ClientAnswer> }>
 
 // The client loads only when a session command runs.
 const connectClient: ConnectSession = async (clientOptions) => new (await import('../../session/client.ts')).SessionClient(clientOptions)
@@ -41,18 +42,20 @@ const connectClient: ConnectSession = async (clientOptions) => new (await import
 export function sessionCommandWith(connect: ConnectSession): Command {
   return {
     name: 'session',
-    usage: '<open|close|list> [id] [options]',
+    usage: '<open|look|try|close|list> [id] [options]',
     summary: 'Keep a browser open between commands',
     description: [
       'Keeps a browser open between commands, for a coding agent that runs one command at a time.',
-      'open opens a session on an app of the config and prints its id. list prints the open sessions. close closes one.',
-      'close needs no id when one session is open.',
+      'open opens a session on an app of the config and prints its id. look reads its screen. try "<line>" runs one line',
+      'of test code on it and prints the line to keep. list prints the open sessions. close closes one.',
+      'look, try and close need no id when one session is open. A screen retest run --keep kept is a session too.',
+      'Retest names each next step as a call, such as look s1: here that is retest session look s1.',
       'The first open starts a session holder for this folder, which keeps the browsers. It ends when its last session closes.',
       `A session closes after 30 minutes with no call, and after 2 hours. ${idleVariable} and ${holdVariable} change that, in milliseconds.`,
       "Only sessions opened by the command that started the holder type the config's secrets.",
     ].join('\n'),
     options,
-    notes: 'Exit codes: 0 done, 2 the session holder refused the call or could not be reached, 130 interrupted.',
+    notes: 'Exit codes: 0 done, 1 the line try ran failed, 2 the session holder refused the call or could not be reached, 130 interrupted.',
     async run(args, dependencies) {
       const parsed = parseArguments(options, args)
       const call = readCall(parsed)
@@ -67,7 +70,7 @@ export function sessionCommandWith(connect: ConnectSession): Command {
       const shown = answerText(call, answer, Date.now())
       if (!shown.ok) throw new CliError(shown.text)
       dependencies.stdout.write(`${shown.text}\n`)
-      return 0
+      return shown.exitCode ?? 0
     },
   }
 }
@@ -78,11 +81,24 @@ function readCall(parsed: Parsed): SessionCall {
   const [action, ...rest] = parsed.positionals
   if (action === undefined) throw new UsageError(`Name what to do: ${listWords(actions.map((each) => `session ${each}`))}.`)
   if (action !== 'open' && (parsed.value('app') !== undefined || parsed.value('target') !== undefined)) throw new UsageError('--app and --target go with session open only.')
+  if (action !== 'look' && parsed.value('in') !== undefined) throw new UsageError('--in goes with session look only.')
   if (action === 'open') {
     if (rest.length > 0) throw new UsageError('session open takes no id. Name the app with --app.')
     const app = parsed.value('app')
     const target = parsed.value('target')
     return { call: 'open', args: { ...(app === undefined ? {} : { app }), ...(target === undefined ? {} : { target }) } }
+  }
+  if (action === 'look') {
+    const [session, ...extra] = rest
+    if (extra.length > 0) throw new UsageError(`session look looks at one session, and received ${rest.length} ids. Name a part of the page with --in.`)
+    const part = parsed.value('in')
+    return { call: 'look', args: { ...(session === undefined ? {} : { session }), ...(part === undefined ? {} : { in: part }) } }
+  }
+  if (action === 'try') {
+    if (rest.length === 0) throw new UsageError('session try takes the line of test code to run, in quotes: retest session try "await page.getByRole(\'button\').click()"')
+    if (rest.length > 2) throw new UsageError(`session try takes an id and one line, and received ${rest.length} words. Put the line in quotes.`)
+    const [first = '', second] = rest
+    return { call: 'try', args: second === undefined ? { line: first } : { session: first, line: second } }
   }
   if (action === 'close') {
     const [session, ...extra] = rest
