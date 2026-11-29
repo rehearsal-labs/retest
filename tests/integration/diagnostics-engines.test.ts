@@ -811,10 +811,22 @@ eachEngine('a secret the page puts in messages, errors, queries, paths, headers,
     assertNoConsole(onlySummary(result).console, lines, consoleReason)
   } else {
     assert.equal(consoleNamed(lines, 'the secret is').text.text, 'the secret is {{password}}', "the page's own words keep their place, with the secret written as its name")
-    const object = consoleNamed(lines, 'note:')
-    assert.ok(object.text.text.includes('quoted') && object.text.text.includes('{{password}}'), `the logged object's message holds the password by its name: ${JSON.stringify(object.text.text)}`)
-    assert.ok(consoles(lines).some((line) => line.text.text.includes('{{token}}')), 'a message holds the long token by its name')
-    assert.ok(consoles(lines).some((line) => line.level === 'error' && line.text.text.startsWith('Error: failed with {{password}}')), 'the logged error names the secret by its name')
+    if (onPlaywright) {
+      // The logged object holds a value the engine shortened in its preview, so none of it is kept (C-152). Firefox gives
+      // no preview of a logged object, a function or an error, so its records name neither secret there.
+      t.diagnostic(`${engine.label} secret texts: ${JSON.stringify(consoles(lines).map((line) => line.text.text))}`)
+      assert.equal(consoles(lines).some((line) => line.text.text.includes('note:')), false, 'nothing of the shortened object is kept')
+      assert.ok(consoles(lines).some((line) => line.text.text === (engine.name === 'firefox' ? 'JSHandle@object' : '(cut)')), 'the shortened object is recorded, and says how little it keeps')
+      if (engine.name !== 'firefox') {
+        assert.ok(consoles(lines).some((line) => line.text.text.includes('{{token}}')), 'a message holds the long token by its name')
+        assert.ok(consoles(lines).some((line) => line.level === 'error' && line.text.text.startsWith('Error: failed with {{password}}')), 'the logged error names the secret by its name')
+      }
+    } else {
+      const object = consoleNamed(lines, 'note:')
+      assert.ok(object.text.text.includes('quoted') && object.text.text.includes('{{password}}'), `the logged object's message holds the password by its name: ${JSON.stringify(object.text.text)}`)
+      assert.ok(consoles(lines).some((line) => line.text.text.includes('{{token}}')), 'a message holds the long token by its name')
+      assert.ok(consoles(lines).some((line) => line.level === 'error' && line.text.text.startsWith('Error: failed with {{password}}')), 'the logged error names the secret by its name')
+    }
     assert.ok(records(lines).some((line) => line.type === 'runtime_error' && line.message.text.includes('uncaught with {{password}}')), 'the uncaught error names the secret by its name')
     const thrower = records(lines).find((line): line is RuntimeErrorRecord => line.type === 'runtime_error' && line.message.text.includes(DIAGNOSTICS_WORDS.uncaught))
     assert.equal(thrower?.stack[0]?.url, `${app.url}/diagnostics/thrower.js?…`, 'the stack keeps the script, not its query')

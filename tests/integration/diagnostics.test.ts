@@ -287,15 +287,17 @@ test('a secret the page puts in messages, errors, queries, paths, headers, cooki
     const left = windows(value).filter((part) => filesHolding(run.output, part).length > 0)
     assert.deepEqual(left, [], `no part of a ${value.length}-character secret is left`)
   }
-  const preview = consoleNamed(lines, 'note:')
-  assert.equal(preview.text.text, '{token: (cut), note: (cut), quoted: "{{password}}"}')
+  // Retest's own driver keeps an object's short values and cuts each long one; Playwright gives the preview as one text,
+  // so an object the engine shortened is written (cut), none of it kept (C-152).
+  if (onPlaywright) assert.equal(records(lines).some((line) => line.type === 'console' && line.text.text === '(cut)'), true, 'the shortened object is written (cut)')
+  else assert.equal(consoleNamed(lines, 'note:').text.text, '{token: (cut), note: (cut), quoted: "{{password}}"}')
   assert.equal(consoleNamed(lines, '() => ').text.text, `() => "${'z'.repeat(63)}{{token}}"`)
   assert.deepEqual(filesHolding(run.output, OPAQUE_TOKEN), [], 'no file holds a query value')
   const text = readFileSync(join(run.output, onlySummary(result).path ?? ''), 'utf8')
   for (const header of ['authorization', 'Bearer', 'x-api-key', 'set-cookie', 'cookie']) assert.equal(text.toLowerCase().includes(header.toLowerCase()), false, `the artifact holds no ${header}`)
   // The page's own words keep their place, with the secret written as its name.
   assert.equal(consoleNamed(lines, 'the secret is').text.text, 'the secret is {{password}}')
-  assert.ok(records(lines).some((line) => line.type === 'runtime_error' && line.message.text === 'Uncaught Error: uncaught with {{password}}'))
+  assert.ok(records(lines).some((line) => line.type === 'runtime_error' && line.message.text === `${onPlaywright ? '' : 'Uncaught '}Error: uncaught with {{password}}`))
   assert.ok(records(lines).some((line) => line.type === 'console' && line.consoleType === 'error' && line.text.text.startsWith('Error: failed with {{password}}')))
   const echo = records(lines).find((line): line is NetworkRequestRecord => line.type === 'network.request' && line.url.includes('/diagnostics/echo/'))
   assert.equal(echo?.url, `${app.url}/diagnostics/echo/{{password}}`)
