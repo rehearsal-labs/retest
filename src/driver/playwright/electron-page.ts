@@ -1,6 +1,8 @@
 import type { BrowserCommand, DispatchedCommand, FilesCapability, PageNavigation, RequestResult, SessionIdentity, WebSession } from '../../browser/contract.ts'
 import type { DialogReply, UnwaitedDialog } from '../../browser/dialogs.ts'
 import type { OpenedPopup, PopupArming, PopupWait, PopupWaitOptions } from '../../browser/popups.ts'
+import type { DiagnosticCollection, DiagnosticSink } from '../../diagnostics/observations.ts'
+import type { DiagnosticScope } from '../../protocol/diagnostics.ts'
 import type { Failure } from '../../protocol/failures.ts'
 import type { StorageState } from '../../protocol/storage-state.ts'
 import type { AppWindows, MainProcessWindows } from './electron-windows.ts'
@@ -51,6 +53,9 @@ export type WindowParts = { readonly popupIn?: ContextEvents | undefined; readon
 const firstClosedNote = "The Electron app closed its first window, which was the test's page; only a window page.popup() gave the test is still within its reach."
 // How long the title of a window's first document, there when the window is handed over, may take to read.
 const titleReadMs = 1000
+// Why a window's capture is partial, whatever it heard: Playwright hears the windows, and neither the main process's
+// requests nor its console reach them (C-094), nor do the app's other windows reach this one's.
+const outsideWindows = "an Electron app's main process runs outside its windows, so its requests and its console messages are not captured, and neither are the app's other windows"
 
 /** One window of an Electron app on the Playwright driver. */
 export class ElectronWindowPage extends PlaywrightPage {
@@ -145,6 +150,21 @@ export class ElectronWindowPage extends PlaywrightPage {
     return { ok: true, opened }
   }
 
+  /**
+   * The window's console and network records, as a browser page's, always partial: what the app's main process logs and
+   * requests, and what its other windows do, happen outside this window, so `requireComplete` still fails on Electron.
+   */
+  override async collectDiagnostics(sink: DiagnosticSink, timeoutMs: number): Promise<DiagnosticCollection> {
+    const collection = await super.collectDiagnostics(sink, timeoutMs)
+    const startedLate = collection.startedLate === undefined ? outsideWindows : `${collection.startedLate}; ${outsideWindows}`
+    return {
+      scope: electronScope(collection.scope),
+      startedLate,
+      ...(collection.unavailable === undefined ? {} : { unavailable: collection.unavailable }),
+      stop: () => collection.stop(),
+    }
+  }
+
   /** The sign-in state of the app's default session, the context every window of the app shares. */
   override captureState(timeoutMs: number = defaultTimeouts.action): Promise<StorageState> {
     return this.#app.captureState(timeoutMs)
@@ -159,6 +179,22 @@ export class ElectronWindowPage extends PlaywrightPage {
   /** The first window quits the app; any other closes, with the windows it opened while nothing waited. */
   override dispose(timeoutMs: number): Promise<void> {
     return this.#first === undefined ? super.dispose(timeoutMs) : this.#first.quit(timeoutMs)
+  }
+}
+
+/**
+ * What a capture of an Electron window covers: what a page's covers, and never the app's main process or its other
+ * windows.
+ *
+ * @example electronScope(scope).network.notCovered.slice(-2) // ['main_process', 'other_windows']
+ */
+export function electronScope(scope: DiagnosticScope): DiagnosticScope {
+  const reason = "An Electron app's main process runs outside its windows, so neither its own console nor its requests are captured, and a window's capture covers that window alone."
+  return {
+    ...scope,
+    console: { covered: [...scope.console.covered], notCovered: [...scope.console.notCovered, 'main_process', 'other_windows'] },
+    network: { covered: [...scope.network.covered], notCovered: [...scope.network.notCovered, 'main_process', 'other_windows'] },
+    reason: scope.reason === undefined ? reason : `${reason} ${scope.reason}`,
   }
 }
 

@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
 import { electronArguments, electronEnvironment, electronHold, fuseFile, inspectFuseIn, readInspectFuse, releaseSource, withoutPlaywrightSignalHandlers } from '../../src/driver/playwright/electron-launch.ts'
 import { inspectorFuseOff, electronPageRefusal } from '../../src/driver/playwright/electron.ts'
+import { electronScope } from '../../src/driver/playwright/electron-page.ts'
 import { AppWindows, MainProcessWindows } from '../../src/driver/playwright/electron-windows.ts'
 
 // Lane B8: what Retest adds to Playwright's Electron launch, and the record of an app's windows, without an app.
@@ -294,5 +295,14 @@ describe("the windows an Electron app's main process makes", () => {
     await main.beforeAction()
     await main.beforeAction()
     assert.equal(asked, 1, 'a wait notes the newest window once, before the first action after it began')
+  })
+})
+
+describe("an Electron window's capture", () => {
+  test("covers what a page's does, and never the app's main process or its other windows", () => {
+    const scope = electronScope({ engine: 'chromium', source: 'page_target', console: { covered: ['top_level_document'], notCovered: ['shared_workers'] }, network: { covered: ['top_level_document'], notCovered: [] } })
+    assert.deepEqual(scope.console.notCovered, ['shared_workers', 'main_process', 'other_windows'])
+    assert.deepEqual(scope.network.notCovered, ['main_process', 'other_windows'])
+    assert.match(scope.reason ?? '', /^An Electron app's main process runs outside its windows/)
   })
 })
