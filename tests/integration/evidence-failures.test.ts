@@ -17,7 +17,11 @@ import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { assertKilledStdoutIsEventPrefix, assertStdoutIsEvents, killedExit, readFinishedRun, repositoryRoot, waitFor } from './cli-harness.ts'
 import { encoderPid, finishRecordingRun, killOwned, ownershipOf, partialFiles, recordingRun, recordingSkip, saveProof as saveRecordingProof } from './recording-harness.ts'
 import { eventsOfType } from '../support/run-harness.ts'
+import { drivenByPlaywright } from './engines.ts'
 import { decoder, ffmpeg, ffprobe, preserve, reportFor } from './evidence-support.test.ts'
+
+// On the Playwright driver these cases skip by name: they kill or stall retest-media's own processes.
+const oldRecorderSkip: string | false = drivenByPlaywright() ? "this tests retest-media, its worker process and that worker's ffmpeg; on the Playwright driver a run records in Retest's own process, and driver-playwright-capture.test.ts tests that recorder's failures" : recordingSkip
 
 // Each real-Chrome shutdown scenario runs once, with the recording, cleanup and report checks sharing its evidence.
 async function saveProof(run: FinishedRun, name: string, t: TestContext): Promise<void> {
@@ -77,7 +81,7 @@ const waiting = `import { expect, test } from '@rehearsal-labs/retest'
 test('waits',async({page})=>{await page.goto('/');await new Promise(resolve=>setTimeout(resolve,2000));await expect(page.getByTestId('save-task')).toBeVisible()})`
 
 for (const ending of ['media','encoder','SIGINT','timeout','browser'] as const) {
-  test(`recording shutdown after ${ending} preserves the outcome and confirms owned processes gone`,{timeout:60000,skip:recordingSkip},async t=>{
+  test(`recording shutdown after ${ending} preserves the outcome and confirms owned processes gone`,{timeout:60000,skip: oldRecorderSkip},async t=>{
     const started = await recordingRun(t,waiting,{timeout:ending==='timeout'?600:defaultTimeouts.test})
     const began = await started.retest.waitForEvent('recording.started')
     const media = await started.retest.waitForEvent('media.started')
@@ -138,7 +142,7 @@ for (const ending of ['media','encoder','SIGINT','timeout','browser'] as const) 
   })
 }
 
-test('a killed runner leaves no owned media worker, encoder, browser or test process', { timeout: 60000, skip: recordingSkip }, async t => {
+test('a killed runner leaves no owned media worker, encoder, browser or test process', { timeout: 60000, skip: oldRecorderSkip }, async t => {
   const started = await recordingRun(t, `import {test} from '@rehearsal-labs/retest'; test('waits',async({page})=>{await page.goto('/');await new Promise(resolve=>setTimeout(resolve,10000))})`)
   const media = await started.retest.waitForEvent('media.started')
   await started.retest.waitForEvent('recording.started')
@@ -166,7 +170,7 @@ test('a killed runner leaves no owned media worker, encoder, browser or test pro
   assert.equal(rebuilt.files.flatMap(file => file.tests)[0]?.recordings?.[0]?.gaps[0]?.code, 'run_stopped')
 })
 
-test('required evidence has its own CLI exit while a test keeps its observed pass', { timeout: 60000, skip: recordingSkip }, async t => {
+test('required evidence has its own CLI exit while a test keeps its observed pass', { timeout: 60000, skip: oldRecorderSkip }, async t => {
   const started = await recordingRun(t, `import {expect,test} from '@rehearsal-labs/retest'; test('passes',async({page})=>{await page.goto('/');await new Promise(resolve=>setTimeout(resolve,2000));await expect(page.getByTestId('save-task')).toBeVisible()})`, { required: true })
   const media = await started.retest.waitForEvent('media.started')
   await started.retest.waitForEvent('recording.started')
@@ -190,7 +194,7 @@ test('required evidence has its own CLI exit while a test keeps its observed pas
 })
 
 // A killed runner cannot finalize. The next run's worker removes only the old recording's owned leftovers.
-test('the next media worker removes leftovers of a killed run and leaves unrelated files alone', { timeout: 60000, skip: recordingSkip }, async t => {
+test('the next media worker removes leftovers of a killed run and leaves unrelated files alone', { timeout: 60000, skip: oldRecorderSkip }, async t => {
   const started = await recordingRun(t, `import { test } from '@rehearsal-labs/retest'; test('waits',async({page})=>{await page.goto('/');await new Promise(resolve=>setTimeout(resolve,10000))})`)
   const mediaStart = await started.retest.waitForEvent('media.started')
   await started.retest.waitForEvent('recording.started')

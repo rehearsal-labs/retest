@@ -3,13 +3,15 @@ import type { OwnedPage, SessionIdentity, WebEngine, WebRuntime, WebSession } fr
 import type { TakenPicture } from '../../src/browser/screenshot.ts'
 import type { AttemptRecording } from '../../src/evaluation/frames.ts'
 import type { CapturedFrame } from '../../src/media/capture.ts'
+import type { StartRecording } from '../../src/media/protocol.ts'
 import type { EventBody } from '../../src/protocol/events.ts'
+import type { RecordingRecord } from '../../src/protocol/recording.ts'
 import type { LayoutLook } from '../../src/protocol/layout.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { dirname, join, sep, win32 } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { webRuntimeIdentity } from '../../src/browser/contract.ts'
@@ -23,11 +25,16 @@ import { defaultAppPixelRules, PixelCapturePolicy } from '../../src/media/policy
 import { Deadline } from '../../src/protocol/deadline.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { AttemptRecorder, RunMedia } from '../../src/runner/run-media.ts'
+import { heldLaunches, launchesHeldByJob } from '../../src/shared/process-system.ts'
 import { readPng } from '../../src/shared/png.ts'
+import { rebuildResult } from '../../src/store/rebuild-result.ts'
 import { ArtifactSequences } from '../../src/store/artifacts.ts'
 import { closeMs, scratchFolder, servePages, setupMs } from './browser-harness.ts'
 import { browserPath } from '../support/test-browser.ts'
+import { resumeProcess, suspendProcess } from '../support/windows-suspend.ts'
+import { killedExit, readFinishedRun, waitFor } from './cli-harness.ts'
 import { drivenByPlaywright } from './engines.ts'
+import { recordingRun, recordingSkip } from './recording-harness.ts'
 
 // Lane B5 on the Playwright driver, on Chromium, Firefox and WebKit: pictures of the viewport and of one element, the
 // layout measure read where the page's own scripts cannot fake it, frames by each engine's route, a recording made in
@@ -282,9 +289,182 @@ test('chromium: pictures and the layout measure are what the old Chromium driver
   }
 })
 
-type Recording = { recorder: AttemptRecorder; media: RunMedia; page: WebSession; clock: () => number; runFolder: string; identity: { testId: string; attemptId: string; app: string; sessionId: string }; judge: PixelCapturePolicy | undefined }
+// The recorder's own failures, as evidence-failures.test.ts and evidence-queue.test.ts test retest-media's: each ends
+// the recording with the record a reader already knows, leaves no ffmpeg behind, and keeps no partial file as a video.
+const flickering = '<body style="margin:0"><script>let n = 0; setInterval(() => { document.body.style.background = (n++ % 2) ? "#0000ff" : "#00ff00" }, 20)</script>'
 
-async function recordingOn(t: TestContext, engine: WebEngine, url: string, policy: ((clock: () => number) => PixelCapturePolicy) | undefined): Promise<Recording> {
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+// A stopped process takes nothing from its pipe: SIGSTOP on macOS and Linux, every thread suspended on Windows.
+function stall(pid: number): void {
+  if (process.platform === 'win32') suspendProcess(pid)
+  else process.kill(pid, 'SIGSTOP')
+}
+
+function resume(pid: number): void {
+  if (process.platform === 'win32') resumeProcess(pid)
+  else process.kill(pid, 'SIGCONT')
+}
+
+// Every finished or partial video and kept frames' file under a folder, as paths relative to it with `/`.
+function recordingFiles(folder: string): string[] {
+  return readdirSync(folder, { recursive: true, encoding: 'utf8' }).filter((path) => /\.(webm|mp4)(\.partial|\.copying)?$|\.frames$/.test(path)).map((path) => path.split(sep).join('/')).sort()
+}
+
+function noWholeVideo(runFolder: string, recording: RecordingRecord): void {
+  assert.equal(recording.path, undefined, 'a recording whose encoder failed names no video')
+  assert.ok(recordingFiles(runFolder).every((path) => !/\.(webm|mp4)$/.test(path)), `no file is kept as a whole video: ${recordingFiles(runFolder).join(', ')}`)
+  if (recording.partialPath !== undefined) assert.match(recording.partialPath, /\.webm\.partial$/)
+}
+
+test('chromium: an encoder killed mid-run ends its recording unavailable, names the failure and keeps no partial file as a video', { skip, timeout: 120_000 }, async (t) => {
+  const site = await servePages(t, { '/': flickering })
+  const { recorder, media, page, clock, runFolder, encoders } = await recordingOn(t, 'chromium', site.url, undefined)
+  const openedUs = clock()
+  await goto(page, '/')
+  assert.ok(await keptColour(recorder.recording('web'), openedUs, clock, (colour) => isBlue(colour) || isGreen(colour)), 'the recording kept frames before the kill')
+  const [encoder] = encoders
+  assert.ok(encoder !== undefined && encoder > 0 && alive(encoder), 'the recording has its own encoder')
+  process.kill(encoder, 'SIGKILL')
+  await waitFor('the killed encoder gone', () => !alive(encoder))
+  const [recording] = await recorder.finish()
+  assert.ok(recording !== undefined)
+  assert.equal(recording.status, 'unavailable')
+  assert.ok(recording.gaps.some((gap) => gap.code === 'encoder_failed'), JSON.stringify(recording.gaps))
+  noWholeVideo(runFolder, recording)
+  assert.equal(await media.close(), undefined)
+  assert.ok(encoders.every((pid) => !alive(pid)), 'no encoder is left')
+})
+
+test('chromium: an encoder that stops taking frames is stopped after the start\'s stall time, and its recording names it', { skip, timeout: 120_000 }, async (t) => {
+  const site = await servePages(t, { '/': flickering })
+  const { recorder, media, page, clock, runFolder, encoders } = await recordingOn(t, 'chromium', site.url, undefined, { limits: { stallMs: 2000 } })
+  const openedUs = clock()
+  await goto(page, '/')
+  assert.ok(await keptColour(recorder.recording('web'), openedUs, clock, (colour) => isBlue(colour) || isGreen(colour)), 'the recording kept frames before the stall')
+  const [encoder] = encoders
+  assert.ok(encoder !== undefined && alive(encoder))
+  stall(encoder)
+  try {
+    await waitFor('the stalled encoder stopped by the recording', () => !alive(encoder), 15_000)
+  } finally {
+    if (alive(encoder)) resume(encoder)
+  }
+  const [recording] = await recorder.finish()
+  assert.ok(recording !== undefined)
+  assert.equal(recording.status, 'unavailable')
+  const failed = recording.gaps.find((gap) => gap.code === 'encoder_failed')
+  assert.match(failed?.message ?? '', /took no frame for 2000 ms/, JSON.stringify(recording.gaps))
+  noWholeVideo(runFolder, recording)
+  assert.equal(await media.close(), undefined)
+  assert.ok(encoders.every((pid) => !alive(pid)), 'no encoder is left')
+})
+
+test('chromium: a queue that backs up while the encoder is stalled drops its oldest frames, names them, and the video still plays', { skip, timeout: 120_000 }, async (t) => {
+  const site = await servePages(t, { '/': flickering })
+  const { recorder, media, page, clock, runFolder, encoders } = await recordingOn(t, 'chromium', site.url, undefined, { limits: { queueFrames: 2 } })
+  const openedUs = clock()
+  await goto(page, '/')
+  assert.ok(await keptColour(recorder.recording('web'), openedUs, clock, (colour) => isBlue(colour) || isGreen(colour)), 'the recording kept frames before the stall')
+  const [encoder] = encoders
+  assert.ok(encoder !== undefined && alive(encoder))
+  stall(encoder)
+  try {
+    await delay(2500) // the page goes on painting at 10 frames a second while nothing leaves the queue of two
+  } finally {
+    resume(encoder)
+  }
+  const [recording] = await recorder.finish()
+  assert.ok(recording?.path !== undefined, JSON.stringify(recording))
+  assert.equal(recording.status, 'partial')
+  assert.ok((recording.media?.dropped ?? 0) >= 10, `a queue of two drops at least ten frames in the stall: ${recording.media?.dropped}`)
+  assert.ok(recording.gaps.some((gap) => gap.code === 'frames_dropped'))
+  const pixels = decodedVideo(join(runFolder, recording.path))
+  if (pixels !== undefined) assert.equal(pixels.length, recording.video?.outputFrames)
+  assert.equal(await media.close(), undefined)
+  assert.ok(encoders.every((pid) => !alive(pid)), 'no encoder is left')
+})
+
+test('chromium: a run interrupted mid-recording finishes the video it has, says the attempt ended it, and leaves no encoder', { skip, timeout: 120_000 }, async (t) => {
+  const site = await servePages(t, { '/': flickering })
+  const interruption = new AbortController()
+  const { recorder, media, page, clock, runFolder, encoders } = await recordingOn(t, 'chromium', site.url, undefined, { runSignal: interruption.signal })
+  const openedUs = clock()
+  await goto(page, '/')
+  assert.ok(await keptColour(recorder.recording('web'), openedUs, clock, (colour) => isBlue(colour) || isGreen(colour)), 'the recording kept frames before the interruption')
+  interruption.abort()
+  const [recording] = await recorder.finish()
+  assert.ok(recording?.path !== undefined, JSON.stringify(recording))
+  assert.equal(recording.stoppedBy, 'attempt_ended')
+  assert.deepEqual([recording.video?.codec, readFileSync(join(runFolder, recording.path)).subarray(0, 4).toString('hex')], ['vp9', '1a45dfa3'])
+  assert.ok(recordingFiles(runFolder).every((path) => !path.endsWith('.partial')), 'nothing partial is left')
+  assert.equal(await media.close(), undefined)
+  assert.ok(encoders.every((pid) => !alive(pid)), 'no encoder is left')
+})
+
+// The encoders of the process that records, Playwright's ffmpeg by its program's name: from ps on macOS and Linux, and
+// on Windows from the job recordingRun holds the run in.
+function encodersOf(parent: number): number[] {
+  const named = (image: string): boolean => /^ffmpeg-(linux|mac|win64\.exe)$/i.test(image)
+  if (launchesHeldByJob) {
+    const supervisor = heldLaunches()?.supervisor
+    assert.ok(supervisor !== undefined, 'the harness reads the run\'s processes through retest-supervisor')
+    return supervisor.members(supervisor.runnerJob).filter((entry) => entry.parentPid === parent && named(win32.basename(entry.image ?? ''))).map((entry) => entry.pid)
+  }
+  return execFileSync('/bin/ps', ['-axo', 'pid=,ppid=,comm='], { encoding: 'utf8', timeout: 5000 }).split('\n').flatMap((row) => {
+    const match = /^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(row)
+    const command = match?.[3]?.trim().split('/').at(-1) ?? ''
+    return match?.[1] !== undefined && Number(match[2]) === parent && named(command) ? [Number(match[1])] : []
+  })
+}
+
+test('chromium: a run killed outright mid-recording leaves no encoder, and the next run removes its partial video and kept frames', { skip: skip || recordingSkip, timeout: 120_000 }, async (t) => {
+  const started = await recordingRun(t, `import { test } from '@rehearsal-labs/retest'; test('waits', async ({ page }) => { await page.goto('/'); await new Promise((resolve) => setTimeout(resolve, 10000)) })`)
+  const media = await started.retest.waitForEvent('media.started')
+  const browser = await started.retest.waitForEvent('browser.started')
+  await started.retest.waitForEvent('recording.started')
+  await started.retest.waitForEvent('action.completed', (event) => event.command === 'goto')
+  await delay(1000) // the recording writes a second of frames to its encoder and its kept frames
+  const encoders = encodersOf(media.media.pid)
+  assert.equal(encoders.length, 1, 'the recording has one encoder, a child of the process that records')
+  started.retest.killOutright()
+  const killed = await readFinishedRun(started)
+  assert.deepEqual([killed.exit, killed.result], [killedExit, undefined])
+  await waitFor('the encoder ended once the run that fed it was gone', () => encoders.every((pid) => !alive(pid)), 15_000)
+  const left = recordingFiles(started.output)
+  t.diagnostic(`left on disk after the kill: ${left.join(', ') || 'nothing'}; the browser ${alive(browser.pid) ? 'still runs' : 'is gone'}`)
+  assert.ok(left.some((path) => path.endsWith('.webm.partial')), 'the killed run left its video as a partial file, never as a whole one')
+  assert.ok(left.every((path) => !/\.(webm|mp4)$/.test(path)), 'no file is kept as a whole video')
+  const rebuilt = rebuildResult(killed.events)
+  assert.equal(rebuilt.files.flatMap((file) => file.tests)[0]?.recordings?.[0]?.gaps[0]?.code, 'run_stopped')
+  const events: EventBody[] = []
+  const next = new RunMedia({
+    location: (signal) => discoverPlaywrightMedia(undefined, process.env, setupMs, signal),
+    start: startPlaywrightMedia,
+    emit: (event) => void events.push(event),
+    timeouts: { start: setupMs, close: closeMs, leftovers: closeMs },
+    runFolder: join(dirname(started.output), 'current'),
+  })
+  t.after(() => next.close())
+  assert.equal((await next.acquire()).ok, true)
+  await waitFor('the killed run\'s leftovers removed by the next run', () => events.some((event) => event.type === 'media.leftovers' && event.removed.length > 0), 15_000)
+  assert.deepEqual(recordingFiles(started.output), [], 'the next run removed the killed run\'s partial video and kept frames')
+  assert.equal(await next.close(), undefined)
+})
+
+type Recording = { recorder: AttemptRecorder; media: RunMedia; page: WebSession; clock: () => number; runFolder: string; identity: { testId: string; attemptId: string; app: string; sessionId: string }; judge: PixelCapturePolicy | undefined; encoders: number[] }
+
+/** What a recording of a test may be given beyond the run's own: limits of the recorder's start, and the run's signal. */
+type RecordingOptions = { readonly limits?: Pick<StartRecording, 'queueFrames' | 'stallMs'>; readonly runSignal?: AbortSignal }
+
+async function recordingOn(t: TestContext, engine: WebEngine, url: string, policy: ((clock: () => number) => PixelCapturePolicy) | undefined, options: RecordingOptions = {}): Promise<Recording> {
   const browser = await launchOn(t, engine)
   const page = await openOn(t, browser, url)
   const identity = { testId: `capture-${engine}`, attemptId: `capture${engine}1`, app: 'web', sessionId: `capture${engine}1:web` }
@@ -294,9 +474,20 @@ async function recordingOn(t: TestContext, engine: WebEngine, url: string, polic
   const clock = microsecondsSince(performance.now())
   const judge = policy?.(clock)
   const events: EventBody[] = []
+  // Each recording's encoder, Playwright's ffmpeg as a child of this process, by its process id.
+  const encoders: number[] = []
   const media = new RunMedia({
     location: (signal) => discoverPlaywrightMedia(undefined, process.env, setupMs, signal),
-    start: startPlaywrightMedia,
+    start: async (location, timeoutMs, env, signal) => {
+      const started = await startPlaywrightMedia(location, timeoutMs, env, signal)
+      const record = started.record.bind(started)
+      started.record = async (start, budget) => {
+        const begun = await record({ ...start, ...options.limits }, budget)
+        if (begun.kind === 'started') encoders.push(begun.recording.started.encoderPid)
+        return begun
+      }
+      return started
+    },
     emit: (event) => void events.push(event),
     timeouts: { start: setupMs, close: closeMs, leftovers: closeMs },
     runFolder,
@@ -307,6 +498,7 @@ async function recordingOn(t: TestContext, engine: WebEngine, url: string, polic
     records: () => true, withheldFrom: () => undefined, judge, clock, sequences: new ArtifactSequences(),
     timeouts: { start: setupMs, stop: closeMs, deadline: closeMs, finish: closeMs + 5000, release: closeMs },
     keepFrames: true, emit: (event) => void events.push(event),
+    ...(options.runSignal === undefined ? {} : { runSignal: options.runSignal }),
   })
   t.after(async () => {
     await recorder.finish()
@@ -315,7 +507,7 @@ async function recordingOn(t: TestContext, engine: WebEngine, url: string, polic
   await recorder.start([{ app: 'web', page, browser, touch: false, session }])
   const started = events.find((event) => event.type === 'recording.started')
   assert.ok(started !== undefined, `the recording began: ${JSON.stringify(events)}`)
-  return { recorder, media, page, clock, runFolder, identity, judge }
+  return { recorder, media, page, clock, runFolder, identity, judge, encoders }
 }
 
 type Colour = readonly number[]
