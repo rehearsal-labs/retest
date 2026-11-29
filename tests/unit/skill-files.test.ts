@@ -57,6 +57,11 @@ function pendingCommands(): string[] {
   return [...section.matchAll(/^- `(retest [^`]+)`/gm)].map((match) => match[1] ?? '')
 }
 
+// The subcommands a command's usage names first, as `<open|close|list>`; none for a command without them.
+function subcommandsOf(command: { readonly usage: string }): string[] {
+  return /^<([a-z|-]+)>/.exec(command.usage)?.[1]?.split('|') ?? []
+}
+
 describe('the skill', () => {
   test('SKILL.md opens with the front matter every tool reads: a name that matches its folder, and a description', () => {
     const front = /^---\r?\nname: (?<name>.+)\r?\ndescription: (?<description>.+)\r?\n---\r?\n/.exec(entry)
@@ -125,6 +130,8 @@ describe('the skill', () => {
         assert.ok(pending.includes(`retest ${name}${subcommand}`) || pending.includes(`retest ${name}`), `${written}: no command ${name}, and STATUS.md does not list it`)
         continue
       }
+      const subcommands = subcommandsOf(command)
+      if (subcommands.length > 0 && /^[a-z][\w-]*$/.test(second)) assert.ok(subcommands.includes(second) || pending.includes(`retest ${name} ${second}`), `${written}: ${name} has no ${second}, and STATUS.md does not list it`)
       for (const option of words.filter((word) => word.startsWith('--')).map((word) => word.slice(2))) {
         assert.ok(Object.hasOwn(command.options, option) || pending.includes(`retest ${name} --${option}`), `${written}: ${name} has no --${option}, and STATUS.md does not list it`)
       }
@@ -137,6 +144,11 @@ describe('the skill', () => {
       const [, name = '', rest = ''] = /^retest (\S+)(?: (.+))?$/.exec(listed) ?? []
       const command = commands.find((candidate) => candidate.name === name)
       if (command === undefined) continue
+      const [word = ''] = rest.split(' ')
+      if (!rest.startsWith('--') && subcommandsOf(command).length > 0) {
+        assert.ok(!subcommandsOf(command).includes(word), `STATUS.md lists ${listed}, and ${name} has ${word}`)
+        continue
+      }
       assert.ok(rest.startsWith('--'), `STATUS.md lists ${listed}, and the command table has ${name}`)
       assert.ok(!Object.hasOwn(command.options, rest.slice(2)), `STATUS.md lists ${listed}, and ${name} has ${rest}`)
     }
