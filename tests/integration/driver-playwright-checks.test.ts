@@ -116,22 +116,22 @@ test(${JSON.stringify(names.text)}, async ({ page }) => {
 
 test(${JSON.stringify(names.label)}, async ({ page }) => {
   await page.goto('/checks')
-  await expect(page.getByText('Title')).toHaveValue('Release', { timeout: 1000 })
+  await expect(page.getByText('Title')).toHaveValue('Release', { timeout: 1000 }) // on Retest's own driver it fails on purpose, so a short time keeps the run short
 })
 
 test(${JSON.stringify(names.plainInside)}, async ({ page }) => {
   await page.goto('/checks')
-  await expect(page.getByTestId('plain-inside')).toBeEnabled({ timeout: 1000 })
+  await expect(page.getByTestId('plain-inside')).toBeEnabled({ timeout: 1000 }) // on Retest's own driver it fails on purpose, so a short time keeps the run short
 })
 
 test(${JSON.stringify(names.roleInside)}, async ({ page }) => {
   await page.goto('/checks')
-  await expect(page.getByTestId('button-inside')).toBeDisabled({ timeout: 1000 })
+  await expect(page.getByTestId('button-inside')).toBeDisabled({ timeout: 1000 }) // on Retest's own driver it fails on purpose, so a short time keeps the run short
 })
 
 test(${JSON.stringify(names.insideButton)}, async ({ page }) => {
   await page.goto('/checks')
-  await expect(page.getByTestId('label-of-disabled')).toBeDisabled({ timeout: 1000 })
+  await expect(page.getByTestId('label-of-disabled')).toBeDisabled({ timeout: 1000 }) // on Retest's own driver it fails on purpose, so a short time keeps the run short
 })
 
 test(${JSON.stringify(names.options)}, async ({ page }) => {
@@ -194,7 +194,7 @@ test(${JSON.stringify(names.viewport)}, async ({ page }) => {
 
 test(${JSON.stringify(names.password)}, async ({ page }) => {
   await page.goto('/checks')
-  await expect(page.getByTestId('password')).not.toHaveAttribute('value', 'nothing', { timeout: 1000 })
+  await expect(page.getByTestId('password')).not.toHaveAttribute('value', 'nothing', { timeout: 1000 }) // it passes neither way on purpose, so a short time keeps the run short
 })
 
 test(${JSON.stringify(names.refusedMatcher)}, async ({ page }) => {
