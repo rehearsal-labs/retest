@@ -1025,7 +1025,7 @@ On the Playwright driver, `press` takes every key Playwright's keyboard names, b
 
 - The code of any key of a US keyboard, as Playwright names it: `F1` to `F12`, `Insert`, `CapsLock`, `ContextMenu`, `KeyA` to `KeyZ`, `Digit0` to `Digit9`, `Backquote`, `Minus`, `Equal`, `BracketLeft`, `Semicolon`, `Quote`, `Comma`, `Period`, `Slash`, `Backslash`, the left and right `Shift`, `Control`, `Alt` and `Meta` keys, as `ShiftLeft`, the media keys, as `MediaPlayPause`, and the numeric keypad, as `Numpad7` or `NumpadEnter`.
 - A modifier on its own, as `Shift` or `ControlOrMeta`, which goes down and comes up.
-- `Shift` with a character, as `Shift+a`, which types `A`, as Playwright's keyboard types it.
+- `Shift` with a character, as `Shift+a`. Playwright sends the character as written with Shift held, so the field gets `a` and the page hears Shift. To type `A` with Shift, name the key by its code: `Shift+KeyA`.
 - Modifiers with any of these, as `Control+F5` or `Shift+KeyA`.
 
 The key's `keydown` carries the code the test named, as `KeyA`, and the key the US layout gives it, as `a`. `press(key, { delay })` holds the key down that many milliseconds, from 0 to 10000, before its release.

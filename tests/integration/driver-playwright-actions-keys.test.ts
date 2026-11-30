@@ -59,17 +59,17 @@ test('every key Playwright names reaches the field as that key, with its code, a
   assert.equal((await observe(page, 'field')).value, 'a1`')
 })
 
-test("Shift with a character types it as Playwright's keyboard does, and a modifier on its own goes down and up", { skip }, async (t) => {
+test("Shift with a key goes as Playwright's keyboard sends it, and a modifier on its own goes down and up", { skip }, async (t) => {
+  // Playwright shifts a key named by its code, as KeyA, and sends a character as written, with Shift held.
   const page = await pageWith(t, `<input data-testid="field" aria-label="Field">`)
-  assertOk(await run(page, { kind: 'press', locator: field, key: 'Shift+a' }))
-  assertOk(await run(page, { kind: 'press', locator: field, key: 'Shift+7' }))
-  assert.equal((await observe(page, 'field')).value, 'A&')
+  for (const key of ['Shift+a', 'Shift+KeyA', 'Shift+Digit7']) assertOk(await run(page, { kind: 'press', locator: field, key }))
+  assert.equal((await observe(page, 'field')).value, 'aA&')
   assertOk(await run(page, { kind: 'press', locator: field, key: 'Alt' }))
   const notes = await heardOf(page)
   t.diagnostic(`${engineUnderTest().label}: ${notes.join(' ')}`)
-  assert.ok(notes.some((note) => note.startsWith('keydown:A:KeyA@field:shift')), notes.join(' '))
-  assert.ok(notes.some((note) => note.startsWith('keydown:Alt:AltLeft@field')) && notes.some((note) => note.startsWith('keyup:Alt:AltLeft@field')), notes.join(' '))
-  assert.equal((await observe(page, 'field')).value, 'A&')
+  assert.deepEqual(notes.filter((note) => note.startsWith('keydown:') && !note.startsWith('keydown:Shift')), ['keydown:a:KeyA@field:shift', 'keydown:A:KeyA@field:shift', 'keydown:&:Digit7@field:shift', 'keydown:Alt:AltLeft@field'])
+  assert.ok(notes.some((note) => note.startsWith('keyup:Alt:AltLeft@field')), notes.join(' '))
+  assert.equal((await observe(page, 'field')).value, 'aA&')
 })
 
 test('a delay holds the key down before its release, on an element and on the page', { skip }, async (t) => {
