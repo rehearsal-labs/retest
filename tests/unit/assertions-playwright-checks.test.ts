@@ -489,7 +489,9 @@ describe('the alignment check (toBeMisaligned)', () => {
     ]
     for (const [measured, failureClass, message] of cases) {
       assert.deepEqual([check.passes(measured), negated.passes(measured)], [false, false], message)
-      assert.deepEqual(negated.unmet(measured, titles), { class: failureClass, message })
+      assert.deepEqual(check.unmet(measured, titles), { class: failureClass, message })
+      // As the other layout matchers do, a negated check names itself as the test wrote it.
+      assert.deepEqual(negated.unmet(measured, titles), { class: failureClass, message: message.replace('toBeMisaligned', 'not.toBeMisaligned') })
     }
   })
 
