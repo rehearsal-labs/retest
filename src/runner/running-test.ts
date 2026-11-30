@@ -56,7 +56,7 @@ import { screenshotRequestProblem } from '../protocol/screenshot.ts'
 import { scrollProblem } from '../protocol/scroll-delta.ts'
 import { describeRead, readRequestProblem } from '../protocol/reads.ts'
 import { describeExit } from '../shared/process-exit.ts'
-import { awaitDocument, inWholeTime, lookBeforeAction } from './before-action.ts'
+import { awaitDocument, lookBeforeAction, sendLooked, toldInput } from './before-action.ts'
 import { bounded } from './bounded.ts'
 import { eventWaitRefused } from './event-waits.ts'
 import { cleanedLook, pageFields, ServedObservations } from './observations.ts'
@@ -693,28 +693,40 @@ export class RunningTest {
     // looked before goes with what is left, and the page's failure then names the action's whole time (inWholeTime).
     const timeoutMs = held || looked.looked ? deadline.commandTimeoutMs : budgetMs
     const answered = (asking: Promise<CommandResult>): Promise<CommandResult> => this.#answered(command, page, stop.signal, asking)
-    const act = async (sent: BrowserCommand, handedMs: number): Promise<CommandResult> => {
+    // An action goes to the page with the time it is handed; the guard's facts travel with the answer the page gave, and
+    // go on the step's record (D28, D46, D127). One the parent looked before goes through `sendLooked`, which looks again
+    // while the page answers that the element changed since (`stale`), and names the action's whole time.
+    const once = async (sent: BrowserCommand, handedMs: number): Promise<CommandResult> => {
       const raw = await page.execute(sent, handedMs, stop.signal, commandToken)
-      // The guard's facts travel with the answer the page gave, and go on the step's record (D28, D46, D127).
       entry.guard = page.inputGuardOf?.(raw)
-      const result = await answered(Promise.resolve(raw))
-      return looked.looked ? inWholeTime(result, handedMs, budgetMs) : result
+      return this.#answered(command, page, stop.signal, Promise.resolve(raw), looked.looked)
     }
+    const touch = this.#options.touch?.has(message.app) === true
+    const act = (sent: BrowserCommand, handedMs: number): Promise<CommandResult> =>
+      looked.looked ? sendLooked({ page, command, deadline, signal: stop.signal, touch }, (ms) => once(sent, ms)) : once(sent, handedMs)
     if (command.kind === 'close') return this.#popups.close(message.app, message.location, () => answered(page.execute(command, timeoutMs, stop.signal, commandToken)))
+    // Lane D6: an action the page takes otherwise than as `execute` takes it goes as every action does: through
+    // `sendLooked` when the parent looked before it, so a `stale` answer is looked at again (lane C2).
+    const actOtherwise = (send: (handedMs: number) => Promise<CommandResult>): Promise<CommandResult> =>
+      looked.looked ? sendLooked({ page, command, deadline, signal: stop.signal, touch }, send) : send(timeoutMs)
     // Lane D6: `clear()` is the `fill('')` it is, through the same guard, recorded as the test wrote it (C-070).
     if (command.kind === 'clear') {
-      const raw = await page.execute({ kind: 'fill', locator: command.locator, value: '' }, timeoutMs, stop.signal, commandToken)
-      entry.guard = page.inputGuardOf?.(raw)
-      const result = await answered(Promise.resolve(asCleared(raw, command.locator)))
-      return looked.looked ? inWholeTime(result, timeoutMs, budgetMs) : result
+      const { locator } = command
+      return actOtherwise(async (handedMs) => {
+        const raw = await page.execute({ kind: 'fill', locator, value: '' }, handedMs, stop.signal, commandToken)
+        entry.guard = page.inputGuardOf?.(raw)
+        return this.#answered(command, page, stop.signal, Promise.resolve(asCleared(raw, locator)), looked.looked)
+      })
     }
     // Lane D6: the commands only a driver that declares their capability takes, through its own member.
     if (isAdded(command)) {
       if (page.executeAdded === undefined) return { ok: false, failure: notAdded(page, command) }
-      const raw = await page.executeAdded(command, timeoutMs, stop.signal, commandToken)
-      entry.guard = page.inputGuardOf?.(raw)
-      const result = await answered(Promise.resolve(raw))
-      return looked.looked ? inWholeTime(result, timeoutMs, budgetMs) : result
+      const executeAdded = page.executeAdded.bind(page)
+      return actOtherwise(async (handedMs) => {
+        const raw = await executeAdded(command, handedMs, stop.signal, commandToken)
+        entry.guard = page.inputGuardOf?.(raw)
+        return this.#answered(command, page, stop.signal, Promise.resolve(raw), looked.looked)
+      })
     }
     if (command.kind === 'observeScreenshot') return this.#takePicture(message, command, timeoutMs, stop.signal)
     if (command.kind === 'setViewportSize') return resizeViewport(page, command, { timeoutMs, signal: stop.signal })
@@ -731,7 +743,8 @@ export class RunningTest {
       return opened.ok ? answered(page.execute({ kind: 'goto', url: opened.url, ...options }, timeoutMs, stop.signal, commandToken)) : { ok: false, failure: opened.failure }
     }
     if (command.kind === 'setInputFiles' || command.kind === 'setChooserFiles') return this.#giveFiles(command, (resolved) => act(resolved, timeoutMs))
-    if (command.kind !== 'fill') return act(command, timeoutMs)
+    // R7: on a touch screen a click is a tap, decided here from the app's target, and the page sends what it is told.
+    if (command.kind !== 'fill') return act(toldInput(page, command, touch), timeoutMs)
     const { locator, value } = command
     if (typeof value === 'string') return act({ kind: 'fill', locator, value }, timeoutMs)
     // A native app has no address: the bundle id read from its installed app is where the secret would go. A page can be
@@ -748,9 +761,9 @@ export class RunningTest {
 
   // A driver's answer to an action is one of the closed list of the contract; any other is a fault of the driver, and the
   // test ends as Retest's own failure, never as the app's (src/driver/answers.ts). A look keeps its answer as it is.
-  async #answered(command: PageCommand, page: OwnedPage, signal: AbortSignal, asking: Promise<CommandResult>): Promise<CommandResult> {
+  async #answered(command: PageCommand, page: OwnedPage, signal: AbortSignal, asking: Promise<CommandResult>, lookedFirst = false): Promise<CommandResult> {
     const result = await asking
-    if (isLook(command) || answerOf(command, result, { stopped: signal.aborted }).answer !== 'fault') return result
+    if (isLook(command) || answerOf(command, result, { stopped: signal.aborted, lookedFirst }).answer !== 'fault') return result
     return { ok: false, failure: driverFault(describeCommand(command), result, page.capabilities) }
   }
 

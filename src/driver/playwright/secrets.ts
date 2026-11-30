@@ -10,7 +10,7 @@ import type { PageSession } from './session.ts'
 import { originAndPath } from '../../browser/page-url.ts'
 import { describeLocator } from '../../protocol/locator.ts'
 import { secretPlaceholder } from '../../protocol/secret.ts'
-import { awaitOneMatch } from './actions.ts'
+import { stillOneMatch } from './actions.ts'
 import { DeadlineReached } from './call.ts'
 import { armingFailure, runGuarded } from './guard.ts'
 import { locate } from './locators.ts'
@@ -60,7 +60,7 @@ export async function fillSecret(session: PageSession, command: ResolvedFill, ca
     if (opening !== undefined) return { ok: false, failure: opening }
     const located = locate(session.page, recipe)
     if (!located.ok) return located
-    const found = await awaitOneMatch(session, located, recipe, 'fill', call)
+    const found = await stillOneMatch(session, located, recipe, call)
     // A look the page's next document held until the time ran out is refused by the fill's own wait, in its own words.
     if (!found.ok && found.failure.details?.['check'] === 'navigation') continue
     if (!found.ok) return found

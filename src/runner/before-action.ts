@@ -57,7 +57,7 @@ export async function lookBeforeAction({ page, command, deadline, signal, touch 
       const answer = await page.execute({ kind: 'observe', locator: recipe }, deadline.commandTimeoutMs, signal)
       // A look the time cut short, after looks that saw something, keeps what they saw, as the drivers' own looks did.
       if (!answer.ok && waiting !== undefined && (finalLook || deadline.reached) && answer.failure.class === 'timeout') return { ok: false, failure: waiting }
-      if (!answer.ok) return { ok: false, failure: asActionFailure(answer.failure, recipe, phrase) }
+      if (!answer.ok) return { ok: false, failure: stillOpening(answer.failure, { command, phrase, touch, waitedMs: deadline.budgetMs }) ?? asActionFailure(answer.failure, recipe, phrase) }
       if (answer.kind !== 'observe') return { ok: false, failure: { class: 'outcome_unknown', message: `Retest looked for ${describeLocator(recipe)} before it went to ${phrase.described}, and the driver answered with ${answer.kind}.` } }
       observations.push(answer.observation)
     }
@@ -80,11 +80,63 @@ export async function lookBeforeAction({ page, command, deadline, signal, touch 
 export async function sendAction(page: LookingPage, command: BrowserCommand, timeoutMs: number, options: { readonly signal?: AbortSignal; readonly commandToken?: number; readonly touch?: boolean } = {}): Promise<CommandResult> {
   const deadline = new Deadline(timeoutMs)
   const signal = options.signal ?? new AbortController().signal
-  const looked = await lookBeforeAction({ page, command, deadline, signal, touch: options.touch === true })
+  const touch = options.touch === true
+  const looked = await lookBeforeAction({ page, command, deadline, signal, touch })
   if (!looked.ok) return { ok: false, failure: looked.failure }
-  if (!looked.looked) return page.execute(command, timeoutMs, options.signal, options.commandToken)
-  const handedMs = deadline.commandTimeoutMs
-  return inWholeTime(await page.execute(command, handedMs, options.signal, options.commandToken), handedMs, timeoutMs)
+  const told = toldInput(page, command, touch)
+  if (!looked.looked) return page.execute(told, timeoutMs, options.signal, options.commandToken)
+  return sendLooked({ page, command, deadline, signal, touch }, (handedMs) => page.execute(told, handedMs, options.signal, options.commandToken))
+}
+
+/**
+ * The action as the runner tells the page to send it (R7, lane C2): on a page whose driver leaves the look to the
+ * runner, a click on an app whose target emulates a touch screen is a tap, and a check or an uncheck taps. Any other
+ * page or action goes as it is; Retest's own drivers decide a tap themselves until they are deleted.
+ *
+ * @example toldInput(page, { kind: 'click', locator }, true) // { kind: 'tap', locator }
+ */
+export function toldInput(page: Pick<OwnedPage, 'runnerLooks'>, command: BrowserCommand, touch: boolean): BrowserCommand {
+  if (page.runnerLooks !== true || !touch) return command
+  if (command.kind === 'click') return { kind: 'tap', locator: command.locator }
+  if (command.kind === 'check' || command.kind === 'uncheck') return { ...command, tap: true }
+  return command
+}
+
+/**
+ * Sends an action the runner looked before, `send` handing the page what is left of the action's time, and while the
+ * page answers that the element changed since the runner's look (`stale`, nothing sent; SURFACE part 5), looks again and
+ * sends again within that time. The page's answer names the action's whole time. Once the time is up after a stale
+ * answer, the runner's own last look says what it found: several elements, none, or one that kept changing.
+ *
+ * @example const result = await sendLooked({ page, command, deadline, signal, touch: false }, (ms) => page.execute(command, ms))
+ */
+export async function sendLooked({ page, command, deadline, signal, touch }: ActionLook, send: (handedMs: number) => Promise<CommandResult>): Promise<CommandResult> {
+  for (let attempt = 0; ; attempt += 1) {
+    const handedMs = deadline.commandTimeoutMs
+    const result = inWholeTime(await send(handedMs), handedMs, deadline.budgetMs)
+    if (!isStale(result) || signal.aborted) return result
+    // A page still changing gets a moment before the next look, as a look that found nothing does.
+    await pause(Math.min(firstPauseMs * 2 ** attempt, longestPauseMs), deadline, signal)
+    const again = await lookBeforeAction({ page, command, deadline, signal, touch })
+    if (!again.ok) return { ok: false, failure: again.failure }
+    if (deadline.reached) return { ok: false, failure: keptChanging(actionPhrase(command, touch), deadline.budgetMs) }
+  }
+}
+
+/**
+ * Whether a page's answer says the element changed since the runner's look, with nothing sent: `stale` (part 5).
+ *
+ * @example isStale({ ok: false, failure: { class: 'not_actionable', message: '…', details: { stale: true, inputSent: false } } }) // true
+ */
+export function isStale(result: CommandResult): boolean {
+  if (result.ok) return false
+  const details = result.failure.details
+  return details?.['stale'] === true && details['inputSent'] === false
+}
+
+// The failure for an action whose element changed after each of the runner's looks until the time ran out: nothing went.
+function keptChanging(phrase: ActionPhrase, waitedMs: number): Failure {
+  return { class: 'timeout', message: `Could not ${phrase.described} within ${waitedMs} ms: the element changed each time Retest came to act, so Retest sent nothing.`, details: { inputSent: false, waitedMs } }
 }
 
 /**
@@ -267,6 +319,32 @@ function keyUnreachable(phrase: ActionPhrase, check: 'visible' | 'enabled', wait
 export function asActionFailure(failure: Failure, recipe: LocatorRecipe, phrase: ActionPhrase): Failure {
   const looked = `read ${describeLocator(recipe)}`
   return failure.message.includes(looked) ? { ...failure, message: failure.message.replace(looked, phrase.described) } : failure
+}
+
+/**
+ * The failure for an action whose look the page held while it opened another document until the action's time ran
+ * out: nothing was sent, in the words every driver gave an action in that case, with the action's whole time. Undefined
+ * for any other failure of the look.
+ *
+ * @example stillOpening(look, { command: { kind: 'fill', locator }, phrase, touch: false, waitedMs: 1000 })?.message // "Could not fill … within 1000 ms: the page was still opening http://…/, and Retest does not fill in a document about to be replaced."
+ */
+export function stillOpening(failure: Failure, action: { readonly command: PageCommand; readonly phrase: ActionPhrase; readonly touch: boolean; readonly waitedMs: number }): Failure | undefined {
+  const url = failure.details?.['url']
+  if (failure.details?.['check'] !== 'navigation' || typeof url !== 'string') return undefined
+  const { command, phrase, touch, waitedMs } = action
+  const refused = command.kind === 'setInputFiles' ? 'gives no files in' : `does not ${openingVerb(command, touch)} in`
+  return {
+    class: 'not_actionable',
+    message: `Could not ${phrase.described} within ${waitedMs} ms: the page was still opening ${url}, and Retest ${refused} a document about to be replaced.`,
+    details: { check: 'navigation', url, waitedMs },
+  }
+}
+
+// The verb an action held for a document is refused with, as Retest's own drivers name it.
+function openingVerb(command: PageCommand, touch: boolean): string {
+  if (command.kind === 'click') return touch ? 'tap' : 'click'
+  if (command.kind === 'dragTo') return 'drag'
+  return command.kind
 }
 
 // A pause before the next look, never past the deadline, which wakes when the signal fires.
