@@ -547,6 +547,32 @@ describe('what a session may take from its host', () => {
     assert.deepEqual(page.typed.map((typed) => typed.secret), ['password'])
   })
 
+  // C-113: one owner's hiding is its own, so a placeholder never tells one owner that a text is another owner's secret.
+  test("a value one owner's session read is hidden from that owner, and no placeholder of it reaches another owner", async (t) => {
+    const { launch, browsers } = agentFakeLauncher()
+    const host = new AgentHost({ targets: { chrome: { engine: 'chromium', executablePath: '/fake/chrome' } }, budget: new SessionBudget({ perOwner: 4, host: 8 }), logFolder: '/tmp/retest-agent-unit-logs', launchers: { chromium: launch }, timeouts: { setup: 2000, action: 1000, navigation: 1000, assertion: 300, cleanup: 300 }, secrets: { values: { token: { read: async () => 'the first owner token' } } } })
+    t.after(() => host.close())
+    const request = { app: 'owner', purpose: 'discovery', target: 'chrome', engine: 'chromium', baseUrl: 'http://127.0.0.1:4173' } as const
+    const first = await host.open({ ...request, owner: 'agent-1' })
+    assert.ok(first.ok, first.ok ? '' : first.failure.message)
+    const firstPage = browsers.at(-1)?.pages.at(-1)
+    const second = await host.open({ ...request, owner: 'agent-2', secrets: [] })
+    assert.ok(second.ok, second.ok ? '' : second.failure.message)
+    const secondPage = browsers.at(-1)?.pages.at(-1)
+    assert.ok(firstPage !== undefined && secondPage !== undefined && firstPage !== secondPage)
+    firstPage.show([{ testId: 'token', text: '' }, { testId: 'echo', text: 'You typed the first owner token' }])
+    secondPage.show([{ testId: 'echo', text: 'Shown here: the first owner token' }])
+    assert.ok((await first.session.act({ kind: 'goto', url: '/login' })).result.ok)
+    const typed = await first.session.act({ kind: 'fill', locator: { by: 'testId', value: 'token' }, value: { secret: 'token' } })
+    assert.ok(typed.result.ok, typed.result.ok ? '' : typed.result.failure.message)
+    const own = await first.session.observe({ by: 'testId', value: 'echo' })
+    assert.ok(own.ok)
+    assert.equal(own.look.elements[0]?.text, 'You typed {{token}}', 'the owner that read it sees its name')
+    const other = await second.session.observe({ by: 'testId', value: 'echo' })
+    assert.ok(other.ok)
+    assert.equal(other.look.elements[0]?.text, 'Shown here: the first owner token', "the other owner's own page is not marked as holding a secret it never read")
+  })
+
   test('an open naming a secret the host does not hold is refused by name', async (t) => {
     const { launch } = agentFakeLauncher()
     const host = new AgentHost({ targets: { chrome: { engine: 'chromium', executablePath: '/fake/chrome' } }, budget: new SessionBudget({ perOwner: 4, host: 8 }), logFolder: '/tmp/retest-agent-unit-logs', launchers: { chromium: launch }, secrets: { values: { password: { value: 'correct horse battery staple' } } } })

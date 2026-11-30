@@ -16,7 +16,6 @@ import { noHolderFailure } from './endings.ts'
 import { exchange } from './exchange.ts'
 import { isAlive, readLastHolder } from './holder-files.ts'
 import { checkPlace, configOf, currentAddress, holderPlace } from './place.ts'
-import { traceOfFolder } from './run-call.ts'
 import { endAnswerSchema, refusal, refusedAs, startingCalls, startVariable } from './wire.ts'
 
 // What a door uses to reach its project's session holder: one call, one answer. A call that needs a holder starts one
@@ -112,7 +111,7 @@ export class SessionClient {
     if (first.kind === 'cut' && left === 'there') return { ok: false, failure: refusal('session_lost', first.problem, 'holder-cut') }
     const lastHolder = first.kind === 'answered' ? undefined : readLastHolder(place)
     const last = lastHolder === undefined ? {} : { lastHolder }
-    if (!starts) return { ...noHolderAnswer(call, found.project, lastHolder), ...last }
+    if (!starts) return { ...(await noHolderAnswer(call, found.project, lastHolder)), ...last }
     const started = await this.#start(place)
     if (started.kind === 'failed') return { ok: false, failure: refusal('setup_failed', `The session holder could not start. ${started.message}`, 'holder-start'), ...last }
     const second = await this.#exchange(place, found.config, call, signal)
@@ -296,12 +295,13 @@ async function leaving(place: HolderPlace, signal: AbortSignal | undefined): Pro
 
 // With no holder, a list is empty, a run folder's trace is read from its files with no screen open, and any other call
 // says why there is no session to answer it.
-function noHolderAnswer(call: SessionCall, project: string, last: LastHolder | undefined): ClientAnswer {
+// The run call's module, which reads run folders, loads only for a trace: a plain run that ends a holder never needs it.
+async function noHolderAnswer(call: SessionCall, project: string, last: LastHolder | undefined): Promise<ClientAnswer> {
   if (call.call === 'list') {
     const answer: ListAnswer = { sessions: [], holder: null }
     return { ok: true, answer }
   }
-  if (call.call === 'trace') return traceOfFolder(call.args, project, () => undefined)
+  if (call.call === 'trace') return (await import('./run-call.ts')).traceOfFolder(call.args, project, () => undefined)
   const args: Readonly<Record<string, unknown>> = call.args
   const named = args['session']
   return { ok: false, failure: noHolderFailure(typeof named === 'string' ? named : undefined, last) }
