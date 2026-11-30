@@ -55,7 +55,9 @@ for (const engine of engines) {
     assert.deepEqual([compared.status, compared.failure?.class], ['error', 'unsupported'], JSON.stringify(compared.failure))
     // The Playwright driver reads the field and finds it shows its text; Retest's own drivers read no field (C-063).
     const field = drivenByPlaywright() ? 'a field that shows its text' : 'a field Retest could not read'
-    assert.match(compared.failure?.message ?? '', new RegExp(`^Retest withheld this capture of web by policy: the secret "code" was typed into ${field}`))
+    // R1 keeps a secret out of pictures, so the refusal is in the rule's form (lane C4).
+    assert.match(compared.failure?.message ?? '', new RegExp(`^Refused: R1 secret-stays-out\nRetest withheld this capture of web by policy: the secret "code" was typed into ${field}.*\nCheck the picture once the field that took the secret shows it no longer\.$`))
+    assert.equal(compared.failure?.details?.['rule'], 'R1')
     const pictures = readdirSync(run.output, { recursive: true, encoding: 'utf8' }).filter((path) => path.endsWith('.png'))
     assert.deepEqual(pictures, [], 'the run folder keeps no picture at all')
 

@@ -60,7 +60,8 @@ test('credentials whose secret may not go to their origin fail the page by name,
   const run = await runProject(t, root, { env: { RETEST_BASIC_PASSWORD: account.password } })
   const refused = testNamed(run, 'opens the private page')
   assert.notEqual(refused.status, 'passed')
-  assert.match(refused.failure?.message ?? '', new RegExp(`Retest did not send the secret "basic" of httpCredentials\\.password to https://elsewhere\\.example: it may go to only ${site.url.replaceAll('.', '\\.')}\\. Add https://elsewhere\\.example to secretOrigins\\.basic if it belongs there\\.`))
+  assert.match(refused.failure?.message ?? '', new RegExp(`^Refused: R1 secret-stays-out\\nRetest did not send the secret "basic" of httpCredentials\\.password to https://elsewhere\\.example: it may go to only ${site.url.replaceAll('.', '\\.')}\\.\\nAdd https://elsewhere\\.example to secretOrigins\\.basic if it belongs there\\.$`))
+  assert.equal(refused.failure?.details?.['rule'], 'R1')
   assert.equal(site.requests('/private'), 0)
 })
 

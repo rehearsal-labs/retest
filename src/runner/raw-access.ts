@@ -9,6 +9,7 @@ import { notSupported } from '../driver/capabilities.ts'
 import { playwrightCapabilities, playwrightElectronCapabilities } from '../driver/playwright/capabilities.ts'
 import { nativeCapabilities } from '../native/capabilities.ts'
 import { errorMessage } from '../protocol/failures.ts'
+import { ruleRefusal } from '../protocol/rules.ts'
 
 // Lane D9, the runner's side of raw Playwright access (SURFACE part 2, decision 3; probe A5; D31, D32). A test asks for it
 // with `{ raw: true }`. Before anything starts, the runner refuses such a test where raw access cannot keep its
@@ -105,8 +106,8 @@ function targetRefusal(app: string, target: LoadedTarget, playwrightDriver: bool
   }
   if ('platform' in target || target.browser === 'electron') return undefined
   if (target.context?.httpCredentials !== undefined) {
-    const message = `Not run: the target ${target.name} of the app ${app} gives its pages HTTP credentials from a secret, and a test with raw Playwright access is typed no secret. Take { raw: true } out of the test, or use a target without httpCredentials.`
-    return { class: 'unsupported', message, details: { rule: 'R1', app, target: target.name } }
+    const happened = `Not run: the target ${target.name} of the app ${app} gives its pages HTTP credentials from a secret, and a test with raw Playwright access is typed no secret.`
+    return ruleRefusal('R1', { class: 'unsupported', happened, todo: 'Take { raw: true } out of the test, or use a target without httpCredentials.', details: { app, target: target.name } })
   }
   return undefined
 }

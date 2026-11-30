@@ -2,6 +2,7 @@ import type { EvaluationRecord } from './evaluation.ts'
 import type { TestStatus } from './events.ts'
 import type { FailureDetail, SourceLocation } from './failures.ts'
 import { failureDetailSchema, sourceLocationSchema } from './failures.ts'
+import { ruleMessage, trustRules } from './rules.ts'
 import { s, type Schema } from './schema.ts'
 
 /**
@@ -33,10 +34,10 @@ export const testWarningSchema: Schema<TestWarning> = s.object({
 export type MustCheckReason = 'no_checks' | 'page_not_checked'
 
 /** The rule a test that proved nothing breaks. */
-export const mustCheckRule = 'R2'
+export const mustCheckRule: 'R2' = trustRules.R2.id
 
 /** The rule's name, as the first line of its warning says it after the id. */
-export const mustCheckName = 'must-check'
+export const mustCheckName: string = trustRules.R2.name
 
 const reasonSentences: Readonly<Record<MustCheckReason, string>> = {
   no_checks: 'There are no checks in this test.',
@@ -55,7 +56,7 @@ export const warnedTestsNote = 'Retest does not accept these tests as proof.'
  * @example mustCheckWarning('no_checks').message // 'Warning: R2 must-check\nThere are no checks in this test.\nAdd an expect() on the page for what the person should see at the end.'
  */
 export function mustCheckWarning(reason: MustCheckReason, location?: SourceLocation): TestWarning {
-  const message = [`Warning: ${mustCheckRule} ${mustCheckName}`, reasonSentences[reason], mustCheckAdvice].join('\n')
+  const message = ruleMessage(mustCheckRule, 'warning', { happened: reasonSentences[reason], todo: mustCheckAdvice })
   return { rule: mustCheckRule, reason, message, ...(location === undefined ? {} : { location }) }
 }
 

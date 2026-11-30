@@ -111,8 +111,8 @@ describe('typing', () => {
       kind: 'failed',
       failure: {
         class: 'not_actionable',
-        message: `Could not fill getByTestId('field') with {{password}}: the page started to open https://elsewhere.example before Retest typed. Retest kept the page where it was and did not type {{password}}.`,
-        details: { origin: 'https://elsewhere.example', leaving: true },
+        message: `Refused: R1 secret-stays-out\nCould not fill getByTestId('field') with {{password}}: the page started to open https://elsewhere.example before Retest typed. Retest kept the page where it was and did not type {{password}}.\nWait for the page to finish opening the next address, then fill the field there.`,
+        details: { origin: 'https://elsewhere.example', leaving: true, rule: 'R1' },
       },
     })
   })
@@ -156,8 +156,8 @@ describe('typing', () => {
       kind: 'failed',
       failure: {
         class: 'not_actionable',
-        message: `Could not fill getByTestId('field') with {{password}}: the page moved to http://127.0.0.1:5002 before the text arrived. Retest stopped the typing before that document received it, and typed nothing.`,
-        details: { origin: 'http://127.0.0.1:5002', moved: true },
+        message: `Refused: R1 secret-stays-out\nCould not fill getByTestId('field') with {{password}}: the page moved to http://127.0.0.1:5002 before the text arrived. Retest stopped the typing before that document received it, and typed nothing.\nWait for the page to finish opening the next address, then fill the field there.`,
+        details: { origin: 'http://127.0.0.1:5002', moved: true, rule: 'R1' },
       },
     })
   })

@@ -107,7 +107,7 @@ describe("the test's process", () => {
     assert.equal(verdict.failure?.details?.['rule'], 'R1')
     assert.equal(
       verdict.failure?.message,
-      "secret(\"password\") is refused: this test has raw Playwright access, and a test that holds Playwright's page can read every field and address. Retest types no secret there. Type it in a test without { raw: true }.",
+      "Refused: R1 secret-stays-out\nsecret(\"password\") is refused: this test has raw Playwright access, and a test that holds Playwright's page can read every field and address. Retest types no secret there.\nType it in a test without { raw: true }.",
     )
     assert.deepEqual(harness.commands, [])
   })
@@ -130,9 +130,9 @@ describe("the test's process", () => {
       assert.deepEqual(harness.commands, [], `${what} reached no page`)
     }
     assert.deepEqual(tried.map(({ failure }) => failure?.details?.['rule']), ['R1', 'R1', 'R1'])
-    assert.match(tried[0]?.failure?.message ?? '', /^fill\(\) of secret\("password"\) is refused: this test has raw Playwright access/)
-    assert.match(tried[1]?.failure?.message ?? '', /^fill\(\) of an inbox message's code is refused/)
-    assert.match(tried[2]?.failure?.message ?? '', /^goto\(\) of a link from an inbox is refused/)
+    assert.match(tried[0]?.failure?.message ?? '', /^Refused: R1 secret-stays-out\nfill\(\) of secret\("password"\) is refused: this test has raw Playwright access/)
+    assert.match(tried[1]?.failure?.message ?? '', /^Refused: R1 secret-stays-out\nfill\(\) of an inbox message's code is refused/)
+    assert.match(tried[2]?.failure?.message ?? '', /^Refused: R1 secret-stays-out\ngoto\(\) of a link from an inbox is refused/)
   })
 })
 

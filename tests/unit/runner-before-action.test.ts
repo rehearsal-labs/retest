@@ -137,12 +137,12 @@ describe('the look before an action', () => {
     const hidden = fakePage([seen(1, { visible: false })])
     assert.deepEqual(await look(hidden, { kind: 'press', locator: field, key: 'Enter' }, 120), {
       ok: false,
-      failure: { class: 'not_actionable', message: "Could not press Enter on getByTestId('field') within 120 ms: it is not visible.", details: { check: 'visible', covering: null, waitedMs: 120, rule: 'R7' } },
+      failure: { class: 'not_actionable', message: "Refused: R7 real-input\nCould not press Enter on getByTestId('field') within 120 ms: it is not visible.\nWait until a person can see the element, or act on one they can see.", details: { check: 'visible', covering: null, waitedMs: 120, rule: 'R7' } },
     })
     const disabled = fakePage([seen(1, { enabled: false })])
     assert.deepEqual(await look(disabled, { kind: 'press', locator: field, key: 'Enter' }, 120), {
       ok: false,
-      failure: { class: 'not_actionable', message: "Could not press Enter on getByTestId('field') within 120 ms: it is disabled.", details: { check: 'enabled', covering: null, waitedMs: 120, rule: 'R7' } },
+      failure: { class: 'not_actionable', message: "Refused: R7 real-input\nCould not press Enter on getByTestId('field') within 120 ms: it is disabled.\nWait until the element is enabled, or check why the page keeps it disabled.", details: { check: 'enabled', covering: null, waitedMs: 120, rule: 'R7' } },
     })
     const later = fakePage([seen(1, { enabled: false }), seen(1)])
     assert.deepEqual(await look(later, { kind: 'press', locator: field, key: 'Enter' }), { ok: true, looked: true })
