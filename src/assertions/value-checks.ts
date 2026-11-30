@@ -191,16 +191,18 @@ export function nanCheck(): ValueCheck {
   return stateCheck('toBeNaN', 'NaN', 'Number.isNaN', (actual) => Number.isNaN(actual))
 }
 
-/** How `toBeGreaterThan` and its three siblings compare, by name. */
-const orders = {
-  toBeGreaterThan: { words: 'greater than', holds: (actual: number | bigint, bound: number | bigint) => actual > bound },
-  toBeGreaterThanOrEqual: { words: 'greater than or equal to', holds: (actual: number | bigint, bound: number | bigint) => actual >= bound },
-  toBeLessThan: { words: 'less than', holds: (actual: number | bigint, bound: number | bigint) => actual < bound },
-  toBeLessThanOrEqual: { words: 'less than or equal to', holds: (actual: number | bigint, bound: number | bigint) => actual <= bound },
-} as const
-
 /** The four matchers that compare a number with a bound. */
-export type OrderMatcher = keyof typeof orders
+export type OrderMatcher = 'toBeGreaterThan' | 'toBeGreaterThanOrEqual' | 'toBeLessThan' | 'toBeLessThanOrEqual'
+
+type Order = { readonly words: string; readonly holds: (actual: number | bigint, bound: number | bigint) => boolean }
+
+/** How `toBeGreaterThan` and its three siblings compare, by name. */
+const orders: Readonly<Record<OrderMatcher, Order>> = {
+  toBeGreaterThan: { words: 'greater than', holds: (actual, bound) => actual > bound },
+  toBeGreaterThanOrEqual: { words: 'greater than or equal to', holds: (actual, bound) => actual >= bound },
+  toBeLessThan: { words: 'less than', holds: (actual, bound) => actual < bound },
+  toBeLessThanOrEqual: { words: 'less than or equal to', holds: (actual, bound) => actual <= bound },
+}
 
 function isNumeric(value: unknown): value is number | bigint {
   return typeof value === 'number' || typeof value === 'bigint'
