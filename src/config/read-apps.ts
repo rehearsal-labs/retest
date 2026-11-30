@@ -1,5 +1,4 @@
 import type { Infer, Path } from '../protocol/schema.ts'
-import type { DeviceName } from './devices.ts'
 import type {
   LoadedApp,
   LoadedElectronTarget,
@@ -17,10 +16,11 @@ import { configKey } from './problems.ts'
 import { folderKey } from '../runner/resources.ts'
 import { errorMessage } from '../protocol/failures.ts'
 import { resolve } from 'node:path'
-import { describeValue, isPlainObject, parse, s } from '../protocol/schema.ts'
+import { describeChoices, describeValue, isPlainObject, parse, s } from '../protocol/schema.ts'
 import { maxTimeout } from '../protocol/timeouts.ts'
-import { deviceNames } from './devices.ts'
+import { deviceNames, isDeviceName } from './devices.ts'
 import { nativeRuntimeKey } from './native-targets.ts'
+import { contextSettingsShape, loadContextSettings, playwrightDevicesAccepted, withoutRefusedKeys } from './read-context.ts'
 import { channels } from './types.ts'
 
 /** Where problems go, and the config's folder, which relative paths start from. */
@@ -37,11 +37,14 @@ const customEmulationSchema = s.object({
 // A proxy written as its address alone may hold a password, which a schema issue would quote, so the schema
 // takes a string and `loadProxy` refuses it.
 const proxySchema = s.union([s.object({ server: s.string(), bypass: s.optional(s.array(s.string())) }), s.string()])
+// A device's name is checked once the schema has read the target: Retest's own drivers know four devices, and the
+// Playwright driver every device of Playwright's table (`checkedDeviceName`).
 const targetSettings = {
   headless: s.optional(s.boolean()),
-  emulate: s.optional(s.union([s.enum(deviceNames), customEmulationSchema])),
+  emulate: s.optional(s.union([s.string(), customEmulationSchema])),
   viewport: s.optional(s.object({ width: pixels, height: pixels })),
   proxy: s.optional(proxySchema),
+  ...contextSettingsShape,
 }
 const proxySchemes: readonly string[] = ['http:', 'https:', 'socks4:', 'socks5:']
 const channel = s.optional(s.enum(channels))
@@ -215,8 +218,9 @@ function readStandaloneTarget(name: string, entry: unknown, path: Path, context:
     context.problems.check(standaloneTargetSchema, entry, path)
     return undefined
   }
-  const { baseUrl, start, ...shape } = entry
+  const { baseUrl, start, ...given } = entry
   const settings = readSettings({ ...(baseUrl === undefined ? {} : { baseUrl }), ...(start === undefined ? {} : { start }) }, path, context)
+  const shape = browserShape(given, path, context.problems)
   const target = readTargetKind(shape, path, context)
   if (settings === undefined || target === undefined) return undefined
   checkKinds(new Map([[target.name, target]]), settings, path, context.problems)
@@ -259,7 +263,28 @@ function readTargetShape(entry: unknown, path: Path, problems: Problems): Parsed
   for (const [key, value] of Object.entries({ baseUrl, start })) {
     if (value !== undefined) problems.add([...path, key], `${key} belongs to the app, not to one of its targets`)
   }
-  return Object.hasOwn(target, 'platform') ? readNativeShape(target, path, problems) : problems.check(targetSchema, target, path)
+  if (Object.hasOwn(target, 'platform')) return readNativeShape(target, path, problems)
+  return problems.check(targetSchema, browserShape(target, path, problems), path)
+}
+
+// A browser target's own keys as its schema reads them: each key Retest refuses by name, and a device name no driver
+// knows, taken out after its problem. A native or Electron target's keys are read as they are.
+function browserShape(shape: Record<string, unknown>, path: Path, problems: Problems): Record<string, unknown> {
+  if (Object.hasOwn(shape, 'platform') || shape['browser'] === 'electron') return shape
+  return checkedDeviceName(withoutRefusedKeys(shape, path, problems), path, problems)
+}
+
+/**
+ * A browser target's own keys, with a device name neither driver knows taken out after its problem. Retest's own drivers
+ * know four devices and refuse any other name in the words the schema used before the Playwright driver; on the
+ * Playwright driver any name goes on to the page, which reads Playwright's table and refuses a name it lacks there.
+ */
+function checkedDeviceName(shape: Record<string, unknown>, path: Path, problems: Problems): Record<string, unknown> {
+  const { emulate, ...rest } = shape
+  if (emulate === undefined || isPlainObject(emulate)) return shape
+  if (typeof emulate === 'string' && (isDeviceName(emulate) || playwrightDevicesAccepted())) return shape
+  problems.add([...path, 'emulate'], `expected ${describeChoices(deviceNames)} or object, received ${describeValue(emulate)}`)
+  return rest
 }
 
 function loadTarget(name: string, target: ParsedTarget, path: Path, context: ReadContext): LoadedWebTarget | LoadedElectronTarget {
@@ -270,7 +295,8 @@ function loadBrowserTarget(name: string, target: ParsedBrowserTarget, path: Path
   const screen = loadScreen(target, path, problems)
   const emulate = screen === undefined ? {} : { emulate: screen }
   const proxy = target.proxy === undefined ? undefined : loadProxy(target.proxy, [...path, 'proxy'], problems)
-  const base = { name, headless: target.headless ?? true, ...emulate, ...(proxy === undefined ? {} : { proxy }) }
+  const context = loadContextSettings(target, path, problems)
+  const base = { name, headless: target.headless ?? true, ...emulate, ...(proxy === undefined ? {} : { proxy }), ...(context === undefined ? {} : { context }) }
   if (target.browser === 'chrome' || target.browser === 'edge') return { ...base, browser: target.browser, channel: target.channel ?? 'stable' }
   if (target.executablePath !== undefined) problems.checkFilled([...path, 'executablePath'], target.executablePath, 'a path')
   const executable = target.executablePath === undefined ? {} : { executablePath: resolve(folder, target.executablePath) }
@@ -391,8 +417,11 @@ function viewportEmulation({ width, height }: Viewport): LoadedEmulation {
   return { viewport: { width, height }, deviceScaleFactor: 1, touch: false, isMobile: false }
 }
 
-function loadEmulation(emulate: DeviceName | CustomEmulation, path: Path, problems: Problems): LoadedEmulation {
-  if (typeof emulate === 'string') return emulate
+function loadEmulation(emulate: string | CustomEmulation, path: Path, problems: Problems): LoadedEmulation {
+  if (typeof emulate === 'string') {
+    problems.checkFilled(path, emulate, 'a device name such as "Pixel 9"')
+    return emulate
+  }
   const { viewport, deviceScaleFactor, touch, isMobile, userAgent } = emulate
   if (deviceScaleFactor === 0) problems.add([...path, 'deviceScaleFactor'], 'expected number > 0, received 0')
   if (userAgent !== undefined) problems.checkFilled([...path, 'userAgent'], userAgent, 'a user agent')

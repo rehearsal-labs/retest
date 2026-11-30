@@ -138,6 +138,24 @@ export class SecretFiller {
     return { ok: true, command: { kind: 'fill', locator: command.locator, value, secret: name, allowedOrigins } }
   }
 
+  /**
+   * The value of a secret a target's browser context setting names, such as the password of its HTTP credentials, for
+   * `origin`, the one origin the setting sends it to. The origin is checked first, as a fill's is: one of `appOrigins`,
+   * or one `secretOrigins` lists for the secret (R1). The value is read as a fill reads it, within `timeoutMs`, and
+   * taught to the redactor before it goes anywhere. A failure names the secret and never its value.
+   */
+  async settingValue(name: string, destination: { readonly origin: string; readonly appOrigins: readonly string[]; readonly setting: string }, call: { readonly timeoutMs: number; readonly signal: AbortSignal }): Promise<string | Failure> {
+    const secret = this.#secrets.get(name)
+    if (secret === undefined) return failure('usage', `${destination.setting} names secret(${JSON.stringify(name)}), which is not one of the config's secrets.`)
+    const allowed = [...new Set([...destination.appOrigins, ...(this.#declared.get(name)?.origins ?? [])])]
+    if (!allowed.includes(destination.origin)) {
+      const where = allowed.length === 0 ? 'no origin, since no app it uses has a base URL' : `only ${allowed.join(', ')}`
+      const message = `Retest did not send the secret ${JSON.stringify(name)} of ${destination.setting} to ${destination.origin}: it may go to ${where}. Add ${destination.origin} to secretOrigins.${name} if it belongs there.`
+      return { class: 'setup_failed', message, details: { origin: destination.origin } }
+    }
+    return this.#read(name, secret, { pageUrl: undefined, appOrigins: destination.appOrigins, timeoutMs: call.timeoutMs, signal: call.signal })
+  }
+
   // The bundle id is checked before the value is read, as an origin is. The fill carries the one id it was checked
   // against, so the native page can refuse a fill that reaches another app.
   async #resolveNative(command: SecretFill, secret: ResolvedSecret, bundleId: string, context: FillContext): Promise<FillResolution> {

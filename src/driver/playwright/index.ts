@@ -10,6 +10,8 @@ import { startBrowser } from './runtime.ts'
 
 export { PlaywrightBrowser } from './runtime.ts'
 export { launchElectron } from './electron.ts'
+// Lane D5: Playwright's devices by name, which the browser pool reads for a target that names one.
+export { nearDevices, playwrightDevice } from './browsers-context.ts'
 
 /**
  * Starts a browser of `options.engine` on the Playwright driver within `timeoutMs`, whose every page opens in a browser

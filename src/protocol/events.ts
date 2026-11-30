@@ -361,9 +361,13 @@ export type EventBody =
             rootDir: string
             files: string[]
             options: {
-              /** Milestone 1's mode: the base URL and the browser given on the command line. */
+              /**
+               * Milestone 1's mode: the base URL and the browser given on the command line, the Chromium at a path, or
+               * the engine `browser` names: `chromium`, `firefox` or `webkit`.
+               */
               baseUrl?: string
               browserPath?: string
+              browser?: string
               /** A run from a config: its path relative to the root, and the base URLs the command line replaced, by app. */
               config?: string
               baseUrls?: Record<string, string>
@@ -960,6 +964,7 @@ export const retestEventSchema: Schema<RetestEvent> = s.discriminatedUnion('type
     options: s.object({
       baseUrl: s.optional(s.string()),
       browserPath: s.optional(s.string()),
+      browser: s.optional(s.string()),
       config: s.optional(s.string()),
       baseUrls: s.optional(s.record(s.string())),
       timeouts: timeoutsSchema,

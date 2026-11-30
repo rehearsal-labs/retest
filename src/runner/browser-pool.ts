@@ -2,7 +2,7 @@ import type { LaunchOptions, OwnedBrowser, OutputRedactor, ProxyOptions, WebEngi
 import type { ElectronLaunchOptions, ElectronRuntime } from '../browser/electron.ts'
 import type { FirefoxLaunchOptions } from '../browser/firefox/launch.ts'
 import type { WebKitLaunchOptions } from '../browser/webkit/browser.ts'
-import type { LoadedApp, LoadedChromiumTarget, LoadedElectronTarget, LoadedFirefoxTarget, LoadedProxy, LoadedTarget, LoadedWebKitTarget } from '../config/loaded.ts'
+import type { LoadedApp, LoadedChromiumTarget, LoadedContextSettings, LoadedElectronTarget, LoadedFirefoxTarget, LoadedProxy, LoadedTarget, LoadedWebKitTarget } from '../config/loaded.ts'
 import type { Emulation } from '../protocol/emulation.ts'
 import type { TargetInfo } from '../protocol/events.ts'
 import type { Failure } from '../protocol/failures.ts'
@@ -19,14 +19,14 @@ import { ElectronLaunchError, launchElectron } from '../browser/electron.ts'
 import { ProcessLaunchError } from '../browser/chromium-process.ts'
 import { firefoxRoute } from '../browser/firefox/route.ts'
 import { BrowserError } from '../browser/browser-error.ts'
-import { emulationFor } from '../config/devices.ts'
+import { emulationFor, isDeviceName } from '../config/devices.ts'
 import { errorMessage, failure } from '../protocol/failures.ts'
 import { slug } from '../protocol/run-folder.ts'
 import { withoutCredentials } from '../protocol/url.ts'
 import { variantKey } from '../protocol/variant.ts'
 import { bounded } from './bounded.ts'
 import { abortGraceMs } from './running-test.ts'
-import { targetDriver } from './target-drivers.ts'
+import { ownDriverRefusal, targetDriver } from './target-drivers.ts'
 import { timerMs } from './timer.ts'
 
 /** Starts a browser. The runner passes its setup budget; tests pass a fake. */
@@ -48,10 +48,11 @@ export type LaunchWebKit = (options: WebKitLaunchOptions, timeoutMs: number) => 
 export type FindExecutable = (target: LoadedChromiumTarget) => Promise<{ ok: true; path: string } | { ok: false; failure: Failure }>
 
 /**
- * An app target ready for pages: its browser and what it is, what its pages emulate, and the proxy each page's
- * browser context sends its requests through.
+ * An app target ready for pages: its browser and what it is, what its pages emulate, the proxy each page's browser
+ * context sends its requests through, and the context's other settings, with each secret by name, which the run reads
+ * as it opens each page.
  */
-export type ReadyTarget = { browser: OwnedBrowser; runtime: WebRuntimeIdentity; emulation?: Emulation; proxy?: ProxyOptions }
+export type ReadyTarget = { browser: OwnedBrowser; runtime: WebRuntimeIdentity; emulation?: Emulation; proxy?: ProxyOptions; context?: LoadedContextSettings }
 
 export type Opened<T> = { ok: true; value: T } | { ok: false; failure: Failure }
 
@@ -107,7 +108,7 @@ export type BrowserPoolOptions = {
 
 type Launched = { kind: 'ready'; browser: OwnedBrowser } | { kind: 'unavailable'; failure: Failure; browser?: OwnedBrowser }
 type AppTarget =
-  | { ok: true; key: string; emulation?: Emulation; proxy?: LoadedProxy; engine?: WebEngine }
+  | { ok: true; key: string; emulation?: Emulation; proxy?: LoadedProxy; engine?: WebEngine; context?: LoadedContextSettings }
   | { ok: true; key: string; electron: LoadedElectronTarget }
   | { ok: false; failure: Failure }
 type WebTarget = LoadedChromiumTarget | LoadedFirefoxTarget | LoadedWebKitTarget
@@ -117,7 +118,7 @@ type WebTarget = LoadedChromiumTarget | LoadedFirefoxTarget | LoadedWebKitTarget
  * no browser of its own to plan.
  */
 type LaunchPlan =
-  | { ok: true; kind: 'browser'; key: string; options: LaunchOptions; launch: LaunchBrowser; build: (browser: OwnedBrowser) => string | undefined; target: WebTarget; engine?: WebEngine }
+  | { ok: true; kind: 'browser'; key: string; options: LaunchOptions; launch: LaunchBrowser; build: (browser: OwnedBrowser) => string | undefined; target: WebTarget; engine?: WebEngine; device?: NamedDevice }
   | { ok: true; kind: 'electron'; target: LoadedElectronTarget }
   | { ok: false; failure: Failure }
 type BrowserPlan = Extract<LaunchPlan, { kind: 'browser' }>
@@ -272,8 +273,9 @@ export class BrowserPool {
     if (launched?.kind !== 'ready') return { ok: false, failure: launched?.failure ?? failure('setup_failed', 'The browser was closed.') }
     const emulation = known.emulation === undefined ? {} : { emulation: known.emulation }
     const proxy = known.proxy === undefined ? {} : { proxy: known.proxy }
+    const context = known.context === undefined ? {} : { context: known.context }
     const runtime = webRuntimeIdentity(launched.browser, known.engine ?? 'chromium')
-    return { ok: true, value: { browser: launched.browser, runtime, ...emulation, ...proxy } }
+    return { ok: true, value: { browser: launched.browser, runtime, ...emulation, ...proxy, ...context } }
   }
 
   /**
@@ -358,9 +360,10 @@ export class BrowserPool {
       return { ok: false, failure: launched?.failure ?? failure('setup_failed', 'The browser was closed.') }
     }
     const { browser } = launched
-    const emulation = emulationOf(target, browser)
+    const emulation = emulationOf(plan, browser)
+    const context = contextOf(plan)
     this.#announce(app, plan, browser, instance)
-    return { ok: true, key, ...(engine === undefined ? {} : { engine }), ...(emulation === undefined ? {} : { emulation }), ...(target.proxy === undefined ? {} : { proxy: target.proxy }) }
+    return { ok: true, key, ...(engine === undefined ? {} : { engine }), ...(emulation === undefined ? {} : { emulation }), ...(target.proxy === undefined ? {} : { proxy: target.proxy }), ...(context === undefined ? {} : { context }) }
   }
 
   #planLaunch(app: LoadedApp, loaded: LoadedTarget, instance: number): Promise<LaunchPlan> {
@@ -380,6 +383,9 @@ export class BrowserPool {
     if (chosen !== undefined && !chosen.ok) return { ok: false, failure: failure('setup_failed', chosen.message) }
     if (chosen?.driver === 'playwright') return this.#planPlaywright(app, driver, instance)
     if (driver.driver === 'electron') return { ok: true, kind: 'electron', target: driver.target }
+    // Lane D5: what only the Playwright driver takes is refused by name before Retest's own driver starts anything.
+    const refused = ownDriverRefusal(app.name, driver.target)
+    if (refused !== undefined) return { ok: false, failure: refused }
     if (driver.driver === 'firefox') return this.#planFirefox(app, driver.target, instance)
     if (driver.driver === 'webkit') return this.#planWebKit(app, driver.target, instance)
     const headless = this.#options.headless && driver.target.headless
@@ -419,22 +425,29 @@ export class BrowserPool {
     const playwright = await import('../driver/playwright/index.ts')
     const engine = engineOf(driver.target)
     const headless = this.#options.headless && driver.target.headless
+    // Lane D5: Chrome and Edge start from Playwright's channels, where each installs (C-168); a Chromium target starts
+    // the program Retest's own driver would.
+    const channel = playwrightChannel(driver.target)
     let executablePath: string | undefined
-    if (driver.driver === 'chromium') {
+    if (driver.driver === 'chromium' && channel === undefined) {
       const found = await this.#chromiumExecutable(headless ? driver.target : { ...driver.target, headless })
       if (!found.ok) return found
       executablePath = found.path
-    } else {
+    } else if (driver.driver !== 'chromium') {
       executablePath = driver.target.executablePath
     }
-    const key = JSON.stringify(['playwright', engine, executablePath ?? null, headless, driver.target.emulate ?? null, instance])
+    // Lane D5: a device by name is Playwright's, its sizes winning over Retest's own table for the names both have (C-076).
+    const device = typeof driver.target.emulate === 'string' ? await namedDevice(playwright, app.name, driver.target) : undefined
+    if (device !== undefined && !device.ok) return device
+    const key = JSON.stringify(['playwright', engine, executablePath ?? channel ?? null, headless, driver.target.emulate ?? null, instance])
     const hidden = this.#options.hiddenVariables === undefined ? {} : { hiddenVariables: this.#options.hiddenVariables }
     const redacting = this.#options.redact === undefined ? {} : { redact: this.#options.redact }
     const logFile = this.#options.logFile(app.name, driver.target.name, instance)
-    const named = executablePath === undefined ? {} : { executablePath }
+    const named = executablePath === undefined ? (channel === undefined ? {} : { channel }) : { executablePath }
     const start = this.#options.launchPlaywright ?? playwright.launchPlaywright
-    // The pool's own record of the program: the one the target names, or the build of the engine Playwright starts.
-    let recorded = executablePath
+    // The pool's own record of the program: the one the target names, the channel, whose program Playwright finds only
+    // as it starts it, or the build of the engine Playwright starts.
+    let recorded = executablePath ?? channel
     if (recorded === undefined) {
       try {
         recorded = await playwright.playwrightExecutable(engine)
@@ -450,7 +463,7 @@ export class BrowserPool {
     }
     // Chromium's source revision, as the browser reported it; Firefox and WebKit report none to Playwright.
     const build = (browser: OwnedBrowser): string | undefined => (browser instanceof playwright.PlaywrightBrowser ? browser.build : undefined)
-    return { ok: true, kind: 'browser', key, options, launch, build, target: driver.target, engine }
+    return { ok: true, kind: 'browser', key, options, launch, build, target: driver.target, engine, ...(device === undefined ? {} : { device: device.value }) }
   }
 
   // A Firefox target launches the Firefox its path, the pinned build in Retest's cache or the system install names, by
@@ -673,9 +686,10 @@ export class BrowserPool {
 
   // The run's result lists each app target once, so only its first browser joins `started`; every browser is told, with
   // the build its driver read about it, never one taken from a pin.
-  #announce(app: LoadedApp, { target, build: readBuild }: BrowserPlan, browser: OwnedBrowser, instance: number): void {
+  #announce(app: LoadedApp, plan: BrowserPlan, browser: OwnedBrowser, instance: number): void {
+    const { target, build: readBuild } = plan
     const { product, version, userAgent, pid, executablePath } = browser
-    const emulation = emulationOf(target, browser)
+    const emulation = emulationOf(plan, browser)
     const device = typeof target.emulate === 'string' ? { device: target.emulate } : {}
     const proxy = target.proxy === undefined ? {} : { proxy: recordedProxy(target.proxy) }
     const described: TargetInfo = { name: target.name, ...(emulation === undefined ? {} : { emulation }), ...device, ...proxy }
@@ -694,9 +708,47 @@ function engineOf(target: WebTarget): WebEngine {
   return target.browser === 'firefox' || target.browser === 'webkit' ? target.browser : 'chromium'
 }
 
-// What a target's pages emulate in the browser that serves them, for that browser's version.
-function emulationOf(target: WebTarget, browser: OwnedBrowser): Emulation | undefined {
-  return target.emulate === undefined ? undefined : emulationFor(target.emulate, browser.version)
+// What a target's pages emulate in the browser that serves them: one of Playwright's devices on the Playwright driver,
+// and otherwise Retest's own device for that browser's version, or the target's own screen.
+function emulationOf({ target, device }: BrowserPlan, browser: OwnedBrowser): Emulation | undefined {
+  if (device !== undefined) return device.emulation
+  const { emulate } = target
+  if (emulate === undefined) return undefined
+  if (typeof emulate !== 'string') return emulationFor(emulate, browser.version)
+  // The config refuses any other name for Retest's own drivers, and the pool any other before they start.
+  if (!isDeviceName(emulate)) throw new Error(`Retest's own drivers have no device named ${JSON.stringify(emulate)}.`)
+  return emulationFor(emulate, browser.version)
+}
+
+// A target's context settings, with the screen of the Playwright device it names when it gives no screen of its own.
+function contextOf({ target, device }: BrowserPlan): LoadedContextSettings | undefined {
+  const screen = device?.screen
+  if (screen === undefined || target.context?.screen !== undefined) return target.context
+  return { ...target.context, screen }
+}
+
+/** One of Playwright's devices, as a page on the Playwright driver emulates it, by the name a target gave. */
+type NamedDevice = { readonly emulation: Emulation; readonly screen?: { readonly width: number; readonly height: number } }
+
+type DriverModule = typeof import('../driver/playwright/index.ts')
+
+// Lane D5: a device a target names, read from Playwright's table, or a setup failure that names it and the nearest names
+// Playwright has.
+async function namedDevice(playwright: DriverModule, app: string, target: WebTarget): Promise<{ ok: true; value: NamedDevice } | { ok: false; failure: Failure }> {
+  const name = typeof target.emulate === 'string' ? target.emulate : ''
+  const device = await playwright.playwrightDevice(name)
+  if (device !== undefined) return { ok: true, value: device }
+  const near = await playwright.nearDevices(name)
+  const offer = near.length === 0 ? '' : ` Playwright has ${near.map((each) => JSON.stringify(each)).join(', ')}.`
+  const message = `The target ${target.name} of the app ${app} emulates ${JSON.stringify(name)}, which is not one of Playwright's devices.${offer} Name one of them, or describe the screen with an object.`
+  return { ok: false, failure: { class: 'setup_failed', message, details: { app, target: target.name } } }
+}
+
+// Lane D5: Chrome's and Edge's channels by Playwright's names; a Chromium, Firefox or WebKit target has none.
+function playwrightChannel(target: WebTarget): string | undefined {
+  if (target.browser === 'chrome') return target.channel === 'stable' ? 'chrome' : `chrome-${target.channel}`
+  if (target.browser === 'edge') return target.channel === 'stable' ? 'msedge' : `msedge-${target.channel}`
+  return undefined
 }
 
 // The proxy's address and bypass rules as events record them; a user name or password never is.

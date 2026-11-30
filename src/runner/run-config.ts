@@ -1,7 +1,7 @@
 import type { LoadedApp, LoadedConfig, LoadedSecret, LoadedTarget } from '../config/loaded.ts'
 import type { Failure } from '../protocol/failures.ts'
 import type { Variant } from '../protocol/variant.ts'
-import type { RunApps } from './contract.ts'
+import type { RunApps, SingleBrowserName } from './contract.ts'
 import { failure } from '../protocol/failures.ts'
 import { singleAppName } from '../protocol/messages.ts'
 import { isWebUrl } from '../protocol/url.ts'
@@ -35,7 +35,7 @@ const singleTargetName = singleAppName
  * @example runConfig({ kind: 'browser', browserPath: '/usr/bin/chromium' }).ok // true
  */
 export function runConfig(apps: RunApps): RunConfigResult {
-  if (apps.kind === 'browser') return { ok: true, config: singleAppConfig(apps.browserPath, apps.baseUrl) }
+  if (apps.kind === 'browser') return { ok: true, config: singleAppConfig(apps.browserPath === undefined ? { engine: apps.browserName } : { path: apps.browserPath }, apps.baseUrl) }
   const { config, baseUrls = {} } = apps
   const problems: string[] = []
   const overridden = new Map(config.apps)
@@ -68,13 +68,12 @@ function fromLoaded(config: LoadedConfig): RunConfig {
   }
 }
 
-function singleAppConfig(browserPath?: string, baseUrl?: string): RunConfig {
-  const target: LoadedTarget = {
-    name: singleTargetName,
-    browser: 'chromium',
-    headless: true,
-    ...(browserPath === undefined ? {} : { executablePath: browserPath }),
-  }
+// The browser is a Chromium at its path, or an engine `--browser` named, which runs as a target of that engine that
+// names no program.
+function singleAppConfig(browser?: { readonly path: string } | { readonly engine: SingleBrowserName }, baseUrl?: string): RunConfig {
+  const target: LoadedTarget = browser !== undefined && 'engine' in browser
+    ? { name: singleTargetName, browser: browser.engine, headless: true }
+    : { name: singleTargetName, browser: 'chromium', headless: true, ...(browser === undefined ? {} : { executablePath: browser.path }) }
   const app: LoadedApp = { name: singleAppName, ...(baseUrl === undefined ? {} : { baseUrl }), targets: new Map([[target.name, target]]) }
   return { apps: new Map([[app.name, app]]), defaultApp: app.name, runs: [], secrets: new Map(), variants: false }
 }

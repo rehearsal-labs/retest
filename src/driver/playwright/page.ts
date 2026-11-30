@@ -22,6 +22,7 @@ import { describeOptionChoice, describeOptionChoices } from '../../protocol/opti
 import { secretPlaceholder } from '../../protocol/secret.ts'
 import { shorten } from '../../protocol/text.ts'
 import { click, notBuiltAction } from './actions.ts'
+import { browsersContextOptions, browsersOpenFailure, browsersRefusal, setViewportSize } from './browsers-context.ts'
 import { Call } from './call.ts'
 import { frameSource, observeLayout, screenshot, takePicture } from './capture.ts'
 import { connectionEnded, failureFromPlaywright } from './errors.ts'
@@ -42,8 +43,10 @@ import { fillSecret, isSecretFill } from './secrets.ts'
 
 /** How the browser opens a page of this driver: each lane's refusals and context options, and this class. */
 export const pageOpener: PageOpener = {
-  refusal: (options, where) => runtimeRefusal(options, where.engine) ?? networkRefusal(options, where),
-  contextOptions: (options) => ({ ...contextOptionsFor(options), ...eventContextOptions(options), ...networkContextOptions(options) }),
+  refusal: (options, where) => runtimeRefusal(options, where.engine) ?? networkRefusal(options, where) ?? browsersRefusal(options, where.engine),
+  contextOptions: (options) => ({ ...contextOptionsFor(options), ...eventContextOptions(options), ...networkContextOptions(options), ...browsersContextOptions(options) }),
+  // Lane D5: a context the browser would not open for one of the page's settings says which.
+  openFailure: (error, options, engine) => browsersOpenFailure(error, options.context, engine),
   open: (opened) => new PlaywrightPage(opened),
 }
 
@@ -159,6 +162,11 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
 
   captureState(timeoutMs: number): Promise<StorageState> {
     return captureState(this.#session, timeoutMs)
+  }
+
+  /** Lane D5: the viewport's width and height, changed on the open page. */
+  setViewportSize(size: { readonly width: number; readonly height: number }, timeoutMs: number, signal?: AbortSignal): Promise<CommandResult> {
+    return setViewportSize(this.#session, size, timeoutMs, signal)
   }
 
   takePicture(request: PictureRequest, timeoutMs: number, signal?: AbortSignal): Promise<TakenPicture> {

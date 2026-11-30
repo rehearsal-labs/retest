@@ -65,6 +65,8 @@ export type PageCommand =
   | { kind: 'nativeAlert'; operation: 'accept' | 'dismiss'; button?: string }
   /** Closes a page the app opened, running its `beforeunload` handlers, and waits for it to go. */
   | { kind: 'close' }
+  /** Changes the size of the open page's viewport, in CSS pixels, as Playwright's `page.setViewportSize` does. */
+  | { kind: 'setViewportSize'; width: number; height: number }
   | { kind: 'observe'; locator: LocatorRecipe; after?: ObserveAfter; check?: true }
   | { kind: 'observePage'; after?: ObserveAfter; check?: true }
   | { kind: 'observeLayout'; locator?: LocatorRecipe; other?: LocatorRecipe; words?: true; after?: ObserveAfter; check?: true }
@@ -147,7 +149,7 @@ export type PageObservation = { url: string | null; title: string | null; cut?: 
  */
 export type CommandResult =
   | { ok: true; kind: NavigationKind; url: string; page?: PageFacts }
-  | { ok: true; kind: 'fill' | 'click' | 'tap' | 'hover' | 'press' | 'scroll' | 'swipe' | 'nativeKeyboard' | 'nativeAlert'; page?: PageFacts }
+  | { ok: true; kind: 'fill' | 'click' | 'tap' | 'hover' | 'press' | 'scroll' | 'swipe' | 'nativeKeyboard' | 'nativeAlert' | 'setViewportSize'; page?: PageFacts }
   | { ok: true; kind: 'select'; changed: boolean; page?: PageFacts }
   | { ok: true; kind: 'check' | 'uncheck'; changed: boolean; via?: 'label'; page?: PageFacts }
   /** The page closed, so it names no page. */
@@ -224,6 +226,7 @@ export const pageCommandSchema: Schema<PageCommand> = s.discriminatedUnion('kind
   s.object({ kind: s.literal('nativeKeyboard'), operation: s.enum(['dismiss', 'dismissFirstRunCard', 'wait']) }),
   s.object({ kind: s.literal('nativeAlert'), operation: s.enum(['accept', 'dismiss']), button: s.optional(s.string()) }),
   s.object({ kind: s.literal('close') }),
+  s.object({ kind: s.literal('setViewportSize'), width: s.number({ integer: true, min: 1 }), height: s.number({ integer: true, min: 1 }) }),
   s.object({ kind: s.literal('observe'), locator: locatorRecipeSchema, after, check: s.optional(s.literal(true)) }),
   s.object({ kind: s.literal('observePage'), after, check: s.optional(s.literal(true)) }),
   s.object({
@@ -265,6 +268,7 @@ export const actionKindSchema: Schema<ActionKind> = s.enum([
   'setInputFiles',
   'setChooserFiles',
   'dragTo',
+  'setViewportSize',
 ])
 
 export const observationSchema: Schema<Observation> = s.object({
@@ -293,7 +297,7 @@ const page = s.optional(pageFactsSchema)
 
 export const commandResultSchema: Schema<CommandResult> = s.union([
   s.object({ ok: s.literal(true), kind: s.enum(['goto', 'reload', 'goBack', 'goForward']), url: s.string(), page }),
-  s.object({ ok: s.literal(true), kind: s.enum(['fill', 'click', 'tap', 'hover', 'press', 'scroll', 'swipe', 'nativeKeyboard', 'nativeAlert']), page }),
+  s.object({ ok: s.literal(true), kind: s.enum(['fill', 'click', 'tap', 'hover', 'press', 'scroll', 'swipe', 'nativeKeyboard', 'nativeAlert', 'setViewportSize']), page }),
   s.object({ ok: s.literal(true), kind: s.literal('select'), changed: s.boolean(), page }),
   s.object({ ok: s.literal(true), kind: s.enum(['check', 'uncheck']), changed: s.boolean(), via: s.optional(s.literal('label')), page }),
   s.object({ ok: s.literal(true), kind: s.literal('close'), page }),
@@ -390,6 +394,8 @@ export function describeCommand(command: PageCommand): string {
       return `page.alert.${command.operation}(${command.button === undefined ? '' : stringLiteral(command.button)})`
     case 'close':
       return 'page.close()'
+    case 'setViewportSize':
+      return `page.setViewportSize({ width: ${command.width}, height: ${command.height} })`
     case 'observe':
       return `a look at ${describeLocator(command.locator)}`
     case 'observePage':

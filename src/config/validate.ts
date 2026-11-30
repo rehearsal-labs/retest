@@ -13,6 +13,7 @@ import { maxTimeout, partialTimeoutsSchema } from '../protocol/timeouts.ts'
 import { variantKey } from '../protocol/variant.ts'
 import { configKey, Problems } from './problems.ts'
 import { readApps } from './read-apps.ts'
+import { checkContextSecrets } from './read-context.ts'
 import { readEvaluation } from './read-evaluation.ts'
 import { readInboxes } from './read-inboxes.ts'
 import { readPixels, readRecording } from './read-recording.ts'
@@ -53,6 +54,7 @@ function readConfig(value: unknown, file: string, problems: Problems): LoadedCon
   const defaultApp = readDefaultApp(value['defaultApp'], declaredApps, problems)
   const runs = readRuns(value['runs'], { declaredApps, apps, problems })
   const secrets = readSecrets(value['secrets'], value['secretOrigins'], problems, secretDestinations(apps))
+  checkContextSecrets(apps, value['apps'], secrets, problems)
   const inboxes = readInboxes(value['inboxes'], problems)
   if (value['testIds'] !== undefined) problems.check(testIdsSchema, value['testIds'], ['testIds'])
   const tags = readNames(value['tags'], ['tags'], problems)

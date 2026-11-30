@@ -610,6 +610,7 @@ export class RunningTest {
     }
     if (command.kind === 'close') return this.#popups.close(message.app, message.location, () => page.execute(command, timeoutMs, stop.signal, commandToken))
     if (command.kind === 'observeScreenshot') return this.#takePicture(message, command, timeoutMs, stop.signal)
+    if (command.kind === 'setViewportSize') return resizeViewport(message.app, page, command, { timeoutMs, signal: stop.signal })
     if (command.kind === 'swipe' || command.kind === 'nativeKeyboard' || command.kind === 'nativeAlert') return page instanceof NativePageAdapter ? page.execute(command, timeoutMs, stop.signal) : { ok: false, failure: failure('unsupported', `${command.kind} needs a native app session.`) }
     if (command.kind === 'goto') {
       // A link from an inbox opens only once its origin is one it may open on; the page is given the address alone.
@@ -1188,6 +1189,17 @@ function stampOf(stepId: string | undefined, location: SourceLocation | undefine
 function openedDocument(result: Extract<CommandResult, { url: string }>): PageDocument {
   const title = result.page?.title
   return title === undefined ? { url: result.url } : { url: result.url, title }
+}
+
+// A page changes its viewport's size only on a driver that can: the Playwright driver's pages. A native app has no
+// viewport, and a page of Retest's own drivers keeps the size it opened with, so each says so by name and sends nothing.
+function resizeViewport(app: string, page: OwnedPage, command: Extract<PageCommand, { kind: 'setViewportSize' }>, call: { timeoutMs: number; signal: AbortSignal }): Promise<CommandResult> {
+  const size = { width: command.width, height: command.height }
+  if (page.setViewportSize !== undefined) return page.setViewportSize(size, call.timeoutMs, call.signal)
+  const message = page instanceof NativePageAdapter
+    ? `${app} is a native app, which has no viewport to resize, so Retest sent nothing.`
+    : `Could not run ${describeCommand(command)}: Retest's own drivers keep the size a page opened with. Run on the Playwright driver with RETEST_DRIVER=playwright, or give the target a viewport.`
+  return Promise.resolve({ ok: false, failure: { class: 'unsupported', message, details: { capability: 'setViewportSize', inputSent: false } } })
 }
 
 // What the test process's own checks refuse, which the parent refuses again before the page sees the command.

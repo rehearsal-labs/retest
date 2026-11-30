@@ -4,6 +4,7 @@ import type { StorageState, StoredCookie } from '../../protocol/storage-state.ts
 import type { BrowserContextOptions } from './library.ts'
 import type { PageSession } from './session.ts'
 import { BrowserError } from '../../browser/browser-error.ts'
+import { playwrightDatabases, storedDatabases } from './browsers-state.ts'
 import { Call } from './call.ts'
 import { connectionEnded, failureFromPlaywright } from './errors.ts'
 
@@ -36,9 +37,9 @@ export function contextRefusal(options: NewPageOptions, engine: WebEngine): Fail
 }
 
 /**
- * Reads the context's cookies, and the localStorage of each origin the page visited, within `timeoutMs`, sending the
- * site no request. What it returns holds session cookies: the caller keeps it in the run folder's states and nowhere
- * else. A page already lost fails as a lost session, having read nothing.
+ * Reads the context's cookies, and the localStorage and IndexedDB of each origin the page visited, within `timeoutMs`,
+ * sending the site no request. What it returns holds session cookies: the caller keeps it in the run folder's states and
+ * nowhere else. A page already lost fails as a lost session, having read nothing.
  */
 export async function captureState(session: PageSession, timeoutMs: number): Promise<StorageState> {
   const command = 'save the sign-in state'
@@ -46,10 +47,14 @@ export async function captureState(session: PageSession, timeoutMs: number): Pro
   if (lost !== undefined) throw new BrowserError(connectionEnded(command, false, lost))
   const call = new Call({ timeoutMs })
   try {
-    const saved = await call.within(session.context.storageState())
+    // Lane D5: IndexedDB with the rest (C-084).
+    const saved = await call.within(session.context.storageState({ indexedDB: true }))
     return {
       cookies: saved.cookies.map(storedCookie),
-      origins: saved.origins.map(({ origin, localStorage }) => ({ origin, localStorage: localStorage.map(({ name, value }) => ({ name, value })) })),
+      origins: saved.origins.map((stored) => {
+        const databases = storedDatabases(stored)
+        return { origin: stored.origin, localStorage: stored.localStorage.map(({ name, value }) => ({ name, value })), ...(databases === undefined ? {} : { indexedDB: databases }) }
+      }),
     }
   } catch (error) {
     throw new BrowserError(failureFromPlaywright(error, { command, timeoutMs, inputSent: false, lost: session.lost() }), { cause: error })
@@ -92,8 +97,15 @@ function stateRefusal(state: StorageState | undefined): Failure | undefined {
 function playwrightState(state: StorageState): PlaywrightState {
   return {
     cookies: state.cookies.flatMap((cookie): PlaywrightCookie[] => (cookie.sameSite === undefined ? [] : [{ ...cookie, sameSite: cookie.sameSite }])),
-    origins: state.origins.map(({ origin, localStorage }) => ({ origin, localStorage: localStorage.map(({ name, value }) => ({ name, value })) })),
+    origins: state.origins.map(playwrightOrigin),
   }
+}
+
+// Lane D5: an origin's IndexedDB goes back beside its localStorage. Playwright's types leave it out of a state, though
+// Playwright restores it, so the origin is built whole first and handed over as the narrower type.
+function playwrightOrigin({ origin, localStorage, indexedDB }: StorageState['origins'][number]): PlaywrightState['origins'][number] {
+  const restored = { origin, localStorage: localStorage.map(({ name, value }) => ({ name, value })), ...(indexedDB === undefined ? {} : { indexedDB: playwrightDatabases(indexedDB) }) }
+  return restored
 }
 
 // A cookie as Retest's saved state keeps it: the fields its schema knows, and nothing else Playwright reports.

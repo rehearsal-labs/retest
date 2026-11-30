@@ -163,6 +163,12 @@ export class AppPage implements Page<true> {
     return this.#run.action(this.#app, { kind: 'close' }, this.#run.location(), options)
   }
 
+  setViewportSize(size: unknown, options?: unknown): Promise<void> {
+    const location = this.#run.location()
+    const { width, height } = readViewportSize(size, this.#run)
+    return this.#run.action(this.#app, { kind: 'setViewportSize', width, height }, location, options)
+  }
+
   route(pattern: unknown, answer: unknown): Promise<void> {
     return route({ run: this.#run, app: this.#app }, pattern, answer)
   }
@@ -541,4 +547,24 @@ function stepRecipe(step: Record<string, unknown>, written: Record<string, unkno
 function definedOptions(options: Record<string, unknown>): Record<string, unknown> | undefined {
   const given = Object.entries(options).filter(([, value]) => value !== undefined)
   return given.length === 0 ? undefined : Object.fromEntries(given)
+}
+
+// What a test may change on an open page: its width and height alone. A pixel ratio, a touch screen and a phone's
+// layout belong to the page as it opens, so each is refused by its own name.
+const openingOnly: Readonly<Record<string, string>> = { deviceScaleFactor: 'a pixel ratio', isMobile: "a phone's layout", hasTouch: 'a touch screen' }
+
+function readViewportSize(size: unknown, run: TestRun): { width: number; height: number } {
+  if (!isPlainObject(size)) throw misuse(`setViewportSize() takes { width, height } in CSS pixels, received ${formatValue(size)}.`, run)
+  for (const key of Object.keys(size)) {
+    const named = Object.hasOwn(openingOnly, key) ? openingOnly[key] : undefined
+    if (named !== undefined) throw misuse(`setViewportSize() changes the width and height alone, and ${key} sets ${named}, which a page takes as it opens. Set emulate on the target instead.`, run)
+    if (key !== 'width' && key !== 'height') throw misuse(`setViewportSize() takes { width, height } alone, received the key ${JSON.stringify(key)}.`, run)
+  }
+  const { width, height } = size
+  if (!isPixels(width) || !isPixels(height)) throw misuse(`setViewportSize() takes a width and a height in whole CSS pixels from 1, received ${formatValue(size)}.`, run)
+  return { width, height }
+}
+
+function isPixels(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1
 }
