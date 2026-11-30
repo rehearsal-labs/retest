@@ -4,7 +4,6 @@ import type { NewPageOptions, WebRuntime, WebRuntimeIdentity, WebSession } from 
 import type { SessionFacts } from './launch.ts'
 import type { FirefoxProcess } from './process.ts'
 import type { FirefoxRoute } from './route.ts'
-import type { Emulation } from '../../protocol/emulation.ts'
 import type { Failure } from '../../protocol/failures.ts'
 import { join } from 'node:path'
 import { Deadline } from '../../protocol/deadline.ts'
