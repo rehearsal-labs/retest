@@ -197,7 +197,9 @@ export function prepareSocketFolder(folders: readonly string[]): SocketFolder {
   const last = folders.length - 1
   for (const [index, folder] of folders.entries()) {
     // Playwright tries the next folder when it cannot use this one; Retest does the same.
-    if (Buffer.byteLength(folder) + shortestSocketName > socketPathMax && index < last) continue
+    const tooLong = Buffer.byteLength(folder) + shortestSocketName > socketPathMax
+    if (tooLong && index < last) continue
+    if (tooLong) return { ok: false, problem: `the folder ${folder} is too long for a socket's path` }
     const made = makeFolder(folder)
     if (made !== undefined && index < last) continue
     if (made !== undefined) return { ok: false, problem: made }
@@ -267,7 +269,7 @@ function ownersProblem(folder: string, me: number | undefined): string | undefin
 export async function bindPrivately(browser: Pick<Browser, 'bind'>, folders: () => string[] = () => socketFolders(process.env, process.platform, tmpdir())): Promise<string> {
   const bound = await outsideLaunches(async (): Promise<{ ok: true; endpoint: string } | { ok: false; problem: string }> => {
     const prepared = prepareSocketFolder(folders())
-    if (!prepared.ok) return { ok: false, problem: `Retest shared nothing: ${prepared.problem}. Set XDG_RUNTIME_DIR to a folder only you can open.` }
+    if (!prepared.ok) return { ok: false, problem: `Retest shared nothing: ${prepared.problem}. Set XDG_RUNTIME_DIR to a short folder only you can open.` }
     try {
       return { ok: true, endpoint: (await browser.bind('retest-raw')).endpoint }
     } catch (error) {

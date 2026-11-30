@@ -393,6 +393,7 @@ describe("the folder of a shared browser's socket (review of phases C and D, fin
     assert.deepEqual(prepareSocketFolder([join(parent, 'file', 'playwright', 'browser'), fallback]), { ok: true, folder: fallback }, 'a folder that cannot be made')
     const long = join(parent, 'x'.repeat(90), 'browser')
     assert.deepEqual(prepareSocketFolder([long, fallback]), { ok: true, folder: fallback }, 'a folder too long for a socket')
+    assert.deepEqual(prepareSocketFolder([long]), { ok: false, problem: `the folder ${long} is too long for a socket's path` }, 'the last one too long is refused in words of its own')
     assert.equal(existsSync(long), false)
     const open = join(parent, 'open')
     mkdirSync(open)
@@ -437,7 +438,7 @@ describe("the folder of a shared browser's socket (review of phases C and D, fin
         return { endpoint: '/socket' }
       },
     }
-    await assert.rejects(bindPrivately(fake, () => [join(open, 'pw-abc', 'browser')]), { message: `Retest shared nothing: another user can change ${realpathSync(open)}, which holds the folder of the browser's socket. Set XDG_RUNTIME_DIR to a folder only you can open.` })
+    await assert.rejects(bindPrivately(fake, () => [join(open, 'pw-abc', 'browser')]), { message: `Retest shared nothing: another user can change ${realpathSync(open)}, which holds the folder of the browser's socket. Set XDG_RUNTIME_DIR to a short folder only you can open.` })
     assert.equal(bound, false)
   })
 })
