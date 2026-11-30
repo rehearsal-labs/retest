@@ -22,6 +22,7 @@ export type {
   Download,
   ElectronPage,
   FileChooser,
+  BrowserContext,
   FilePayload,
   Finders,
   Frame,
@@ -43,6 +44,8 @@ export type {
   ScrollDelta,
   SwipeDirection,
   TextOptions,
+  UnrouteAllOptions,
+  WaitedEvent,
 } from './api/page.ts'
 export { secret } from './api/secret.ts'
 export type { Secret } from './api/secret.ts'

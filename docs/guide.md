@@ -1161,6 +1161,43 @@ A dialog nothing waited for is answered by Retest at once, so the page stays usa
 - A popup is not recorded, and its console and network are not captured: those cover the pages the test began with. Its diagnostics are `unavailable`, "popups are not captured". In a run that records its app, it has a recording that never began, whose gap says the same, so the attempt's evidence is partial, never complete.
 - A test that is stopped or ends stops its waits for a dialog or a popup. A popup that opens after that is closed, and is no page of the test.
 
+#### Waiting before the action: `page.waitForEvent()`
+
+On the Playwright driver (`RETEST_DRIVER=playwright`), a test can start waiting for a dialog, a popup, a file picker or a download before the action that opens it, as Playwright's `page.waitForEvent()` does:
+
+```ts
+// A dialog: start the click, take the dialog, answer it, then let the click end.
+const shown = page.waitForEvent('dialog')
+const deleting = page.getByRole('button', { name: 'Delete' }).click()
+const dialog = await shown
+await dialog.accept()
+await deleting
+
+// A popup, a file picker or a download: wait, act, then take it.
+const opened = page.waitForEvent('popup')
+await page.getByRole('link', { name: 'Terms' }).click()
+const terms = await opened
+
+const [help] = await Promise.all([page.waitForEvent('popup'), page.getByRole('button', { name: 'Open help' }).click()])
+const picking = page.waitForEvent('filechooser')
+await page.getByRole('button', { name: 'Upload' }).click()
+await (await picking).setFiles('./fixtures/report.pdf')
+const downloading = page.waitForEvent('download')
+await page.getByRole('link', { name: 'Export CSV' }).click()
+const download = await downloading
+```
+
+- It takes `'dialog'`, `'popup'`, `'filechooser'` or `'download'`, and gives what `page.dialog()`, `page.popup()`, `page.fileChooser()` and `page.download()` give. Any other of Playwright's page events fails `unsupported` by name: they come with raw Playwright access.
+- Retest arms the page the moment the wait is set up. The wait holds no app, so the action after it is no second command, and `Promise.all` with the action works.
+- The wait lasts the action budget, or a shorter `{ timeout }`, from the moment it is set up. No dialog, page, picker or download in that time fails `timeout`.
+- A dialog holds the page, so the click that opened it is still running when the wait gives the dialog. Start the click without awaiting it, answer the dialog, then await the click. `dialog.accept()` and `dialog.dismiss()` resolve once the action that was running is over too. Awaiting the click first waits for the dialog the test holds, and the click fails `timeout`, naming the dialog.
+- A wait the test never awaits fails `not_awaited`: "page.waitForEvent('dialog') on line 7 was never awaited. Add await before it."
+- It takes no predicate, as a function or as `{ predicate }`, and fails `usage` with rule R6 for one: the next one the page opens is handed over, and a check on the page decides the test.
+- A wait for one thing is no wait for another. A dialog or a file picker nothing waited for fails the action that opened it, as above (R8), whatever else the test waits for.
+- `page.on()`, `page.once()` and `page.off()` fail `unsupported` with rule R8: a listener in the test's process could answer a dialog or a file picker with no failure. They come with raw Playwright access.
+
+On Retest's own drivers, `page.waitForEvent()` fails `unsupported` by name, and says which wrapping form to write instead: "page.waitForEvent('dialog') runs on the Playwright driver, and this page runs on Retest's own driver. Wrap the action that opens it instead: page.dialog(() => button.click())."
+
 Each dialog that closed writes a `dialog` event: its kind in `dialog`, its text in `message`, cut to 300 code units, `answer` (`accepted` or `dismissed`), and `by`, `test` or `retest`. A prompt accepted with text adds `typed`, the count of its characters, never the text. Opening a popup writes `popup.opened`: `session` names the page that opened it, `popup` the popup's app, `popupSessionId` its session, and `url` and `title` its first page. A first page that sends the browser on before its title can be read has no title. `inspect --test` and the HTML report show both among the steps, and name the app of every row in a test that was given a popup, so a popup's steps read as its own.
 
 On Firefox and WebKit, `page.popup()` and `close()` work as above, and `page.dialog()` fails `unsupported`, naming the engine: a dialog holds the page, and a popup's `beforeunload` dialog fails its `close()` by name. On WebKit, a dialog a popup nothing waited for shows is not answered, and holds the pages of its web process. [Firefox](compatibility/firefox.md) and [WebKit](compatibility/webkit.md) say how. An Electron app's window hands its dialogs over as a Chrome page does, and `page.popup()` gives it the windows the app opens, from a window's document or from the app's main process, with the differences [Windows the app opens](#windows-the-app-opens) names: a window the main process makes is given by when it opened, and one window of an app waits at a time. Dialogs and popups were run on Chrome on macOS, dialogs and popups on Electron 44.5.1 on macOS, and popups on Firefox 158.0.1 and WebKit build 2359 on macOS on Apple silicon.
@@ -1808,6 +1845,31 @@ Each `page.route()` and `page.unroute()` writes a `route` event at its line: `op
 In the diagnostics, a response a route gave, or a request it refused, is recorded as any other, with `mocked: true` and the route's pattern in `route`. Each hop of a redirect is marked on its own: a 3xx a route gave is marked, and the page it leads to is not, unless a route answers that too. A request whose answer Chrome refused adds Chrome's reason in `routeRefused`. The HTML report's network section writes "mocked by page.route('**/api/tasks')" under it.
 
 On Firefox and WebKit, `page.route()` and `page.unroute()` fail `unsupported`, naming the engine. On an Electron app's page they are a type error, and its window refuses them by name. Routes were run on Chrome on macOS.
+
+### Routes on the Playwright driver
+
+On the Playwright driver (`RETEST_DRIVER=playwright`), routes follow Playwright's rules on Chromium, Firefox and WebKit, and a page's browser context takes routes too:
+
+```ts
+await page.route('/api/tasks', { contentType: 'application/json', body: '[]' }) // read against the app's base URL
+await page.route('**/api/{tasks,users}', { status: 404 })
+await page.route(new URLPattern({ pathname: '/api/tasks/:id' }), { status: 404 })
+await page.context().route('/terms', { contentType: 'text/html', body: '<h1>Terms</h1>' }) // answers popups too
+await page.unrouteAll()
+await page.context().unrouteAll()
+```
+
+- A glob follows Playwright's rules: `*` matches any run without a `/`, `**` any run, `**/` after a `/` nothing or whole path segments, `{a,b}` either word, and `\` makes the next character itself. A glob that starts with neither `*` nor a scheme is read against the app's base URL, so `/api/tasks` matches only that address and `?` marks its query. An empty glob matches every request. A glob with its braces out of order fails `usage`.
+- A `URLPattern` is matched by its parts, case and all. It crosses to the browser's process as its parts, so an `ignoreCase` given when it was made is not carried. `unroute()` takes away a route whose pattern has the same parts.
+- `status` is any whole number. A status the browser will not take fails the request in the route's place, as above.
+- `page.context().route()` answers every page of the app's browser context: the page, and every popup it and its popups open, the popup's first document included. A page's own routes answer only that page and its frames, never a popup, which has routes of its own. A request both match is answered by the page's route. Within each, a later route answers before an earlier one.
+- `page.unrouteAll()` and `page.context().unrouteAll()` take every route of the page or of the context away. With none, they pass. They take Playwright's `behavior`, which changes nothing: Retest's routes answer with data, so no handler of theirs is still running when they go.
+- A secret is never typed into a document a route served, of the page or of its context, a popup's first document included (R1). The fill fails `not_actionable`: "Could not fill getByLabel('Password') with {{password}}: the page shows a made-up response, and Retest never types {{password}} into one. Retest did not type it."
+- While any page of a context has a route of the context, Playwright answers none of the context's requests from the browser's cache, as it does for any context that routes.
+- Each change writes a `route` event, with `scope: 'context'` for a route of the context, and `operation: 'removeAll'` for `unrouteAll()`, which takes no pattern. The report writes `context.route('/terms') answers 200, text/html, 14 bytes` and `context.unrouteAll() removed 1 route`.
+- In the diagnostics, a hop a route of the context answered or refused adds `routeScope: 'context'` beside `mocked` and `route`, and the HTML report's network section writes "mocked by context.route('/terms')". A popup's own requests are not captured, as before.
+
+On Retest's own drivers, nothing of this changes: a glob is a whole address, `status` runs from 200 to 599, and a popup shares the routes of the page that opened it. `page.context().route()`, `unrouteAll()` and a `URLPattern` fail `unsupported` by name there: "context.route() runs on the Playwright driver, and this page runs on Retest's own driver. Use page.route() on each page instead." The checks a glob and a status get there now come from Retest's process that drives the browser, after the call is made, with the same class and words as before.
 
 ## Native diagnostics and screenshot checks
 

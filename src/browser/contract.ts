@@ -16,7 +16,7 @@ import type { PictureRequest, TakenPicture } from './screenshot.ts'
 import type { DialogArming, DialogReply, UnwaitedDialog } from './dialogs.ts'
 import type { PopupArming, PopupWaitOptions } from './popups.ts'
 import type { RouteRefusal, RouteRemoval } from './routes.ts'
-import type { RouteAnswerRecord, RoutePattern } from '../protocol/routes.ts'
+import type { RouteAnswerRecord, RoutePattern, RouteScope } from '../protocol/routes.ts'
 
 export type { Emulation } from '../protocol/emulation.ts'
 export type { TextQuery } from '../protocol/host-check.ts'
@@ -391,6 +391,25 @@ export interface OwnedPage extends NavigationCapability, StorageStateCapability 
   removeRoute?(pattern: RoutePattern, timeoutMs: number): Promise<RouteRemoval>
   /** Tells of each request a route matched whose answer Chrome refused, which the page failed in its place. */
   onRouteRefused?(listener: (refusal: RouteRefusal) => void): () => void
+  /**
+   * Routes by Playwright's rules, a capability of the Playwright driver (C-041, C-042): adds a route of this page, or with
+   * `scope` 'context' of its browser context, which answers every page of the context, the popups it opens included,
+   * after a page's own routes. A glob follows Playwright's rules, and one that starts with neither `*` nor a scheme is
+   * read against the page's base address; a regular expression and a URL pattern are taken too. On a page without it,
+   * the runner gives `addRoute` what it takes and refuses the rest by name.
+   */
+  addRouteIn?(scope: RouteScope, pattern: RoutePattern, answer: RouteAnswerRecord, timeoutMs: number): Promise<RequestResult>
+  /**
+   * Removes the routes of `scope` added with `pattern`, or every route of `scope` when `pattern` is undefined, within
+   * `timeoutMs`, and says how many went.
+   */
+  removeRoutesIn?(scope: RouteScope, pattern: RoutePattern | undefined, timeoutMs: number): Promise<RouteRemoval>
+  /**
+   * Waits set up before their action, as `page.waitForEvent()` sets them up, a capability of the Playwright driver
+   * (C-032): the page arms for its next dialog, popup, file picker or download the moment such a wait arrives, before
+   * the command that opens it. A page without it is refused such a wait by name.
+   */
+  readonly waitsForEvents?: true
   /**
    * The viewport's size, changed on the open page within `timeoutMs`, a capability of the Playwright driver's pages:
    * the width and height alone, as Playwright changes them; the pixel ratio and a mobile layout stay as the page opened

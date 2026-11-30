@@ -49,6 +49,7 @@ import { screenshotRequestProblem } from '../protocol/screenshot.ts'
 import { scrollProblem } from '../protocol/scroll-delta.ts'
 import { describeExit } from '../shared/process-exit.ts'
 import { bounded } from './bounded.ts'
+import { eventWaitRefused } from './event-waits.ts'
 import { cleanedLook, pageFields, ServedObservations } from './observations.ts'
 import { isOurs } from './outcome.ts'
 import { PageNavigations } from './page-navigations.ts'
@@ -1141,6 +1142,12 @@ export class RunningTest {
     const answer = (sent: FilesAnswer): void => process.send({ type: 'files-result', id, answer: sent.ok ? sent : { ok: false, failure: this.#options.redactor?.redactFailure(sent.failure) ?? sent.failure } })
     const refusal = this.#report === undefined ? this.#revocation : failure('usage', 'No test is running, so Retest waited for nothing.')
     if (refusal !== undefined) return answer({ ok: false, failure: withLocation(refusal, location) })
+    // A wait set up before its action is the Playwright driver's; Retest's own drivers refuse it by name (C-032).
+    if (request.kind !== 'saved' && request.waitForEvent === true && this.#options.pages.get(request.app)?.waitsForEvents !== true) {
+      const refused = withLocation(eventWaitRefused(request.kind === 'chooser' ? 'filechooser' : 'download'), location)
+      this.#observed.push(refused)
+      return answer({ ok: false, failure: refused })
+    }
     if (files === undefined) {
       const unkept = withLocation(failure('unsupported', 'This run keeps no files, so Retest waited for nothing.'), location)
       this.#observed.push(unkept)
@@ -1149,7 +1156,7 @@ export class RunningTest {
     const stop = new AbortController()
     this.#filesRequests.set(id, stop)
     const timeoutMs = this.#deadline === undefined ? message.timeoutMs : smallestBudget(message.timeoutMs, this.#deadline.remainingMs)
-    const budget = { timeoutMs, signal: stop.signal, stepId: message.stepId, location }
+    const budget = { timeoutMs, signal: stop.signal, stepId: message.stepId, location, waitForEvent: request.kind !== 'saved' && request.waitForEvent === true }
     const waiting = request.kind === 'chooser' ? files.chooser(request.app, budget) : request.kind === 'download' ? files.download(request.app, budget) : files.saved(request.download, budget)
     const broken = (error: unknown): FilesAnswer => ({ ok: false, failure: failure('session_lost', `The browser call failed: ${errorMessage(error)}`) })
     void waiting.then(undefined, broken).then((settled) => {

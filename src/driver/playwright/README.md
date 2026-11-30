@@ -19,7 +19,7 @@ Eight lanes fill the driver at once. Each lane changes its own file and nothing 
 | `finders.ts`, `finders-*.ts` | B1 looks and finders | How a recipe's step becomes a Playwright finder (`stepFinder`), frames (`frameScope`, `enterFrames`), shadow roots, whole-text matching (R9), the looks: `observe`, `observePage`, `readLook`, the look engine (`finders-engine.ts`), the change count a look waits on (`waitAfter`), and element identity (`readElements`, `dispatchPinned`). |
 | `actions.ts` | B2 actions | `click`, `tap`, `hover`, `fill` of plain text, `check` and `uncheck`, the look for one match before an action (`awaitOneMatch`), and the hand-over every action shares (`deliver`). Beside it: `actions-keys.ts` (`press`, `select`), `actions-scroll.ts`, `actions-drag.ts`, `actions-files.ts` (`setInputFiles`), `actions-failures.ts` (the failures' words), and `actions-world.ts` (reads apart from the page's scripts). |
 | `page-events.ts` | B3 what the page opens | `armDialog`, `answerDialog`, `onUnwaitedDialog`, `armPopup`, `files` (file pickers and downloads), `setChooserFiles`, `close`, and the context's download setting (`eventContextOptions`). |
-| `network.ts` | B4 network and records | `addRoute`, `removeRoute`, `onRouteRefused`, `collectDiagnostics`, the proxy (`networkContextOptions`, `throughProxy`), and the page session's `madeUpDocument`, which lane B6 reads. Beside it: `network-routes.ts` (routes, and which documents a route served) and `network-records.ts` (the console and network records). |
+| `network.ts` | B4 network and records, D4 routes of a context | `addRoute`, `removeRoute`, `addRouteIn`, `removeRoutesIn`, `onRouteRefused`, `collectDiagnostics`, the proxy (`networkContextOptions`, `throughProxy`), and the page session's `madeUpDocument`, which lane B6 reads. Beside it: `network-routes.ts` (the routes of a page or a context, and which documents a route served), `network-patterns.ts` (Playwright's own pattern rules) and `network-records.ts` (the console and network records). |
 | `capture.ts` | B5 pictures and layout | `screenshot`, `takePicture`, `observeLayout`. Live frames (`frameSource`) are added to the page class once they are built. |
 | `secrets.ts` | B6 secrets | A `fill` that carries a secret or is bound to origins (`isSecretFill`, `fillSecret`). |
 | `guard.ts`, `guard-source.ts` | B6 secrets | The guard on input (R7) every lane that sends input calls: `guardedInput`, and the page source it runs. |
@@ -188,15 +188,24 @@ The actions lane's own rules, beside the conventions above:
 
 ### Network and records (lane B4)
 
-Routes are Playwright's `page.route`, with one matcher that asks Retest's own table, so Retest's pattern rules hold and
-the latest route answers first. A route answers the page and every frame in it, of its own site or another (C-040); a
-popup has routes of its own (C-042); a request a service worker answers, and a redirect's later hop, are never routed,
-as in Playwright. A refusal's name goes to Playwright as it is. Chromium has an error of its own for each name; Firefox
+Routes are Playwright's `page.route` and `context.route`, each with one matcher that asks Retest's own table
+(`RouteTable`), so the latest route answers first and the records can name it. Which route matches is decided by
+Playwright's own rules, ported from release 1.65.1 (`network-patterns.ts`, C-041) and held to Playwright's `urlMatches`
+by `tests/unit/driver-playwright-patterns.test.ts`: a glob of Playwright's syntax, read against the page's base address
+when it starts with neither `*` nor a scheme, a regular expression, and a URL pattern by its parts. A page's route
+answers the page and every frame in it, of its own site or another (C-040), and no popup, which has routes of its own;
+a route of the context (lane D4, C-042) answers every page of the context, a popup's first document included, after a
+page's own, as Playwright asks them. A request a service worker answers, and a redirect's later hop, are never routed,
+as in Playwright. A context gets its route only when a test asks for one, since Playwright answers none of a routed
+context's requests from the cache (D62). A refusal's name goes to Playwright as it is. Chromium has an error of its own for each name; Firefox
 fails five names as `NS_ERROR_FAILURE` and `addressunreachable` as `NS_ERROR_UNKNOWN_HOST`; WebKit fails every name as
 "Blocked by Web Inspector". The page's code reads each one as a failed request.
 
-`PageSession.madeUpDocument(frame)` says whether the document a frame shows now was served by a route. A document with no address of its own (`about:blank`, `srcdoc`) counts as made up when the document that
-wrote it does. Lane B6 refuses a secret in such a document (R1).
+`PageSession.madeUpDocument(frame)` says whether the document a frame shows now was served by a route of the page or of
+its context. Every page follows its documents from its setup (`PageDocuments`). A popup set up after a route of its
+context served its first document, as Playwright tells of a popup only once that document is on its way, takes in the
+navigations the context's routes answered (`seed`). A document with no address of its own (`about:blank`, `srcdoc`)
+counts as made up when the document that wrote it does. Lane B6 refuses a secret in such a document (R1).
 
 The proxy is a context option: its server, and the bypass rules joined with commas. Playwright's loopback rule holds
 (C-080): a loopback address goes through the proxy unless the bypass rules name a loopback host. A proxy's user name
@@ -211,6 +220,14 @@ events, and on Chromium from the context's events of a service worker. A message
 argument, never `jsonValue()` or `getProperties()`; an object Chromium or WebKit shortened in its preview is `(cut)`, and
 Firefox writes an object as `JSHandle@object`. No header is read but the content type, no body, and no HAR. The scope
 each capture names is `playwrightScope` in `network-records.ts`.
+
+## Waits set up before their action (lane D4)
+
+The page declares `waitsForEvents`, so the runner takes a wait for a dialog, a popup, a file picker or a download that
+`page.waitForEvent()` set up before its action (C-032). Nothing of the arming changes: lane B3's `armDialog`, `armPopup`
+and the file pickers and downloads arm the page synchronously as the request arrives, before the test's next command,
+and a popup wait takes only a window that input sent after it began let through. On Retest's own drivers the runner
+refuses such a wait by name.
 
 ## Browsers and targets (lane D5)
 

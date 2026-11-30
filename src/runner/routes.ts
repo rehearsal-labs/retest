@@ -1,5 +1,5 @@
 import type { OwnedPage } from '../browser/contract.ts'
-import type { RouteRefusal } from '../browser/routes.ts'
+import type { RouteRefusal, RouteRemoval } from '../browser/routes.ts'
 import type { Failure } from '../protocol/failures.ts'
 import type { ChildMessage } from '../protocol/messages.ts'
 import type { RouteAnswerSummary, RouteReply, RouteRequest } from '../protocol/routes.ts'
@@ -8,19 +8,22 @@ import { originAndPath } from '../browser/page-url.ts'
 import { smallestBudget } from '../protocol/deadline.ts'
 import { formatSessionId } from '../protocol/evidence.ts'
 import { errorMessage, failure, withLocation } from '../protocol/failures.ts'
-import { describeRoutePattern, routeRequestProblem, summarizeRouteAnswer } from '../protocol/routes.ts'
+import { describeRoutePattern, describeRouteRequest, ownDriverRoute, routeRequestProblem, summarizeRouteAnswer } from '../protocol/routes.ts'
 import { shorten } from '../protocol/text.ts'
 import { NativePageAdapter } from './native-pool.ts'
 
 type RouteMessage = Extract<ChildMessage, { type: 'route' }>
 
 /**
- * The parent's side of a test's routes. A change goes to the app's page, which answers once Chrome holds what the
+ * The parent's side of a test's routes. A change goes to the app's page, which answers once the browser holds what the
  * change asks for, so the test's next command meets it; the answer goes back to the test process, and every change,
  * made or refused, is written down as a `route` event. The routes end with the page: a test's own pages close as it
  * ends, and Retest removes nothing before then. A refused change is the parent's own failure, as a refused wait for a
- * file is, which fails the test whatever its process claims; so is a request whose route's answer Chrome refused, which
- * the page failed in its place. A pattern is redacted whole before it is cut, so no part of a secret is left at the cut.
+ * file is, which fails the test whatever its process claims; so is a request whose route's answer the browser refused,
+ * which the page failed in its place. A pattern is redacted whole before it is cut, so no part of a secret is left at
+ * the cut. A page of the Playwright driver takes routes by Playwright's rules, of the page or of its browser context
+ * (C-041, C-042); on a page of Retest's own drivers, what they never built is refused by name, and what they take is
+ * checked in the words they always used, so nothing changes there.
  */
 export class TestRoutes {
   readonly #host: TestHost
@@ -56,16 +59,16 @@ export class TestRoutes {
     if (problem !== undefined) return { ok: false, failure: problem }
     const remaining = this.#host.remainingMs()
     const budget = Math.max(1, remaining === undefined ? timeoutMs : smallestBudget(timeoutMs, remaining))
-    if (request.kind === 'add') {
-      if (page.addRoute === undefined) return { ok: false, failure: noRoutes(app, page) }
-      const added = await page.addRoute(request.pattern, request.answer, budget)
+    if (page.addRouteIn !== undefined && page.removeRoutesIn !== undefined) return byPlaywright({ add: page.addRouteIn.bind(page), remove: page.removeRoutesIn.bind(page) }, request, budget)
+    if (page.addRoute === undefined || page.removeRoute === undefined) return { ok: false, failure: noRoutes(app, page) }
+    const own = ownDriverRoute(request)
+    if (!own.ok) return own
+    if (own.request.kind === 'add') {
+      const added = await page.addRoute(own.request.pattern, own.request.answer, budget)
       return added.ok ? { ok: true, kind: 'added' } : added
     }
-    if (page.removeRoute === undefined) return { ok: false, failure: noRoutes(app, page) }
-    const removed = await page.removeRoute(request.pattern, budget)
-    if (!removed.ok) return removed
-    if (removed.removed === 0) return { ok: false, failure: { ...failure('usage', `page.unroute(${describeRoutePattern(request.pattern)}) matches no route of this page. Pass the pattern the route was added with, as it was written.`), details: { removed: 0 } } }
-    return { ok: true, kind: 'removed', removed: removed.removed }
+    const removed = await page.removeRoute(own.request.pattern, budget)
+    return removedReply({ kind: 'remove', pattern: own.request.pattern }, removed)
   }
 
   // A change is written down whether it was made or refused, then answered, its failure redacted, if anyone still waits.
@@ -87,7 +90,8 @@ export class TestRoutes {
       session: app,
       sessionId: formatSessionId(attemptId, app),
       operation: request.kind,
-      pattern: this.#written(describeRoutePattern(request.pattern)),
+      pattern: request.kind === 'removeAll' ? '' : this.#written(describeRoutePattern(request.pattern)),
+      ...(request.scope === 'context' ? { scope: 'context' as const } : {}),
       ...answerOf(request),
       ...(reply.ok && reply.kind === 'removed' ? { removed: reply.removed } : {}),
       ...(location === undefined ? {} : { location }),
@@ -97,16 +101,18 @@ export class TestRoutes {
 
   // A request the route matched, whose answer Chrome would not take: the page failed it instead, so the test's own answer
   // never reached the page, and the test fails for it.
-  #refused(app: string, { pattern, url, reason }: RouteRefusal): void {
+  #refused(app: string, { pattern, url, reason, scope }: RouteRefusal): void {
     const { testId, attemptId } = this.#host
     const parsed = URL.parse(url)
     const address = this.#host.redact(parsed === null ? url : originAndPath(parsed))
     const written = this.#written(pattern)
+    const call = scope === 'context' ? 'context.route' : 'page.route'
     const problem: Failure = {
-      ...failure('setup_failed', this.#host.redact(`Chrome refused the answer page.route(${pattern}) gave a request for ${address}: ${reason}. Retest failed the request in its place, so the page saw a network error.`)),
+      ...failure('setup_failed', this.#host.redact(`Chrome refused the answer ${call}(${pattern}) gave a request for ${address}: ${reason}. Retest failed the request in its place, so the page saw a network error.`)),
       details: { url: address },
     }
-    this.#host.emit({ type: 'route', testId, attemptId, ...stepOf(this.#host.stepId()), session: app, sessionId: formatSessionId(attemptId, app), operation: 'answer', pattern: written, url: address, failure: problem })
+    const scoped = scope === 'context' ? { scope: 'context' as const } : {}
+    this.#host.emit({ type: 'route', testId, attemptId, ...stepOf(this.#host.stepId()), session: app, sessionId: formatSessionId(attemptId, app), operation: 'answer', pattern: written, ...scoped, url: address, failure: problem })
     if (this.#host.answerable()) this.#host.observe(problem)
   }
 
@@ -123,6 +129,33 @@ function stepOf(stepId: string | undefined): { stepId?: string } {
 
 function answerOf(request: RouteRequest): { answer?: RouteAnswerSummary } {
   return request.kind === 'add' ? { answer: summarizeRouteAnswer(request.answer) } : {}
+}
+
+/** A page's routes by Playwright's rules, of the page or of its browser context. */
+type PlaywrightRoutes = {
+  readonly add: NonNullable<OwnedPage['addRouteIn']>
+  readonly remove: NonNullable<OwnedPage['removeRoutesIn']>
+}
+
+// A change on a page of the Playwright driver: every form Playwright takes, of the page or of its browser context.
+async function byPlaywright(routes: PlaywrightRoutes, request: RouteRequest, budget: number): Promise<RouteReply> {
+  const scope = request.scope ?? 'page'
+  if (request.kind === 'add') {
+    const added = await routes.add(scope, request.pattern, request.answer, budget)
+    return added.ok ? { ok: true, kind: 'added' } : added
+  }
+  const removed = await routes.remove(scope, request.kind === 'remove' ? request.pattern : undefined, budget)
+  return removedReply(request, removed)
+}
+
+// `unroute` of a pattern no route was added with fails, as it always has; `unrouteAll` of none takes nothing away, as
+// in Playwright.
+function removedReply(request: Exclude<RouteRequest, { kind: 'add' }>, removed: RouteRemoval): RouteReply {
+  if (!removed.ok) return removed
+  if (removed.removed > 0 || request.kind === 'removeAll') return { ok: true, kind: 'removed', removed: removed.removed }
+  const whose = request.scope === 'context' ? "this page's browser context" : 'this page'
+  const message = `${describeRouteRequest(request)} matches no route of ${whose}. Pass the pattern the route was added with, as it was written.`
+  return { ok: false, failure: { ...failure('usage', message), details: { removed: 0 } } }
 }
 
 function redacted(problem: Failure, redact: (text: string) => string): Failure {
