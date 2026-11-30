@@ -69,7 +69,7 @@ export type {
   ScreenshotOptions,
   ValueAssertions,
 } from './assertions/expect.ts'
-export { app, chrome, chromium, defineConfig, edge, electron, env } from './config/define.ts'
+export { app, chrome, chromium, defineConfig, edge, electron, env, firefox, webkit } from './config/define.ts'
 export type { DeviceName } from './config/devices.ts'
 export type {
   AppKind,
@@ -93,11 +93,14 @@ export type {
   BrandedOptions,
   Channel,
   ChromiumOptions,
+  ContextSettingsConfig,
   CustomEmulation,
   ElectronOptions,
   ElectronTarget,
+  EmulatedDevice,
   EvaluationConfig,
   FirefoxTarget,
+  HttpCredentialsSettings,
   InboxContext,
   InboxMessage,
   InboxMessageLink,
@@ -106,6 +109,7 @@ export type {
   IosSimulatorTarget,
   JudgeConfig,
   MacosTarget,
+  NamedSecret,
   NativePlatform,
   ProxySettings,
   RetestConfig,

@@ -28,8 +28,15 @@ export type StopSignal = 'SIGINT' | 'SIGTERM'
  */
 export type StopReason = StopSignal | Failure
 
-/** Milestone 1's mode, from `--browser`: one app, named `page`, on one browser, with no config. */
-export type SingleApp = { kind: 'browser'; browserPath: string; baseUrl?: string }
+/**
+ * Milestone 1's mode, from `--browser`: one app, named `page`, on one browser, with no config. The browser is the
+ * Chromium or Chrome at `browserPath`, or, from lane D5's `--browser chromium`, `firefox` or `webkit`, the engine
+ * `browserName` names, found as a config's target of that engine is.
+ */
+export type SingleApp = { kind: 'browser'; baseUrl?: string } & ({ browserPath: string; browserName?: undefined } | { browserName: SingleBrowserName; browserPath?: undefined })
+
+/** The engines `--browser` names. */
+export type SingleBrowserName = 'chromium' | 'firefox' | 'webkit'
 
 /**
  * A secret ready for the run: the value of an `env` source, read once when the run started, or a function

@@ -181,6 +181,8 @@ function ownCapabilities(command: PageCommand): readonly Capability[] {
       return ['address', 'title']
     case 'observeLayout':
       return ['layout']
+    case 'setViewportSize':
+      return ['emulation']
     case 'observeScreenshot':
       return command.locator === undefined ? [] : ['elementPicture']
   }
