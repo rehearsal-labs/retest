@@ -181,9 +181,9 @@ const selectSchema = s.discriminatedUnion('status', [
   s.object({ status: s.literal('unreachable'), element: s.string() }),
   s.object({ status: s.literal('split'), element: s.string() }),
   s.object({ status: s.literal('option'), problem: s.enum(['ambiguous', 'missing', 'disabled']), choice: s.number({ integer: true, min: 0 }), count: s.number({ integer: true, min: 0 }) }),
-  s.object({ status: s.literal('unchanged') }),
+  s.object({ status: s.literal('unchanged'), values: s.array(s.string()) }),
   s.object({ status: s.literal('blocked'), check: s.enum(['attached', 'visible', 'enabled', 'editable', 'stable', 'in-view', 'hit-target', 'focused']), covering: s.nullable(s.string()) }),
-  s.object({ status: s.literal('ready'), plan: s.object({ quietMs: s.number({ min: 0 }), keys: s.array(plannedKeySchema) }), want: s.array(s.string()) }),
+  s.object({ status: s.literal('ready'), plan: s.object({ quietMs: s.number({ min: 0 }), keys: s.array(plannedKeySchema) }), want: s.array(s.string()), values: s.array(s.string()) }),
 ])
 const selectionSchema = s.object({ status: s.enum(['selected', 'other', 'lost']), selected: s.array(s.string()) })
 
@@ -198,13 +198,16 @@ export async function select(session: PageSession, command: Extract<BrowserComma
   const problem = optionChoicesProblem(command.choices)
   if (problem !== undefined) return { ok: false, failure: problem }
   const multiple = command.multiple === true
-  const choices = multiple ? `[${command.choices.map(describeOptionChoice).join(', ')}]` : describeOptionChoices(command.choices)
+  const method = command.method ?? 'select'
+  const choices = multiple ? `[${command.choices.map((choice) => describeOptionChoice(choice, method)).join(', ')}]` : describeOptionChoices(command.choices, method)
   const action = `select ${choices} in ${describeLocator(command.locator)}`
   const found = await findOne(session, command.locator, `select ${choices} in`, call)
   if (!found.ok) return found
   const prepared = await awaitPlan(session, found.locator, command.choices, multiple, action, call)
   if (!prepared.ok) return prepared
-  if (prepared.ready === undefined) return { ok: true, kind: 'select', changed: false, page: found.page }
+  // Lane D3: the values of the options chosen, which selectOption answers with (C-020).
+  const values = [...prepared.values]
+  if (prepared.ready === undefined) return { ok: true, kind: 'select', changed: false, values, page: found.page }
   const { plan, want } = prepared.ready
   // A select forgets the keys typed into it a second after the last one, so no earlier key joins this type-ahead.
   if (plan.quietMs > 0) await call.pause(plan.quietMs)
@@ -220,7 +223,7 @@ export async function select(session: PageSession, command: Extract<BrowserComma
   const left = (): boolean => leaving || session.navigation.opening() !== undefined
   try {
     for (const [index, planned] of plan.keys.entries()) {
-      if (index > 0 && left()) return keysLeft(found.page, action, { sent: index, of: plan.keys.length, held: reports.held(), want })
+      if (index > 0 && left()) return keysLeft(found.page, action, { sent: index, of: plan.keys.length, held: reports.held(), want, values })
       const key: Key = plannedKey(planned)
       const heard = reports.count()
       const target = { recipe: command.locator, locator: found.locator, action: 'press', reportChoice: reports.token } as const
@@ -233,14 +236,14 @@ export async function select(session: PageSession, command: Extract<BrowserComma
       // A key that could not go, or whose release landed in the next document, because the page set off for another
       // document, is that leaving. The select's own report after the key went says the key reached it.
       const reached = reports.count() > heard
-      if (failure !== undefined && (index > 0 || reached) && (await leavingSoon(left, call))) return keysLeft(found.page, action, { sent: reached ? index + 1 : index, of: plan.keys.length, held: reports.held(), want })
+      if (failure !== undefined && (index > 0 || reached) && (await leavingSoon(left, call))) return keysLeft(found.page, action, { sent: reached ? index + 1 : index, of: plan.keys.length, held: reports.held(), want, values })
       if (failure !== undefined) return { ok: false, failure: index === 0 ? failure : typedSome(failure, index, plan.keys.length) }
     }
-    if (left()) return keysLeft(found.page, action, { sent: plan.keys.length, of: plan.keys.length, held: reports.held(), want })
+    if (left()) return keysLeft(found.page, action, { sent: plan.keys.length, of: plan.keys.length, held: reports.held(), want, values })
     // Every Space toggles one option, and a typed choice changes the select once at least, each with a change event.
     const changes = Math.max(1, plan.keys.filter((planned) => planned.key === 'Space' || planned.key === ' ').length)
     const last = await awaitSelection(found.locator, command.choices, call, () => ({ arrived: reports.changes() >= changes, held: reports.changes() >= changes ? reports.held() : undefined }), want)
-    if (last === 'selected') return { ok: true, kind: 'select', changed: true, page: found.page }
+    if (last === 'selected') return { ok: true, kind: 'select', changed: true, values, page: found.page }
     const after = last === 'lost' ? 'then no single select it matched still held the options asked for' : `the select holds ${last.length === 0 ? 'nothing' : last.map((label) => JSON.stringify(label)).join(', ')}`
     return { ok: false, failure: { class: 'not_actionable', message: `Could not ${action}: Retest typed the keys that choose it, and ${after}. Retest does not type again.`, details: { check: 'selection', inputSent: true } } }
   } finally {
@@ -327,8 +330,8 @@ const changeSettleMs = 150
 
 // The page set off for another document after keys went. What the select held as the last of them arrived decides: a
 // select that held the options asked for chose them.
-function keysLeft(page: PageFacts, action: string, { sent, of, held, want }: { readonly sent: number; readonly of: number; readonly held: readonly string[] | undefined; readonly want: readonly string[] }): CommandResult {
-  if (held !== undefined && sameLabels(held, want)) return { ok: true, kind: 'select', changed: true, page }
+function keysLeft(page: PageFacts, action: string, { sent, of, held, want, values }: { readonly sent: number; readonly of: number; readonly held: readonly string[] | undefined; readonly want: readonly string[]; readonly values: string[] }): CommandResult {
+  if (held !== undefined && sameLabels(held, want)) return { ok: true, kind: 'select', changed: true, values, page }
   const keys = sent === of ? 'the keys that choose it' : `${sent} of the ${of} keys that choose it`
   const heldSaid = held === undefined ? '' : `, and the select held ${held.length === 0 ? 'nothing' : held.map((label) => JSON.stringify(label)).join(', ')} as the last of them arrived`
   return {
@@ -346,7 +349,7 @@ function sameLabels(held: readonly string[], want: readonly string[]): boolean {
 }
 
 // Reads the select until it is ready for keys, or settles the choice: refused, as asked already, or out of time.
-async function awaitPlan(session: PageSession, locator: Locator, choices: readonly OptionChoiceRecord[], multiple: boolean, action: string, call: Call): Promise<{ readonly ok: true; readonly ready: Extract<Prepared, { status: 'ready' }> | undefined } | { readonly ok: false; readonly failure: Failure }> {
+async function awaitPlan(session: PageSession, locator: Locator, choices: readonly OptionChoiceRecord[], multiple: boolean, action: string, call: Call): Promise<{ readonly ok: true; readonly ready: Extract<Prepared, { status: 'ready' }> | undefined; readonly values: readonly string[] } | { readonly ok: false; readonly failure: Failure }> {
   let last: Prepared | undefined
   for (let attempt = 0; ; attempt += 1) {
     const finalRead = call.deadline.reached
@@ -354,9 +357,9 @@ async function awaitPlan(session: PageSession, locator: Locator, choices: readon
     if (read !== undefined) {
       switch (read.status) {
         case 'ready':
-          return { ok: true, ready: read }
+          return { ok: true, ready: read, values: read.values }
         case 'unchanged':
-          return { ok: true, ready: undefined }
+          return { ok: true, ready: undefined, values: read.values }
         case 'unsupported':
           return { ok: false, failure: unfit(action, 'select', { reason: read.reason, element: read.element }, playwrightCapabilities(session.engine)) }
         case 'unreachable':

@@ -243,6 +243,8 @@ type ActionFields = StepScope & {
   typed?: TypedAs
   /** A fill typed key by key at the caret, as `pressSequentially` types it (lane D3). */
   sequentially?: true
+  /** Options chosen with Playwright's `selectOption`, named in `choices` by its forms (lane D3). */
+  method?: 'selectOption'
   /** What the input held once the page's own listeners ran, when that differs from `files`, as when a page clears it. */
   kept?: FileRecord[]
   /**
@@ -915,6 +917,7 @@ const actionFields = {
   stroke: s.optional(s.enum(keyStrokes)),
   typed: s.optional(s.enum(typedAs)),
   sequentially: s.optional(s.literal(true)),
+  method: s.optional(s.literal('selectOption')),
   kept: s.optional(s.array(fileRecordSchema)),
   timeoutMs: s.optional(count),
   callTimeoutMs: s.optional(s.number({ integer: true, min: 1 })),

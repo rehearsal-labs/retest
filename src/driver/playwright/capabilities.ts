@@ -1,6 +1,6 @@
 import type { WebEngine } from '../../browser/contract.ts'
 import type { Capability, CapabilityAdvice, DriverDeclaration } from '../capabilities.ts'
-import { clickModifiersCapability, declareDriver, everyKeyCapability, inputDelayCapability, mouseButtonCapability } from '../capabilities.ts'
+import { clickModifiersCapability, declareDriver, everyKeyCapability, inputDelayCapability, mouseButtonCapability, selectOptionFormsCapability } from '../capabilities.ts'
 
 // What the Playwright driver declares, as measured in its code (SURFACE.md part 5, "The drivers after step 2"). A
 // capability is declared only where a command of Retest's reaches it today and the driver answers it on that engine:
@@ -18,7 +18,7 @@ const engineNames: Readonly<Record<WebEngine, string>> = { chromium: 'Chromium',
 const everyEngine: readonly Capability[] = [
   'click', 'hover', 'fill', 'press', 'selectOption', 'check', 'scroll', 'dragTo', 'setInputFiles',
   // Phase D (lane D3): two fast clicks, a click at a point, another button, held modifiers, a delay, and every key.
-  'doubleClick', 'clickAt', mouseButtonCapability, clickModifiersCapability, inputDelayCapability, everyKeyCapability, 'holdKeys', 'typeKeys',
+  'doubleClick', 'clickAt', mouseButtonCapability, clickModifiersCapability, inputDelayCapability, everyKeyCapability, 'holdKeys', 'typeKeys', selectOptionFormsCapability,
   'navigate', 'address', 'title',
   'dialogs', 'filePicker', 'downloads', 'windows', 'popupBlocker', 'frames', 'shadowRoots',
   'routes', 'consoleRecords', 'networkRecords',

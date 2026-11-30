@@ -69,7 +69,8 @@ export type PageCommand =
    * text, typed key by key (`keys`, `keyboard.type`) or put in at once (`text`, `keyboard.insertText`).
    */
   | { kind: 'press'; locator?: LocatorRecipe; key: string; delay?: number; stroke?: KeyStroke; typed?: TypedAs }
-  | { kind: 'select'; locator: LocatorRecipe; choices: OptionChoiceRecord[]; multiple?: true }
+  /** Options chosen with keys; `method: 'selectOption'` for Playwright's forms, whose answer names the values chosen (C-020). */
+  | { kind: 'select'; locator: LocatorRecipe; choices: OptionChoiceRecord[]; multiple?: true; method?: 'selectOption' }
   | ({ kind: 'check'; locator: LocatorRecipe } & Pick<PointerOptions, 'position'>)
   | ({ kind: 'uncheck'; locator: LocatorRecipe } & Pick<PointerOptions, 'position'>)
   | { kind: 'scroll'; locator?: LocatorRecipe; x: number; y: number }
@@ -182,7 +183,7 @@ export type CommandResult =
    * colour field, which the step's record then says; on any other action the runner refuses it as no real input.
    */
   | { ok: true; kind: 'fill' | 'click' | 'tap' | 'hover' | 'press' | 'scroll' | 'swipe' | 'nativeKeyboard' | 'nativeAlert' | 'setViewportSize'; input?: 'script'; page?: PageFacts }
-  | { ok: true; kind: 'select'; changed: boolean; page?: PageFacts }
+  | { ok: true; kind: 'select'; changed: boolean; values?: string[]; page?: PageFacts }
   | { ok: true; kind: 'check' | 'uncheck'; changed: boolean; via?: 'label'; page?: PageFacts }
   /** The page closed, so it names no page. */
   | { ok: true; kind: 'close'; page?: PageFacts }
@@ -263,6 +264,7 @@ export const pageCommandSchema: Schema<PageCommand> = s.discriminatedUnion('kind
     locator: locatorRecipeSchema,
     choices: s.array(optionChoiceRecordSchema),
     multiple: s.optional(s.literal(true)),
+    method: s.optional(s.literal('selectOption')),
   }),
   s.object({ kind: s.literal('check'), locator: locatorRecipeSchema, position: s.optional(elementPointSchema) }),
   s.object({ kind: s.literal('uncheck'), locator: locatorRecipeSchema, position: s.optional(elementPointSchema) }),
@@ -347,7 +349,7 @@ const page = s.optional(pageFactsSchema)
 export const commandResultSchema: Schema<CommandResult> = s.union([
   s.object({ ok: s.literal(true), kind: s.enum(['goto', 'reload', 'goBack', 'goForward']), url: s.string(), page }),
   s.object({ ok: s.literal(true), kind: s.enum(['fill', 'click', 'tap', 'hover', 'press', 'scroll', 'swipe', 'nativeKeyboard', 'nativeAlert', 'setViewportSize']), input: s.optional(s.literal('script')), page }),
-  s.object({ ok: s.literal(true), kind: s.literal('select'), changed: s.boolean(), page }),
+  s.object({ ok: s.literal(true), kind: s.literal('select'), changed: s.boolean(), values: s.optional(s.array(s.string())), page }),
   s.object({ ok: s.literal(true), kind: s.enum(['check', 'uncheck']), changed: s.boolean(), via: s.optional(s.literal('label')), page }),
   s.object({ ok: s.literal(true), kind: s.literal('close'), page }),
   s.object({ ok: s.literal(true), kind: s.enum(['setInputFiles', 'setChooserFiles']), files: s.optional(s.array(fileRecordSchema)), kept: s.optional(s.array(fileRecordSchema)), page }),
@@ -431,8 +433,9 @@ export function describeCommand(command: PageCommand): string {
     }
     case 'select': {
       const { choices } = command
-      const described = command.multiple === true ? `[${choices.map(describeOptionChoice).join(', ')}]` : describeOptionChoices(choices)
-      return `${describeLocator(command.locator)}.select(${described})`
+      const method = command.method ?? 'select'
+      const described = command.multiple === true ? `[${choices.map((choice) => describeOptionChoice(choice, method)).join(', ')}]` : describeOptionChoices(choices, method)
+      return `${describeLocator(command.locator)}.${method}(${described})`
     }
     case 'scroll': {
       const target = command.locator === undefined ? 'page' : describeLocator(command.locator)

@@ -727,8 +727,16 @@ export class TestRun {
    * modifiers, position, click count and delay beside its time (C-017); a refusal rejects the action as `action` does.
    */
   actionRead(app: string, command: ActionCommand, location: SourceLocation | undefined, read: ReadCallOptions): Operation<void> {
+    return this.actionAnswered(app, command, { location, read }, () => undefined)
+  }
+
+  /**
+   * `actionRead`, resolved with what `answer` makes of the page's answer, as `selectOption` resolves with the values it
+   * chose (C-020).
+   */
+  actionAnswered<T>(app: string, command: ActionCommand, { location, read }: { readonly location: SourceLocation | undefined; readonly read: ReadCallOptions }, answer: (result: Extract<CommandResult, { ok: true }>) => T): Operation<T> {
     const work = { label: describeCommand(command), location }
-    const operation = this.#track<void>('action', work)
+    const operation = this.#track<T>('action', work)
     if (!read.ok) {
       const refused = failure('usage', read.problem, location)
       operation.reject(this.#refusal() ?? this.fail(read.rule === undefined ? refused : { ...refused, details: { rule: read.rule } }))
@@ -750,7 +758,7 @@ export class TestRun {
       this.#lanes.endAction(app, work)
       if (result.ok) {
         acting.end()
-        operation.resolve()
+        operation.resolve(answer(result))
         return
       }
       const problem = this.fail(withLocation(result.failure, location))

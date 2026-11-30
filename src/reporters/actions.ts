@@ -25,11 +25,11 @@ function writtenCommand(event: ActionEvent): PageCommand | undefined {
   const on = locator === undefined ? {} : { locator }
   switch (event.command) {
     case 'press':
-      return event.key === undefined ? undefined : { kind: 'press', ...on, key: event.key }
+      return event.key === undefined ? undefined : { kind: 'press', ...on, key: event.key, ...(event.stroke === undefined ? {} : { stroke: event.stroke }) }
     case 'select': {
       const { choices, multiple } = event
       if (locator === undefined || choices === undefined) return undefined
-      return { kind: 'select', locator, choices, ...(multiple === undefined ? {} : { multiple }) }
+      return { kind: 'select', locator, choices, ...(multiple === undefined ? {} : { multiple }), ...(event.method === undefined ? {} : { method: event.method }) }
     }
     case 'check':
     case 'uncheck':

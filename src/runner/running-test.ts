@@ -1530,7 +1530,7 @@ function textOf(text: TextMatch, exact: boolean | undefined, named: 'text' | 'na
 
 type ActionDetails = Pick<
   Extract<EventBody, { type: 'action.completed' }>,
-  'valueLength' | 'secret' | 'inbox' | 'key' | 'choices' | 'multiple' | 'changed' | 'scroll' | 'input' | 'via' | 'touch' | 'direction' | 'operation' | 'button' | 'files' | 'kept' | 'drag' | 'pointer' | 'stroke' | 'typed' | 'sequentially'
+  'valueLength' | 'secret' | 'inbox' | 'key' | 'choices' | 'multiple' | 'changed' | 'scroll' | 'input' | 'via' | 'touch' | 'direction' | 'operation' | 'button' | 'files' | 'kept' | 'drag' | 'pointer' | 'stroke' | 'typed' | 'sequentially' | 'method'
 >
 
 const listed = { multiple: true } as const
@@ -1557,7 +1557,7 @@ function actionDetails(command: PageCommand, result: CommandResult, touch: boole
       if (command.typed !== undefined) return { valueLength: command.key.length, typed: command.typed }
       return { key: command.key, ...(command.stroke === undefined ? {} : { stroke: command.stroke }) }
     case 'select':
-      return { choices: command.choices, ...(command.multiple === true ? listed : {}), ...changedOf(result) }
+      return { choices: command.choices, ...(command.multiple === true ? listed : {}), ...changedOf(result), ...(command.method === undefined ? {} : { method: command.method }) }
     case 'check':
     case 'uncheck':
       return { ...changedOf(result), ...(result.ok && 'via' in result && result.via !== undefined ? { via: result.via } : {}), ...(touch ? tapped : {}), ...pointerDetails(command) }

@@ -218,7 +218,7 @@ test('a declaration is frozen and keeps what it was given', () => {
 })
 
 test('the Playwright driver presses twice, at a point, with any button, holding keys and waiting before each release; no other driver does (lane D3)', () => {
-  const pointer = ['doubleClick', 'clickAt', 'extra.mouseButton', 'extra.clickModifiers', 'extra.inputDelay', 'extra.everyKey', 'holdKeys', 'typeKeys'] as const
+  const pointer = ['doubleClick', 'clickAt', 'extra.mouseButton', 'extra.clickModifiers', 'extra.inputDelay', 'extra.everyKey', 'holdKeys', 'typeKeys', 'extra.selectOptionForms'] as const
   for (const [name, declaration] of Object.entries(declarations)) {
     for (const capability of pointer) assert.equal(declaration.capabilities.has(capability), declaration.driver === 'playwright', `${name} ${capability}`)
   }

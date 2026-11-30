@@ -43,6 +43,7 @@ export type {
   PointOptions,
   PositionOptions,
   PressOptions,
+  SelectOptionValue,
   RoleOptions,
   RouteAbort,
   RouteAnswer,

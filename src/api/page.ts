@@ -646,6 +646,16 @@ export interface Locator<Touch extends boolean = boolean> extends Finders<Touch>
    */
   select(choice: OptionChoice | readonly OptionChoice[], options?: CallOptions): Promise<void>
   /**
+   * Chooses options as Playwright's `selectOption` names them, with the keyboard as `select()` does, and resolves with
+   * the values of the options chosen. A string names the option whose value or label it is; an object names it by any
+   * of `value`, `label` and `index`, each of which must match; a list chooses exactly those options in a
+   * `<select multiple>`. A string that names two options, one by its value and one by its label, fails `ambiguous`.
+   * Only the Playwright driver takes it.
+   *
+   * @example const [chosen] = await page.getByLabel('Country').selectOption({ label: 'Canada' })
+   */
+  selectOption(values: SelectOptionValue | readonly SelectOptionValue[], options?: CallOptions & LeftOutActionOptions): Promise<string[]>
+  /**
    * Ticks a checkbox, radio button or switch by clicking it once, unless it is ticked already. A hidden native
    * control is clicked through its label. It fails if the click leaves it unticked, and never clicks again.
    *
@@ -810,6 +820,12 @@ export interface NativeLocator<Platform extends NativePlatform = NativePlatform>
 
 /** An option by its label, as a person reads it, or by its `value` attribute. */
 export type OptionChoice = string | { readonly value: string }
+
+/**
+ * An option as `selectOption` names it (C-020): a string, the option's value or its label, or any of `value`, `label`
+ * and `index`, each of which must match.
+ */
+export type SelectOptionValue = string | { readonly value?: string; readonly label?: string; readonly index?: number }
 
 /** CSS pixels. Positive is right and down. An axis not given is 0. */
 export type ScrollDelta = { readonly x?: number | undefined; readonly y?: number | undefined }

@@ -185,9 +185,16 @@ const engineSource = String.raw`(() => {
     const at = typing().get(element)
     return at === undefined ? 0 : Math.max(0, Math.ceil(1100 - (performance.now() - at)))
   }
+  // An option matches a choice when every key the choice names matches: its label, its value, its index, and for
+  // selectOption's bare string (lane D3, C-020) its value or its label.
+  const matchesChoice = (option, choice) =>
+    (choice.label === undefined || normalize(option.label) === normalize(choice.label)) &&
+    (choice.value === undefined || option.value === choice.value) &&
+    (choice.index === undefined || option.index === choice.index) &&
+    (choice.text === undefined || option.value === choice.text || normalize(option.label) === normalize(choice.text))
   const chooseOptions = (select, choices) => {
     const options = [...select.options]
-    const matches = choices.map((choice) => options.filter((option) => ('label' in choice ? normalize(option.label) === normalize(choice.label) : option.value === choice.value)))
+    const matches = choices.map((choice) => options.filter((option) => matchesChoice(option, choice)))
     const problem = (kind, index) => ({ status: 'option', problem: kind, choice: index, count: matches[index].length })
     const ambiguous = matches.findIndex((found) => found.length > 1)
     if (ambiguous !== -1) return problem('ambiguous', ambiguous)
@@ -278,7 +285,8 @@ const engineSource = String.raw`(() => {
     if (request.multiple && !select.multiple) return { status: 'unsupported', reason: 'multiple', element: describe(select) }
     const chosen = chooseOptions(select, request.choices)
     if (chosen.status !== 'chosen') return chosen
-    if (isSelection(select, chosen.options)) return { status: 'unchanged' }
+    const values = chosen.options.map((option) => option.value)
+    if (isSelection(select, chosen.options)) return { status: 'unchanged', values }
     const ready = readiness(select, { enabled: true, editable: false, hit: true, focus: false })
     if (!ready.ok) return { status: 'blocked', check: ready.check, covering: ready.covering }
     const plan = select.multiple ? (request.runs === true ? runPlan(select, chosen.options) : togglePlan(select, chosen.options)) : typePlan(select, chosen.options[0])
@@ -286,7 +294,7 @@ const engineSource = String.raw`(() => {
     if (plan === null) return { status: 'unreachable', element: describe(select) }
     const focused = readiness(select, { enabled: true, editable: false, hit: false, focus: true })
     if (!focused.ok) return { status: 'blocked', check: focused.check, covering: null }
-    return { status: 'ready', plan, want: chosen.options.map((option) => option.label) }
+    return { status: 'ready', plan, want: chosen.options.map((option) => option.label), values }
   }
   const readSelection = (select, choices) => {
     if (!named(select, 'select')) return { status: 'lost', selected: [] }

@@ -21,7 +21,7 @@ import { rawAccessHas, rawTestSecret } from '../protocol/raw-access.ts'
 import { maxTimeout } from '../protocol/timeouts.ts'
 import { isPlainObject } from '../protocol/schema.ts'
 import { listWords } from '../shared/list-words.ts'
-import { readScrollArgument, readSelectArgument } from './action-arguments.ts'
+import { readScrollArgument, readSelectArgument, readSelectOptionArgument } from './action-arguments.ts'
 import { readActionOptions } from './action-options.ts'
 import { readOpening, waitForDialog } from './dialog.ts'
 import { readDragOptions } from './drag.ts'
@@ -448,6 +448,19 @@ export class AppLocator implements Locator<true> {
     const read = readSelectArgument(choice)
     if (!read.ok) throw run.fail(withLocation(read.failure, location))
     return run.action(app, { kind: 'select', locator: recipe, ...read.value }, location, options)
+  }
+
+  // Chooses options as Playwright's selectOption names them, with keys as select() does, and resolves with the values of
+  // the options chosen (C-020).
+  selectOption(values: unknown, options?: unknown): Promise<string[]> {
+    const { run, app, recipe } = this.#target
+    const location = run.location()
+    const read = readSelectOptionArgument(values)
+    if (!read.ok) throw run.fail(withLocation(read.failure, location))
+    const listed = read.value.multiple === true ? { multiple: true as const } : {}
+    const command = { kind: 'select' as const, locator: recipe, choices: read.value.choices, ...listed, method: 'selectOption' as const }
+    const chosen = (result: { readonly kind: string; readonly values?: readonly string[] }): string[] => (result.kind === 'select' && result.values !== undefined ? [...result.values] : [])
+    return run.actionAnswered(app, command, { location, read: timeOf(readActionOptions('selectOption', options, [])) }, chosen)
   }
 
   // Types the value key by key at the caret, as Playwright's pressSequentially types it (C-023). A secret, or an inbox's

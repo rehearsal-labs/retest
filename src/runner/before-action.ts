@@ -178,10 +178,14 @@ export function actionPhrase(command: PageCommand, touch: boolean): ActionPhrase
     case 'uncheck':
     case 'scroll':
       return command.locator === undefined ? { verb: command.kind, described: `${command.kind} the page` } : on(command.kind, command.locator)
-    case 'press':
-      return command.locator === undefined ? { verb: `press ${shorten(command.key)}`, described: `press ${shorten(command.key)}` } : on(`press ${shorten(command.key)} on`, command.locator)
+    case 'press': {
+      // Lane D3: text typed on the page's keyboard is named by its length, never by its text (C-023).
+      const verb = command.typed !== undefined ? `type ${[...command.key].length} characters` : command.stroke === 'down' ? `hold ${shorten(command.key)} down` : command.stroke === 'up' ? `let ${shorten(command.key)} up` : `press ${shorten(command.key)}`
+      return command.locator === undefined ? { verb, described: verb } : on(`${verb} on`, command.locator)
+    }
     case 'select': {
-      const choices = command.multiple === true ? `[${command.choices.map(describeOptionChoice).join(', ')}]` : describeOptionChoices(command.choices)
+      const method = command.method ?? 'select'
+      const choices = command.multiple === true ? `[${command.choices.map((choice) => describeOptionChoice(choice, method)).join(', ')}]` : describeOptionChoices(command.choices, method)
       return on(`select ${choices} in`, command.locator)
     }
     case 'setInputFiles':

@@ -190,7 +190,8 @@ function ownCapabilities(command: PageCommand): readonly Capability[] {
     case 'setInputFiles':
       return [command.kind]
     case 'select':
-      return ['selectOption']
+      // Lane D3: Playwright's forms of selectOption and the values it chose (C-020).
+      return command.method === 'selectOption' ? ['selectOption', selectOptionFormsCapability] : ['selectOption']
     case 'check':
     case 'uncheck':
       return ['check', ...pointerCapabilities(command)]
@@ -242,6 +243,9 @@ export const clickModifiersCapability = 'extra.clickModifiers'
 
 /** A wait between each press and its release, of a mouse button or a key. */
 export const inputDelayCapability = 'extra.inputDelay'
+
+/** Options chosen by Playwright's forms of `selectOption`, with the values chosen in the answer (C-020). */
+export const selectOptionFormsCapability = 'extra.selectOptionForms'
 
 /** Every key Playwright's keyboard names, as `F1`, `Insert`, `KeyA` or `Shift+a`, beyond the named keys of every driver (C-022). */
 export const everyKeyCapability = 'extra.everyKey'
@@ -362,6 +366,7 @@ const extraWords: Readonly<Record<string, Words>> = {
   [mouseButtonCapability]: { cannot: 'press the right or the middle mouse button', instead: 'Click with the left button.' },
   [clickModifiersCapability]: { cannot: 'hold keys such as Shift through a click or a hover' },
   [inputDelayCapability]: { cannot: 'wait between a press and its release', instead: 'Leave out delay.' },
+  [selectOptionFormsCapability]: { cannot: "choose options by selectOption()'s forms and tell the values it chose", instead: "Use select() with an option's label or { value }." },
   [everyKeyCapability]: { cannot: 'press the keys Playwright names beyond its own, such as F1, Insert, KeyA or Shift+a', instead: 'Press a key it names, such as Enter, Tab or ArrowDown, or one character.' },
 }
 
