@@ -8,6 +8,7 @@ import type { LayoutBox } from '../protocol/layout.ts'
 import type { PageFacts } from '../protocol/page-facts.ts'
 import type { Attachment, BaselineComparison, ScreenshotCheckRecord, ScreenshotLook } from '../protocol/screenshot.ts'
 import type { PngPicture, RgbaImage } from '../shared/png.ts'
+import type { PixelDecision } from '../media/policy.ts'
 import type { PagesContext } from './test-pages.ts'
 import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, posix } from 'node:path'
@@ -19,6 +20,7 @@ import { formatSessionId } from '../protocol/evidence.ts'
 import { errorMessage, failure } from '../protocol/failures.ts'
 import { baselineFile, baselineHoldMs, defaultScreenshotThreshold, pictureOptionsOf, screenshotCheck, screenshotRequestProblem, settleGapMs } from '../protocol/screenshot.ts'
 import { refusedNow, settleWaitMs } from '../media/policy.ts'
+import { ruleRefusal } from '../protocol/rules.ts'
 import { comparePixels, differencePicture, samePixels } from '../shared/image-diff.ts'
 import { readPng, writePng } from '../shared/png.ts'
 import { sha256Hex } from '../shared/sha256.ts'
@@ -343,7 +345,7 @@ export class AttemptScreenshots implements ScreenshotAccess {
     if (pixels === undefined) return undefined
     if (source === undefined) return failure('unsupported', `Retest does not know what takes a picture of ${identity.app}, so its capture policy withheld it.`)
     const decision = pixels.decide({ identity, use: 'comparison', source })
-    return refusedNow(decision) ? failure('unsupported', this.#context.redact(decision.message)) : undefined
+    return refusedNow(decision) ? withheldPicture(decision, (text) => this.#context.redact(text)) : undefined
   }
 
   async #settledDecision(identity: RecordIdentity, source: CaptureSourceName | undefined, span: { earliestUs: number; arrivedUs: number }, timeoutMs: number): Promise<Failure | undefined> {
@@ -352,13 +354,21 @@ export class AttemptScreenshots implements ScreenshotAccess {
     if (source === undefined) return failure('unsupported', `Retest does not know what takes a picture of ${identity.app}, so its capture policy withheld it.`)
     const request = { identity, use: 'comparison' as const, source, span }
     const decision = pixels.settle === undefined ? pixels.decide(request) : await pixels.settle(request, Math.min(timeoutMs, settleWaitMs))
-    return decision.capture ? undefined : failure('unsupported', this.#context.redact(decision.message))
+    return decision.capture ? undefined : withheldPicture(decision, (text) => this.#context.redact(text))
   }
 
   #identity(app: string): RecordIdentity {
     const { testId, attemptId } = this.#context
     return { testId, attemptId, app, sessionId: formatSessionId(attemptId, app) }
   }
+}
+
+// The refusal of a picture the capture policy withheld. One withheld because a secret was on screen is R1's, in its form
+// (lane C4); one the config's own rules leave out is the config's, and keeps its plain words.
+function withheldPicture(decision: Extract<PixelDecision, { capture: false }>, redact: (text: string) => string): Failure {
+  const happened = redact(decision.message)
+  if (decision.withheld !== 'secret_entry') return failure('unsupported', happened)
+  return ruleRefusal('R1', { class: 'unsupported', happened, todo: 'Check the picture once the field that took the secret shows it no longer.' })
 }
 
 // Two pictures are the same when they were clipped to one place at one scale and hold the same pixels.
