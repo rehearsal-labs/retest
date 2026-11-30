@@ -25,7 +25,7 @@ test.describe('tasks', () => {
   })
 
   test('uses a member Retest does not have yet', async ({ page }) => {
-    await page.getByAltText('Title').fill('x')
+    await page.dragAndDrop('#title', '#save')
   })
 })
 `
@@ -58,8 +58,8 @@ test('a Playwright test file runs unchanged from a bare folder, and what Retest 
   ])
   const [, unsupported] = tests
   assert.equal(unsupported?.failure?.class, 'unsupported')
-  assert.equal(unsupported?.failure?.message, "page.getByAltText is not supported yet by Retest's Playwright compatibility.")
-  const line = spec.split('\n').findIndex((text) => text.includes('getByAltText')) + 1
+  assert.equal(unsupported?.failure?.message, "page.dragAndDrop is not supported yet by Retest's Playwright compatibility.")
+  const line = spec.split('\n').findIndex((text) => text.includes('dragAndDrop')) + 1
   assert.deepEqual([unsupported?.failure?.location?.file, unsupported?.failure?.location?.line], ['tests/tasks.spec.ts', line])
   assert.equal(app.submissions(), 1, 'the passing test saved once, and the refused one sent nothing')
 })

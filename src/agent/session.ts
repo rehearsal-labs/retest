@@ -386,7 +386,8 @@ export class AgentSession {
         pageCommand = withLocator(read.command, target.locator)
         pin = target.key
       }
-      const problem = commandProblem(pageCommand) ?? ('locator' in pageCommand && pageCommand.locator !== undefined ? this.#secretLocatorProblem(pageCommand.locator) : undefined) ?? this.#newerFinderProblem(commandLocators(pageCommand))
+      const locators = commandLocators(pageCommand)
+      const problem = commandProblem(pageCommand) ?? this.#secretLocatorProblem(locators) ?? this.#newerFinderProblem(locators)
       if (problem !== undefined) return notSent(problem)
       const located = 'locator' in pageCommand && pageCommand.locator !== undefined ? { locator: pageCommand.locator } : {}
       const browserCommand = await this.#browserCommand(pageCommand, deadline, signal)
@@ -408,7 +409,7 @@ export class AgentSession {
    */
   recipe(ref: ElementRef, locator: LocatorRecipe, options: CallOptions = {}): Promise<AgentRecipe> {
     return this.#inLane<AgentRecipe>('look', (problem) => ({ ok: false, failure: problem }), async (signal) => {
-      const problem = durableRecipeProblem(locator) ?? this.#secretLocatorProblem(locator) ?? this.#newerFinderProblem([locator])
+      const problem = durableRecipeProblem(locator) ?? this.#secretLocatorProblem([locator]) ?? this.#newerFinderProblem([locator])
       if (problem !== undefined) return { ok: false, failure: problem }
       const deadline = new Deadline(this.#budget(this.#host.timeouts.action, options))
       const resolved = this.#looks.resolve(ref)
@@ -755,7 +756,7 @@ export class AgentSession {
   }
 
   #locatorProblem(locator: LocatorRecipe): Failure | undefined {
-    return locatorProblem(locator) ?? this.#secretLocatorProblem(locator) ?? this.#newerFinderProblem([locator])
+    return locatorProblem(locator) ?? this.#secretLocatorProblem([locator]) ?? this.#newerFinderProblem([locator])
   }
 
   // A locator form the page's driver did not declare never reaches its page: the one error, as the runner gives it.
@@ -764,8 +765,8 @@ export class AgentSession {
   }
 
   // A locator holding a whole value the host has read could find where a page shows it, so it never reaches the page.
-  #secretLocatorProblem(locator: LocatorRecipe): Failure | undefined {
-    const held = locatorTexts(locator).find((matched) => this.#host.redactor.holdsValue(matched.text, matched.exact))
+  #secretLocatorProblem(locators: readonly LocatorRecipe[]): Failure | undefined {
+    const held = locators.flatMap(locatorTexts).find((matched) => this.#host.redactor.holdsValue(matched.text, matched.exact))
     if (held === undefined) return undefined
     return failure('usage', `Retest did not send this to the page: the locator's ${held.named} holds the value of a secret. Find the element by its test id, or by text that holds no secret.`)
   }
@@ -867,9 +868,10 @@ export function withLocator(command: PageCommand, locator: LocatorRecipe): PageC
   }
 }
 
-// What the test process's own checks refuse, which a session refuses before the page sees the command.
+// What the test process's own checks refuse, which a session refuses before the page sees the command. Every locator
+// the command carries is checked, as the runner checks them (`commandLocators`).
 function commandProblem(command: PageCommand): Failure | undefined {
-  const located = 'locator' in command && command.locator !== undefined ? locatorProblem(command.locator) : undefined
+  const located = commandLocators(command).map(locatorProblem).find((problem) => problem !== undefined)
   if (located !== undefined) return located
   if (command.kind === 'press') {
     const parsed = parseKey(command.key)

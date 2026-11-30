@@ -24,6 +24,7 @@ export type {
   FileChooser,
   BrowserContext,
   FilePayload,
+  FilterOptions,
   Finders,
   Frame,
   InputFiles,

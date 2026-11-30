@@ -73,19 +73,23 @@ export interface Finders {
    *
    * @example await page.locator('.task-list li').first().click()
    */
-  locator(selector: string, options?: FilterOptions): Locator
+  locator(selector: string, options?: LocatorOptions): Locator
 }
 
 /**
- * What `filter()` keeps of a locator's matches: those holding an element `has` finds, those holding none `hasNot`
- * finds, and those whose text holds `hasText` and not `hasNotText`, in any case, as Playwright's do.
+ * What `locator(selector, options)` keeps of its matches: those holding an element `has` finds, those holding none
+ * `hasNot` finds, and those whose whole text is `hasText` and is not `hasNotText`, case and all, as Retest's finders
+ * read text. A `RegExp` is searched for in the text instead.
  */
-export type FilterOptions = {
+export type LocatorOptions = {
   readonly has?: Locator | undefined
   readonly hasNot?: Locator | undefined
   readonly hasText?: string | RegExp | undefined
   readonly hasNotText?: string | RegExp | undefined
 }
+
+/** What `filter()` keeps: what `LocatorOptions` keep, and the shown matches with `visible: true` or hidden with `false`. */
+export type FilterOptions = LocatorOptions & { readonly visible?: boolean | undefined }
 
 /** A locator as a Playwright test file uses it. Every member here runs on Retest; any other fails by name. */
 export interface Locator extends Finders {

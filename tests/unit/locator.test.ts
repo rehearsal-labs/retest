@@ -230,6 +230,8 @@ describe('describeLocator', () => {
       [{ by: 'xpath', selector: '//ul/li[2]' }, "locator('//ul/li[2]')"],
       [{ by: 'xpath', selector: '/html/body' }, "locator('xpath=/html/body')"],
       [{ by: 'filter', hasText: 'Buy milk', within: [items] }, "getByRole('listitem').filter({ hasText: 'Buy milk' })"],
+      [{ by: 'filter', visible: true, within: [{ by: 'testId', value: 'save' }] }, "getByTestId('save').filter({ visible: true })"],
+      [{ by: 'filter', hasText: 'Milk', visible: false, within: [items] }, "getByRole('listitem').filter({ hasText: 'Milk', visible: false })"],
       [
         { by: 'filter', has: [{ by: 'role', role: 'button', name: 'Remove' }], hasNot: [{ by: 'css', selector: 'del' }], hasNotText: { pattern: 'done', flags: 'i' }, within: [items] },
         "getByRole('listitem').filter({ has: getByRole('button', { name: 'Remove' }), hasNot: locator('del'), hasNotText: /done/i })",
@@ -410,7 +412,7 @@ describe('a CSS step that Playwright would read as more than CSS', () => {
       ['p:text("Saved")', /:text is Playwright's own, not CSS/],
       ['p:TEXT-IS("Saved")', /:text-is is Playwright's own, not CSS/],
       ['p:text-matches("sav", "i")', /:text-matches is Playwright's own, not CSS/],
-      ['button:visible', /:visible is Playwright's own, not CSS, and Retest does not take it: find what is shown by its role, or check it with toBeVisible\(\)/],
+      ['button:visible', /:visible is Playwright's own, not CSS, and Retest does not take it: keep what is shown with filter\(\{ visible: true \}\), or check it with toBeVisible\(\)/],
       ['input:above(#name)', /:above is Playwright's own, not CSS, and Retest does not take it: find the element by what it is/],
       ['input:below(#name)', /:below is Playwright's own/],
       ['input:right-of(#name)', /:right-of is Playwright's own/],
@@ -513,6 +515,7 @@ describe('locatorRecipeSchema', () => {
     assert.equal(parse(locatorRecipeSchema, { by: 'text', text: 'x', pick: 'second' }).ok, false)
     assert.equal(parse(locatorRecipeSchema, { by: 'text', text: 'x', pick: 1.5 }).ok, false)
     assert.equal(parse(locatorRecipeSchema, { by: 'text', text: { pattern: 'x' } }).ok, false)
+    assert.equal(parse(locatorRecipeSchema, { by: 'filter', visible: 'yes', within: [{ by: 'testId', value: 'save' }] }).ok, false)
   })
 
   test('rejects a role that is not a WAI-ARIA 1.2 role', () => {
