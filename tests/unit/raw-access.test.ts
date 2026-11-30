@@ -2,10 +2,11 @@ import type { AppPage } from '../../src/api/app-page.ts'
 import type { LoadedApp, LoadedTarget } from '../../src/config/loaded.ts'
 import type { Failure } from '../../src/protocol/failures.ts'
 import type { RetestEvent } from '../../src/protocol/events.ts'
+import type { TestContext } from 'node:test'
 import type { ChildMessage, ParentMessage } from '../../src/protocol/messages.ts'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { chmodSync, existsSync, mkdirSync, readdirSync, realpathSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import { dirname, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -348,6 +349,14 @@ describe('the file a bound browser leaves', () => {
 
 const posixOnly = process.platform === 'win32' ? 'Windows shares through a pipe, with no folder' : false
 
+// A folder short enough for a socket's path on every system: the temporary folder of a macOS runner is too long for
+// one with these cases' names under it, which would take them down the too-long route.
+function shortFolder(t: TestContext): string {
+  const folder = mkdtempSync('/tmp/rs-')
+  t.after(() => rmSync(folder, { recursive: true, force: true }))
+  return folder
+}
+
 describe("the folder of a shared browser's socket (review of phases C and D, finding 14)", () => {
   check('is the one Playwright 1.65.1 reads from the environment and the temporary folder, in its order', () => {
     const hash = (user: string): string => createHash('sha1').update(user).digest('hex').slice(0, 8)
@@ -360,8 +369,8 @@ describe("the folder of a shared browser's socket (review of phases C and D, fin
     assert.deepEqual(socketFolders({ USER: 'ada' }, 'win32', 'C:\\Temp'), [])
   })
 
-  check('is made 700 where it is missing, and an own folder others can open is closed to them', { skip: posixOnly }, () => {
-    const parent = tempFolder('raw-sockets-')
+  check('is made 700 where it is missing, and an own folder others can open is closed to them', { skip: posixOnly }, (t) => {
+    const parent = shortFolder(t)
     const folder = join(parent, 'pw-abc', 'browser')
     assert.deepEqual(prepareSocketFolder([folder]), { ok: true, folder })
     assert.equal(statSync(folder).mode & 0o777, 0o700)
@@ -371,8 +380,8 @@ describe("the folder of a shared browser's socket (review of phases C and D, fin
     assert.equal(statSync(folder).mode & 0o777, 0o700)
   })
 
-  check('is refused by name when it is a link, or another user could change a folder above it', { skip: posixOnly }, () => {
-    const parent = tempFolder('raw-sockets-')
+  check('is refused by name when it is a link, or another user could change a folder above it', { skip: posixOnly }, (t) => {
+    const parent = shortFolder(t)
     mkdirSync(join(parent, 'real'))
     mkdirSync(join(parent, 'pw-link'))
     symlinkSync(join(parent, 'real'), join(parent, 'pw-link', 'browser'))
@@ -386,8 +395,8 @@ describe("the folder of a shared browser's socket (review of phases C and D, fin
     assert.deepEqual(prepareSocketFolder([below]), { ok: true, folder: below }, "a sticky folder keeps others from moving what this user owns, as /tmp's does")
   })
 
-  check('falls back to the next folder when Playwright would, and not when the first is only unsafe', { skip: posixOnly }, () => {
-    const parent = tempFolder('raw-sockets-')
+  check('falls back to the next folder when Playwright would, and not when the first is only unsafe', { skip: posixOnly }, (t) => {
+    const parent = shortFolder(t)
     const fallback = join(parent, 'pw-abc', 'browser')
     writeFileSync(join(parent, 'file'), '')
     assert.deepEqual(prepareSocketFolder([join(parent, 'file', 'playwright', 'browser'), fallback]), { ok: true, folder: fallback }, 'a folder that cannot be made')
@@ -401,8 +410,8 @@ describe("the folder of a shared browser's socket (review of phases C and D, fin
     assert.equal(prepareSocketFolder([join(open, 'playwright', 'browser'), fallback]).ok, false)
   })
 
-  check("is bound with the environment as it was and the system's temporary folder, after a launch that pointed it elsewhere", { skip: posixOnly }, async () => {
-    const parent = tempFolder('raw-sockets-')
+  check("is bound with the environment as it was and the system's temporary folder, after a launch that pointed it elsewhere", { skip: posixOnly }, async (t) => {
+    const parent = shortFolder(t)
     const launchFolder = { path: join(parent, 'launch') }
     mkdirSync(launchFolder.path)
     const system = os.tmpdir()
@@ -426,8 +435,8 @@ describe("the folder of a shared browser's socket (review of phases C and D, fin
     assert.equal(process.env['XDG_RUNTIME_DIR'], before)
   })
 
-  check('binds nothing when the folder is unsafe, and says so', { skip: posixOnly }, async () => {
-    const parent = tempFolder('raw-sockets-')
+  check('binds nothing when the folder is unsafe, and says so', { skip: posixOnly }, async (t) => {
+    const parent = shortFolder(t)
     const open = join(parent, 'open')
     mkdirSync(open)
     chmodSync(open, 0o777)
