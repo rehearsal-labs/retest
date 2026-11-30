@@ -89,27 +89,46 @@ test('a date, time, month, week, range or colour field is set by script, as Play
     ['2026-12-01', '13:45', '2026-12-01T13:45', '2026-12', '2026-W49', '40', types[6] === 'text' ? '#FF8800' : '#ff8800'],
   )
   const notes = await heardOf(page)
-  assert.ok(notes.includes('input@date:script') && notes.includes('change@date:script'), notes.join(' '))
+  const fromScript = types[0] === 'text' ? ['input@date', 'input@range:script'] : ['input@date:script', 'change@date:script']
+  assert.ok(fromScript.every((note) => notes.includes(note)), notes.join(' '))
 })
+
+// What the browser shows for each scripted field of a page, by its order: WebKit on Windows shows a text field for a
+// date, time or colour input, which is typed into as any text field is.
+async function typesOf(page: OwnedPage): Promise<readonly string[]> {
+  return ((await observe(page, 'types')).text ?? '').split(' ')
+}
 
 test('a value the field does not keep fails, naming what it holds, and never passes as done', { skip }, async (t) => {
   const { page } = await pageWith(t, scripted)
+  const range = failureOf(await fill(page, 'range', '150'))
+  assert.equal(range.message, "Could not fill getByTestId('range'): Retest set it to '150' by script, and it holds '100'. A range field takes a value such as 40.")
+  if ((await typesOf(page))[0] === 'text') {
+    t.diagnostic(`${engineUnderTest().label}: a date input is a text field here, and takes any text`)
+    assertOk(await fill(page, 'date', 'tomorrow'))
+    return
+  }
   const tomorrow = failureOf(await fill(page, 'date', 'tomorrow'))
   assert.deepEqual([tomorrow.class, tomorrow.message, tomorrow.details], [
     'not_actionable',
     "Could not fill getByTestId('date'): Retest set it to 'tomorrow' by script, and it is empty. A date field takes a value such as 2026-12-01.",
     { check: 'value', input: 'script', inputSent: true },
   ])
-  const above = failureOf(await fill(page, 'range', '150'))
-  assert.equal(above.message, "Could not fill getByTestId('range'): Retest set it to '150' by script, and it holds '100'. A range field takes a value such as 40.")
 })
 
 test('a date field the page disables is not set, and a secret is never set in one', { skip }, async (t) => {
-  const { page, origin } = await pageWith(t, `<input type="date" data-testid="date" aria-label="Date" disabled><input type="date" data-testid="birthday" aria-label="Birthday">`)
+  const { page, origin } = await pageWith(t, `<input type="date" data-testid="date" aria-label="Date" disabled><input type="date" data-testid="birthday" aria-label="Birthday">
+<p data-testid="types"></p><script>document.querySelector('[data-testid="types"]').textContent = document.querySelector('[data-testid="birthday"]').type</script>`)
   const disabled = failureOf(await fill(page, 'date', '2026-12-01', 1000))
   assert.equal(disabled.class, 'not_actionable', JSON.stringify(disabled))
   assert.equal((await observe(page, 'date')).value, '')
-  const secret = failureOf(await page.execute({ kind: 'fill', locator: byTestId('birthday'), value: '2026-12-01', secret: 'birthday', allowedOrigins: [origin] }, 1000))
+  const typed = await page.execute({ kind: 'fill', locator: byTestId('birthday'), value: '2026-12-01', secret: 'birthday', allowedOrigins: [origin] }, 1000)
+  if ((await typesOf(page))[0] === 'text') {
+    // A text field takes a secret as any text field does.
+    assertOk(typed)
+    return
+  }
+  const secret = failureOf(typed)
   t.diagnostic(`${engineUnderTest().label}: ${secret.class}: ${secret.message}`)
   assert.equal(secret.class, 'unsupported', JSON.stringify(secret))
   assert.ok(!secret.message.includes('2026-12-01'), 'the failure never holds the secret')
