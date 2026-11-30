@@ -8,6 +8,8 @@ import type { RoutePattern, RouteRequest, RouteScope } from '../../src/protocol/
 import type { TestHost } from '../../src/runner/dialogs.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
+import { childMessageSchema } from '../../src/protocol/messages.ts'
+import { parse } from '../../src/protocol/schema.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { TestDialogs } from '../../src/runner/dialogs.ts'
 import { TestRoutes } from '../../src/runner/routes.ts'
@@ -177,5 +179,35 @@ describe("routes, in the parent", () => {
         'removed',
       ],
     )
+  })
+})
+
+describe('the new forms on the wire', () => {
+  const scope = { testId: 'test-1', attemptId: 'attempt-1', id: 1, app: 'web', timeoutMs: 1000 }
+  const urlPattern = { protocol: '*', username: '*', password: '*', hostname: '*', port: '*', pathname: '/api/*', search: '*', hash: '*' }
+
+  test('cross as data with their validation', () => {
+    for (const message of [
+      { type: 'dialog', ...scope, request: { kind: 'wait', waitForEvent: true } },
+      { type: 'popup', ...scope, request: { kind: 'wait', waitForEvent: true } },
+      { type: 'files', testId: 'test-1', attemptId: 'attempt-1', id: 1, timeoutMs: 1000, request: { kind: 'chooser', app: 'web', waitForEvent: true } },
+      { type: 'route', ...scope, request: { kind: 'add', pattern: { urlPattern }, answer: { status: 99 }, scope: 'context' } },
+      { type: 'route', ...scope, request: { kind: 'removeAll' } },
+    ]) {
+      assert.equal(parse(childMessageSchema, message).ok, true, JSON.stringify(message))
+    }
+  })
+
+  test('and an unknown form is still refused', () => {
+    for (const message of [
+      { type: 'dialog', ...scope, request: { kind: 'wait', waitForEvent: false } },
+      { type: 'dialog', ...scope, request: { kind: 'wait', predicate: 'message === "Saved"' } },
+      { type: 'route', ...scope, request: { kind: 'removeAll', pattern: '**' } },
+      { type: 'route', ...scope, request: { kind: 'add', pattern: '**', answer: {}, scope: 'page' } },
+      { type: 'route', ...scope, request: { kind: 'add', pattern: { urlPattern: { ...urlPattern, pathname: 7 } }, answer: {} } },
+      { type: 'route', ...scope, request: { kind: 'add', pattern: { handler: 'fulfil' }, answer: {} } },
+    ]) {
+      assert.equal(parse(childMessageSchema, message).ok, false, JSON.stringify(message))
+    }
   })
 })
