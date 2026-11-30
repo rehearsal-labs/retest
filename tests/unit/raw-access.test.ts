@@ -313,7 +313,8 @@ describe('a test that passed with raw access, in every report (review of phases 
     assert.equal(page.match(/<span class="status status-raw">~ Passed with raw access<\/span>/g)?.length, 2, "in the test's heading and in the table")
     assert.match(page, /<a href="#raw-access">1 test passed with raw access\.<\/a>/)
     assert.match(page, /Tests<\/span> 1 passed · 1 passed with raw access/)
-    assert.equal(page.match(/<span class="status status-passed">/g)?.length, 2, 'only the clean pass has the tick, in its heading and in the table')
+    assert.match(page, /<article class="test raw-passed"[^>]*data-raw-access="true"[^>]*><div class="test-head"><h3><span class="status status-raw">~ Passed with raw access<\/span> <span class="test-title">examples\/task\.retest\.ts › saves a task<\/span>/, 'its heading has its own mark, not the tick')
+    assert.match(page, /<tr><td><span class="status status-raw">~ Passed with raw access<\/span><\/td><td><a class="words" href="#[^"]+">examples\/task\.retest\.ts › saves a task<\/a>/, 'so does its row in the table')
   })
 
   check('retest inspect says it passed with raw access, and what it lost', () => {
