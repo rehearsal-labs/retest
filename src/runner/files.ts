@@ -11,6 +11,7 @@ import { errorMessage, failure, failureSchema } from '../protocol/failures.ts'
 import { parse } from '../protocol/schema.ts'
 import { downloadFileName } from '../store/artifacts.ts'
 import { bounded } from './bounded.ts'
+import { waitCall } from './event-waits.ts'
 
 /** The folder of a run where Retest writes the files a test gives an input by content, while their test runs. */
 export const uploadsFolder = 'uploads'
@@ -49,7 +50,14 @@ export type AttemptFilesOptions = {
 }
 
 /** How long a request may wait, the signal that stops it, and the step and place of the call that made it. */
-export type FilesBudget = { readonly timeoutMs: number; readonly signal: AbortSignal; readonly stepId?: string | undefined; readonly location?: SourceLocation | undefined }
+export type FilesBudget = {
+  readonly timeoutMs: number
+  readonly signal: AbortSignal
+  readonly stepId?: string | undefined
+  readonly location?: SourceLocation | undefined
+  /** The wait was set up with `page.waitForEvent()`, which its messages name in place of the wrapping call. */
+  readonly waitForEvent?: boolean | undefined
+}
 
 /** The files of an input command, as the page takes them: absolute paths, and the type the test named for each, or null. */
 export type ResolvedFiles = { ok: true; paths: string[]; mimeTypes: (string | null)[] } | { ok: false; failure: Failure }
@@ -131,7 +139,7 @@ export class AttemptFiles {
     arm.release()
     if (opened.status === 'failed') return refused(failureOf(opened.error))
     if (opened.status === 'stopped') return refused(stoppedBy(budget.signal, 'Retest stopped waiting for a file picker.'))
-    const message = `No file picker opened within ${budget.timeoutMs} ms of page.fileChooser(). Check that its action opens one, as a click on an upload button does.`
+    const message = `No file picker opened within ${budget.timeoutMs} ms of ${waitCall('filechooser', budget.waitForEvent === true)}. Check that its action opens one, as a click on an upload button does.`
     return refused({ ...failure('timeout', message), details: { timeoutMs: budget.timeoutMs } })
   }
 
@@ -141,7 +149,7 @@ export class AttemptFiles {
     const refusal = page?.files?.downloadsRefused
     if (refusal !== undefined) return refused(refusal)
     if (page?.files?.onDownload === undefined || page.downloads === undefined) return refused(filesRefused('download', page?.where ?? 'on this app'))
-    if (this.#waiting.has(app)) return refused(failure('usage', 'page.download() is already waiting for a download on this app. Await it before you wait for the next.'))
+    if (this.#waiting.has(app)) return refused(failure('usage', `${waitCall('download', budget.waitForEvent === true)} is already waiting for a download on this app. Await it before you wait for the next.`))
     const began = Promise.withResolvers<Kept>()
     // The download is the test's as soon as it is taken, so its event says so even when it ends at once, before the
     // wait has handed it over, as a small file on WebKit does.
@@ -157,7 +165,7 @@ export class AttemptFiles {
       return { ok: true, kind: 'download', download: kept.id, suggestedFilename: this.#redact(kept.download.suggestedFilename) }
     }
     if (waited.status === 'stopped') return refused(stoppedBy(budget.signal, 'Retest stopped waiting for a download.'))
-    const message = `No download began within ${budget.timeoutMs} ms of page.download(). Check that its action starts one, as a link to a file does.${page.electron === true ? ` ${electronUnseen}` : ''}`
+    const message = `No download began within ${budget.timeoutMs} ms of ${waitCall('download', budget.waitForEvent === true)}. Check that its action starts one, as a link to a file does.${page.electron === true ? ` ${electronUnseen}` : ''}`
     return refused({ ...failure('timeout', message), details: { timeoutMs: budget.timeoutMs } })
   }
 

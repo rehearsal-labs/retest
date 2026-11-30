@@ -9,7 +9,7 @@ import type { CommandResult } from '../../protocol/commands.ts'
 import type { Failure } from '../../protocol/failures.ts'
 import type { RecordIdentity } from '../../protocol/identity.ts'
 import type { LocatorRecipe } from '../../protocol/locator.ts'
-import type { RouteAnswerRecord, RoutePattern } from '../../protocol/routes.ts'
+import type { RouteAnswerRecord, RoutePattern, RouteScope } from '../../protocol/routes.ts'
 import type { StorageState } from '../../protocol/storage-state.ts'
 import type { ContextEvents } from './page-events.ts'
 import type { OpenedPage, PageOpener } from './runtime.ts'
@@ -35,7 +35,7 @@ import { connectionEnded, failureFromPlaywright } from './errors.ts'
 import { dispatchPinned } from './finders-identity.ts'
 import { observe, observePage, readElements } from './finders.ts'
 import { installGuard } from './guard.ts'
-import { addRoute, collectDiagnostics, followProxy, madeUpDocumentOf, networkContextOptions, networkRefusal, onRouteRefused, removeRoute, throughProxy } from './network.ts'
+import { addRoute, addRouteIn, collectDiagnostics, followProxy, madeUpDocumentOf, networkContextOptions, networkRefusal, onRouteRefused, removeRoute, removeRoutesIn, throughProxy } from './network.ts'
 import { contextEvents, eventContextOptions, PageEvents } from './page-events.ts'
 import { browserWindows } from './page-events-windows.ts'
 import { captureState, contextOptionsFor, disposePage, goto, history, NavigationTracker, PageLoss, readPage, runtimeRefusal } from './runtime.ts'
@@ -70,6 +70,8 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
   // Lane B6: the guard on input goes into the page's context before its first command, so it is in every document the
   // page opens, before that document's own scripts (guard.ts).
   readonly #guarded: Promise<void>
+  /** Lane D4: a wait set up before its action, as `page.waitForEvent()` sets it up, is armed the moment it arrives (C-032). */
+  readonly waitsForEvents = true
 
   /** `popupIn` is what a popup shares with the pages of its context; a page Retest opened starts its context's own. */
   constructor(opened: OpenedPage, popupIn?: ContextEvents) {
@@ -86,7 +88,7 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
       navigation,
       lost: () => loss.reason,
       onListenerError: opened.onListenerError,
-      madeUpDocument: madeUpDocumentOf(opened.page),
+      madeUpDocument: madeUpDocumentOf(opened),
     }
     followProxy(opened.context, opened.proxy)
     // Lane B3: a popup is set up as a page of its own, in its opener's context, the moment Playwright tells of it.
@@ -225,6 +227,16 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
 
   onRouteRefused(listener: (refusal: RouteRefusal) => void): () => void {
     return onRouteRefused(this.#session, listener)
+  }
+
+  /** Lane D4: a route by Playwright's rules, of the page or of its browser context (C-041, C-042). */
+  addRouteIn(scope: RouteScope, pattern: RoutePattern, answer: RouteAnswerRecord, timeoutMs: number): Promise<RequestResult> {
+    return addRouteIn(this.#session, scope, pattern, answer, timeoutMs)
+  }
+
+  /** Lane D4: takes away the routes of the page or of its browser context added with `pattern`, or every one of them. */
+  removeRoutesIn(scope: RouteScope, pattern: RoutePattern | undefined, timeoutMs: number): Promise<RouteRemoval> {
+    return removeRoutesIn(this.#session, scope, pattern, timeoutMs)
   }
 
   /**

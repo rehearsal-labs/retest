@@ -11,6 +11,7 @@ import { formatSessionId } from '../protocol/evidence.ts'
 import { errorMessage, failure, withLocation } from '../protocol/failures.ts'
 import { formatLine } from '../protocol/location.ts'
 import { popupAppName } from '../protocol/popups.ts'
+import { eventWaitRefused } from './event-waits.ts'
 import { NativePageAdapter } from './native-pool.ts'
 
 /**
@@ -122,6 +123,7 @@ export class TestPopups {
     const page = this.#host.page(app)
     if (page === undefined) return this.#host.violation(`sent a popup request for the app ${JSON.stringify(app)}, which this test does not use`)
     if (page.armPopup === undefined || this.#registry === undefined) return this.#refuse(id, failure('unsupported', noPopups(app, page), location))
+    if (message.request.kind === 'wait' && message.request.waitForEvent === true && page.waitsForEvents !== true) return this.#refuse(id, withLocation(eventWaitRefused('popup'), location))
     const stop = new AbortController()
     const waiting: Waiting = { stop, stoppedByTest: false }
     this.#waits.set(id, waiting)

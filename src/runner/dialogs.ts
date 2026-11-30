@@ -10,6 +10,7 @@ import { smallestBudget } from '../protocol/deadline.ts'
 import { dialogTextLimit, unwaitedDialogMessage, withDialogWords } from '../protocol/dialogs.ts'
 import { formatSessionId } from '../protocol/evidence.ts'
 import { errorMessage, failure, truncateText, withLocation } from '../protocol/failures.ts'
+import { eventWaitRefused } from './event-waits.ts'
 import { NativePageAdapter } from './native-pool.ts'
 
 /**
@@ -104,6 +105,7 @@ export class TestDialogs {
     const page = this.#host.page(app)
     if (page === undefined) return this.#host.violation(`sent a dialog request for the app ${JSON.stringify(app)}, which this test does not use`)
     if (page.armDialog === undefined) return this.#refuse(id, failure('unsupported', noDialogs(app, page), location))
+    if (message.request.kind === 'wait' && message.request.waitForEvent === true && page.waitsForEvents !== true) return this.#refuse(id, withLocation(eventWaitRefused('dialog'), location))
     const stop = new AbortController()
     const remaining = this.#host.remainingMs()
     const arming = page.armDialog(remaining === undefined ? message.timeoutMs : Math.max(1, smallestBudget(message.timeoutMs, remaining)), stop.signal)
