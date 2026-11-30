@@ -274,6 +274,21 @@ test('a click that holds Shift presses it after "done scrolling" and before "per
   })
 })
 
+test("what Playwright's typing calls write into their failures: insertText never its text, which is why a secret goes in with it alone (lane D3)", { skip }, async (t) => {
+  const text = 'pin-text-7f3a'
+  const shown = (outcome: Outcome): string => `${outcome.error instanceof Error ? outcome.error.message : ''}\n${outcome.lines.join('\n')}`
+  const closedThen = (typing: (page: Page) => Promise<unknown>) => async (page: Page) => {
+    await page.close()
+    await typing(page)
+  }
+  const inserted = await attempt('fill', {}, closedThen((page) => page.keyboard.insertText(text)))
+  const typed = await attempt('fill', {}, closedThen((page) => page.keyboard.type(text)))
+  const sequential = await attempt('fill', { hide: ['text'] }, (page) => page.locator('#text').pressSequentially(text, { timeout: 1500 })) // as the hidden field's fill
+  t.diagnostic(`insertText: ${shown(inserted).includes(text)}; keyboard.type: ${shown(typed).includes(text)}; pressSequentially: ${shown(sequential).includes(text)}`)
+  assert.ok(inserted.error instanceof Error, inserted.shown)
+  assert.equal(shown(inserted).includes(text), false, inserted.shown)
+})
+
 test('a drag whose target is covered pressed at the source and reads sent', { skip }, async () => {
   const drag = await attempt('dragTo', { cover: ['dest'] }, (page) => page.locator('#source').dragTo(page.locator('#dest'), { timeout: 2000 })) // the budget probe A2 measured this sign with
   assert.ok(drag.state === 'sent' && heardAny(drag, ['mousedown', 'pointerdown']) && drag.lines.includes('move and down action done'), drag.shown)

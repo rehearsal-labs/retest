@@ -325,7 +325,7 @@ const guardSource = String.raw`function createGuard(P, reportName, straysPass) {
     }
     if (armed.decided === 'reached') return
     if (armed.whole || inside(armed.element, target)) {
-      if (type === 'keydown') armed.keyReached = true
+      if (type === 'keydown' || type === armed.keyEvent) armed.keyReached = true
       if (has(textEvents, type)) armed.textReached = true
       // A page that moved the caret since the field was selected would otherwise keep part of what it held.
       if (armed.select && type === 'beforeinput' && apply(P.cancelable, event, []) === true) selectAll(armed.element)
@@ -568,7 +568,8 @@ const guardSource = String.raw`function createGuard(P, reportName, straysPass) {
     const asked = field(request, 'origins')
     const origins = asked === undefined || asked === null ? null : asked
     if (origins !== null && !has(origins, origin)) return make([['status', 'refused'], ['origin', origin]])
-    if (action === 'fill' && field(request, 'focus') === true) {
+    // A secret typed key by key (lane D3) goes only into a field, as a filled one does (R1).
+    if ((action === 'fill' || field(request, 'secret') === true) && field(request, 'focus') === true) {
       const kind = kindOf(element)
       if (kind === 'other') return make([['status', 'not-a-field'], ['field', describeField(element)]])
       if (kind === 'one-line' && field(request, 'multiline') === true) return make([['status', 'one-line'], ['field', describeField(element)]])
@@ -586,7 +587,9 @@ const guardSource = String.raw`function createGuard(P, reportName, straysPass) {
       dragEvent: null,
       dropReached: false,
       dragReached: false,
-      decides: action === 'press' ? 'keydown' : null,
+      // A key let up alone, as keyboard.up() lets it (lane D3), is judged by its keyup; every other key by its keydown.
+      keyEvent: field(request, 'keyEvent') === 'keyup' ? 'keyup' : 'keydown',
+      decides: action === 'press' ? (field(request, 'keyEvent') === 'keyup' ? 'keyup' : 'keydown') : null,
       select: action === 'fill',
       origins,
       leaving: null,

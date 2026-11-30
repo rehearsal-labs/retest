@@ -40,6 +40,7 @@ import { contextEvents, eventContextOptions, PageEvents } from './page-events.ts
 import { browserWindows } from './page-events-windows.ts'
 import { captureState, contextOptionsFor, disposePage, goto, history, NavigationTracker, PageLoss, readPage, runtimeRefusal } from './runtime.ts'
 import { fillSecret, isSecretFill } from './secrets.ts'
+import { typeSequentially } from './actions-typing.ts'
 
 // The thin page class: one page of the Playwright driver, as the runner holds it, composed of the lanes. It routes
 // each command to the lane that owns it, gives every member of the contract to the lane file that answers it, and keeps
@@ -316,7 +317,9 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
       case 'click':
         return click(session, command, call)
       case 'fill':
-        return isSecretFill(command) ? fillSecret(session, command, call) : fill(session, command, call)
+        if (isSecretFill(command)) return fillSecret(session, command, call)
+        // Lane D3: typed key by key at the caret, as pressSequentially types it (C-023).
+        return command.sequentially === true ? typeSequentially(session, command, call) : fill(session, command, call)
       case 'tap':
         return tap(session, command, call)
       case 'hover':

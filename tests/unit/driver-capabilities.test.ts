@@ -91,6 +91,12 @@ test('a command needs the capability of its action, frames for a locator in a fr
     [{ kind: 'click', locator: button, clickCount: 3, position: { x: 4, y: 2 }, button: 'right', modifiers: ['Shift'], delay: 50 }, ['click', 'doubleClick', 'clickAt', 'extra.mouseButton', 'extra.clickModifiers', 'extra.inputDelay']],
     [{ kind: 'hover', locator: button, modifiers: ['Alt'], position: { x: 0, y: 0 } }, ['hover', 'clickAt', 'extra.clickModifiers']],
     [{ kind: 'check', locator: framed, position: { x: 1, y: 1 } }, ['check', 'clickAt', 'frames']],
+    [{ kind: 'press', key: 'Shift', stroke: 'down' }, ['press', 'extra.everyKey', 'holdKeys']],
+    [{ kind: 'press', key: 'Enter', stroke: 'up' }, ['press', 'holdKeys']],
+    [{ kind: 'press', key: 'Release notes', typed: 'keys', delay: 20 }, ['press', 'typeKeys', 'extra.inputDelay']],
+    [{ kind: 'press', key: 'F1', typed: 'text' }, ['press', 'typeKeys']],
+    [{ kind: 'fill', locator: button, value: 'Ada', sequentially: true }, ['fill', 'typeKeys']],
+    [{ kind: 'fill', locator: button, value: { secret: 'password' }, sequentially: true, delay: 10 }, ['fill', 'secretFill', 'typeKeys', 'extra.inputDelay']],
     [{ kind: 'fill', locator: button, value: 'Ada' }, ['fill']],
     [{ kind: 'fill', locator: button, value: { secret: 'password' } }, ['fill', 'secretFill']],
     [{ kind: 'select', locator: button, choices: [{ label: 'Canada' }] }, ['selectOption']],
@@ -111,7 +117,7 @@ test('a command needs the capability of its action, frames for a locator in a fr
 })
 
 test('every declaration names only capabilities of the list, and none no command of Retest reaches today', () => {
-  const unreachable: readonly Capability[] = ['longPress', 'holdKeys', 'typeKeys', 'focus', 'clock', 'pdf', 'fullPagePicture', 'pageTree', 'reset']
+  const unreachable: readonly Capability[] = ['longPress', 'focus', 'clock', 'pdf', 'fullPagePicture', 'pageTree', 'reset']
   for (const [name, declaration] of Object.entries(declarations)) {
     for (const capability of declaration.capabilities) assert.ok(isCapability(capability), `${name} declares ${capability}`)
     for (const capability of unreachable) assert.equal(declaration.capabilities.has(capability), false, `${name} declares ${capability}`)
@@ -212,7 +218,7 @@ test('a declaration is frozen and keeps what it was given', () => {
 })
 
 test('the Playwright driver presses twice, at a point, with any button, holding keys and waiting before each release; no other driver does (lane D3)', () => {
-  const pointer = ['doubleClick', 'clickAt', 'extra.mouseButton', 'extra.clickModifiers', 'extra.inputDelay'] as const
+  const pointer = ['doubleClick', 'clickAt', 'extra.mouseButton', 'extra.clickModifiers', 'extra.inputDelay', 'extra.everyKey', 'holdKeys', 'typeKeys'] as const
   for (const [name, declaration] of Object.entries(declarations)) {
     for (const capability of pointer) assert.equal(declaration.capabilities.has(capability), declaration.driver === 'playwright', `${name} ${capability}`)
   }

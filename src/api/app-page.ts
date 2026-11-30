@@ -9,9 +9,11 @@ import type { Alert, BrowserContext, Download, FileChooser, Frame, Locator, Nati
 import type { PointerOptions } from '../protocol/pointer.ts'
 import type { PointerOptionName } from './action-options.ts'
 import type { ActionCommand, TestRun } from './test-run.ts'
+import type { ReadCallOptions } from './call-options.ts'
+import type { KeyStroke, TypedAs } from '../protocol/commands.ts'
 import { Deadline } from '../protocol/deadline.ts'
 import { failure, withLocation } from '../protocol/failures.ts'
-import { readPressKey } from '../protocol/press-keys.ts'
+import { pressProblem, readPressKey } from '../protocol/press-keys.ts'
 import { pageAddress } from '../protocol/locator-checks.ts'
 import { framePathOf, sameFramePath } from '../protocol/locator.ts'
 import { recordedTitle } from '../protocol/page-facts.ts'
@@ -448,6 +450,21 @@ export class AppLocator implements Locator<true> {
     return run.action(app, { kind: 'select', locator: recipe, ...read.value }, location, options)
   }
 
+  // Types the value key by key at the caret, as Playwright's pressSequentially types it (C-023). A secret, or an inbox's
+  // code, is typed through the same checks as fill()'s (R1), and never through Playwright's own typing.
+  pressSequentially(value: unknown, options?: unknown): Promise<void> {
+    const { run, app, recipe } = this.#target
+    const location = run.location()
+    const code = inboxCodeReference(value)
+    if (code !== undefined && run.raw) throw run.fail(withLocation(rawTestSecret("pressSequentially() of an inbox message's code"), location))
+    if (value instanceof Secret && run.raw) throw run.fail(withLocation(rawTestSecret(`pressSequentially() of secret(${JSON.stringify(value.name)})`), location))
+    const typed = code ?? (value instanceof Secret ? { secret: value.name } : typeof value === 'string' ? value : undefined)
+    if (typed === undefined) throw misuse(`pressSequentially() takes a string or a secret(), received ${formatValue(value)}.`, run)
+    const read = readActionOptions('pressSequentially', options, ['delay'])
+    const delay = read.ok && read.pointer.delay !== undefined ? { delay: read.pointer.delay } : {}
+    return run.actionRead(app, { kind: 'fill', locator: recipe, value: typed, sequentially: true, ...delay }, location, timeOf(read))
+  }
+
   check(options?: unknown): Promise<void> {
     const { recipe } = this.#target
     return this.#pointer('check', positionOnly, options, (pointer) => ({ kind: 'check', locator: recipe, ...pointer }))
@@ -488,8 +505,7 @@ export class AppLocator implements Locator<true> {
   #pointer(method: string, allowed: readonly PointerOptionName[], options: unknown, command: (pointer: PointerOptions) => ActionCommand): Promise<void> {
     const { run, app } = this.#target
     const read = readActionOptions(method, options, allowed)
-    if (!read.ok) return run.actionRead(app, command({}), run.location(), read)
-    return run.actionRead(app, command(read.pointer), run.location(), read.timeoutMs === undefined ? { ok: true } : { ok: true, timeoutMs: read.timeoutMs })
+    return run.actionRead(app, command(read.ok ? read.pointer : {}), run.location(), timeOf(read))
   }
 
   swipe(direction: unknown, options?: unknown): Promise<void> {
@@ -527,6 +543,26 @@ export class AppKeyboard implements NativeKeyboard<'ios-simulator'> {
 
   press(key: unknown, options?: unknown): Promise<void> {
     return press(this.#target, key, options)
+  }
+
+  // Holds one key down until up() lets it go, as Playwright's keyboard.down does (C-023). Keys held stay held across
+  // actions: a click while Shift is down is a Shift-click.
+  down(key: unknown, options?: unknown): Promise<void> {
+    return stroke(this.#target, 'down', key, options)
+  }
+
+  up(key: unknown, options?: unknown): Promise<void> {
+    return stroke(this.#target, 'up', key, options)
+  }
+
+  // Types text key by key on whatever holds the focus, as Playwright's keyboard.type does (C-023).
+  type(text: unknown, options?: unknown): Promise<void> {
+    return typeText(this.#target, 'keys', text, options)
+  }
+
+  // Puts text in at once where the focus is, with no key events, as Playwright's keyboard.insertText does (C-023).
+  insertText(text: unknown, options?: unknown): Promise<void> {
+    return typeText(this.#target, 'text', text, options)
   }
 
   wait(options?: unknown): Promise<void> {
@@ -613,9 +649,39 @@ function press({ run, app, recipe }: InputTarget, key: unknown, options: unknown
   if (!parsed.ok) throw run.fail(withLocation(parsed.failure, location))
   const on = recipe === undefined ? {} : { locator: recipe }
   const read = readActionOptions(recipe === undefined ? 'keyboard.press' : 'press', options, ['delay'])
-  if (!read.ok) return run.actionRead(app, { kind: 'press', ...on, key }, location, read)
-  const delay = read.pointer.delay === undefined ? {} : { delay: read.pointer.delay }
-  return run.actionRead(app, { kind: 'press', ...on, key, ...delay }, location, read.timeoutMs === undefined ? { ok: true } : { ok: true, timeoutMs: read.timeoutMs })
+  const delay = read.ok && read.pointer.delay !== undefined ? { delay: read.pointer.delay } : {}
+  return run.actionRead(app, { kind: 'press', ...on, key, ...delay }, location, timeOf(read))
+}
+
+// The call's own time from options read with `readActionOptions`, or the refusal it gave, for `actionRead`.
+function timeOf(read: ReturnType<typeof readActionOptions>): ReadCallOptions {
+  if (!read.ok) return read
+  return read.timeoutMs === undefined ? { ok: true } : { ok: true, timeoutMs: read.timeoutMs }
+}
+
+// keyboard.down() and keyboard.up(): one key of a US keyboard, held or let go on the page's keyboard (C-023).
+function stroke({ run, app }: InputTarget, stroke: KeyStroke, key: unknown, options: unknown): Promise<void> {
+  const location = run.location()
+  if (typeof key !== 'string') throw misuse(`keyboard.${stroke}() takes a key as text, such as 'Shift', received ${formatValue(key)}.`, run)
+  const problem = pressProblem({ key, stroke })
+  if (problem !== undefined) throw run.fail(withLocation(problem, location))
+  return run.action(app, { kind: 'press', key, stroke }, location, options)
+}
+
+// keyboard.type() and keyboard.insertText(): text on the page's keyboard, which names no field, so it is never a secret
+// or an inbox's code (R1).
+function typeText({ run, app }: InputTarget, typed: TypedAs, text: unknown, options: unknown): Promise<void> {
+  const location = run.location()
+  const method = `keyboard.${typed === 'keys' ? 'type' : 'insertText'}`
+  if (text instanceof Secret || inboxCodeReference(text) !== undefined) {
+    const refused = failure('usage', `${method}() names no field, so Retest never types a secret with it (R1). Use fill() or pressSequentially() on the field.`, location)
+    throw run.fail({ ...refused, details: { rule: 'R1' } })
+  }
+  if (typeof text !== 'string') throw misuse(`${method}() takes text, received ${formatValue(text)}.`, run)
+  if (typed === 'text') return run.action(app, { kind: 'press', key: text, typed }, location, options)
+  const read = readActionOptions(method, options, ['delay'])
+  const delay = read.ok && read.pointer.delay !== undefined ? { delay: read.pointer.delay } : {}
+  return run.actionRead(app, { kind: 'press', key: text, typed, ...delay }, location, timeOf(read))
 }
 
 function scroll({ run, app, recipe }: InputTarget, delta: unknown, options: unknown): Promise<void> {

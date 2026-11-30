@@ -90,6 +90,14 @@ const probes: Readonly<Partial<Record<NamedCapability, (context: Context) => Pro
     await ok(run(touched, { kind: 'tap', locator: byTestId('button') }), 'tap')
   },
   hover: ({ page }) => ok(run(page, { kind: 'hover', locator: byTestId('button') }), 'hover'),
+  holdKeys: async ({ page }) => {
+    await ok(run(page, { kind: 'press', key: 'Shift', stroke: 'down' }), 'keyboard.down')
+    await ok(run(page, { kind: 'press', key: 'Shift', stroke: 'up' }), 'keyboard.up')
+  },
+  typeKeys: async ({ page }) => {
+    await ok(run(page, { kind: 'fill', locator: byTestId('field'), value: 'Ada', sequentially: true }), 'pressSequentially')
+    assert.equal((await observe(page, 'field')).value, 'Ada')
+  },
   fill: ({ page }) => ok(run(page, { kind: 'fill', locator: byTestId('field'), value: 'Ada' }), 'fill'),
   press: ({ page }) => ok(run(page, { kind: 'press', locator: byTestId('field'), key: 'End' }), 'press'),
   selectOption: ({ page }) => ok(run(page, { kind: 'select', locator: byTestId('choice'), choices: [{ label: 'Two' }] }), 'select'),

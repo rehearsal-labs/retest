@@ -1038,6 +1038,21 @@ What the browser does with a shortcut:
 - On macOS, Chrome edits a field only by commands the window system would give it. Retest sends macOS's own command with these shortcuts: `Meta+A` (select all), `Meta+Z` and `Meta+Shift+Z` (undo and redo), `Meta+Backspace`, `Meta` with an arrow key, `Alt+ArrowLeft` and `Alt+ArrowRight`, `Alt+Backspace` and `Alt+Delete`, each arrow also with Shift to extend the selection. Any other shortcut edits nothing on macOS. Of these, `Meta+A` was run.
 - On Linux, Chrome applies its own editing shortcuts, such as `Control+A`. Retest has not run a shortcut on Linux.
 
+#### Holding keys and typing
+
+On the Playwright driver, the page's keyboard and a locator have Playwright's typing members too:
+
+- `page.keyboard.down(key)` holds one key down on whatever holds the keyboard focus, and `page.keyboard.up(key)` lets it go. Each takes one key of a US keyboard, such as `Shift`, `ArrowDown`, `a` or `KeyA`, with no modifiers and no `delay`. A key held stays held across actions until `up()`, as it does on Playwright's keyboard: a click while Shift is down is a Shift-click, and `press('KeyA')` types `A`. The guard on input judges `down()` by the key's `keydown` and `up()` by its `keyup`, as it judges a press.
+- `page.keyboard.type(text, { delay })` types text key by key on whatever holds the focus, as Playwright's keyboard does: a character of a US keyboard goes as its key, with no Shift of its own, and any other, such as `é`, goes in as text. `delay` holds each key.
+- `page.keyboard.insertText(text)` puts text in at once where the focus is, with no key events, as Playwright's `insertText` does. Retest fills a field the same way. It is real input, which the guard on input watches as it watches typing.
+- `locator.pressSequentially(value, { delay })` types the value key by key at the caret once the element is visible, enabled and keeps the keyboard focus Retest moves to it. Nothing is selected first, so a field keeps what it held: two calls of `'ab'` and `'c'` leave `abc`.
+
+The keyboard's members name no field, so none of them types a `secret()` or an inbox's code: each fails `usage` with `details.rule: 'R1'`, "keyboard.type() names no field, so Retest never types a secret with it (R1). Use fill() or pressSequentially() on the field." `pressSequentially(secret())` goes through every check of a secret's `fill`: the field's origin must be one the secret may be typed on, the guard must be in place, the page is held where it is while the text goes, and the element must be a field. The secret goes in one character at a time with `insertText`, never through Playwright's own typing, whose failures write the text they type.
+
+A step's record keeps `stroke: 'down'` or `'up'` beside the key held or let go, and `typed: 'keys'` or `'text'` beside `valueLength` for text typed on the keyboard, never the text itself. A value typed key by key is recorded as a `fill`, by its length or its secret's name, with `sequentially: true`.
+
+On Retest's own drivers and the native drivers, each of these fails `unsupported`, naming `holdKeys` or `typeKeys`, and nothing is sent.
+
 The type check refuses a misspelt key, such as `press('Entr')` or `press('F13')`, and a modifier it does not know, such as `press('Ctrl+a')`. It takes every key above, including the Playwright driver's. A key it cannot read, such as a `string`, is checked when the test runs; an unknown one fails `usage`, and the message lists what `press` takes. `KeyArgument<K>` lets a helper take a key the way `press` does.
 
 What a press does:

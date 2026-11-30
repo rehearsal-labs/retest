@@ -20,6 +20,16 @@ export type FillValue = string | SecretRef | InboxCodeRef
 /** Where `goto` goes: an address, or a link from an inbox, which the parent resolves. */
 export type GotoTarget = string | InboxLinkRef
 
+/** How `keyboard.down` and `keyboard.up` move one key (C-023). */
+export const keyStrokes = ['down', 'up'] as const
+
+export type KeyStroke = (typeof keyStrokes)[number]
+
+/** How the page's keyboard puts text in (C-023): key by key, as `keyboard.type`, or at once, as `keyboard.insertText`. */
+export const typedAs = ['keys', 'text'] as const
+
+export type TypedAs = (typeof typedAs)[number]
+
 /**
  * A page command from the child. `goto.url` is what the test passed, an address the parent resolves against the
  * base URL, or a link from an inbox, which only the parent can read. `reload`, `goBack` and `goForward` reload the
@@ -41,7 +51,11 @@ export type PageCommand =
   | { kind: 'reload' }
   | { kind: 'goBack' }
   | { kind: 'goForward' }
-  | { kind: 'fill'; locator: LocatorRecipe; value: FillValue }
+  /**
+   * A fill, or with `sequentially` the value typed key by key at the caret, as `pressSequentially` types it, `delay`
+   * milliseconds each key is held (C-023).
+   */
+  | { kind: 'fill'; locator: LocatorRecipe; value: FillValue; sequentially?: true; delay?: number }
   /**
    * A click with the pointer options the test gave (C-017): `clickCount` 2 is a double click, and `method: 'dblclick'`
    * says the test wrote `dblclick()` (C-024); `position` presses a point of the element (C-025).
@@ -49,8 +63,12 @@ export type PageCommand =
   | ({ kind: 'click'; locator: LocatorRecipe; method?: 'dblclick' } & PointerOptions)
   | ({ kind: 'tap'; locator: LocatorRecipe } & Pick<PointerOptions, 'modifiers' | 'position'>)
   | ({ kind: 'hover'; locator: LocatorRecipe } & Pick<PointerOptions, 'modifiers' | 'position'>)
-  /** A key, and with `delay` the milliseconds between its press and its release (C-022). */
-  | { kind: 'press'; locator?: LocatorRecipe; key: string; delay?: number }
+  /**
+   * A key, and with `delay` the milliseconds between its press and its release (C-022). On the page's keyboard alone
+   * (C-023): `stroke` holds the key down or lets it up, as `keyboard.down` and `keyboard.up`; `typed` takes `key` as
+   * text, typed key by key (`keys`, `keyboard.type`) or put in at once (`text`, `keyboard.insertText`).
+   */
+  | { kind: 'press'; locator?: LocatorRecipe; key: string; delay?: number; stroke?: KeyStroke; typed?: TypedAs }
   | { kind: 'select'; locator: LocatorRecipe; choices: OptionChoiceRecord[]; multiple?: true }
   | ({ kind: 'check'; locator: LocatorRecipe } & Pick<PointerOptions, 'position'>)
   | ({ kind: 'uncheck'; locator: LocatorRecipe } & Pick<PointerOptions, 'position'>)
@@ -219,7 +237,7 @@ export const pageCommandSchema: Schema<PageCommand> = s.discriminatedUnion('kind
   s.object({ kind: s.literal('reload') }),
   s.object({ kind: s.literal('goBack') }),
   s.object({ kind: s.literal('goForward') }),
-  s.object({ kind: s.literal('fill'), locator: locatorRecipeSchema, value: fillValueSchema }),
+  s.object({ kind: s.literal('fill'), locator: locatorRecipeSchema, value: fillValueSchema, sequentially: s.optional(s.literal(true)), delay: s.optional(delaySchema) }),
   s.object({
     kind: s.literal('click'),
     locator: locatorRecipeSchema,
@@ -232,7 +250,14 @@ export const pageCommandSchema: Schema<PageCommand> = s.discriminatedUnion('kind
   }),
   s.object({ kind: s.literal('tap'), locator: locatorRecipeSchema, modifiers: s.optional(modifiersSchema), position: s.optional(elementPointSchema) }),
   s.object({ kind: s.literal('hover'), locator: locatorRecipeSchema, modifiers: s.optional(modifiersSchema), position: s.optional(elementPointSchema) }),
-  s.object({ kind: s.literal('press'), locator: s.optional(locatorRecipeSchema), key: s.string(), delay: s.optional(delaySchema) }),
+  s.object({
+    kind: s.literal('press'),
+    locator: s.optional(locatorRecipeSchema),
+    key: s.string(),
+    delay: s.optional(delaySchema),
+    stroke: s.optional(s.enum(keyStrokes)),
+    typed: s.optional(s.enum(typedAs)),
+  }),
   s.object({
     kind: s.literal('select'),
     locator: locatorRecipeSchema,
@@ -383,8 +408,10 @@ export function describeCommand(command: PageCommand): string {
     case 'goBack':
     case 'goForward':
       return `page.${command.kind}()`
-    case 'fill':
-      return `${describeLocator(command.locator)}.fill(${describeFillValue(command.value)})`
+    case 'fill': {
+      const delay = command.delay === undefined ? '' : `, { delay: ${command.delay} }`
+      return `${describeLocator(command.locator)}.${command.sequentially === true ? 'pressSequentially' : 'fill'}(${describeFillValue(command.value)}${delay})`
+    }
     case 'click': {
       const { method, clickCount, ...options } = command
       // A double click written as dblclick() shows as the test wrote it, without the count it implies.
@@ -398,6 +425,8 @@ export function describeCommand(command: PageCommand): string {
       return `${describeLocator(command.locator)}.${command.kind}(${describePointerOptions(command)})`
     case 'press': {
       const key = stringLiteral(shorten(command.key)) + (command.delay === undefined ? '' : `, { delay: ${command.delay} }`)
+      if (command.stroke !== undefined) return `page.keyboard.${command.stroke}(${key})`
+      if (command.typed !== undefined) return `page.keyboard.${command.typed === 'keys' ? 'type' : 'insertText'}(${key})`
       return command.locator === undefined ? `page.keyboard.press(${key})` : `${describeLocator(command.locator)}.press(${key})`
     }
     case 'select': {

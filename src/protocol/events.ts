@@ -1,6 +1,6 @@
 import type { CaptureReference } from './evidence.ts'
 import type { NativeExecutionRecord } from './execution.ts'
-import { actionKindSchema, type ActionKind } from './commands.ts'
+import { actionKindSchema, keyStrokes, typedAs, type ActionKind, type KeyStroke, type TypedAs } from './commands.ts'
 import {
   diagnosticLimitsSchema,
   diagnosticScopeSchema,
@@ -237,6 +237,12 @@ type ActionFields = StepScope & {
    * `method: 'dblclick'` for a double click the test wrote as `dblclick()` (lane D3).
    */
   pointer?: PointerRecord
+  /** A key `keyboard.down` held down, or `keyboard.up` let up, on the page's keyboard (lane D3). */
+  stroke?: KeyStroke
+  /** Text the page's keyboard typed key by key (`keys`) or put in at once (`text`), recorded by `valueLength` alone (lane D3). */
+  typed?: TypedAs
+  /** A fill typed key by key at the caret, as `pressSequentially` types it (lane D3). */
+  sequentially?: true
   /** What the input held once the page's own listeners ran, when that differs from `files`, as when a page clears it. */
   kept?: FileRecord[]
   /**
@@ -906,6 +912,9 @@ const actionFields = {
   drag: s.optional(dragRecordSchema),
   // Lane D3 (D127): a pointer action's button, modifiers, position, click count and delay, and a double click.
   pointer: s.optional(pointerRecordSchema),
+  stroke: s.optional(s.enum(keyStrokes)),
+  typed: s.optional(s.enum(typedAs)),
+  sequentially: s.optional(s.literal(true)),
   kept: s.optional(s.array(fileRecordSchema)),
   timeoutMs: s.optional(count),
   callTimeoutMs: s.optional(s.number({ integer: true, min: 1 })),

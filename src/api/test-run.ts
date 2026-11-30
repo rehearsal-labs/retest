@@ -1033,7 +1033,12 @@ function capitalize(text: string): string {
 function calledMethod(command: ActionCommand): string {
   switch (command.kind) {
     case 'press':
+      // Lane D3: the page keyboard's other members are presses too (C-023).
+      if (command.stroke !== undefined) return `keyboard.${command.stroke}`
+      if (command.typed !== undefined) return command.typed === 'keys' ? 'keyboard.type' : 'keyboard.insertText'
       return command.locator === undefined ? 'keyboard.press' : 'press'
+    case 'fill':
+      return command.sequentially === true ? 'pressSequentially' : 'fill'
     case 'nativeKeyboard':
       return `keyboard.${command.operation}`
     case 'nativeAlert':

@@ -160,15 +160,26 @@ function ownCapabilities(command: PageCommand): readonly Capability[] {
     case 'goBack':
     case 'goForward':
       return ['navigate']
-    case 'fill':
-      return typeof command.value === 'string' ? ['fill'] : ['fill', 'secretFill']
+    case 'fill': {
+      // Lane D3: typed key by key, as pressSequentially types it (C-023), with a wait before each release.
+      const needs: readonly (readonly [boolean, Capability])[] = [
+        [typeof command.value !== 'string', 'secretFill'],
+        [command.sequentially === true, 'typeKeys'],
+        [command.delay !== undefined, inputDelayCapability],
+      ]
+      return ['fill', ...needs.filter(([needed]) => needed).map(([, capability]) => capability)]
+    }
     case 'click':
     case 'tap':
     case 'hover':
       return [command.kind, ...pointerCapabilities(command)]
     case 'press': {
+      // Lane D3: every key Playwright names (C-022), a key held down or let up and text typed on the page's keyboard
+      // (C-023), and a wait before each release.
       const needs: readonly (readonly [boolean, Capability])[] = [
-        [needsEveryKey(command.key), everyKeyCapability],
+        [command.typed === undefined && needsEveryKey(command.key), everyKeyCapability],
+        [command.stroke !== undefined, 'holdKeys'],
+        [command.typed !== undefined, 'typeKeys'],
         [command.delay !== undefined, inputDelayCapability],
       ]
       return ['press', ...needs.filter(([needed]) => needed).map(([, capability]) => capability)]

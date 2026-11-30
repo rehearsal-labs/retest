@@ -18,7 +18,7 @@ const engineNames: Readonly<Record<WebEngine, string>> = { chromium: 'Chromium',
 const everyEngine: readonly Capability[] = [
   'click', 'hover', 'fill', 'press', 'selectOption', 'check', 'scroll', 'dragTo', 'setInputFiles',
   // Phase D (lane D3): two fast clicks, a click at a point, another button, held modifiers, a delay, and every key.
-  'doubleClick', 'clickAt', mouseButtonCapability, clickModifiersCapability, inputDelayCapability, everyKeyCapability,
+  'doubleClick', 'clickAt', mouseButtonCapability, clickModifiersCapability, inputDelayCapability, everyKeyCapability, 'holdKeys', 'typeKeys',
   'navigate', 'address', 'title',
   'dialogs', 'filePicker', 'downloads', 'windows', 'popupBlocker', 'frames', 'shadowRoots',
   'routes', 'consoleRecords', 'networkRecords',

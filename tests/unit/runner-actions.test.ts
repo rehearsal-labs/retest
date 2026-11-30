@@ -218,6 +218,54 @@ describe('every key Playwright names and a delay (lane D3, C-022)', () => {
   })
 })
 
+describe('keys held, text typed and a value typed key by key (lane D3, C-023)', () => {
+  const typingDriver = declareDriver({ driver: 'playwright', drives: 'chromium', who: 'A driver that types' }, [...retestChromiumCapabilities.capabilities, 'holdKeys', 'typeKeys', 'extra.everyKey'])
+
+  test('a key held or let go records the key and how; text typed records its length and never its text', async () => {
+    const run = await scriptedTest({ fake: { capabilities: typingDriver } })
+    await run.command(1, { kind: 'press', key: 'Shift', stroke: 'down' })
+    await run.command(2, { kind: 'press', key: 'Shift', stroke: 'up' })
+    await run.command(3, { kind: 'press', key: 'secret-looking words', typed: 'keys' })
+    await run.command(4, { kind: 'press', key: 'ü', typed: 'text' })
+    await run.finish()
+    const recorded = actions(run.events).map((event) => [event.command, event.key, event.stroke, event.typed, event.valueLength])
+    assert.deepEqual(recorded, [
+      ['press', 'Shift', 'down', undefined, undefined],
+      ['press', 'Shift', 'up', undefined, undefined],
+      ['press', undefined, undefined, 'keys', 20],
+      ['press', undefined, undefined, 'text', 1],
+    ])
+    assert.ok(!JSON.stringify(run.events).includes('secret-looking words'), 'no event holds the typed text')
+  })
+
+  test('a driver with neither refuses a key held, text typed and a value typed key by key by name, before the page sees them', async () => {
+    const run = await scriptedTest()
+    const held = await run.command(1, { kind: 'press', key: 'Shift', stroke: 'down' })
+    const typed = await run.command(2, { kind: 'press', key: 'Ada', typed: 'keys' })
+    const sequential = await run.command(3, { kind: 'fill', locator: { by: 'testId', value: 'task-title' }, value: 'Ada', sequentially: true })
+    await run.finish()
+    const capability = (answer: typeof held): unknown => (answer.ok ? undefined : [answer.failure.class, answer.failure.details?.['capability']])
+    assert.deepEqual([capability(held), capability(typed), capability(sequential)], [['unsupported', 'extra.everyKey'], ['unsupported', 'typeKeys'], ['unsupported', 'typeKeys']])
+    assert.deepEqual(run.page.pressed, [])
+    assert.ok(!run.page.browser.commands.some((command) => command.kind === 'fill'), 'no fill reached the page')
+    assert.deepEqual(actions(run.events).map((event) => event.sequentially), [undefined, undefined, true])
+  })
+
+  test('the parent refuses a key held with modifiers or a delay, and one on an element, before the page sees it', async () => {
+    const run = await scriptedTest({ fake: { capabilities: typingDriver } })
+    const chord = await run.command(1, { kind: 'press', key: 'Shift+a', stroke: 'down' })
+    const delayed = await run.command(2, { kind: 'press', key: 'Shift', stroke: 'up', delay: 10 })
+    const located = await run.command(3, { kind: 'press', locator: { by: 'testId', value: 'task-title' }, key: 'Shift', stroke: 'down' })
+    await run.finish()
+    assert.deepEqual([chord, delayed, located].map((answer) => (answer.ok ? undefined : answer.failure.message)), [
+      'keyboard.down() takes one key of a US keyboard, such as Shift, ArrowDown or KeyA, received "Shift+a".',
+      'keyboard.up() takes no delay: the key stays down until keyboard.up().',
+      "keyboard.down() goes to the page's keyboard and names no element.",
+    ])
+    assert.deepEqual(run.page.pressed, [])
+  })
+})
+
 describe('the events of a pointer action with options (lane D3)', () => {
   const pointerDriver = declareDriver({ driver: 'playwright', drives: 'chromium', who: 'A driver with the pointer options' }, [
     ...retestChromiumCapabilities.capabilities,

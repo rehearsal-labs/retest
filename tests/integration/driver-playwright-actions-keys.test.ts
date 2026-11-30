@@ -4,13 +4,15 @@ import type { CommandResult } from '../../src/protocol/commands.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
-import { assertOk, byTestId, goto, observe, openPage, servePages, sharedBrowser } from './browser-harness.ts'
+import { assertOk, byTestId, failureOf, goto, observe, openPage, servePages, sharedBrowser } from './browser-harness.ts'
 import { drivenByPlaywright, engineUnderTest } from './engines.ts'
 
-// Keys on the Playwright driver (lane D3: C-022), on the engine RETEST_TEST_ENGINE names: every key Playwright names,
-// as F1, Insert, KeyA or NumpadEnter, a modifier on its own, Shift with a character, and a delay before the release.
-// Each goes through the guard on input, as every key does. The page notes, in the capture phase, each key event its
-// window hears, with the key, the code and the element, so a case shows what reached the page.
+// Keys on the Playwright driver (lane D3: C-022, C-023), on the engine RETEST_TEST_ENGINE names: every key Playwright
+// names, as F1, Insert, KeyA or NumpadEnter, a modifier on its own, Shift with a character, and a delay before the
+// release; a key held down and let up, text typed key by key or put in at once on the page's keyboard, and a value typed
+// key by key into an element, a secret through fill's checks. Each goes through the guard on input. The page notes, in
+// the capture phase, each key and input event its window hears, with the key, the code and the element, so a case shows
+// what reached the page.
 
 const skip = drivenByPlaywright() ? false : 'every key Playwright names is the Playwright driver one; run with RETEST_DRIVER=playwright'
 const browser = sharedBrowser()
@@ -19,10 +21,11 @@ const field = byTestId('field')
 const heard = `<p data-testid="heard"></p><script>
   const heardList = []
   let downAt = 0
-  for (const type of ['keydown', 'keyup']) {
+  for (const type of ['keydown', 'keyup', 'input', 'click']) {
     addEventListener(type, (event) => {
       const on = event.target && event.target.dataset ? event.target.dataset.testid || event.target.localName : 'none'
       let note = type + ':' + event.key + ':' + event.code + '@' + on + (event.shiftKey ? ':shift' : '')
+      if (type === 'input' || type === 'click') note = type + '@' + on + (event.shiftKey ? ':shift' : '')
       if (type === 'keydown' && !event.repeat) downAt = performance.now()
       if (type === 'keyup') note += ':held' + Math.round(performance.now() - downAt)
       heardList.push(note)
@@ -91,4 +94,65 @@ test("a key only this driver presses goes on the page's keyboard to what holds t
   assertOk(await run(page, { kind: 'press', key: 'KeyZ' }))
   assert.deepEqual(await downsOf(page), ['keydown:F2:F2@body', 'keydown:End:End@field', 'keydown:z:KeyZ@field'])
   assert.equal((await observe(page, 'field')).value, 'z')
+})
+
+test('a key held down stays down across actions until it is let up, and the page hears each by its own event', { skip }, async (t) => {
+  const page = await pageWith(t, `<input data-testid="field" aria-label="Field"><button data-testid="button">Go</button>`)
+  assertOk(await run(page, { kind: 'press', locator: field, key: 'End' }))
+  assertOk(await run(page, { kind: 'press', key: 'Shift', stroke: 'down' }))
+  assertOk(await run(page, { kind: 'press', locator: field, key: 'KeyA' }))
+  assertOk(await run(page, { kind: 'click', locator: byTestId('button') }))
+  assertOk(await run(page, { kind: 'press', key: 'Shift', stroke: 'up' }))
+  assertOk(await run(page, { kind: 'press', locator: field, key: 'KeyA' }))
+  const notes = await heardOf(page)
+  t.diagnostic(`${engineUnderTest().label}: ${notes.join(' ')}`)
+  assert.equal((await observe(page, 'field')).value, 'Aa')
+  assert.ok(notes.includes('click@button:shift'), 'a click while Shift is down is a Shift-click')
+  assert.equal(notes.filter((note) => note.startsWith('keydown:Shift:')).length, 1, 'Shift went down once')
+  assert.equal(notes.filter((note) => note.startsWith('keyup:Shift:')).length, 1, 'and came up once')
+})
+
+test("text typed on the page's keyboard goes key by key, or at once with insertText, to what holds the focus", { skip }, async (t) => {
+  const page = await pageWith(t, `<input data-testid="field" aria-label="Field">`)
+  assertOk(await run(page, { kind: 'press', locator: field, key: 'End' }))
+  assertOk(await run(page, { kind: 'press', key: 'Hé!', typed: 'keys', delay: 20 }))
+  assertOk(await run(page, { kind: 'press', key: 'ü', typed: 'text' }))
+  assert.equal((await observe(page, 'field')).value, 'Hé!ü')
+  const downs = (await downsOf(page)).filter((note) => note !== 'keydown:End:End@field')
+  t.diagnostic(`${engineUnderTest().label}: ${downs.join(' ')}`)
+  // H and ! are keys of a US keyboard and go as keys, as Playwright types them, with no Shift; é and ü go in as text.
+  assert.deepEqual(downs, ['keydown:H:KeyH@field', 'keydown:!:Digit1@field'])
+})
+
+test('a value typed key by key goes in at the caret, keeping what the field holds, and holds each key for the delay', { skip }, async (t) => {
+  const page = await pageWith(t, `<input data-testid="field" aria-label="Field">`)
+  assertOk(await run(page, { kind: 'fill', locator: field, value: 'abc', sequentially: true, delay: 30 }))
+  assertOk(await run(page, { kind: 'fill', locator: field, value: 'de', sequentially: true }))
+  assert.equal((await observe(page, 'field')).value, 'abcde')
+  const notes = await heardOf(page)
+  assert.equal(notes.filter((note) => note.startsWith('keydown:')).length, 5, notes.join(' '))
+  const held = notes.filter((note) => note.startsWith('keyup:')).slice(0, 3).map((note) => Number(/:held(\d+)$/.exec(note)?.[1]))
+  assert.ok(held.every((each) => each >= 20), notes.join(' '))
+})
+
+test('a secret typed key by key goes through the checks of a fill, one character at a time, and never into an element that is no field', { skip }, async (t) => {
+  const site = await servePages(t, { '/': `<!doctype html><meta charset="utf-8"><body><input data-testid="field" aria-label="Field"><button data-testid="button">Go</button>${heard}</body>` })
+  const page = await openPage(t, browser(), site.url)
+  assertOk(await goto(page, '/'))
+  const origin = new URL(site.url).origin
+  const secret = { secret: 'password', allowedOrigins: [origin], sequentially: true } as const
+  assertOk(await run(page, { kind: 'fill', locator: field, value: 'pin-7f3a', ...secret }))
+  assert.equal((await observe(page, 'field')).value, 'pin-7f3a')
+  const notes = await heardOf(page)
+  assert.equal(notes.filter((note) => note === 'input@field').length, 8, notes.join(' '))
+  assert.equal(notes.filter((note) => note.startsWith('keydown:')).length, 0, 'no key events: the text goes in with insertText alone')
+  const elsewhere = failureOf(await run(page, { kind: 'fill', locator: byTestId('button'), value: 'pin-7f3a', ...secret }))
+  t.diagnostic(`${engineUnderTest().label}: ${elsewhere.class}: ${elsewhere.message}`)
+  assert.equal(elsewhere.class, 'not_actionable', JSON.stringify(elsewhere))
+  assert.equal(elsewhere.details?.['inputSent'], false)
+  assert.ok(!elsewhere.message.includes('pin-7f3a'), 'the failure never holds the secret')
+  // On another origin it is never typed.
+  const away = failureOf(await run(page, { kind: 'fill', locator: field, value: 'pin-7f3a', secret: 'password', allowedOrigins: ['https://example.com'], sequentially: true }))
+  assert.equal(away.details?.['rule'], 'R1', JSON.stringify(away))
+  assert.equal((await observe(page, 'field')).value, 'pin-7f3a')
 })

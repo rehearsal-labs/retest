@@ -6,10 +6,11 @@ import type { PressKey } from '../../protocol/press-keys.ts'
 import type { OptionChoiceRecord } from '../../protocol/option-choices.ts'
 import type { PageFacts } from '../../protocol/page-facts.ts'
 import type { Call } from './call.ts'
+import type { GuardTarget } from './guard.ts'
 import type { ConsoleMessage, Locator, Page } from './library.ts'
 import type { PageSession } from './session.ts'
 import { randomUUID } from 'node:crypto'
-import { readPressKey } from '../../protocol/press-keys.ts'
+import { pressProblem, readPressKey } from '../../protocol/press-keys.ts'
 import { describeLocator } from '../../protocol/locator.ts'
 import { describeOptionChoice, describeOptionChoices, optionChoicesProblem } from '../../protocol/option-choices.ts'
 import { parse, s } from '../../protocol/schema.ts'
@@ -53,12 +54,20 @@ const usLayout = /^[\x20-\x7e]$/
  * focus, or without a locator to whatever holds the focus.
  */
 export async function press(session: PageSession, command: Extract<BrowserCommand, { kind: 'press' }>, call: Call): Promise<CommandResult> {
+  const problem = pressProblem(command)
+  if (problem !== undefined) return { ok: false, failure: problem }
+  // Lane D3: a key held down or let up, and text typed, on the page's keyboard (C-023).
+  if (command.stroke !== undefined || command.typed !== undefined) return keysOnPage(session, pageKeysOf(command), call)
   const parsed = readPressKey(command.key)
   if (!parsed.ok) return parsed
   // Lane D3: every key Playwright names, and a delay before the release (C-022).
   const key: Pressing = { key: parsed.key, ...(command.delay === undefined ? {} : { delay: command.delay }) }
   const verb = `press ${shorten(command.key)}`
-  if (command.locator === undefined) return pressOnPage(session, command.key, key, verb, call)
+  if (command.locator === undefined) {
+    const said = shorten(command.key)
+    const pressing: PageKeys = { verb, past: `pressed ${said}`, arming: { action: 'press' }, renamed: [['press the key', verb], ['pressed the key', `pressed ${said}`]], send: (keyboard) => sendPressing(keyboard, key) }
+    return keysOnPage(session, pressing, call)
+  }
   const action = `${verb} on ${describeLocator(command.locator)}`
   const found = await findOne(session, command.locator, `${verb} on`, call)
   if (!found.ok) return found
@@ -76,36 +85,78 @@ export async function press(session: PageSession, command: Extract<BrowserComman
 type Pressing = { readonly key: PressKey; readonly delay?: number }
 
 // One key, then a moment for a navigation the key set off, as Enter in a form does, to begin while the key is still
-// the command's input. A key only this driver presses goes to Playwright's keyboard as the test wrote it.
-async function keyThenSettle(session: PageSession, { key, delay }: Pressing, call: Call): Promise<void> {
-  const held = delay === undefined ? {} : { delay }
-  await call.within(key.every ? session.page.keyboard.press(key.written, held) : sendKey(session.page.keyboard, key.key, held))
+// the command's input.
+async function keyThenSettle(session: PageSession, key: Pressing, call: Call): Promise<void> {
+  await call.within(sendPressing(session.page.keyboard, key))
   await settleAfterInput(session, call)
 }
 
-// A key for the page's keyboard goes to whatever holds the focus, once no other document is on its way. A key the
-// focus sends into a frame never reaches the page's own document, so what received it cannot be told.
-async function pressOnPage(session: PageSession, written: string, key: Pressing, verb: string, call: Call): Promise<CommandResult> {
+// A key only this driver presses goes to Playwright's keyboard as the test wrote it.
+function sendPressing(keyboard: Keyboard, { key, delay }: Pressing): Promise<void> {
+  const held = delay === undefined ? {} : { delay }
+  return key.every ? keyboard.press(key.written, held) : sendKey(keyboard, key.key, held)
+}
+
+/**
+ * What goes to the page's keyboard: how a failure names it before and after it went, how the guard on input is armed
+ * for it, the phrases of the guard's failures it renames, and the call to Playwright's keyboard.
+ */
+type PageKeys = {
+  readonly verb: string
+  readonly past: string
+  readonly arming: Pick<GuardTarget, 'action' | 'keyEvent'>
+  readonly renamed: readonly (readonly [string, string])[]
+  readonly send: (keyboard: Keyboard) => Promise<void>
+}
+
+// Lane D3 (C-023): keyboard.down() and keyboard.up() hold one key down or let it up, judged by the key's own event;
+// keyboard.type() types text key by key and keyboard.insertText() puts it in at once, each judged as text. Text is named
+// by its length alone, as a fill's record names it.
+function pageKeysOf(command: Extract<BrowserCommand, { kind: 'press' }>): PageKeys {
+  const said = shorten(command.key)
+  const delay = command.delay === undefined ? {} : { delay: command.delay }
+  if (command.stroke === 'down') {
+    const verb = `hold ${said} down`
+    return { verb, past: `held ${said} down`, arming: { action: 'press' }, renamed: [['press the key', verb], ['pressed the key', `held ${said} down`]], send: (keyboard) => keyboard.down(command.key) }
+  }
+  if (command.stroke === 'up') {
+    const verb = `let ${said} up`
+    return { verb, past: verb, arming: { action: 'press', keyEvent: 'keyup' }, renamed: [['press the key', verb], ['pressed the key', verb], ['the key arrived', 'its keyup arrived']], send: (keyboard) => keyboard.up(command.key) }
+  }
+  const characters = `${[...command.key].length} ${[...command.key].length === 1 ? 'character' : 'characters'}`
+  const verb = command.typed === 'keys' ? `type ${characters}` : `put ${characters} in`
+  const past = command.typed === 'keys' ? `typed ${characters}` : `put ${characters} in`
+  const renamed: readonly (readonly [string, string])[] = [['fill the page with the text', verb], ['typed into the page', past], ['fill the page', verb]]
+  const send = command.typed === 'keys' ? (keyboard: Keyboard) => keyboard.type(command.key, delay) : (keyboard: Keyboard) => keyboard.insertText(command.key)
+  return { verb, past, arming: { action: 'type' }, renamed, send }
+}
+
+// Keys for the page's keyboard go to whatever holds the focus, once no other document is on its way. A key the focus
+// sends into a frame never reaches the page's own document, so what received it cannot be told.
+async function keysOnPage(session: PageSession, { verb, past, arming, renamed, send }: PageKeys, call: Call): Promise<CommandResult> {
   // One read first, so a navigation the page has already set off is heard of before Retest decides it is not opening one.
   await readPageView(session, call).catch(() => undefined)
   for (let attempt = 0; ; attempt += 1) {
     const opening = session.navigation.opening()
     if (opening === undefined) break
-    if (call.deadline.reached) return { ok: false, failure: stillOpening(verb, 'press', opening, call.deadline.budgetMs) }
+    if (call.deadline.reached) return { ok: false, failure: stillOpening(verb, arming.action === 'type' ? 'type' : 'press', opening, call.deadline.budgetMs) }
     await call.pause(nextPause(attempt))
   }
   const view = await readPageView(session, call)
   const page = await pageFactsNow(session, call)
-  const sent = await deliver(session, call, { recipe: undefined, locator: undefined, action: 'press' }, undefined, () => keyThenSettle(session, key, call))
-  const said = shorten(written)
-  const failure = await sentFailure(session, call, sent, { action: verb, located: undefined, renamed: [['press the key', `press ${said}`], ['pressed the key', `pressed ${said}`]] })
+  const sending = async (): Promise<void> => {
+    await call.within(send(session.page.keyboard))
+    await settleAfterInput(session, call)
+  }
+  const sent = await deliver(session, call, { recipe: undefined, locator: undefined, ...arming }, undefined, sending)
+  const failure = await sentFailure(session, call, sent, { action: verb, located: undefined, renamed })
   if (failure !== undefined) return { ok: false, failure }
   if (view.frameFocus !== null) {
     return {
       ok: false,
       failure: {
         class: 'outcome_unknown',
-        message: `Retest ${verb.replace(/^press/, 'pressed')}, but the key never reached the page's document, and the keyboard focus is on ${view.frameFocus}. Retest cannot tell what received the key.`,
+        message: `Retest ${past}, but the key never reached the page's document, and the keyboard focus is on ${view.frameFocus}. Retest cannot tell what received the key.`,
         details: { focus: view.frameFocus },
       },
     }

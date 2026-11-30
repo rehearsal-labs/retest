@@ -533,6 +533,35 @@ export interface Keyboard {
    * @example await page.keyboard.press('Shift+Tab')
    */
   press<const K extends string>(key: KeyArgument<K>, options?: PressOptions): Promise<void>
+  /**
+   * Holds one key down on whatever holds the keyboard focus, until `up()` lets it go. It takes one key of a US keyboard,
+   * such as `Shift`, `ArrowDown` or `KeyA`, with no modifiers. A key held stays held across actions, so a click while
+   * Shift is down is a Shift-click. Only the Playwright driver holds keys.
+   *
+   * @example await page.keyboard.down('Shift')
+   */
+  down<const K extends string>(key: KeyArgument<K>, options?: CallOptions): Promise<void>
+  /**
+   * Lets go of a key `down()` held, on whatever holds the keyboard focus.
+   *
+   * @example await page.keyboard.up('Shift')
+   */
+  up<const K extends string>(key: KeyArgument<K>, options?: CallOptions): Promise<void>
+  /**
+   * Types text key by key on whatever holds the keyboard focus, as Playwright's keyboard does: a character of a US
+   * keyboard as its key, any other as its text. `delay` holds each key. It names no field, so it never types a
+   * `secret()`: use `fill()` or `pressSequentially()` on the field. Only the Playwright driver types this way.
+   *
+   * @example await page.keyboard.type('Release notes')
+   */
+  type(text: string, options?: PressOptions): Promise<void>
+  /**
+   * Puts text in at once where the keyboard focus is, with no key events, as Playwright's `insertText` does. It never
+   * types a `secret()`. Only the Playwright driver puts text in this way.
+   *
+   * @example await page.keyboard.insertText('ü')
+   */
+  insertText(text: string, options?: CallOptions): Promise<void>
 }
 
 /**
@@ -566,6 +595,14 @@ export interface Locator<Touch extends boolean = boolean> extends Finders<Touch>
    * @example await page.getByLabel('Password').fill(secret('password'))
    */
   fill(value: string | Secret, options?: CallOptions): Promise<void>
+  /**
+   * Types the value key by key at the caret once the element is visible, enabled and keeps the keyboard focus, as
+   * Playwright's `pressSequentially` does. `delay` holds each key. A `secret()` is typed through the same checks as
+   * `fill()`'s. Only the Playwright driver types this way.
+   *
+   * @example await page.getByLabel('Search').pressSequentially('rel', { delay: 50 })
+   */
+  pressSequentially(value: string | Secret, options?: PressOptions): Promise<void>
   /**
    * Clicks the element's centre, or the point `position` names, once it is visible, stable, enabled and not covered
    * there. `button`, `modifiers` held through the press, `clickCount` presses in a row and a `delay` before each release
