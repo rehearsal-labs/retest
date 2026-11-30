@@ -57,16 +57,19 @@ describe("an Electron app's arguments on the Playwright driver", () => {
       '-r',
       hold,
       '--user-data-dir=/tmp/retest-profile-1-a',
+      '--password-store=basic',
       '--inspect-publish-uid=stderr',
       '/work/desktop',
       '--tasks=3',
     ])
   })
 
-  test("add Chromium's fake keychain on macOS only", () => {
+  test("add Chromium's fake keychain on macOS and its basic password store on Linux, and neither on Windows", () => {
     const start = { appPath: '/work/desktop', args: [], userDataDir: '/tmp/data', hold }
-    assert.ok(electronArguments(start, 'darwin').includes('--use-mock-keychain'))
-    assert.equal(electronArguments(start, 'win32').includes('--use-mock-keychain'), false)
+    const stores = (platform: NodeJS.Platform) => electronArguments(start, platform).filter((argument) => argument === '--use-mock-keychain' || argument.startsWith('--password-store'))
+    assert.deepEqual(stores('darwin'), ['--use-mock-keychain'])
+    assert.deepEqual(stores('linux'), ['--password-store=basic'])
+    assert.deepEqual(stores('win32'), [])
   })
 
   test('never turn the sandbox off', () => {

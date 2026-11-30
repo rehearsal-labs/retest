@@ -228,7 +228,8 @@ Given a binary, Playwright adds none of these, so Retest does (`electron-launch.
   config names, which stays as the app left it.
 - **The sandbox on.** `chromiumSandbox: true`; Playwright turns Chromium's sandbox off on Linux unless asked.
 - **Chromium's fake keychain on macOS** (`--use-mock-keychain`), so the app's safe storage never reaches the login
-  keychain.
+  keychain, and **its basic password store on Linux** (`--password-store=basic`), so it never reaches the person's
+  keyring either. Electron on Linux is not part of 0.6.0 (C-099), so no run proves the Linux line yet.
 - **Refusals before anything starts.** A binary whose files name no Electron release and which holds no Electron fuses
   is not Electron. A build whose `EnableNodeCliInspectArguments` fuse is off cannot be launched this way, since
   Playwright drives the app through its Node inspector, which that fuse closes. Each is refused by name, at once.

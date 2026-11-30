@@ -527,3 +527,13 @@ test('goto opens an address in an Electron window, as on a browser page', { time
   assert.equal(page.url, `http://127.0.0.1:${address.port}/served`)
   await observeUntil(page, 'served', (shown) => shown.text === 'Served page')
 })
+
+test("a saved state with a cookie that gives no SameSite rule is refused by name, as a browser's context refuses it, and the first window is still there to give", { timeout: 120_000, skip: unverified }, async (t) => {
+  const folder = await scratchFolder(t, 'retest-b8-state-')
+  const app = await launched(t, launchOptions(folder))
+  const storageState = { cookies: [{ name: 'sid', value: 'saved', domain: '127.0.0.1', path: '/', expires: -1, httpOnly: true, secure: false }], origins: [] }
+  const said = 'Could not restore the saved state: the cookie "sid" gives no SameSite rule. Save the state again with Retest.'
+  await assert.rejects(app.newPage({ storageState }, defaultTimeouts.setup), (error: unknown) => error instanceof Error && error.message === said)
+  const page = await app.newPage({}, defaultTimeouts.setup)
+  assert.equal(page.url, firstPage)
+})
