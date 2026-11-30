@@ -78,8 +78,8 @@ export interface Finders {
 
 /**
  * What `locator(selector, options)` keeps of its matches: those holding an element `has` finds, those holding none
- * `hasNot` finds, and those whose whole text is `hasText` and is not `hasNotText`, case and all, as Retest's finders
- * read text. A `RegExp` is searched for in the text instead.
+ * `hasNot` finds, and those whose text holds `hasText` and does not hold `hasNotText`, in any case, as Playwright's do:
+ * a Playwright file keeps Playwright's rules for text. A `RegExp` is searched for in the text instead.
  */
 export type LocatorOptions = {
   readonly has?: Locator | undefined
