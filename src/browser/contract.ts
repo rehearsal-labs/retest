@@ -369,6 +369,13 @@ export interface OwnedPage extends NavigationCapability, StorageStateCapability 
    */
   readonly runnerLooks?: true
   /**
+   * What the driver's guard on input did for the command whose answer `result` is, read in the same process as the
+   * answer arrives: how many input events it stopped before the page heard them, and whether it was in place in every
+   * document the input went to (D28, D46). Undefined for a command that sent no input through a guard. The runner writes
+   * it on the step's record (`stoppedEvents`, `unguarded`).
+   */
+  inputGuardOf?(result: CommandResult): InputGuardFacts | undefined
+  /**
    * A picture for a screenshot comparison, a capability of Chromium pages: the viewport, or the one shown element
    * `request.locator` finds, clipped to its box, with the device scale factor it was taken at, within `timeoutMs`. Sends
    * no input. Absent on a driver that has only `screenshot`, whose comparisons take the viewport alone.
@@ -438,6 +445,9 @@ export interface OwnedPage extends NavigationCapability, StorageStateCapability 
    */
   setViewportSize?(size: { readonly width: number; readonly height: number }, timeoutMs: number, signal?: AbortSignal): Promise<CommandResult>
 }
+
+/** What a guard on input did for one command: the input events it stopped, and whether it was in place throughout. */
+export type InputGuardFacts = { readonly stoppedEvents: number; readonly inPlace: boolean }
 
 /** A file picker a page caught for a test: the id the page gave it, and whether its input takes several files. */
 export type CaughtChooser = { readonly id: string; readonly multiple: boolean }

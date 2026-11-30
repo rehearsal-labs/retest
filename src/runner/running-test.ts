@@ -3,7 +3,7 @@ import { textCheckNote, unsupportedCheck } from '../native/assertions.ts'
 import { describeElement } from '../native/locators.ts'
 import { checkRecordProblem, isLayoutCheck, isPageCheck, isScreenshotCheck, locatorCheck } from '../protocol/locator-checks.ts'
 import { NativePageAdapter } from './native-pool.ts'
-import type { BrowserCommand, OwnedPage, PageNavigation, ResolvedInputFiles } from '../browser/contract.ts'
+import type { BrowserCommand, InputGuardFacts, OwnedPage, PageNavigation, ResolvedInputFiles } from '../browser/contract.ts'
 import type { EvaluationRequests } from '../evaluation/attempt.ts'
 import type { ActionKind, CommandResult, FillValue, PageCommand } from '../protocol/commands.ts'
 import type { ChildEvent, EventBody, EventOrigin } from '../protocol/events.ts'
@@ -208,6 +208,8 @@ type InFlight = {
   reported: boolean
   /** Takes the answer to a look the parent sent for its own check, which never goes to the test process. */
   respond: ((result: CommandResult) => void) | undefined
+  /** What the page's guard on input did for the command, as its driver tells it with the answer, for the step's record. */
+  guard?: InputGuardFacts
 }
 
 // What a test file can do about a file picker nobody waited for, which the picker's failure ends with.
@@ -634,7 +636,8 @@ export class RunningTest {
   // bundle id, may take it. What the test process's own checks refuse is refused again here, since it may send what
   // those checks never saw. A locator that holds a secret's value never reaches the page, which matches it against
   // its own unredacted text.
-  async #run({ message, page, stop, commandToken }: InFlight, budgetMs: number): Promise<CommandResult> {
+  async #run(entry: InFlight, budgetMs: number): Promise<CommandResult> {
+    const { message, page, stop, commandToken } = entry
     const { command } = message
     // A driver whose finder names a table row from its cells, as Playwright's does, takes a row by name (lane B1).
     const rows = page instanceof NativePageAdapter || page.runnerLooks === true ? undefined : namedRowProblem(command)
@@ -658,7 +661,10 @@ export class RunningTest {
     const timeoutMs = held || looked.looked ? deadline.commandTimeoutMs : budgetMs
     const answered = (asking: Promise<CommandResult>): Promise<CommandResult> => this.#answered(command, page, stop.signal, asking)
     const act = async (sent: BrowserCommand, handedMs: number): Promise<CommandResult> => {
-      const result = await answered(page.execute(sent, handedMs, stop.signal, commandToken))
+      const raw = await page.execute(sent, handedMs, stop.signal, commandToken)
+      // The guard's facts travel with the answer the page gave, and go on the step's record (D28, D46, D127).
+      entry.guard = page.inputGuardOf?.(raw)
+      const result = await answered(Promise.resolve(raw))
       return looked.looked ? inWholeTime(result, handedMs, budgetMs) : result
     }
     if (command.kind === 'close') return this.#popups.close(message.app, message.location, () => answered(page.execute(command, timeoutMs, stop.signal, commandToken)))
@@ -732,10 +738,10 @@ export class RunningTest {
     // A command answered after the parent stopped the test failed because of that stop, which is already observed.
     if (!result.ok && this.#revocation === undefined) this.#observed.push(result.failure)
     const timing = callTimeoutMs === undefined ? {} : { timeoutMs: entry.timeoutMs, callTimeoutMs }
-    this.#writeAction(entry.message, result, page, { durationMs: elapsedMs(entry.startedAt), ...timing })
+    this.#writeAction(entry.message, result, page, { durationMs: elapsedMs(entry.startedAt), ...timing }, entry.guard)
   }
 
-  #writeAction(message: CommandMessage, result: CommandResult, page: PageFields, timing: { durationMs: number; timeoutMs?: number; callTimeoutMs?: number }): void {
+  #writeAction(message: CommandMessage, result: CommandResult, page: PageFields, timing: { durationMs: number; timeoutMs?: number; callTimeoutMs?: number }, guard?: InputGuardFacts): void {
     const { command, location, stepId, app } = message
     if (isLook(command)) return
     const touch = this.#options.touch?.has(app) === true
@@ -752,6 +758,7 @@ export class RunningTest {
       ...(location === undefined ? {} : { location }),
       ...actionDetails(command, result, touch),
       ...(timing.timeoutMs === undefined || timing.callTimeoutMs === undefined ? {} : { timeoutMs: timing.timeoutMs, callTimeoutMs: timing.callTimeoutMs }),
+      ...guardFields(guard),
     }
     this.#options.emit(result.ok ? { type: 'action.completed', ...fields } : { type: 'action.failed', ...fields, failure: result.failure })
   }
@@ -1524,6 +1531,15 @@ function scriptedOutsideFill(command: PageCommand, result: CommandResult): Comma
   if (!result.ok || command.kind === 'fill' || !('input' in result) || result.input !== 'script') return result
   const message = `Retest's driver answered that it did ${describeCommand(command)} by script, and R7 lets a script set only a date, time, range or colour field. Retest cannot tell what reached the page.`
   return { ok: false, failure: { ...failure('outcome_unknown', message), details: { rule: 'R7', input: 'script' } } }
+}
+
+/**
+ * What the guard on input did, as the step's record says it (D127): the input events it stopped, when it stopped any,
+ * and `unguarded` when a document the input went to had no guard in place.
+ */
+function guardFields(guard: InputGuardFacts | undefined): { stoppedEvents?: number; unguarded?: true } {
+  if (guard === undefined) return {}
+  return { ...(guard.stoppedEvents > 0 ? { stoppedEvents: guard.stoppedEvents } : {}), ...(guard.inPlace ? {} : { unguarded: true as const }) }
 }
 
 function changedOf(result: CommandResult): { changed?: boolean } {

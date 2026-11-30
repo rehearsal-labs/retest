@@ -949,6 +949,8 @@ Before an action on the Playwright driver, Retest's own process looks once throu
 
 No action takes `force` (R7 real-input): `click({ force: true })` fails `usage` with `details.rule: 'R7'`, "click() has no force option: Retest acts only on an element a person could reach (R7 real-input). Wait for it with expect(), or close what covers it first." Nothing is sent. A `fill` a driver sets by script, R7's named exception for a date, time, range or colour field, says so in its step: `input: 'script'`. A driver that says it did any other action by script fails that step as `outcome_unknown`, with `details.rule: 'R7'`.
 
+What the guard on input did for an action goes on its step too, in `action.completed` or `action.failed`: `stoppedEvents`, how many input events it stopped before any listener of the page heard them, as a press a cover took and that was sent again until it landed; and `unguarded: true` when a document the input went to had no guard in place, as a page that rewrote itself with `document.open()`. Each is absent when it says nothing.
+
 A navigation that `reload`, `goBack` or `goForward` started is recorded with the cause `goto`, as a goto's is.
 
 Two reads tell a test about the page. `await page.url()` is the page's address as Retest records it: its origin and path, with no query or fragment. `await page.title()` is its title, cut to 300 code units and trimmed at its end, or empty for a page with none. While another document is on its way, `page.title()` waits for that document, and on Chrome so does `page.url()`, as checks do. To wait for an address or a title, use `toHaveURL` or `toHaveTitle`, below.

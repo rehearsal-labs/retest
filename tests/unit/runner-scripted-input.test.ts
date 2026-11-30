@@ -22,6 +22,7 @@ function byScript(page: FakePage): OwnedPage {
     captureState: page.captureState.bind(page),
     screenshot: page.screenshot.bind(page),
     dispose: page.dispose.bind(page),
+    capabilities: page.capabilities,
     execute: async (command, timeoutMs, signal, token) => {
       const result = await page.execute(command, timeoutMs, signal, token)
       return result.ok && (result.kind === 'fill' || result.kind === 'click') ? { ...result, input: 'script' } : result
