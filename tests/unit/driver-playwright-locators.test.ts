@@ -4,6 +4,7 @@ import type { FilterOptions, Matches, RoleFinderOptions } from '../../src/driver
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { Refusal } from '../../src/driver/playwright/errors.ts'
+import { lookEngineName } from '../../src/driver/playwright/finders-engine.ts'
 import { buildSteps, locateIn } from '../../src/driver/playwright/locators.ts'
 
 // The locator translation followed with no browser: a stand-in with Playwright's finders writes down each call it gets,
@@ -216,6 +217,15 @@ describe('the finders of phase D (lane D1)', () => {
     assert.equal(written({ by: 'filter', hasNotText: 'Milk', within: [items] }), "page.getByRole('listitem').filter({ hasNotText: /^\\s*Milk\\s*$/ })")
     assert.equal(written({ by: 'filter', hasText: { pattern: 'milk', flags: 'i' }, within: [items] }), "page.getByRole('listitem').filter({ hasText: /milk/i })")
     assert.equal(written({ by: 'filter', hasText: 'milk', within: [items], dialect: 'playwright' }), "page.getByRole('listitem').filter({ hasText: 'milk' })")
+  })
+
+  test("a filter's visible is the look engine's own part, chained after what the rest of the filter keeps", () => {
+    const items = { by: 'role', role: 'listitem' } as const
+    assert.equal(written({ by: 'filter', visible: true, within: [{ by: 'testId', value: 'save' }] }), `page.getByTestId('save').locator('${lookEngineName}=v:1')`)
+    assert.equal(
+      written({ by: 'filter', hasText: { pattern: 'milk', flags: 'i' }, visible: false, pick: 0, within: [items] }),
+      `page.getByRole('listitem').filter({ hasText: /milk/i }).locator('${lookEngineName}=v:0').nth(0)`,
+    )
   })
 
   test('has, hasNot, and and or take their locators from the page, whatever frame the recipe finds in', () => {

@@ -302,6 +302,14 @@ describe('secrets', () => {
     const held = await session.observe({ by: 'filter', hasText: 'correct horse battery staple', within: [{ by: 'role', role: 'paragraph' }] })
     assert.ok(!held.ok)
     assert.match(held.failure.message, /holds the value of a secret/)
+    // Every locator an action carries is checked, the frames it is inside included (commandLocators).
+    const framed = await session.act({ kind: 'click', locator: { by: 'role', role: 'button', frame: [{ by: 'css', selector: '_react=Pay' }] } })
+    assert.ok(!framed.result.ok)
+    assert.equal(framed.input, 'not_sent')
+    assert.match(framed.result.failure.message, /^locator\(\) takes a CSS or XPath selector, received "_react=Pay"/)
+    const secretFrame = await session.act({ kind: 'click', locator: { by: 'role', role: 'button', frame: [{ by: 'css', selector: 'iframe[title="correct horse battery staple"]' }] } })
+    assert.ok(!secretFrame.result.ok)
+    assert.match(secretFrame.result.failure.message, /holds the value of a secret/)
     assert.deepEqual(page.commands, [])
   })
 

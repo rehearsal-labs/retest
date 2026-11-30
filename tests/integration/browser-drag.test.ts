@@ -11,6 +11,7 @@ import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { DRAG_PAGE } from '../../fixtures/task-app/drag-page.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
+import { sendAction } from '../../src/runner/before-action.ts'
 import { assertOk, byTestId, byText, click, failureOf, goto, launch, observe, observeUntil, openApp, openPage, scratchFolder, sharedBrowser } from './browser-harness.ts'
 import { drivenByPlaywright, engineAbsence, launchTestElectron } from './engines.ts'
 
@@ -31,9 +32,10 @@ async function dragPage(t: TestContext): Promise<DragPage> {
   return { page, moves }
 }
 
+// A drag as a test sends it: the runner looks for both ends first (lane C2), then the page drags.
 function drag(page: OwnedPage, source: LocatorRecipe, target: LocatorRecipe, options: { steps?: number; timeoutMs?: number } = {}): Promise<CommandResult> {
   const steps = options.steps === undefined ? {} : { steps: options.steps }
-  return page.execute({ kind: 'dragTo', locator: source, target, ...steps }, options.timeoutMs ?? defaultTimeouts.action)
+  return sendAction(page, { kind: 'dragTo', locator: source, target, ...steps }, options.timeoutMs ?? defaultTimeouts.action)
 }
 
 async function textOf(page: OwnedPage, testId: string): Promise<string | null> {

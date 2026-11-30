@@ -60,7 +60,7 @@ const answerSchema = s.object({ body: s.boolean(), found: s.array(s.boolean()), 
  * The selector that asks every question of a reading at once: the finder's name and the questions as JSON, with every
  * character a selector reads, a quote or a bracket among them, escaped.
  *
- * @example pageReadingSelector([{ text: 'Saved', ignoreCase: false }]) // 'retest_page_reading=%7B%22queries%22%3A…'
+ * @example pageReadingSelector([{ text: 'Saved', ignoreCase: false }]) // 'retest_page_reading_3f9c…=%7B%22queries%22%3A…'
  */
 export function pageReadingSelector(queries: readonly TextQuery[]): string {
   const asked = { queries: queries.map((query) => ({ text: query.text, ignoreCase: query.ignoreCase })) }

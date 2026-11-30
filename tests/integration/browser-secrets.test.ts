@@ -11,6 +11,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { isRecord } from '../../src/browser/cdp/message.ts'
 import { registrationFunction, verdictFunction } from '../../src/browser/page-scripts.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
+import { sendAction } from '../../src/runner/before-action.ts'
 import { TASK_APP_PASSWORD } from '../../fixtures/task-app/sign-in.ts'
 import {
   assertOk,
@@ -63,9 +64,10 @@ function launched(): OwnedBrowser {
   return browser
 }
 
+// A secret fill as a run sends it: the runner looks for the field first (lane C2), then the page types.
 function fillSecret(page: OwnedPage, target: Target, typed: string, timeoutMs = 2000, signal?: AbortSignal): Promise<CommandResult> {
   const locator = typeof target === 'string' ? byTestId(target) : target
-  return page.execute({ kind: 'fill', locator, value: typed, secret }, timeoutMs, signal)
+  return sendAction(page, { kind: 'fill', locator, value: typed, secret }, timeoutMs, signal === undefined ? {} : { signal })
 }
 
 // A failure is written to events, results and reports, so the value must be nowhere in it.
@@ -133,7 +135,7 @@ test('a dialog that opens while a secret is typed names the secret by its label'
 })
 
 function fillBound(page: OwnedPage, allowedOrigins: readonly string[], timeoutMs = 2000): Promise<CommandResult> {
-  return page.execute({ kind: 'fill', locator: byTestId('field'), value, secret, allowedOrigins }, timeoutMs)
+  return sendAction(page, { kind: 'fill', locator: byTestId('field'), value, secret, allowedOrigins }, timeoutMs)
 }
 
 // The POST requests to `path` the server has counted once there are `count` of them, or once `timeoutMs` has passed.
