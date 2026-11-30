@@ -133,11 +133,13 @@ for (const engine of engines) {
     const finished = await run(t, engine)
     assert.equal(finished.exit.code, 1, finished.stderr)
     if (!onPlaywright) {
-      // Retest's own driver refuses each wait set up before its action by name; nothing else of the run changes.
+      // Retest's own driver refuses each wait set up before its action by name. The refusal is Retest's own, so a failure
+      // of the test's that followed it, such as the click left running, leads the result, and the refusal is among its lines.
       for (const [name, event] of [[names.dialog, 'dialog'], [names.unwaited, 'popup'], [names.popup, 'popup'], [names.together, 'popup'], [names.chooser, 'filechooser'], [names.download, 'download'], [names.nothing, 'popup']] as const) {
-        const ended = ending(finished, name)
-        assert.equal(ended.class, 'unsupported', `${name}: ${JSON.stringify(ended)}`)
-        assert.match(ended.message ?? '', new RegExp(`^page\\.waitForEvent\\('${event}'\\) runs on the Playwright driver, and this page runs on Retest's own driver\\. Wrap the action that opens it instead: `))
+        const failure = testNamed(finished, name).failure
+        const lines = [`${failure?.class ?? ''}: ${failure?.message ?? ''}`, ...String(failure?.details?.['also'] ?? '').split('\n')]
+        const refusal = `unsupported: page.waitForEvent('${event}') runs on the Playwright driver, and this page runs on Retest's own driver. Wrap the action that opens it instead: `
+        assert.ok(lines.some((line) => line.startsWith(refusal)), `${name}: ${JSON.stringify(failure)}`)
       }
       return
     }
