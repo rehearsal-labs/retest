@@ -28,6 +28,8 @@ Conformance F8.1a asserts `error`, class `unsupported`, at `toBeVisible` on the 
 
 16. **On Windows a cookie's SameSite rule reads as None.** On the Playwright driver, Playwright's WebKit build for Windows keeps cookies in its own jar, which has no SameSite rule, so a saved sign-in state gives every cookie `sameSite: 'None'`, whatever the server set, where Chrome gives `Lax` or `Strict` as set. The cookies themselves, their values, domains, paths and lifetimes are as on Chrome, and the state restores them. Case: `browser-state`, "capture saves the session cookies and the localStorage the sign-in wrote".
 
+17. **On the Playwright driver, a request the page starts as it leaves is cancelled.** In the shared fixture, an input handler sends a `fetch` without awaiting it and then sets `location.href`. Playwright's WebKit cancels that request as the page leaves, as Firefox does (Firefox item 9), so the server receives none, where Chrome's request arrives. The text reached the page once, and the next document arrives, as on Chrome. Case: `browser-secrets`, "the text reached one request". Await delivery before navigating when the request is required.
+
 ## Windows
 
 WebKit does not run on Windows in this release, and Retest refuses it there by name rather than trying.

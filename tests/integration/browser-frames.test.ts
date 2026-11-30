@@ -29,7 +29,7 @@ import {
   sharedBrowser,
   timed,
 } from './browser-harness.ts'
-import { protocolOnly } from './engines.ts'
+import { drivenByPlaywright, protocolOnly } from './engines.ts'
 
 // Locators inside frames against the frames fixture: an order form in a frame of the page's own origin, a notes frame
 // inside it, a payment form in a frame of another site, which Chrome runs in a process of its own, a receipt frame a
@@ -249,8 +249,11 @@ test('an element inside a frame the page hides is hidden to a look, a layout and
 test('a press that an element of the page takes as the mouse reaches a frame is stopped there, before any listener hears it', async (t) => {
   const { page } = await checkoutPage(t)
   const failure = failureOf(await click(page, inFrame(order, byTestId('trap'))))
-  assert.equal(failure.class, 'not_actionable')
-  assert.deepEqual(failure.details, { check: 'hit-target', interceptedBy: '<div data-testid="cover">', event: 'pointerdown' })
+  assert.equal(failure.class, 'not_actionable', JSON.stringify(failure))
+  // The Playwright driver's guard also counts the events it stopped.
+  const stopped = drivenByPlaywright() ? { stoppedEvents: failure.details?.['stoppedEvents'] } : {}
+  if (drivenByPlaywright()) assert.ok(typeof stopped.stoppedEvents === 'number' && stopped.stoppedEvents > 0, JSON.stringify(failure.details))
+  assert.deepEqual(failure.details, { check: 'hit-target', interceptedBy: '<div data-testid="cover">', event: 'pointerdown', ...stopped })
   assert.equal((await observe(page, byTestId('top-status'))).text, 'Top ready', 'the cover heard no click')
   assert.equal((await observe(page, inFrame(order, byTestId('order-status')))).text, 'Order ready', 'the trap heard no click')
 })

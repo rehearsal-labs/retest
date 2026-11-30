@@ -407,6 +407,15 @@ export const suiteDifferences: readonly SuiteDifference[] = [
     observed: 0,
   },
   {
+    engine: 'webkit',
+    driver: 'playwright',
+    suite: 'browser-secrets',
+    case: ['a fill bound to its origin still lets the page move within the document, and leave once the text has arrived', 'the page leaves after receiving the text once', 'the text reached one request'],
+    reason: "Playwright's WebKit cancels the request a page sends just before it leaves for another document, as Firefox does.",
+    documented: { item: 17, title: 'On the Playwright driver, a request the page starts as it leaves is cancelled.' },
+    observed: 0,
+  },
+  {
     engine: 'firefox',
     suite: 'browser-actions',
     case: ['a click that opens an alert nothing waited for fails at once, and the next command and a screenshot do not wait on it'],
