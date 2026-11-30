@@ -152,9 +152,10 @@ for (const engine of engines) {
     assert.equal(plain.status, 'passed', plain.failure?.message)
     assert.equal(rawAccessUsed(plain), false)
 
-    // Five raw tests, five browsers of their own; the plain test's is the sixth, shared.
+    // Five raw tests, five browsers of their own; the plain test's is the sixth, shared. Each launch is told once; their
+    // process ids are not counted, since Windows hands an ended process's id to the next one soon.
     const started = eventsOf(run.events, 'browser.started')
-    assert.equal(new Set(started.map((event) => event.pid)).size, 6, `six browsers started: ${started.map((event) => event.pid).join(', ')}`)
+    assert.equal(started.length, 6, `six browsers started: ${started.map((event) => event.pid).join(', ')}`)
     assert.equal(logLines(run.output).filter((line) => line.includes("Retest shared the browser with the test's process for raw Playwright access.")).length, 4, 'four browsers were shared, the ones whose tests called page.raw()')
     // Condition 4: the file bind writes, which names the endpoint and holds the launch options, was found and removed.
     assert.equal(logLines(run.output).some((line) => line.includes('Retest found no file of the shared browser to remove')), false)
