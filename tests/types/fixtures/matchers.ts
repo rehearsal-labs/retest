@@ -109,7 +109,7 @@ test("the options and the matchers of Playwright's checks", async ({ page }) => 
   await expect(page).toHaveURL('/TASKS', { ignoreCase: true })
   await expect(field).toHaveText('x', { useInnerText: true }) // type-error TS2322 useInnerText is not in Retest, which reads the element's text nodes.
   await expect(field).toBeChecked({ indeterminate: true }) // type-error TS2322 toBeChecked({ indeterminate }) is not in Retest.
-  await expect(field).toHaveCSS('color', 'red', { pseudo: 'before' }) // type-error TS2322 toHaveCSS(…, { pseudo }) is not in Retest.
+  await expect(field).toHaveCSS('color', 'red', { pseudo: 'before' }) // type-error TS2322 toHaveCSS(…, { pseudo }) is not in Retest, which reads the element's own style.
   await expect(field).toBeVisible({ visible: 'no' }) // type-error TS2322 Type 'string' is not assignable to type 'boolean
   await expect(field).toHaveRole('heading') // type-error TS2349 toHaveRole is not in Retest. Find the element by its role with getByRole() and check it with toBeVisible().
   await expect(page).toHaveURL((url: URL) => url.pathname === '/tasks') // type-error TS2769 No overload matches this call.

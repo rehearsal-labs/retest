@@ -1,4 +1,7 @@
+import type { AlignEdge } from '../protocol/layout-checks.ts'
 import { asymmetricMatchers, expect as retestExpect } from '../assertions/expect.ts'
+import { misaligned } from '../protocol/layout-checks.ts'
+import { imageLoaded } from '../protocol/locator-checks.ts'
 import { notYet, unguarded } from './not-yet.ts'
 
 /**
@@ -35,6 +38,10 @@ export interface PlaywrightMatchers {
   toHaveClass(expected: string | RegExp | readonly (string | RegExp)[], options?: PlaywrightMatcherOptions): Promise<void>
   toHaveCSS(name: string, value: string | RegExp, options?: PlaywrightMatcherOptions): Promise<void>
   toHaveId(id: string | RegExp, options?: PlaywrightMatcherOptions): Promise<void>
+  /** Retest's own check that an image loaded, which Playwright does not have (`imageLoaded`). */
+  [imageLoaded](options?: PlaywrightMatcherOptions): Promise<void>
+  /** Retest's own layout check that elements are out of line, which Playwright does not have (`misaligned`). */
+  [misaligned](edge: AlignEdge, options?: PlaywrightMatcherOptions & { with?: unknown }): Promise<void>
   toHaveURL(url: string | RegExp | URLPattern, options?: PlaywrightMatcherOptions & { ignoreCase?: boolean }): Promise<void>
   toHaveTitle(title: string | RegExp, options?: PlaywrightMatcherOptions): Promise<void>
   toBe(expected: unknown): void

@@ -2,7 +2,7 @@ import type { LocatorTarget, PageTarget } from '../api/app-page.ts'
 import type { Scope } from '../api/context.ts'
 import type { ElectronPage, Locator, NativeLocator, Page } from '../api/page.ts'
 import type { RetestTypeError } from '../config/register.ts'
-import type { LayoutCheckRecord } from '../protocol/layout-checks.ts'
+import type { AlignEdge, LayoutCheckRecord } from '../protocol/layout-checks.ts'
 import type { ExpectedText, LocatorCheckRecord, PageCheckRecord } from '../protocol/locator-checks.ts'
 import type { Called, OrderMatcher, ThrownExpectation, ValueCheck } from './value-checks.ts'
 import { locatorTarget, pageTarget } from '../api/app-page.ts'
@@ -14,6 +14,8 @@ import { isThenable } from '../api/operation.ts'
 import { urlPatternParts } from '../api/route.ts'
 import { Secret } from '../api/secret.ts'
 import { failure } from '../protocol/failures.ts'
+import { alignEdges, misaligned } from '../protocol/layout-checks.ts'
+import { imageLoaded } from '../protocol/locator-checks.ts'
 import { describeLocator, textPatternOf } from '../protocol/locator.ts'
 import { isPlainObject } from '../protocol/schema.ts'
 import { maxTimeout } from '../protocol/timeouts.ts'
@@ -137,6 +139,12 @@ export type AttachedOptions = AssertionOptions & { readonly attached?: boolean |
 
 /** `toBeInViewport`'s options: `ratio`, from 0 to 1, is how much of the element the viewport must show at least. */
 export type ViewportOptions = AssertionOptions & { readonly ratio?: number | undefined }
+
+/**
+ * `toBeMisaligned`'s options: `with` names other elements, a locator or a list of them on the same page, whose matches
+ * are compared beside the locator's own.
+ */
+export type AlignOptions = AssertionOptions & { readonly with?: Locator | readonly Locator[] | undefined }
 
 /** `toHaveCSS`'s options. Playwright's `pseudo` is not taken. */
 export type CSSOptions = AssertionOptions & { readonly pseudo?: NotInRetest<'pseudo'> }
@@ -301,6 +309,15 @@ export interface WebLocatorMatchers {
    * @example await expect(page.getByRole('dialog')).toHaveId('settings')
    */
   toHaveId(id: string | RegExp, options?: AssertionOptions): Promise<void>
+  /**
+   * Waits until exactly one element matches and it is an image a person sees loaded: an `<img>`, or the `<img>` of a
+   * `<picture>`, whose request ended with a picture of some size, and which the page shows. A broken image, or one that
+   * asks for no picture, fails. Negated, it passes once the image is broken or asks for nothing. Its name is kept in
+   * `imageLoaded`.
+   *
+   * @example await expect(page.getByRole('img', { name: 'Linen napkins' })).toBeLoaded()
+   */
+  [imageLoaded](options?: AssertionOptions): Promise<void>
   readonly toContainClass: RetestTypeError<Misplaced['toContainClass']>
   readonly toHaveJSProperty: RetestTypeError<Misplaced['toHaveJSProperty']>
   readonly toHaveRole: RetestTypeError<Misplaced['toHaveRole']>
@@ -340,6 +357,14 @@ export interface LayoutMatchers {
    * @example await expect(page.getByRole('heading')).not.toHaveClippedText()
    */
   toHaveClippedText(options?: AssertionOptions): Promise<void>
+  /**
+   * Waits until the elements are out of line: the line `edge` names, of every match of the locator and of every match
+   * of the locators in `with`, spreads over more than 4 pixels. Each must be shown, and there must be at least two.
+   * Negated, it passes once they line up, within 4 pixels of each other. Its name is kept in `misaligned`.
+   *
+   * @example await expect(page.getByTestId('card-title')).not.toBeMisaligned('top')
+   */
+  [misaligned](edge: AlignEdge, options?: AlignOptions): Promise<void>
 }
 
 /** Matchers for a locator. They look at the page again until they pass or time runs out, so await them. */
@@ -367,6 +392,7 @@ type NativeRefusals = { readonly [Matcher in keyof WebLocatorMatchers]: RetestTy
 
 /** A locator's matchers after `.not`. */
 export interface NativeLocatorAssertions extends LocatorMatchers, NativeRefusals {
+  readonly [misaligned]: RetestTypeError<Misplaced['layout']>
   toBeSelected(options?: AssertionOptions): Promise<void>
   readonly toOverlap: RetestTypeError<Misplaced['layout']>
   readonly toOverflowViewport: RetestTypeError<Misplaced['layout']>
@@ -375,6 +401,7 @@ export interface NativeLocatorAssertions extends LocatorMatchers, NativeRefusals
   readonly toHaveScreenshot: RetestTypeError<Misplaced['screenshotNative']>
 }
 export interface NativeNegatedLocatorAssertions extends LocatorMatchers, NativeRefusals {
+  readonly [misaligned]: RetestTypeError<Misplaced['layout']>
   toBeSelected(options?: AssertionOptions): Promise<void>
   readonly toOverlap: RetestTypeError<Misplaced['layout']>
   readonly toOverflowViewport: RetestTypeError<Misplaced['layout']>
@@ -607,6 +634,7 @@ export interface ValueAssertions<Actual> extends ValueMatchers<Actual, void>, Mo
   readonly toHaveClippedText: RetestTypeError<Misplaced['toHaveClippedText']>
   readonly toScrollHorizontally: RetestTypeError<Misplaced['toScrollHorizontally']>
   readonly toHaveScreenshot: RetestTypeError<Misplaced['toHaveScreenshot']>
+  readonly [misaligned]: RetestTypeError<'This matcher is for locators. Use toBe on a value.'>
 }
 
 /** Matchers for `expect.poll`. Each calls the function again until its value passes, so await them. */
@@ -886,6 +914,27 @@ class LocatorExpectation {
   }
 
   // It takes Playwright's arguments, so the Playwright dialect hands them on and the refusal reads the same.
+  [imageLoaded](options?: unknown): Promise<void> {
+    return this.#assert({ matcher: imageLoaded }, this.#read(imageLoaded, options).timeoutMs)
+  }
+
+  [misaligned](edge: unknown, options?: unknown): Promise<void> {
+    const { run } = this.#scope
+    if (!isAlignEdge(edge)) throw misuse(`${misaligned}() takes the line to compare, one of ${alignEdges.map((each) => `'${each}'`).join(', ')}, received ${formatValue(edge)}.`, run)
+    const { timeoutMs } = this.#read(misaligned, options, { with: 'locators' })
+    const given = isPlainObject(options) ? options['with'] : undefined
+    const others = given === undefined ? [] : Array.isArray(given) ? given : [given]
+    const recipes = others.map((other: unknown) => {
+      const found = locatorTarget(other)
+      if (found === undefined) throw misuse(`${misaligned}() takes other elements in { with } as locators, such as page.getByTestId('price'), received ${formatValue(other)}.`, run)
+      if (found.run !== run) throw misuse('A locator in { with } belongs to another test. Find it again with its page.', run)
+      if (found.app !== this.#target.app) throw misuse(`${misaligned}() compares elements of one page: ${describeLocator(this.#target.recipe)} is on ${this.#target.app} and ${describeLocator(found.recipe)} on ${found.app}.`, run)
+      return found.recipe
+    })
+    return this.#measureWithin({ matcher: misaligned, edge, ...(recipes.length === 0 ? {} : { with: recipes }) }, timeoutMs)
+  }
+
+  // It takes Playwright's arguments, so the Playwright dialect hands them on and the refusal reads the same.
   toContainClass(_expected?: unknown, _options?: unknown): never {
     throw notInRetest('toContainClass', misplaced.toContainClass, this.#scope)
   }
@@ -991,12 +1040,16 @@ class LocatorExpectation {
   }
 
   #measure(matched: LayoutCheckRecord, options: unknown): Promise<void> {
+    if (this.#target.run !== this.#scope.run) throw misuse('This locator belongs to another test. Find it again with its page.', this.#scope.run)
+    return this.#measureWithin(matched, readAssertionOptions(matched.matcher, options, this.#scope))
+  }
+
+  #measureWithin(matched: LayoutCheckRecord, timeoutMs: number | undefined): Promise<void> {
     const { run, stepId } = this.#scope
     const { app, recipe } = this.#target
     const { soft, negated } = this.#sense
     const location = run.location()
     if (this.#target.run !== run) throw misuse('This locator belongs to another test. Find it again with its page.', run)
-    const timeoutMs = readAssertionOptions(matched.matcher, options, this.#scope)
     const record: LayoutCheckRecord = negated ? { ...matched, not: true } : matched
     const label = `${soft ? 'expect.soft' : 'expect'}(${describeLocator(recipe)})${negated ? '.not' : ''}.${matched.matcher}()`
     return run.assertion(label, location, () => askCheck({ run, stepId, app, recipe, record, location, soft, timeoutMs }), app)
@@ -1301,6 +1354,14 @@ class ValueExpectation {
     throw misuse(forLocators('toHaveId'), this.#scope.run)
   }
 
+  [imageLoaded](): never {
+    throw misuse(forLocators(imageLoaded), this.#scope.run)
+  }
+
+  [misaligned](): never {
+    throw misuse(forLocators(misaligned), this.#scope.run)
+  }
+
   toHaveURL(): never {
     throw misuse(misplaced.toHaveURL, this.#scope.run)
   }
@@ -1381,6 +1442,10 @@ function isClass(value: unknown): value is abstract new (...args: never[]) => un
 // A matcher of a web page's element called on a value, with the sentence the type check gives.
 function forLocators(matcher: string): string {
   return `${matcher} is for locators. Use toBe on a value.`
+}
+
+function isAlignEdge(value: unknown): value is AlignEdge {
+  return alignEdges.some((edge) => edge === value)
 }
 
 function isThrownExpectation(value: unknown): value is ThrownExpectation {
@@ -1480,8 +1545,8 @@ function expectedText(item: string | RegExp): ExpectedText {
   return typeof item === 'string' ? item : textPatternOf(item)
 }
 
-/** What a matcher's option is: true or false, or a ratio from 0 to 1. */
-type OptionKind = 'boolean' | 'ratio'
+/** What a matcher's option is: true or false, a ratio from 0 to 1, or locators its matcher reads itself. */
+type OptionKind = 'boolean' | 'ratio' | 'locators'
 
 /** A matcher's options as read: its own timeout, and each other option it takes, by name. */
 type MatcherOptions = { readonly timeoutMs: number | undefined; readonly values: Readonly<Record<string, boolean | number>> }
@@ -1511,6 +1576,8 @@ function readMatcherOptions(matcher: string, options: unknown, scope: Scope, all
     if (key === 'timeout') {
       if (!isWholeMilliseconds(value, 1)) throw misuse(`The timeout option of ${matcher}() must be a whole number of milliseconds from 1 to ${maxTimeout}, received ${formatValue(value)}.`, scope.run)
       timeoutMs = value
+    } else if (allowed[key] === 'locators') {
+      continue
     } else if (allowed[key] === 'ratio') {
       if (typeof value !== 'number' || !(value >= 0 && value <= 1)) throw misuse(`The ${key} option of ${matcher}() must be a number from 0 to 1, received ${formatValue(value)}.`, scope.run)
       values[key] = value

@@ -17,6 +17,10 @@ export const layoutLimits = {
   shown: 2,
   /** Elements inside a measured one whose words are read, in document order. */
   descendants: 200,
+  /** Pixels an edge or a centre line of one element may sit from another's and still line up. */
+  lineUp: 4,
+  /** Matches of one locator a look measures each of, for a check that compares them. */
+  eachMost: 50,
 } as const
 
 /** A box in CSS pixels, from the viewport's top left corner, as an element's client rect gives it. */
@@ -45,8 +49,11 @@ export type MeasuredElement = {
   cut?: number | null
 }
 
-/** What one locator matched in a layout look: how many elements, the first step that kept none, and the one it measured. */
-export type LayoutTarget = { count: number; emptyStep?: EmptyStep; element?: MeasuredElement }
+/**
+ * What one locator matched in a layout look: how many elements, the first step that kept none, and the one it measured;
+ * for a look that measures every match, each of the first `layoutLimits.eachMost` matches, in document order.
+ */
+export type LayoutTarget = { count: number; emptyStep?: EmptyStep; element?: MeasuredElement; elements?: MeasuredElement[] }
 
 /** Which of two measured elements holds the other, or `same` when both locators found one element. */
 export type Nesting = 'same' | 'first' | 'second'
@@ -85,7 +92,9 @@ export const layoutLookSchema: Schema<LayoutLook> = s.object({
   edge: size,
   documentWidth: size,
   hidesSideways: s.boolean(),
-  targets: s.array(s.object({ count: s.number({ integer: true, min: 0 }), emptyStep: s.optional(emptyStepSchema), element: s.optional(measuredElementSchema) })),
+  targets: s.array(
+    s.object({ count: s.number({ integer: true, min: 0 }), emptyStep: s.optional(emptyStepSchema), element: s.optional(measuredElementSchema), elements: s.optional(s.array(measuredElementSchema)) }),
+  ),
   nesting: s.optional(s.enum(['same', 'first', 'second'])),
 })
 

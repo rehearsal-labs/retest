@@ -1,6 +1,7 @@
 import type { NativeLook } from '../native/assertions.ts'
 import { textCheckNote, unsupportedCheck } from '../native/assertions.ts'
 import { describeElement } from '../native/locators.ts'
+import { layoutRequestOf } from '../protocol/layout-checks.ts'
 import { checkRecordProblem, isLayoutCheck, isPageCheck, isScreenshotCheck, locatorCheck } from '../protocol/locator-checks.ts'
 import { lookFactsRefusal } from './check-facts.ts'
 import { NativePageAdapter } from './native-pool.ts'
@@ -841,8 +842,7 @@ export class RunningTest {
     const { app } = entry.message
     const sessionId = formatSessionId(this.#options.attemptId, app)
     const page = commandPage(entry, result, this.#documents.get(app))
-    const { locator, other, words } = command
-    const request = { ...(locator === undefined ? {} : { locator }), ...(other === undefined ? {} : { other }), ...(words === undefined ? {} : { words }) }
+    const request = layoutRequestOf(command)
     const observationId = this.#observations.serve({ app, sessionId, request, layout: result.observation, ...page })
     return { ...result, observationId, sessionId }
   }

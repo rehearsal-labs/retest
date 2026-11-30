@@ -276,6 +276,8 @@ export class ServedObservations {
       return { ...failure('not_found', `${locator} matched no element.${step === undefined ? '' : ` ${step}`}`), details }
     }
     if (recorded.single && observation.count > 1) return { ...failure('ambiguous', `${locator} matched ${observation.count} elements, and ${recorded.matcher} needs exactly one.`), details }
+    const refused = observation.count === 1 ? recorded.refused?.(observation, locator) : undefined
+    if (refused !== undefined) return { ...failure('unsupported', refused), details }
     return { ...failure('check_failed', recorded.mismatch(observation, locator)), details }
   }
 
