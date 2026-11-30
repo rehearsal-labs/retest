@@ -168,7 +168,7 @@ async function screenshotEvidence(id: string, selector: Extract<EvidenceSelector
     if (askedUs === undefined) return undefined
     const span = { earliestUs: askedUs, arrivedUs: context.pixels?.clock() ?? askedUs }
     const { pixels } = context
-    if (pixels === undefined || capturedSource === undefined) return pixelRefusal(context, identity, capturedSource, span)
+    if (pixels?.settle === undefined || capturedSource === undefined) return pixelRefusal(context, identity, capturedSource, span)
     const decision = await pixels.settle({ identity, use: 'evaluation', source: capturedSource, span }, Math.min(timeoutMs, settleWaitMs))
     return decision.capture ? undefined : context.redact(decision.message)
   }

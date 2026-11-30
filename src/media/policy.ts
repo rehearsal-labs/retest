@@ -260,7 +260,7 @@ type Watch = {
   readonly field: string
   confirmedUs: number
   found?: FieldFact
-  stretch?: Stretch
+  stretch?: Stretch | undefined
   ended: boolean
 }
 

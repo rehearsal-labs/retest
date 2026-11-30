@@ -212,7 +212,7 @@ export class AttemptScreenshots implements ScreenshotAccess {
     if (!('png' in taken)) return { ok: true, look: { baseline, target: taken.target, settled: false }, ...looked }
     // A picture asked for before a secret's stretch began and back after it may show the secret, so it is asked about
     // again, once a field a secret is in has been read since it was taken (C-063).
-    const after = askedUs === undefined ? undefined : await this.#settled(identity, source, { earliestUs: askedUs, arrivedUs: this.#context.pixels?.clock() ?? askedUs }, timeoutMs)
+    const after = askedUs === undefined ? undefined : await this.#settledDecision(identity, source, { earliestUs: askedUs, arrivedUs: this.#context.pixels?.clock() ?? askedUs }, timeoutMs)
     if (after !== undefined) return { ok: false, refused: true, failure: after }
     const elementTarget = command.locator === undefined ? {} : { target: { count: 1 } }
     let decoded: PngPicture
@@ -333,7 +333,7 @@ export class AttemptScreenshots implements ScreenshotAccess {
   }
 
   // The policy's refusal of a picture about to be asked for. One that waits for the next read of a field a secret is in
-  // is taken, and that read decides it (#settled).
+  // is taken, and that read decides it (#settledDecision).
   #withheld(identity: RecordIdentity, source: CaptureSourceName | undefined): Failure | undefined {
     const { pixels } = this.#context
     if (pixels === undefined) return undefined
@@ -342,11 +342,12 @@ export class AttemptScreenshots implements ScreenshotAccess {
     return refusedNow(decision) ? failure('unsupported', this.#context.redact(decision.message)) : undefined
   }
 
-  async #settled(identity: RecordIdentity, source: CaptureSourceName | undefined, span: { earliestUs: number; arrivedUs: number }, timeoutMs: number): Promise<Failure | undefined> {
+  async #settledDecision(identity: RecordIdentity, source: CaptureSourceName | undefined, span: { earliestUs: number; arrivedUs: number }, timeoutMs: number): Promise<Failure | undefined> {
     const { pixels } = this.#context
     if (pixels === undefined) return undefined
     if (source === undefined) return failure('unsupported', `Retest does not know what takes a picture of ${identity.app}, so its capture policy withheld it.`)
-    const decision = await pixels.settle({ identity, use: 'comparison', source, span }, Math.min(timeoutMs, settleWaitMs))
+    const request = { identity, use: 'comparison' as const, source, span }
+    const decision = pixels.settle === undefined ? pixels.decide(request) : await pixels.settle(request, Math.min(timeoutMs, settleWaitMs))
     return decision.capture ? undefined : failure('unsupported', this.#context.redact(decision.message))
   }
 

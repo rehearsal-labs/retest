@@ -171,7 +171,7 @@ function factOf(session: PageSession, answer: FieldAnswer): FieldFact {
 
 type Watched = { readonly frame: Frame; readonly token: string; readonly watch: SecretFieldWatch; changes: number }
 
-type Watcher = { readonly fields: Watched[]; reading?: Promise<void> }
+type Watcher = { readonly fields: Watched[]; reading?: Promise<void> | undefined }
 
 // The watch the runner gave for a page's next secret fill, and the fields each page watches.
 const next = new WeakMap<PageSession, SecretFieldWatch>()

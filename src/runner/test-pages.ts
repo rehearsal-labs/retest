@@ -56,7 +56,7 @@ export type PagesContext = {
  * What a screenshot asks of the pixel capture policy. `PixelCapturePolicy` decides, and settles a capture that waits for
  * the next read of a field a secret is in, within `timeoutMs`; `clock` is the run's, in microseconds.
  */
-export type PixelJudge = { decide(request: PixelRequest): PixelDecision; settle(request: PixelRequest, timeoutMs: number): Promise<PixelDecision>; clock(): number }
+export type PixelJudge = { decide(request: PixelRequest): PixelDecision; settle?(request: PixelRequest, timeoutMs: number): Promise<PixelDecision>; clock(): number }
 
 /** Opens a page within the setup budget; one the run gave up on is disposed when it arrives. */
 export async function openPage(context: PagesContext, browser: OwnedBrowser, options: NewPageOptions): Promise<Opened<OwnedPage>> {
@@ -222,7 +222,7 @@ function withheldBy(context: PagesContext, identity: { testId: string; attemptId
 // taken (C-063), within `timeoutMs`; undefined when it is kept.
 async function settledBy(context: PagesContext, identity: { testId: string; attemptId: string; app: string; sessionId: string }, source: CaptureSourceName | undefined, span: CaptureSpan, timeoutMs: number): Promise<Extract<PixelDecision, { capture: false }> | undefined> {
   const { pixels } = context
-  if (pixels === undefined || source === undefined) return withheldBy(context, identity, source, span)
+  if (pixels?.settle === undefined || source === undefined) return withheldBy(context, identity, source, span)
   const decision = await pixels.settle({ identity, use: 'failure', source, span }, Math.min(timeoutMs, settleWaitMs))
   return decision.capture ? undefined : decision
 }
