@@ -28,10 +28,10 @@ const secrets = { RETEST_RAW_PASSWORD: password }
 const shop = `<!doctype html><meta charset="utf-8"><title>Shop</title>
 <h1>Shop</h1>
 <label>Password <input type="password" id="password" oninput="document.getElementById('typed').textContent = this.value === '' ? '' : 'typed'"></label>
-<p data-testid="typed"></p>
+<p id="typed" data-testid="typed"></p>
 <button id="ask" onclick="document.getElementById('answer').textContent = confirm('Pay now?') ? 'yes' : 'no'">Ask</button>
 <button id="alert" onclick="alert('Card declined'); document.getElementById('answer').textContent = 'alerted'">Alert</button>
-<p data-testid="answer"></p>`
+<p id="answer" data-testid="answer"></p>`
 
 function target(engine: WebEngine, url: string): string {
   return engine === 'chromium' ? `chromium({ executablePath: ${JSON.stringify(browserPath())}, baseUrl: ${JSON.stringify(url)} })` : `{ browser: '${engine}', baseUrl: ${JSON.stringify(url)} }`
