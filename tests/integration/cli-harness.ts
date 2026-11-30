@@ -30,7 +30,7 @@ import { readEvents as readInterruptedEvents } from '../../src/store/read-run-fo
 import { npmCommand } from '../support/npm-command.ts'
 import { tempFolder } from '../support/temp-folder.ts'
 import { browserPath, groupExists, processesUsing, waitForGroupEnd } from './browser-harness.ts'
-import { engineUnderTest, type TestEngine } from './engines.ts'
+import { drivenByPlaywright, engineUnderTest, type TestEngine } from './engines.ts'
 
 export const repositoryRoot: string = fileURLToPath(new URL('../../', import.meta.url))
 
@@ -1143,10 +1143,15 @@ export function installedRetest(project: string, platform: NodeJS.Platform = pro
   return [process.execPath, join(installed, bin)]
 }
 
-/** Installs the packed tarball into a project with no network. */
+/**
+ * Installs the packed tarball into a project with no network. On the Playwright driver the project also gets this
+ * checkout's `playwright`, as `npm install playwright` would give it: Retest keeps the package among its development
+ * dependencies until the old drivers go (decision D42), so an installed Retest finds it only beside itself.
+ */
 export async function installPacked(project: string, packed: Packed): Promise<void> {
   const install = ['install', '--offline', '--no-audit', '--no-fund', packed.tarball]
   assertSucceeded(await runNpm(install, project, packed.npmEnv), 'npm install --offline')
+  if (drivenByPlaywright()) await linkPackage(project, 'playwright', join(repositoryRoot, 'node_modules/playwright'))
 }
 
 /**

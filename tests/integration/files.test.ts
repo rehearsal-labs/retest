@@ -10,7 +10,7 @@ import { eventArtifactReferences, inventoryArtifacts, resultArtifactReferences }
 import { browserPath } from '../support/test-browser.ts'
 import { openApp } from './browser-harness.ts'
 import { budgets, configSource, eventsOf, filesHolding, readResult, resultOf, runCli, runProject, scratchFolder, testNamed, writeFiles, writeProject } from './cli-harness.ts'
-import { engineAbsence, firefoxPath, testFirefoxRoute, webKitPath } from './engines.ts'
+import { drivenByPlaywright, engineAbsence, firefoxPath, testFirefoxRoute, webKitPath } from './engines.ts'
 
 // Files through a whole run: a test file uploads by path and by content, catches a file picker, and waits for downloads,
 // against the task app's files page on Chrome. The events record each step, the run folder keeps each download where its
@@ -177,15 +177,17 @@ for (const app of ['fox', 'kit']) {
 
 `
 
-// Firefox and WebKit are pinned for macOS: elsewhere this case skips by name, as the per-engine suites do.
+// Firefox and WebKit are pinned for macOS: elsewhere this case skips by name, as the per-engine suites do. On the
+// Playwright driver both run Playwright's own builds on every system, so a target names no program.
 const enginesAbsent = engineAbsence('firefox') ?? engineAbsence('webkit') ?? false
+const programOf = (engine: 'firefox' | 'webkit'): string => (drivenByPlaywright() ? '' : `executablePath: ${JSON.stringify(engine === 'firefox' ? firefoxPath() : webKitPath())}, `)
 
 // Both take uploads, the picker and downloads: firefox-files.test.ts, firefox-run-files.test.ts and webkit-files.test.ts run them.
 test('Firefox and WebKit find a field by its label beside a submit input, and a file input by its label alone', { skip: enginesAbsent }, async (t) => {
   const app = await openApp(t)
   const baseUrl = JSON.stringify(app.url)
   const root = await writeProject(t, {
-    'retest.config.ts': configSource(`{ apps: { fox: { browser: 'firefox', executablePath: ${JSON.stringify(firefoxPath())}, baseUrl: ${baseUrl} }, kit: { browser: 'webkit', executablePath: ${JSON.stringify(webKitPath())}, baseUrl: ${baseUrl} } } }`),
+    'retest.config.ts': configSource(`{ apps: { fox: { browser: 'firefox', ${programOf('firefox')}baseUrl: ${baseUrl} }, kit: { browser: 'webkit', ${programOf('webkit')}baseUrl: ${baseUrl} } } }`),
     'tests/engines.retest.ts': engineTests,
   })
   const run = await runProject(t, root, { env: { RETEST_FIREFOX_ROUTE: testFirefoxRoute() } })

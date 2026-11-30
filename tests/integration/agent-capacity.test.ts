@@ -275,7 +275,7 @@ test('the sign-in page asks for a user name', async ({ page }) => {
   await new Promise((resolve) => setTimeout(resolve, 1500))
 })
 `
-  const target = JSON.stringify(agentTarget())
+  const target = JSON.stringify(await agentTarget())
   const root = await writeProject(t, { 'package.json': '{ "type": "module" }\n', 'host.ts': sharedBudgetProgram({ appUrl: app.url, config, file, target, engine: engine.name }), [file]: tests })
   const hosted = await runProgram(t, root, ['blocked', 'ran'], engine.environment)
   assert.equal(hosted.code, 0, hosted.stderr)
