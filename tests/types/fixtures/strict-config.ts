@@ -7,4 +7,4 @@ export const accepted = defineConfig({ apps: { web: chrome({ baseUrl: 'http://12
 export const fromHost: Pick<RunOptions, 'strict'> = { strict: true }
 
 export const wordForStrict = defineConfig({ apps: { web: chrome() }, strict: 'yes' }) // type-error TS2322 Type 'string' is not assignable to type 'boolean | undefined'
-export const oldName = defineConfig({ apps: { web: chrome() }, failOnWarnings: true }) // type-error TS2353 Object literal may only specify known properties
+export const oldName = defineConfig({ apps: { web: chrome() }, failOnWarnings: true }) // type-error TS2322 Type 'true' is not assignable to type 'never'.
