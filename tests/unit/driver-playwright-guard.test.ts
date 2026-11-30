@@ -2,7 +2,7 @@ import type { Judging, Verdict } from '../../src/driver/playwright/guard.ts'
 import type { LocatorRecipe } from '../../src/protocol/locator.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { judge, needsStrays, pressTaken } from '../../src/driver/playwright/guard.ts'
+import { judge, needsStrays, pressTaken, takenAroundFrame } from '../../src/driver/playwright/guard.ts'
 import { guardFinderSource, guardInitSource } from '../../src/driver/playwright/guard-source.ts'
 
 // How the guard's answers become an action's outcome, without a browser. The guard itself, in the page, is proved on
@@ -28,6 +28,7 @@ function seen(overrides: Partial<Extract<Verdict, { status: 'seen' }>> = {}): Ve
     intercepted: null,
     partial: null,
     leaving: null,
+    navigated: null,
     erased: 0,
     focus: '<input data-testid="field">',
     strays: none,
@@ -198,4 +199,14 @@ describe('the page sources', () => {
     assert.deepEqual(source.match(/console\.\w+/g), ['console.debug'])
     assert.ok(source.includes('"retest-report-name"'), 'the report carries a name no page knows')
   })
+})
+
+test("a click a frame heard nothing of, whose press the page's own guard stopped on a cover over the frame, may go again", () => {
+  const inFrame = judge(seen(), arming('click'), undefined)
+  assert.equal(inFrame.kind, 'failed')
+  const around = seen({ pressesStopped: 1, stopped: 3, intercepted: { event: 'pointerdown', by: '<div data-testid="cover">' } })
+  assert.deepEqual(takenAroundFrame(inFrame, seen(), around), { kind: 'again', landedOn: '<div data-testid="cover">', event: 'pointerdown' })
+  assert.equal(takenAroundFrame(inFrame, seen(), seen()), inFrame, 'a page whose guard stopped nothing leaves the judgement as it was')
+  const reachedInFrame = seen({ pressesReached: 1 })
+  assert.equal(takenAroundFrame(inFrame, reachedInFrame, around), inFrame, 'a press the frame heard is judged by the frame alone')
 })

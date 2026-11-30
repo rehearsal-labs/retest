@@ -15,6 +15,7 @@ import { secretPlaceholder } from '../../protocol/secret.ts'
 import { lastFailedCheck } from './actions-failures.ts'
 import { isTimeout } from './errors.ts'
 import { frameScope } from './finders.ts'
+import { frameNavigationsOf } from './finders-look.ts'
 import { guardFinderSource, guardInitSource } from './guard-source.ts'
 import { callLog } from './input-state.ts'
 import { loadPlaywright } from './library.ts'
@@ -235,6 +236,8 @@ export type Verdict =
       intercepted: Taken | null
       partial: Taken | null
       leaving: string | null
+      /** The address of a navigation to another document the page began while armed, which no listener prevented. */
+      navigated: string | null
       erased: number
       focus: string
       strays: Strays
@@ -291,6 +294,7 @@ const verdictSchema: Schema<Verdict> = s.discriminatedUnion('status', [
     intercepted: takenShape,
     partial: takenShape,
     leaving: s.nullable(s.string()),
+    navigated: s.nullable(s.string()),
     erased: count(),
     focus: s.string(),
     strays: straysShape,
@@ -377,7 +381,10 @@ class GuardedRun {
       }
       const inPlace = armed.erased === 0 && (seen.status !== 'seen' || seen.erased === 0)
       const dragged = seen.status === 'seen' && arming.action === 'drag' ? { dragStarted: seen.dragStarted } : {}
-      if (judged.kind === 'reached') return { ok: true, value, guard: { stoppedEvents, landedOn, inPlace, ...dragged }, page: pageFactsOf(armed.facts) }
+      if (judged.kind === 'reached') {
+        if (seen.status === 'seen' && seen.navigated !== null) this.#tellNavigation(seen.navigated, armed.facts.href)
+        return { ok: true, value, guard: { stoppedEvents, landedOn, inPlace, ...dragged }, page: pageFactsOf(armed.facts) }
+      }
       if (judged.kind === 'failed') return { ok: false, failure: judged.failure }
       taken = judged
       if (this.#call.deadline.reached) return { ok: false, failure: pressTaken(arming, judged, stoppedEvents) }
@@ -449,6 +456,14 @@ class GuardedRun {
       }
     }))
     return armed.filter((frame) => frame !== undefined)
+  }
+
+  // A navigation to another document the page began as the input arrived, as the guard heard it in the document,
+  // before Playwright tells of its request: the main frame's is this command's, whenever its request comes, and a
+  // frame's holds every look into that document until it is told, so no look reads the document on its way out (R6).
+  #tellNavigation(url: string, documentHref: string): void {
+    if ((this.#arming.recipe?.frame ?? []).length > 0) frameNavigationsOf(this.#session).begun(documentHref, url)
+    else this.#session.navigation.begunBy(this.#call.commandToken, url)
   }
 
   // A press or a move into a frame lands in the page first: a cover the page puts over the frame takes it there, where

@@ -484,6 +484,12 @@ const guardSource = String.raw`function createGuard(P, reportName) {
     }
     const armed = state.armed
     if (armed === null) return
+    // The first navigation to another document the page begins while the guard is armed, which Retest learns of here
+    // before the browser tells of its request; the verdict names it unless a later listener prevented it.
+    if (armed.navigated === null) {
+      armed.navigated = event
+      armed.navigatedTo = url
+    }
     const holding = armed.stopped > 0 || (armed.origins !== null && !armed.textReached)
     if (!holding) return
     const cancelable = apply(P.cancelable, event, [])
@@ -588,6 +594,8 @@ const guardSource = String.raw`function createGuard(P, reportName) {
       movesStopped: 0,
       stopped: 0,
       erasedAtArm: state.erased,
+      navigated: null,
+      navigatedTo: null,
       report: typeof field(request, 'report') === 'string' ? field(request, 'report') : null,
       reportedEvent: null,
     }
@@ -638,6 +646,7 @@ const guardSource = String.raw`function createGuard(P, reportName) {
       ['intercepted', armed.intercepted],
       ['partial', armed.partial],
       ['leaving', armed.leaving === null ? null : field(armed.leaving, 'origin')],
+      ['navigated', armed.navigated === null || apply(P.defaultPrevented, armed.navigated, []) === true ? null : armed.navigatedTo],
       ['erased', state.erased - armed.erasedAtArm],
       ['dragStarted', armed.dragEvent !== null && apply(P.defaultPrevented, armed.dragEvent, []) !== true],
       // A drag whose press went and which reached its target by no drop, release or drag event: a target that left the

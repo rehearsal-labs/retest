@@ -455,7 +455,14 @@ type Working = { readonly commandToken: number | undefined; claimed: boolean; re
 
 // A navigation request of the main frame: what started it, the goto, reload or move through history it is the
 // navigation of, whether an answer came, whether the browser finished or gave it up, and whether its document committed.
-type PendingRequest = { readonly url: string; readonly start: NavigationStart; readonly work: Working | undefined; answered: boolean; ended: boolean; committed: boolean }
+type PendingRequest = { readonly url: string; start: NavigationStart; readonly work: Working | undefined; answered: boolean; ended: boolean; committed: boolean }
+
+// A navigation the guard heard the page begin during a command's input, which Playwright has not told of yet.
+type Begun = { readonly url: string; readonly start: NavigationStart; readonly until: number }
+
+// How long a navigation the guard heard begin counts as on its way with no request told: the browser tells of its
+// request within moments, so this bounds only a navigation the page dropped after the guard heard it.
+const begunWaitMs = 2000
 
 // The title of the latest new document, until it settles.
 type PendingTitle = { readonly commit: number; settled: boolean; readonly settle: (title: string | undefined) => void; readonly timer: NodeJS.Timeout }
@@ -484,6 +491,7 @@ export class NavigationTracker implements NavigationState {
   #url: URL | undefined
   #latestRequest: PendingRequest | undefined
   #latestOpened: Working | undefined
+  #begun: Begun | undefined
   #commits = 0
   #title: PendingTitle | undefined
 
@@ -528,7 +536,25 @@ export class NavigationTracker implements NavigationState {
 
   opening(): string | undefined {
     for (const pending of this.#requests.values()) if (!pending.ended) return pending.url
-    return undefined
+    const begun = this.#begun
+    return begun !== undefined && performance.now() < begun.until ? begun.url : undefined
+  }
+
+  begunBy(commandToken: number | undefined, url: string): void {
+    const start: NavigationStart = commandToken === undefined ? { cause: 'action' } : { cause: 'action', commandToken }
+    const wanted = withoutFragment(URL.parse(url))
+    // A request Playwright told of before the guard was read is the command's too, unless a goto or the command's own
+    // input already claimed it.
+    const told = [...this.#requests.values()].reverse().find((pending) => !pending.committed && withoutFragment(URL.parse(pending.url)) === wanted)
+    if (told !== undefined) {
+      if (told.start.cause === 'page') told.start = start
+      return
+    }
+    this.#begun = { url, start, until: performance.now() + begunWaitMs }
+  }
+
+  stayed(): void {
+    this.#begun = undefined
   }
 
   opened<T>(commandToken: number | undefined, work: () => Promise<T>): Promise<T> {
@@ -573,7 +599,7 @@ export class NavigationTracker implements NavigationState {
     const redirected = from === null ? undefined : this.#requests.get(from)
     const claimed = redirected === undefined ? this.#claim() : undefined
     const work = redirected?.work ?? claimed?.work
-    const start = redirected?.start ?? claimed?.start ?? this.#delivered()
+    const start = redirected?.start ?? claimed?.start ?? this.#deliveredOrBegun(request.url())
     const pending: PendingRequest = { url: request.url(), start, work, answered: false, ended: false, committed: false }
     if (work !== undefined) work.request = pending
     this.#requests.set(request, pending)
@@ -588,6 +614,15 @@ export class NavigationTracker implements NavigationState {
     return { start: startOf('goto', opening), work: opening }
   }
 
+  // A request no goto made, and none of a command's input being delivered: the command's whose input the guard heard
+  // begin it, or the page's own.
+  #deliveredOrBegun(url: string): NavigationStart {
+    const begun = this.#begun
+    if (this.#deliveringWork.length > 0 || begun === undefined || withoutFragment(URL.parse(url)) !== withoutFragment(URL.parse(begun.url))) return this.#delivered()
+    this.#begun = undefined
+    return begun.start
+  }
+
   // A request no goto made: the action's whose input is being delivered, or the page's own.
   #delivered(): NavigationStart {
     const delivering = this.#deliveringWork.at(-1)
@@ -598,6 +633,8 @@ export class NavigationTracker implements NavigationState {
     if (frame.parentFrame() !== null) return
     const url = URL.parse(frame.url())
     if (url === null) return
+    // Whatever the guard heard begin either committed now or was replaced by what did.
+    this.#begun = undefined
     const previous = this.#url
     const request = this.#requestFor(url)
     if (request !== undefined) request.committed = true

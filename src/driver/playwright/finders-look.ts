@@ -88,6 +88,9 @@ export async function enterFrames(page: Page, recipe: LocatorRecipe, call: Call)
  */
 export class FrameNavigations {
   readonly #pending = new Map<Request, Frame>()
+  // Navigations the guard heard a frame's document begin, by that document's address, until Playwright tells of their
+  // request, the frame commits, or a short time passes.
+  readonly #begun = new Map<string, { readonly url: string; readonly until: number }>()
 
   constructor(page: Page, onListenerError: (error: unknown) => void) {
     const guarded = <T>(listener: (value: T) => void) => (value: T): void => {
@@ -100,6 +103,7 @@ export class FrameNavigations {
     const ended = guarded((request: Request) => this.#pending.delete(request))
     const settled = guarded((frame: Frame) => {
       for (const [request, asked] of this.#pending) if (asked === frame) this.#pending.delete(request)
+      this.#begun.delete(withoutFragment(frame.url()))
     })
     page.on('request', guarded((request: Request) => this.#requested(request)))
     page.on('requestfinished', ended)
@@ -112,7 +116,20 @@ export class FrameNavigations {
   openingIn(documents: readonly string[]): string | undefined {
     const shown = new Set(documents.map(withoutFragment))
     for (const [request, frame] of this.#pending) if (shown.has(withoutFragment(frame.url()))) return request.url()
+    for (const document of shown) {
+      const begun = this.#begun.get(document)
+      if (begun !== undefined && performance.now() < begun.until) return begun.url
+    }
     return undefined
+  }
+
+  /**
+   * The guard heard the document at `documentHref`, in a frame, begin a navigation to `url` during a command's input:
+   * until Playwright tells of its request, or the frame commits, a look into that document waits, for a short time at
+   * most, as it waits for a navigation it was told of.
+   */
+  begun(documentHref: string, url: string): void {
+    this.#begun.set(withoutFragment(documentHref), { url, until: performance.now() + begunWaitMs })
   }
 
   #requested(request: Request): void {
@@ -124,9 +141,15 @@ export class FrameNavigations {
       // A request with no frame, as a service worker's, opens no frame's document.
       return
     }
-    if (frame.parentFrame() !== null) this.#pending.set(request, frame)
+    if (frame.parentFrame() === null) return
+    this.#pending.set(request, frame)
+    this.#begun.delete(withoutFragment(frame.url()))
   }
 }
+
+// How long a navigation the guard heard a frame's document begin holds looks with no request told: the browser tells of
+// its request within moments, so this bounds only a navigation the page dropped after the guard heard it.
+const begunWaitMs = 2000
 
 const frameNavigations = new WeakMap<PageSession, FrameNavigations>()
 

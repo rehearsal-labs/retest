@@ -181,6 +181,8 @@ export class PageEvents {
       gesture?.(call.inputSent)
     }
     const during = dialogs()
+    // A navigation the guard heard begin, whose beforeunload the test dismissed, will not happen.
+    if (during.kept) this.#session.navigation.stayed()
     const held = this.#dialogs.held
     if (!result.ok && held !== undefined) return { ok: false, failure: heldByDialog(described, held.type, call.inputSent) }
     if (during.unwaited !== undefined) {
