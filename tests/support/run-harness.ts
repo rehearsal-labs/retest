@@ -39,7 +39,7 @@ export type HarnessOptions = {
   baseUrl?: string
   /** Sees each chunk of the test files' output as it arrives. */
   onOutput?: (chunk: ChildOutput) => void
-} & Pick<RunOptions, 'hostChecks' | 'selection' | 'testEnvironment' | 'workers' | 'browsers'>
+} & Pick<RunOptions, 'hostChecks' | 'selection' | 'testEnvironment' | 'workers' | 'browsers' | 'failOnWarnings'>
 
 export type RunRecord = {
   result: RunResult
@@ -94,14 +94,15 @@ export async function runSupportFiles(names: readonly string[], options: Harness
 
 /** The options a harness passes on to the run as they are, each only when given. */
 export function runOptions(
-  options: Pick<RunOptions, 'hostChecks' | 'hostEvaluations' | 'selection' | 'testEnvironment'>,
-): Pick<RunOptions, 'hostChecks' | 'hostEvaluations' | 'selection' | 'testEnvironment'> {
-  const { hostChecks, hostEvaluations, selection, testEnvironment } = options
+  options: Pick<RunOptions, 'hostChecks' | 'hostEvaluations' | 'selection' | 'testEnvironment' | 'failOnWarnings'>,
+): Pick<RunOptions, 'hostChecks' | 'hostEvaluations' | 'selection' | 'testEnvironment' | 'failOnWarnings'> {
+  const { hostChecks, hostEvaluations, selection, testEnvironment, failOnWarnings } = options
   return {
     ...(hostChecks === undefined ? {} : { hostChecks }),
     ...(hostEvaluations === undefined ? {} : { hostEvaluations }),
     ...(selection === undefined ? {} : { selection }),
     ...(testEnvironment === undefined ? {} : { testEnvironment }),
+    ...(failOnWarnings === undefined ? {} : { failOnWarnings }),
   }
 }
 

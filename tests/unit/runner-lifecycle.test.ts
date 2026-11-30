@@ -208,9 +208,9 @@ describe('the browser', () => {
   })
 
   test('a screenshot that fails is recorded beside the original failure', async () => {
-    const record = await runSupportFiles(['no-assertions.retest.ts'], { fake: { screenshotFails: true } })
-    const test = testNamed(record.result, 'only acts')
-    assert.equal(test.failure?.class, 'no_assertions')
+    const record = await runSupportFiles(['failing.retest.ts'], { fake: { screenshotFails: true } })
+    const test = testNamed(record.result, 'shows the wrong text')
+    assert.equal(test.failure?.class, 'check_failed')
     assert.deepEqual(test.evidence, [])
     assert.equal(eventsOfType(record.events, 'evidence.failed')[0]?.message, 'Retest could not take a screenshot: The page could not be captured.')
   })
@@ -533,7 +533,7 @@ describe('a file process that fails outside its tests', () => {
     ]
     const record = await runSupportFiles([name], { fake: { disposeDelayMs: 200 }, reporters })
     assert.match(agent.text, new RegExp(`^error ${file(name).replaceAll('.', '\\.')}:5 failed outside its tests\n  test_error ${file(name).replaceAll('.', '\\.')} threw an error`, 'm'))
-    assert.match(human.text, /\n {4}✓ leaves a timer behind .*\n {2}✗ tests\/support\/files\/late-error\.retest\.ts {2}failed outside its tests\n/)
+    assert.match(human.text, /\n {4}! leaves a timer behind .* {2}passed with a warning\n(?: {6}.*\n)+ {2}✗ tests\/support\/files\/late-error\.retest\.ts {2}failed outside its tests\n/)
     assert.match(human.text, /✗ tests\/support\/files\/late-error\.retest\.ts {2}failed outside its tests\n\n {4}Test error\n/)
     // The fake browser collects no diagnostics, so the summary's Diagnostics row sets the label column's width.
     assert.match(human.text, /\n {2}Files {8}1 file failed outside its tests\n/)
@@ -693,7 +693,7 @@ describe('the base URL', () => {
     const stdout = capture()
     const reporter = createHumanReporter({ stdout, stderr: capture(), color: false, runFolder: 'run' })
     const baseUrl = 'http://ada:secret@127.0.0.1:4173'
-    const record = await runSupportFiles(['no-assertions.retest.ts'], { baseUrl, reporters: [reporter] })
+    const record = await runSupportFiles(['failing.retest.ts'], { baseUrl, reporters: [reporter] })
     assert.equal(record.browsers[0]?.pages[0]?.baseUrl, baseUrl)
     assert.equal(eventsOfType(record.events, 'run.started')[0]?.options.baseUrl, 'http://127.0.0.1:4173/')
     assert.match(stdout.text, /--base-url http:\/\/127\.0\.0\.1:4173\//)

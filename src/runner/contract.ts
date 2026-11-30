@@ -123,6 +123,13 @@ export type RunOptions = {
    */
   updateScreenshots?: true
   /**
+   * Stops a run in which a test passed with a warning, as when it checked nothing on the page: the run fails with its own
+   * failure, `no_assertions` with `details.rule` R2, and exit code 2, while every test keeps its status. Given, it decides
+   * whatever the config's `failOnWarnings` says. Absent: the config's, and without one a run with warnings and no failure
+   * passes with exit code 0, its warnings printed under each test and again at the end.
+   */
+  failOnWarnings?: boolean
+  /**
    * The files are Playwright test files. Their imports of `@playwright/test` resolve to Retest's own
    * `/playwright` subpath, relative imports may leave out their extension, and the run says so in `run.started`.
    */

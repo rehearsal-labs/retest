@@ -1,11 +1,14 @@
 import type { TestStatus } from '../protocol/events.ts'
+import type { Failure } from '../protocol/failures.ts'
 import type { EvidenceGap, EvidenceStatus, RunEvidenceStatus } from '../protocol/recording.ts'
 import type { RunResult } from '../protocol/result.ts'
 import type { ChildOutput } from '../runner/contract.ts'
 import type { Reporter } from './reporter.ts'
 import { diagnosticsLocation, diagnosticsTotals } from '../diagnostics/report.ts'
 import { countEvaluations } from '../evaluation/report.ts'
+import { formatLine } from '../protocol/location.ts'
 import { variantKey } from '../protocol/variant.ts'
+import { countWarned, testWarning, warnedTestsNote } from '../protocol/warnings.ts'
 import { createChildEcho } from './child-output.ts'
 import {
   describeFileProblem,
@@ -192,6 +195,7 @@ export function createHumanReporter(options: HumanReporterOptions): HumanReporte
         write(`\n  ${style.yellow('!')} Run evidence\n${gapLines(result.evidenceStatus?.gaps ?? [], style)}`)
       }
       if (result.narrowed !== undefined) write(`\n  ${style.yellow('!')} ${describeNarrowed(result.narrowed)}\n`)
+      write(warningBlock(result, targets, style))
       write(summaryLines(result, { checks, targets, runFolder, style }))
     },
   }
@@ -225,6 +229,10 @@ function testLines(event: EventOfType<'test.finished'>, test: TestRecord | undef
   const setup = test?.setup === true ? ` ${style.dim('(setup)')}` : ''
   const label = variantLabel(test?.variant, context.targets)
   const variant = label === undefined ? '' : `  ${style.cyan(label)}`
+  // A test that passed with a warning never reads as a clean pass: its mark is a warning's, and the warning follows.
+  const ruleWarning = testWarning(event)
+  const mark = ruleWarning === undefined ? marks[event.status] : style.yellow('!')
+  const warnedWord = ruleWarning === undefined ? '' : `  ${style.yellow('passed with a warning')}`
   const after = event.status === 'not_run' ? 'not run' : event.status === 'skipped' ? 'skipped' : formatDuration(event.durationMs)
   const borrowed = test?.setupFor === undefined || event.status === 'not_run' ? [] : [describeBorrowedSetup(test.name, test.file, test.setupFor)]
   const states = (test?.events ?? []).flatMap((noted) => {
@@ -238,7 +246,29 @@ function testLines(event: EventOfType<'test.finished'>, test: TestRecord | undef
   // An advisory AI check that did not pass is a warning, shown whatever the test's status.
   const warnings = (test?.events ?? []).flatMap((noted) => (noted.type === 'evaluation.finished' && noted.attemptId === event.attemptId && noted.evaluation.warning !== undefined ? [noted.evaluation.warning] : []))
   const warned = warnings.map((warning) => `      ${style.yellow('!')} ${warning}\n`)
-  return `    ${marks[event.status]} ${name}${setup}${variant}  ${style.dim(after)}\n${notes.join('')}${warned.join('')}${evidenceLines(event.evidenceStatus, style)}`
+  const ruleLines = ruleWarning === undefined ? '' : ruleWarningLines(ruleWarning, style)
+  return `    ${mark} ${name}${setup}${variant}  ${style.dim(after)}${warnedWord}\n${notes.join('')}${ruleLines}${warned.join('')}${evidenceLines(event.evidenceStatus, style)}`
+}
+
+// A rule's warning, one line each, under its test: the rule first, in bold, then why and what to do.
+function ruleWarningLines(warning: Failure, style: Style): string {
+  return messageLines(warning.message).map((line, index) => `      ${index === 0 ? style.bold(style.yellow(line)) : style.yellow(line)}\n`).join('')
+}
+
+// Every test that passed with a warning, again in one block at the end, each with its warning, so nobody takes them for
+// clean passes.
+function warningBlock(result: RunResult, targets: RunTargets, style: Style): string {
+  const tests = result.files.flatMap((file) => file.tests)
+  const warned = tests.flatMap((test) => {
+    const warning = testWarning(test)
+    if (warning === undefined) return []
+    const label = variantLabel(test.variant, targets)
+    const variant = label === undefined ? '' : `  ${style.cyan(label)}`
+    return [`    ${style.yellow('!')} ${testTitle(test.file, test.name, test.describePath)}${variant}  ${style.dim(formatLine(test.location))}\n${ruleWarningLines(warning, style)}`]
+  })
+  if (warned.length === 0) return ''
+  const count = warned.length === 1 ? '1 test passed with a warning.' : `${warned.length} tests passed with a warning.`
+  return `\n  ${style.bold(style.yellow('Warnings'))}  ${style.yellow(`${count} ${warnedTestsNote}`)}\n${warned.join('')}`
 }
 
 // Evidence that is not complete is said under its test, apart from the test's mark, with each thing it lacks; complete
@@ -286,7 +316,8 @@ type SummaryContext = { checks: CheckCounts; targets: RunTargets; runFolder: str
 function summaryLines(result: RunResult, context: SummaryContext): string {
   const { style } = context
   const summaries = targetSummaries(result, context.targets)
-  const rows: [string, string][] = [['Tests', `${countParts(result.counts).join(' · ') || 'none'}${acrossTargets(summaries.length)}`]]
+  const warned = countWarned(result.files.flatMap((file) => file.tests))
+  const rows: [string, string][] = [['Tests', `${countParts(result.counts, warned).join(' · ') || 'none'}${acrossTargets(summaries.length)}`]]
   const checks = countChecks(context.checks)
   if (checks.length > 0) rows.push(['Checks', checks.join(' · ')])
   if (result.neverMatchedChecks !== undefined) rows.push(['No match', describeNeverMatched(result.neverMatchedChecks)])
@@ -323,7 +354,7 @@ function targetLines(summaries: readonly TargetSummary[], style: Style): string[
   const rows = summaries.map((summary) => ({
     label: summary.label,
     browser: summary.browser,
-    outcome: `${targetMark(summary, style)} ${countParts(summary.counts).join(' · ')}`,
+    outcome: `${targetMark(summary, style)} ${countParts(summary.counts, summary.warned).join(' · ')}`,
     time: formatDuration(summary.durationMs),
   }))
   const width = (pick: (row: (typeof rows)[number]) => string): number => Math.max(...rows.map((row) => visibleLength(pick(row))))
@@ -345,6 +376,7 @@ function targetMark(summary: TargetSummary, style: Style): string {
   if (counts.failed > 0) return style.red(style.marks.failed)
   if (counts.error > 0 || counts.notRun > 0) return style.yellow('!')
   if (counts.inconclusive > 0) return style.yellow('?')
+  if (summary.warned > 0) return style.yellow('!')
   return style.green(style.marks.passed)
 }
 

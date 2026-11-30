@@ -61,6 +61,7 @@ const options = {
   playwright: flag('Run Playwright test files: @playwright/test resolves to Retest,\nas far as its compatibility goes. With no files, every .spec file under this folder'),
   'allow-only': flag('Run the tests marked only even when CI is set, which otherwise refuses them'),
   'update-screenshots': flag('Write every screenshot baseline the run compares against\nfrom the picture it took, and pass those checks'),
+  'fail-on-warnings': flag('Fail the run with exit 2 when a test passed with a warning,\nsuch as a test that checked nothing on the page'),
   headed: flag('Show every browser window'),
   agent: flag('Print the short report for coding agents'),
   'no-agent': flag('Print the report for people, even when a coding agent is detected'),
@@ -80,8 +81,10 @@ export const runCommand: Command = {
     'test.only keeps only the tests it marks, and the report warns. When CI is set, a run with test.only fails before any test runs, unless --allow-only is given.',
   ].join('\n'),
   options,
-  notes:
+  notes: [
     'Exit codes: 0 every test passed, 1 a test failed its checks, 2 the run could not check everything, 130 interrupted, 143 stopped by SIGTERM.',
+    'A test that passed with a warning, such as one that checked nothing on the page, still exits 0. Retest prints the warning and does not accept the test as proof. --fail-on-warnings, or failOnWarnings: true in the config, makes it exit 2.',
+  ].join('\n'),
   async run(args, dependencies) {
     const plan = await planRun(parseArguments(options, args), dependencies)
     const { reporter, onOutput } = await createReporter(plan.reporter, plan.runFolder, dependencies)
@@ -154,6 +157,7 @@ async function planRun(parsed: Parsed, dependencies: CliDependencies): Promise<R
     ...(playwright ? { playwright: true as const } : {}),
     ...(forbidOnly === undefined ? {} : { forbidOnly }),
     ...(parsed.flag('update-screenshots') ? { updateScreenshots: true as const } : {}),
+    ...(parsed.flag('fail-on-warnings') ? { failOnWarnings: true } : {}),
     signal: dependencies.signal,
   }
   return { options: runOptions, reporter, runFolder }
