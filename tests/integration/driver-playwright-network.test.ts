@@ -273,7 +273,7 @@ for (const engine of engines) {
 test('chromium: a service worker that logs once is recorded once, for the page and not again for its popup', { skip }, async (t) => {
   const pages: Record<string, { type: string; body: string }> = {
     '/': { type: 'text/html', body: `<!doctype html><title>Worker</title><p data-testid="status">waiting</p>
-<button data-testid="open" onclick="open('/popup')">Open</button><button data-testid="ping" onclick="navigator.serviceWorker.ready.then((registration) => registration.active.postMessage('once'))">Ping</button>
+<button data-testid="open" onclick="window.open('/popup')">Open</button><button data-testid="ping" onclick="navigator.serviceWorker.ready.then((registration) => registration.active.postMessage('once'))">Ping</button>
 <script>navigator.serviceWorker.register('/worker.js').then(() => navigator.serviceWorker.ready).then(() => { document.querySelector('[data-testid=status]').textContent = 'ready' })</script>` },
     '/worker.js': { type: 'text/javascript', body: "self.addEventListener('message', (event) => console.log('worker line ' + event.data))" },
     '/popup': { type: 'text/html', body: '<!doctype html><title>Popup</title><p>Popup</p>' },

@@ -96,7 +96,6 @@ test('a real page with a made-up script and a made-up frame of another site', as
 
 /** Each refused case, and the words its refusal must have. */
 const refused: Readonly<Record<string, RegExp>> = {
-  'a popup a made-up page wrote': /the page shows a made-up response/,
   'a page from the server that a made-up page opened': /a document of the page that opened this one, at http:\/\/127\.0\.0\.1:\d+\/opener, which can read the field, shows a made-up response/,
   'a page from the server opened by a page with a made-up frame of its own site': /a document of the page that opened this one, at http:\/\/127\.0\.0\.1:\d+\/widget, which can read the field, shows a made-up response/,
   "a made-up frame of the page's own site beside a real field": /a frame of the page at http:\/\/127\.0\.0\.1:\d+\/widget, which can read the field, shows a made-up response/,
@@ -146,6 +145,23 @@ for (const engine of engines) {
         assert.match(result.failure?.message ?? '', words)
       })
     }
+    // A popup the made-up page wrote shows about:blank on Chromium and WebKit, where the runner types a secret only on a
+    // web address it may go to, so it refuses before the driver looks. Firefox gives the written popup its opener's
+    // address, as document.open() does by the standard, and the driver refuses it as a document of an address a route
+    // served. Either way it is refused by name and nothing is typed.
+    await t.test('a popup a made-up page wrote', () => {
+      const result = testNamed(run, 'a popup a made-up page wrote')
+      assert.equal(result.status, 'failed', result.failure?.message)
+      const message = result.failure?.message ?? ''
+      if (result.failure?.details?.['rule'] === 'R1') {
+        assert.deepEqual(result.failure.details, { rule: 'R1', madeUp: true, inputSent: false }, message)
+        assert.match(message, /the page shows a made-up response|a made-up response answered http:\/\/127\.0\.0\.1:\d+\/opener earlier in this test/)
+      } else {
+        assert.deepEqual(result.failure?.details, { origin: null }, message)
+        assert.match(message, /^Retest did not type the secret "password": the page has not opened a web address yet/)
+      }
+      t.diagnostic(`${engine}: the popup a made-up page wrote: ${message}`)
+    })
     await t.test('a real page with a made-up script and a made-up frame of another site takes the secret', () => {
       const result = testNamed(run, 'a real page with a made-up script and a made-up frame of another site')
       assert.equal(result.status, 'passed', result.failure?.message)
