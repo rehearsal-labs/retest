@@ -40,12 +40,13 @@ describe('TestRun', () => {
     assert.equal(verdict.failure?.location?.file, file)
     assert.equal(
       verdict.failure?.message,
-      `Line ${line - 1} (getByTestId('save-task').click()) was still running when line ${line} (getByTestId('task-title').fill()) sent the next command to page. Retest sends one command at a time to each app. Add await on line ${line - 1}.`,
+      `Refused: R2 must-check\nLine ${line - 1} (getByTestId('save-task').click()) was still running when line ${line} (getByTestId('task-title').fill()) sent the next command to page. Retest sends one command at a time to each app.\nAdd await on line ${line - 1}.`,
     )
     assert.deepEqual(verdict.failure?.details, {
       running: `${file}:${line - 1}`,
       next: `${file}:${line}`,
-      also: `not_awaited: getByTestId('save-task').click() on line ${line - 1} was never awaited. Add await before it.`,
+      rule: 'R2',
+      also: `not_awaited: Refused: R2 must-check\ngetByTestId('save-task').click() on line ${line - 1} was never awaited.\nAdd await before it.`,
     })
   })
 

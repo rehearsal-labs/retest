@@ -270,7 +270,7 @@ describe('C-048, C-049: the matchers send what Retest judges, and refuse what st
     const verdict = await runPage(({ page }) => callLoosely(expect(page), 'toHaveURL', [() => true]))
     assert.equal(verdict.failure?.class, 'usage')
     assert.equal(verdict.failure?.details?.['rule'], 'R6')
-    assert.match(verdict.failure?.message ?? '', /^toHaveURL\(\) takes no function\. Only Retest's own process judges the page/)
+    assert.match(verdict.failure?.message ?? '', /^Refused: R6 runner-judges\ntoHaveURL\(\) takes no function\. Only Retest's own process judges the page, on an address it read itself\.\nPass the address as a string, a RegExp or a URLPattern\.$/)
     assert.deepEqual(commands, [])
   })
 })
@@ -347,7 +347,7 @@ describe('C-050: the value matchers Playwright Test has', () => {
     ['toBeGreaterThan on text', () => callLoosely(expect('3').not, 'toBeGreaterThan', [2]), 'toBeGreaterThan compares numbers, received '],
     ['toHaveLength on a number', () => callLoosely(expect(3), 'toHaveLength', [1]), 'toHaveLength reads a length, and 3 has no numeric length.'],
     ['toThrow on a value', () => callLoosely(expect(3), 'toThrow', []), 'toThrow() calls a function, received 3.'],
-    ['resolves', () => Reflect.get(expect(3), 'resolves'), 'expect().resolves is not in Retest: a value matcher checks a value, never a promise (R2).'],
+    ['resolves', () => Reflect.get(expect(3), 'resolves'), 'Refused: R2 must-check\nexpect().resolves is not in Retest: a value matcher checks a value, never a promise.\nAwait the promise first'],
   ]
   for (const [what, body, message] of misuses) {
     test(`${what} is a usage failure`, async () => {

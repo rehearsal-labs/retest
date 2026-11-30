@@ -288,7 +288,10 @@ describe('secrets', () => {
       const look = await session.observe({ by: 'css', selector })
       assert.ok(!look.ok, selector)
       assert.equal(look.failure.class, 'usage', selector)
-      assert.match(look.failure.message, /^locator\(\) takes a CSS or XPath selector/, selector)
+      // Playwright's text forms match part of a text, so R9 refuses them in its form (lane C4).
+      const partial = selector.includes(':has-text')
+      assert.match(look.failure.message, partial ? /^Refused: R9 whole-text\nlocator\(\) takes a CSS or XPath selector/ : /^locator\(\) takes a CSS or XPath selector/, selector)
+      assert.equal(look.failure.details?.['rule'], partial ? 'R9' : undefined, selector)
     }
     const newer = await session.observe({ by: 'filter', hasText: 'Saved', within: [{ by: 'role', role: 'paragraph' }] })
     assert.ok(!newer.ok)

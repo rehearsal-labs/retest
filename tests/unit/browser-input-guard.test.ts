@@ -114,15 +114,15 @@ test('typing held back from a page that set off for another document names that 
   assert.deepEqual(guardFailure(verdict, bound, save), {
     class: 'not_actionable',
     message:
-      "Could not fill getByTestId('save') with {{password}}: the page started to open https://evil.example before Retest typed. Retest kept the page where it was and did not type {{password}}.",
-    details: { origin: 'https://evil.example', leaving: true },
+      "Refused: R1 secret-stays-out\nCould not fill getByTestId('save') with {{password}}: the page started to open https://evil.example before Retest typed. Retest kept the page where it was and did not type {{password}}.\nWait for the page to finish opening the next address, then fill the field there.",
+    details: { origin: 'https://evil.example', leaving: true, rule: 'R1' },
   })
   const opaque = guardFailure(seen({ leaving: 'null' }), { ...fill, allowedOrigins: [] }, save)
   assert.equal(
     opaque?.message,
-    "Could not fill getByTestId('save') with the text: the page started to open a page with no web origin before Retest typed. Retest kept the page where it was and did not type the text.",
+    "Refused: R1 secret-stays-out\nCould not fill getByTestId('save') with the text: the page started to open a page with no web origin before Retest typed. Retest kept the page where it was and did not type the text.\nWait for the page to finish opening the next address, then fill the field there.",
   )
-  assert.deepEqual(opaque?.details, { origin: null, leaving: true })
+  assert.deepEqual(opaque?.details, { origin: null, leaving: true, rule: 'R1' })
 })
 
 test('input the page answered with a new document leaves the outcome unknown', () => {

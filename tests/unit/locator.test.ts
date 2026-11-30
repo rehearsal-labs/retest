@@ -262,7 +262,8 @@ describe('locatorProblem', () => {
       ],
       [{ by: 'testId', value: 'x', within: [{ by: 'role', role: 'list', pick: 0.5 }] }, 'nth() takes a whole number, counted from 0, received 0.5.'],
     ]
-    for (const [recipe, message] of cases) assert.deepEqual(locatorProblem(recipe), { class: 'usage', message }, JSON.stringify(recipe))
+    // R9's refusals of Playwright's text forms carry the rule in their details too (lane C4).
+    for (const [recipe, message] of cases) assert.deepEqual(locatorProblem(recipe), { class: 'usage', message, ...(message.startsWith('Refused: R9') ? { details: { rule: 'R9' } } : {}) }, JSON.stringify(recipe))
     for (const fine of [{ by: 'css', selector: 'a[href*="x=1"]' }, { by: 'text', text: { pattern: 'x', flags: 'gi' } }, { by: 'role', role: 'button', name: 'Save', exact: false }] as const) {
       assert.equal(locatorProblem(fine), undefined, JSON.stringify(fine))
     }
@@ -273,7 +274,7 @@ describe('locatorProblem', () => {
     const cases: [LocatorRecipe, string][] = [
       [
         { by: 'css', selector: 'text=Save' },
-        'locator() takes a CSS or XPath selector, received "text=Save". text= is one of Playwright\'s selector engines, which Retest does not take: find with getByText(), getByRole() or another finder instead. Raw Playwright access has the text= engine: give the test { raw: true } and call page.raw().',
+        'Refused: R9 whole-text\nlocator() takes a CSS or XPath selector, received "text=Save". text= is Playwright\'s text engine, which matches part of a text and ignores case, and Retest does not take it.\nUse getByText() or filter({ hasText }) instead, which match whole text. Raw Playwright access has Playwright\'s text engine: give the test { raw: true } and call page.raw().',
       ],
       [
         { by: 'css', selector: 'role=button[name="Save"]' },
@@ -281,11 +282,11 @@ describe('locatorProblem', () => {
       ],
       [
         { by: 'css', selector: '"Save"' },
-        'locator() takes a CSS or XPath selector, received "\\"Save\\"". A selector in quotes is Playwright\'s text engine, which Retest does not take: use getByText() instead. Raw Playwright access has Playwright\'s text engine: give the test { raw: true } and call page.raw().',
+        'Refused: R9 whole-text\nlocator() takes a CSS or XPath selector, received "\\"Save\\"". A selector in quotes is Playwright\'s text engine, which matches part of a text and ignores case, and Retest does not take it.\nUse getByText() or filter({ hasText }) instead, which match whole text. Raw Playwright access has Playwright\'s text engine: give the test { raw: true } and call page.raw().',
       ],
       [
         { by: 'css', selector: 'li:has-text("Milk")' },
-        'locator() takes a CSS or XPath selector, received "li:has-text(\\"Milk\\")". :has-text is Playwright\'s own, not CSS, and Retest does not take it: use filter({ hasText }) or getByText() instead, which match whole text. Raw Playwright access has :has-text: give the test { raw: true } and call page.raw().',
+        'Refused: R9 whole-text\nlocator() takes a CSS or XPath selector, received "li:has-text(\\"Milk\\")". :has-text is Playwright\'s own, not CSS, which matches part of a text and ignores case, and Retest does not take it.\nUse getByText() or filter({ hasText }) instead, which match whole text. Raw Playwright access has :has-text: give the test { raw: true } and call page.raw().',
       ],
       [
         { by: 'xpath', selector: '//ul >> li' },
@@ -302,7 +303,8 @@ describe('locatorProblem', () => {
         'getByRole() takes exact only with text. A RegExp says itself how it matches, so leave exact out.',
       ],
     ]
-    for (const [recipe, message] of cases) assert.deepEqual(locatorProblem(recipe), { class: 'usage', message }, JSON.stringify(recipe))
+    // R9's refusals of Playwright's text forms carry the rule in their details too (lane C4).
+    for (const [recipe, message] of cases) assert.deepEqual(locatorProblem(recipe), { class: 'usage', message, ...(message.startsWith('Refused: R9') ? { details: { rule: 'R9' } } : {}) }, JSON.stringify(recipe))
     const fine: LocatorRecipe[] = [
       { by: 'xpath', selector: '//li[@title=">>"]' },
       { by: 'css', selector: '[title="a >> b"]' },
