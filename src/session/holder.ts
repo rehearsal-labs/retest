@@ -594,7 +594,8 @@ export class SessionHolder {
     if (!renewed.ok) return renewed
     try {
       if (call.call === 'try') {
-        const on: LinePage = { page: held.session.page, app: held.app, timeouts: bound.timeouts, apps: { kind: 'config', config: bound.loaded, secrets: held.lineSecrets }, openedAt: held.openedAt }
+        // The session's own redactor, so what one line reads stays hidden from every later line and look (R1).
+        const on: LinePage = { page: held.session.page, app: held.app, timeouts: bound.timeouts, apps: { kind: 'config', config: bound.loaded, secrets: held.lineSecrets }, openedAt: held.openedAt, redactor: held.redactor }
         return await tryLine({ session: held.id, on, redactor: held.redactor }, call.args, signal)
       }
       const look: LookScreen = { id: held.id, app: held.app, page: held.session.page, redactor: held.redactor, readWithinMs: bound.timeouts.action, watch: held.watch, looked: held.looked }

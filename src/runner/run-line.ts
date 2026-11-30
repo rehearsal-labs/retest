@@ -64,7 +64,9 @@ import { TestFileProcess } from './test-file-process.ts'
  * screen, the budgets a line runs within, and the config whose secrets and inboxes a line may use, as `ConfiguredApps`
  * gives them to a run. `openedAt` is when the session began: an inbox read takes only mail that came after it. The
  * line's process starts with `environment`, or this process's own, without the variables the config's secrets and
- * judges read from.
+ * judges read from. `redactor` is the session's own, which every value a line reads (a secret a function gives, an
+ * inbox code, a link with a token) is taught to and every word of every line is hidden by, so a value one line learned
+ * stays hidden from the next line and from the session's looks (R1); a line given none gets one of its own.
  */
 export type LinePage = {
   readonly page: OwnedPage
@@ -74,6 +76,7 @@ export type LinePage = {
   readonly apps?: ConfiguredApps
   readonly openedAt?: Date
   readonly environment?: Readonly<Record<string, string>>
+  readonly redactor?: Redactor
 }
 
 export type LineOptions = {
@@ -261,7 +264,7 @@ function heldSetup(held: HeldPage): LineSetup {
 // A page the caller owns types the config's secrets on the origins of its app's base address and those each secret
 // lists, and reads the config's inboxes from when the session began; with no config, it types and reads nothing.
 function ownedSetup(on: LinePage): LineSetup {
-  const redactor = new Redactor()
+  const redactor = on.redactor ?? new Redactor()
   const app = on.app ?? 'page'
   const base = { page: on.page, app, touch: on.touch === true, timeouts: on.timeouts, redactor, ...(on.environment === undefined ? {} : { environment: on.environment }) }
   const { apps } = on
