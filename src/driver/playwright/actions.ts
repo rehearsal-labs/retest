@@ -103,7 +103,7 @@ export async function fill(session: PageSession, command: ResolvedFill, call: Ca
   if (!ready.ok) return ready
   // A field the page took the focus from as it took it is left as it is: the guard stops the text that would land on
   // the element that holds the focus now.
-  const selected = await readOrNothing(found.locator, { read: 'select-text' }, selectTextSchema, call)
+  const selected = await readAnswered(found.locator, { read: 'select-text' }, selectTextSchema, call)
   if (selected === undefined) return { ok: false, failure: notReady(action, 'attached', null, call.deadline.budgetMs) }
   const keyboard = session.page.keyboard
   const target: GuardTarget = { recipe: command.locator, locator: found.locator, action: 'fill' }
@@ -405,6 +405,19 @@ export async function readOrNothing<T>(locator: Locator, request: ActionRead, sc
     if (call.signal?.aborted === true) throw error
     if (error instanceof DeadlineReached || isTimeout(error) || isGoneOrMany(error)) return undefined
     throw error
+  }
+}
+
+/**
+ * A read of the one element `locator` finds, read again after a pause while the page gives no answer, as when its
+ * document's world is made anew as it reads, until the time runs out. Undefined once the time is up with no answer.
+ */
+async function readAnswered<T>(locator: Locator, request: ActionRead, schema: Schema<T>, call: Call): Promise<T | undefined> {
+  for (let attempt = 0; ; attempt += 1) {
+    const finalRead = call.deadline.reached
+    const read = await readOrNothing(locator, request, schema, call)
+    if (read !== undefined || finalRead) return read
+    await call.pause(nextPause(attempt))
   }
 }
 
