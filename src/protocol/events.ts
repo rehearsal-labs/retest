@@ -15,6 +15,7 @@ import { dialogTypeSchema, type DialogType } from './dialogs.ts'
 import { dragRecordSchema, type DragRecord } from './drag.ts'
 import { emulationSchema, type Emulation } from './emulation.ts'
 import { evaluationRecordSchema, hostEvaluationRecordSchema, type EvaluationRecord, type HostEvaluationRecord } from './evaluation.ts'
+import { testWarningSchema, type TestWarning } from './warnings.ts'
 import {
   bundleRecordSchema,
   cleanupRecordSchema,
@@ -761,6 +762,8 @@ export type EventBody =
             durationMs: number
             assertionCount: number
             failure?: Failure
+            /** Why a test that passed is not accepted as proof, as the result's `warning` says it. Only on a test that passed. */
+            warning?: TestWarning
             cleanupFailures?: Failure[]
             /** What ended the attempt. Absent in runs recorded before endings were. */
             ending?: Ending
@@ -1287,6 +1290,7 @@ export const retestEventSchema: Schema<RetestEvent> = s.discriminatedUnion('type
     durationMs: duration,
     assertionCount: count,
     failure: s.optional(failureSchema),
+    warning: s.optional(testWarningSchema),
     cleanupFailures: s.optional(s.array(failureSchema)),
     ending: s.optional(endingSchema),
     bundle: s.optional(bundleRecordSchema),
