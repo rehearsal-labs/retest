@@ -279,7 +279,7 @@ export class McpServer {
       if (ran.ok && ran.value.session !== null) this.#opened.add(ran.value.session.id)
     } else if (call.call === 'close') {
       const closed = parse(closeAnswerSchema, answer.answer)
-      if (closed.ok) this.#opened.delete(closed.value.session.id)
+      if (closed.ok && closed.value.session !== undefined) this.#opened.delete(closed.value.session.id)
     }
   }
 

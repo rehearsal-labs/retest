@@ -19,6 +19,7 @@ import type { CallAnswer, CallContext, CloseAnswer, CloseArgs, EndAnswer, EndArg
 import { join } from 'node:path'
 import { AgentHost, AgentHostError } from '../agent/host.ts'
 import { closeGraceMs } from '../browser/contract.ts'
+import { sanitizeUrl } from '../diagnostics/sanitize.ts'
 import { judgeVariables } from '../evaluation/judges.ts'
 import { errorMessage, failure, failureSchema } from '../protocol/failures.ts'
 import { parse } from '../protocol/schema.ts'
@@ -169,7 +170,7 @@ type Entry = { readonly kind: 'opened'; readonly held: HeldSession } | { readonl
 type ScreenClock = { idle: NodeJS.Timeout | undefined; hold: NodeJS.Timeout | undefined; stopHearing: () => void; released: Promise<readonly Failure[]> | undefined }
 
 // The run the holder is running, and how to stop it.
-type RunningTest = { readonly controller: AbortController; readonly done: Promise<void> }
+type RunningTest = { readonly controller: AbortController; readonly done: Promise<void>; readonly test: string }
 
 /**
  * A session holder. `answer` serves one call and never throws; `stop` ends every session, closes every browser and
@@ -267,7 +268,7 @@ export class SessionHolder {
     try {
       switch (request.call) {
         case 'open':
-          return await this.#open(request, request.args)
+          return await this.#open(request, request.args, signal)
         case 'close':
           return await this.#close(request.args)
         case 'list':
@@ -282,13 +283,19 @@ export class SessionHolder {
           return await this.#onScreen(request, { call: 'try', args: request.args }, signal)
       }
     } catch (error) {
-      return { ok: false, failure: failure('test_error', `The session holder failed on a ${request.call} call: ${errorMessage(error)}`) }
+      return { ok: false, failure: this.#redactAll(failure('test_error', `The session holder failed on a ${request.call} call: ${errorMessage(error)}`)) }
     } finally {
       this.#running -= 1
       this.#called = true
       this.#touch()
       this.#maybeEnd()
     }
+  }
+
+  // A failure of the holder's own, hidden by every value any session or kept screen knows, since it names no one session.
+  #redactAll(problem: Failure): Failure {
+    const redactors = [...[...this.#sessions.values()].map((held) => held.redactor), ...[...this.#kept.values()].map((screen) => screen.page.redactor)]
+    return redactors.reduce((hidden, redactor) => redactor.redactFailure(hidden), problem)
   }
 
   /** Ends every session, closes every browser the holder launched, and settles `ended`. A second call waits for the first. */
@@ -328,7 +335,7 @@ export class SessionHolder {
     return ending
   }
 
-  async #open(request: CallContext, args: OpenArgs): Promise<CallAnswer> {
+  async #open(request: CallContext, args: OpenArgs, signal: AbortSignal | undefined): Promise<CallAnswer> {
     const binding = await this.#bound(request.config)
     if (!binding.ok) return binding
     const { bound } = binding
@@ -360,6 +367,13 @@ export class SessionHolder {
       watch.stop()
       await session.end()
       return { ok: false, failure: refusal('interrupted', 'The session holder ended while the session opened, so Retest closed it.', 'holder-ending') }
+    }
+    // A caller that went away, as a cancelled MCP request or Ctrl-C does, never hears the session's id, so nothing it
+    // opened is kept: no session nobody knows holds a browser and a place in the limit for its idle time.
+    if (signal?.aborted === true) {
+      watch.stop()
+      await session.end()
+      return { ok: false, failure: refusal('interrupted', 'The call that opened the session was stopped, so Retest closed it.', 'stopped') }
     }
     const now = this.#now()
     const held: HeldSession = {
@@ -402,6 +416,14 @@ export class SessionHolder {
   }
 
   async #close(args: CloseArgs): Promise<CallAnswer> {
+    // With no session open, close stops a run that is going: the way out of a run whose caller is gone.
+    const running = this.#runningTest
+    if (args.session === undefined && this.#sessions.size === 0 && this.#kept.size === 0 && running !== undefined) {
+      running.controller.abort(failure('interrupted', 'Another command closed the session holder, so the run stopped.'))
+      await running.done
+      const answer: CloseAnswer = { stoppedRun: running.test, holderEnding: this.#endsAfterClose() }
+      return { ok: true, answer }
+    }
     const which = this.#which(args.session)
     if (!which.ok) return which
     const { entry } = which
@@ -432,6 +454,12 @@ export class SessionHolder {
   // Ends the holder at a caller's asking, and answers once it has: every run stopped, every screen and session closed,
   // every browser it launched closed.
   async #end(args: EndArgs): Promise<CallAnswer> {
+    // A run still going is another command's, which is waiting for its answer: a second run never stops it.
+    const running = this.#runningTest
+    if (running !== undefined && this.#stopping === undefined) {
+      const message = `A run of ${running.test} is still going in this project's session holder, so Retest started nothing. Wait for it to end, or stop it with close, then run again.`
+      return { ok: false, failure: refusal('concurrent_commands', message, 'run-in-progress', { running: 'run' }) }
+    }
     if (args.why === 'run' && this.#stopping === undefined) this.#stoppedAs = 'run'
     const ending = await this.stop(args.why === 'run' ? 'run' : 'stopped')
     const answer: EndAnswer = { pid: this.pid, sessions: [...ending.sessions] }
@@ -462,7 +490,7 @@ export class SessionHolder {
     if (signal?.aborted === true) callerLeft()
     signal?.addEventListener('abort', callerLeft, { once: true })
     const work = this.#runPlanned(planned, args)
-    this.#runningTest = { controller, done: work.then(() => undefined, () => undefined) }
+    this.#runningTest = { controller, done: work.then(() => undefined, () => undefined), test: args.line === undefined ? args.file : `${args.file}:${String(args.line)}` }
     try {
       return await work
     } finally {
@@ -487,6 +515,8 @@ export class SessionHolder {
     const runFolder = planned.options.outputDir
     const trace = shortTrace({ result: kept.result, events: traced.events, runFolder }) ?? null
     const made = kept.held === undefined ? kept.notHeld : await this.#keep(kept.held, keptFrom(runFolder, trace, kept.held, kept.result))
+    // A caller that went away while the screen was being kept never hears its id, so the screen is not kept.
+    if (signal?.aborted === true && typeof made !== 'string') await this.#endKept(made, 'stopped')
     const screen: TraceScreen = typeof made === 'string' ? { kind: 'not-kept', reason: made } : { kind: 'kept', session: made.id }
     const session = typeof made === 'string' ? null : this.#keptFacts(made)
     const answer: RunAnswer = { runFolder, exitCode: kept.result.exitCode, report: traced.report(), trace, screen, session, holder: this.facts() }
@@ -746,7 +776,7 @@ export class SessionHolder {
       app: held.app,
       target: held.target,
       engine: held.engine,
-      address: held.session.address ?? null,
+      address: held.session.address === undefined ? null : held.redactor.redact(sanitizeUrl(held.session.address)),
       baseUrl: held.baseUrl ?? null,
       openedAt: held.openedAt.toISOString(),
       lastCallAt: held.lastCallAt.toISOString(),
@@ -765,7 +795,7 @@ export class SessionHolder {
       app: screen.app,
       target: screen.target,
       engine: screen.engine,
-      address: url === undefined ? null : page.redactor.redact(url),
+      address: url === undefined ? null : page.redactor.redact(sanitizeUrl(url)),
       baseUrl: page.baseUrl ?? null,
       openedAt: screen.openedAt.toISOString(),
       lastCallAt: screen.lastCallAt.toISOString(),

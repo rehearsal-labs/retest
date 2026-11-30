@@ -84,7 +84,7 @@ function answerWords(call: CallName, answer: unknown, now: number): Words {
       })
     case 'close':
       return read(closeAnswerSchema, answer, (closed) => [
-        `Session ${closed.session.id} is closed.`,
+        closed.session === undefined ? `The run of ${closed.stoppedRun ?? 'a test'} is stopped. Its result is written, and its screen is not kept.` : `Session ${closed.session.id} is closed.`,
         ...(closed.problem === undefined ? [] : [`It did not close cleanly: ${closed.problem}`]),
         ...(closed.holderEnding ? ['No session is open now, so the session holder ends.'] : []),
       ])

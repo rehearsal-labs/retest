@@ -144,7 +144,11 @@ export type OpenAnswer = { session: SessionFacts; withheld: string[]; holder: Ho
 export type ClosedSession = { id: string; ending: EndingKind }
 
 /** `close`'s answer: the session and how it ended, what went wrong closing it, and whether the holder now ends. */
-export type CloseAnswer = { session: ClosedSession; problem?: string; holderEnding: boolean }
+/**
+ * `close`'s answer: the session it closed; or, when no session was open and a run was going, the run it stopped, whose
+ * result is written and whose screen is not kept.
+ */
+export type CloseAnswer = { session?: ClosedSession; stoppedRun?: string; problem?: string; holderEnding: boolean }
 
 /** `list`'s answer. With no holder, `holder` is null and `sessions` is empty. */
 export type ListAnswer = { sessions: SessionFacts[]; holder: HolderFacts | null }
@@ -273,7 +277,7 @@ export const openAnswerSchema: Schema<OpenAnswer> = s.object({ session: sessionF
 
 const closedSessionSchema: Schema<ClosedSession> = s.object({ id: s.string(), ending: endingSchema })
 
-export const closeAnswerSchema: Schema<CloseAnswer> = s.object({ session: closedSessionSchema, problem: s.optional(s.string()), holderEnding: s.boolean() })
+export const closeAnswerSchema: Schema<CloseAnswer> = s.object({ session: s.optional(closedSessionSchema), stoppedRun: s.optional(s.string()), problem: s.optional(s.string()), holderEnding: s.boolean() })
 
 export const listAnswerSchema: Schema<ListAnswer> = s.object({ sessions: s.array(sessionFactsSchema), holder: s.nullable(holderFactsSchema) })
 

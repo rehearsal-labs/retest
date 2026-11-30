@@ -139,6 +139,32 @@ describe('the run call', () => {
     assert.equal(holder.holder.ending, true)
   })
 
+  // Review finding 10: a second run never stops one that is going, and close is the way out.
+  test('a second run while one is going is refused with a sentence, and close with no session open stops the run', async (t) => {
+    // The first run's click waits until the test lets it go.
+    const gate: { holding: boolean; release?: () => void } = { holding: true }
+    const holdAnswer = (command: { kind: string }): Promise<void> => (gate.holding && command.kind === 'click' ? new Promise<void>((resolve) => void (gate.release = resolve)) : Promise.resolve())
+    const holder = made(t, { fake: { holdAnswer } })
+    const first = ask(holder, { call: 'run', args: runArgs('saves a draft') })
+    while (gate.release === undefined) await sleep(10) // the run's click is held from here
+    const second = refused(await ask(holder, { call: 'end', args: {} }))
+    assert.deepEqual([second.refused, second.details['running']], ['run-in-progress', 'run'])
+    assert.match(second.message, /^A run of tests\/tasks\.retest\.ts:\d+ is still going in this project's session holder, so Retest started nothing\. Wait for it to end, or stop it with close, then run again\.$/)
+    const closing = ask(holder, { call: 'close', args: {} })
+    // The close has stopped the run; the held click may answer now, as a browser's would.
+    gate.holding = false
+    gate.release()
+    const closed = await closing
+    assert.ok(closed.ok, closed.ok ? '' : closed.failure.message)
+    assert.deepEqual(parse(closeAnswerSchema, closed.answer), { ok: true, value: { stoppedRun: `${runFile}:${lineOf("test('saves a draft'")}`, holderEnding: true } })
+    const answer = await first
+    assert.ok(answer.ok, answer.ok ? '' : answer.failure.message)
+    const ran = parse(runAnswerSchema, answer.answer)
+    assert.ok(ran.ok)
+    assert.notEqual(ran.value.exitCode, 0)
+    assert.equal(ran.value.screen.kind, 'not-kept', 'the stopped run wrote its result and kept nothing')
+  })
+
   test('trace gives the run\'s trace again from its folder, and names the kept screen while it is open', async (t) => {
     const holder = made(t)
     const answer = await run(holder, 'saves a draft')
