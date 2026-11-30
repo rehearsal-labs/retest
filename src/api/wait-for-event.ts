@@ -2,6 +2,7 @@ import type { AppPage } from './app-page.ts'
 import type { Download, FileChooser } from './page.ts'
 import type { TestRun } from './test-run.ts'
 import { failure } from '../protocol/failures.ts'
+import { rawAccessHas } from '../protocol/raw-access.ts'
 import { isPlainObject } from '../protocol/schema.ts'
 import { listWords } from '../shared/list-words.ts'
 import { readCallOptions } from './call-options.ts'
@@ -56,7 +57,7 @@ function waitedEvent(event: unknown, run: TestRun): WaitedEvent {
   const listed = listWords(waitedEvents.map((each) => `'${each}'`), 'and')
   if (typeof event !== 'string') throw misuse(`page.waitForEvent() takes the event to wait for, one of ${listed}, received ${formatValue(event)}.`, run)
   throw run.fail({
-    ...failure('unsupported', `page.waitForEvent(${JSON.stringify(event)}) is not in Retest, which waits for ${listed}. The page's other events come with raw Playwright access.`, run.location()),
+    ...failure('unsupported', `page.waitForEvent(${JSON.stringify(event)}) is not in Retest, which waits for ${listed}. ${rawAccessHas("the page's other events")}`, run.location()),
     details: { capability: 'waitForEvent', event },
   })
 }
@@ -65,7 +66,7 @@ function waitedEvent(event: unknown, run: TestRun): WaitedEvent {
 // what counts, which is the runner's to judge (R6), so it is refused by name, as a function or as an option.
 function readWaitOptions(event: WaitedEvent, options: unknown, run: TestRun): number {
   if (typeof options === 'function' || (isPlainObject(options) && options['predicate'] !== undefined)) {
-    const message = `page.waitForEvent() takes no predicate. Retest hands over the next ${describeEvent(event)} the page opens, and only a check on the page decides the test. Wait for it as it is, then check what the page shows with expect().`
+    const message = `page.waitForEvent() takes no predicate. Retest hands over the next ${describeEvent(event)} the page opens, and only a check on the page decides the test. Wait for it as it is, then check what the page shows with expect(). ${rawAccessHas('a predicate')}`
     throw run.fail({ ...failure('usage', message, run.location()), details: { rule: 'R6' } })
   }
   const read = readCallOptions('waitForEvent', options)

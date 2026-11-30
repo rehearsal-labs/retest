@@ -1187,14 +1187,14 @@ await page.getByRole('link', { name: 'Export CSV' }).click()
 const download = await downloading
 ```
 
-- It takes `'dialog'`, `'popup'`, `'filechooser'` or `'download'`, and gives what `page.dialog()`, `page.popup()`, `page.fileChooser()` and `page.download()` give. Any other of Playwright's page events fails `unsupported` by name: they come with raw Playwright access.
+- It takes `'dialog'`, `'popup'`, `'filechooser'` or `'download'`, and gives what `page.dialog()`, `page.popup()`, `page.fileChooser()` and `page.download()` give. Any other of Playwright's page events fails `unsupported` by name. [Raw Playwright access](#raw-playwright-access) has them.
 - Retest arms the page the moment the wait is set up. The wait holds no app, so the action after it is no second command, and `Promise.all` with the action works.
 - The wait lasts the action budget, or a shorter `{ timeout }`, from the moment it is set up. No dialog, page, picker or download in that time fails `timeout`.
 - A dialog holds the page, so the click that opened it is still running when the wait gives the dialog. Start the click without awaiting it, answer the dialog, then await the click. `dialog.accept()` and `dialog.dismiss()` resolve once the action that was running is over too. Awaiting the click first waits for the dialog the test holds, and the click fails `timeout`, naming the dialog.
 - A wait the test never awaits fails `not_awaited`: "page.waitForEvent('dialog') on line 7 was never awaited. Add await before it."
-- It takes no predicate, as a function or as `{ predicate }`, and fails `usage` with rule R6 for one: the next one the page opens is handed over, and a check on the page decides the test.
+- It takes no predicate, as a function or as `{ predicate }`, and fails `usage` with rule R6 for one: the next one the page opens is handed over, and a check on the page decides the test. [Raw Playwright access](#raw-playwright-access) has a predicate.
 - A wait for one thing is no wait for another. A dialog or a file picker nothing waited for fails the action that opened it, as above (R8), whatever else the test waits for.
-- `page.on()`, `page.once()` and `page.off()` fail `unsupported` with rule R8: a listener in the test's process could answer a dialog or a file picker with no failure. They come with raw Playwright access.
+- `page.on()`, `page.once()` and `page.off()` fail `unsupported` with rule R8: a listener in the test's process could answer a dialog or a file picker with no failure. [Raw Playwright access](#raw-playwright-access) has them.
 
 On Retest's own drivers, `page.waitForEvent()` fails `unsupported` by name, and says which wrapping form to write instead: "page.waitForEvent('dialog') runs on the Playwright driver, and this page runs on Retest's own driver. Wrap the action that opens it instead: page.dialog(() => button.click())."
 

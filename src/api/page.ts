@@ -2,6 +2,7 @@ import type { RetestTypeError, TestIdValue } from '../config/register.ts'
 import type { NativePlatform } from '../config/types.ts'
 import type { AriaRole } from '../protocol/aria-role.ts'
 import type { DialogType } from '../protocol/dialogs.ts'
+import type { RawAccessHas } from '../protocol/raw-access.ts'
 import type { AbortReason } from '../protocol/routes.ts'
 import type { CallOptions } from './call-options.ts'
 import type { DragOptions } from './drag.ts'
@@ -252,14 +253,14 @@ export interface Page<Touch extends boolean = boolean> extends Finders<Touch> {
    */
   waitForEvent(event: 'download', options?: CallOptions): Promise<Download>
   /**
-   * Refused: a listener in the test's process could answer a dialog or a file picker with no failure (R8). It comes with
-   * raw Playwright access. Wait for one event with `page.waitForEvent()`.
+   * Refused: a listener in the test's process could answer a dialog or a file picker with no failure (R8). Wait for one
+   * event with `page.waitForEvent()`. Raw Playwright access has it: give the test `{ raw: true }` and call `page.raw()`.
    */
-  on(event: RetestTypeError<'page.on() comes with raw Playwright access. Wait for one event with page.waitForEvent().'>, ...rest: readonly unknown[]): void
+  on(event: RetestTypeError<`page.on() is refused under R8. Wait for one event with page.waitForEvent(). ${RawAccessHas<'page.on()'>}`>, ...rest: readonly unknown[]): void
   /** Refused, as `page.on()` is. */
-  once(event: RetestTypeError<'page.once() comes with raw Playwright access. Wait for one event with page.waitForEvent().'>, ...rest: readonly unknown[]): void
+  once(event: RetestTypeError<`page.once() is refused under R8. Wait for one event with page.waitForEvent(). ${RawAccessHas<'page.once()'>}`>, ...rest: readonly unknown[]): void
   /** Refused, as `page.on()` is. */
-  off(event: RetestTypeError<'page.off() comes with raw Playwright access. Wait for one event with page.waitForEvent().'>, ...rest: readonly unknown[]): void
+  off(event: RetestTypeError<`page.off() is refused under R8. Wait for one event with page.waitForEvent(). ${RawAccessHas<'page.off()'>}`>, ...rest: readonly unknown[]): void
 }
 
 /**

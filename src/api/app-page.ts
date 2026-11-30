@@ -12,6 +12,7 @@ import { parseKey } from '../protocol/keys.ts'
 import { pageAddress } from '../protocol/locator-checks.ts'
 import { framePathOf, sameFramePath } from '../protocol/locator.ts'
 import { recordedTitle } from '../protocol/page-facts.ts'
+import { rawAccessHas } from '../protocol/raw-access.ts'
 import { isPlainObject } from '../protocol/schema.ts'
 import { listWords } from '../shared/list-words.ts'
 import { readScrollArgument, readSelectArgument } from './action-arguments.ts'
@@ -276,7 +277,7 @@ export class AppContext implements BrowserContext {
 // A listener in the test's process could answer a dialog or a file picker with no failure, so the page's events come
 // with raw Playwright access only (R8); one of them is waited for with `page.waitForEvent()`.
 function listenerRefused(call: string, run: TestRun): Error {
-  const message = `${call} comes with raw Playwright access, since a listener in the test's process could answer a dialog or a file picker with no failure. Wait for one event with page.waitForEvent() instead.`
+  const message = `${call} is refused, since a listener in the test's process could answer a dialog or a file picker with no failure. Wait for one event with page.waitForEvent() instead. ${rawAccessHas(call)}`
   return run.fail({ ...failure('unsupported', message, run.location()), details: { rule: 'R8' } })
 }
 
