@@ -148,8 +148,9 @@ test('a secret typed key by key goes through the checks of a fill, one character
   assert.equal(notes.filter((note) => note.startsWith('keydown:')).length, 0, 'no key events: the text goes in with insertText alone')
   const elsewhere = failureOf(await run(page, { kind: 'fill', locator: byTestId('button'), value: 'pin-7f3a', ...secret }))
   t.diagnostic(`${engineUnderTest().label}: ${elsewhere.class}: ${elsewhere.message}`)
-  assert.equal(elsewhere.class, 'not_actionable', JSON.stringify(elsewhere))
-  assert.equal(elsewhere.details?.['inputSent'], false)
+  // As a secret's fill into a button fails.
+  assert.equal(elsewhere.class, 'unsupported', JSON.stringify(elsewhere))
+  assert.match(elsewhere.message, /^Could not fill getByTestId\('button'\) with \{\{password\}\}: it is <button>/)
   assert.ok(!elsewhere.message.includes('pin-7f3a'), 'the failure never holds the secret')
   // On another origin it is never typed.
   const away = failureOf(await run(page, { kind: 'fill', locator: field, value: 'pin-7f3a', secret: 'password', allowedOrigins: ['https://example.com'], sequentially: true }))

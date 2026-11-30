@@ -133,9 +133,10 @@ describe("a page under Retest's Playwright compatibility", () => {
   check('the keyboard is guarded as page.keyboard', async () => {
     const { runPage } = inProcessRun(file, saved)
     const verdict = await runPage(({ page }) => {
-      Reflect.get(guard(page, 'page').keyboard, 'type')
+      // Lane D3 gave the keyboard every member of Playwright's (C-023), so a member of another library's stands in.
+      Reflect.get(guard(page, 'page').keyboard, 'sendCharacter')
     })
-    assert.equal(verdict.failure?.message, notYet('page.keyboard.type'))
+    assert.equal(verdict.failure?.message, notYet('page.keyboard.sendCharacter'))
   })
 })
 
