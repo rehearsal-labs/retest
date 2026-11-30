@@ -1144,6 +1144,7 @@ export async function packRetest(folder: string): Promise<Packed> {
   const [tarball, ...others] = readdirSync(pack)
   assert.ok(tarball !== undefined && others.length === 0, 'npm pack made one tarball')
   const dependencies: Record<string, string> = {}
+  await mkdir(join(folder, 'dependencies'), { recursive: true })
   for (const name of packedDependencies) {
     const source = join(repositoryRoot, 'node_modules', name)
     const packed = await runNpm(['pack', '--ignore-scripts', '--pack-destination', join(folder, 'dependencies'), source], repositoryRoot, npmEnv)
