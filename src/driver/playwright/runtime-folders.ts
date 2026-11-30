@@ -58,7 +58,15 @@ export function makeSocketFolder(): { readonly root: string; readonly socket: st
 }
 
 /** Whether Playwright made a browser's profile in a launch's folder, as it does when its launch reads the folder. */
-export // Where a browser shared for raw access puts its socket's folder, on macOS and Linux.
+export async function holdsProfile(folder: LaunchFolder): Promise<boolean> {
+  try {
+    return (await readdir(folder.path)).some((name) => name.startsWith('playwright_'))
+  } catch {
+    return false
+  }
+}
+
+// Where a browser shared for raw access puts its socket's folder, on macOS and Linux.
 const socketParent = '/tmp'
 
 function owner(): { readonly version: 1; readonly pid: number } {
