@@ -9,6 +9,8 @@ import { readBidi } from './bidi-client.ts'
 import { callInSandbox } from './sandbox.ts'
 import { subscribedSchema, unsubscribeParameters } from './subscriptions.ts'
 import { inWindowOrder } from './window-order.ts'
+import { retestFirefoxCapabilities } from '../capabilities.ts'
+import { notSupported } from '../../driver/capabilities.ts'
 
 /** A cookie as `storage.getCookies` reports it, with only the fields saved state reads. */
 export type FirefoxCookie = {
@@ -71,7 +73,7 @@ export async function readFirefoxCookies(client: BidiClient, userContext: string
  * @example storedFirefoxCookie({ name: 'session', value: { type: 'string', value: 'k3' }, domain: 'app.test', path: '/', httpOnly: true, secure: true, sameSite: 'lax' })
  */
 export function storedFirefoxCookie(cookie: FirefoxCookie): StoredCookie {
-  if (cookie.value.type !== 'string') throw new BrowserError({ class: 'unsupported', message: `Firefox reported the cookie ${JSON.stringify(cookie.name)} as bytes, and saved state keeps text only.` })
+  if (cookie.value.type !== 'string') throw new BrowserError(notSupported(retestFirefoxCapabilities, { capability: 'savedState', cannot: `save the cookie ${JSON.stringify(cookie.name)}, which Firefox reported as bytes, since a saved state keeps text only` }))
   const { name, domain, path, httpOnly, secure } = cookie
   const kept = { name, value: cookie.value.value, domain, path, expires: cookie.expiry ?? -1, httpOnly, secure }
   const sameSite = cookie.sameSite === undefined ? undefined : sameSites[cookie.sameSite]

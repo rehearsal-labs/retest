@@ -43,7 +43,7 @@ test('an iOS tap and a macOS click are one click request; each platform refuses 
   const desk = await openFake(t, { platform: 'macos', screen: deskSignIn })
   assert.deepEqual((await desk.interaction.dispatch({ kind: 'click', locator: { by: 'testId', value: 'sign-in-button' } }, 2000)).input, 'sent')
   const tap = await desk.interaction.dispatch({ kind: 'tap', locator: { by: 'testId', value: 'sign-in-button' } }, 2000)
-  assert.equal(!tap.result.ok && tap.result.failure.message, 'A macOS app has no touch screen. Use click().')
+  assert.equal(!tap.result.ok && tap.result.failure.message, "Not supported: tap\nRetest's macOS app driver cannot tap, since a macOS app has no touch screen.\nUse click().")
   assert.deepEqual(inputBodies(desk.app), ['click {}'])
 })
 

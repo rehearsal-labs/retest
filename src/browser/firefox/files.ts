@@ -15,6 +15,8 @@ import { giveFiles, oneFileOnly, pickerBefore, pickerDuring } from '../file-choo
 import { worldName } from '../isolated-world.ts'
 import { Listeners } from '../listeners.ts'
 import { readBidi } from './bidi-client.ts'
+import { retestFirefoxCapabilities } from '../capabilities.ts'
+import { notSupported } from '../../driver/capabilities.ts'
 
 // File pickers and downloads on a Firefox page, over WebDriver BiDi. Retest's session asks Firefox to dismiss every
 // file picker a page opens (`unhandledPromptBehavior.file`, in `launch.ts`), so no picker is ever shown, and Firefox
@@ -62,7 +64,7 @@ export class FirefoxFileChoosers {
     }
     this.#arm = undefined
     if (sharedId === undefined) {
-      arm.reject(new BrowserError({ class: 'unsupported', message: 'The page opened a file picker that belongs to no <input type="file">, and Retest gives files only to an input.' }))
+      arm.reject(new BrowserError(notSupported(retestFirefoxCapabilities, { capability: 'filePicker', cannot: 'give files to a file picker that belongs to no <input type="file">, since it gives files only to an input', instead: 'Give the files to the file input with setInputFiles().' })))
       return
     }
     this.#count += 1
