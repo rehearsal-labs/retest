@@ -180,13 +180,14 @@ describe('TestRun', () => {
       await expect(page.getByTestId('saved-task')).toHaveText('Release checklist')
     })
     assert.equal(verdict.status, 'passed')
-    const commands = messages.flatMap((message) => (message.type === 'command' ? [[message.command.kind, message.stepId ?? null]] : []))
-    assert.deepEqual(commands, [
+    // A check of the page is one message to the runner, which looks itself; it names its step as a command does.
+    const sent = messages.flatMap((message) => (message.type === 'command' ? [[message.command.kind, message.stepId ?? null]] : message.type === 'check' ? [[`check ${message.check.matcher}`, message.stepId ?? null]] : []))
+    assert.deepEqual(sent, [
       ['goto', null],
       ['fill', 'step-1'],
-      ['observe', 'step-2'],
+      ['check toBeVisible', 'step-2'],
       ['click', 'step-1'],
-      ['observe', null],
+      ['check toHaveText', null],
     ])
   })
 
