@@ -134,7 +134,7 @@ export function addRoute(session: PageSession, pattern: RoutePattern, answer: Ro
  * browser's cache, as it does for any context that routes.
  */
 export function addRouteIn(session: PageSession, scope: RouteScope, pattern: RoutePattern, answer: RouteAnswerRecord, timeoutMs: number): Promise<RequestResult> {
-  const refused = routeRefusal(session, answer)
+  const refused = routeRefusal(session, answer, scope)
   if (refused !== undefined) return Promise.resolve({ ok: false, failure: refused })
   return changeRoutes(session, timeoutMs, (bound) => tableOf(session, scope).add(pattern, answer, bound))
 }
@@ -149,12 +149,12 @@ const redirectStatuses: ReadonlySet<number> = new Set([301, 302, 303, 307, 308])
  *
  * @example routeRefusal(webKitSession, { status: 302, headers: { location: '/next' } })?.class // 'unsupported'
  */
-export function routeRefusal(session: Pick<PageSession, 'engine'>, answer: RouteAnswerRecord): Failure | undefined {
+export function routeRefusal(session: Pick<PageSession, 'engine'>, answer: RouteAnswerRecord, scope: RouteScope = 'page'): Failure | undefined {
   if (session.engine !== 'webkit' || 'abort' in answer || !redirectStatuses.has(answer.status ?? 200)) return undefined
   if (!Object.keys(answer.headers ?? {}).some((name) => name.toLowerCase() === 'location')) return undefined
   return {
     class: 'unsupported',
-    message: `A route cannot answer with a redirect on WebKit: Playwright's WebKit never follows a made-up ${answer.status} and leaves the request waiting. Answer with the page the redirect leads to, or run this test on Chromium or Firefox.`,
+    message: `${scope}.route() cannot answer with a redirect on WebKit: Playwright's WebKit never follows a made-up ${answer.status} and leaves the request waiting. Answer with the page the redirect leads to, or run this test on Chromium or Firefox.`,
     details: { capability: 'routes', driver: 'playwright', engine: 'webkit' },
   }
 }
