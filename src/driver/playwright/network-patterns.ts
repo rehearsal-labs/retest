@@ -19,7 +19,7 @@ const escapedCharacters: ReadonlySet<string> = new Set(['$', '^', '+', '.', '*',
  * The regular expression source of a glob by Playwright's rules, or the problem Playwright raises for it: a `{` inside
  * another, or one without its `}`, or a `}` without its `{`.
  *
- * @example playwrightGlobSource('**' + '/api/{tasks,users}') // { ok: true, source: '^(.*/)api/(tasks|users)$' }
+ * @example playwrightGlobSource('/api/{tasks,users}') // { ok: true, source: '^/api/(tasks|users)$' }
  */
 export function playwrightGlobSource(glob: string): { readonly ok: true; readonly source: string } | { readonly ok: false; readonly problem: string } {
   const tokens = ['^']
