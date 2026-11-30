@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import { execFile, execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { mkdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
@@ -1125,7 +1125,11 @@ export function typecheck(compiler: string, project: string, tsconfig = 'tsconfi
   return runProgram(process.execPath, [compiler, '-p', tsconfig, '--pretty', 'false'], project)
 }
 
-export type Packed = { tarball: string; npmEnv: NodeJS.ProcessEnv }
+export type Packed = { tarball: string; npmEnv: NodeJS.ProcessEnv; dependencies: Readonly<Record<string, string>> }
+
+// Retest's dependency, playwright, and its own, playwright-core (D146): an install here never reaches the network, so
+// each is packed from this checkout's node_modules and the project's overrides point the dependency at that tarball.
+const packedDependencies = ['playwright-core', 'playwright'] as const
 
 /**
  * Builds Retest and packs it into `folder`, with an npm cache of its own there, which keeps every install away
@@ -1139,7 +1143,15 @@ export async function packRetest(folder: string): Promise<Packed> {
   assertSucceeded(await runNpm(['pack', '--pack-destination', pack], repositoryRoot, npmEnv), 'npm pack')
   const [tarball, ...others] = readdirSync(pack)
   assert.ok(tarball !== undefined && others.length === 0, 'npm pack made one tarball')
-  return { tarball: join(pack, tarball), npmEnv }
+  const dependencies: Record<string, string> = {}
+  for (const name of packedDependencies) {
+    const source = join(repositoryRoot, 'node_modules', name)
+    const packed = await runNpm(['pack', '--ignore-scripts', '--pack-destination', join(folder, 'dependencies'), source], repositoryRoot, npmEnv)
+    assertSucceeded(packed, `npm pack ${name}`)
+    const file = packed.stdout.trim().split('\n').at(-1) ?? ''
+    dependencies[name] = join(folder, 'dependencies', file)
+  }
+  return { tarball: join(pack, tarball), npmEnv, dependencies }
 }
 
 /**
@@ -1164,20 +1176,19 @@ export function installedRetest(project: string, platform: NodeJS.Platform = pro
  * dependencies until the old drivers go (decision D42), so an installed Retest finds it only beside itself.
  */
 export async function installPacked(project: string, packed: Packed): Promise<void> {
+  await overrideDependencies(project, packed)
   const install = ['install', '--offline', '--no-audit', '--no-fund', packed.tarball]
   assertSucceeded(await runNpm(install, project, packed.npmEnv), 'npm install --offline')
-  await linkDriverPackage(project)
 }
 
-/**
- * On the Playwright driver, puts this checkout's `playwright` in a project's `node_modules`, as `npm install playwright`
- * would; elsewhere does nothing. A later `npm install` in the project removes it as a package nothing asked for, so a
- * test that installs more calls this again.
- */
-export async function linkDriverPackage(project: string): Promise<void> {
-  if (!drivenByPlaywright()) return
-  await rm(join(project, 'node_modules', 'playwright'), { recursive: true, force: true })
-  await linkPackage(project, 'playwright', join(repositoryRoot, 'node_modules/playwright'))
+// Points the project's overrides at the tarballs of Retest's dependencies, so an offline install takes them as npm would
+// take them from the registry: beside Retest in node_modules, and listed by nothing of the project's own.
+async function overrideDependencies(project: string, packed: Packed): Promise<void> {
+  const path = join(project, 'package.json')
+  const manifest: unknown = existsSync(path) ? JSON.parse(await readFile(path, 'utf8')) : {}
+  assert.ok(typeof manifest === 'object' && manifest !== null, `${path} holds an object`)
+  const overrides = Object.fromEntries(Object.entries(packed.dependencies).map(([name, tarball]) => [name, `file:${tarball}`]))
+  await writeFile(path, `${JSON.stringify({ ...manifest, overrides }, null, 2)}\n`)
 }
 
 /**
