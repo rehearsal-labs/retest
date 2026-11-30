@@ -4,7 +4,8 @@ import type { Failure } from '../../protocol/failures.ts'
 import type { LocatorRecipe } from '../../protocol/locator.ts'
 import type { Call } from './call.ts'
 import type { Arming, RefusedArming } from './guard.ts'
-import type { Locator } from './library.ts'
+import type { ElementHandle, Frame, Locator } from './library.ts'
+import type { MadeUpReader } from './network-documents.ts'
 import type { PageSession } from './session.ts'
 import { originAndPath } from '../../browser/page-url.ts'
 import { describeLocator } from '../../protocol/locator.ts'
@@ -33,11 +34,12 @@ import { locate } from './locators.ts'
 //    page set off for another document, or a frame the focus moved into stopped it.
 //
 // A secret is refused where the guard is not in place: a document the page rewrote with `document.open()`, which erases
-// the guard's listeners, and a document the guard cannot be reached in. It is refused in a document a made-up response
-// served, once routes exist (`madeUpDocument` below). The fill's record names the secret, never the text or its length;
-// the runner writes it. What Playwright itself could write is kept shut elsewhere: no trace, HAR or video is started
-// (runtime.ts), `pw:` entries leave `DEBUG` before Playwright loads (library.ts), and only the first line of a
-// Playwright error, its addresses cut, goes into a failure, which the runner redacts (errors.ts).
+// the guard's listeners, and a document the guard cannot be reached in. It is refused where a document a made-up
+// response served can read the field, or one Retest cannot tell from such a document (`madeUpRefusal` below, D117). The
+// fill's record names the secret, never the text or its length; the runner writes it. What Playwright itself could write
+// is kept shut elsewhere: no trace, HAR or video is started (runtime.ts), `pw:` entries leave `DEBUG` before Playwright
+// loads (library.ts), and only the first line of a Playwright error, its addresses cut, goes into a failure, which the
+// runner redacts (errors.ts).
 
 /** Whether a fill is this lane's: it carries a secret, or is bound to the origins it may be typed on. */
 export function isSecretFill(command: ResolvedFill): boolean {
@@ -66,7 +68,7 @@ export async function fillSecret(session: PageSession, command: ResolvedFill, ca
     if (unready !== undefined) return { ok: false, failure: unready }
     // A document the page began to open meanwhile decides where the text may go, so the field is looked for there.
     if (session.navigation.opening() !== undefined) continue
-    const madeUp = madeUpRefusal(session, command)
+    const madeUp = await madeUpRefusal(session, command, located.locator, call)
     if (madeUp !== undefined) return { ok: false, failure: madeUp }
     const typed = await runGuarded(session, call, armingOf(command, located.locator), () =>
       call.handOver(() => session.navigation.delivering(call.commandToken, () => call.within(session.page.keyboard.insertText(command.value)))),
@@ -92,22 +94,66 @@ function armingOf(command: ResolvedFill, locator: Locator): Arming {
 }
 
 /**
- * Whether the field's document came from a made-up response, a route or a HAR, or from `setContent`, where a secret is
- * never typed (R1; SURFACE.md C-040, C-042, C-158). Lane B4 answers it through `session.madeUpDocument`, the one fact
- * this check needs: whether the document a frame shows now was served by one of its routes. Until then no route can be
- * added on this driver, so no document is made up. A field inside a frame is checked once lane B1 says which frame a
- * recipe's field is in.
+ * Refuses a secret where a document a made-up response served can read the field (R1, D84, D117; SURFACE.md C-040,
+ * C-042, C-158): the field's own document, any document of its origin in the page's frames, and the same in each page
+ * along the page's chain of openers, or a document Retest cannot tell from a made-up one. Lane B4 answers it through
+ * `session.madeUpReader` (network-documents.ts). A real page that runs a script a made-up response served is not refused.
  */
-function madeUpRefusal(session: PageSession, command: ResolvedFill): Failure | undefined {
-  const recipe = command.locator
-  const framed = recipe.frame !== undefined && recipe.frame.length > 0
-  if (framed || session.madeUpDocument?.(session.page.mainFrame()) !== true) return undefined
+async function madeUpRefusal(session: PageSession, command: ResolvedFill, field: Locator, call: Call): Promise<Failure | undefined> {
+  const madeUpReader = session.madeUpReader
+  if (madeUpReader === undefined) return undefined
+  const reader = await call.within(madeUpReader(await fieldFrame(session, command.locator, field, call)))
+  if (reader === undefined) return undefined
   const shown = shownOf(command.secret)
   return {
     class: 'not_actionable',
-    message: `Could not fill ${describeLocator(recipe)} with ${shown}: the page shows a made-up response, and Retest never types ${shown} into one. Retest did not type it.`,
+    message: `Could not fill ${describeLocator(command.locator)} with ${shown}: ${readerReason(reader)}, and Retest never types ${shown} ${reader.whose === 'field' ? 'into one' : 'where a made-up response can read it'}. Retest did not type it.${readerAdvice(reader)}`,
     details: { rule: 'R1', madeUp: true, inputSent: false },
   }
+}
+
+// The frame whose document holds the field: the page's own for a field outside any frame, or the one its element is in.
+// Undefined when the element went meanwhile, so every document of the page and its openers counts.
+async function fieldFrame(session: PageSession, recipe: LocatorRecipe, field: Locator, call: Call): Promise<Frame | undefined> {
+  if (recipe.frame === undefined || recipe.frame.length === 0) return session.page.mainFrame()
+  let element: ElementHandle
+  try {
+    element = await call.within(field.elementHandle({ timeout: call.deadline.commandTimeoutMs }))
+  } catch (error) {
+    if (error instanceof DeadlineReached || call.signal?.aborted === true) throw error
+    return undefined
+  }
+  try {
+    return (await call.within(element.ownerFrame())) ?? undefined
+  } finally {
+    await element.dispose().catch(() => undefined)
+  }
+}
+
+// Why a made-up document can read the field, in words: which document, and what made it so.
+function readerReason(reader: MadeUpReader): string {
+  const address = addressOf(reader)
+  const readsIt = `at ${address}, which can read the field,`
+  const whose = {
+    field: reader.frame.parentFrame() === null ? 'the page' : 'the frame the field is in',
+    frame: `a frame of the page ${readsIt}`,
+    opener: `a document of the page that opened this one, ${readsIt}`,
+    opened: `a page this one opened, ${readsIt}`,
+    related: `another page opened from the same pages as this one, ${readsIt}`,
+  }[reader.whose]
+  if (reader.untold === 'served-before') return `a made-up response answered ${address} earlier in this test, and the browser can show it again from its cache, so Retest cannot tell whether ${whose} shows one`
+  if (reader.untold === 'unanswered') return `Retest saw no answer for the document ${whose} shows, so it cannot tell whether it is a made-up response`
+  return `${whose} shows a made-up response`
+}
+
+// What to do about a refusal Retest cannot lift by itself: a page at an address the test made up earlier.
+function readerAdvice(reader: MadeUpReader): string {
+  return reader.untold === 'served-before' ? ` Type the secret in a test that does not make up ${addressOf(reader)}.` : ''
+}
+
+function addressOf(reader: MadeUpReader): string {
+  const parsed = URL.parse(reader.url)
+  return parsed === null || parsed.origin === 'null' ? reader.url : originAndPath(parsed)
 }
 
 // How a fill names what it types: a secret by its placeholder, anything else as the text.

@@ -65,7 +65,8 @@ const engineSource = String.raw`(() => {
     } catch (error) {
       answer = { error: String(error && error.message ? error.message : error) }
     }
-    const holder = document.createElement('retest-answer')
+    // Plain elements: a name of Retest's own could be defined by the page as a custom element, whose constructor runs.
+    const holder = document.createElement('div')
     holder.textContent = JSON.stringify(answer)
     return holder
   }
@@ -73,7 +74,7 @@ const engineSource = String.raw`(() => {
     const request = decode(body)
     let read = reads.get(request.id)
     if (read === undefined) {
-      read = { marks: new Map(), start: document.createElement('retest-read'), answer: null }
+      read = { marks: new Map(), start: document.createElement('div'), answer: null }
       reads.set(request.id, read)
       forgetOld()
     }
