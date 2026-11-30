@@ -96,6 +96,8 @@ export type ScriptedTestOptions = {
   /** The page emulates a touch screen, as a phone's does. */
   touch?: boolean
   fillSecret?: RunningTestOptions['fillSecret']
+  /** Lane D9: the browsers of a test with raw Playwright access. */
+  raw?: RunningTestOptions['raw']
 }
 
 // A phone's screen, as far as the fake page cares: it taps where it is asked to click.
@@ -146,6 +148,7 @@ export async function scriptedTest(options: ScriptedTestOptions = {}): Promise<S
     ...(options.redactor === undefined ? {} : { redactor: options.redactor }),
     ...(options.touch === true ? { touch: new Set([scriptedApp]) } : {}),
     ...(options.fillSecret === undefined ? {} : { fillSecret: options.fillSecret }),
+    ...(options.raw === undefined ? {} : { raw: options.raw }),
   })
   const report = running.run()
   return {
