@@ -4,7 +4,7 @@ import type { CommandResult } from '../../src/protocol/commands.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { guardRecordOf } from '../../src/driver/playwright/guard.ts'
-import { assertOk, failureOf, fill, goto, observe, observeUntil, openPage, press, servePages, sharedBrowser } from './browser-harness.ts'
+import { assertOk, failureOf, fill, goto, observe, observeUntil, openPage, press, select, servePages, sharedBrowser } from './browser-harness.ts'
 import { drivenByPlaywright, engineUnderTest } from './engines.ts'
 
 // Text that reaches no element is never done, on the Playwright driver, on the engine RETEST_TEST_ENGINE names (review
@@ -135,4 +135,18 @@ test('a fill on a page that rewrote itself with document.open() goes with the gu
   assertOk(unguarded)
   assert.equal(guardRecordOf(unguarded)?.inPlace, false, 'the result says the guard was not in place')
   assert.equal((await observe(rewritten, 'field')).value, 'plain words')
+})
+
+test("a second select's type-ahead waits a second from the first select's last key, even when the page took that key late", { skip }, async (t) => {
+  // Lane C2 saw Firefox's "select chooses an option by its label or its value with the keyboard" type M into a select
+  // that kept Canada under load. The quiet second a select needs before a new type-ahead was counted from the focus,
+  // not from the last key. This page keeps itself busy for 900 ms just after the select first takes the focus, so the
+  // first select's key lands late, and the second select comes at once.
+  const page = await pageWith(t, `<select data-testid="country"><option>Choose</option><option>Canada</option><option>Chile</option><option>Mexico</option></select>
+<script>
+  document.querySelector('[data-testid="country"]').addEventListener('focus', () => setTimeout(() => { const end = performance.now() + 900; while (performance.now() < end) {} }, 0), { once: true })
+</script>`)
+  assertOk(await select(page, 'country', 'Canada'))
+  assertOk(await select(page, 'country', 'Mexico'))
+  assert.equal((await observe(page, 'country')).value, 'Mexico')
 })

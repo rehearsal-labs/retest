@@ -1,3 +1,4 @@
+import type { InputGuardFacts } from '../../browser/contract.ts'
 import type { CommandResult } from '../../protocol/commands.ts'
 import type { Failure } from '../../protocol/failures.ts'
 import type { LocatorRecipe } from '../../protocol/locator.ts'
@@ -90,6 +91,16 @@ const recordsOfResults = new WeakMap<CommandResult, GuardRecord>()
  */
 export function guardRecordOf(result: CommandResult): GuardRecord | undefined {
   return recordsOfResults.get(result)
+}
+
+/**
+ * What the guard did for a command, in the shape the runner reads from a page (`InputGuardFacts`, `inputGuardOf` in
+ * `src/browser/contract.ts`): the events it stopped, and whether it was in place in every document the input went to.
+ * Undefined for a command that sent no input through the guard.
+ */
+export function inputGuardFactsOf(result: CommandResult): InputGuardFacts | undefined {
+  const record = recordsOfResults.get(result)
+  return record === undefined ? undefined : { stoppedEvents: record.stoppedEvents, inPlace: record.inPlace }
 }
 
 /** Keeps what the guard did for a command with the result it answers, for `guardRecordOf`, and gives the result back. */

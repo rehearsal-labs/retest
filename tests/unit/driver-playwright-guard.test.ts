@@ -3,7 +3,7 @@ import type { LocatorRecipe } from '../../src/protocol/locator.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { Call } from '../../src/driver/playwright/call.ts'
-import { guardRecordOf, judge, keepGuardRecord, needsStrays, pressTaken } from '../../src/driver/playwright/guard.ts'
+import { guardRecordOf, inputGuardFactsOf, judge, keepGuardRecord, needsStrays, pressTaken } from '../../src/driver/playwright/guard.ts'
 import { guardFinderSource, guardInitSource } from '../../src/driver/playwright/guard-source.ts'
 
 // How the guard's answers become an action's outcome, without a browser. The guard itself, in the page, is proved on
@@ -224,6 +224,8 @@ describe("what the guard did for a command (review of phase B, finding 3)", () =
   test("goes out with the command's result, and a result with no guarded input has none", () => {
     const result = keepGuardRecord({ ok: true, kind: 'fill' }, { stoppedEvents: 0, landedOn: undefined, inPlace: false })
     assert.deepEqual(guardRecordOf(result), { stoppedEvents: 0, landedOn: undefined, inPlace: false })
+    // In the shape the runner reads from a page (lane C2's inputGuardOf).
+    assert.deepEqual(inputGuardFactsOf(result), { stoppedEvents: 0, inPlace: false })
     assert.equal(guardRecordOf(keepGuardRecord({ ok: true, kind: 'fill' }, undefined)), undefined)
   })
 })
