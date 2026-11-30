@@ -380,7 +380,8 @@ for (const engine of engines) {
   test(`${engine.label}: Retest's own driver refuses each new member by name and keeps what it did`, { skip: onPlaywright ? "Retest's own drivers only" : false }, async (t) => {
     const app = await openApp(t)
     const finished = await run(t, engine, app, ownDriverTests())
-    assert.equal(finished.exit.code, 1, finished.stderr)
+    // A refusal by name ends its test as Retest's own error, and a run with one exits 2.
+    assert.equal(finished.exit.code, 2, finished.stderr)
     for (const [name, capability] of [[ownNames.read, 'elementReads'], [ownNames.waitFor, 'elementReads'], [ownNames.waitForURL, 'loadStates'], [ownNames.loadState, 'loadStates'], [ownNames.focus, 'focus'], [ownNames.scroll, 'scroll']] as const) {
       const refused = ending(finished, name)
       assert.equal(refused.class, 'unsupported', `${name}: ${JSON.stringify(refused)}`)
