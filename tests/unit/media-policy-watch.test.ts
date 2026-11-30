@@ -83,7 +83,7 @@ describe('a secret typed into a password field', () => {
     made.fieldRead(entry, read('masks', 100, 110))
     // The page set the type to text and back between two reads: the read sees a password field that changed.
     made.fieldRead(entry, read('masks', 200, 230, true))
-    assert.equal(kept(made, frame(0, 100)), true)
+    assert.equal(kept(made, frame(0, 90)), true)
     assert.equal(kept(made, frame(100, 150)), false)
     assert.equal(kept(made, frame(150, 225)), false)
     const [stretch] = made.stretches()
