@@ -427,12 +427,6 @@ export interface OwnedPage extends NavigationCapability, StorageStateCapability 
    * with. Answers as `execute` does. A page without the method cannot change its size, and the runner says so by name.
    */
   setViewportSize?(size: { readonly width: number; readonly height: number }, timeoutMs: number, signal?: AbortSignal): Promise<CommandResult>
-  /**
-   * Looks that read the facts a check asks for besides what every look reads (`LookFacts`), as `toBeFocused()` or
-   * `toHaveAttribute()` need, a capability of the Playwright driver (C-049). A page without it is refused such a check
-   * by name before any look.
-   */
-  readonly readsLookFacts?: true
 }
 
 /** A file picker a page caught for a test: the id the page gave it, and whether its input takes several files. */

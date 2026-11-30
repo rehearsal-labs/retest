@@ -3,9 +3,12 @@ import type { ObservedFacts } from '../../src/protocol/look-facts.ts'
 import type { LocatorCheckRecord, PageCheckRecord } from '../../src/protocol/locator-checks.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
+import { retestChromiumCapabilities } from '../../src/browser/capabilities.ts'
+import { isNotSupported } from '../../src/driver/capabilities.ts'
 import { expect } from '../../src/index.ts'
-import { noLookFacts } from '../../src/protocol/look-facts.ts'
+import { webDriverAgentCapabilities } from '../../src/native/capabilities.ts'
 import { locatorCheck, lookFactsFor, pageCheck, patternWithCase } from '../../src/protocol/locator-checks.ts'
+import { noLookFacts } from '../../src/protocol/look-facts.ts'
 import { lookFactsRefusal } from '../../src/runner/check-facts.ts'
 import { Redactor } from '../../src/runner/redactor.ts'
 import { callLoosely } from '../support/api/call-loosely.ts'
@@ -166,16 +169,20 @@ describe('C-049: matchers that read one more fact of the element', () => {
   })
 
   test('a page that does not read these facts refuses such a check by name, and a native app names why', () => {
-    const own = {}
-    const playwright = { readsLookFacts: true } as const
-    const refused = lookFactsRefusal({ matcher: 'toBeFocused' }, { by: 'testId', value: 'title' }, own)
+    const title = { by: 'testId', value: 'title' } as const
+    const refused = lookFactsRefusal({ matcher: 'toBeFocused' }, title, retestChromiumCapabilities)
     assert.deepEqual(refused, {
       class: 'unsupported',
       message: "expect(getByTestId('title')).toBeFocused() runs on the Playwright driver, and this page runs on Retest's own driver. Run the test with RETEST_DRIVER=playwright.",
-      details: { capability: 'lookFacts', driver: 'retest' },
+      details: { matcher: 'toBeFocused', driver: 'retest' },
     })
-    assert.equal(lookFactsRefusal({ matcher: 'toBeFocused' }, { by: 'testId', value: 'title' }, playwright), undefined)
-    assert.equal(lookFactsRefusal({ matcher: 'toBeVisible' }, { by: 'testId', value: 'title' }, own), undefined, 'a check every look serves')
+    assert.equal(isNotSupported(refused ?? { class: 'unsupported', message: '' }), false, 'not the one error of an undeclared capability')
+    assert.equal(lookFactsRefusal({ matcher: 'toBeFocused' }, title, { driver: 'playwright', who: 'The Playwright driver on Firefox' }), undefined)
+    assert.equal(lookFactsRefusal({ matcher: 'toBeVisible' }, title, retestChromiumCapabilities), undefined, 'a check every look serves')
+    assert.equal(
+      lookFactsRefusal({ matcher: 'toHaveCSS', name: 'color', value: 'red' }, title, webDriverAgentCapabilities)?.message,
+      "expect(getByTestId('title')).toHaveCSS() reads a state of a web page's element, and Retest's iOS simulator driver reads no such state of a native app's elements.",
+    )
   })
 
   test("the facts' text is redacted as a look's text is", () => {

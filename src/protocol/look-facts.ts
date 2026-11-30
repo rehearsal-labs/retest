@@ -4,7 +4,7 @@ import { s, type Schema } from './schema.ts'
 // count, each match's text and visibility, and the one match's visibility, text, value, checked and enabled state; a
 // check such as `toBeFocused()` or `toHaveAttribute('href', …)` needs one fact more, and its look asks for that fact
 // alone. Only the Playwright driver reads them, in Playwright's own world; a page that does not is refused such a
-// check by name before any look (`readsLookFacts` on the page). An `observation` event never carries them: the
+// check by name before any look (`lookFactsRefusal`). An `observation` event never carries them: the
 // assertion's `actual` says what the fact was.
 
 /**

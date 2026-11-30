@@ -872,7 +872,7 @@ export class RunningTest {
     const refusal = this.#report === undefined ? this.#revocation : failure('usage', 'No test is running, so Retest checked nothing.')
     if (refusal !== undefined) return this.#answerCheck(id, { ok: false, failure: withLocation(refusal, location) })
     // Lane D2: a check whose look needs a fact this page does not read is refused by name before any look (C-049).
-    const unread = lookFactsRefusal(check, locator, this.#options.pages.get(app) ?? this.#popupPages.get(app))
+    const unread = lookFactsRefusal(check, locator, (this.#options.pages.get(app) ?? this.#popupPages.get(app))?.capabilities)
     if (unread !== undefined) {
       const refused = withLocation(unread, location)
       this.#observed.push(refused)

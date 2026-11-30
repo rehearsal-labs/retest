@@ -74,8 +74,6 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
   readonly #guarded: Promise<void>
   /** Lane D4: a wait set up before its action, as `page.waitForEvent()` sets it up, is armed the moment it arrives (C-032). */
   readonly waitsForEvents = true
-  /** Lane D2: a look reads the facts a check asks for, such as the focus or an attribute (C-049). */
-  readonly readsLookFacts = true
 
   /** `popupIn` is what a popup shares with the pages of its context; a page Retest opened starts its context's own. */
   constructor(opened: OpenedPage, popupIn?: ContextEvents) {
