@@ -171,6 +171,12 @@ const cases: readonly Case[] = [
     body: `  await expect(page.locator('*retest-look=n')).toHaveCount(1)`,
   },
   {
+    name: 'a locator nested two levels deep is refused by name, with what to write instead',
+    refused: /^filter\(\{ has \}\) takes a locator that holds no has, hasNot, and\(\) or or\(\) of its own: Retest nests locators one level deep\. Chain the locators instead, each finding inside the one before, as in filter\(\{ has: page\.getByRole\('cell'\)\.getByRole\('button'\) \}\)\. Raw Playwright access has locators nested deeper: give the test \{ raw: true \} and call page\.raw\(\)\.$/,
+    body: `  const items = page.getByRole('list', { name: 'Groceries' }).getByRole('listitem')
+  await expect(items.filter({ has: page.locator('span').filter({ has: page.getByRole('button') }) })).toHaveCount(0)`,
+  },
+  {
     name: 'frameLocator finds a frame as frame(locator()) does (C-036)',
     body: `  await expect(page.frameLocator('iframe[title="Card"]').getByRole('button', { name: 'Pay now' })).toHaveText('Pay now')
   await expect(page.frame(page.locator('iframe[title="Card"]')).getByText('Total $42.00')).toBeVisible()

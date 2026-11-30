@@ -283,7 +283,7 @@ describe('locators', () => {
     const nested = inProcessRun(file, page)
     const deep = await nested.runPage(({ page: handle }) => handle.getByRole('listitem').filter({ has: handle.getByRole('button').or(handle.getByText('x')) }))
     assert.equal(deep.failure?.class, 'usage')
-    assert.equal(deep.failure?.message, 'filter({ has }) takes a locator that holds no has, hasNot, and() or or() of its own: Retest nests locators one level deep. Raw Playwright access has locators nested deeper: give the test { raw: true } and call page.raw().')
+    assert.equal(deep.failure?.message, 'filter({ has }) takes a locator that holds no has, hasNot, and() or or() of its own: Retest nests locators one level deep. Chain the locators instead, each finding inside the one before, as in filter({ has: page.getByRole(\'cell\').getByRole(\'button\') }). Raw Playwright access has locators nested deeper: give the test { raw: true } and call page.raw().')
     const framed = inProcessRun(file, page)
     const other = await framed.runPage(({ page: handle }) => handle.getByRole('button').and(handle.frameLocator('#pay').getByRole('button')))
     assert.equal(other.failure?.message, 'and() takes a locator of the same frame as the locator it is called on.')
