@@ -233,7 +233,7 @@ describe('on a touch screen the runner sends a click as a tap (R7, lane C2)', ()
   const driver = playwrightCapabilities('chromium', 'linux')
   const instead = 'On a touch screen a click is a tap: give this target a screen with touch false, or leave the option out.'
 
-  test('a tap keeps the click's point and the keys it holds', () => {
+  test("a tap keeps the click's point and the keys it holds", () => {
     assert.deepEqual(tapOf({ kind: 'click', locator: save, position: { x: 4, y: 2 }, modifiers: ['Shift'] }), { kind: 'tap', locator: save, position: { x: 4, y: 2 }, modifiers: ['Shift'] })
     assert.deepEqual(toldInput({ runnerLooks: true }, { kind: 'click', locator: save, position: { x: 4, y: 2 } }, true), { kind: 'tap', locator: save, position: { x: 4, y: 2 } })
     assert.deepEqual(toldInput({ runnerLooks: true }, { kind: 'click', locator: save }, true), { kind: 'tap', locator: save })
