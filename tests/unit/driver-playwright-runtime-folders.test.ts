@@ -19,12 +19,14 @@ function scratch(t: TestContext): string {
   return folder
 }
 
-// A folder as a launch of process `pid` leaves it, with a profile holding a file.
-function launchFolder(parent: string, pid: number, owner: number | undefined = pid, suffix = 'Ab12Cd'): string {
-  const path = join(parent, `retest-browser-${pid}-${suffix}`)
+// A folder as a launch of process `pid` leaves it, with a profile holding a file, and an owner file naming `owner`, or
+// none.
+function launchFolder(parent: string, pid: number, options: { readonly owner?: number | 'none'; readonly suffix?: string } = {}): string {
+  const path = join(parent, `retest-browser-${pid}-${options.suffix ?? 'Ab12Cd'}`)
   mkdirSync(join(path, 'playwright_firefoxdev_profile-XyZ123'), { recursive: true })
   writeFileSync(join(path, 'playwright_firefoxdev_profile-XyZ123', 'cookies.sqlite'), 'session')
-  if (owner !== undefined) writeFileSync(join(path, ownerFile), JSON.stringify({ version: 1, pid: owner }))
+  const owner = options.owner ?? pid
+  if (owner !== 'none') writeFileSync(join(path, ownerFile), JSON.stringify({ version: 1, pid: owner }))
   return path
 }
 
@@ -54,8 +56,8 @@ describe('the sweep of the folders a run killed outright left', () => {
   test('keeps a folder with no owner file, one whose file names another process, and every other name', async (t) => {
     const parent = scratch(t)
     const pid = endedPid()
-    const unnamed = launchFolder(parent, pid, undefined, 'Ef34Gh')
-    const other = launchFolder(parent, pid, pid + 1, 'Ij56Kl')
+    const unnamed = launchFolder(parent, pid, { owner: 'none', suffix: 'Ef34Gh' })
+    const other = launchFolder(parent, pid, { owner: pid + 1, suffix: 'Ij56Kl' })
     const names = [`retest-profile-${pid}-Mn78Op`, 'playwright_chromiumdev_profile-Qr90St', `retest-browser-${pid}-short`, `retest-browser-${pid}-Uv12Wx-more`]
     for (const name of names) mkdirSync(join(parent, name))
     assert.deepEqual(await sweepLaunchFolders(parent), [])
