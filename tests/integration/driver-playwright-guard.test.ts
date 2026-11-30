@@ -290,6 +290,39 @@ for (const engine of engines) {
   })
 }
 
+// A page that asks V8 for the function of every frame on its stack (review of phase B, finding 2), and keeps what it
+// read of their sources. On Chromium, V8 hands a page the function of every frame not in strict mode.
+const stackReader = String.raw`<script>
+  Error.prepareStackTrace = (error, frames) => frames.map((frame) => frame.getFunction())
+  window.__found = []
+  window.__keep = () => { window.__found.push(new Error().stack.filter(Boolean).map(String).join('\n')) }
+</script>`
+
+test('chromium: a page that reads the functions on its stack, from a focus listener or a prototype trap, holds no function of the guard and no name of its bridge', { skip: drivenByPlaywright() ? false : 'the guard runs on the Playwright driver' }, async (t) => {
+  const site = await serve(t, {
+    // A focus listener: a secret fill focuses the field inside the guard's own arming.
+    '/focus': `<!doctype html><meta charset="utf-8">${stackReader}<input id="a" data-testid="a"><script>document.getElementById('a').addEventListener('focus', () => window.__keep())</script>`,
+    // A trap the guard walks into when it asks what kind of element it has.
+    '/trap': String.raw`<!doctype html><meta charset="utf-8">${stackReader}<input id="a" data-testid="a"><script>
+      const above = Object.getPrototypeOf(Node.prototype)
+      Object.setPrototypeOf(Node.prototype, new Proxy(above, { getPrototypeOf(target) { window.__keep(); return Reflect.getPrototypeOf(target) } }))
+    </script>`,
+  })
+  for (const route of ['/focus', '/trap']) {
+    const session = await opened(t, 'chromium')
+    await session.page.goto(`${site.url}${route}`)
+    const call = new Call({ timeoutMs: 5000 })
+    const result: CommandResult = await fillSecret(session, { kind: 'fill', locator: { by: 'testId', value: 'a' }, value: canary, secret: 'password', allowedOrigins: [site.url] }, call)
+    assert.ok(result.ok, `${route}: the fill went: ${JSON.stringify(result)}`)
+    const found = String(await session.page.evaluate('JSON.stringify(window.__found)'))
+    const reads = (JSON.parse(found) as unknown[]).length
+    t.diagnostic(`${route}: the page read its stack ${reads} times`)
+    if (route === '/focus') assert.ok(reads > 0, 'the focus listener read its stack')
+    assert.doesNotMatch(found, /retest-[0-9a-f]{24}/, `${route}: the page holds a name of the guard's bridge`)
+    assert.doesNotMatch(found, /state\.armed/, `${route}: the page holds a function of the guard`)
+  }
+})
+
 // Arms the guard for the first field and sends text after Playwright focuses it, as lane B2's fill will; the page moves
 // the focus to the second field in between.
 async function typeMoved(session: PageSession, send: 'insertText' | 'type'): Promise<{ readonly class: string; readonly message: string }> {
