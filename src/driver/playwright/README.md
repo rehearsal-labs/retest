@@ -134,8 +134,10 @@ system and engine whether `launch()`, over a pipe, would do as well
 process that started the browser do the same by either route: each ends the browser, except that Google Chrome on
 macOS outlives a killed owner by either. A browser that stops answering is ended by Playwright's own close only 30
 seconds later, and only the server's `kill()` and the process it hands over end it within the close's time. The process
-also carries the browser's own output, which the log keeps, redacted line by line (`runtime-output.ts`), and its id is
-the record's and the tests'. On Windows the runner is put in its job before the launch, so the browser is born there.
+also carries the browser's own output, which the log keeps, redacted line by line, with every address in a line kept
+as the console and network records keep it: origin and path, no credentials, query or fragment (`runtime-output.ts`).
+Firefox prints each uncaught error of a page there with the script's whole address. Its id is the record's and the
+tests'. On Windows the runner is put in its job before the launch, so the browser is born there.
 Playwright's `logger` option is never set: on `launch()` it hears only Playwright's calls, and on `launchServer()` every
 protocol message, typed text included.
 
