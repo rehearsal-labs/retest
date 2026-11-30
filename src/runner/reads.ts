@@ -93,11 +93,15 @@ export function readFacts(read: ElementRead): LookFacts | undefined {
 
 // A read that waits for exactly one element, as Playwright's do: looks until one matches, then reads it from that look.
 async function readOne(request: Extract<ReadRequest, { kind: 'element' }>, read: ElementRead, deadline: Deadline, context: ReadContext): Promise<ReadAnswer> {
+  let last: Observation | undefined
   for (let attempt = 0; ; attempt += 1) {
     const finalLook = deadline.reached
     const looked = await lookAt(request.locator, readFacts(read), deadline, context)
+    // A look the time cut short keeps what the looks before it saw, as the look before an action does.
+    if (!looked.ok && last !== undefined && cutShort(looked.failure, deadline)) return { ok: false, failure: notFound(request, last, deadline.budgetMs) }
     if (!looked.ok) return looked
     const { observation } = looked
+    last = observation
     if (observation.count > 1) return { ok: false, failure: ambiguous(request, observation.count) }
     if (observation.count === 1) {
       const value = valueOf(request, read, observation)
@@ -153,16 +157,28 @@ function valueOf(request: Extract<ReadRequest, { kind: 'element' }>, read: Eleme
 // `locator.waitFor()`: looks until the locator's elements are in the state the test asked for. Several matches fail at
 // once, as Playwright's strict waits do.
 async function waitForState(request: Extract<ReadRequest, { kind: 'waitFor' }>, deadline: Deadline, context: ReadContext): Promise<ReadAnswer> {
+  let last: Observation | undefined
   for (let attempt = 0; ; attempt += 1) {
     const finalLook = deadline.reached
     const looked = await lookAt(request.locator, undefined, deadline, context)
+    if (!looked.ok && last !== undefined && cutShort(looked.failure, deadline)) return { ok: false, failure: stateTimedOut(request, last, deadline) }
     if (!looked.ok) return looked
     const { observation } = looked
+    last = observation
     if (observation.count > 1) return { ok: false, failure: ambiguous(request, observation.count) }
     if (inState(request.state, observation)) return { ok: true, value: null }
-    if (finalLook) return { ok: false, failure: { class: 'timeout', message: `${describeRead(request)} ran out of its ${deadline.budgetMs} ms: ${stateNow(request.state, observation)}.`, details: { state: request.state, waitedMs: deadline.budgetMs } } }
+    if (finalLook) return { ok: false, failure: stateTimedOut(request, observation, deadline) }
     await pause(attempt, deadline, context)
   }
+}
+
+function stateTimedOut(request: Extract<ReadRequest, { kind: 'waitFor' }>, observation: Observation, deadline: Deadline): Failure {
+  return { class: 'timeout', message: `${describeRead(request)} ran out of its ${deadline.budgetMs} ms: ${stateNow(request.state, observation)}.`, details: { state: request.state, waitedMs: deadline.budgetMs } }
+}
+
+// A look that failed as out of time once the read's own time was up: the time cut it short, not the page.
+function cutShort(failure: Failure, deadline: Deadline): boolean {
+  return failure.class === 'timeout' && deadline.reached
 }
 
 /**
@@ -192,19 +208,24 @@ function stateNow(state: ElementState, observation: Pick<Observation, 'count' | 
 // `page.waitForURL()`: looks at the page until its address, as the test may see it, matches, then waits for the load
 // state the test named in the document that has it.
 async function waitForAddress(request: Extract<ReadRequest, { kind: 'waitForURL' }>, deadline: Deadline, context: ReadContext): Promise<ReadAnswer> {
+  let last: string | null | undefined
   for (let attempt = 0; ; attempt += 1) {
     const finalLook = deadline.reached
     const answer = await context.look({ kind: 'observePage' }, deadline.commandTimeoutMs)
+    if (!answer.ok && last !== undefined && cutShort(answer.failure, deadline)) return { ok: false, failure: addressTimedOut(request, last, deadline) }
     if (!answer.ok) return answer
     if (answer.kind !== 'observePage') return { ok: false, failure: answeredWith(request, answer.kind) }
     const { url } = answer.observation
+    last = url
     if (url !== null && playwrightRouteMatches(request.url, url, answer.baseUrl)) return loadState(request, request.waitUntil, deadline, context)
-    if (finalLook) {
-      const at = url === null ? 'the page has no address yet' : `the page is at ${JSON.stringify(url)}`
-      return { ok: false, failure: { class: 'timeout', message: `${describeRead(request)} ran out of its ${deadline.budgetMs} ms: ${at}.`, details: { waitedMs: deadline.budgetMs } } }
-    }
+    if (finalLook) return { ok: false, failure: addressTimedOut(request, url, deadline) }
     await pause(attempt, deadline, context)
   }
+}
+
+function addressTimedOut(request: Extract<ReadRequest, { kind: 'waitForURL' }>, url: string | null, deadline: Deadline): Failure {
+  const at = url === null ? 'the page has no address yet' : `the page is at ${JSON.stringify(url)}`
+  return { class: 'timeout', message: `${describeRead(request)} ran out of its ${deadline.budgetMs} ms: ${at}.`, details: { waitedMs: deadline.budgetMs } }
 }
 
 // A wait for a load state of the page's document, which the driver keeps, once no other document is on its way.

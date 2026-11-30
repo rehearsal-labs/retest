@@ -118,6 +118,19 @@ describe('a read that waits for one element', () => {
     assert.deepEqual(answer.failure.details, { waitedMs: 300 })
   })
 
+  test('a last look the time cut short keeps what the looks before it saw', async () => {
+    const cut: CommandResult = { ok: false, failure: { class: 'timeout', message: "The page did not answer within 1 ms while Retest tried to read getByTestId('status').", details: { inputSent: false } } }
+    const page = pageAnswering([seen(none), seen(none), seen(none), seen(none), cut])
+    const answer = await runRead({ kind: 'element', locator: status, read: { method: 'textContent' } }, 300, { look: page.look, time: fakeTime() })
+    assert.ok(!answer.ok)
+    assert.equal(answer.failure.class, 'not_found')
+    assert.equal(answer.failure.message, "getByTestId('status').textContent() found no element within 300 ms.")
+    const waiting = pageAnswering([seen(one()), seen(one()), seen(one()), seen(one()), cut])
+    const waited = await runRead({ kind: 'waitFor', locator: status, state: 'detached' }, 300, { look: waiting.look, time: fakeTime() })
+    assert.ok(!waited.ok)
+    assert.equal(waited.failure.message, "getByTestId('status').waitFor({ state: 'detached' }) ran out of its 300 ms: its element is still there.")
+  })
+
   test('R1: a withheld value fails the read by name, saying why, and gives nothing', async () => {
     for (const [why, words] of [['password', 'a password field, which may hold a secret'], ['secret', 'a field Retest typed a secret into']] as const) {
       const page = pageAnswering([seen(one(''), { withheld: why })])
