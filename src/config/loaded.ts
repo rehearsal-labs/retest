@@ -1,6 +1,7 @@
 import type { NativeNetworkDeclaration } from '../diagnostics/native-network.ts'
 import type { DiagnosticsPolicy } from '../diagnostics/policy.ts'
 import type { AppPixelRules } from '../media/policy.ts'
+import type { ContextSettings } from '../protocol/context-settings.ts'
 import type { Emulation } from '../protocol/emulation.ts'
 import type { Timeouts } from '../protocol/timeouts.ts'
 import type { Variant } from '../protocol/variant.ts'
@@ -15,13 +16,35 @@ import type { Channel, InboxContext, SecretContext } from './types.ts'
 /** `cwd` is absolute. */
 export type LoadedStart = { readonly command: string; readonly ready: string; readonly cwd: string; readonly timeoutMs?: number }
 
-/** A named device, or a screen of the config's own with `isMobile` filled in. */
-export type LoadedEmulation = DeviceName | Emulation
+/**
+ * A named device, or a screen of the config's own with `isMobile` filled in. A name is one of Retest's own devices, or,
+ * on the Playwright driver, one of Playwright's, which the driver reads from Playwright's table.
+ */
+export type LoadedEmulation = DeviceName | (string & {}) | Emulation
 
 /** A proxy's address as `scheme://host:port`, and its bypass rules, none when the config lists none. */
 export type LoadedProxy = { readonly server: string; readonly bypass: readonly string[] }
 
-type LoadedWebSettings = { readonly name: string; readonly headless: boolean; readonly emulate?: LoadedEmulation; readonly proxy?: LoadedProxy }
+/** A secret of the config by its name, as a target's credentials name it. */
+export type LoadedSecretName = { readonly secret: string }
+
+/**
+ * HTTP credentials as the config gives them: the password by its secret's name, the user name as text or by its
+ * secret's name, and the origin they go to when the config names one; without it they go to the app's base URL's.
+ */
+export type LoadedHttpCredentials = { readonly username: string | LoadedSecretName; readonly password: LoadedSecretName; readonly origin?: string }
+
+/** A target's browser context settings as the config gives them, with secrets by name: the runner reads the values. */
+export type LoadedContextSettings = Omit<ContextSettings, 'httpCredentials'> & { readonly httpCredentials?: LoadedHttpCredentials }
+
+/** `context` is there when the target sets any of the browser context's settings. */
+type LoadedWebSettings = {
+  readonly name: string
+  readonly headless: boolean
+  readonly emulate?: LoadedEmulation
+  readonly proxy?: LoadedProxy
+  readonly context?: LoadedContextSettings
+}
 
 /**
  * A target the Chromium driver runs. `executablePath` is absolute. `headlessShell` is there only when the config says it;
@@ -60,6 +83,7 @@ export type LoadedElectronTarget = {
   readonly userDataDir?: string
   readonly emulate?: never
   readonly proxy?: never
+  readonly context?: never
 }
 
 /**
@@ -74,7 +98,7 @@ export type LoadedNativeDiagnostics = { readonly logs: 'stdout' | 'none'; readon
  * browsers. `driver` is present only for a target that runs through agent-device: every Android target, and an iOS
  * simulator target that asks for it. An Android target names its device by `device` or by `serial`, never both.
  */
-export type LoadedNativeTarget = { readonly arguments?: readonly string[]; readonly environment?: Readonly<Record<string, string>>; readonly diagnostics?: LoadedNativeDiagnostics; readonly name: string; readonly emulate?: never; readonly proxy?: never } & (
+export type LoadedNativeTarget = { readonly arguments?: readonly string[]; readonly environment?: Readonly<Record<string, string>>; readonly diagnostics?: LoadedNativeDiagnostics; readonly name: string; readonly emulate?: never; readonly proxy?: never; readonly context?: never } & (
   | { readonly platform: 'ios-simulator'; readonly appPath: string; readonly device: string; readonly runtime: string; readonly driver?: 'agent-device' }
   | { readonly platform: 'macos'; readonly appPath: string; readonly driver?: never }
   | { readonly platform: 'android'; readonly appPath: string; readonly package: string; readonly device: { readonly name: string } | { readonly serial: string }; readonly driver: 'agent-device' }

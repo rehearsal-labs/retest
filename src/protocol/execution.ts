@@ -3,6 +3,7 @@ import type { TestStatus } from './events.ts'
 import type { Failure } from './failures.ts'
 import type { HostCheckResult } from './host-check.ts'
 import type { Timeouts } from './timeouts.ts'
+import { contextRecordSchema, type ContextRecord } from './context-settings.ts'
 import { diagnosticsPolicyRecordSchema, type DiagnosticsPolicyRecord } from './diagnostics.ts'
 import { emulationSchema, type Emulation } from './emulation.ts'
 import { s, type Schema } from './schema.ts'
@@ -44,6 +45,8 @@ export type AppSettings = {
   android?: { device?: string; serial?: string; package: string }
   args?: { count: number; sha256: string }
   environment?: { count: number; sha256: string }
+  /** A browser target's context settings, each secret by its name alone. */
+  context?: ContextRecord
 }
 
 /** A secret by name and where it is read from: the variable an `env` source names, or `function`. Never its value. */
@@ -255,6 +258,7 @@ const appSettingsSchema: Schema<AppSettings> = s.object({
   android: s.optional(s.object({ device: s.optional(s.string()), serial: s.optional(s.string()), package: s.string() })),
   args: s.optional(s.object({ count: s.number({ integer: true, min: 1 }), sha256: hex })),
   environment: s.optional(s.object({ count: s.number({ integer: true, min: 1 }), sha256: hex })),
+  context: s.optional(contextRecordSchema),
 })
 
 export const executionSettingsSchema: Schema<ExecutionSettings> = s.object({

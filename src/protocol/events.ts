@@ -361,9 +361,13 @@ export type EventBody =
             rootDir: string
             files: string[]
             options: {
-              /** Milestone 1's mode: the base URL and the browser given on the command line. */
+              /**
+               * Milestone 1's mode: the base URL and the browser given on the command line, the Chromium at a path, or
+               * the engine `browser` names: `chromium`, `firefox` or `webkit`.
+               */
               baseUrl?: string
               browserPath?: string
+              browser?: string
               /** A run from a config: its path relative to the root, and the base URLs the command line replaced, by app. */
               config?: string
               baseUrls?: Record<string, string>
@@ -721,17 +725,20 @@ export type EventBody =
           })
         /**
          * A change to an app's routes, once its page held it or refused it, or an answer of a route that Chrome refused.
-         * Always the parent's. `operation` is `add`, `remove` or `answer`, and `pattern` the route's pattern as the test
-         * wrote it, with every secret replaced, then cut to the message limit. An added route records its `answer`: its
-         * status, content type, header names and body size, or the error it refuses requests with. A removal records how
-         * many routes went in `removed`. An `answer` names the request in `url`, its origin and path, which Retest failed
-         * in its place. `failure` says why nothing changed or what Chrome refused, and `location` names the call.
+         * Always the parent's. `operation` is `add`, `remove`, `removeAll` or `answer`, and `pattern` the route's pattern
+         * as the test wrote it, with every secret replaced, then cut to the message limit, and empty for `removeAll`, which
+         * takes none. `scope` is `context` for a route of the page's browser context, which answers its popups too, and
+         * absent for one of the page. An added route records its `answer`: its status, content type, header names and body
+         * size, or the error it refuses requests with. A removal records how many routes went in `removed`. An `answer`
+         * names the request in `url`, its origin and path, which Retest failed in its place. `failure` says why nothing
+         * changed or what the browser refused, and `location` names the call.
          */
         | (StepScope & {
             type: 'route'
             sessionId: string
-            operation: 'add' | 'remove' | 'answer'
+            operation: 'add' | 'remove' | 'removeAll' | 'answer'
             pattern: string
+            scope?: 'context'
             url?: string
             answer?: RouteAnswerSummary
             removed?: number
@@ -960,6 +967,7 @@ export const retestEventSchema: Schema<RetestEvent> = s.discriminatedUnion('type
     options: s.object({
       baseUrl: s.optional(s.string()),
       browserPath: s.optional(s.string()),
+      browser: s.optional(s.string()),
       config: s.optional(s.string()),
       baseUrls: s.optional(s.record(s.string())),
       timeouts: timeoutsSchema,
@@ -1250,8 +1258,9 @@ export const retestEventSchema: Schema<RetestEvent> = s.discriminatedUnion('type
     type: s.literal('route'),
     ...stepScope,
     sessionId: s.string(),
-    operation: s.enum(['add', 'remove', 'answer']),
+    operation: s.enum(['add', 'remove', 'removeAll', 'answer']),
     pattern: s.string(),
+    scope: s.optional(s.literal('context')),
     url: s.optional(s.string()),
     answer: s.optional(routeAnswerSummarySchema),
     removed: s.optional(count),

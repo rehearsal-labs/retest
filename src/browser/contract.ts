@@ -5,6 +5,7 @@ import type { FrameSource } from '../media/capture.ts'
 import type { RecordIdentity } from '../protocol/identity.ts'
 import type { DiagnosticCollection, DiagnosticSink } from '../diagnostics/observations.ts'
 import type { CommandResult, Observation, PageCommand } from '../protocol/commands.ts'
+import type { ContextSettings } from '../protocol/context-settings.ts'
 import type { Emulation } from '../protocol/emulation.ts'
 import type { Failure } from '../protocol/failures.ts'
 import type { TextQuery } from '../protocol/host-check.ts'
@@ -15,7 +16,7 @@ import type { PictureRequest, TakenPicture } from './screenshot.ts'
 import type { DialogArming, DialogReply, UnwaitedDialog } from './dialogs.ts'
 import type { PopupArming, PopupWaitOptions } from './popups.ts'
 import type { RouteRefusal, RouteRemoval } from './routes.ts'
-import type { RouteAnswerRecord, RoutePattern } from '../protocol/routes.ts'
+import type { RouteAnswerRecord, RoutePattern, RouteScope } from '../protocol/routes.ts'
 
 export type { Emulation } from '../protocol/emulation.ts'
 export type { TextQuery } from '../protocol/host-check.ts'
@@ -146,9 +147,10 @@ export type ProxyOptions = { server: string; bypass: readonly string[] }
  * test's first command: its cookies in the new context, and each origin's `localStorage` before that origin's
  * own scripts run. `proxy` is a setting of the page's new browser context, so every request of the page goes
  * through it. `downloads` is the absolute folder the context saves the page's downloads in; without it, the browser
- * refuses every download.
+ * refuses every download. `context` holds the context's other settings, with each secret's value read; only the
+ * Playwright driver takes them, and the runner refuses them by name before any other driver is asked.
  */
-export type NewPageOptions = { baseUrl?: string; emulation?: Emulation; storageState?: StorageState; proxy?: ProxyOptions; downloads?: string }
+export type NewPageOptions = { baseUrl?: string; emulation?: Emulation; storageState?: StorageState; proxy?: ProxyOptions; downloads?: string; context?: ContextSettings }
 
 /**
  * What `readPage` saw. `url` is the main frame's origin and path as of its latest commit, and `title` the
@@ -209,7 +211,7 @@ export type ResolvedInputFiles = Extract<PageCommand, { kind: 'setInputFiles' | 
  * among them, is as the test sent it.
  */
 export type BrowserCommand =
-  | Exclude<PageCommand, { kind: 'fill' | 'goto' | 'swipe' | 'nativeKeyboard' | 'nativeAlert' | 'setInputFiles' | 'setChooserFiles' | 'observeScreenshot' }>
+  | Exclude<PageCommand, { kind: 'fill' | 'goto' | 'swipe' | 'nativeKeyboard' | 'nativeAlert' | 'setInputFiles' | 'setChooserFiles' | 'observeScreenshot' | 'setViewportSize' }>
   | ResolvedFill
   | ResolvedGoto
   | ResolvedInputFiles
@@ -389,6 +391,31 @@ export interface OwnedPage extends NavigationCapability, StorageStateCapability 
   removeRoute?(pattern: RoutePattern, timeoutMs: number): Promise<RouteRemoval>
   /** Tells of each request a route matched whose answer Chrome refused, which the page failed in its place. */
   onRouteRefused?(listener: (refusal: RouteRefusal) => void): () => void
+  /**
+   * Routes by Playwright's rules, a capability of the Playwright driver (C-041, C-042): adds a route of this page, or with
+   * `scope` 'context' of its browser context, which answers every page of the context, the popups it opens included,
+   * after a page's own routes. A glob follows Playwright's rules, and one that starts with neither `*` nor a scheme is
+   * read against the page's base address; a regular expression and a URL pattern are taken too. On a page without it,
+   * the runner gives `addRoute` what it takes and refuses the rest by name.
+   */
+  addRouteIn?(scope: RouteScope, pattern: RoutePattern, answer: RouteAnswerRecord, timeoutMs: number): Promise<RequestResult>
+  /**
+   * Removes the routes of `scope` added with `pattern`, or every route of `scope` when `pattern` is undefined, within
+   * `timeoutMs`, and says how many went.
+   */
+  removeRoutesIn?(scope: RouteScope, pattern: RoutePattern | undefined, timeoutMs: number): Promise<RouteRemoval>
+  /**
+   * Waits set up before their action, as `page.waitForEvent()` sets them up, a capability of the Playwright driver
+   * (C-032): the page arms for its next dialog, popup, file picker or download the moment such a wait arrives, before
+   * the command that opens it. A page without it is refused such a wait by name.
+   */
+  readonly waitsForEvents?: true
+  /**
+   * The viewport's size, changed on the open page within `timeoutMs`, a capability of the Playwright driver's pages:
+   * the width and height alone, as Playwright changes them; the pixel ratio and a mobile layout stay as the page opened
+   * with. Answers as `execute` does. A page without the method cannot change its size, and the runner says so by name.
+   */
+  setViewportSize?(size: { readonly width: number; readonly height: number }, timeoutMs: number, signal?: AbortSignal): Promise<CommandResult>
 }
 
 /** A file picker a page caught for a test: the id the page gave it, and whether its input takes several files. */

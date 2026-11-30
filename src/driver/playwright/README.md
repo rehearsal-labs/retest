@@ -19,11 +19,12 @@ Eight lanes fill the driver at once. Each lane changes its own file and nothing 
 | `finders.ts`, `finders-*.ts` | B1 looks and finders | How a recipe's step becomes a Playwright finder (`stepFinder`), frames (`frameScope`, `enterFrames`), shadow roots, whole-text matching (R9), the looks: `observe`, `observePage`, `readLook`, the look engine (`finders-engine.ts`), the change count a look waits on (`waitAfter`), and element identity (`readElements`, `dispatchPinned`). |
 | `actions.ts` | B2 actions | `click`, `tap`, `hover`, `fill` of plain text, `check` and `uncheck`, the look for one match before an action (`awaitOneMatch`), and the hand-over every action shares (`deliver`). Beside it: `actions-keys.ts` (`press`, `select`), `actions-scroll.ts`, `actions-drag.ts`, `actions-files.ts` (`setInputFiles`), `actions-failures.ts` (the failures' words), and `actions-world.ts` (reads apart from the page's scripts). |
 | `page-events.ts` | B3 what the page opens | `armDialog`, `answerDialog`, `onUnwaitedDialog`, `armPopup`, `files` (file pickers and downloads), `setChooserFiles`, `close`, and the context's download setting (`eventContextOptions`). |
-| `network.ts` | B4 network and records | `addRoute`, `removeRoute`, `onRouteRefused`, `collectDiagnostics`, the proxy (`networkContextOptions`, `throughProxy`), and the page session's `madeUpReader`, which lane B6 reads. Beside it: `network-routes.ts` (routes), `network-documents.ts` (which documents of a context a route served, and which can read a field) and `network-records.ts` (the console and network records). |
+| `network.ts` | B4 network and records, D4 routes of a context | `addRoute`, `removeRoute`, `addRouteIn`, `removeRoutesIn`, `onRouteRefused`, `collectDiagnostics`, the proxy (`networkContextOptions`, `throughProxy`), and the page session's `madeUpReader`, which lane B6 reads. Beside it: `network-routes.ts` (the routes of a page or a context), `network-documents.ts` (which documents of a context a route served, and which can read a field), `network-patterns.ts` (Playwright's own pattern rules) and `network-records.ts` (the console and network records). |
 | `capture.ts` | B5 pictures and layout | `screenshot`, `takePicture`, `observeLayout`. Live frames (`frameSource`) are added to the page class once they are built. |
 | `secrets.ts` | B6 secrets | A `fill` that carries a secret or is bound to origins (`isSecretFill`, `fillSecret`). |
 | `guard.ts`, `guard-source.ts` | B6 secrets | The guard on input (R7) every lane that sends input calls: `guardedInput`, and the page source it runs. |
 | `runtime.ts` and `runtime-*.ts` | B7 browsers and state | The launch and the close (`startBrowser`, `PlaywrightBrowser`), contexts and their refusals (`runtimeRefusal`), navigation and its reports (`NavigationTracker`, `goto`, `history`), the page's loss (`PageLoss`), disposal (`disposePage`). `runtime-context.ts`: emulation, saved state and its capture (`contextOptionsFor`, `contextRefusal`, `captureState`). `runtime-page-text.ts`: the page's text for host checks (`readPage`). `runtime-output.ts`: the browser's own output in its log. `runtime-folders.ts`: the folder each launch's profile and artifacts go in, and the sweep of a killed run's. |
+| `browsers-context.ts`, `browsers-state.ts` | D5 browsers and targets | A page's browser context settings by Playwright's names (`browsersContextOptions`) and a context the browser would not open for one of them (`browsersOpenFailure`), Playwright's devices by name (`playwrightDevice`, `nearDevices`), a new viewport size on an open page (`setViewportSize`), and IndexedDB in a saved state (`storedDatabases`, `playwrightDatabases`). The channel of a Chrome or Edge target is passed to the launch in `runtime.ts`. |
 | `electron.ts`, `electron-*.ts` | B8 Electron | An Electron app on Playwright's Electron support (`launchElectron`), which the browser pool starts an Electron target with: the launch and what Retest adds to it (`electron-launch.ts`), each window as a page of this driver (`electron-page.ts`), and the windows record and the main process's windows (`electron-windows.ts`). |
 
 The foundation, and only the foundation, changes these files. A lane that needs one of them changed says so to the
@@ -198,24 +199,31 @@ The actions lane's own rules, beside the conventions above:
 
 ### Network and records (lane B4)
 
-Routes are Playwright's `page.route`, with one matcher that asks Retest's own table, so Retest's pattern rules hold and
-the latest route answers first. A route answers the page and every frame in it, of its own site or another (C-040); a
-popup has routes of its own (C-042); a request a service worker answers, and a redirect's later hop, are never routed,
-as in Playwright. A refusal's name goes to Playwright as it is. Chromium has an error of its own for each name; Firefox
+Routes are Playwright's `page.route` and `context.route`, each with one matcher that asks Retest's own table
+(`RouteTable`), so the latest route answers first and the records can name it. Which route matches is decided by
+Playwright's own rules, ported from release 1.65.1 (`network-patterns.ts`, C-041) and held to Playwright's `urlMatches`
+by `tests/unit/driver-playwright-patterns.test.ts`: a glob of Playwright's syntax, read against the page's base address
+when it starts with neither `*` nor a scheme, a regular expression, and a URL pattern by its parts. A page's route
+answers the page and every frame in it, of its own site or another (C-040), and no popup, which has routes of its own;
+a route of the context (lane D4, C-042) answers every page of the context, a popup's first document included, after a
+page's own, as Playwright asks them. A request a service worker answers, and a redirect's later hop, are never routed,
+as in Playwright. A context gets its route only when a test asks for one, since Playwright answers none of a routed
+context's requests from the cache (D62). A refusal's name goes to Playwright as it is. Chromium has an error of its own for each name; Firefox
 fails five names as `NS_ERROR_FAILURE` and `addressunreachable` as `NS_ERROR_UNKNOWN_HOST`; WebKit fails every name as
 "Blocked by Web Inspector". The page's code reads each one as a failed request.
 
 `PageSession.madeUpReader(field)` names the first document that can read a secret's field and that a made-up response
-served, or that Retest cannot tell from one (`network-documents.ts`, decisions D84 and D117): the field's own document,
-any document of the field's origin in the page's frames, and the same in each page along its chain of openers. Nothing
-is followed in a context that never has a route; from its first route on, every page of the context is followed from
-the moment Retest sets it up, and navigations are heard on the context, so a popup's first document is known. A document
-with no address of its own (`about:blank`, `srcdoc`) counts as made up when the document that wrote it does, a popup's
-first one when its opener's does. A document at an address a route answered with a document earlier in the context
-counts as made up too: WebKit gives such a document again from its cache after `unroute`, with an answer that looks like
-the server's. So does one Retest cannot tell, which committed before its answer or with none Retest saw. A move within a
-document keeps its standing. Lane B6 refuses a secret where such a document can read the field (R1); a real page that
-runs a script a made-up response served is not refused.
+served, by a route of the page or of its context, or that Retest cannot tell from one (`network-documents.ts`, decisions
+D84 and D117): the field's own document, any document of the field's origin in the page's frames, and the same in each
+page along its chain of openers. Nothing is followed in a context that never has a route; from its first route on,
+every page of the context is followed from the moment Retest sets it up, and navigations are heard on the context, so a
+popup's first document is known even when it comes before Playwright tells of the popup. A document with no address of
+its own (`about:blank`, `srcdoc`) counts as made up when the document that wrote it does, a popup's first one when its
+opener's does. A document at an address a route answered with a document earlier in the context counts as made up too:
+WebKit gives such a document again from its cache after `unroute`, with an answer that looks like the server's. So does
+one Retest cannot tell, which committed before its answer or with none Retest saw. A move within a document keeps its
+standing. Lane B6 refuses a secret where such a document can read the field (R1); a real page that runs a script a
+made-up response served is not refused.
 
 The proxy is a context option: its server, and the bypass rules joined with commas. Playwright's loopback rule holds
 (C-080): a loopback address goes through the proxy unless the bypass rules name a loopback host. A proxy's user name
@@ -231,6 +239,36 @@ so a line of the worker is recorded once however many pages of the context, popu
 argument, never `jsonValue()` or `getProperties()`; an object Chromium or WebKit shortened in its preview is `(cut)`, and
 Firefox writes an object as `JSHandle@object`. No header is read but the content type, no body, and no HAR. The scope
 each capture names is `playwrightScope` in `network-records.ts`.
+
+## Waits set up before their action (lane D4)
+
+The page declares `waitsForEvents`, so the runner takes a wait for a dialog, a popup, a file picker or a download that
+`page.waitForEvent()` set up before its action (C-032). Nothing of the arming changes: lane B3's `armDialog`, `armPopup`
+and the file pickers and downloads arm the page synchronously as the request arrives, before the test's next command,
+and a popup wait takes only a window that input sent after it began let through. On Retest's own drivers the runner
+refuses such a wait by name.
+
+## Browsers and targets (lane D5)
+
+A page's context takes the settings a target gives by Playwright's names: `locale`, `timezoneId`, `geolocation`,
+`permissions`, `colorScheme`, `reducedMotion`, `forcedColors`, `screen`, `offline`, `serviceWorkers` and
+`httpCredentials`. The runner reads each secret they name for the page being opened, and the page's context gets the
+value straight from it (R1). HTTP credentials always go with Playwright's `origin`, one origin the secret may go to, so
+no other site that asks gets them; Playwright's `send` reaches only its own API requests and is never set. Every setting
+holds on all three engines, as measured on Playwright 1.65.1. A permission the engine does not know fails the page and
+names it. `serviceWorkers: 'block'` is Playwright's: a page's registration answers with nothing,
+and Playwright writes a warning to the page's console, which the console record keeps.
+
+A page with no viewport of its own keeps Playwright's default, 1280 by 720, shown or not. A device by name is Playwright's,
+with the screen size its table gives, which its type leaves out. `setViewportSize` changes the width and height of the
+open page and nothing else. A saved state reads IndexedDB with the rest, each record's parts kept as the JSON text
+Playwright gave, and gives it back to a new context; an origin with no database keeps no `indexedDB` part. A Chrome or
+Edge target starts through Playwright's channel, and a browser that is not installed says how to install it, with the
+Playwright release the driver runs.
+
+Never asked for: `extraHTTPHeaders`, which Playwright sends to every site a page asks; `clientCertificates`, which
+Playwright serves through a proxy of its own that makes the browser accept every site's certificate; `recordHar`,
+`recordVideo` and a trace. The config refuses each by name.
 
 ## Electron (lane B8)
 

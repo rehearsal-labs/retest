@@ -49,6 +49,7 @@ import { screenshotRequestProblem } from '../protocol/screenshot.ts'
 import { scrollProblem } from '../protocol/scroll-delta.ts'
 import { describeExit } from '../shared/process-exit.ts'
 import { bounded } from './bounded.ts'
+import { eventWaitRefused } from './event-waits.ts'
 import { cleanedLook, pageFields, ServedObservations } from './observations.ts'
 import { isOurs } from './outcome.ts'
 import { PageNavigations } from './page-navigations.ts'
@@ -637,6 +638,7 @@ export class RunningTest {
     }
     if (command.kind === 'close') return this.#popups.close(message.app, message.location, () => page.execute(command, timeoutMs, stop.signal, commandToken))
     if (command.kind === 'observeScreenshot') return this.#takePicture(message, command, timeoutMs, stop.signal)
+    if (command.kind === 'setViewportSize') return resizeViewport(message.app, page, command, { timeoutMs, signal: stop.signal })
     if (command.kind === 'swipe' || command.kind === 'nativeKeyboard' || command.kind === 'nativeAlert') return page instanceof NativePageAdapter ? page.execute(command, timeoutMs, stop.signal) : { ok: false, failure: failure('unsupported', `${command.kind} needs a native app session.`) }
     if (command.kind === 'goto') {
       // A link from an inbox opens only once its origin is one it may open on; the page is given the address alone.
@@ -1140,6 +1142,12 @@ export class RunningTest {
     const answer = (sent: FilesAnswer): void => process.send({ type: 'files-result', id, answer: sent.ok ? sent : { ok: false, failure: this.#options.redactor?.redactFailure(sent.failure) ?? sent.failure } })
     const refusal = this.#report === undefined ? this.#revocation : failure('usage', 'No test is running, so Retest waited for nothing.')
     if (refusal !== undefined) return answer({ ok: false, failure: withLocation(refusal, location) })
+    // A wait set up before its action is the Playwright driver's; Retest's own drivers refuse it by name (C-032).
+    if (request.kind !== 'saved' && request.waitForEvent === true && this.#options.pages.get(request.app)?.waitsForEvents !== true) {
+      const refused = withLocation(eventWaitRefused(request.kind === 'chooser' ? 'filechooser' : 'download'), location)
+      this.#observed.push(refused)
+      return answer({ ok: false, failure: refused })
+    }
     if (files === undefined) {
       const unkept = withLocation(failure('unsupported', 'This run keeps no files, so Retest waited for nothing.'), location)
       this.#observed.push(unkept)
@@ -1148,7 +1156,7 @@ export class RunningTest {
     const stop = new AbortController()
     this.#filesRequests.set(id, stop)
     const timeoutMs = this.#deadline === undefined ? message.timeoutMs : smallestBudget(message.timeoutMs, this.#deadline.remainingMs)
-    const budget = { timeoutMs, signal: stop.signal, stepId: message.stepId, location }
+    const budget = { timeoutMs, signal: stop.signal, stepId: message.stepId, location, waitForEvent: request.kind !== 'saved' && request.waitForEvent === true }
     const waiting = request.kind === 'chooser' ? files.chooser(request.app, budget) : request.kind === 'download' ? files.download(request.app, budget) : files.saved(request.download, budget)
     const broken = (error: unknown): FilesAnswer => ({ ok: false, failure: failure('session_lost', `The browser call failed: ${errorMessage(error)}`) })
     void waiting.then(undefined, broken).then((settled) => {
@@ -1312,6 +1320,17 @@ function stampOf(stepId: string | undefined, location: SourceLocation | undefine
 function openedDocument(result: Extract<CommandResult, { url: string }>): PageDocument {
   const title = result.page?.title
   return title === undefined ? { url: result.url } : { url: result.url, title }
+}
+
+// A page changes its viewport's size only on a driver that can: the Playwright driver's pages. A native app has no
+// viewport, and a page of Retest's own drivers keeps the size it opened with, so each says so by name and sends nothing.
+function resizeViewport(app: string, page: OwnedPage, command: Extract<PageCommand, { kind: 'setViewportSize' }>, call: { timeoutMs: number; signal: AbortSignal }): Promise<CommandResult> {
+  const size = { width: command.width, height: command.height }
+  if (page.setViewportSize !== undefined) return page.setViewportSize(size, call.timeoutMs, call.signal)
+  const message = page instanceof NativePageAdapter
+    ? `${app} is a native app, which has no viewport to resize, so Retest sent nothing.`
+    : `Could not run ${describeCommand(command)}: Retest's own drivers keep the size a page opened with. Run on the Playwright driver with RETEST_DRIVER=playwright, or give the target a viewport.`
+  return Promise.resolve({ ok: false, failure: { class: 'unsupported', message, details: { capability: 'setViewportSize', inputSent: false } } })
 }
 
 // What the test process's own checks refuse, which the parent refuses again before the page sees the command.

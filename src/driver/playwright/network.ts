@@ -3,29 +3,43 @@ import type { RouteRefusal, RouteRemoval } from '../../browser/routes.ts'
 import type { DiagnosticCollection, DiagnosticSink } from '../../diagnostics/observations.ts'
 import type { CommandResult } from '../../protocol/commands.ts'
 import type { Failure } from '../../protocol/failures.ts'
-import type { RouteAnswerRecord, RoutePattern } from '../../protocol/routes.ts'
-import type { Browser, BrowserContext, BrowserContextOptions, Frame, Page } from './library.ts'
+import type { RouteAnswerRecord, RoutePattern, RouteScope } from '../../protocol/routes.ts'
+import type { Browser, BrowserContext, BrowserContextOptions, Frame, Page, Request } from './library.ts'
 import type { MadeUpReader } from './network-documents.ts'
+import type { RouteMark } from './network-routes.ts'
 import type { PageSession } from './session.ts'
 import { BrowserError } from '../../browser/browser-error.ts'
 import { withoutCredentials } from '../../protocol/url.ts'
 import { Call } from './call.ts'
 import { connectionEnded, failureFromPlaywright } from './errors.ts'
-import { documentsOf } from './network-documents.ts'
+import { documentsOf, frameOf } from './network-documents.ts'
 import { PlaywrightRecords } from './network-records.ts'
-import { PageRoutes } from './network-routes.ts'
+import { RouteTable } from './network-routes.ts'
 
 // Lane B4, the network: made-up responses (routes), the proxy, and the console and network records, on Chromium,
 // Firefox and WebKit. Each page's routes and records are kept here, by the Playwright page, and reached through the page
 // class. network-routes.ts answers the routes and keeps which documents a route served; network-records.ts collects the
-// records from Playwright's events.
+// records from Playwright's events. Lane D4 adds the routes of a browser context, which answer every page of it, its
+// popups' first documents included (C-042), and Playwright's own pattern rules (C-041, network-patterns.ts).
 //
 // The proxy is a setting of the page's own browser context, so every request of the page and of its frames and workers
 // goes through it, and Retest never signs in to one: a proxy's user name and password are never passed. Playwright's
 // loopback rule holds (C-080): on Chromium, a loopback address goes through the proxy unless `bypass` names one.
 
 /** The routes of each page, made with its first change. */
-const pageRoutes = new WeakMap<Page, PageRoutes>()
+const pageRoutes = new WeakMap<Page, RouteTable>()
+
+/** The routes of each browser context, made with their first change. */
+const contextRoutes = new WeakMap<BrowserContext, ContextRoutes>()
+
+/**
+ * A browser context's routes, once it has had one: the table, and who hears of a request its route's answer the browser
+ * refused, by the page each listens for, the first page set up first.
+ */
+type ContextRoutes = {
+  readonly table: RouteTable
+  readonly listeners: { readonly page: Page; readonly listener: (refusal: RouteRefusal) => void }[]
+}
 
 const changeCommand = 'change the routes'
 
@@ -104,9 +118,25 @@ export function networkContextOptions(options: NewPageOptions): Pick<BrowserCont
  * from then on, before every route added earlier, within `timeoutMs`. Sends no input.
  */
 export function addRoute(session: PageSession, pattern: RoutePattern, answer: RouteAnswerRecord, timeoutMs: number): Promise<RequestResult> {
-  const refused = routeRefusal(session, answer)
+  return addRouteIn(session, 'page', pattern, answer, timeoutMs)
+}
+
+/**
+ * `page.route()` or `context.route()`: adds a route of the page, or of its browser context, which answers every request
+ * there whose address `pattern` matches by Playwright's rules with `answer` from then on, before every route added
+ * earlier there, and a page's before its context's, within `timeoutMs`. Sends no input. A route of the context answers
+ * every page of it, its popups' first documents included, and Playwright then answers no request of the context from the
+ * browser's cache, as it does for any context that routes.
+ */
+export function addRouteIn(session: PageSession, scope: RouteScope, pattern: RoutePattern, answer: RouteAnswerRecord, timeoutMs: number): Promise<RequestResult> {
+  const refused = routeRefusal(session, answer, scope)
   if (refused !== undefined) return Promise.resolve({ ok: false, failure: refused })
-  return changeRoutes(session, timeoutMs, (routes, bound) => routes.add(pattern, answer, bound))
+  return changeRoutes(session, timeoutMs, (bound) => {
+    // The context's documents are followed from before its first route holds a request, so none a route served goes
+    // unmarked (network-documents.ts).
+    documentsOf(session.context, session.onListenerError).routed()
+    return tableOf(session, scope).add(pattern, answer, bound)
+  })
 }
 
 // The statuses a browser follows to the address a `Location` header names.
@@ -119,36 +149,62 @@ const redirectStatuses: ReadonlySet<number> = new Set([301, 302, 303, 307, 308])
  *
  * @example routeRefusal(webKitSession, { status: 302, headers: { location: '/next' } })?.class // 'unsupported'
  */
-export function routeRefusal(session: Pick<PageSession, 'engine'>, answer: RouteAnswerRecord): Failure | undefined {
+export function routeRefusal(session: Pick<PageSession, 'engine'>, answer: RouteAnswerRecord, scope: RouteScope = 'page'): Failure | undefined {
   if (session.engine !== 'webkit' || 'abort' in answer || !redirectStatuses.has(answer.status ?? 200)) return undefined
   if (!Object.keys(answer.headers ?? {}).some((name) => name.toLowerCase() === 'location')) return undefined
   return {
     class: 'unsupported',
-    message: `page.route() cannot answer with a redirect on WebKit: Playwright's WebKit never follows a made-up ${answer.status} and leaves the request waiting. Answer with the page the redirect leads to, or run this test on Chromium or Firefox.`,
+    message: `${scope}.route() cannot answer with a redirect on WebKit: Playwright's WebKit never follows a made-up ${answer.status} and leaves the request waiting. Answer with the page the redirect leads to, or run this test on Chromium or Firefox.`,
     details: { capability: 'routes', driver: 'playwright', engine: 'webkit' },
   }
 }
 
 /** `page.unroute()`: takes away every route added with `pattern`, within `timeoutMs`, and says how many went. */
 export function removeRoute(session: PageSession, pattern: RoutePattern, timeoutMs: number): Promise<RouteRemoval> {
-  return changeRoutes(session, timeoutMs, (routes, bound) => routes.remove(pattern, bound))
+  return removeRoutesIn(session, 'page', pattern, timeoutMs)
 }
 
-/** Tells of each request a route matched whose answer the browser refused, which the page failed in its place. */
+/**
+ * `unroute()` or `unrouteAll()` of the page or of its browser context: takes away every route there added with
+ * `pattern`, or every one when `pattern` is undefined, within `timeoutMs`, and says how many went.
+ */
+export function removeRoutesIn(session: PageSession, scope: RouteScope, pattern: RoutePattern | undefined, timeoutMs: number): Promise<RouteRemoval> {
+  return changeRoutes(session, timeoutMs, (bound) => tableOf(session, scope).remove(pattern, bound))
+}
+
+/**
+ * Tells of each request of the page a route matched whose answer the browser refused, which the page failed in its
+ * place: a route of the page, or of its context. A request of its context whose page Playwright cannot name is told to
+ * the context's first page that listens.
+ */
 export function onRouteRefused(session: PageSession, listener: (refusal: RouteRefusal) => void): () => void {
-  return routesOf(session).onRefused(listener)
+  const stopPage = (pageRoutes.get(session.page) ?? pageTable(session)).onRefused(({ refusal }) => listener(refusal))
+  const context = contextOf(session)
+  const entry = { page: session.page, listener }
+  context.listeners.push(entry)
+  return () => {
+    stopPage()
+    const index = context.listeners.indexOf(entry)
+    if (index !== -1) context.listeners.splice(index, 1)
+  }
 }
 
 /**
  * The check lane B6 reads, as `PageSession.madeUpReader`, before it types a secret (R1, D117): the first document that
- * can read a field in the frame `field` and that a made-up response served, or that Retest cannot tell from one
- * (network-documents.ts). Undefined in a context that never had a route. The page is followed from this call on, so its
- * documents are known from its creation once its context has a route.
+ * can read a field in the frame `field` and that a made-up response served, a route of a page or of the context, or
+ * that Retest cannot tell from one (network-documents.ts). Undefined in a context that never had a route. The page is
+ * followed from this call on, as it is set up, so its documents are known from its creation once its context has a
+ * route, a popup's first document included.
  */
-export function madeUpReaderOf(page: Page, onListenerError: (error: unknown) => void): (field: Frame | undefined) => Promise<MadeUpReader | undefined> {
-  const documents = documentsOf(page.context(), onListenerError)
-  documents.follow(page)
-  return (field) => documents.readerOf(page, field)
+export function madeUpReaderOf(session: Pick<PageSession, 'page' | 'context' | 'onListenerError'>): (field: Frame | undefined) => Promise<MadeUpReader | undefined> {
+  const documents = documentsOf(session.context, session.onListenerError)
+  documents.follow(session.page)
+  return (field) => documents.readerOf(session.page, field)
+}
+
+// What a route did to a request: a route of its page first, as Playwright asks them first, then one of its context.
+function markOf(page: Page, context: BrowserContext, request: Request): RouteMark | undefined {
+  return pageRoutes.get(page)?.markOf(request) ?? contextRoutes.get(context)?.table.markOf(request)
 }
 
 /**
@@ -159,8 +215,8 @@ export function madeUpReaderOf(page: Page, onListenerError: (error: unknown) => 
 export function collectDiagnostics(session: PageSession, sink: DiagnosticSink, _timeoutMs: number): Promise<DiagnosticCollection> {
   const lost = session.lost()
   if (lost !== undefined) return Promise.reject(new BrowserError(connectionEnded('collect diagnostics', false, lost)))
-  // The page's routes may come after capture starts, so each hop asks for them as it ends.
-  return Promise.resolve(new PlaywrightRecords({ session, sink, markOf: (request) => pageRoutes.get(session.page)?.markOf(request) }))
+  // The routes may come after capture starts, so each hop asks for them as it ends.
+  return Promise.resolve(new PlaywrightRecords({ session, sink, markOf: (request) => markOf(session.page, session.context, request) }))
 }
 
 // The errors each engine gives a navigation its proxy failed, rather than the site. WebKit names the proxy on Linux; on
@@ -212,22 +268,49 @@ function proxyFailure(proxy: ProxyOptions, url: string, errorText: string): Fail
   }
 }
 
-function routesOf(session: PageSession): PageRoutes {
-  const known = pageRoutes.get(session.page)
-  if (known !== undefined) return known
-  const made = new PageRoutes(session.page, session.onListenerError)
+function tableOf(session: PageSession, scope: RouteScope): RouteTable {
+  return scope === 'page' ? (pageRoutes.get(session.page) ?? pageTable(session)) : contextOf(session).table
+}
+
+function pageTable(session: PageSession): RouteTable {
+  const made = new RouteTable({ interceptor: session.page, scope: 'page', baseUrl: session.baseUrl, onListenerError: session.onListenerError, onAnswered: servedTo(session) })
   pageRoutes.set(session.page, made)
+  return made
+}
+
+// A table tells the context's documents of each request a route answered with a response, the fact behind every made-up
+// document (network-documents.ts).
+function servedTo(session: PageSession): (request: Request, mark: RouteMark) => void {
+  const documents = documentsOf(session.context, session.onListenerError)
+  return (request, mark) => {
+    if (mark.status !== undefined) documents.served(request, mark.route)
+  }
+}
+
+// A context's routes, made the first time a page of it asks. A refused answer is told to the page that made the request.
+function contextOf(session: PageSession): ContextRoutes {
+  const known = contextRoutes.get(session.context)
+  if (known !== undefined) return known
+  const listeners: ContextRoutes['listeners'] = []
+  const table = new RouteTable({ interceptor: session.context, scope: 'context', baseUrl: session.baseUrl, onListenerError: session.onListenerError, onAnswered: servedTo(session) })
+  table.onRefused(({ refusal, request }) => {
+    const page = frameOf(request)?.page()
+    const told = listeners.filter((each) => each.page === page)
+    for (const { listener } of told.length === 0 ? listeners.slice(0, 1) : told) listener(refusal)
+  })
+  const made = { table, listeners }
+  contextRoutes.set(session.context, made)
   return made
 }
 
 // A change to the routes is no command of the test's page: it sends no input, waits for no element, and a page that is
 // gone answers as for a look.
-async function changeRoutes<T extends RequestResult | RouteRemoval>(session: PageSession, timeoutMs: number, change: (routes: PageRoutes, bound: <V>(work: Promise<V>) => Promise<V>) => Promise<T>): Promise<T | { ok: false; failure: Failure }> {
+async function changeRoutes<T extends RequestResult | RouteRemoval>(session: PageSession, timeoutMs: number, change: (bound: <V>(work: Promise<V>) => Promise<V>) => Promise<T>): Promise<T | { ok: false; failure: Failure }> {
   const lost = session.lost()
   if (lost !== undefined) return { ok: false, failure: connectionEnded(changeCommand, false, lost) }
   const call = new Call({ timeoutMs })
   try {
-    return await change(routesOf(session), (work) => call.within(work))
+    return await change((work) => call.within(work))
   } catch (error) {
     return { ok: false, failure: failureFromPlaywright(error, { command: changeCommand, timeoutMs, inputSent: false, lost: session.lost() }) }
   }

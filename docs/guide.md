@@ -145,7 +145,7 @@ The first line names the package in full, since npx runs a package the project d
 - `retest.config.ts`, with the block that registers its types;
 - `tests/example.retest.ts`;
 - `tests/tsconfig.json`, which extends the project's own `tsconfig.json` when there is one and lets `tsc` pass what Retest loads and refuse what it does not; see [TypeScript and imports](#typescript-and-imports);
-- `.github/workflows/retest.yml`, only with `--ci github`;
+- `.github/workflows/retest.yml`, only with `--ci github`. It installs the browser the config runs on, with the system libraries it needs, through Playwright's installer: `npx playwright@1.65.1 install --with-deps chromium`, or `chrome`, `msedge`, `firefox` or `webkit`. When `init` leaves a config as it was, the step installs Playwright's builds of every engine;
 - `package.json`, which it creates for ES modules when there is none: the `test:e2e` and `typecheck:e2e` scripts, and `@rehearsal-labs/retest`, `typescript` and `@types/node` in `devDependencies`, each one only when neither `dependencies` nor `devDependencies` lists it;
 - `.retest/` in `.gitignore`.
 
@@ -155,7 +155,7 @@ Retest is added at the caret of the version that runs `init`, such as `^0.5.2`; 
 
 When it adds a package, `init` then runs the project's install with its package manager, which prints its own output: `npm install`, `pnpm install`, `yarn install` or `bun install`. The package manager is the one `packageManager` in `package.json` names, else the one whose lock file is in the folder, else the one that started `init`, such as `pnpm dlx`, else npm. If the install fails, `init` exits with code 2 and says which command to run yourself; the files it wrote stay. `--install` runs the install even when no package was added.
 
-It asks questions only at a terminal where no coding agent is detected. Each question has a flag: `--app name=url`, `--start "command"`, `--browser chromium|chrome|edge`, and `--install` or `--no-install` for the install, which is asked last and is yes unless you say no. `--yes` takes the default for every question without a flag, so it installs. Where `init` asks nothing and `--yes` is not given, a question without a flag gets no answer: the install does not run, and the next steps start with its command. The default browser is the first one installed where Retest looks: Chrome, then Edge, then Chromium from `RETEST_CHROMIUM`.
+It asks questions only at a terminal where no coding agent is detected. Each question has a flag: `--app name=url`, `--start "command"`, `--browser chromium|chrome|edge|firefox|webkit`, and `--install` or `--no-install` for the install, which is asked last and is yes unless you say no. `--yes` takes the default for every question without a flag, so it installs. Where `init` asks nothing and `--yes` is not given, a question without a flag gets no answer: the install does not run, and the next steps start with its command. The default browser is the first one installed where Retest looks: Chrome, then Edge, then Chromium from `RETEST_CHROMIUM`. Firefox and WebKit run on the Playwright driver; choosing one adds a note with the command that installs it.
 
 A project that does not say `"type": "module"` in `package.json` gets a note: add it, or Node guesses each test file's module format and warns that it did.
 
@@ -245,8 +245,11 @@ A target is a browser to run in:
 - `chromium({ headlessShell?, executablePath?, headless?, emulate? })` runs Chrome's headless shell when it runs headless, and Chrome for Testing when it runs shown or says `headlessShell: false`: the builds `retest install chromium` installs, or those `RETEST_HEADLESS_SHELL` and `RETEST_CHROMIUM` name. With `executablePath`, it runs the browser there.
 - `chrome({ channel?, headless?, emulate? })` runs Google Chrome. `channel` is `stable`, the default, or `beta`, `dev` or `canary`.
 - `edge({ channel?, headless?, emulate? })` runs Microsoft Edge the same way.
+- `firefox({ headless?, emulate? })` and `webkit({ headless?, emulate? })` run Firefox and WebKit, as described [below](#webkit).
 
-Each of them also takes `proxy`, described [below](#proxy).
+Each of them also takes `proxy`, described [below](#proxy), and, on the Playwright driver, the [browser context settings](#browser-context-settings).
+
+On the Playwright driver (`RETEST_DRIVER=playwright`), Chrome and Edge start through Playwright's channels, where each installs: `chrome`, `chrome-beta`, `chrome-dev` and `chrome-canary`, and `msedge`, `msedge-beta`, `msedge-dev` and `msedge-canary`. A channel that is not installed fails the test's setup and says how to install it: `npx playwright@1.65.1 install chrome-beta` for the stable and beta channels of either and Edge's dev channel, and Google's or Microsoft's own download for the rest. Edge's canary channel has no Linux build. Firefox and WebKit are Playwright's own builds, on every system: `npx playwright@1.65.1 install firefox webkit`. WebKit is the engine as Playwright builds it, not a browser of Apple's.
 
 [The next section](#chromes-headless-shell) says what the headless shell is and how it differs from Chrome.
 
@@ -618,7 +621,7 @@ How many times a test runs depends on the targets of its apps:
 
 Each run of a test is a variant, such as `desktop=chromium`. Its key is its `app=target` pairs, sorted and joined with commas. A result is unique by its test id and its variant key.
 
-`--base-url url` replaces the default app's base URL, and `--base-url app=url` a named app's. That is how CI points the tests at a preview deployment. `--browser` is milestone 1's mode, and is a usage error beside a config.
+`--base-url url` replaces the default app's base URL, and `--base-url app=url` a named app's. That is how CI points the tests at a preview deployment. `--browser` is milestone 1's mode, and is a usage error beside a config. It takes `chromium`, `firefox` or `webkit`, which runs a target of that engine as a config's would, or the path of a Chromium or Chrome, which runs that program. Write a program named `chromium` in the folder as `./chromium`.
 
 ### Emulation
 
@@ -627,11 +630,61 @@ Each run of a test is a variant, such as `desktop=chromium`. Its key is its `app
 - A name from the built-in table: `'Pixel 9'`, `'Galaxy S24'`, `'iPhone 17'` or `'iPad Pro 11'`. Each gives a viewport, a pixel ratio, `isMobile`, a touch screen and a user agent. An Android device's user agent names the running browser's own major version. The sizes come from published specifications and were not measured on the devices.
 - An object: `{ viewport: { width, height }, deviceScaleFactor, touch, isMobile?, userAgent? }`. `isMobile` defaults to false. Without `userAgent`, the browser keeps its own.
 
+On the Playwright driver, `emulate` takes the name of any of Playwright's devices, such as `'Pixel 7'` or `'iPhone 15 landscape'`, with Playwright's viewport, pixel ratio, touch screen, mobile layout, user agent and the screen size `window.screen` reads. The four names of Retest's own table are Playwright's devices there too, so three of them change size, as a person who knows Playwright expects:
+
+| Name | Retest's own drivers | Playwright driver |
+| --- | --- | --- |
+| `'Pixel 9'` | 412 by 923 at 2.625 | 360 by 732 at 3, screen 360 by 808 |
+| `'Galaxy S24'` | 360 by 780 at 3 | 360 by 780 at 3 |
+| `'iPhone 17'` | 402 by 874 at 3 | 402 by 681 at 3, screen 402 by 874 |
+| `'iPad Pro 11'` | 834 by 1210 at 2 | 834 by 1194 at 2 |
+
+The user agents are Playwright's too, written for the browser each device ships with. A name Playwright does not know is refused before anything runs, with the nearest name Playwright has. Retest's own drivers know only the four names of their table, and refuse any other before anything runs.
+
+A target with neither `viewport` nor `emulate` keeps the browser's own window on Retest's own drivers, such as 780 by 437 on Linux. On the Playwright driver it gets Playwright's default, 1280 by 720, on every engine, shown or not. A screenshot baseline taken without a viewport therefore changes once.
+
+`page.setViewportSize({ width, height })` changes the viewport of the open page, as Playwright's does, and is recorded as a step. Only the width and height change: a pixel ratio, a touch screen or a phone's layout stays as the page opened with, and a test that asks for one is refused, since only a new page takes it. Retest's own drivers refuse it by name and send nothing.
+
 `viewport: { width, height }` on a target sizes its pages and nothing else, as in `chromium({ viewport: { width: 1280, height: 720 } })`. It is the same as `emulate: { viewport: { width, height }, deviceScaleFactor: 1, touch: false }`: no touch screen, a pixel ratio of 1, and the browser's own user agent. A target takes `viewport` or `emulate`, not both; a config with both is refused before anything runs. A native app takes neither.
 
 An emulated target is marked "emulated" in every event, result and report, a target with a viewport included. A named device sends no user-agent client hints, so the page sees only the device's user agent.
 
 On a touch screen, `click()` is sent as a tap and recorded as a tap.
+
+### Browser context settings
+
+On the Playwright driver (`RETEST_DRIVER=playwright`), a browser target takes the settings of Playwright's browser contexts by their Playwright names. Each test's page gets a new context with them:
+
+```ts
+web: chrome({
+  baseUrl,
+  locale: 'de-DE',
+  timezoneId: 'Europe/Berlin',
+  geolocation: { latitude: 52.52, longitude: 13.4 },
+  permissions: ['geolocation'],
+  colorScheme: 'dark',
+  httpCredentials: { username: 'staging', password: { secret: 'stagingPassword' } },
+}),
+```
+
+- `locale` is a language tag, which `navigator.language`, `Intl` and the `Accept-Language` header use.
+- `timezoneId` is a time zone such as `Europe/Berlin`.
+- `geolocation: { latitude, longitude, accuracy? }` is the place the page reads. The page reads it only with the `geolocation` permission. On Firefox the page gets the place without asking, and `navigator.permissions`, asked before the page reads its place, still answers `prompt` for it.
+- `permissions` lists what the page is allowed, such as `geolocation` or `notifications`. A name the engine does not know fails the test's setup and names it.
+- `colorScheme` is `light`, `dark` or `no-preference`; `reducedMotion` is `reduce` or `no-preference`; `forcedColors` is `active` or `none`.
+- `screen: { width, height }` is the size `window.screen` reads.
+- `offline: true` starts the page with no network.
+- `serviceWorkers: 'block'` keeps service workers from registering. As Playwright does it, the page's registration answers with nothing, and Playwright writes a warning to the page's console, which the console record keeps.
+- `httpCredentials: { username, password, origin? }` answers a site that asks for a user name and password. `password` is always a secret, by its name in `secrets`, and `username` is text or a secret. The test's process never sees either value. They go to one origin and no other: `origin`, or the app's base URL's origin when it is left out. A secret goes there only when it may be typed there, so the origin is one of the test's apps' base URLs or one `secretOrigins` lists for the secret; any other fails the test's setup and says which origins it may go to.
+
+Retest's own drivers refuse each of these settings by name: the test's setup fails before anything starts, and the message says to run on the Playwright driver.
+
+Some of Playwright's options are refused by name in every config, with the reason:
+
+- `recordHar`, `recordVideo`, `tracesDir`, `tracing` and `trace`: each writes what a test typed, a secret among it, into a file Retest does not redact (R1). Retest keeps its own record of every step and request, and records video itself with `recording`.
+- `ignoreHTTPSErrors`: Retest never ignores certificate errors (R1).
+- `extraHTTPHeaders`: Playwright sends them to every site a page asks, and a secret may go only to the sites the config lets it go to (R1). Not built yet.
+- `clientCertificates`: Playwright answers with a client certificate through a proxy of its own that makes the browser accept every site's certificate, and Retest never ignores certificate errors (R1). Not built yet.
 
 ### Starting the app server
 
@@ -780,6 +833,7 @@ test('shows the account', { state: 'signed-in' }, async ({ page }) => {
 - A test with `state` gets a new context with the state restored before its body runs. A test without it starts signed out.
 - A setup that fails makes every test that needs it `not_run`, with the setup's failure as the reason.
 - A state no setup saves is a collection error. When you run only some files, Retest looks for a missing setup in the other `.retest.ts` files under the root, in path order, and runs only the setups the chosen tests need. The report says so, as in "ran setup signed-in from tests/sign-in.retest.ts for tests/roles.retest.ts".
+- On the Playwright driver the state keeps each origin's IndexedDB too, as Playwright reads it, so an app that keeps its sign-in there, as Firebase does, starts signed in. Retest's own drivers save cookies and `localStorage` alone.
 - The saved state is a file in `<run>/states/` while the run goes on. It holds session cookies, so Retest deletes it when the run ends, even after Ctrl+C. Only a run killed outright, with SIGKILL or with `taskkill /F` on Windows, leaves it behind. Events say a state was saved or restored, never what it holds.
 - The file is readable by this user only, on Windows as on macOS and Linux.
 - `sessionStorage` is not saved.
@@ -1106,6 +1160,43 @@ A dialog nothing waited for is answered by Retest at once, so the page stays usa
 - When the test fails, each popup still open gets a failure screenshot of its own, named by its app. Retest closes every popup as the test ends, before the page that opened it.
 - A popup is not recorded, and its console and network are not captured: those cover the pages the test began with. Its diagnostics are `unavailable`, "popups are not captured". In a run that records its app, it has a recording that never began, whose gap says the same, so the attempt's evidence is partial, never complete.
 - A test that is stopped or ends stops its waits for a dialog or a popup. A popup that opens after that is closed, and is no page of the test.
+
+#### Waiting before the action: `page.waitForEvent()`
+
+On the Playwright driver (`RETEST_DRIVER=playwright`), a test can start waiting for a dialog, a popup, a file picker or a download before the action that opens it, as Playwright's `page.waitForEvent()` does:
+
+```ts
+// A dialog: start the click, take the dialog, answer it, then let the click end.
+const shown = page.waitForEvent('dialog')
+const deleting = page.getByRole('button', { name: 'Delete' }).click()
+const dialog = await shown
+await dialog.accept()
+await deleting
+
+// A popup, a file picker or a download: wait, act, then take it.
+const opened = page.waitForEvent('popup')
+await page.getByRole('link', { name: 'Terms' }).click()
+const terms = await opened
+
+const [help] = await Promise.all([page.waitForEvent('popup'), page.getByRole('button', { name: 'Open help' }).click()])
+const picking = page.waitForEvent('filechooser')
+await page.getByRole('button', { name: 'Upload' }).click()
+await (await picking).setFiles('./fixtures/report.pdf')
+const downloading = page.waitForEvent('download')
+await page.getByRole('link', { name: 'Export CSV' }).click()
+const download = await downloading
+```
+
+- It takes `'dialog'`, `'popup'`, `'filechooser'` or `'download'`, and gives what `page.dialog()`, `page.popup()`, `page.fileChooser()` and `page.download()` give. Any other of Playwright's page events fails `unsupported` by name: they come with raw Playwright access.
+- Retest arms the page the moment the wait is set up. The wait holds no app, so the action after it is no second command, and `Promise.all` with the action works.
+- The wait lasts the action budget, or a shorter `{ timeout }`, from the moment it is set up. No dialog, page, picker or download in that time fails `timeout`.
+- A dialog holds the page, so the click that opened it is still running when the wait gives the dialog. Start the click without awaiting it, answer the dialog, then await the click. `dialog.accept()` and `dialog.dismiss()` resolve once the action that was running is over too. Awaiting the click first waits for the dialog the test holds, and the click fails `timeout`, naming the dialog.
+- A wait the test never awaits fails `not_awaited`: "page.waitForEvent('dialog') on line 7 was never awaited. Add await before it."
+- It takes no predicate, as a function or as `{ predicate }`, and fails `usage` with rule R6 for one: the next one the page opens is handed over, and a check on the page decides the test.
+- A wait for one thing is no wait for another. A dialog or a file picker nothing waited for fails the action that opened it, as above (R8), whatever else the test waits for.
+- `page.on()`, `page.once()` and `page.off()` fail `unsupported` with rule R8: a listener in the test's process could answer a dialog or a file picker with no failure. They come with raw Playwright access.
+
+On Retest's own drivers, `page.waitForEvent()` fails `unsupported` by name, and says which wrapping form to write instead: "page.waitForEvent('dialog') runs on the Playwright driver, and this page runs on Retest's own driver. Wrap the action that opens it instead: page.dialog(() => button.click())."
 
 Each dialog that closed writes a `dialog` event: its kind in `dialog`, its text in `message`, cut to 300 code units, `answer` (`accepted` or `dismissed`), and `by`, `test` or `retest`. A prompt accepted with text adds `typed`, the count of its characters, never the text. Opening a popup writes `popup.opened`: `session` names the page that opened it, `popup` the popup's app, `popupSessionId` its session, and `url` and `title` its first page. A first page that sends the browser on before its title can be read has no title. `inspect --test` and the HTML report show both among the steps, and name the app of every row in a test that was given a popup, so a popup's steps read as its own.
 
@@ -1755,6 +1846,31 @@ In the diagnostics, a response a route gave, or a request it refused, is recorde
 
 On Firefox and WebKit, `page.route()` and `page.unroute()` fail `unsupported`, naming the engine. On an Electron app's page they are a type error, and its window refuses them by name. Routes were run on Chrome on macOS.
 
+### Routes on the Playwright driver
+
+On the Playwright driver (`RETEST_DRIVER=playwright`), routes follow Playwright's rules on Chromium, Firefox and WebKit, and a page's browser context takes routes too:
+
+```ts
+await page.route('/api/tasks', { contentType: 'application/json', body: '[]' }) // read against the app's base URL
+await page.route('**/api/{tasks,users}', { status: 404 })
+await page.route(new URLPattern({ pathname: '/api/tasks/:id' }), { status: 404 })
+await page.context().route('/terms', { contentType: 'text/html', body: '<h1>Terms</h1>' }) // answers popups too
+await page.unrouteAll()
+await page.context().unrouteAll()
+```
+
+- A glob follows Playwright's rules: `*` matches any run without a `/`, `**` any run, `**/` after a `/` nothing or whole path segments, `{a,b}` either word, and `\` makes the next character itself. A glob that starts with neither `*` nor a scheme is read against the app's base URL, so `/api/tasks` matches only that address and `?` marks its query. An empty glob matches every request. A glob with its braces out of order fails `usage`.
+- A `URLPattern` is matched by its parts, case and all. It crosses to the browser's process as its parts, so an `ignoreCase` given when it was made is not carried. `unroute()` takes away a route whose pattern has the same parts.
+- `status` is any whole number. A status the browser will not take fails the request in the route's place, as above.
+- `page.context().route()` answers every page of the app's browser context: the page, and every popup it and its popups open, the popup's first document included. A page's own routes answer only that page and its frames, never a popup, which has routes of its own. A request both match is answered by the page's route. Within each, a later route answers before an earlier one.
+- `page.unrouteAll()` and `page.context().unrouteAll()` take every route of the page or of the context away. With none, they pass. They take Playwright's `behavior`, which changes nothing: Retest's routes answer with data, so no handler of theirs is still running when they go.
+- A secret is never typed into a document a route served, of the page or of its context, a popup's first document included (R1). The fill fails `not_actionable`: "Could not fill getByLabel('Password') with {{password}}: the page shows a made-up response, and Retest never types {{password}} into one. Retest did not type it."
+- While any page of a context has a route of the context, Playwright answers none of the context's requests from the browser's cache, as it does for any context that routes.
+- Each change writes a `route` event, with `scope: 'context'` for a route of the context, and `operation: 'removeAll'` for `unrouteAll()`, which takes no pattern. The report writes `context.route('/terms') answers 200, text/html, 14 bytes` and `context.unrouteAll() removed 1 route`.
+- In the diagnostics, a hop a route of the context answered or refused adds `routeScope: 'context'` beside `mocked` and `route`, and the HTML report's network section writes "mocked by context.route('/terms')". A popup's own requests are not captured, as before.
+
+On Retest's own drivers, nothing of this changes: a glob is a whole address, `status` runs from 200 to 599, and a popup shares the routes of the page that opened it. `page.context().route()`, `unrouteAll()` and a `URLPattern` fail `unsupported` by name there: "context.route() runs on the Playwright driver, and this page runs on Retest's own driver. Use page.route() on each page instead." The checks a glob and a status get there now come from Retest's process that drives the browser, after the call is made, with the same class and words as before.
+
 ## Native diagnostics and screenshot checks
 
 The internal native collectors use an owned app's stdout and an explicitly declared network metadata file. They do not subscribe to the machine's logs. TaskPhone's stdout comes through the launch proxy's pipe in `simctl launch --console`; TaskDesk's stdout comes through the pipe its launcher opened. A line names its test, attempt, app, session, owned pid and source (`simctl-stdout` or `macos-stdout`). Text is redacted and bounded before persistence. Native lines retain `consoleType: 'stdout'` and `origin: 'native'`; they supply no JavaScript exception or console-error classification.
@@ -1833,7 +1949,7 @@ A test declared with `test.skip` counts as chosen but does not run. A run whose 
 - `--allow-only` runs the tests marked only when `CI` is set, which otherwise refuses them.
 - `--update-screenshots` writes every [screenshot baseline](#screenshots) the run's checks compare against, from the picture each settled on, and passes those checks. The reports say how many baselines it wrote.
 - `--fail-on-warnings` makes the run exit 2 when a test passed with a warning, such as a test that checked nothing on the page. Without it, such a run exits 0 and prints the warnings. See [Passes, failures and warnings](#passes-failures-and-warnings).
-- `--headed` shows every browser window. Nobody has run it yet.
+- `--headed` shows every browser window. On the Playwright driver Retest's suite runs one shown test on each engine, on Linux, macOS and Windows. On Linux a shown browser needs a display: run Retest under `xvfb-run`, or set `DISPLAY` to one.
 - `--agent` and `--no-agent`. Retest prints the short agent report when `CLAUDECODE`, `CODEX_THREAD_ID`, `CODEX_SANDBOX`, `CURSOR_AGENT`, `GEMINI_CLI`, `AGENT` or `AI_AGENT` is set, unless you pick `--reporter` or `--no-agent`.
 
 The human report labels each variant, as in `phone=pixel (emulated)`, and ends with a line for each target when there is more than one. A failure card's rerun command names the test by `file:line` and its variant by `--target`. On Windows, a card's commands are quoted for PowerShell and Git Bash, with the one exception [Windows](#windows) names.
