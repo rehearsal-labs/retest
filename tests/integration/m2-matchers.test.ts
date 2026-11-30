@@ -10,6 +10,9 @@ import { drivenByPlaywright } from './engines.ts'
 // D77 (C-001): Playwright's role finder also finds the Delete button inside `inert`, so the page has two on the
 // Playwright driver, where Retest's own drivers count one.
 const deleteButtons = drivenByPlaywright() ? 2 : 1
+// C-003, filled: Playwright's label finder also finds the button whose aria-label is Email, so on the Playwright driver
+// the field is the first of the two.
+const emailField = drivenByPlaywright() ? "page.getByLabel('Email').first()" : "page.getByLabel('Email')"
 
 function matcherTests(baseUrl: string): string {
   return `import { expect, test } from '@rehearsal-labs/retest'
@@ -27,7 +30,7 @@ test('locator matchers pass', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Delete' })).toHaveCount(${deleteButtons})
   await expect(page.getByRole('listitem')).toHaveCount(120)
   await expect(page.getByRole('button', { name: 'tree', exact: false })).toHaveText(['one', 'two', 'three'])
-  await expect(page.getByLabel('Email')).toHaveValue('email by label for')
+  await expect(${emailField}).toHaveValue('email by label for')
 })
 
 test('value matchers pass', async () => {
@@ -55,7 +58,7 @@ test('toHaveText with a list fails on another order', async ({ page }) => {
 
 test('toHaveValue fails on another value', async ({ page }) => {
   await page.goto('/locators')
-  await expect(page.getByLabel('Email')).toHaveValue('email in lower case')
+  await expect(${emailField}).toHaveValue('email in lower case')
 })
 
 test('toEqual fails on a nested difference', async () => {
@@ -127,7 +130,7 @@ test('each matcher passes and fails correctly, poll never repeats an action, and
     return [found.status, found.failure?.class ?? null]
   }
   for (const name of ['locator matchers pass', 'value matchers pass', 'expect.poll reads again until the value matches, and never repeats the action before it']) {
-    assert.deepEqual(outcome(name), ['passed', null], name)
+    assert.deepEqual(outcome(name), ['passed', null], `${name}: ${testNamed(run, name).failure?.message ?? ''}`)
   }
   const failures: [string, string, string, string][] = [
     ['toBeHidden fails on a visible element', 'toBeHidden', 'hidden', ''],

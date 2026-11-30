@@ -373,7 +373,7 @@ class GuardedRun {
       const seen = await this.#verdict(armed.documentId)
       const outside = around === undefined ? undefined : await ask(this.#session.page, { op: 'verdict', documentId: around }, this.#graceMs())
       const strays = needsStrays(seen, arming.action) ? await this.#straysElsewhere() : undefined
-      const judged = takenAroundFrame(judge(seen, arming, strays), seen, outside)
+      const judged = takenAroundFrame(judge(seen, arming, strays), seen, outside, arming.action)
       for (const verdict of [seen, outside]) {
         if (verdict?.status !== 'seen') continue
         stoppedEvents += verdict.stopped
@@ -617,12 +617,15 @@ export function judge(seen: Verdict, arming: Judging, strayElsewhere: Stray | un
  * A try whose frame heard nothing of it, and whose press or move the page's own guard stopped on an element the page
  * put over the frame, may go again, as a press another element of the frame's own document took may.
  *
- * @example takenAroundFrame({ kind: 'failed', failure }, seenInFrame, seenInPage).kind // 'again'
+ * @example takenAroundFrame({ kind: 'failed', failure }, seenInFrame, seenInPage, 'click').kind // 'again'
  */
-export function takenAroundFrame(judged: Judged, seen: Verdict, outside: Verdict | undefined): Judged {
+export function takenAroundFrame(judged: Judged, seen: Verdict, outside: Verdict | undefined, action: GuardedAction): Judged {
   if (judged.kind !== 'failed' || outside?.status !== 'seen' || outside.intercepted === null) return judged
-  if (outside.pressesStopped === 0 && outside.movesStopped === 0) return judged
-  if (seen.status === 'seen' && (seen.pressesReached > 0 || seen.pressesStopped > 0 || seen.partial !== null || seen.moveReached)) return judged
+  // A hover is judged by its move, a click or a tap by its press: the mouse can reach the frame and bring up the cover
+  // that then takes the press.
+  const hover = action === 'hover'
+  if (hover ? outside.movesStopped === 0 : outside.pressesStopped === 0) return judged
+  if (seen.status === 'seen' && (hover ? seen.moveReached || seen.movesStopped > 0 : seen.pressesReached > 0 || seen.pressesStopped > 0 || seen.partial !== null)) return judged
   return { kind: 'again', landedOn: outside.intercepted.by, event: outside.intercepted.event }
 }
 
