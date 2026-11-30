@@ -1,7 +1,7 @@
 import type { NativeLook } from '../native/assertions.ts'
 import { textCheckNote, unsupportedCheck } from '../native/assertions.ts'
 import { describeElement } from '../native/locators.ts'
-import { isLayoutCheck, isPageCheck, isScreenshotCheck, locatorCheck } from '../protocol/locator-checks.ts'
+import { checkRecordProblem, isLayoutCheck, isPageCheck, isScreenshotCheck, locatorCheck } from '../protocol/locator-checks.ts'
 import { NativePageAdapter } from './native-pool.ts'
 import type { OwnedPage, PageNavigation, ResolvedInputFiles } from '../browser/contract.ts'
 import type { EvaluationRequests } from '../evaluation/attempt.ts'
@@ -12,7 +12,8 @@ import type { CheckRecord } from '../protocol/locator-checks.ts'
 import type { LocatorRecipe, TextMatch } from '../protocol/locator.ts'
 import type { InboxCodeRef, InboxLinkRef, InboxRequest } from '../protocol/inbox.ts'
 import type { FilesAnswer } from '../protocol/files.ts'
-import type { ChildMessage, ParentMessage } from '../protocol/messages.ts'
+import type { CheckAnswer, ChildMessage, ParentMessage } from '../protocol/messages.ts'
+import type { CheckOutcome, LookCommand } from '../assertions/check-loop.ts'
 import type { SecretRef } from '../protocol/secret.ts'
 import type { Timeouts } from '../protocol/timeouts.ts'
 import type { Variant } from '../protocol/variant.ts'
@@ -27,6 +28,8 @@ import type { PopupRegistry } from './popups.ts'
 import type { FillResolution, SecretFill } from './secrets.ts'
 import type { AttemptFiles } from './files.ts'
 import type { ProcessEvent, TestFileMessage, TestFileProcess } from './test-file-process.ts'
+import { hostTime } from '../api/run-time.ts'
+import { checkShapeProblem, runCheck } from '../assertions/check-loop.ts'
 import { refusedAnswer } from '../evaluation/attempt.ts'
 import { commandLocators, describeCommand, isNavigationKind } from '../protocol/commands.ts'
 import { Deadline, elapsedMs, monotonicClock, smallestBudget } from '../protocol/deadline.ts'
@@ -39,7 +42,7 @@ import { noFramesInApp } from '../browser/frames.ts'
 import { parseKey } from '../protocol/keys.ts'
 import { codePlaceholderName, linkName } from '../protocol/inbox.ts'
 import { formatLine } from '../protocol/location.ts'
-import { locatorProblem, locatorSteps } from '../protocol/locator.ts'
+import { describeLocator, locatorProblem, locatorSteps } from '../protocol/locator.ts'
 import { observedRecord } from '../protocol/observation-record.ts'
 import { selectCommandProblem } from '../protocol/option-choices.ts'
 import { screenshotRequestProblem } from '../protocol/screenshot.ts'
@@ -158,6 +161,9 @@ export type BodyReport = {
 }
 
 type CommandMessage = Extract<ChildMessage, { type: 'command' }>
+type CheckMessage = Extract<ChildMessage, { type: 'check' }>
+/** A check the parent is making: the app it looks at, the check as the test wrote it, and where. */
+type Checking = { app: string; label: string; location: SourceLocation | undefined }
 type AssertionRecord = Extract<EventBody, { type: 'assertion.passed' | 'assertion.failed' }>
 /** A look the browser was lost during, or while its check waited for the next: its app and the loss it fails with. */
 type LostLook = { app: string; failure: Failure }
@@ -196,6 +202,8 @@ type InFlight = {
   pageAnswer: CommandResult | undefined
   answered: boolean
   reported: boolean
+  /** Takes the answer to a look the parent sent for its own check, which never goes to the test process. */
+  respond: ((result: CommandResult) => void) | undefined
 }
 
 // What a test file can do about a file picker nobody waited for, which the picker's failure ends with.
@@ -232,6 +240,10 @@ export class RunningTest {
   readonly #inFlight = new Map<number, InFlight>()
   /** The AI checks running, by the id the test process gave each. */
   readonly #evaluating = new Map<number, Evaluating>()
+  /** The checks of the page the parent is making, by the id the test process gave each. */
+  readonly #checking = new Map<number, Checking>()
+  /** How many looks the parent has sent for its own checks; each takes an id no test process sends. */
+  #ownLooks = 0
   /** The inbox reads running, by the id the test process gave each, each stopped by its controller. */
   readonly #inboxReads = new Map<number, AbortController>()
   /** The test's JavaScript dialogs, and the pages its pages opened, which it was given as pages of its own, by app. */
@@ -460,6 +472,8 @@ export class RunningTest {
         return this.#command(message)
       case 'event':
         return this.#childEvent(message.event)
+      case 'check':
+        return this.#check(message)
       case 'evaluate':
         return this.#evaluate(message)
       case 'inbox':
@@ -479,19 +493,21 @@ export class RunningTest {
     }
   }
 
-  #command(message: CommandMessage): void {
+  // `respond` takes the answer to a look the parent sent for its own check; without it the answer goes to the process.
+  #command(message: CommandMessage, respond?: (result: CommandResult) => void): void {
     if (!this.#isOwn(message)) return this.#violation('sent a command for an inactive test attempt')
     if (this.#deadline?.reached === true) this.#runOutOfTime()
     const refusal = this.#report === undefined ? this.#revocation : failure('usage', 'No test is running, so Retest sent nothing to the page.')
     if (refusal !== undefined) {
       if (this.#report === undefined) this.#noteStoppedLook(message)
-      return this.#send(message.id, { ok: false, failure: withLocation(refusal, message.location) })
+      return this.#reply(message.id, { ok: false, failure: withLocation(refusal, message.location) }, respond)
     }
     const page = this.#options.pages.get(message.app) ?? this.#popupPages.get(message.app)
+    if (page === undefined && respond !== undefined) return respond({ ok: false, failure: withLocation(failure('usage', `The page of ${message.app} is gone, so Retest could not look at it.`), message.location) })
     if (page === undefined) return this.#violation(`sent a command for the app ${JSON.stringify(message.app)}, which this test does not use`)
-    if (this.#inFlight.has(message.id) || this.#evaluating.has(message.id) || this.#inboxReads.has(message.id)) return this.#violation(`sent command ${message.id} again while the first was still running`)
+    if (this.#inFlight.has(message.id) || this.#evaluating.has(message.id) || this.#inboxReads.has(message.id) || this.#checking.has(message.id)) return this.#violation(`sent command ${message.id} again while the first was still running`)
     const running = this.#busyWith(message.app, isLook(message.command))
-    if (running !== undefined) return this.#refuseConcurrent(message, running)
+    if (running !== undefined) return this.#refuseConcurrent(message, running, respond)
     // Only a check's look waits for its assertion after a loss: a plain read reports nothing, so nothing is waited for.
     if (isLook(message.command)) {
       if (message.command.check === true) this.#looking = message
@@ -521,6 +537,7 @@ export class RunningTest {
       pageAnswer: undefined,
       answered: false,
       reported: false,
+      respond,
     }
     this.#inFlight.set(message.id, entry)
     void this.#execute(entry, timeoutMs).finally(() => entry.done.resolve())
@@ -538,18 +555,21 @@ export class RunningTest {
     for (const evaluating of this.#evaluating.values()) {
       if (evaluating.apps.includes(app)) return { label: 'test.evaluate()', location: evaluating.location }
     }
+    for (const checking of this.#checking.values()) {
+      if (checking.app === app) return { label: checking.label, location: checking.location }
+    }
     return undefined
   }
 
   // The test file's own lanes never send such a command, so one that arrives came from a process that skipped them. It
   // goes nowhere near the page, and its refusal is the parent's own failure, which fails the test whatever the process
   // claims; an action's refusal is its failed event. What already runs goes on.
-  #refuseConcurrent(message: CommandMessage, running: Busy): void {
+  #refuseConcurrent(message: CommandMessage, running: Busy, respond?: (result: CommandResult) => void): void {
     const { app, command, location } = message
     const refused = concurrentFailure(`sent ${describeCommand(command)} to ${app}`, running, location, 'Retest did not send it')
     this.#observed.push(refused)
     if (!isLook(command)) this.#writeAction(message, { ok: false, failure: refused }, this.#documentFields(app), { durationMs: 0 })
-    this.#send(message.id, { ok: false, failure: refused })
+    this.#reply(message.id, { ok: false, failure: refused }, respond)
   }
 
   // A passed command's answer is written after every navigation that came before the command. A goto's, and a
@@ -705,10 +725,24 @@ export class RunningTest {
     return navigationKinds.has(command.kind) ? timeouts.navigation : timeouts.action
   }
 
+  // A look of the parent's own check is answered to that check even once the test is over, so the check always ends, but
+  // then it is no longer served: nothing is written of it after the test's end.
   #answer(entry: InFlight, result: CommandResult): void {
-    if (entry.answered || this.#report !== undefined) return
+    if (entry.answered) return
+    if (this.#report !== undefined) {
+      if (entry.respond === undefined) return
+      entry.answered = true
+      return entry.respond(this.#redacted(result))
+    }
     entry.answered = true
-    this.#options.process.send({ type: 'command-result', id: entry.message.id, result: this.#serve(entry, this.#redacted(result), entry.page instanceof NativePageAdapter && result.ok && result.kind === 'observe' ? entry.page.lookFor(result.observation) : undefined) })
+    const served = this.#serve(entry, this.#redacted(result), entry.page instanceof NativePageAdapter && result.ok && result.kind === 'observe' ? entry.page.lookFor(result.observation) : undefined)
+    if (entry.respond !== undefined) return entry.respond(served)
+    this.#options.process.send({ type: 'command-result', id: entry.message.id, result: served })
+  }
+
+  #reply(id: number, result: CommandResult, respond: ((result: CommandResult) => void) | undefined): void {
+    if (respond !== undefined) return respond(this.#redacted(result))
+    this.#send(id, result)
   }
 
   #send(id: number, result: CommandResult): void {
@@ -802,10 +836,83 @@ export class RunningTest {
   #childEvent(event: ChildEvent): void {
     if (!this.#isOwn(event)) return this.#violation(`sent ${event.type} for an inactive test attempt`)
     if (event.type !== 'assertion.passed' && event.type !== 'assertion.failed') return this.#options.emit(event, 'child')
+    this.#writeAssertion(event, false)
+  }
+
+  // The parent makes each check of the page itself: it looks, judges each look and looks again until the check passes or
+  // its time runs out, as the test file's process once did, writes the assertion as its own, and answers how it ended.
+  // The process only says what to check and for how long. A check holds its app as a look does, so no action runs there
+  // until it ends, and its time is cut to what the test has left.
+  #check(message: CheckMessage): void {
+    if (!this.#isOwn(message)) return this.#violation('sent a check for an inactive test attempt')
+    const { id, app, check, locator, location } = message
+    if (this.#checking.has(id) || this.#inFlight.has(id) || this.#evaluating.has(id) || this.#inboxReads.has(id)) return this.#violation(`sent check ${id} again while the first was still running`)
+    if (!this.#options.pages.has(app) && !this.#popupPages.has(app)) return this.#violation(`sent a check for the app ${JSON.stringify(app)}, which this test does not use`)
+    const problem = checkRecordProblem(check) ?? checkShapeProblem(check, locator)
+    if (problem !== undefined) return this.#violation(`sent a check Retest cannot make: ${problem}`)
+    if (this.#deadline?.reached === true) this.#runOutOfTime()
+    const refusal = this.#report === undefined ? this.#revocation : failure('usage', 'No test is running, so Retest checked nothing.')
+    if (refusal !== undefined) return this.#answerCheck(id, { ok: false, failure: withLocation(refusal, location) })
+    const label = `expect(${locator === undefined ? 'page' : describeLocator(locator)}).${check.matcher}()`
+    const running = this.#busyWith(app, true)
+    if (running !== undefined) {
+      const refused = concurrentFailure(`asked for ${label} on ${app}`, running, location, 'Retest did not make it')
+      this.#observed.push(refused)
+      return this.#answerCheck(id, { ok: false, failure: refused })
+    }
+    this.#checking.set(id, { app, label, location })
+    const deadline = this.#deadline
+    const timeoutMs = deadline === undefined ? message.timeoutMs : smallestBudget(message.timeoutMs, deadline.remainingMs)
+    const { testId, attemptId } = this.#options
+    const request = { testId, attemptId, stepId: message.stepId, app, check, locator, timeoutMs, location, soft: message.soft === true }
+    void runCheck(request, { look: (command, lookMs) => this.#look(message, command, lookMs), time: hostTime }).then(
+      (outcome) => this.#settleCheck(message, outcome),
+      (error: unknown) => {
+        this.#checking.delete(id)
+        const broken = failure('test_error', `Retest could not make the check ${label}: ${errorMessage(error)}`, location)
+        if (this.#report !== undefined) return
+        this.#observed.push(broken)
+        this.#answerCheck(id, { ok: false, failure: broken })
+      },
+    )
+  }
+
+  // One look of the parent's own check, sent as the test process's looks are, under an id no process sends, and answered
+  // to the check alone.
+  #look(check: CheckMessage, command: LookCommand, timeoutMs: number): Promise<CommandResult> {
+    const { promise, resolve } = Promise.withResolvers<CommandResult>()
+    this.#ownLooks++
+    const { testId, attemptId, app, location, stepId } = check
+    this.#command({ type: 'command', testId, attemptId, id: -this.#ownLooks, app, command, timeoutMs, ...(location === undefined ? {} : { location }), ...(stepId === undefined ? {} : { stepId }) }, resolve)
+    return promise
+  }
+
+  // A check that ended is written as the parent judged it, and the process hears how it ended: a pass, or the parent's own
+  // failure, which may say more than the looks alone, as when the browser was lost while it looked. Only a failure that is
+  // still the check's own verdict keeps `expect.soft`'s leave to go on.
+  #settleCheck(message: CheckMessage, { assertion, failure: problem, soft }: CheckOutcome): void {
+    this.#checking.delete(message.id)
+    if (this.#report !== undefined) return
+    const written = this.#writeAssertion(assertion, true)
+    if (written === undefined) return
+    if (written.type === 'assertion.passed') return this.#answerCheck(message.id, { ok: true })
+    const shown = this.#options.redactor?.redactFailure(written.failure) ?? written.failure
+    this.#answerCheck(message.id, { ok: false, failure: shown, ...(soft && written.failure.class === problem?.class ? { soft: true as const } : {}) })
+  }
+
+  #answerCheck(id: number, answer: CheckAnswer): void {
+    this.#options.process.send({ type: 'check-result', id, answer })
+  }
+
+  // An assertion the parent writes: one the test process sent, or one of the parent's own checks, whose failure the parent
+  // saw for itself and which is always the parent's record. It is judged on the look it names before it is written, and
+  // undefined is answered when the parent could not accept it, which ends the test.
+  #writeAssertion(event: Extract<ChildEvent, { type: 'assertion.passed' | 'assertion.failed' }>, own: boolean): AssertionRecord | undefined {
     // An assertion that names no app looks at the test's first one, as milestone 1's single page. One that names an app
     // the test does not have names a session that never existed.
     if (event.session !== undefined && !this.#options.pages.has(event.session) && !this.#popupPages.has(event.session)) {
-      return this.#violation(`sent ${event.type} for the app ${JSON.stringify(event.session)}, which this test does not use`)
+      this.#violation(`sent ${event.type} for the app ${JSON.stringify(event.session)}, which this test does not use`)
+      return undefined
     }
     const [firstApp] = this.#options.pages.keys()
     const app = event.session ?? firstApp
@@ -829,15 +936,21 @@ export class RunningTest {
     // What a picture showed and the files a comparison left are the parent's to write, never the process's to claim.
     const { screenshot: _claimedScreenshot, attachments: _claimedAttachments, ...sent } = assertion
     const judged = this.#observations.judge(sent, { app, ...looked })
-    if (!judged.ok) return this.#violation(judged.problem)
-    const { event: recorded, origin, seen } = this.#settlePicture(this.#parentVerdict(judged.event, { app, check: event.check, nativeFailure }), event.check)
+    if (!judged.ok) {
+      this.#violation(judged.problem)
+      return undefined
+    }
+    const verdict = this.#settlePicture(this.#parentVerdict(judged.event, { app, check: event.check, nativeFailure }), event.check)
+    const { event: recorded, seen } = verdict
+    const origin = own ? 'parent' : verdict.origin
     // A class the parent did not see, and that would make the test ours rather than the app's, stays the process's claim.
-    if (recorded.type === 'assertion.failed' && (seen || !isOurs(recorded.failure))) this.#observed.push(recorded.failure)
+    if (recorded.type === 'assertion.failed' && (own || seen || !isOurs(recorded.failure))) this.#observed.push(recorded.failure)
     this.#assertionsSeen++
     if (recorded.type === 'assertion.passed') this.#checks[recorded.judgedBy === 'parent' ? 'page' : 'value']++
     this.#looking = undefined
     this.#options.emit(recorded, origin)
     this.#checkReported?.resolve()
+    return recorded
   }
 
   // Whose failure leads a failed check, and whether the parent saw it for itself. A loss the parent saw while the check
