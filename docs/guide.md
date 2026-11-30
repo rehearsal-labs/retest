@@ -1985,14 +1985,14 @@ A coding agent fixes an app from a red test, and writes new tests, through three
 retest run tests/checkout.retest.ts:3 --keep    # the short trace; a failed test's screen stays open as s1
 retest session look s1                          # the address, the page as a tree of roles and names, what came since
 retest session look s1 --in 'region "Cookies"'  # one part of the page, named as a line of the look names it
-retest session try s1 "await expect(page.getByRole('alert')).toHaveText('Card declined')"
+retest session try s1 "await expect(page.getByRole('link', { name: 'Cart (3)' })).toBeVisible()"
 retest session open                             # a fresh screen on the config's default app, for writing a test
 retest session close s1
 ```
 
 - `run --keep` runs the test in a session holder of its own, a process that keeps the screen after the command exits. A second `run --keep` closes the screen the last one kept. The run's result is written before the screen is kept, so nothing a session does changes a verdict.
 - `look` reads the screen once. On the Playwright driver (`RETEST_DRIVER=playwright`) it lists what a person can act on and what announces itself, as Playwright's own snapshot names them, cut at sixty lines. A password field's value is never in it, and every value Retest knows as a secret is replaced by its name. On Retest's own drivers the look gives the address, the title, the dialogs and the records, and says the tree needs the Playwright driver.
-- `try` runs one line of test code on the screen, in a test file's process of its own, under every rule a test runs under: the runner judges each look, a secret is typed by name only, and no click is forced. The line sees the session's pages by their app names and as `page`, with `expect`, `secret` and `inbox`, and no variable of an earlier line. A line that passed is given back to keep in the test; one that failed never is, and exits 1. A passing try is not a pass: only a run decides.
+- `try` runs one line of test code on the screen, in a test file's process of its own, under every rule a test runs under: the runner judges each look, a secret is typed by name only, and no click is forced. The line sees the session's pages by their app names and as `page`, with `expect`, `secret` and `inbox`, and no variable of an earlier line. On a session opened to write a test, a line that passed is given back to keep in the test. On the screen a failed test kept, no line is: that screen shows the app as it fails, so a check that passes there checks the bug, and the test's checks stay as they are. A line that failed is never given back, and exits 1. A passing try is not a pass: only a run decides.
 - A session takes one call at a time, and a second gets `concurrent_commands`. One call needs no session id when one session is open. A session ends after 30 minutes with no call and after 2 hours.
 - `retest mcp` serves `run`, `open`, `look`, `try` and `close` as MCP tools over standard input and output, with the skill as its instructions. A request the client cancels stops its call. When its input ends, it closes the sessions it opened.
 - Retest names a next step as a call, such as `next: look s1`. In a terminal `run` is `retest run` and every other call `retest session <call>`; over MCP each is the tool of the same name.

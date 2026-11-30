@@ -23,10 +23,11 @@ Never change a check to get green. Do not edit, weaken, skip or delete a check, 
 
    `saw` is what the check found instead. `console` and `network` are the app's own errors, and often the cause. `rule` names a rule that refused a step: run `retest guide refused`.
 3. Look at the kept screen: `retest session look s1`. It prints the address, what a person can act on, any dialog, and new console errors and failed requests. Narrow it to one part with `--in`, naming the part as the look names it: `retest session look s1 --in 'region "Cookies"'`.
-4. Test an idea on that screen with one line, without a new run:
+4. Test an idea about the app on that screen with one line, without a new run. Ask the page something the trace does not say, such as whether the cart still holds what the order needs:
 
-       retest session try s1 "await expect(page.getByRole('alert')).toHaveText('Card declined')"
+       retest session try s1 "await expect(page.getByRole('link', { name: 'Cart (3)' })).toBeVisible()"
 
+   The kept screen shows the app as it fails, so a line that passes there tells you about the app, never what the test should check. Retest does not offer it for keeping.
 5. Fix the cause in the app's code. Here `cart.js:88` sends no total, so `POST /orders` fails.
 6. Run the same `retest run` again. It closes the screen the last run kept. Repeat from step 2 until the test is green.
 7. Close the screen: `retest session close s1`. With one session open, every session call may leave out its id.

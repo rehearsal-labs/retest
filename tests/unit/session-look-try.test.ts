@@ -48,7 +48,7 @@ describe('the words of a look and a try', () => {
     assert.ok(text.includes("           and 140 more. Look inside one part with in, such as in 'navigation'."), text.join('\n'))
   })
 
-  test('a try that passed gives the line back to keep, and its last line says only run decides', () => {
+  test('a try that passed on an opened session gives the line back to keep, and its last line says only run decides', () => {
     assert.deepEqual(answerText({ call: 'try', args: { line: passedTry.keep ?? '' } }, { ok: true, answer: passedTry }, now), { ok: true, text: passedTryText.join('\n') })
   })
 
@@ -185,10 +185,14 @@ async function looked(made: Kept): Promise<LookAnswer> {
 }
 
 describe('look and try on a screen a run kept', () => {
-  test('a check that holds passes and gives the line back as written; one that does not gives nothing to keep', async (t) => {
+  test('a check that holds passes, and is never offered for keeping, since the screen shows the app as it fails; one that does not hold gives nothing to keep', async (t) => {
     const made = await kept(t)
     const holds = await tried(made, "  await expect(page.getByTestId('saved-task')).toHaveText('Draft')  ")
-    assert.deepEqual([holds.status, holds.keep, holds.steps.map((step) => [step.label, step.outcome])], ['passed', "await expect(page.getByTestId('saved-task')).toHaveText('Draft')", [['expect testId "saved-task" toHaveText', 'passed']]])
+    assert.deepEqual([holds.status, holds.keep, holds.failingScreen, holds.steps.map((step) => [step.label, step.outcome])], ['passed', undefined, true, [['expect testId "saved-task" toHaveText', 'passed']]])
+    const held = answerText({ call: 'try', args: { line: 'x' } }, { ok: true, answer: holds }, now)
+    assert.equal(held.exitCode, undefined)
+    assert.doesNotMatch(held.text, /Keep this line/)
+    assert.match(held.text, /\nIt passed on the screen the failed test kept, which shows the app as it fails\.\nIt is not a line to keep\. Leave the test's checks as they are and fix the app\.\nA try is not a pass\. Only run decides whether the test passes\.$/)
     const fails = await tried(made, "await expect(page.getByTestId('saved-task')).toHaveText('Release checklist')")
     assert.deepEqual([fails.status, fails.keep, fails.failure?.class], ['failed', undefined, 'check_failed'])
     const words = answerText({ call: 'try', args: { line: 'x' } }, { ok: true, answer: fails }, now)

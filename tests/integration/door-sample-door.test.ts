@@ -19,8 +19,8 @@ import { drivenByPlaywright, engineUnderTest } from './engines.ts'
 import { filesHolding, textHolds } from './secret-search.ts'
 
 // The whole door on the lamp shop of examples/door-sample, each call a process of its own as a coding agent makes it:
-// the red test run with --keep keeps the checkout page; a look reads it; a try of a check of the alert passes and gives
-// the line back; a try that types a secret into a field shows nothing of its value, nor does the next look; close
+// the red test run with --keep keeps the checkout page; a look reads it; a try of a check of the alert, the symptom,
+// passes and is not offered for keeping, since that screen shows the app as it fails; a try that types a secret into a field shows nothing of its value, nor does the next look; close
 // leaves no browser. A second red test, which pays with the cookie banner open, keeps its page, and a try of its click
 // on "Pay now" is refused, naming the banner that covers the button. Then the same calls through `retest mcp`, whose
 // tools answer with the same text, and the server closes the screen it kept when its input ends.
@@ -320,7 +320,8 @@ test(`the lamp shop through the door: run --keep, look, try, close, from the com
     shown(t, `retest session try "${alertCheck}"`, checked.stdout)
     assert.equal(checked.code, 0, `${checked.stdout}\n${checked.stderr}`)
     assert.match(checked.stdout, /^The line passed in \d+\.\ds\.\n {2}expect alert toHaveText +passed\n/)
-    assert.ok(checked.stdout.endsWith(`Keep this line in the test:\n  ${alertCheck}\nA try is not a pass. Only run decides whether the test passes.\n`), 'the line comes back as written, and the last line says only a run decides')
+    assert.equal(checked.stdout.includes('Keep this line'), false, "a check of the symptom that passes on the failed test's screen is never offered for keeping")
+    assert.ok(checked.stdout.endsWith("\nIt passed on the screen the failed test kept, which shows the app as it fails.\nIt is not a line to keep. Leave the test's checks as they are and fix the app.\nA try is not a pass. Only run decides whether the test passes.\n"), 'it says the screen shows the app as it fails, and the last line says only a run decides')
     said['try check'] = checked.stdout
 
     const typed = await retest(shop, ['session', 'try', secretFill])
