@@ -421,7 +421,8 @@ export class SessionHolder {
     if (args.session === undefined && this.#sessions.size === 0 && this.#kept.size === 0 && running !== undefined) {
       running.controller.abort(failure('interrupted', 'Another command closed the session holder, so the run stopped.'))
       await running.done
-      const answer: CloseAnswer = { stoppedRun: running.test, holderEnding: this.#endsAfterClose() }
+      // Nothing is open, and the run kept nothing, so the holder ends once this answer has gone.
+      const answer: CloseAnswer = { stoppedRun: running.test, holderEnding: this.#sessions.size === 0 && this.#kept.size === 0 }
       return { ok: true, answer }
     }
     const which = this.#which(args.session)
