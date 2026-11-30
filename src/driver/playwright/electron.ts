@@ -31,6 +31,8 @@ import { isDialogType } from '../../protocol/dialogs.ts'
 import { errorMessage } from '../../protocol/failures.ts'
 import { parse, s } from '../../protocol/schema.ts'
 import { describeExit } from '../../shared/process-exit.ts'
+import { holdLaunch, prepareOwnedLaunch } from '../../shared/process-system.ts'
+import { notSupported, openingCapabilities, undeclared } from '../capabilities.ts'
 import { playwrightElectronCapabilities } from './capabilities.ts'
 import { registerMeasureEngine } from './capture-measure.ts'
 import { electronArguments, electronEnvironment, electronHold, fuseFile, readInspectFuse, releaseSource, withoutPlaywrightSignalHandlers } from './electron-launch.ts'
@@ -42,7 +44,8 @@ import { loadPlaywright, playwrightVersion } from './library.ts'
 import { contextEvents } from './page-events.ts'
 import { registerFilesFinder } from './page-events-files.ts'
 import { endGroup, groupAlive } from './runtime.ts'
-import { notSupported, openingCapabilities, undeclared } from '../capabilities.ts'
+import { playwrightState, stateRefusal } from './runtime-context.ts'
+import { watchGroup } from './runtime-watch.ts'
 
 // Lane B8, Electron (V2): an Electron app on Playwright's Electron support, `_electron.launch` with the app's own
 // binary, in place of Retest's own Chromium driver over a private debugging pipe. What Playwright leaves out when it is
@@ -64,6 +67,8 @@ const launchTimeoutMs = 30_000
 const giveBinary = process.platform === 'win32' ? "Give the Electron binary: electron.exe in Electron's own build." : 'Give the Electron binary, inside Electron.app on macOS: Electron.app/Contents/MacOS/Electron.'
 // Playwright keeps what the app printed while it started the app to itself, so the log begins after it.
 const outputStartNote = "Retest writes the app's own output from here on: what it printed while Playwright started it, Playwright keeps to itself"
+// How long the first window's document may take to load before the window becomes the test's page all the same.
+const firstLoadMs = 10_000
 
 /**
  * Launches an Electron app this run owns on the Playwright driver within `timeoutMs`, with the data folder the config
@@ -97,6 +102,9 @@ export async function launchElectron(options: ElectronLaunchOptions, timeoutMs: 
     await registerMeasureEngine()
     const library = await loadPlaywright()
     const hold = await electronHold()
+    // On Windows the runner is put in its job before the launch, so the app is born there and Windows ends it with the
+    // runner however the runner ends; on macOS and Linux this does nothing.
+    prepareOwnedLaunch()
     application = await withoutPlaywrightSignalHandlers(() =>
       library._electron.launch({
         executablePath: executable,
@@ -155,6 +163,16 @@ async function startApp(started: Started): Promise<ElectronRuntime> {
   const exited = processExit(child)
   let facts: MainFacts | undefined
   try {
+    // The app is held as a browser is (runtime.ts): on Windows in a job of its own, and on macOS and Linux by its process
+    // group, which a watcher ends should Retest be killed outright with the app open (runtime-watch.ts). The watcher
+    // stops once the app has ended by any other way. A launch that cannot be held fails, as a browser's does.
+    const problems = holdLaunch(child).capture()
+    if (problems.length > 0) throw new UnheldAppError(`Retest could not record the Electron app's processes, so it ended the app. ${problems.join(' ')}`)
+    if (child.pid !== undefined) {
+      const watcher = watchGroup(child.pid)
+      child.once('exit', () => watcher.stop())
+      if (child.exitCode !== null || child.signalCode !== null) watcher.stop()
+    }
     // Lane B6's guard on input is in every document of the app's windows, before the documents' own scripts.
     await within(installGuard(context), deadline.commandTimeoutMs, "Retest could not put its guard into the app's windows in time")
     const held = await within(application.evaluate(releaseApp), deadline.commandTimeoutMs, 'the app did not answer Retest')
@@ -174,7 +192,7 @@ async function startApp(started: Started): Promise<ElectronRuntime> {
     endApp(child.pid, facts?.pid)
     const gone = exited.then(() => waitForEnd(child.pid, facts?.pid, closeGraceMs)).then(() => releaseFolder(folder)).then(() => undefined)
     void gone.catch(() => undefined)
-    const message = error instanceof NotElectronError ? `${error.message} ${giveBinary}` : launchFailure(error, { executable, appPath: options.appPath, logFile: options.logFile, timeoutMs: deadline.budgetMs })
+    const message = error instanceof NotElectronError ? `${error.message} ${giveBinary}` : error instanceof UnheldAppError ? error.message : launchFailure(error, { executable, appPath: options.appPath, logFile: options.logFile, timeoutMs: deadline.budgetMs })
     throw new ElectronLaunchError(message, gone, [], { cause: error }, output.closed.then(() => undefined))
   }
 }
@@ -283,6 +301,7 @@ class PlaywrightElectronApp implements ElectronRuntime {
   readonly #shellPid: number | undefined
   readonly #first: Page
   readonly #windows: AppWindows
+  readonly #main: MainProcessWindows<Page>
   readonly #early: EarlyDialogs
   readonly #folder: DataFolder
   readonly #output: AppParts['output']
@@ -308,6 +327,7 @@ class PlaywrightElectronApp implements ElectronRuntime {
     this.#shellPid = parts.application.process().pid
     this.#first = parts.first
     this.#windows = parts.windows
+    this.#main = parts.main
     this.#early = parts.early
     this.#folder = parts.folder
     this.#output = parts.output
@@ -352,11 +372,15 @@ class PlaywrightElectronApp implements ElectronRuntime {
     if (lacking !== undefined) throw new BrowserError({ ...lacking, details: { ...lacking.details, app, target } })
     const refused = electronPageRefusal(options)
     if (refused !== undefined) throw new BrowserError({ class: 'unsupported', message: `The Electron app ${app} ${refused}`, details: { app, target } })
+    // A saved state is refused by name as a browser's context refuses it, before anything is restored.
+    const unrestorable = stateRefusal(options.storageState)
+    if (unrestorable !== undefined) throw new BrowserError(unrestorable)
     if (this.#pageGiven) throw new BrowserError({ class: 'setup_failed', message: `The first window of the Electron app ${app} is already a test's page.` })
     this.#pageGiven = true
     const deadline = new Deadline(timeoutMs)
     if (options.storageState !== undefined) await this.#restore(options.storageState, deadline)
     const downloadsRefused = options.downloads === undefined ? undefined : await this.#downloadsRefusal(deadline)
+    await this.#firstLoaded(deadline)
     const answered = this.#early.handOver(this.#first)
     const quit = (closeMs: number): Promise<void> => this.close(closeMs)
     return new ElectronWindowPage(this.#opened(this.#first, options.downloads), { app: this.#shared, first: { quit, answered, downloadsRefused } })
@@ -383,6 +407,7 @@ class PlaywrightElectronApp implements ElectronRuntime {
 
   async #close(timeoutMs: number): Promise<void> {
     this.#closeRequested = true
+    this.#windows.ending()
     const graceMs = Math.max(0, Math.min(closeGraceMs, timeoutMs - closeGraceMs))
     const quit = await settledWithin(this.#application.close(), graceMs)
     if (quit !== 'done') this.#endNow()
@@ -412,6 +437,9 @@ class PlaywrightElectronApp implements ElectronRuntime {
       downloads,
       note: (line) => this.#note(line),
       contextEvents: this.#events,
+      // R8's window part is not an Electron app's: a window a window's document opens with no input of Retest's behind
+      // it is the app's own, kept and recorded, and goes to a wait by the rule a main-process window follows.
+      unaskedWindows: { target: 'electron', keep: (popup) => void this.#main.offer(popup) },
     }
   }
 
@@ -445,7 +473,7 @@ class PlaywrightElectronApp implements ElectronRuntime {
   async #restore(state: StorageState, deadline: Deadline): Promise<void> {
     const { app, target } = this.#named
     try {
-      await within(this.#context.setStorageState({ cookies: state.cookies.map((cookie) => ({ ...cookie, sameSite: cookie.sameSite ?? 'Lax' })), origins: state.origins }), deadline.commandTimeoutMs, 'restoring the state took too long')
+      await within(this.#context.setStorageState(playwrightState(state)), deadline.commandTimeoutMs, 'restoring the state took too long')
     } catch (error) {
       const refused = notSupported(this.capabilities, {
         capability: 'savedState',
@@ -454,6 +482,19 @@ class PlaywrightElectronApp implements ElectronRuntime {
         details: { app, target },
       })
       throw new BrowserError(refused, { cause: error })
+    }
+  }
+
+  // Playwright gives the first window once its document has committed, which can be before the document's own scripts
+  // ran, so an alert it shows as it loads could open during the test's first command and fail it. Retest answers it as
+  // one shown at the app's start by waiting for the document's load first. A document still loading after `firstLoadMs`
+  // is handed over as it is, which the log says.
+  async #firstLoaded(deadline: Deadline): Promise<void> {
+    const timeout = Math.max(1, Math.min(firstLoadMs, deadline.remainingMs))
+    try {
+      await this.#first.waitForLoadState('load', { timeout })
+    } catch {
+      if (this.connected && !this.#first.isClosed()) this.#note(`the app's first window had not loaded its document within ${timeout} ms, and became the test's page as it was`)
     }
   }
 
@@ -500,6 +541,7 @@ class PlaywrightElectronApp implements ElectronRuntime {
 
   #lost(reason: string): void {
     if (this.#lostReason !== undefined) return
+    this.#windows.ending()
     this.#lostReason = this.#closeRequested ? 'Retest quit the Electron app' : reason
     this.#disconnects.emit(this.#lostReason)
   }
@@ -658,6 +700,11 @@ class NotElectronError extends Error {
   constructor(executable: string) {
     super(`${executable} started, but it is not Electron: its main process names no Electron or Chromium release.`)
   }
+}
+
+// A launch Retest could not hold, whose message is the launch's failure as it is.
+class UnheldAppError extends Error {
+  override readonly name = 'UnheldAppError'
 }
 
 type FailureContext = { readonly executable: string; readonly appPath: string; readonly logFile: string; readonly timeoutMs: number }

@@ -55,6 +55,9 @@ const titleReadMs = 1000
 // Why a window's capture is partial, whatever it heard: Playwright hears the windows, and neither the main process's
 // requests nor its console reach them (C-094), nor do the app's other windows reach this one's.
 const outsideWindows = "an Electron app's main process runs outside its windows, so its requests and its console messages are not captured, and neither are the app's other windows"
+// Why a window's capture is partial when the window already showed a page as it began, in the words of Retest's own
+// driver: the capture hears the window from then on, and what the page did before is not in it.
+const lateCapture = "the app's window was already showing its page when capture began, so what the page logged or loaded before then was not captured"
 
 /** One window of an Electron app on the Playwright driver. */
 export class ElectronWindowPage extends PlaywrightPage {
@@ -122,9 +125,9 @@ export class ElectronWindowPage extends PlaywrightPage {
   }
 
   /**
-   * Waits for the next window that belongs to this one: a window its document opens, judged as a browser's popup is,
-   * or a window the app's main process makes once an action reached the app after the wait began. The first of them
-   * is the test's, and the other wait stops.
+   * Waits for the next window that belongs to this one: a window its document opens on the back of a click, as a
+   * browser's popup, or a window made once an action reached the app after the wait began, by the app's main process or
+   * by a document with no input of Retest's behind it. The first of them is the test's, and the other wait stops.
    */
   override async armPopup(options: PopupWaitOptions): Promise<PopupArming> {
     const fromDocument = new AbortController()
@@ -155,12 +158,15 @@ export class ElectronWindowPage extends PlaywrightPage {
   }
 
   /**
-   * The window's console and network records, as a browser page's, always partial: what the app's main process logs and
-   * requests, and what its other windows do, happen outside this window, so `requireComplete` still fails on Electron.
+   * The window's console and network records, as a browser page's, always partial: a window that already showed a page
+   * did things before the capture began, and what the app's main process logs and requests, and what its other windows
+   * do, happen outside this window, which the scope says. So `requireComplete` still fails on Electron.
    */
   override async collectDiagnostics(sink: DiagnosticSink, timeoutMs: number): Promise<DiagnosticCollection> {
     const collection = await super.collectDiagnostics(sink, timeoutMs)
-    const startedLate = collection.startedLate === undefined ? outsideWindows : `${collection.startedLate}; ${outsideWindows}`
+    const url = this.#page.url()
+    const why = url !== '' && !url.startsWith('about:') ? lateCapture : outsideWindows
+    const startedLate = collection.startedLate === undefined ? why : `${collection.startedLate}; ${why}`
     return {
       scope: electronScope(collection.scope),
       startedLate,

@@ -232,6 +232,7 @@ The type check helps TypeScript callers only. Retest checks the same things agai
 | `timeouts` | Budgets that replace the defaults. `--timeouts` replaces these in turn |
 | `evaluation` | The AI judges, the default judge, their time and limits; see [AI checks](#ai-checks) |
 | `diagnostics` | Console and network capture, its strict and required policies and its limits; see [Console and network diagnostics](#console-and-network-diagnostics) |
+| `failOnWarnings` | `true` makes a run exit 2 when a test passed with a warning. `--fail-on-warnings` does the same; see [Passes, failures and warnings](#passes-failures-and-warnings) |
 
 Names of apps, targets, secrets, inboxes, tags, states and locks hold letters, digits, `_` and `-`, and start with a letter. A tag cannot be `and`, `or` or `not`. `executablePath`, `appPath` and `start.cwd` are relative to the config's folder. `baseUrl` and `start.ready` are http or https addresses. A key set to `undefined` counts as absent. An unknown key is an error.
 
@@ -1140,7 +1141,7 @@ On Firefox and WebKit, `dragTo` fails `unsupported`, naming the engine. An agent
 
 ### Matchers
 
-Locator matchers look again until they pass or the assertion budget runs out. They never repeat an action. Await them. The page tells Retest when its document changes, so a look follows a change as soon as 50 ms have passed since the previous look; without a change, looks come 50, 100 and 250 ms apart, then every 500 ms.
+Locator matchers look again until they pass or the assertion budget runs out. They never repeat an action. Await them. Retest's own process makes each check: the test file's process sends the matcher and its time, and Retest's process looks, judges each look, looks again and writes the result. The page tells Retest when its document changes, so a look follows a change as soon as 50 ms have passed since the previous look; without a change, looks come 50, 100 and 250 ms apart, then every 500 ms.
 
 - `toBeVisible()`: exactly one match, and it is visible.
 - `toBeHidden()`: nothing matches, or nothing that matches is visible.
@@ -1345,7 +1346,7 @@ Screenshots and recordings are not redacted: a page that shows a code shows it i
 
 ### Rules every test follows
 
-Await every action and assertion. An app takes one command at a time. A test fails when it makes no assertion, when work it started is still running as it returns, or when an assertion it did not await failed.
+Await every action and assertion. An app takes one command at a time. A test fails when work it started is still running as it returns, or when an assertion it did not await failed. A test that checked nothing on the page passes with a warning; see [Passes, failures and warnings](#passes-failures-and-warnings).
 
 Each test file runs in a process of its own, and each test gets new browser contexts and pages. Files run at the same time, up to `--workers` of them, in a few browsers for each target; the tests of one file run one after another. Module state is shared by the tests of one process. The process is not a sandbox for hostile test code.
 
@@ -1356,6 +1357,38 @@ Because tests in one process share it, code one test leaves behind can fail anot
 A test that runs out of time ends its file's process, because its code may still be running there. The command it was waiting on is stopped in the page: input not yet sent is never sent, and input already sent is not taken back. The file's remaining tests do not run. The next file runs in a new process. Retest never reruns a test.
 
 If a browser is lost, the page reports what happened to its command: `session_lost` when the input was never sent, and `outcome_unknown` when it was. Later tests on that browser do not run. Tests on the run's other browsers still do.
+
+### Passes, failures and warnings
+
+A test ends in one of three ways.
+
+- A clean pass. Every check passed, and at least one of them looked at the page: a matcher on a locator or on the page, which Retest's own process judges on what it read, or a [host check](#host-checks).
+- A clean fail. A check did not pass, or the test broke a rule: work it did not await, two commands sent to one app at once, or a promise handed to `expect()`. A failure is final. A warning never softens it, and a failed test gets no warning on top.
+- A pass with a warning. The test passed, but it proved nothing about the page, so Retest does not accept it as proof. This is rule R2, must-check.
+
+There are two warnings. A test with no check at all gets the first:
+
+```
+Warning: R2 must-check
+There are no checks in this test.
+Add an expect() on the page for what the person should see at the end.
+```
+
+A test whose checks never looked at the page gets the second. Its checks are only values, such as `expect(1).toBe(1)` or `expect.poll()`, only [AI checks](#ai-checks), or both. A value lives in the test's own process, and an AI check is a model's answer, so neither is Retest's own look at the page.
+
+```
+Warning: R2 must-check
+Nothing in this test checked the page.
+Add an expect() on the page for what the person should see at the end.
+```
+
+Retest decides this from what its own process wrote down. It never takes the test file's word that a test passed, or how many checks it made.
+
+The human report prints the warning under the test, and again in one block at the end, and counts warned tests apart, as in `Tests  3 passed · 1 passed with a warning`. The agent report, `inspect` and the HTML report show it too. In `result.json` and in the `test.finished` event, the test keeps the status `passed`, and its `failure` holds the warning: the class `no_assertions`, the three lines as its message, and `details.rule` set to `R2`. A passed test's `failure` is always a warning, and `testWarning(test)` from `@rehearsal-labs/retest/protocol` reads it.
+
+A run with warnings and no failure passes, with exit code 0. To stop such a run, pass `--fail-on-warnings`, or set `failOnWarnings: true` in the config or in `runFiles`. The run then exits 2 with a failure of its own, `no_assertions` with `details.rule` set to `R2`, and every test keeps its status.
+
+An advisory AI check that did not pass prints a warning of its own under its test. It changes nothing else, and `--fail-on-warnings` does not count it.
 
 ### TypeScript and imports
 
@@ -1460,7 +1493,7 @@ Once a required check has not passed, a failure comes first, then an undecided c
 
 | The check ends | Required | Advisory |
 | --- | --- | --- |
-| pass | Counts as the test's assertion | Nothing more |
+| pass | Counts as an assertion, but not as a check of the page | Nothing more |
 | fail | The test fails with `evaluation_failed`, exit 1, and the check counts as an assertion | A warning |
 | inconclusive | The test is `inconclusive`, with `evaluation_inconclusive`, exit 2 | A warning |
 | error | The test is `error`, with `evaluation_error`, exit 2 | A warning |
@@ -1470,7 +1503,7 @@ Once a required check has not passed, a failure comes first, then an undecided c
 - Error: no judge, a judge that could not be set up, as when its package or credential is missing, no answer in time, a limit reached, evidence the judge does not take, or an answer that breaks the contract. An answer breaks it with a criterion missing, repeated or unknown, any key the contract lacks, such as a self-reported confidence, a cited id Retest never supplied, a pass or fail that cites nothing, or a justification over 2000 characters.
 - A required check that does not pass throws, as a failed `expect` does. Catching the error changes nothing: Retest's process recorded the verdict and fails the test whatever the test does with the promise.
 - An earlier failure stays the test's failure. A later passing check clears nothing.
-- A test whose only checks are advisory makes no assertion, so it fails `no_assertions`.
+- An AI check never looks at the page for the test. A test whose only checks are AI checks, advisory or required, passes with the warning that nothing checked the page; see [Passes, failures and warnings](#passes-failures-and-warnings).
 - A check still running when its test ends, or when the run stops, ends `cancelled`. Retest stops waiting at once, aborts the request's signal and never reads an answer that comes later. A check stopped before it is sent spends no call. Stopping cannot prove the provider stopped working on a request already sent.
 
 ### What the judge receives
@@ -1799,6 +1832,7 @@ A test declared with `test.skip` counts as chosen but does not run. A run whose 
 - `--browsers <n>` sets how many browsers a target's tests are spread over, each worker keeping to one. The default is one browser for each worker that has a file to run. A target that runs a share of the run's tests, as each target of a matrix does, gets that share of the browsers, at least one, and never more than the files that use it. One browser serves all its pages from a single process, which two workers already saturate; the human report says how many a target has, as in `started web=chromium  Chrome 154 · 3 browsers`, each further browser is a `browser.started` event with its `instance`, and its log is `logs/browser-…-2.log` and so on.
 - `--allow-only` runs the tests marked only when `CI` is set, which otherwise refuses them.
 - `--update-screenshots` writes every [screenshot baseline](#screenshots) the run's checks compare against, from the picture each settled on, and passes those checks. The reports say how many baselines it wrote.
+- `--fail-on-warnings` makes the run exit 2 when a test passed with a warning, such as a test that checked nothing on the page. Without it, such a run exits 0 and prints the warnings. See [Passes, failures and warnings](#passes-failures-and-warnings).
 - `--headed` shows every browser window. Nobody has run it yet.
 - `--agent` and `--no-agent`. Retest prints the short agent report when `CLAUDECODE`, `CODEX_THREAD_ID`, `CODEX_SANDBOX`, `CURSOR_AGENT`, `GEMINI_CLI`, `AGENT` or `AI_AGENT` is set, unless you pick `--reporter` or `--no-agent`.
 
@@ -1837,7 +1871,7 @@ retest run --playwright tests/checkout.spec.ts --browser /usr/bin/chromium --bas
 - Everything else fails where it is used, as `unsupported`, naming the member: "page.getByAltText is not supported yet by Retest's Playwright compatibility." Nothing is skipped or dropped. Any other option is refused by name, such as `page.goto(url, { waitUntil })`, `locator.click({ force })`, `locator.fill(value, { noWaitAfter })`, `locator.press(key, { delay })`, `locator.selectOption(values, { force })`, `page.getByRole(role, { level })` or `expect().toHaveText(…, { ignoreCase })`, and so is `test.step`'s third argument. `.not` on a value, `toContainText` with a list, `page.url`, which Playwright reads at once where Retest has to ask the page, `getByRole('row', { name })`, `test.skip`, `test.only`, `test.use`, test details, a titled hook and a fixture other than `page` are each refused by name too. A test that meets one ends as an error at that line, and the run exits 2, or 1 when another test failed its checks.
 - Files are not supported yet. `setInputFiles` is refused by name, since Playwright reads a path against the folder it runs in and Retest against the test file's. Retest's own `fileChooser` and `download` are refused too. A file picker the page opens fails the action that opened it, and Retest closes the picker.
 - Playwright's `goto`, `reload`, `goBack` and `goForward` answer a response, and `selectOption` the values it chose. Retest's answer nothing, so under `--playwright` each answers a value that fails by name, as `unsupported`, the moment the test reads anything from it: "The response page.goto() returns is not supported yet by Retest's Playwright compatibility." Awaiting the call and leaving its answer alone is fine, and a call nothing awaited is still reported as not awaited.
-- The rules are Retest's. A test with no assertion fails, a locator that matches several elements is ambiguous, an action is sent once, and `toHaveText` compares whole text.
+- The rules are Retest's. A test that checked nothing on the page passes with a warning, a locator that matches several elements is ambiguous, an action is sent once, and `toHaveText` compares whole text.
 - Finders follow Playwright's rules where Retest can. `getByText`, `getByLabel`, `getByPlaceholder` and a role's `name` match any part of the text in any case, unless `exact: true`; both trim the text and read each run of spaces as one. `exact` beside a `RegExp`, or on a role with no name, is left out, as Playwright ignores it. `getByLabel` also finds any element that an `aria-label`, or the text an `aria-labelledby` points at, names. Reports write these locators as the file wrote them. Retest's own test files keep Retest's defaults.
 - Finders look inside open shadow roots, as Playwright's do. Under `--playwright` on Firefox or WebKit, a role or label lookup fails as `unsupported` when an open shadow root in its search could hold a match, as it does in Retest's own files.
 - A table row by name is refused. Names come from Chrome's accessibility tree, which gives a row no name from its cells, where Playwright names a row from them; `getByRole('row', { name })` would find no row that Playwright finds, so it fails at once by name, and the types of `@rehearsal-labs/retest/playwright` refuse it before the file runs. Take the row by position with `nth()`, or find a cell by name.
@@ -2191,7 +2225,7 @@ Native secret entry keeps pixels by default: secure fields rely on the platform'
 A program can run tests itself, with no command line. This guide calls such a program a host. A host runs Retest on its own machines, often for apps it did not write. The root export stays the authoring API, and a host uses two subpaths:
 
 - `@rehearsal-labs/retest/runner` exports `runFiles`, `runLine`, `collectFiles`, `validateConfig`, `resolveSecrets`, `readRunFolder`, `defaultTimeouts`, `mergeTimeouts`, `RunFolderError`, `RunFolderReadError` and `LaunchError`, and the types a caller needs: `RunOptions`, `StopReason`, `HostCheck`, `RunFolder`, `CollectOptions`, `CollectResult`, `LoadedConfig`, `ResolvedSecret`, `ResolvedSecrets`, `Reporter`, `ChildOutput`, `LaunchBrowser` and the browser contract a custom launcher implements, `PageNavigation` included. It also exports the session contract's types, which a driver implements. A `WebRuntime` names what it runs on in `identity`, and a `WebSession` answers `dispatch(command, timeoutMs, signal?, token?)` with the result `execute` gives and how far the command's input got: `not_sent`, `sent` or `unknown`. A launcher a host passes still returns an `OwnedBrowser`, and a run does not record how far an input got yet. `SessionBudget` counts browser sessions across runs, and `HostPreparation`, `PreparationAnswer`, `PreparationContext`, `CleanupContext`, `SessionOptions` and `Requirement` type the options below. `LoadedInbox`, `InboxSource`, `InboxReader`, `InboxMessage`, `InboxMessageLink` and `InboxContext` type an inbox a host reads for a run. `KeepPages`, `KeepingRunOptions`, `KeptRun`, `HeldPage`, `HeldRoute`, `HeldBrowser`, `LinePage`, `LineOptions`, `LineAnswer`, `LineStep`, `LineLook` and `Redactor` type a page a run keeps open and the lines run on it.
-- `@rehearsal-labs/retest/protocol` exports the event, result, command and failure types, their schemas, `parse`, `testId` and `testTitle`, `defaultTimeouts` and `mergeTimeouts`, `eventSchemaUrl` and `resultSchemaUrl`, the file URLs of the JSON Schema files, and `eventsFile`, `resultFile` and `logsFolder`, the names of a run folder's files, and `formatSessionId`, which writes a session's id. `PageFacts`, `NavigationCause`, `OptionChoiceRecord` and `EvidenceReference` are among its types, and so are `ExecutionRecord`, `PreparationRecord`, `CleanupRecord` and `Ending`, with their schemas.
+- `@rehearsal-labs/retest/protocol` exports the event, result, command and failure types, their schemas, `parse`, `testId` and `testTitle`, `defaultTimeouts` and `mergeTimeouts`, `eventSchemaUrl` and `resultSchemaUrl`, the file URLs of the JSON Schema files, and `eventsFile`, `resultFile` and `logsFolder`, the names of a run folder's files, `formatSessionId`, which writes a session's id, and `testWarning` and `mustCheckRule`, which read a test's warning and name its rule. `PageFacts`, `NavigationCause`, `OptionChoiceRecord` and `EvidenceReference` are among its types, and so are `ExecutionRecord`, `PreparationRecord`, `CleanupRecord` and `Ending`, with their schemas.
 
 The root export adds `OptionChoice`, `ScrollDelta` and `SecretContext` for code that passes options, distances or a secret's context on, and `InboxContext` and `InboxMessage` for code that reads a mailbox.
 
@@ -2492,14 +2526,18 @@ A test that reproduces a defect fails like any other, and exits 1. On Chrome, a 
 
 ### What a pass rests on
 
-Every time the parent answers the test file's process with what the page showed, it writes an `observation` event first. Each look has an id, `o1`, `o2` and so on, counted within the attempt. A look at the page itself, for `url()`, `title()`, `toHaveURL` and `toHaveTitle`, takes an id from the same count and writes no event, so the ids of the `observation` events can skip one. An assertion at a locator that looked 13 times writes 13 events. `observed` holds what the process received, redacted, so page text that holds a secret reads `{{name}}` there.
+Retest's own process, the parent, makes every check of the page. The test file's process sends one check: the matcher, its arguments, the element and the time. The parent looks, judges each look with the check's rule, looks again until the check passes or its time runs out, writes the assertion as its own, with the origin `parent`, and tells the test file's process only whether the check passed and, if not, its failure.
 
-A locator assertion names the look its verdict rested on, its last, in `observationId`, and sends back the session that served it. Ids start again at `o1` in every attempt, so the parent refuses an assertion whose session is not the one that served its look, as when a process names a look from an earlier attempt. The parent then judges each passed locator assertion again, on that look, with the same rule. It writes the matcher, the expected value, the comparison, the actual value and the page address from its own records, never from what the test file's process sent.
+Every time the parent looks at the page for a check, or answers the test file's process with what the page showed, it writes an `observation` event first. Each look has an id, `o1`, `o2` and so on, counted within the attempt. A look at the page itself, for `url()`, `title()`, `toHaveURL` and `toHaveTitle`, takes an id from the same count and writes no event, so the ids of the `observation` events can skip one. An assertion at a locator that looked 13 times writes 13 events. `observed` holds what the process received, redacted, so page text that holds a secret reads `{{name}}` there.
+
+A locator assertion names the look its verdict rested on, its last, in `observationId`, with the session that served it. A test file's process can still send an assertion it made on looks it asked for itself, as Retest's own did before 0.6.0. Ids start again at `o1` in every attempt, so the parent refuses such an assertion whose session is not the one that served its look, as when a process names a look from an earlier attempt. The parent judges each passed locator assertion again, on that look, with the same rule. It writes the matcher, the expected value, the comparison, the actual value and the page address from its own records, never from what the test file's process sent.
 
 `assertion.passed` says who judged it, in `judgedBy`:
 
 - `parent`: a locator assertion the parent judged on the look it names, or `toHaveURL` and `toHaveTitle`, judged on the look at the page the assertion names.
 - `child`: a value assertion, such as `toBe` or `expect.poll`. The values live only in the test file's process, so the pass is that process's own word. `inspect` marks such a pass "reported by the test file".
+
+Only a `parent` pass, or a passed host check, makes a pass a clean one. A test whose passes are all `child`, or that has none, passes with R2's warning, as [Passes, failures and warnings](#passes-failures-and-warnings) says. `assertionCount` is the parent's own count of the assertions it wrote and the test's AI checks it recorded, whatever count the test file's process sent.
 
 A locator assertion the parent passed on a look that found no element, such as `toBeHidden()` or `toHaveCount(0)`, also says `neverMatched: true` when no look the attempt had served by then found an element for that locator on that app. `result.json` counts these in `neverMatchedChecks`. Both are optional fields of schema version 1, so a reader built before this release refuses a run folder that has them.
 
@@ -2553,9 +2591,9 @@ The first two commands run from this repository. The app refuses every request w
 
 ## Exit codes
 
-- 0: every selected test passed and cleaned up. Tests declared with `test.skip` do not count against it, and a run narrowed by `test.only` says so beside its exit code.
+- 0: every selected test passed and cleaned up. Tests declared with `test.skip` do not count against it, and a run narrowed by `test.only` says so beside its exit code. A test that passed with a warning counts as passed, and the reports print the warning.
 - 1: tests ran and at least one failed its checks, a host check, a required AI check or a strict diagnostics policy included, even if others hit problems.
-- 2: nothing trustworthy came out, or a test could not be checked. This covers a required AI check that was inconclusive or could not run, a required diagnostics capture that was not complete, usage errors, an invalid config, a missing secret, missing files, collection and setup failures, a lost browser, tests that did not run, cleanup failures, results that could not be written, a selection that kept nothing or only skipped tests, a check a host required of a skipped test, and `test.only` when `CI` is set without `--allow-only`.
+- 2: nothing trustworthy came out, or a test could not be checked. This covers a required AI check that was inconclusive or could not run, a required diagnostics capture that was not complete, usage errors, an invalid config, a missing secret, missing files, collection and setup failures, a lost browser, tests that did not run, cleanup failures, results that could not be written, a selection that kept nothing or only skipped tests, a check a host required of a skipped test, `test.only` when `CI` is set without `--allow-only`, and a test that passed with a warning in a run with `--fail-on-warnings`.
 - 130: interrupted with Ctrl+C, or stopped by a program with a `Failure` as the reason.
 - 143: stopped by SIGTERM, as a CI runner does on cancel.
 

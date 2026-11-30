@@ -42,9 +42,9 @@ import { TestFileProcess } from './test-file-process.ts'
  * file's process gets in the run the page came from, never the runner's own: the variables secrets and judges read from
  * are left out.
  *
- * - Every rule of a test holds, but one: a line that made no check is not failed for it (`no_assertions`), since one
- *   line that only clicks is not a test. A line that forgets its `await`, or sends two commands to the page at once,
- *   fails as a test does.
+ * - Every rule of a test holds, but one: a line that made no check carries no warning for it (R2), since one line that
+ *   only clicks is not a test. A line that forgets its `await`, or sends two commands to the page at once, fails as a
+ *   test does.
  * - A line sees no variable of an earlier line. Each call is its own body.
  * - One line at a time on a page: a second call while one runs on the same page is refused with `concurrent_commands`,
  *   and nothing reaches the page.
@@ -227,18 +227,12 @@ async function runInProcess(setup: LineSetup, folder: string, startedAt: number,
     }
     const closed = await child.close(abortGraceMs)
     const ended = fileProcessFailure({ file: lineFile, closed, errors: child.errors, killed: child.killed, exitRecorded: laterTestsReason(lineTestName, report) !== undefined })
-    const verdict = withEvaluationFailures({ reported: withoutNoChecks(report.failure), recorded: [], observed: report.observed ?? [] })
+    const verdict = withEvaluationFailures({ reported: report.failure, recorded: [], observed: report.observed ?? [] })
     if (verdict === undefined) return answer(ended)
     return answer(ended === undefined ? verdict : withAlso(verdict, [ended]))
   } finally {
     await child.kill()
   }
-}
-
-// A line that made no check is not failed for it: the test file's process says so only when nothing else failed, so the
-// line then passed.
-function withoutNoChecks(reported: Failure | undefined): Failure | undefined {
-  return reported?.class === 'no_assertions' && reported.details?.['also'] === undefined ? undefined : reported
 }
 
 // A held page's line runs as its test's body ran: its budgets, its secrets, its inboxes, its redactor and the

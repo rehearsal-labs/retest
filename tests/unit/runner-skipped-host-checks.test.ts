@@ -74,7 +74,8 @@ function assertRefused(record: ProjectRecord, message: string): void {
   const { human, agent } = reports(record)
   assert.ok(human.includes(message), human)
   assert.ok(agent.includes(`run failed: host_check_failed ${message}`), agent)
-  assert.match(agent, /^retest: 1 passed, 1 skipped \(2\) in [^,]+, exit 2, incomplete/)
+  // A test whose only checks are a value and the host's AI check passes with R2's warning; one a host check read is clean.
+  assert.match(agent, /^retest: 1 passed(?: with a warning)?, 1 skipped \(2\) in [^,]+, exit 2, incomplete/)
 }
 
 describe('a check the host requires of a skipped test', () => {
