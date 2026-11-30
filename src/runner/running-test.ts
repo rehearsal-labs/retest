@@ -3,7 +3,7 @@ import { textCheckNote, unsupportedCheck } from '../native/assertions.ts'
 import { describeElement } from '../native/locators.ts'
 import { checkRecordProblem, isLayoutCheck, isPageCheck, isScreenshotCheck, locatorCheck } from '../protocol/locator-checks.ts'
 import { NativePageAdapter } from './native-pool.ts'
-import type { OwnedPage, PageNavigation, ResolvedInputFiles } from '../browser/contract.ts'
+import type { BrowserCommand, OwnedPage, PageNavigation, ResolvedInputFiles } from '../browser/contract.ts'
 import type { EvaluationRequests } from '../evaluation/attempt.ts'
 import type { ActionKind, CommandResult, FillValue, PageCommand } from '../protocol/commands.ts'
 import type { ChildEvent, EventBody, EventOrigin } from '../protocol/events.ts'
@@ -48,7 +48,7 @@ import { selectCommandProblem } from '../protocol/option-choices.ts'
 import { screenshotRequestProblem } from '../protocol/screenshot.ts'
 import { scrollProblem } from '../protocol/scroll-delta.ts'
 import { describeExit } from '../shared/process-exit.ts'
-import { awaitDocument, lookBeforeAction } from './before-action.ts'
+import { awaitDocument, inWholeTime, lookBeforeAction } from './before-action.ts'
 import { bounded } from './bounded.ts'
 import { eventWaitRefused } from './event-waits.ts'
 import { cleanedLook, pageFields, ServedObservations } from './observations.ts'
@@ -651,8 +651,13 @@ export class RunningTest {
     const held = isLook(command) && (await awaitDocument(page, deadline, stop.signal))
     const looked = await lookBeforeAction({ page, command, deadline, signal: stop.signal, touch: this.#options.touch?.has(message.app) === true })
     if (!looked.ok) return { ok: false, failure: looked.failure }
-    // A command the parent did not hold goes with its whole time, as it did before the parent looked first.
+    // A command the parent did not hold goes with its whole time, as it did before the parent looked first. An action it
+    // looked before goes with what is left, and the page's failure then names the action's whole time (inWholeTime).
     const timeoutMs = held || looked.looked ? deadline.commandTimeoutMs : budgetMs
+    const act = async (sent: BrowserCommand, handedMs: number): Promise<CommandResult> => {
+      const result = await page.execute(sent, handedMs, stop.signal, commandToken)
+      return looked.looked ? inWholeTime(result, handedMs, budgetMs) : result
+    }
     if (command.kind === 'close') return this.#popups.close(message.app, message.location, () => page.execute(command, timeoutMs, stop.signal, commandToken))
     if (command.kind === 'observeScreenshot') return this.#takePicture(message, command, timeoutMs, stop.signal)
     if (command.kind === 'swipe' || command.kind === 'nativeKeyboard' || command.kind === 'nativeAlert') return page instanceof NativePageAdapter ? page.execute(command, timeoutMs, stop.signal) : { ok: false, failure: failure('unsupported', `${command.kind} needs a native app session.`) }
@@ -661,10 +666,10 @@ export class RunningTest {
       const opened = typeof command.url === 'string' ? { ok: true as const, url: command.url } : this.#openLink(command.url)
       return opened.ok ? page.execute({ kind: 'goto', url: opened.url }, timeoutMs, stop.signal, commandToken) : { ok: false, failure: opened.failure }
     }
-    if (command.kind === 'setInputFiles' || command.kind === 'setChooserFiles') return this.#giveFiles(command, page, { timeoutMs, signal: stop.signal, commandToken })
-    if (command.kind !== 'fill') return page.execute(command, timeoutMs, stop.signal, commandToken)
+    if (command.kind === 'setInputFiles' || command.kind === 'setChooserFiles') return this.#giveFiles(command, page, (resolved) => act(resolved, timeoutMs))
+    if (command.kind !== 'fill') return act(command, timeoutMs)
     const { locator, value } = command
-    if (typeof value === 'string') return page.execute({ kind: 'fill', locator, value }, timeoutMs, stop.signal, commandToken)
+    if (typeof value === 'string') return act({ kind: 'fill', locator, value }, timeoutMs)
     // A native app has no address: the bundle id read from its installed app is where the secret would go. A page can be
     // read again, so a fill that finds it on no address yet can wait for its first.
     const destination = page instanceof NativePageAdapter ? { pageUrl: undefined, bundleId: page.bundleId } : { pageUrl: page.url, currentUrl: () => page.url }
@@ -672,7 +677,7 @@ export class RunningTest {
     const resolved = await this.#resolveFill(locator, value, context)
     if (!resolved.ok) return { ok: false, failure: resolved.failure }
     const ended = this.#options.secretEntry?.(message.app, 'secret' in value ? value.secret : codePlaceholderName)
-    const result = await page.execute(resolved.command, deadline.commandTimeoutMs, stop.signal, commandToken)
+    const result = await act(resolved.command, deadline.commandTimeoutMs)
     ended?.(result.ok ? 'sent' : result.failure.details?.['inputSent'] === false ? 'not_sent' : 'unknown')
     return result
   }
@@ -1121,7 +1126,7 @@ export class RunningTest {
 
   // A file input takes paths on this machine: the parent checks each path the test gave, and writes each file given by
   // content to the run's folder, before the page sees the command. A native app takes no files, and nothing is written.
-  #giveFiles(command: Extract<PageCommand, { kind: 'setInputFiles' | 'setChooserFiles' }>, page: OwnedPage, sending: { timeoutMs: number; signal: AbortSignal; commandToken: number }): Promise<CommandResult> {
+  #giveFiles(command: Extract<PageCommand, { kind: 'setInputFiles' | 'setChooserFiles' }>, page: OwnedPage, send: (resolved: ResolvedInputFiles) => Promise<CommandResult>): Promise<CommandResult> {
     const method = command.kind === 'setInputFiles' ? 'setInputFiles' : 'setFiles'
     const refused = (problem: Failure): Promise<CommandResult> => Promise.resolve({ ok: false, failure: problem })
     const problem = inputFilesProblem(command.files, method)
@@ -1132,7 +1137,7 @@ export class RunningTest {
     const staged = files.stage(command.files, method)
     if (!staged.ok) return refused(staged.failure)
     const resolved: ResolvedInputFiles = { ...command, paths: staged.paths, mimeTypes: staged.mimeTypes }
-    return page.execute(resolved, sending.timeoutMs, sending.signal, sending.commandToken)
+    return send(resolved)
   }
 
   // The parent arms the page and waits itself; the test file's process only names the app or the download, and its own

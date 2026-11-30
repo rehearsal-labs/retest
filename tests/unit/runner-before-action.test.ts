@@ -4,7 +4,7 @@ import type { LocatorRecipe } from '../../src/protocol/locator.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { Deadline } from '../../src/protocol/deadline.ts'
-import { actionPhrase, awaitDocument, heldElements, judgeLook, lookBeforeAction } from '../../src/runner/before-action.ts'
+import { actionPhrase, awaitDocument, heldElements, inWholeTime, judgeLook, lookBeforeAction, sendAction } from '../../src/runner/before-action.ts'
 
 // Lane C2: the runner's look before an action, on a page whose driver leaves it the look. The fake page answers each
 // look from a script of observations, and records every command it was sent.
@@ -211,5 +211,35 @@ describe('the hold while a document is on its way', () => {
     stop.abort()
     await awaitDocument({ openingDocument: () => true }, new Deadline(5000), stop.signal)
     assert.ok(performance.now() - startedAt < 500)
+  })
+})
+
+describe("the action's whole time in the page's answer", () => {
+  test('a failure that names the time the page was handed names the whole time instead', () => {
+    const handed: CommandResult = { ok: false, failure: { class: 'not_actionable', message: "Could not press Enter on getByTestId('plain') within 296 ms: it did not keep the keyboard focus.", details: { check: 'focused', covering: null, waitedMs: 296 } } }
+    assert.deepEqual(inWholeTime(handed, 296, 300), {
+      ok: false,
+      failure: { class: 'not_actionable', message: "Could not press Enter on getByTestId('plain') within 300 ms: it did not keep the keyboard focus.", details: { check: 'focused', covering: null, waitedMs: 300 } },
+    })
+    const other: CommandResult = { ok: false, failure: { class: 'outcome_unknown', message: 'The browser was lost.' } }
+    assert.equal(inWholeTime(other, 296, 300), other)
+    const done: CommandResult = { ok: true, kind: 'click' }
+    assert.equal(inWholeTime(done, 296, 300), done)
+  })
+
+  test('an action sent as the runner sends it is looked before, and goes with what is left of its time', async () => {
+    const handed: number[] = []
+    const page: LookingPage = {
+      runnerLooks: true,
+      execute: async (command, timeoutMs) => {
+        if (command.kind === 'observe') return { ok: true, kind: 'observe', observation: seen(1) }
+        handed.push(timeoutMs)
+        return { ok: false, failure: { class: 'timeout', message: `The page did not answer within ${timeoutMs} ms while Retest tried to click getByTestId('save').`, details: { inputSent: false } } }
+      },
+    }
+    const result = await sendAction(page, { kind: 'click', locator: save }, 300)
+    assert.equal(handed.length, 1)
+    assert.ok((handed[0] ?? 0) <= 300)
+    assert.equal(result.ok ? undefined : result.failure.message, "The page did not answer within 300 ms while Retest tried to click getByTestId('save').")
   })
 })

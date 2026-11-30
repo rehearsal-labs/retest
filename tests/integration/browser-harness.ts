@@ -24,6 +24,7 @@ import { PipeTransport } from '../../src/browser/cdp/transport.ts'
 import { signalGroup } from '../../src/browser/chromium-process.ts'
 import { launchBrowser } from '../../src/browser/launch.ts'
 import { describeLocator } from '../../src/protocol/locator.ts'
+import { sendAction } from '../../src/runner/before-action.ts'
 import { heldLaunches, launchesHeldByJob } from '../../src/shared/process-system.ts'
 import { drivenByPlaywright, engineUnderTest } from './engines.ts'
 
@@ -255,42 +256,42 @@ export function goto(page: OwnedPage, url: string, timeoutMs: number = defaultTi
 }
 
 export function click(page: OwnedPage, target: Target, timeoutMs: number = defaultTimeouts.action): Promise<CommandResult> {
-  return page.execute({ kind: 'click', locator: locatorOf(target) }, timeoutMs)
+  return sendAction(page, { kind: 'click', locator: locatorOf(target) }, timeoutMs)
 }
 
 export function tap(page: OwnedPage, target: Target, timeoutMs: number = defaultTimeouts.action): Promise<CommandResult> {
-  return page.execute({ kind: 'tap', locator: locatorOf(target) }, timeoutMs)
+  return sendAction(page, { kind: 'tap', locator: locatorOf(target) }, timeoutMs)
 }
 
 export function fill(page: OwnedPage, target: Target, value: string, timeoutMs: number = defaultTimeouts.action): Promise<CommandResult> {
-  return page.execute({ kind: 'fill', locator: locatorOf(target), value }, timeoutMs)
+  return sendAction(page, { kind: 'fill', locator: locatorOf(target), value }, timeoutMs)
 }
 
 /** Presses a key on the element `target` names, or, with none, on the page's keyboard. */
 export function press(page: OwnedPage, target: Target | undefined, key: string, timeoutMs: number = defaultTimeouts.action): Promise<CommandResult> {
   const locator = target === undefined ? {} : { locator: locatorOf(target) }
-  return page.execute({ kind: 'press', ...locator, key }, timeoutMs)
+  return sendAction(page, { kind: 'press', ...locator, key }, timeoutMs)
 }
 
 /** Selects options by label, a string, or by `{ value }`. A list goes as the test's list, `multiple`. */
 export function select(page: OwnedPage, target: Target, choice: OptionChoice | readonly OptionChoice[], timeoutMs: number = defaultTimeouts.action): Promise<CommandResult> {
   const list = Array.isArray(choice)
   const choices = (list ? [...choice] : [choice]).map((item: OptionChoice) => (typeof item === 'string' ? { label: item } : item))
-  return page.execute({ kind: 'select', locator: locatorOf(target), choices, ...(list ? { multiple: true } : {}) }, timeoutMs)
+  return sendAction(page, { kind: 'select', locator: locatorOf(target), choices, ...(list ? { multiple: true } : {}) }, timeoutMs)
 }
 
 export function check(page: OwnedPage, target: Target, timeoutMs: number = defaultTimeouts.action): Promise<CommandResult> {
-  return page.execute({ kind: 'check', locator: locatorOf(target) }, timeoutMs)
+  return sendAction(page, { kind: 'check', locator: locatorOf(target) }, timeoutMs)
 }
 
 export function uncheck(page: OwnedPage, target: Target, timeoutMs: number = defaultTimeouts.action): Promise<CommandResult> {
-  return page.execute({ kind: 'uncheck', locator: locatorOf(target) }, timeoutMs)
+  return sendAction(page, { kind: 'uncheck', locator: locatorOf(target) }, timeoutMs)
 }
 
 /** Turns the wheel on the element `target` names, or, with none, at the centre of the viewport. */
 export function scroll(page: OwnedPage, target: Target | undefined, delta: { x?: number; y?: number }, timeoutMs: number = defaultTimeouts.action): Promise<CommandResult> {
   const locator = target === undefined ? {} : { locator: locatorOf(target) }
-  return page.execute({ kind: 'scroll', ...locator, x: delta.x ?? 0, y: delta.y ?? 0 }, timeoutMs)
+  return sendAction(page, { kind: 'scroll', ...locator, x: delta.x ?? 0, y: delta.y ?? 0 }, timeoutMs)
 }
 
 export async function observe(page: OwnedPage, target: Target): Promise<Observation> {

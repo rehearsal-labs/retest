@@ -1,9 +1,9 @@
-import type { OwnedPage } from '../browser/contract.ts'
-import type { Observation, PageCommand } from '../protocol/commands.ts'
+import type { BrowserCommand, OwnedPage } from '../browser/contract.ts'
+import type { CommandResult, Observation, PageCommand } from '../protocol/commands.ts'
 import type { Failure } from '../protocol/failures.ts'
-import type { Deadline } from '../protocol/deadline.ts'
 import type { LocatorRecipe } from '../protocol/locator.ts'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { Deadline } from '../protocol/deadline.ts'
 import { describeEmptyStep, describeLocator } from '../protocol/locator.ts'
 import { describeOptionChoice, describeOptionChoices } from '../protocol/option-choices.ts'
 import { shorten } from '../protocol/text.ts'
@@ -68,6 +68,38 @@ export async function lookBeforeAction({ page, command, deadline, signal, touch 
     if (finalLook || signal.aborted) return { ok: false, failure: waiting }
     await pause(Math.min(firstPauseMs * 2 ** attempt, longestPauseMs), deadline, signal)
   }
+}
+
+/**
+ * Sends one action to a page as the runner does: the look before it, on a page whose driver leaves the look to the
+ * runner, then the action with what is left of its time, or its whole time when the runner did not look. For a caller
+ * that holds a page with no running test, as the integration suites do.
+ *
+ * @example const result = await sendAction(page, { kind: 'click', locator }, 5000)
+ */
+export async function sendAction(page: LookingPage, command: BrowserCommand, timeoutMs: number, options: { readonly signal?: AbortSignal; readonly commandToken?: number; readonly touch?: boolean } = {}): Promise<CommandResult> {
+  const deadline = new Deadline(timeoutMs)
+  const signal = options.signal ?? new AbortController().signal
+  const looked = await lookBeforeAction({ page, command, deadline, signal, touch: options.touch === true })
+  if (!looked.ok) return { ok: false, failure: looked.failure }
+  if (!looked.looked) return page.execute(command, timeoutMs, options.signal, options.commandToken)
+  const handedMs = deadline.commandTimeoutMs
+  return inWholeTime(await page.execute(command, handedMs, options.signal, options.commandToken), handedMs, timeoutMs)
+}
+
+/**
+ * A page's answer to an action the runner looked before, with the action's whole time where the page named the time it
+ * was handed: the page says how long it waited as "within N ms" and in `details.waitedMs`, counting from the hand-over,
+ * and the test asked for the action's whole time. Any other answer is given back as it is.
+ *
+ * @example inWholeTime({ ok: false, failure: { class: 'not_actionable', message: "Could not press a within 296 ms: …", details: { waitedMs: 296 } } }, 296, 300).failure.message // "Could not press a within 300 ms: …"
+ */
+export function inWholeTime(result: CommandResult, handedMs: number, wholeMs: number): CommandResult {
+  if (result.ok || handedMs === wholeMs) return result
+  const { failure } = result
+  const message = failure.message.replaceAll(`within ${handedMs} ms`, `within ${wholeMs} ms`)
+  const waited = failure.details?.['waitedMs'] === handedMs ? { details: { ...failure.details, waitedMs: wholeMs } } : {}
+  return message === failure.message && !('details' in waited) ? result : { ok: false, failure: { ...failure, message, ...waited } }
 }
 
 /**
