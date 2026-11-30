@@ -118,3 +118,36 @@ for (const engine of engines) {
     t.diagnostic(`${engine}:\n${heard.join('\n')}`)
   })
 }
+
+for (const engine of engines) {
+  test(`${engine}: a popup window.open makes is handed over by the driver with and without a route on its opener`, { skip }, async (t) => {
+    const { launchPlaywright } = await import('../../src/driver/playwright/index.ts')
+    const { join } = await import('node:path')
+    const { scratchFolder, setupMs, closeMs } = await import('./browser-harness.ts')
+    const site = await servePages(t, {
+      '/opener': '<!doctype html><button id="open">Open</button><script>document.getElementById("open").addEventListener("click", () => window.open("/popup"))</script>',
+      '/inline': `<!doctype html><button id="open" onclick="open('/popup')">Open</button>`,
+      '/popup': '<!doctype html><p>Popup</p>',
+    })
+    const folder = await scratchFolder(t)
+    const browser = await launchPlaywright({ engine, ...(engine === 'chromium' ? { executablePath: browserPath() } : {}), headless: true, logFile: join(folder, 'browser.log') }, setupMs)
+    t.after(() => browser.close(closeMs))
+    const heard: string[] = []
+    for (const [label, path, routed] of [['listener, no route', '/opener', false], ['listener, a route', '/opener', true], ['inline, no route', '/inline', false], ['inline, a route', '/inline', true]] as const) {
+      const page = await browser.newPage({ baseUrl: site.url }, setupMs)
+      if (routed) await page.addRoute?.('**/nothing', { body: 'made up' }, 5000)
+      await page.execute({ kind: 'goto', url: path }, 5000)
+      const arming = await page.armPopup?.({ timeoutMs: 5000, setupMs })
+      if (arming === undefined || !arming.ok) {
+        heard.push(`${label}: not armed`)
+        continue
+      }
+      const clicked = page.execute({ kind: 'click', locator: { by: 'css', selector: '#open' } }, 5000)
+      const waited = await arming.opened
+      const click = await clicked
+      heard.push(`${label}: ${waited.ok ? 'handed over' : waited.failure.message}; click ${click.ok ? 'done' : click.failure.message}`)
+      await page.dispose(closeMs)
+    }
+    t.diagnostic(`${engine}:\n${heard.join('\n')}`)
+  })
+}
