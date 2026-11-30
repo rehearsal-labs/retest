@@ -8,6 +8,7 @@ import type { CallOptions } from './call-options.ts'
 import type { DragOptions } from './drag.ts'
 import type { InboxLink } from './inbox.ts'
 import type { KeyArgument } from './key-argument.ts'
+import type { PlaywrightPage } from './raw-page.ts'
 import type { Secret } from './secret.ts'
 
 /**
@@ -210,6 +211,21 @@ export interface Page<Touch extends boolean = boolean> extends Finders<Touch> {
    * @example await page.context().route('/api/tasks', { body: '[]' })
    */
   context(): BrowserContext
+  /**
+   * Playwright's own page for this page, in a test with raw Playwright access: the page Retest drives, typed with
+   * Playwright's own declarations. Ask for it with `{ raw: true }` in the test's options. The test gets a browser of its
+   * own and is typed no secret, and its result says raw access was used. The Playwright driver's; refused in an Electron
+   * app and in a run that fails on warnings.
+   *
+   * @example
+   * test('reads the cart total', { raw: true }, async ({ page }) => {
+   *   await page.goto('/cart')
+   *   const playwrightPage = await page.raw()
+   *   const total = await playwrightPage.evaluate(() => document.querySelector('#total')?.textContent)
+   *   expect(total).toBe('$42.00')
+   * })
+   */
+  raw(): Promise<PlaywrightPage>
   /**
    * Starts waiting for the next dialog the page opens, before the action that opens it, as Playwright's
    * `page.waitForEvent('dialog')` does. Start the action, await this, and answer the dialog; `dialog.accept()` and
@@ -433,7 +449,7 @@ export type RouteAnswer = RouteFulfil | RouteAbort
  * An Electron app's page in a test: the first window the app opens, or a window `popup()` gave the test. It finds, acts
  * and checks as a web page does, and reloads and moves through its history, but it has no address to go to.
  */
-export type ElectronPage = Omit<Page<false>, 'goto' | 'popup' | 'route' | 'unroute' | 'unrouteAll' | 'context' | 'waitForEvent'> & {
+export type ElectronPage = Omit<Page<false>, 'goto' | 'popup' | 'route' | 'unroute' | 'unrouteAll' | 'context' | 'waitForEvent' | 'raw'> & {
   readonly goto: RetestTypeError<'An Electron app has no address. Its page is the first window the app opens.'>
   /**
    * Runs `action` and gives the window it makes the app open, as a page of its own: a window this window's document

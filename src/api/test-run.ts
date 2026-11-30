@@ -11,7 +11,9 @@ import type { CheckAnswer, ChildMessage } from '../protocol/messages.ts'
 import type { CheckRecord } from '../protocol/locator-checks.ts'
 import type { Timeouts } from '../protocol/timeouts.ts'
 import type { PopupAnswer, PopupRecord } from '../protocol/popups.ts'
+import type { RawAnswer } from '../protocol/raw-access.ts'
 import type { Work } from './command-lanes.ts'
+import type { JoinedRaw, PlaywrightPage } from './raw-page.ts'
 import type { RunTime } from './run-time.ts'
 import type { Hook, RunnableTest, RuntimeContext } from './test-body.ts'
 import { dirname, join } from 'node:path'
@@ -19,6 +21,7 @@ import { describeCommand } from '../protocol/commands.ts'
 import { Deadline, elapsedMs, smallestBudget } from '../protocol/deadline.ts'
 import { failure, withAlso, withLocation } from '../protocol/failures.ts'
 import { formatLine } from '../protocol/location.ts'
+import { rawNotDeclared } from '../protocol/raw-access.ts'
 import { readCallOptions } from './call-options.ts'
 import { CommandLanes } from './command-lanes.ts'
 import { callInScope, currentScope, type Scope } from './context.ts'
@@ -44,6 +47,8 @@ export type TestRunOptions = {
   nextCommandId: () => number
   /** The clock the test's budgets and durations count on, and the waits assertions poll with. The host's by default. */
   time?: RunTime
+  /** Lane D9: the test asked for raw Playwright access with `{ raw: true }`. */
+  raw?: boolean
 }
 
 /**
@@ -165,6 +170,9 @@ export class TestRun {
   readonly #acting = new Map<string, Promise<void>>()
   readonly #filesRequests = new Map<number, (answer: FilesAnswer) => void>()
   readonly #routeChanges = new Map<number, (answer: RouteReply) => void>()
+  // Lane D9: each app's share of the browser launched for this test alone, by app, joined once; and the parent's answers.
+  readonly #rawJoins = new Map<string, Promise<JoinedRaw>>()
+  readonly #rawAnswers = new Map<number, (answer: RawAnswer) => void>()
   readonly #lanes = new CommandLanes()
   readonly #aborted = Promise.withResolvers<void>()
   // Work created since the last function the test ran returned; each function answers for its own.
@@ -187,6 +195,11 @@ export class TestRun {
   /** The apps the parent opened for the test, in order: its declared apps, or its default app. */
   get apps(): readonly string[] {
     return this.#options.apps
+  }
+
+  /** Lane D9: whether the test asked for raw Playwright access, and so is typed no secret. */
+  get raw(): boolean {
+    return this.#options.raw === true
   }
 
   /** Where the test code that called into Retest sits. */
@@ -543,6 +556,64 @@ export class TestRun {
     if (resolve === undefined) return
     this.#routeChanges.delete(id)
     resolve(answer)
+  }
+
+  /**
+   * Lane D9: Playwright's own page for an app's page, in a test with raw Playwright access. The parent shares the browser
+   * it launched for this test alone, and this process joins it, once for each app: every later call gives the same page.
+   * It sends nothing to the page, and needs no action running on the app, as a read does.
+   */
+  rawPage(app: string, location: SourceLocation | undefined): Operation<PlaywrightPage> {
+    return this.read(app, 'page.raw()', location, async () => {
+      if (!this.raw) throw this.fail(withLocation(rawNotDeclared(), location))
+      let joining = this.#rawJoins.get(app)
+      if (joining === undefined) {
+        joining = this.#joinRaw(app, location)
+        this.#rawJoins.set(app, joining)
+      }
+      const joined = await joining
+      if (!joined.ok) throw this.fail(withLocation(joined.failure, location))
+      return joined.page
+    })
+  }
+
+  resolveRaw(id: number, answer: RawAnswer): void {
+    const resolve = this.#rawAnswers.get(id)
+    if (resolve === undefined) return
+    this.#rawAnswers.delete(id)
+    resolve(answer)
+  }
+
+  /**
+   * Lane D9: ends this process's connections to the browsers it joined, within `timeoutMs`. The browsers go on for the
+   * parent, which ends them with the test.
+   */
+  async leaveRaw(timeoutMs: number): Promise<void> {
+    const joins = [...this.#rawJoins.values()]
+    this.#rawJoins.clear()
+    if (joins.length === 0) return
+    const { leaveRaw } = await import('./raw-page.ts')
+    const leaving = Promise.all(joins.map(async (joining) => {
+      const joined = await joining
+      if (joined.ok) await leaveRaw(joined.browser)
+    }))
+    const stop = new AbortController()
+    await Promise.race([leaving.catch(() => undefined), this.time.sleep(timeoutMs, stop.signal).catch(() => undefined)])
+    stop.abort()
+  }
+
+  // Asks the parent for the browser's share, then joins it in this process within the action budget.
+  async #joinRaw(app: string, location: SourceLocation | undefined): Promise<JoinedRaw> {
+    const id = this.#options.nextCommandId()
+    const stepId = currentScope()?.stepId
+    const { promise, resolve } = Promise.withResolvers<RawAnswer>()
+    this.#rawAnswers.set(id, resolve)
+    const deadline = new Deadline(this.assertionBudget(this.timeouts.action))
+    this.#options.send({ type: 'raw', testId: this.testId, attemptId: this.attemptId, id, app, timeoutMs: deadline.commandTimeoutMs, ...(location === undefined ? {} : { location }), ...(stepId === undefined ? {} : { stepId }) })
+    const answer = await promise
+    if (!answer.ok) return answer
+    const { joinRaw } = await import('./raw-page.ts')
+    return joinRaw(answer.endpoint, answer.engine, deadline.commandTimeoutMs)
   }
 
   /**

@@ -3,6 +3,7 @@ import type { CommandResult } from '../../protocol/commands.ts'
 import type { FileRecord } from '../../protocol/files.ts'
 import type { Call } from './call.ts'
 import type { Download, ElementHandle, FileChooser, Playwright } from './library.ts'
+import type { RawState } from './raw.ts'
 import { randomUUID } from 'node:crypto'
 import { statSync } from 'node:fs'
 import { join } from 'node:path'
@@ -123,10 +124,23 @@ export class PageFileChoosers {
   // Pickers nobody armed for, closed and not yet told of by a command.
   #unexpected = 0
   #lostReason: string | undefined
+  // Lane D9: how the page's browser stands with raw access, when it was launched for one raw test alone.
+  readonly #raw: RawState | undefined
 
-  /** A file picker the page opened: handed to the arm that waits for one, or closed unanswered and counted. */
+  constructor(raw?: RawState) {
+    this.#raw = raw
+  }
+
+  /**
+   * A file picker the page opened: handed to the arm that waits for one, or closed unanswered and counted. Once a raw
+   * test holds the page, one nothing of Retest's armed for is the test's own to take, and is only noted (lane D9).
+   */
   opened(chooser: FileChooser): void {
     const arm = this.#arm
+    if (arm === undefined && this.#raw?.shared === true) {
+      this.#raw.note('The page opened a file picker nothing of Retest\'s waited for; the test has raw Playwright access, so Retest left it to the test.')
+      return
+    }
     if (arm === undefined) {
       this.#unexpected += 1
       return

@@ -45,6 +45,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
+import { closeGraceMs } from '../browser/contract.ts'
 import { AttemptDiagnostics } from '../diagnostics/attempt.ts'
 import { defaultRecordingSettings, recordsApp, resolveRecording } from '../config/read-recording.ts'
 import { defaultDiagnosticsPolicy, recordedPolicy, resolveDiagnostics, withDiagnosticsFailure } from '../diagnostics/policy.ts'
@@ -85,6 +86,7 @@ import { FileLoad, loadTests, missingFileFailure } from './load-tests.ts'
 import { SharedLocks } from './locks.ts'
 import { inDeclarationOrder } from './result-order.ts'
 import { attemptWarning } from './must-check.ts'
+import { withRawAccess } from '../protocol/raw-access.ts'
 import { interruptionOf, runOutcome, stopReasonOf, testStatus } from './outcome.ts'
 import { collectedTest, planTests } from './plan.ts'
 import { declaredBackend, preparationsScopeProblem, preparationsShapeProblem, prepareAttempt, readPreparations, testPreparations } from './preparation.ts'
@@ -107,6 +109,7 @@ import { sessionOptionsProblem } from './sessions.ts'
 import { searchSetups } from './setup-search.ts'
 import { skippedCheckFailures } from './skipped-checks.ts'
 import { attemptRefusal, targetDriver } from './target-drivers.ts'
+import { AttemptRaw, isShareable, rawRefusal } from './raw-access.ts'
 import { TestFileProcess } from './test-file-process.ts'
 import { timerMs } from './timer.ts'
 import { AttemptPopups } from './popups.ts'
@@ -197,6 +200,8 @@ type Finished = Described & {
   diagnostics?: DiagnosticsSummary[]
   /** Each recorded session's recording, once it ended, in a run that records. */
   recordings?: RecordingRecord[]
+  /** Lane D9: the test's process was given its browser to join through raw access, which its result says. */
+  rawAccess?: true
 } & AttemptRecords
 /** An attempt that ran to its end, or one whose body never started, with why. */
 type Ran =
@@ -305,6 +310,8 @@ export class RunSession {
   readonly #nativeScopes = new Map<string, Described>()
   readonly #native: NativePool
   readonly #browsers: BrowserPool
+  /** Lane D9: whether the run's web targets run on the Playwright driver, the only one that shares a browser with a raw test. */
+  readonly #playwrightDriver: boolean
   readonly #servers: AppServers
   readonly #secrets: SecretFiller
   readonly #hiddenVariables: string[]
@@ -430,6 +437,7 @@ export class RunSession {
       ...(native?.start === undefined ? {} : { start: native.start }),
       ...(native?.launchWithLogs === undefined ? {} : { launchWithLogs: native.launchWithLogs }),
     })
+    this.#playwrightDriver = webDriver?.ok === true && webDriver.driver === 'playwright'
     this.#browsers = new BrowserPool({
       launch,
       ...(launchElectron === undefined ? {} : { launchElectron }),
@@ -628,7 +636,9 @@ export class RunSession {
     const runnable = visits.map(({ file, attempts }) => ({
       file,
       attempts: attempts.filter((attempt) => {
-        const refusal = attemptRefusal(attempt.targets, planned.config.apps, { setup: attempt.test.registered.setup === true })
+        const refusal =
+          attemptRefusal(attempt.targets, planned.config.apps, { setup: attempt.test.registered.setup === true }) ??
+          rawRefusal({ raw: attempt.test.registered.raw === true, failOnWarnings: this.#failsOnWarnings(), playwrightDriver: this.#playwrightDriver, targets: attempt.targets, apps: planned.config.apps })
         if (refusal === undefined) return true
         refused = true
         this.#record(file).tests.push(this.#notRun(this.#describe(attempt, planned), refusal))
@@ -1075,6 +1085,12 @@ export class RunSession {
         if (problem !== undefined) failures.push(failure('cleanup_failed', `Closing the native app ${app}: ${problem}`))
         continue
       }
+      // Lane D9: a browser launched for a test with raw access alone ends with it, as an Electron app does.
+      if (isShareable(browser)) {
+        const closed = await bounded(this.#browsers.closeOwn(browser), timerMs(cleanup + closeGraceMs + abortGraceMs))
+        if (closed.status !== 'done') failures.push(failure('cleanup_failed', `Closing the browser launched for this test alone ${closed.status === 'failed' ? `failed: ${errorMessage(closed.error)}` : `did not finish within the ${cleanup} ms cleanup budget.`}`))
+        continue
+      }
       if (resource !== 'app-launch' && resource !== 'data-folder') continue
       if (!isElectronRuntime(browser) || leftOpen.includes(browser)) continue
       const quitting = browser.closeRequested ? browser.gone : browser.close(cleanup).then(() => browser.gone)
@@ -1117,6 +1133,10 @@ export class RunSession {
       if (native !== undefined) apps.set(app, native)
       else if (folder !== undefined) apps.set(app, { whenFree: () => this.#browsers.folderSettled(folder) })
       else if (browser !== undefined && isElectronRuntime(browser)) apps.set(app, { whenFree: () => browser.gone })
+      else if (browser !== undefined && isShareable(browser) && browser.gone !== undefined) {
+        const gone = browser.gone
+        apps.set(app, { whenFree: () => gone })
+      }
     }
     return apps
   }
@@ -1337,7 +1357,7 @@ export class RunSession {
     const assertionCount = report.assertionCount + evaluated.filter((record) => record.source === 'test' && countsAsAssertion(record.mode, record.verdict)).length
     return {
       kind: 'finished',
-      finished: { ...finished, failure: problem, ...(warning === undefined ? {} : { warning }), assertionCount, evidence, cleanupFailures, ...hostChecks, evaluated, ...crashed, seen, browserLost, diagnostics: diagnosed.summaries, ...recordings },
+      finished: { ...finished, failure: problem, ...(warning === undefined ? {} : { warning }), assertionCount, evidence, cleanupFailures, ...hostChecks, evaluated, ...crashed, seen, browserLost, diagnostics: diagnosed.summaries, ...recordings, ...(running.rawUsed ? { rawAccess: true } : {}) },
       ...(laterTests === undefined ? {} : { laterTests }),
       ...(report.modules === undefined ? {} : { paths: report.modules }),
       leftOpen,
@@ -1422,8 +1442,10 @@ export class RunSession {
         if (unready !== undefined) return { ok: false, failure: this.#interruption ?? unready }
         browser = await this.#native.ensure(name, driver.target, { runId: this.#runId, testId, attemptId, app: name }, lease)
       } else {
-        // Both start inside this attempt's complete lease, preserving concurrent browser and server setup.
-        const [unready, opened] = await Promise.all([this.#servers.ensure(app), this.#browsers.ensure(app, driver.target, worker)])
+        // Both start inside this attempt's complete lease, preserving concurrent browser and server setup. A test with raw
+        // access gets a browser launched for it alone (lane D9), which ends with it.
+        const browsing = test.registered.raw === true ? this.#browsers.ensureOwn(app, driver.target) : this.#browsers.ensure(app, driver.target, worker)
+        const [unready, opened] = await Promise.all([this.#servers.ensure(app), browsing])
         browser = opened
         if (opened.ok) launched.set(name, opened.value)
         if (unready !== undefined) return { ok: false, failure: this.#interruption ?? unready }
@@ -1594,6 +1616,8 @@ export class RunSession {
       ...(this.#options.playwright === true ? { playwright: true as const } : {}),
       ...(this.#policy === undefined ? {} : { secretEntry: (app: string, secret: string) => this.#secretEntry(described, [...pages, ...popups.open()], app, secret) }),
       screenshots,
+      // Lane D9: only a test that asked for raw access has a browser of its own to share, and is typed no secret.
+      ...(test.registered.raw === true ? { raw: new AttemptRaw(new Map(pages.map(({ app, browser }) => [app, browser])), (text) => this.#redactor.redact(text)) } : {}),
     })
     // The test is known as running only while its body runs, as before: a browser lost while it settles is the
     // next test's problem, not this one's.
@@ -1670,7 +1694,9 @@ export class RunSession {
     const { failure: problem, cleanupFailures } = finished
     const status = testStatus(problem, cleanupFailures)
     const durationMs = elapsedMs(finished.startedAt)
-    const shown = status === 'passed' ? finished.warning : problem
+    const given = status === 'passed' ? finished.warning : problem
+    // Lane D9: a test that used raw access says so in its result, a passed one as a warning (D32).
+    const shown = finished.rawAccess === true ? withRawAccess(given, status, finished.test.registered.location) : given
     const outcome = {
       ...(shown === undefined ? {} : { failure: shown }),
       ...(cleanupFailures.length === 0 ? {} : { cleanupFailures }),
@@ -2190,9 +2216,14 @@ export class RunSession {
     }
   }
 
+  // Whether a test that passed with a warning stops the run: the caller's word, else the config's.
+  #failsOnWarnings(): boolean {
+    return this.#options.failOnWarnings ?? (this.#options.apps.kind === 'config' && this.#options.apps.config.failOnWarnings === true)
+  }
+
   #result(facts: ResultFacts): RunResult {
     const lacking = facts.evidenceStatus === undefined ? undefined : evidenceFailure(facts.evidenceStatus)
-    const failOnWarnings = this.#options.failOnWarnings ?? (this.#options.apps.kind === 'config' && this.#options.apps.config.failOnWarnings === true)
+    const failOnWarnings = this.#failsOnWarnings()
     const outcome = runOutcome({ stoppedBy: this.#stoppedBy, runFailures: this.#runFailures, hostFailures: this.#hostFailures, outputFailures: this.#events.failures, ...(lacking === undefined ? {} : { evidenceFailure: lacking }), ...(failOnWarnings ? { failOnWarnings } : {}), files: facts.files })
     return this.#redactor.redactFields(runResultSchema, withOutcome(facts, outcome))
   }
@@ -2217,6 +2248,7 @@ function isElectronTarget(target: LoadedTarget | undefined): boolean {
 function notHeldOn({ app, browser, session }: AppPage): string | undefined {
   if (browser instanceof NativeBrowserAdapter || session.runtime.kind !== 'web') return `${app} is a native app, and Retest keeps only a browser's page, so no page was kept.`
   if (isElectronRuntime(browser)) return `${app} is an Electron app, and Retest keeps only a browser's page, so no page was kept.`
+  if (isShareable(browser)) return `${app} ran with raw Playwright access, in a browser launched for its test alone that ends with the test, so no page was kept.`
   return undefined
 }
 

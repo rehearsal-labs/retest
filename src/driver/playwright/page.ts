@@ -104,6 +104,8 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
       openPopup: (popup) => this.popupPage({ ...opened, page: popup }, context),
       // Lane B8: R8's window part asks the kind of target; a browser's page blocks a window no input opened.
       unasked: opened.unaskedWindows ?? browserWindows,
+      // Lane D9: once the browser is shared with a raw test, its dialogs, windows and pickers are the test's to take too.
+      raw: opened.raw,
     })
     this.#guarded = installGuard(opened.context)
     this.#guarded.catch(() => undefined)
