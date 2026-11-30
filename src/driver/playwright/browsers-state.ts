@@ -22,14 +22,16 @@ export type PlaywrightDatabase = {
 
 /**
  * The IndexedDB databases of one origin of the state Playwright read, as Retest's state keeps them, or undefined when the
- * origin holds none. Throws an error that names the part Retest could not read.
+ * origin holds none, so a state with no database reads as it always has. Throws an error that names the part Retest
+ * could not read.
  *
- * @example storedDatabases({ origin: 'http://127.0.0.1:4173', localStorage: [], indexedDB: [] }) // []
+ * @example storedDatabases({ origin: 'http://127.0.0.1:4173', localStorage: [], indexedDB: [] }) // undefined
  */
 export function storedDatabases(origin: object): StoredDatabase[] | undefined {
   const databases: unknown = Reflect.get(origin, 'indexedDB')
   if (databases === undefined) return undefined
-  return list(databases, 'indexedDB').map((database, index) => storedDatabase(database, `indexedDB[${index}]`))
+  const kept = list(databases, 'indexedDB').map((database, index) => storedDatabase(database, `indexedDB[${index}]`))
+  return kept.length === 0 ? undefined : kept
 }
 
 /**

@@ -180,6 +180,7 @@ describe('IndexedDB in a saved state', () => {
 
   test('an origin with no IndexedDB part keeps none, and a shape Retest does not know fails by name', () => {
     assert.equal(storedDatabases({ origin: 'http://a.test', localStorage: [] }), undefined)
+    assert.equal(storedDatabases({ origin: 'http://a.test', localStorage: [], indexedDB: [] }), undefined)
     assert.throws(() => storedDatabases({ indexedDB: [{ name: 'auth', version: -1, stores: [] }] }), { message: "Playwright gave the saved state's indexedDB[0].version as something other than a whole number, which Retest cannot keep." })
   })
 

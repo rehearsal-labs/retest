@@ -123,7 +123,7 @@ describe('browser context settings', () => {
         'apps.web.timezoneId: expected a time zone such as "Europe/Berlin", received "Mars/Olympus"',
         'apps.web.geolocation.latitude: expected degrees from -90 to 90, received 91',
         'apps.web.geolocation.longitude: expected degrees from -180 to 180, received -181',
-        'apps.web.permissions.0: expected a permission such as "geolocation", received " "',
+        'apps.web.permissions[0]: expected a permission such as "geolocation", received " "',
       ],
     )
   })
