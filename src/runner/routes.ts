@@ -65,7 +65,7 @@ export class TestRoutes {
     if (refused !== undefined) return { ok: false, failure: refused }
     if (page.addRouteIn !== undefined && page.removeRoutesIn !== undefined) return byPlaywright({ add: page.addRouteIn.bind(page), remove: page.removeRoutesIn.bind(page) }, request, budget)
     if (page.addRoute === undefined || page.removeRoute === undefined) return { ok: false, failure: notSupported(page.capabilities, { capability: 'routes' }) }
-    const own = ownDriverRoute(request, page.capabilities)
+    const own = ownDriverRoute(request, (cannot, instead) => notSupported(page.capabilities, { capability: 'routes', cannot, instead }))
     if (!own.ok) return own
     if (own.request.kind === 'add') {
       const added = await page.addRoute(own.request.pattern, own.request.answer, budget)

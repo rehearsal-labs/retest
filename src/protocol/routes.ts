@@ -1,7 +1,5 @@
-import type { DriverIdentity } from '../driver/capabilities.ts'
 import type { Failure } from './failures.ts'
 import type { TextPattern } from './locator.ts'
-import { notSupported } from '../driver/capabilities.ts'
 import { failureSchema } from './failures.ts'
 import { describeTextMatch, patternProblem, stringLiteral, textPatternSchema } from './locator.ts'
 import { s, type Schema } from './schema.ts'
@@ -241,16 +239,17 @@ export type OwnDriverRouteRequest = { kind: 'add'; pattern: string | TextPattern
  * (C-041, C-042): a route of the browser context and `unrouteAll`, which they never built, and a URL pattern, each
  * the one error naming `routes` and `driver`; and, as `usage` in the words they always used, an empty glob, a glob that is not a whole
  * address, which starts with `*` or a scheme such as `https://`, and a status outside 200 to 599. The parent asks it for
- * every page without the Playwright driver's routes, so nothing changes on those drivers.
+ * every page without the Playwright driver's routes, so nothing changes on those drivers. `refuse` words what they
+ * never built, as the one error of the driver's declaration: what it cannot do, and what to do instead.
  *
- * @example ownDriverRoute({ kind: 'add', pattern: '/api/tasks', answer: {} }, retestChromiumCapabilities) // { ok: false, failure: { class: 'usage', message: "page.route() matches the whole address, received '/api/tasks'. …" } }
+ * @example ownDriverRoute({ kind: 'add', pattern: '/api/tasks', answer: {} }, refuse) // { ok: false, failure: { class: 'usage', message: "page.route() matches the whole address, received '/api/tasks'. …" } }
  */
-export function ownDriverRoute(request: RouteRequest, driver: DriverIdentity): { ok: true; request: OwnDriverRouteRequest } | { ok: false; failure: Failure } {
+export function ownDriverRoute(request: RouteRequest, refuse: RouteRefusing): { ok: true; request: OwnDriverRouteRequest } | { ok: false; failure: Failure } {
   const call = routeCallOf(request)
-  if (request.kind === 'removeAll') return { ok: false, failure: playwrightOnly(driver, call, 'Take the routes away one pattern at a time with page.unroute().') }
-  if (request.scope === 'context') return { ok: false, failure: playwrightOnly(driver, call, `Use page.${call.slice('context.'.length)}() on each page instead.`) }
+  if (request.kind === 'removeAll') return { ok: false, failure: playwrightOnly(refuse, call, 'Take the routes away one pattern at a time with page.unroute().') }
+  if (request.scope === 'context') return { ok: false, failure: playwrightOnly(refuse, call, `Use page.${call.slice('context.'.length)}() on each page instead.`) }
   const { pattern } = request
-  if (typeof pattern !== 'string' && 'urlPattern' in pattern) return { ok: false, failure: playwrightOnly(driver, call, 'Write the pattern as a glob of the whole address or as a regular expression.', 'with a URL pattern') }
+  if (typeof pattern !== 'string' && 'urlPattern' in pattern) return { ok: false, failure: playwrightOnly(refuse, call, 'Write the pattern as a glob of the whole address or as a regular expression.', 'with a URL pattern') }
   const problem = ownDriverGlobProblem(pattern, request.kind === 'add' ? 'route' : 'unroute') ?? (request.kind === 'add' ? ownDriverStatusProblem(request.answer) : undefined)
   if (problem !== undefined) return { ok: false, failure: { class: 'usage', message: problem } }
   return { ok: true, request: request.kind === 'add' ? { kind: 'add', pattern, answer: request.answer } : { kind: 'remove', pattern } }
@@ -268,10 +267,13 @@ function ownDriverStatusProblem(answer: RouteAnswerRecord): string | undefined {
   return `page.route() takes status as a whole number from 200 to 599, received ${answer.status}.`
 }
 
-// A call Retest's own drivers never built: the one error, naming routes, with what they take instead.
-function playwrightOnly(driver: DriverIdentity, call: RouteCall, instead: string, form?: string): Failure {
+/** Words the refusal of a route call a driver never built, from what it cannot do and what to do instead. */
+export type RouteRefusing = (cannot: string, instead: string) => Failure
+
+// A call Retest's own drivers never built, with what they take instead.
+function playwrightOnly(refuse: RouteRefusing, call: RouteCall, instead: string, form?: string): Failure {
   const what = form === undefined ? `${call}()` : `${call}() ${form}`
-  return notSupported(driver, { capability: 'routes', cannot: `run ${what}, which only the Playwright driver runs`, instead })
+  return refuse(`run ${what}, which only the Playwright driver runs`, instead)
 }
 
 /**
