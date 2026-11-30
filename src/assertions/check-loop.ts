@@ -11,7 +11,7 @@ import type { Look } from './look-until.ts'
 import { elapsedMs } from '../protocol/deadline.ts'
 import { failure, truncateText } from '../protocol/failures.ts'
 import { layoutCheck, layoutRequest } from '../protocol/layout-checks.ts'
-import { isLayoutCheck, isPageCheck, isScreenshotCheck, locatorCheck, pageCheck } from '../protocol/locator-checks.ts'
+import { isLayoutCheck, isPageCheck, isScreenshotCheck, locatorCheck, lookFactsFor, pageCheck } from '../protocol/locator-checks.ts'
 import { describeEmptyStep, describeLocator } from '../protocol/locator.ts'
 import { pictureWaits, screenshotCheck, screenshotRequest } from '../protocol/screenshot.ts'
 import { lookUntil } from './look-until.ts'
@@ -151,8 +151,10 @@ async function runPlan<Observed>(plan: Plan<Observed>, request: CheckRequest, { 
 
 function locatorPlan(record: LocatorCheckRecord, recipe: LocatorRecipe): Plan<Observation> {
   const check = locatorCheck(record)
+  // A check that needs a fact every look does not read asks its looks for it (C-049).
+  const facts = lookFactsFor(record)
   return {
-    command: (after) => ({ kind: 'observe', locator: recipe, ...(after === undefined ? {} : { after }), check: true }),
+    command: (after) => ({ kind: 'observe', locator: recipe, ...(after === undefined ? {} : { after }), check: true, ...(facts === undefined ? {} : { facts }) }),
     read: (result) => (result.kind === 'observe' ? result.observation : undefined),
     settled: check.passes,
     ambiguous: (observation) => check.single && observation.count > 1,

@@ -26,13 +26,14 @@ export type LookFacts = {
 
 /**
  * What a look read of the facts its check asked for. `editable`, `empty`, `focused`, `viewportRatio`, `attribute`,
- * `css` and `id` are the one match's, and absent unless exactly one element matched. `editable` is null for an element
- * that cannot be edited or read only, as Playwright's `toBeEditable` refuses one. `attribute` is null when the element
+ * `css` and `id` are the one match's, and absent unless exactly one element matched. `editable` says whether the match
+ * takes typing, or why not, `disabled` before `read-only`, and is null for an element that cannot be edited or read
+ * only, as Playwright's `toBeEditable` refuses one. `attribute` is null when the element
  * has no such attribute; `withheld: 'password'` stands for the value of a password field's `value` attribute, which
  * Retest never reads (R1). `classes` holds the class attribute of each listed match, in order, as `items` lists them.
  */
 export type ObservedFacts = {
-  editable?: boolean | null
+  editable?: 'editable' | 'disabled' | 'read-only' | null
   empty?: boolean
   focused?: boolean
   viewportRatio?: number
@@ -55,7 +56,7 @@ export const lookFactsSchema: Schema<LookFacts> = s.object({
 })
 
 export const observedFactsSchema: Schema<ObservedFacts> = s.object({
-  editable: s.optional(s.nullable(s.boolean())),
+  editable: s.optional(s.nullable(s.enum(['editable', 'disabled', 'read-only']))),
   empty: s.optional(s.boolean()),
   focused: s.optional(s.boolean()),
   viewportRatio: s.optional(s.number({ min: 0 })),

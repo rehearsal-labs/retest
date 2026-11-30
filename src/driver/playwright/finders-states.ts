@@ -13,9 +13,10 @@
 //   checkbox or radio around it, or the control its label names, is a native control that is disabled, on its own, in
 //   a disabled `<optgroup>` or in a disabled `<fieldset>` outside its legend; or its role is one that takes
 //   `aria-disabled` and the nearest `aria-disabled` on it or an ancestor, a shadow root's host included, says true.
-// - `editableOf`: as `elementState('editable')`: not disabled, and not read only: an `<input>`, `<textarea>` or
-//   `<select>` without `readonly`, an element whose role takes `aria-readonly` without `aria-readonly="true"`, or
-//   editable content. Any other element cannot be edited or read only: null, as Playwright refuses it.
+// - `editableOf`: as `elementState('editable')`: 'disabled' as `enabledOf` reads it, else 'read-only' for an `<input>`,
+//   `<textarea>` or `<select>` with `readonly` or an element whose role takes `aria-readonly` with
+//   `aria-readonly="true"`, else 'editable' for those and for editable content. Any other element cannot be edited or
+//   read only: null, as Playwright refuses it.
 // - `emptyOf`: an `<input>` or `<textarea>` with no value, or any other element whose `textContent` is only spaces.
 // - `focusedOf`: the active element of its document or shadow root, in a document that has the focus.
 // - `viewportRatioOf`: the part of the element's box the viewport shows, as an IntersectionObserver gives it to
@@ -226,7 +227,8 @@ export const checkStatesSource: string = String.raw`
     const target = retarget(element)
     const readonly = readonlyOf(target)
     if (readonly === null) return null
-    return !ariaDisabled(target) && !readonly
+    if (ariaDisabled(target)) return 'disabled'
+    return readonly ? 'read-only' : 'editable'
   }
   const emptyOf = (element) => (['INPUT', 'TEXTAREA'].includes(tagOf(element)) ? !element.value : !(element.textContent || '').trim())
   const focusedOf = (element) => {
