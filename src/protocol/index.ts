@@ -121,4 +121,5 @@ export { defaultTimeouts, mergeTimeouts, partialTimeoutsSchema, timeoutsSchema }
 export type { Timeouts } from './timeouts.ts'
 export { variantKey, variantSchema } from './variant.ts'
 export type { Variant } from './variant.ts'
-export { mustCheckRule, testWarning } from './warnings.ts'
+export { isWarned, mustCheckRule, testWarning, testWarningSchema } from './warnings.ts'
+export type { TestWarning } from './warnings.ts'

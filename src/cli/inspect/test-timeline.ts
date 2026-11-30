@@ -11,7 +11,7 @@ import { describeLocator } from '../../protocol/locator.ts'
 import { nativeExecutorWords, nativePlatformWords } from '../../reporters/native-identity.ts'
 import { secretPlaceholder } from '../../protocol/secret.ts'
 import { formatLocation } from '../../protocol/location.ts'
-import { testWarning } from '../../protocol/warnings.ts'
+import { isWarned, testWarning } from '../../protocol/warnings.ts'
 import { actionNotes, describeWrittenAction, type ActionEvent } from '../../reporters/actions.ts'
 import { describeDialog, describePopupClosed, describePopupOpened } from '../../reporters/dialogs-popups.ts'
 import { describeRouteChange } from '../../reporters/routes.ts'
@@ -44,12 +44,15 @@ export function renderTimeline(test: TestResult, events: TimelineEvent[], option
   const heading = `  ${style.bold(testTitle(test.file, test.name, test.describePath))}${variant}  ${style.dim(formatLocation(test.location))}`
   const hostChecks = test.hostChecks === undefined || test.hostChecks.length === 0 ? [] : [plural(test.hostChecks.length, 'host check')]
   // A skipped test never ran, so it has no time and no checks to show; the host checks keyed to it are still named. A
-  // test that passed with a warning says so, and its warning follows, line by line.
-  const warning = testWarning(test)
-  const status = warning === undefined ? statusLabel(test.status) : style.yellow('Passed with a warning')
+  // test that passed with a warning says so, and its warnings follow in one place: its rule's line by line, then its
+  // advisory AI checks'.
+  const status = isWarned(test) ? style.yellow('Passed with a warning') : statusLabel(test.status)
   const facts = test.status === 'skipped' ? [status, ...hostChecks] : [status, formatDuration(test.durationMs), plural(test.assertionCount, 'check'), ...hostChecks]
   const summary = `  ${facts.join(' · ')}`
-  const warned = warning === undefined ? [] : messageLines(warning.message).map((line, index) => `  ${index === 0 ? style.bold(style.yellow(line)) : style.yellow(line)}`)
+  const rule = isWarned(test) ? testWarning(test) : undefined
+  const ruleLines = rule === undefined ? [] : messageLines(rule.message).map((line, index) => `  ${index === 0 ? style.bold(style.yellow(line)) : style.yellow(line)}`)
+  const advisory = isWarned(test) ? (test.evaluations ?? []).flatMap((record) => (record.warning === undefined ? [] : [`  ${style.yellow('!')} ${printable(record.warning)}`])) : []
+  const warned = [...ruleLines, ...advisory]
   const start = events[0]?.elapsedMs ?? 0
   const stepNames = new Map<string, string>()
   let depth = 0

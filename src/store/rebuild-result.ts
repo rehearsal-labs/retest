@@ -186,6 +186,7 @@ function testResult(test: TestRecord, endMs: number, removed: ReadonlySet<string
       durationMs: finished.durationMs,
       assertionCount: finished.assertionCount,
       ...(finished.failure === undefined ? {} : { failure: finished.failure }),
+      ...(finished.warning === undefined ? {} : { warning: finished.warning }),
       ...(finished.cleanupFailures === undefined ? {} : { cleanupFailures: finished.cleanupFailures }),
       ...hostChecks,
       ...attempt,
