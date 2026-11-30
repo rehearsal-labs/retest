@@ -86,12 +86,12 @@ test('zero assertions: a test that only acts passes with a warning, which fails 
   assert.equal(eventsOf(run.events, 'action.completed').length, 3, 'every action still ran')
   assert.equal(app.submissions(), 1)
 
-  const strict = await runRetest(t, { files: [scenario('zero-assertions')], baseUrl: app.url, args: ['--fail-on-warnings'] })
+  const strict = await runRetest(t, { files: [scenario('zero-assertions')], baseUrl: app.url, args: ['--strict'] })
   assert.equal(strict.exit.code, 2)
   const result = resultOf(strict)
   assert.deepEqual([result.status, result.complete, onlyTest(strict).status], ['error', true, 'passed'])
   assert.deepEqual([result.failure?.class, result.failure?.details], ['no_assertions', { rule: 'R2', warned: 1 }])
-  assert.equal(result.failure?.message, '1 test passed with a warning, and this run fails on warnings. Retest does not accept these tests as proof.')
+  assert.equal(result.failure?.message, '1 test passed with a warning, and this run is strict. Retest does not accept these tests as proof.')
 })
 
 test('unawaited work: an assertion still looking when the test returns fails the test', async (t) => {

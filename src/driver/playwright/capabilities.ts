@@ -8,9 +8,9 @@ import { declareDriver } from '../capabilities.ts'
 // key, moving the focus) wait for the lane that adds the command, and so do the clock, a PDF and a picture of the whole
 // page. Where an engine lacks a capability Playwright offers on the others, the engine's declaration leaves it out, so
 // the runner refuses it by name before the driver is asked: Playwright takes `isMobile` on Firefox and does nothing with
-// it; Playwright's Firefox and WebKit report `navigator.maxTouchPoints` 0 on a page with a touch screen, measured on
-// 30 November 2026, so the driver, which taps only on a page that reports touch points, taps on Chromium alone; and
-// Playwright's WebKit on macOS puts a page's proxy in place only after the page's first requests have gone (D85).
+// it; and Playwright's WebKit on macOS puts a page's proxy in place only after the page's first requests have gone
+// (D85). A tap is on every engine: the driver taps where Retest opened the context with a touch screen, whatever the
+// page reports of its touch points, which Playwright's Firefox and WebKit report as none (lane B2, round 3).
 
 const engineNames: Readonly<Record<WebEngine, string>> = { chromium: 'Chromium', firefox: 'Firefox', webkit: 'WebKit' }
 
@@ -31,10 +31,6 @@ const declared = new Map<string, DriverDeclaration>()
 
 // Why an engine lacks what Playwright offers on the others, and what to do instead.
 const advice: Readonly<Partial<Record<Capability, CapabilityAdvice>>> = {
-  tap: {
-    cannot: 'tap, since its page reports no touch points even when it emulates a touch screen, and Retest taps only a page that does',
-    instead: 'Use click(), or run this test on Chromium.',
-  },
   mobileLayout: { cannot: 'lay a page out as a phone does, which Playwright does not support on Firefox', instead: 'Give this Firefox target a screen with isMobile false, or run it on Chromium or WebKit.' },
   proxy: {
     cannot: "send a page through a proxy on macOS, where WebKit puts a page's proxy in place only after the page's first requests have gone",
@@ -44,7 +40,7 @@ const advice: Readonly<Partial<Record<Capability, CapabilityAdvice>>> = {
 
 /**
  * What the Playwright driver declares for pages of `engine`, on the system `platform` runs: everything it does on every
- * engine, a tap on Chromium, a phone's layout on Chromium and WebKit, a proxy wherever the engine puts it in place
+ * engine, a tap among it, a phone's layout on Chromium and WebKit, a proxy wherever the engine puts it in place
  * before a page's first request, and raw access (lane D9), which probe A5 measured on all three engines and systems:
  * a test that asks for it gets a browser of its own, which the driver shares with the test's process.
  *
@@ -55,7 +51,7 @@ export function playwrightCapabilities(engine: WebEngine, platform: NodeJS.Platf
   const known = declared.get(key)
   if (known !== undefined) return known
   const mobileLayout: readonly Capability[] = engine === 'firefox' ? [] : ['mobileLayout']
-  const tap: readonly Capability[] = engine === 'chromium' ? ['tap'] : []
+  const tap: readonly Capability[] = ['tap']
   const proxy: readonly Capability[] = engine === 'webkit' && platform === 'darwin' ? [] : ['proxy']
   const declaration = declareDriver({ driver: 'playwright', drives: engine, who: `The Playwright driver on ${engineNames[engine]}`, advice }, [...everyEngine, ...tap, ...mobileLayout, ...proxy, 'raw'])
   declared.set(key, declaration)

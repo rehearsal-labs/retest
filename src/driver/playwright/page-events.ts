@@ -11,6 +11,7 @@ import type { RawState } from './raw.ts'
 import type { PageSession } from './session.ts'
 import { heldByDialog, keptByBeforeunload, unwaitedDialogFailure, withKeptPage, withUnwaitedDialog } from '../../browser/dialogs.ts'
 import { Listeners } from '../../browser/listeners.ts'
+import { keepGuardRecord } from './guard.ts'
 import { answerUnseen, PageDialogs } from './page-events-dialogs.ts'
 import { pageDownload, PageFileChoosers } from './page-events-files.ts'
 import { closePage, disposePopup, PagePopups } from './page-events-popups.ts'
@@ -183,7 +184,12 @@ export class PageEvents {
    * the action that opened it, or the next action before it sends anything. A click, a tap or a key press lets the page
    * open one window.
    */
-  async around({ command, described, call }: Wrapped, run: () => Promise<CommandResult>): Promise<CommandResult> {
+  async around(wrapped: Wrapped, run: () => Promise<CommandResult>): Promise<CommandResult> {
+    // What the guard on input did for the command goes out with whatever result the command ends with.
+    return keepGuardRecord(await this.#around(wrapped, run), wrapped.call.guard)
+  }
+
+  async #around({ command, described, call }: Wrapped, run: () => Promise<CommandResult>): Promise<CommandResult> {
     const holding = this.#dialogs.held
     if (holding !== undefined) return { ok: false, failure: heldByDialog(described, holding.type, false) }
     const acting = !command.kind.startsWith('observe')
@@ -193,7 +199,7 @@ export class PageEvents {
     try {
       result = await this.#choosers.around(acting, described, async () => {
         const ran = await run()
-        if (gesture !== undefined && ran.ok && call.inputSent) await this.#heardOut()
+        if (gesture !== undefined && ran.ok && call.inputSent) await this.#heardOut(call)
         return ran
       })
     } finally {
@@ -271,10 +277,14 @@ export class PageEvents {
   // Playwright tells of a file picker after a step of its own in the page, so a click that opened one can answer
   // first. Two reads of the page's title in Playwright's own world, one after the other, come back only after the
   // browser's word of such a picker has been told. A dialog open on the page would hold those reads, and none is read.
-  async #heardOut(): Promise<void> {
+  // After a command, within what is left of its time, never past it (review of phase B, finding 8); at a test's end, when
+  // no command runs, each read takes its own short time.
+  async #heardOut(call?: Call): Promise<void> {
     for (let read = 0; read < 2; read += 1) {
       if (this.#dialogs.open !== undefined || this.#session.lost() !== undefined) return
-      await boundedRead(this.#session.page.title(), heardOutReadMs)
+      const left = call === undefined ? heardOutReadMs : call.deadline.remainingMs
+      if (left <= 0) return
+      await boundedRead(this.#session.page.title(), Math.min(heardOutReadMs, left))
     }
   }
 

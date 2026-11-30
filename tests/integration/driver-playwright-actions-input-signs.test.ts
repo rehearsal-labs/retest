@@ -15,7 +15,8 @@ import { browserPath } from '../support/test-browser.ts'
 import { drivenByPlaywright } from './engines.ts'
 
 // The signs the Playwright driver reads to tell input that was not sent from input that may have arrived (R4,
-// src/driver/playwright/input-state.ts), pinned on the real library: probe A2's 25 checks, one case each, on the engine
+// src/driver/playwright/input-state.ts), pinned on the real library: probe A2's 25 checks, one case each, and the signs
+// of a tap and of files the review of phase B found unpinned (finding 6), on the engine
 // RETEST_TEST_ENGINE names. A Playwright release that changes one of them fails here before it can change what a run
 // reports. The last three hold what the rule cannot see, so a change to them is noticed too. Each case acts on a page
 // whose capturing listeners on `window`, added while it parses and so before Playwright's own script, keep what the page
@@ -28,14 +29,14 @@ type PageConfig = {
   readonly hide?: readonly string[]
   readonly cover?: readonly string[]
   readonly readonly?: readonly string[]
-  readonly block?: { readonly events: readonly string[]; readonly element: string; readonly ms: number }
+  readonly block?: { readonly events: readonly string[]; readonly element: string; readonly ms: number; readonly untrusted?: boolean }
   readonly swallow?: { readonly events: readonly string[]; readonly element: string; readonly ms: number }
   readonly replaceOnChange?: 'keep' | 'reset'
 }
 
 type Heard = { readonly listener: string; readonly type: string; readonly trusted: boolean }
 
-const events = ['pointerover', 'pointermove', 'pointerdown', 'pointerup', 'mousemove', 'mousedown', 'mouseup', 'click', 'keydown', 'keyup', 'beforeinput', 'input', 'change']
+const events = ['pointerover', 'pointermove', 'pointerdown', 'pointerup', 'mousemove', 'mousedown', 'mouseup', 'click', 'touchstart', 'touchend', 'keydown', 'keyup', 'beforeinput', 'input', 'change']
 
 // The probe's page, with its settings written in: the elements each case acts on, and listeners that keep what they hear.
 function probePage(config: PageConfig): string {
@@ -72,7 +73,7 @@ function probePage(config: PageConfig): string {
         state.swallowed = true
         window.__cover(config.swallow.element, config.swallow.ms)
       }
-      if (config.block && !state.blocked && event.isTrusted && config.block.events.includes(event.type) && inside(event.target, config.block.element)) {
+      if (config.block && !state.blocked && (event.isTrusted || config.block.untrusted) && config.block.events.includes(event.type) && inside(event.target, config.block.element)) {
         state.blocked = true
         const end = performance.now() + config.block.ms
         while (performance.now() < end) {}
@@ -145,11 +146,11 @@ type Outcome = { readonly error: unknown; readonly state: string; readonly heard
 
 // Opens the probe's page with `config`, runs `act` on it, and reads what Playwright threw, what the rule says of it,
 // and what the page's early listeners heard. `during` runs beside the action, as a stop or a close would.
-async function attempt(action: InputAction, config: PageConfig, act: (page: Page) => Promise<unknown>, during?: (page: Page) => void): Promise<Outcome> {
+async function attempt(action: InputAction, config: PageConfig, act: (page: Page) => Promise<unknown>, during?: (page: Page) => void, contextOptions: { readonly hasTouch?: boolean } = {}): Promise<Outcome> {
   assert.ok(browser !== undefined)
   const path = `/page-${pages.size}`
   pages.set(path, probePage(config))
-  const context = await browser.newContext()
+  const context = await browser.newContext(contextOptions)
   const page = await context.newPage()
   await page.goto(`${origin}${path}`)
   await page.evaluate(() => {
@@ -230,6 +231,18 @@ test('files for nothing read not sent, and files for a button fail at once as no
   assert.equal(missing.state, 'not_sent', missing.shown)
   const wrong = await attempt('setInputFiles', {}, (page) => page.locator('#target').setInputFiles(upload, { timeout: 1500 })) // the budget probe A2 measured this sign with
   assert.ok(wrong.state === 'not_sent' && /Node is not an HTMLInputElement/.test(firstLine(wrong)), wrong.shown)
+})
+
+test('a tap cut after its touch logs performing tap and reads unknown, and the page heard the touch (review of phase B, finding 6)', { skip }, async () => {
+  const cut = await attempt('tap', { block: { events: ['touchstart', 'pointerdown'], element: 'target', ms: 4000 } }, (page) => page.locator('#target').tap({ timeout: 1500 }), undefined, { hasTouch: true }) // as the click cut after its press
+  assert.ok(cut.lines.includes('performing tap action'), cut.shown)
+  assert.ok(cut.state === 'unknown' && heardAny(cut, ['touchstart', 'pointerdown']), cut.shown)
+})
+
+test('files whose input event the page holds past the limit found their input, say so, and read unknown (review of phase B, finding 6)', { skip }, async () => {
+  const held = await attempt('setInputFiles', { block: { events: ['input', 'change'], element: 'file', ms: 4000, untrusted: true } }, (page) => page.locator('#file').setInputFiles(upload, { timeout: 1500 })) // as the click cut after its press
+  assert.ok(held.lines.some((line) => line.startsWith('locator resolved to')), held.shown)
+  assert.equal(held.state, 'unknown', held.shown)
 })
 
 test('a drag whose target is covered pressed at the source and reads sent', { skip }, async () => {

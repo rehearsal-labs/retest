@@ -78,6 +78,16 @@ test('press and setInputFiles may have acted once they found their element, and 
   assert.equal(inputAfterFailure(playwrightError('locator.setInputFiles: Timeout 1500ms exceeded.', resolved, 'TimeoutError'), 'setInputFiles'), 'unknown')
 })
 
+test('a log line the rule does not know, as a later release would word one, reads unknown, never not sent (review of phase B, finding 6)', () => {
+  const reworded = [...resolved, '  - attempting tap action', '    - dispatching tap action']
+  assert.equal(readInputState('tap', playwrightError('locator.tap: Timeout 1500ms exceeded.', reworded, 'TimeoutError')).state, 'unknown')
+  assert.equal(readInputState('click', playwrightError('locator.click: Target crashed ', [...resolved, '  - clicking at the element'])).state, 'unknown')
+  assert.equal(readInputState('setInputFiles', playwrightError('locator.setInputFiles: Timeout 1500ms exceeded.', ["  - waiting for locator('#file')", '    - found <input id="file" type="file">'], 'TimeoutError')).state, 'unknown')
+  assert.equal(readInputState('press', playwrightError('locator.press: Timeout 1500ms exceeded.', [...resolved, '  - pressing the key'], 'TimeoutError')).state, 'unknown')
+  // The lines Playwright logs before any input still read not sent.
+  assert.equal(readInputState('tap', playwrightError('locator.tap: Timeout 1500ms exceeded.', [...resolved, '  - attempting tap action', '    - waiting for element to be visible, enabled and stable', '    - element is not visible', '  - retrying tap action, attempt #2', '    - waiting 20ms'], 'TimeoutError')).state, 'not_sent')
+})
+
 test('a failure with no call log never ran in Playwright, and one of no named action counts as unknown', () => {
   const actions: readonly InputAction[] = ['click', 'dblclick', 'hover', 'tap', 'check', 'dragTo', 'press', 'fill', 'setInputFiles']
   for (const action of actions) assert.equal(inputAfterFailure(new Error('locator.click: Target closed'), action), 'not_sent', action)

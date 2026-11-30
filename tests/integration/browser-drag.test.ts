@@ -309,7 +309,9 @@ test('a page that stops every dragstart from going further still has its HTML dr
 test('an HTML drag whose time runs out on a busy page is cancelled, so the page takes input again', async (t) => {
   const { page } = await dragPage(t)
   const failure = failureOf(await drag(page, byTestId('busy-card'), byTestId('busy-zone'), { timeoutMs: 700 }))
-  assert.equal(failure.class, 'timeout')
+  // On the Playwright driver a drag cut short between its press and its drop is let go with nothing dropped, and what
+  // the page made of its moves cannot be told (review of phase B, finding 4).
+  assert.equal(failure.class, drivenByPlaywright() ? 'outcome_unknown' : 'timeout')
   assert.equal(failure.details?.['inputSent'], true)
   await observeUntil(page, 'busy-status', (seen) => seen.text === 'ended')
   assertOk(await click(page, 'after'))

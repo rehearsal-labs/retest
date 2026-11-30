@@ -12,7 +12,7 @@ import { errorMessage } from '../protocol/failures.ts'
 
 // Lane D9, the runner's side of raw Playwright access (SURFACE part 2, decision 3; probe A5; D31, D32). A test asks for it
 // with `{ raw: true }`. Before anything starts, the runner refuses such a test where raw access cannot keep its
-// conditions: in a run that fails on warnings, on a driver that does not declare `raw` (Retest's own drivers, an
+// conditions: in a strict run, on a driver that does not declare `raw` (Retest's own drivers, an
 // Electron app, a native app), with the one error, and on a target that gives its pages a secret. A test it lets run gets a browser launched for it alone, which the test's process joins
 // through `page.raw()`, and which ends with the test. The test is typed no secret, and its result says raw access was
 // used once the browser was shared.
@@ -39,8 +39,8 @@ export function isShareable(browser: OwnedBrowser): browser is ShareableBrowser 
 export type RawStart = {
   /** The test asked for raw access. */
   readonly raw: boolean
-  /** The run fails on warnings, which a test with raw access never clears. */
-  readonly failOnWarnings: boolean
+  /** The run is strict, and counts only clean proof, which a test with raw access never is. */
+  readonly strict: boolean
   /** The run's web targets run on the Playwright driver, the only one that can share a browser. */
   readonly playwrightDriver: boolean
   readonly targets: Variant
@@ -49,16 +49,16 @@ export type RawStart = {
 
 /**
  * Why a test that asked for raw access does not start, or undefined when it may, or did not ask. Said before any
- * browser starts for it: in a run that fails on warnings, since such a test is never a clean pass; with the one error,
+ * browser starts for it: in a strict run, since such a test is never a clean pass; with the one error,
  * on a target whose driver does not declare `raw`; and on a target whose pages get HTTP credentials from a secret, since
  * the test is typed no secret.
  *
- * @example rawRefusal({ raw: true, failOnWarnings: true, playwrightDriver: true, targets, apps })?.class // 'unsupported'
+ * @example rawRefusal({ raw: true, strict: true, playwrightDriver: true, targets, apps })?.class // 'unsupported'
  */
 export function rawRefusal(start: RawStart): Failure | undefined {
   if (!start.raw) return undefined
-  if (start.failOnWarnings) {
-    const message = 'Not run: this test asks for raw Playwright access, and this run fails on warnings, so it refuses the test before it starts. A test with raw access is never a clean pass. Run it without --fail-on-warnings, or take { raw: true } out of the test.'
+  if (start.strict) {
+    const message = 'Not run: this test asks for raw Playwright access, and this run is strict, so it refuses the test before it starts. A test with raw access is never a clean pass. Run it without --strict, or take { raw: true } out of the test.'
     return { class: 'unsupported', message, details: { capability: 'raw' } }
   }
   for (const [app, name] of Object.entries(start.targets)) {
