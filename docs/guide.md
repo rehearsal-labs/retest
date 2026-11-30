@@ -1385,6 +1385,7 @@ The type check rejects a value matcher on a locator, a locator matcher on a valu
 await expect(page).toHaveScreenshot('dashboard')
 await expect(page.getByTestId('chart')).toHaveScreenshot('chart', { maxDiffPixels: 50 })
 await expect(page).toHaveScreenshot('settings', { maxDiffPixelRatio: 0.001, threshold: 0.2 })
+await expect(page).toHaveScreenshot('inbox', { mask: [page.getByTestId('clock')] })
 ```
 
 `toHaveScreenshot(name)` compares a picture of the page's viewport, or of one element, with a saved picture of it, its baseline, pixel by pixel. It takes a picture at once, then another after 100 ms, 250 ms, 500 ms and every second after that, until the assertion's time runs out.
@@ -1394,7 +1395,7 @@ await expect(page).toHaveScreenshot('settings', { maxDiffPixelRatio: 0.001, thre
 - When the time runs out on a picture that has not settled, the failure says why: only one picture fit in the time, the pictures stayed the same for too short a time, or no two in a row were the same.
 - A settled picture that does not match its baseline is taken again, as other matchers look again, so a page still loading passes once it shows its baseline. The check fails when its time runs out on a picture that does not match.
 - A run with `--update-screenshots` writes a picture only once it has stayed the same for a whole second, so a loading state that lasts less than that never becomes the baseline. A state that lasts longer can, so wait for the page's content before the check.
-- A page that never stops moving fails as not settled. Retest does not stop animations or hide the text caret.
+- A page that never stops moving fails as not settled. On the Playwright driver, animations are stopped for each picture and the text caret is hidden, unless the check says otherwise; Retest's own drivers do neither.
 
 - The baseline sits beside the test file, in `__screenshots__/<test file name>/<name>-<engine>-<platform>.png`. For `tests/tasks.retest.ts` on Chrome on an Apple silicon Mac, that is `tests/__screenshots__/tasks.retest.ts/dashboard-chromium-darwin-arm64.png`, and on Windows x64 it is `dashboard-chromium-win32-x64.png` beside it. Pixels differ between engines and platforms, so each one has its own baseline. Targets on one engine share it.
 - A name is lowercase letters, digits, dots, dashes and underscores. A `.png` at its end is left off.
@@ -1403,8 +1404,35 @@ await expect(page).toHaveScreenshot('settings', { maxDiffPixelRatio: 0.001, thre
 - `maxDiffPixels` is how many pixels may differ, and `maxDiffPixelRatio` what part of the baseline's pixels, from 0 to 1. With neither, no pixel may differ. With both, each must hold, as Playwright 1.63 reads them.
 - The picture and its baseline must be the same size. A baseline keeps the device scale factor it was taken at, and a picture taken at another fails, naming both. A baseline that records no scale, such as one another tool wrote, fails a picture that has one, and says to write it again with `--update-screenshots`.
 - A baseline Retest cannot read, such as one with a damaged byte, fails the check as `setup_failed`, naming the file and what is wrong with it.
-- An element's picture is its box, widened to whole CSS pixels. The element must be the one match, shown, and inside the viewport, since Retest never scrolls the page to take a picture. One that is missing, hidden or matched more than once fails as other locator matchers do.
+- An element's picture is its box, widened to whole CSS pixels. The element must be the one match and shown. One that is missing, hidden or matched more than once fails as other locator matchers do. On the Playwright driver, an element that runs past the viewport is scrolled into view first, as Playwright's `locator.screenshot()` does, and the assertion's event records `scrolled: true` in `screenshot`. An element larger than the viewport fails by name. Retest's own drivers never scroll for a picture, and an element past the viewport fails there.
 - `timeout` sets the call's time, as it does for other matchers. The matcher has no `.not`, which the type check and the run both refuse.
+
+How the picture is taken, on the Playwright driver:
+
+- `mask` lists elements of the same page to paint over before the comparison, such as a clock or an ad. Each locator may match any number of elements, and each is painted over its box. A locator that matches nothing masks nothing. A mask inside a frame is refused by name.
+- `maskColor` is the mask's colour, as `'#rrggbb'` or `'#rgb'`. It is `'#ff00ff'` when left out, as in Playwright.
+- A mask can hide the very part of the page that broke. Mask only what changes on its own, and keep the mask small.
+- Retest paints the masks itself, on the picture's pixels in its own process, at the boxes Playwright's own isolated world reads. Playwright's own `mask` option puts an element into the page, which the page's styles and scripts can reach. Here the page can change neither the boxes Retest reads nor what it paints.
+- `animations` is `'disabled'` or `'allow'`. Disabled, Playwright finishes the page's finite animations and puts the endless ones back to their start for the picture.
+- `caret` is `'hide'` or `'initial'`.
+- `scale` is `'css'`, one picture pixel for each CSS pixel, or `'device'`, one for each pixel of the screen. A baseline keeps the scale it was taken at: 1 at `'css'`.
+- Left out, these are Playwright's choices: `animations: 'disabled'`, `caret: 'hide'`, `scale: 'css'`.
+- `fullPage`, `clip`, `omitBackground`, `stylePath` and `signal` are not in Retest. Each fails as `unsupported` by name, and the type check refuses it. Raw Playwright access has `page.screenshot()` with them: give the test `{ raw: true }` and call `page.raw()`.
+- On Retest's own drivers, a mask, `animations: 'disabled'`, `caret: 'hide'` and `scale: 'css'` each fail with the one `unsupported` error, which names what the driver cannot do. An option that asks for what those drivers already do, such as `scale: 'device'`, is taken.
+
+Baselines written by Retest 0.5.2 that change on the Playwright driver, where pictures are taken as Playwright takes them:
+
+- Chromium pages at a device scale factor above 1. The new picture is at CSS scale, so its size and its scale differ, and the check fails at once, naming both scales.
+- Pages with a text caret in a focused field, or with an animation running when the picture is taken. The new picture has no caret and a stopped animation.
+- Firefox and WebKit pages. Retest 0.5.2 recorded no scale in their baselines, and the check says to write them again.
+
+Write those baselines again with the Playwright driver, look at them, and commit them:
+
+```sh
+RETEST_DRIVER=playwright retest run --update-screenshots
+```
+
+To keep a Chromium baseline at the device's scale, give the check `scale: 'device'`.
 
 A check with no baseline fails at its first picture. Its failure names the file Retest looked for, and the run folder keeps the picture as the candidate. A first run never passes by writing its baseline. To write the baselines, run with `--update-screenshots`:
 
@@ -1420,7 +1448,7 @@ Retest's own process takes every picture and keeps its pixels. The test file's p
 
 A picture is a capture, so [the pixel policy](#what-may-be-captured-as-pixels) applies to it unchanged. A config that sets `screenshots: 'never'` for an app refuses the check, and so does a stretch in which a secret may be on screen. Either fails as `unsupported` with the policy's sentence.
 
-Pictures of a page were compared on Chrome, Firefox 158.0.1 and WebKit build 2359 on macOS, and on Chrome and Firefox 158.0.1 on Windows x64. Pictures of one element and the device scale factor are Chromium's. On Firefox and WebKit an element's check fails as `unsupported`, and a page's baseline records no scale. A popup the test opened with `page.popup()` is compared as a page, on Chrome. An Electron window and a native app's screen are refused by name.
+Pictures of a page were compared on Chrome, Firefox 158.0.1 and WebKit build 2359 on macOS, and on Chrome and Firefox 158.0.1 on Windows x64. On Retest's own drivers, pictures of one element and the device scale factor are Chromium's. On Firefox and WebKit an element's check fails as `unsupported` there, and a page's baseline records no scale. The Playwright driver takes both on all three engines. A popup the test opened with `page.popup()` is compared as a page, on Chrome. An Electron window and a native app's screen are refused by name.
 
 ### Secrets
 
@@ -2416,6 +2444,8 @@ Each app has two rules, `screenshots` and `recordings`, each `allowed` or `never
 
 A capture the rules forbid is not taken. The run says so where the capture would have been. An AI check whose evidence was not taken cannot pass: a required check without its evidence is never a pass.
 
+The policy runs in every run that has secrets, an inbox, pixel rules or a recording. An inbox counts because a code from an email is typed as a secret is: Retest 0.5.2 had no policy in a run with an inbox and nothing else, so such a code could stay in a screenshot.
+
 ### Around a browser secret
 
 While a browser secret is typed into a field that shows its text, Retest stops requesting new captures of that app's session and pauses its screencast. A Mac window capture also stops while any session is withheld, a rule kept from when it was cut from the shared display. A capture already dispatched when the stretch opens cannot be undone; its image is discarded on arrival if its read window overlaps the stretch, and the missing interval is recorded as withheld. Capture resumes after the stretch closes and the old screencast has confirmed its stop. The stretch begins just before the first key is sent. It ends when Retest sees one of these:
@@ -2428,6 +2458,16 @@ While a browser secret is typed into a field that shows its text, Retest stops r
 
 A fill that sent no key ends its stretch at once. A fill whose keys may or may not have gone keeps it. A page that moves to another path within the same document has not left, so the stretch goes on until the field is seen gone.
 
+On the Playwright driver, Retest reads the field itself. Just before the first key it reads what the field is. From the last key on it reads the field again every 40 ms, for as long as the field may hold the secret:
+
+- A capture taken after the last read waits for the next one, and that read decides whether it is kept. A capture still waiting after 2 seconds is withheld.
+- A field that shows its text is withheld from just before the first key until a read sees it empty, out of its document, or masking.
+- A field taken out of its document is still read, since a page can put it back. If it comes back, every capture since the read before is withheld.
+- So a sign-in that takes its form off the page ends the stretch there, and the rest of the test is recorded.
+- A field hidden only by a style is still in its document, so it is still withheld.
+
+Retest's own drivers do not report the field. There, every browser secret is withheld as a field that shows its text, until the page opens another document or the session ends.
+
 A capture is withheld when the time it could have been taken touches the stretch: from the moment it was asked for until it reached Retest. A screenshot taken just before the field was seen empty, and back just after, is withheld. A screencast frame is not asked for, so its time starts when the screencast last started: once a stretch has begun, the screencast must start again after it ends before its frames are kept.
 
 The withheld stretch is recorded as withheld by policy, with the app, the session, the secret's name and when it began and ended. It is never counted as dropped frames, and a gap in a recording that it explains never means nothing happened on the screen. A failure screenshot that falls in the stretch is withheld, and the run says why.
@@ -2436,20 +2476,23 @@ A macOS app's window capture is withheld while any session of the run has a stre
 
 ### Browser fields that mask what is typed
 
-The policy can keep capturing a field that masks every character as it is typed, when the driver supplies its field facts before the first key and again after the last key. It recognizes these facts:
+On the Playwright driver, the policy keeps capturing a field that masks every character, read by read:
 
-- In Chromium, Firefox and WebKit, an `<input>` whose `type` property is `password` masks. The property reads `text` for a type the browser does not know, so a made-up type never counts.
-- A text input, a textarea, an element edited through `contenteditable`, or any other field shows its text. A style that hides the text, such as `-webkit-text-security`, does not count: a script can take it away, and not every engine draws it.
+- In Chromium, Firefox and WebKit, an `<input>` whose `type` property is `password` masks. The property reads `text` for a type the browser does not know, so a made-up type never counts. Retest measured each engine on each system it runs on: two values of one length typed into a password input give the same pixels in every picture, whatever style the page gives the field, `-webkit-text-security: none !important` included.
+- A text input, a textarea, an element edited through `contenteditable`, or any other field shows its text. A style that draws text as dots, such as `-webkit-text-security: disc` or a font of dots, does not count. It draws dots, but the page can take it away at any moment, and no read can tell.
 - A field the driver could not read is treated as showing its text.
+- Each read also counts every change of the field's `type`, and every time the field was put back into its document, since the read before. A read that sees the field show its text, as a "show password" button makes it, or sees such a change, withholds every capture since the read before. The stretch lasts until a read sees the field masking, empty or out of its document again.
 
-If the field masked when the first key went and no longer masks after the last, capture is withheld from then on, and the record says captures since the first key may show the secret.
+The reads are made in Playwright's own isolated world, so a page's scripts cannot change what Retest reads of `type`, the field's value or whether it is in its document. The record calls a kept password field `capture.masked_entry`, and a stretch its `capture.withheld` and `capture.resumed`, with `endedBy` `field_masked`, `field_empty` or `field_gone`.
+
+Retest's own drivers report no field, so the policy withholds every browser secret there.
 
 ### What the policy cannot protect
 
-- A secret the app shows on its own: echoed on the next page, in a message, or in a field a "show password" button reveals, whether the app or the test presses it.
-- An app that unmasks a field while the keys are being typed, before the read after the last key.
+- A secret the app shows on its own: echoed on the next page, in a message, or copied into another element, such as a text field a "show password" button puts in the password field's place. Retest reads the field the keys went into, and no other.
+- A field the app puts back into a document of another frame, or fills again with the secret after it was read empty.
 - Text the app showed before Retest was told it is a secret, such as a one-time code a function source returns after the page already showed it.
-- Frames already sent live to a viewer before the field was read as unmasked.
+- Frames already sent live to a viewer before a native field was read as unmasked.
 
 Keep run folders, and anything a run sends elsewhere, where the secrets they may hold can be kept.
 
