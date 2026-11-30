@@ -9,6 +9,8 @@ import { electronArguments, electronEnvironment, electronHold, fuseFile, inspect
 import { inspectorFuseOff, electronPageRefusal } from '../../src/driver/playwright/electron.ts'
 import { electronScope } from '../../src/driver/playwright/electron-page.ts'
 import { AppWindows, MainProcessWindows } from '../../src/driver/playwright/electron-windows.ts'
+import { openingCapabilities, undeclared } from '../../src/driver/capabilities.ts'
+import { playwrightElectronCapabilities } from '../../src/driver/playwright/capabilities.ts'
 
 // Lane B8: what Retest adds to Playwright's Electron launch, and the record of an app's windows, without an app.
 
@@ -171,11 +173,13 @@ describe("Playwright's signal handlers around an Electron launch", () => {
 })
 
 describe("an Electron app's page options", () => {
-  test('a base URL, an emulated screen and a proxy are refused by name, and a saved state is not', () => {
+  test('a base URL is refused by name, an emulated screen and a proxy are not declared, and a saved state is', () => {
     assert.match(electronPageRefusal({ baseUrl: 'http://127.0.0.1:4173' }) ?? '', /^has no address of its own, so it takes no base URL/)
-    assert.match(electronPageRefusal({ proxy: { server: 'http://127.0.0.1:8080', bypass: [] } }) ?? '', /^sends its requests its own way/)
+    assert.equal(electronPageRefusal({ proxy: { server: 'http://127.0.0.1:8080', bypass: [] } }), undefined)
     assert.equal(electronPageRefusal({ storageState: { cookies: [], origins: [] } }), undefined)
     assert.equal(electronPageRefusal({ downloads: '/tmp/downloads' }), undefined)
+    const refused = undeclared(playwrightElectronCapabilities, openingCapabilities({ proxy: { server: 'http://127.0.0.1:8080', bypass: [] }, storageState: { cookies: [], origins: [] } }))
+    assert.equal(refused?.message, "Not supported: proxy\nThe Playwright driver on an Electron app cannot send a page through a proxy.\nLeave out the proxy for this target.")
   })
 })
 

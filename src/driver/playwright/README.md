@@ -24,6 +24,7 @@ Eight lanes fill the driver at once. Each lane changes its own file and nothing 
 | `secrets.ts` | B6 secrets | A `fill` that carries a secret or is bound to origins (`isSecretFill`, `fillSecret`). |
 | `guard.ts`, `guard-source.ts` | B6 secrets | The guard on input (R7) every lane that sends input calls: `guardedInput`, and the page source it runs. |
 | `runtime.ts` and `runtime-*.ts` | B7 browsers and state | The launch and the close (`startBrowser`, `PlaywrightBrowser`), contexts and their refusals (`runtimeRefusal`), navigation and its reports (`NavigationTracker`, `goto`, `history`), the page's loss (`PageLoss`), disposal (`disposePage`). `runtime-context.ts`: emulation, saved state and its capture (`contextOptionsFor`, `contextRefusal`, `captureState`). `runtime-page-text.ts`: the page's text for host checks (`readPage`). `runtime-output.ts`: the browser's own output in its log. |
+| `browsers-context.ts`, `browsers-state.ts` | D5 browsers and targets | A page's browser context settings by Playwright's names (`browsersContextOptions`) and a context the browser would not open for one of them (`browsersOpenFailure`), Playwright's devices by name (`playwrightDevice`, `nearDevices`), a new viewport size on an open page (`setViewportSize`), and IndexedDB in a saved state (`storedDatabases`, `playwrightDatabases`). The channel of a Chrome or Edge target is passed to the launch in `runtime.ts`. |
 | `electron.ts`, `electron-*.ts` | B8 Electron | An Electron app on Playwright's Electron support (`launchElectron`), which the browser pool starts an Electron target with: the launch and what Retest adds to it (`electron-launch.ts`), each window as a page of this driver (`electron-page.ts`), and the windows record and the main process's windows (`electron-windows.ts`). |
 
 The foundation, and only the foundation, changes these files. A lane that needs one of them changed says so to the
@@ -40,7 +41,7 @@ orchestrator.
 | `errors.ts` | How a Playwright error becomes a Retest failure. |
 | `locators.ts` | The entry point from a locator recipe to Playwright locators (`locate`). |
 | `input-state.ts` | How far input got when Playwright failed after the hand-over (R4): probe A2's rule, read from Playwright's call log. Lane B2 owns it since probe A2 reported. |
-| `not-built.ts` | The failure for a member no lane has built yet. |
+| `capabilities.ts` | What the driver declares, per engine and for Electron (lane C1). The runner reads it before it calls. |
 
 ## What the foundation built
 
@@ -49,10 +50,22 @@ Working, end to end: launch and close; a page in a browser context of its own wi
 for any locator outside a frame; `observePage`; `click`; `fill` of plain text; the screenshot; the page's text for host
 checks; the loss of a page or a browser.
 
-Everything else answers `unsupported`, with a sentence that names the member and says it is not built yet on the
-Playwright driver (`notBuilt`). A member the contract lets a driver leave out, and whose absence the runner reports by
-name, is left off the page class until its lane builds it: `frameSource` and `capture`. Element identity, `readElements` and
+The lanes have since built every member; `notBuilt` is gone. A member the contract lets a driver leave out, and whose
+absence the runner reports by name, is left off the page class: `capture`. Element identity, `readElements` and
 `dispatchTo`, is built (lane B1).
+
+## What the driver declares (lane C1)
+
+The driver exports what it can do, as `src/driver/capabilities.ts` names capabilities, in `capabilities.ts`: one
+declaration per engine and system, and one for Electron. Every page and browser of the driver gives its declaration as
+`capabilities`, and the runner reads it before it calls: a command or a request whose capability is not declared never
+reaches the driver and fails with the one error, `notSupported`, "Not supported: <capability>", who cannot, and what to
+do instead. Firefox declares no phone layout, since Playwright takes `isMobile` there and does nothing with it; WebKit
+on macOS declares no proxy (decision D85); only Chromium declares a tap, since Playwright's Firefox and WebKit report
+`navigator.maxTouchPoints` 0 on a page with a touch screen and the driver taps only where a page reports touch points;
+Electron declares no emulated screen, touch screen, tap, proxy or popup blocker. Where the driver declares a capability and cannot do it for one element or one case, such as a date field it
+would set by script, a made-up redirect on WebKit, or a second proxy in one WebKit browser on Windows, it answers with
+the same error, naming the capability. Its answers to an action are read as the closed list of `src/driver/answers.ts`.
 
 ## Conventions
 
@@ -230,6 +243,28 @@ The page declares `waitsForEvents`, so the runner takes a wait for a dialog, a p
 and the file pickers and downloads arm the page synchronously as the request arrives, before the test's next command,
 and a popup wait takes only a window that input sent after it began let through. On Retest's own drivers the runner
 refuses such a wait by name.
+
+## Browsers and targets (lane D5)
+
+A page's context takes the settings a target gives by Playwright's names: `locale`, `timezoneId`, `geolocation`,
+`permissions`, `colorScheme`, `reducedMotion`, `forcedColors`, `screen`, `offline`, `serviceWorkers` and
+`httpCredentials`. The runner reads each secret they name for the page being opened, and the page's context gets the
+value straight from it (R1). HTTP credentials always go with Playwright's `origin`, one origin the secret may go to, so
+no other site that asks gets them; Playwright's `send` reaches only its own API requests and is never set. Every setting
+holds on all three engines, as measured on Playwright 1.65.1. A permission the engine does not know fails the page and
+names it. `serviceWorkers: 'block'` is Playwright's: a page's registration answers with nothing,
+and Playwright writes a warning to the page's console, which the console record keeps.
+
+A page with no viewport of its own keeps Playwright's default, 1280 by 720, shown or not. A device by name is Playwright's,
+with the screen size its table gives, which its type leaves out. `setViewportSize` changes the width and height of the
+open page and nothing else. A saved state reads IndexedDB with the rest, each record's parts kept as the JSON text
+Playwright gave, and gives it back to a new context; an origin with no database keeps no `indexedDB` part. A Chrome or
+Edge target starts through Playwright's channel, and a browser that is not installed says how to install it, with the
+Playwright release the driver runs.
+
+Never asked for: `extraHTTPHeaders`, which Playwright sends to every site a page asks; `clientCertificates`, which
+Playwright serves through a proxy of its own that makes the browser accept every site's certificate; `recordHar`,
+`recordVideo` and a trace. The config refuses each by name.
 
 ## Electron (lane B8)
 

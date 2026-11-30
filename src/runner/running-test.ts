@@ -38,7 +38,8 @@ import { formatSessionId } from '../protocol/evidence.ts'
 import { errorMessage, failure, withAlso, withLocation } from '../protocol/failures.ts'
 import { inputFilesProblem } from '../protocol/files.ts'
 import { withPickerAdvice } from '../browser/file-chooser.ts'
-import { noFramesInApp } from '../browser/frames.ts'
+import { answerOf, driverFault } from '../driver/answers.ts'
+import { commandCapabilities, notSupported, undeclared } from '../driver/capabilities.ts'
 import { parseKey } from '../protocol/keys.ts'
 import { codePlaceholderName, linkName } from '../protocol/inbox.ts'
 import { formatLine } from '../protocol/location.ts'
@@ -629,25 +630,32 @@ export class RunningTest {
   // its own unredacted text.
   async #run({ message, page, stop, commandToken }: InFlight, timeoutMs: number): Promise<CommandResult> {
     const { command } = message
-    const problem = this.#popups.refusal(message.app, command) ?? commandProblem(command) ?? secretLocatorProblem(command, this.#options.redactor) ?? (page instanceof NativePageAdapter ? noFramesInApp(commandLocators(command)) : namedRowProblem(command))
+    // A command whose capability the page's driver did not declare never reaches the page (src/driver/capabilities.ts).
+    const problem = this.#popups.refusal(message.app, command) ?? commandProblem(command) ?? undeclared(page.capabilities, commandCapabilities(command)) ?? secretLocatorProblem(command, this.#options.redactor) ?? (page instanceof NativePageAdapter ? undefined : namedRowProblem(command))
     if (problem !== undefined) {
       // A look the parent refuses is refused every time, so no check on it can pass: the refusal is the parent's own
       // failure, as an action's is through its event.
       if (isLook(command) && this.#revocation === undefined) this.#observed.push(withLocation(problem, message.location))
       return { ok: false, failure: problem }
     }
-    if (command.kind === 'close') return this.#popups.close(message.app, message.location, () => page.execute(command, timeoutMs, stop.signal, commandToken))
+    const answered = (asking: Promise<CommandResult>): Promise<CommandResult> => this.#answered(command, page, stop.signal, asking)
+    if (command.kind === 'close') return this.#popups.close(message.app, message.location, () => answered(page.execute(command, timeoutMs, stop.signal, commandToken)))
     if (command.kind === 'observeScreenshot') return this.#takePicture(message, command, timeoutMs, stop.signal)
-    if (command.kind === 'swipe' || command.kind === 'nativeKeyboard' || command.kind === 'nativeAlert') return page instanceof NativePageAdapter ? page.execute(command, timeoutMs, stop.signal) : { ok: false, failure: failure('unsupported', `${command.kind} needs a native app session.`) }
+    if (command.kind === 'setViewportSize') return resizeViewport(page, command, { timeoutMs, signal: stop.signal })
+    if (command.kind === 'swipe' || command.kind === 'nativeKeyboard' || command.kind === 'nativeAlert') {
+      // Only a native app's driver declares these, so a page that reaches here is one: the page itself, not the runner's
+      // types, says it takes them.
+      return page instanceof NativePageAdapter ? answered(page.execute(command, timeoutMs, stop.signal)) : { ok: false, failure: notSupported(page.capabilities, { capability: commandCapabilities(command)[0] ?? 'swipe' }) }
+    }
     if (command.kind === 'goto') {
       // A link from an inbox opens only once its origin is one it may open on; the page is given the address alone.
       const opened = typeof command.url === 'string' ? { ok: true as const, url: command.url } : this.#openLink(command.url)
-      return opened.ok ? page.execute({ kind: 'goto', url: opened.url }, timeoutMs, stop.signal, commandToken) : { ok: false, failure: opened.failure }
+      return opened.ok ? answered(page.execute({ kind: 'goto', url: opened.url }, timeoutMs, stop.signal, commandToken)) : { ok: false, failure: opened.failure }
     }
-    if (command.kind === 'setInputFiles' || command.kind === 'setChooserFiles') return this.#giveFiles(command, page, { timeoutMs, signal: stop.signal, commandToken })
-    if (command.kind !== 'fill') return page.execute(command, timeoutMs, stop.signal, commandToken)
+    if (command.kind === 'setInputFiles' || command.kind === 'setChooserFiles') return this.#giveFiles(command, page, { timeoutMs, signal: stop.signal, commandToken }, answered)
+    if (command.kind !== 'fill') return answered(page.execute(command, timeoutMs, stop.signal, commandToken))
     const { locator, value } = command
-    if (typeof value === 'string') return page.execute({ kind: 'fill', locator, value }, timeoutMs, stop.signal, commandToken)
+    if (typeof value === 'string') return answered(page.execute({ kind: 'fill', locator, value }, timeoutMs, stop.signal, commandToken))
     const deadline = new Deadline(timeoutMs)
     // A native app has no address: the bundle id read from its installed app is where the secret would go. A page can be
     // read again, so a fill that finds it on no address yet can wait for its first.
@@ -656,9 +664,17 @@ export class RunningTest {
     const resolved = await this.#resolveFill(locator, value, context)
     if (!resolved.ok) return { ok: false, failure: resolved.failure }
     const ended = this.#options.secretEntry?.(message.app, 'secret' in value ? value.secret : codePlaceholderName)
-    const result = await page.execute(resolved.command, deadline.commandTimeoutMs, stop.signal, commandToken)
+    const result = await answered(page.execute(resolved.command, deadline.commandTimeoutMs, stop.signal, commandToken))
     ended?.(result.ok ? 'sent' : result.failure.details?.['inputSent'] === false ? 'not_sent' : 'unknown')
     return result
+  }
+
+  // A driver's answer to an action is one of the closed list of the contract; any other is a fault of the driver, and the
+  // test ends as Retest's own failure, never as the app's (src/driver/answers.ts). A look keeps its answer as it is.
+  async #answered(command: PageCommand, page: OwnedPage, signal: AbortSignal, asking: Promise<CommandResult>): Promise<CommandResult> {
+    const result = await asking
+    if (isLook(command) || answerOf(command, result, { stopped: signal.aborted }).answer !== 'fault') return result
+    return { ok: false, failure: driverFault(describeCommand(command), result, page.capabilities) }
   }
 
   // A screenshot look's picture stays in this process: the page takes it, it is kept until the look is served, and the
@@ -1105,18 +1121,17 @@ export class RunningTest {
 
   // A file input takes paths on this machine: the parent checks each path the test gave, and writes each file given by
   // content to the run's folder, before the page sees the command. A native app takes no files, and nothing is written.
-  #giveFiles(command: Extract<PageCommand, { kind: 'setInputFiles' | 'setChooserFiles' }>, page: OwnedPage, sending: { timeoutMs: number; signal: AbortSignal; commandToken: number }): Promise<CommandResult> {
+  #giveFiles(command: Extract<PageCommand, { kind: 'setInputFiles' | 'setChooserFiles' }>, page: OwnedPage, sending: { timeoutMs: number; signal: AbortSignal; commandToken: number }, answered: (asking: Promise<CommandResult>) => Promise<CommandResult>): Promise<CommandResult> {
     const method = command.kind === 'setInputFiles' ? 'setInputFiles' : 'setFiles'
     const refused = (problem: Failure): Promise<CommandResult> => Promise.resolve({ ok: false, failure: problem })
     const problem = inputFilesProblem(command.files, method)
     if (problem !== undefined) return refused(problem)
-    if (page instanceof NativePageAdapter) return refused(failure('unsupported', `${method}() gives files to a web page's file input, and a native app has none, so Retest gave none.`))
     const { files } = this.#options
     if (files === undefined) return refused(failure('unsupported', `${method}() needs a run that keeps files, and this one keeps none, so Retest gave none.`))
     const staged = files.stage(command.files, method)
     if (!staged.ok) return refused(staged.failure)
     const resolved: ResolvedInputFiles = { ...command, paths: staged.paths, mimeTypes: staged.mimeTypes }
-    return page.execute(resolved, sending.timeoutMs, sending.signal, sending.commandToken)
+    return answered(page.execute(resolved, sending.timeoutMs, sending.signal, sending.commandToken))
   }
 
   // The parent arms the page and waits itself; the test file's process only names the app or the download, and its own
@@ -1142,8 +1157,9 @@ export class RunningTest {
     const refusal = this.#report === undefined ? this.#revocation : failure('usage', 'No test is running, so Retest waited for nothing.')
     if (refusal !== undefined) return answer({ ok: false, failure: withLocation(refusal, location) })
     // A wait set up before its action is the Playwright driver's; Retest's own drivers refuse it by name (C-032).
-    if (request.kind !== 'saved' && request.waitForEvent === true && this.#options.pages.get(request.app)?.waitsForEvents !== true) {
-      const refused = withLocation(eventWaitRefused(request.kind === 'chooser' ? 'filechooser' : 'download'), location)
+    const waited = request.kind === 'saved' ? undefined : this.#options.pages.get(request.app)
+    if (request.kind !== 'saved' && request.waitForEvent === true && waited !== undefined && waited.waitsForEvents !== true) {
+      const refused = withLocation(eventWaitRefused(request.kind === 'chooser' ? 'filechooser' : 'download', waited.capabilities), location)
       this.#observed.push(refused)
       return answer({ ok: false, failure: refused })
     }
@@ -1319,6 +1335,20 @@ function stampOf(stepId: string | undefined, location: SourceLocation | undefine
 function openedDocument(result: Extract<CommandResult, { url: string }>): PageDocument {
   const title = result.page?.title
   return title === undefined ? { url: result.url } : { url: result.url, title }
+}
+
+// A page changes its viewport's size only on a driver that can: the Playwright driver's pages. A native app declares no
+// emulation, so the runner refused it before; a page of Retest's own drivers declares it and keeps the size it opened
+// with, so it says so with the one error and sends nothing.
+function resizeViewport(page: OwnedPage, command: Extract<PageCommand, { kind: 'setViewportSize' }>, call: { timeoutMs: number; signal: AbortSignal }): Promise<CommandResult> {
+  const size = { width: command.width, height: command.height }
+  if (page.setViewportSize !== undefined) return page.setViewportSize(size, call.timeoutMs, call.signal)
+  const failure = notSupported(page.capabilities, {
+    capability: 'emulation',
+    cannot: `run ${describeCommand(command)}, since it keeps the size a page opened with`,
+    instead: 'Run on the Playwright driver with RETEST_DRIVER=playwright, or give the target a viewport.',
+  })
+  return Promise.resolve({ ok: false, failure })
 }
 
 // What the test process's own checks refuse, which the parent refuses again before the page sees the command.

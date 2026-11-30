@@ -1,3 +1,4 @@
+import type { DriverDeclaration } from '../../src/driver/capabilities.ts'
 import type { NewPageOptions, OwnedPage, WebRuntimeIdentity } from '../../src/browser/contract.ts'
 import type { ElectronLaunchOptions, ElectronRuntime } from '../../src/browser/electron.ts'
 import type { LoadedApp, LoadedTarget } from '../../src/config/loaded.ts'
@@ -33,6 +34,7 @@ import { newRunFolder, quickTimeouts, readEvents } from '../support/run-harness.
 import { unixOnly } from '../support/platform-skip.ts'
 import { tempFolder } from '../support/temp-folder.ts'
 import { capture, plain } from './reporters-fixtures.ts'
+import { retestElectronCapabilities } from '../../src/browser/capabilities.ts'
 
 // A folder whose mode refuses Retest reading it is a Unix permission; Windows gives folders no such mode.
 const unreadableFolder = unixOnly('Windows gives a folder no mode that refuses reading it')
@@ -713,6 +715,7 @@ function testFile(...tests: string[]): string {
 // An Electron window as the fake browser serves a page; closing it quits the app, as Electron's own does.
 function quittingPage(page: OwnedPage, quit: () => Promise<void>): OwnedPage {
   return {
+    capabilities: page.capabilities,
     get url() {
       return page.url
     },
@@ -736,6 +739,7 @@ type AppBehaviour = { quits?: boolean; closeMs?: number; pageFails?: (launch: nu
 
 /** A fake Electron app: its first window is the page, closing the page quits it, and it is gone once it quits. */
 class FakeElectron implements ElectronRuntime {
+  readonly capabilities: DriverDeclaration = retestElectronCapabilities
   readonly product = 'Electron'
   readonly version = '44.5.1'
   readonly userAgent = 'Mozilla/5.0 FakeElectron/44.5.1'

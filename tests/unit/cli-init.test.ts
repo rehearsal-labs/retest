@@ -242,6 +242,7 @@ describe('init --ci github', () => {
         '      - uses: actions/setup-node@v4',
         '        with: { node-version: 24 }',
         '      - run: npm ci',
+        '      - run: npx playwright@1.65.1 install --with-deps chrome',
         '      - run: npm run typecheck:e2e',
         '      - run: npm run test:e2e',
         '      - uses: actions/upload-artifact@v4',
@@ -342,8 +343,8 @@ describe('init at a terminal', () => {
     assert.deepEqual(prompt.questions, [
       '  What should the tests open? (http://localhost:3000) › ',
       '  How do you start the app? (none) › ',
-      `  Which browser: chromium, chrome or edge? (chrome, found at ${chromePath}) › `,
-      `  Answer chromium, chrome or edge. Did you mean edge?\n  Which browser: chromium, chrome or edge? (chrome, found at ${chromePath}) › `,
+      `  Which browser: chromium, chrome, edge, firefox or webkit? (chrome, found at ${chromePath}) › `,
+      `  Answer chromium, chrome, edge, firefox or webkit. Did you mean edge?\n  Which browser: chromium, chrome, edge, firefox or webkit? (chrome, found at ${chromePath}) › `,
       '  Install @rehearsal-labs/retest, typescript and @types/node with npm install? (yes) › ',
     ])
     assert.deepEqual(installs, [{ command: 'npm install', cwd: project }], 'enter takes yes')

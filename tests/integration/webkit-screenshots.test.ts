@@ -21,7 +21,7 @@ if (unsupported === undefined) {
   } else test('an element\'s picture is refused on WebKit, by name', async (t) => {
     const refused = await elementRefusal(t)
     assert.equal(refused.failure.class, 'unsupported')
-    assert.match(refused.failure.message, /^Retest takes a picture of one element on Chrome and Chromium only, and not on WebKit yet, so it took none\. Compare the whole page instead\./)
+    assert.match(refused.failure.message, /^Not supported: elementPicture\nRetest's own WebKit driver cannot take a picture of one element\.\nCompare the whole page instead\./)
   })
 } else {
   test('the screenshots suite on WebKit', (t) => t.skip(unsupported))

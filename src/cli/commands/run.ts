@@ -1,7 +1,7 @@
 import type { LoadedConfig } from '../../config/loaded.ts'
 import type { RunResult } from '../../protocol/result.ts'
 import type { Reporter } from '../../reporters/reporter.ts'
-import type { ChildOutput, RunApps, RunOptions } from '../../runner/contract.ts'
+import type { ChildOutput, RunApps, RunOptions, SingleBrowserName } from '../../runner/contract.ts'
 import { defaultBrowsers, defaultWorkers } from '../../runner/workers.ts'
 import type { CliDependencies, Command } from '../command.ts'
 import { readdirSync } from 'node:fs'
@@ -32,8 +32,8 @@ const timeoutList = formatTimeouts(defaultTimeouts)
 const options = {
   config: value({ placeholder: '<path>', description: `Config file. Default: ${defaultConfigFile}` }),
   browser: value({
-    placeholder: '<path>',
-    description: 'Run without a config, in this Chromium or Chrome executable.\nNot allowed when a config exists',
+    placeholder: '<name|path>',
+    description: 'Run without a config, in chromium, firefox or webkit,\nor in the Chromium or Chrome at a path. Not allowed when a config exists',
   }),
   'base-url': list({
     placeholder: '<url>',
@@ -75,7 +75,7 @@ export const runCommand: Command = {
     `Runs the tests with the apps and browsers in ${defaultConfigFile}, up to --workers files at once.`,
     'With no files, it runs every .retest.ts file under this folder. Add :line to a file to run the test on that line.',
     'Add #row after the line to run one row of a test.for, counted from 1, such as a.retest.ts:12#2.',
-    'Without a config, --browser runs the named files in one browser.',
+    'Without a config, --browser runs the named files in one browser: chromium, firefox, webkit, or a path.',
     'The run folder keeps events.jsonl, result.json, logs and screenshots.',
     'When a coding agent is detected, the short agent report is printed unless you pick --reporter or --no-agent.',
     'test.only keeps only the tests it marks, and the report warns. When CI is set, a run with test.only fails before any test runs, unless --allow-only is given.',
@@ -179,7 +179,7 @@ async function chooseMode(parsed: Parsed, dependencies: CliDependencies): Promis
     const config = await findConfig({ cwd: dependencies.cwd, given }, dependencies)
     if (config !== undefined) return { kind: 'config', config }
     throw new UsageError(
-      `No ${defaultConfigFile} here. Run ${retestCommand} init to write one, or pass --browser <path> to run without a config.`,
+      `No ${defaultConfigFile} here. Run ${retestCommand} init to write one, or pass --browser chromium, firefox, webkit or a path to run without a config.`,
     )
   }
   if (given !== undefined) throw new UsageError('--browser runs without a config, so it cannot go with --config.')
@@ -189,10 +189,16 @@ async function chooseMode(parsed: Parsed, dependencies: CliDependencies): Promis
   return { kind: 'browser', browser }
 }
 
+// Lane D5: chromium, firefox and webkit name an engine (C-128); anything else is a Chromium's path, so a program named
+// chromium in this folder is written ./chromium.
 function browserApps(parsed: Parsed, browser: string, cwd: string): RunApps {
   const baseUrl = singleBaseUrl(parsed.list('base-url'))
-  return { kind: 'browser', browserPath: resolve(cwd, browser), ...(baseUrl === undefined ? {} : { baseUrl }) }
+  const url = baseUrl === undefined ? {} : { baseUrl }
+  const engine = singleBrowserNames.find((name) => name === browser)
+  return engine === undefined ? { kind: 'browser', browserPath: resolve(cwd, browser), ...url } : { kind: 'browser', browserName: engine, ...url }
 }
+
+const singleBrowserNames: readonly SingleBrowserName[] = ['chromium', 'firefox', 'webkit']
 
 function configApps(parsed: Parsed, config: LoadedConfig, dependencies: CliDependencies): RunApps {
   const baseUrls = configBaseUrls(parsed.list('base-url'), config)

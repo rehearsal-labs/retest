@@ -178,6 +178,7 @@ test('looks inside a frame of the window', async ({ page }) => {
     return
   }
   assert.deepEqual([run.exit.code, refused.status, refused.failure?.class], [2, 'error', 'unsupported'], JSON.stringify(refused))
-  assert.equal(refused.failure?.message, "Retest looks inside frames on Chrome and Chromium only, and not on the window of the Electron app desktop yet, so it sent nothing for frame(locator('iframe')).getByRole('button', { name: 'Pay' }).")
-  assert.deepEqual(refused.failure?.details, { inputSent: false })
+  // Retest's own driver of an Electron app declares no frames, so the runner refuses the click before the app is asked.
+  assert.equal(refused.failure?.message, "Not supported: frames\nRetest's own driver of an Electron app cannot reach inside a frame.\nRun this test on a target whose driver can reach inside a frame.")
+  assert.deepEqual(refused.failure?.details, { capability: 'frames', driver: 'retest', drives: 'electron', inputSent: false })
 })

@@ -179,7 +179,7 @@ for (const engine of engines) {
     // Playwright's WebKit never follows a made-up redirect, whether a fetch or a navigation asked: the request waits for
     // good. WebKit refuses such a route by name.
     if (engine === 'webkit') {
-      assert.deepEqual(added.ok ? undefined : added.failure.details, { capability: 'routes', driver: 'playwright', engine: 'webkit' })
+      assert.deepEqual(added.ok ? undefined : added.failure.details, { capability: 'routes', driver: 'playwright', drives: 'webkit', inputSent: false })
       return
     }
     assert.deepEqual(added, { ok: true })

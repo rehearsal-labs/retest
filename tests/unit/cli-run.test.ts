@@ -71,6 +71,15 @@ describe('run options', () => {
     assert.equal(options.signal.aborted, false)
   })
 
+  test('takes chromium, firefox and webkit as an engine, and anything else, ./chromium among it, as a path (C-128)', async () => {
+    for (const engine of ['chromium', 'firefox', 'webkit'] as const) {
+      const { runs } = await run([file, '--browser', engine])
+      assert.deepEqual(runs[0]?.options.apps, { kind: 'browser', browserName: engine })
+    }
+    const { runs } = await run([file, '--browser', './chromium'])
+    assert.deepEqual(runs[0]?.options.apps, { kind: 'browser', browserPath: join(root, 'chromium') })
+  })
+
   test('resolves a relative browser path, leaves out an absent base URL and shows the browser when headed', async () => {
     const { runs } = await run([file, '--browser', 'bin/chrome', '--headed'])
     const options = runs[0]?.options
@@ -126,7 +135,7 @@ describe('run usage errors', () => {
   test('needs a config, or a browser without one', async () => {
     assert.match(
       await rejected([file]),
-      /No retest\.config\.ts here\. Run npx retest init to write one, or pass --browser <path> to run without a config\./,
+      /No retest\.config\.ts here\. Run npx retest init to write one, or pass --browser chromium, firefox, webkit or a path to run without a config\./,
     )
     assert.match(await rejected([file, '--browser']), /--browser needs a value/)
   })

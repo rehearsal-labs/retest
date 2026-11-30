@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { scopedRecipe } from '../../src/api/locator-recipes.ts'
 import { elementsByRole } from '../../src/browser/accessibility.ts'
-import { FrameMissing, FrameRefused, framesApart, framesUnreached, inFrame, noFramesInApp, notInFrames } from '../../src/browser/frames.ts'
+import { FrameMissing, FrameRefused, framesApart, framesUnreached, inFrame, notInFrames } from '../../src/browser/frames.ts'
 import { locatorArguments, rolesStopAtShadowRoots } from '../../src/browser/locate.ts'
 import { commandLocators } from '../../src/protocol/commands.ts'
 import { Deadline } from '../../src/protocol/deadline.ts'
@@ -19,6 +19,7 @@ import {
 } from '../../src/protocol/locator.ts'
 import { parse } from '../../src/protocol/schema.ts'
 import { scriptedSession } from './browser-fixtures.ts'
+import { retestFirefoxCapabilities } from '../../src/browser/capabilities.ts'
 
 const payment: FrameRecipe = { by: 'css', selector: 'iframe[title="Secure payment"]' }
 const card: LocatorRecipe = { by: 'label', text: 'Card number', frame: [payment] }
@@ -71,16 +72,17 @@ test("a command's locators include the element of each frame they are in, which 
   assert.deepEqual(commandLocators(command), [payment, card, { by: 'testId', value: 'total' }])
 })
 
-test('drivers that do not look inside frames, a native app, and a read of several frames each refuse by name', () => {
+test('drivers that do not look inside frames and a read of several frames each refuse by name', () => {
   assert.equal(inFrame(card), true)
   assert.equal(inFrame({ ...card, frame: [] }), false)
-  assert.equal(framesUnreached([{ by: 'testId', value: 'pay' }], 'Firefox'), undefined)
-  assert.deepEqual(framesUnreached([card], 'Firefox'), {
+  assert.equal(framesUnreached([{ by: 'testId', value: 'pay' }], retestFirefoxCapabilities), undefined)
+  // The one error of a driver that does not declare frames. A native app's drivers declare none either, and the runner
+  // refuses a frame there before it asks them.
+  assert.deepEqual(framesUnreached([card], retestFirefoxCapabilities), {
     class: 'unsupported',
-    message: `Retest looks inside frames on Chrome and Chromium only, and not on Firefox yet, so it sent nothing for frame(locator('iframe[title="Secure payment"]')).getByLabel('Card number').`,
-    details: { inputSent: false },
+    message: `Not supported: frames\nRetest's own Firefox driver cannot reach inside a frame, so it sent nothing for frame(locator('iframe[title="Secure payment"]')).getByLabel('Card number').\nRun this test on Chromium, Chrome or Edge.`,
+    details: { capability: 'frames', driver: 'retest', drives: 'firefox', inputSent: false },
   })
-  assert.equal(noFramesInApp([card])?.message, `A native app has no frames, so Retest sent nothing for frame(locator('iframe[title="Secure payment"]')).getByLabel('Card number'). frame() is for a web page.`)
   assert.equal(framesApart([card, { by: 'testId', value: 'total' }], 'measure them')?.class, 'usage')
   assert.equal(framesApart([card, { ...card, by: 'label', text: 'Expiry' }], 'measure them'), undefined)
   assert.equal(notInFrames('take a picture of x').class, 'unsupported')

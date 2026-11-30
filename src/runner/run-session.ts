@@ -1,11 +1,12 @@
 import type { NewPageOptions, OwnedBrowser, RuntimeIdentity, SessionIdentity } from '../browser/contract.ts'
 import type { ElectronRuntime } from '../browser/electron.ts'
-import type { LoadedTarget } from '../config/loaded.ts'
+import type { LoadedContextSettings, LoadedTarget } from '../config/loaded.ts'
 import type { RecordingSettings } from '../config/read-recording.ts'
 import type { DiagnosticsPolicy } from '../diagnostics/policy.ts'
 import type { AttemptEvaluations, AttemptHostCheck } from '../evaluation/attempt.ts'
 import type { AppPixelRules, PixelPolicyRecord, PixelRequest, SecretEntry } from '../media/policy.ts'
 import type { NativeSecretField } from '../native/input.ts'
+import type { ContextSettings } from '../protocol/context-settings.ts'
 import type { DiagnosticsSummary } from '../protocol/diagnostics.ts'
 import type { EvaluationRecord } from '../protocol/evaluation.ts'
 import type { EventBody, EventOrigin, LeasePart, TestStatus } from '../protocol/events.ts'
@@ -22,7 +23,7 @@ import type { ProcessExit } from '../shared/process-exit.ts'
 import type { ArtifactReference, RetentionMoment } from '../store/artifacts.ts'
 import type { RunStore } from '../store/run-store.ts'
 import type { FindExecutable, LaunchBrowser, LaunchElectron, ReadyTarget as WebReadyTarget } from './browser-pool.ts'
-import type { ChildOutput, RunOptions, Selection, StopReason } from './contract.ts'
+import type { ChildOutput, RunApps, RunOptions, Selection, StopReason } from './contract.ts'
 import type { HostChecks, TestHostCheck } from './host-checks.ts'
 import type { RunOutcome } from './outcome.ts'
 import type { CollectedTests, Plan, PlannedFile, PlannedTest } from './plan.ts'
@@ -91,6 +92,7 @@ import { endedAfterFinishing, endedBeforeTest, fileProcessFailure, laterTestsRea
 import { AttemptFiles } from './files.ts'
 import { keepOptionProblem, PageKeeper } from './held-page.ts'
 import { AttemptInbox } from './inbox.ts'
+import { contextSettingsFor } from './context-settings.ts'
 import { Redactor } from './redactor.ts'
 import { runConfig } from './run-config.ts'
 import { runHostChecks } from './run-host-checks.ts'
@@ -435,7 +437,7 @@ export class RunSession {
       hiddenVariables: this.#hiddenVariables,
       redact: (text) => this.#redactor.redact(text),
       redactStream: () => this.#redactor.stream(),
-      findExecutable: named ? findExecutable : async () => ({ ok: true, path: apps.browserPath }),
+      findExecutable: named ? findExecutable : singleExecutable(apps, findExecutable),
       logFile: (app, target, instance) => store.pathOf(instanceLogFile(named ? targetBrowserLogFile(variantKey({ [app]: target })) : browserLogFile, instance)),
       headless: options.headless,
       named,
@@ -539,7 +541,7 @@ export class RunSession {
     const recorded =
       apps.kind === 'config'
         ? { config: relativePosixPath(this.#rootDir, apps.config.file), ...recordedBaseUrls(apps.baseUrls) }
-        : { ...(apps.baseUrl === undefined ? {} : { baseUrl: withoutCredentials(apps.baseUrl) }), browserPath: apps.browserPath }
+        : { ...(apps.baseUrl === undefined ? {} : { baseUrl: withoutCredentials(apps.baseUrl) }), ...(apps.browserPath === undefined ? {} : { browserPath: apps.browserPath }), ...(apps.browserName === undefined ? {} : { browser: apps.browserName }) }
     const evaluations = this.#evaluations.recorded()
     const checks = {
       ...(this.#hostChecks === undefined ? {} : { hostChecks: recordedHostChecks(this.#hostChecks) }),
@@ -1435,7 +1437,7 @@ export class RunSession {
 
   async #openPages(context: PagesContext, described: Described, ready: ReadonlyMap<string, ReadyTarget>, config: RunConfig, diagnostics: AttemptDiagnostics): Promise<Opened<AppPage[]>> {
     const pages: AppPage[] = []
-    for (const [app, { browser, runtime, emulation, proxy }] of ready) {
+    for (const [app, { browser, runtime, emulation, proxy, context: loadedSettings }] of ready) {
       const state = this.#restoredState(described, app)
       if (state !== undefined && !state.ok) {
         await disposePages(context, pages)
@@ -1443,12 +1445,19 @@ export class RunSession {
       }
       const baseUrl = runtime.kind === 'web' ? config.apps.get(app)?.baseUrl : undefined
       const downloads = this.#downloadsOf(described, app, runtime)
+      // Lane D5: the context's other settings, each secret read here for this page alone (R1).
+      const settings = loadedSettings === undefined ? undefined : await this.#contextSettings(context, described, app, loadedSettings, config)
+      if (settings !== undefined && !settings.ok) {
+        await disposePages(context, pages)
+        return settings
+      }
       const options: NewPageOptions = {
         ...(baseUrl === undefined ? {} : { baseUrl }),
         ...(emulation === undefined ? {} : { emulation }),
         ...(state === undefined ? {} : { storageState: state.value.storage }),
         ...(proxy === undefined ? {} : { proxy }),
         ...(downloads === undefined ? {} : { downloads: downloads.folder }),
+        ...(settings === undefined ? {} : { context: settings.value }),
       }
       const { testId: id, attemptId } = described
       const session = { sessionId: formatSessionId(attemptId, app), owner: { runId: this.#runId, testId: id, attemptId, app }, runtime }
@@ -1472,6 +1481,23 @@ export class RunSession {
       if (state !== undefined) this.#emitFor(described, { type: 'state.restored', testId: described.testId, attemptId: described.attemptId, ...state.value.named, sessionId: session.sessionId })
     }
     return { ok: true, value: pages }
+  }
+
+  // Lane D5: a target's context settings with each secret read within the setup budget, for the origin it goes to, which
+  // the secret's own rule must allow as it must for a fill: the test's apps' base URLs and its secretOrigins.
+  async #contextSettings(context: PagesContext, described: Described, app: string, loaded: LoadedContextSettings, config: RunConfig): Promise<Opened<ContextSettings>> {
+    const stop = new AbortController()
+    void context.stopped.then(() => stop.abort(context.interruption() ?? failure('interrupted', 'The run was stopped.')))
+    const appOrigins = described.test.apps.flatMap((name) => originOf(config.apps.get(name)?.baseUrl) ?? [])
+    const call = { timeoutMs: context.timeouts.setup, signal: stop.signal }
+    const resolved = await contextSettingsFor(loaded, {
+      app,
+      target: described.targets[app] ?? app,
+      baseUrl: config.apps.get(app)?.baseUrl,
+      appOrigins,
+      secret: (name, destination) => this.#secrets.settingValue(name, destination, call),
+    })
+    return resolved.ok ? { ok: true, value: resolved.settings } : resolved
   }
 
   #restoredState({ test, targets }: Described, app: string): Opened<Restored> | undefined {
@@ -1621,7 +1647,7 @@ export class RunSession {
       : runtime.engine === 'firefox' ? 'on Firefox'
       : runtime.engine === 'webkit' ? 'on WebKit'
       : 'on this browser'
-    return { files: page.files, where, sessionId: session.sessionId, ...(downloads === undefined ? {} : { downloads }), ...(electron ? { electron: true as const } : {}) }
+    return { capabilities: page.capabilities, files: page.files, where, sessionId: session.sessionId, ...(downloads === undefined ? {} : { downloads }), ...(electron ? { electron: true as const } : {}) }
   }
 
   // An interrupted run waits for nothing more.
@@ -2259,4 +2285,12 @@ function targetsName(targets: Variant, app: string): string { return targets[app
 // A session's record identity: the attempt that holds it, its app and its id.
 function recordIdentity({ testId, attemptId }: Pick<Described, 'testId' | 'attemptId'>, app: string, sessionId: string): RecordIdentity {
   return { testId, attemptId, app, sessionId }
+}
+
+// Milestone 1's mode runs the Chromium at its path as it is; an engine `--browser` names is found as a config's target
+// of that engine is.
+function singleExecutable(apps: RunApps, find: FindExecutable): FindExecutable {
+  if (apps.kind !== 'browser' || apps.browserPath === undefined) return find
+  const path = apps.browserPath
+  return async () => ({ ok: true, path })
 }

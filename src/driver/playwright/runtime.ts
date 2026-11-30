@@ -1,4 +1,5 @@
 import type { NewPageOptions, PageNavigation, PageReading, ProxyOptions, TextQuery, WebEngine, WebRuntime, WebRuntimeIdentity, WebSession } from '../../browser/contract.ts'
+import type { DriverDeclaration } from '../capabilities.ts'
 import type { CommandResult } from '../../protocol/commands.ts'
 import type { Failure } from '../../protocol/failures.ts'
 import type { NavigationCause, PageFacts } from '../../protocol/page-facts.ts'
@@ -22,6 +23,7 @@ import { errorCode } from '../../shared/error-code.ts'
 import { describeExit } from '../../shared/process-exit.ts'
 import { holdLaunch, prepareOwnedLaunch } from '../../shared/process-system.ts'
 import { Call } from './call.ts'
+import { playwrightCapabilities } from './capabilities.ts'
 import { closedReason, connectionEnded, failureFromPlaywright, isTimeout, navigationErrorText, playwrightErrorText } from './errors.ts'
 import { loadPlaywright, playwrightVersion, quietPlaywright } from './library.ts'
 import { contextRefusal } from './runtime-context.ts'
@@ -53,6 +55,8 @@ export type PageOpener = {
   readonly refusal: (options: NewPageOptions, where: { readonly engine: WebEngine; readonly browser: Browser }) => Failure | undefined
   /** What the lanes add to the options of the page's new browser context. */
   readonly contextOptions: (options: NewPageOptions) => BrowserContextOptions
+  /** Lane D5: the failure a context the browser would not open says, when it names one of the page's settings. */
+  readonly openFailure?: ((error: unknown, options: NewPageOptions, engine: WebEngine) => Failure | undefined) | undefined
   /** The page every lane serves, built once its context and its Playwright page are open. */
   readonly open: (opened: OpenedPage) => WebSession
 }
@@ -100,6 +104,8 @@ export async function startBrowser(options: PlaywrightLaunch, timeoutMs: number,
     server = await type.launchServer({
       headless: options.headless,
       ...(options.executablePath === undefined ? {} : { executablePath: options.executablePath }),
+      // Lane D5: Chrome's and Edge's channels as Playwright finds them where each installs (C-168).
+      ...(options.channel === undefined ? {} : { channel: options.channel }),
       env: browserEnvironment(options.hiddenVariables),
       chromiumSandbox: true,
       handleSIGINT: false,
@@ -111,7 +117,7 @@ export async function startBrowser(options: PlaywrightLaunch, timeoutMs: number,
       ...(options.engine === 'firefox' ? { firefoxUserPrefs: { ...firefoxPreferences } } : {}),
     })
   } catch (error) {
-    const message = launchFailure(named, error, timeoutMs)
+    const message = launchFailure(named, error, timeoutMs, options.channel)
     note(message)
     throw new LaunchError(message, { cause: error })
   }
@@ -143,12 +149,13 @@ export async function startBrowser(options: PlaywrightLaunch, timeoutMs: number,
     if (options.engine === 'firefox' && !(await firstSessionSave(child.spawnargs, Math.min(firstSaveWaitMs, budget.remainingMs)))) {
       note(`Firefox's session store made no first save within ${firstSaveWaitMs} ms of the launch, so a later save could write the addresses of pages a test closed into its profile.`)
     }
-    const executablePath = options.executablePath ?? type.executablePath()
+    // A channel's program is the one Playwright found and started.
+    const executablePath = options.executablePath ?? (options.channel === undefined ? type.executablePath() : child.spawnfile)
     note(`Retest started ${reading.product} ${reading.version} on the Playwright driver, Playwright ${playwrightVersion}, as process ${pid}.`)
     return new PlaywrightBrowser({ engine: options.engine, server, browser, pid, executablePath, note, opener, ...reading })
   } catch (error) {
     await server.kill().catch(() => undefined)
-    const message = launchFailure(named, error, timeoutMs)
+    const message = launchFailure(named, error, timeoutMs, options.channel)
     note(message)
     throw new LaunchError(message, { cause: error })
   }
@@ -221,6 +228,11 @@ export class PlaywrightBrowser implements WebRuntime {
     return webRuntimeIdentity(this, this.#engine)
   }
 
+  /** What the Playwright driver declares on this browser's engine. */
+  get capabilities(): DriverDeclaration {
+    return playwrightCapabilities(this.#engine)
+  }
+
   get connected(): boolean {
     return this.#lostReason === undefined
   }
@@ -249,6 +261,8 @@ export class PlaywrightBrowser implements WebRuntime {
       const gone = this.#lostReason ?? closedReason(error)
       if (gone !== undefined) throw new BrowserError({ class: 'session_lost', message: `Could not open a page, because the browser is gone: ${gone}.` }, { cause: error })
       if (isTimeout(error)) throw new BrowserError({ class: 'setup_failed', message: `Opening a new page took longer than ${timeoutMs} ms.` }, { cause: error })
+      const named = this.#opener.openFailure?.(error, options, this.#engine)
+      if (named !== undefined) throw new BrowserError(named, { cause: error })
       throw new BrowserError({ class: 'setup_failed', message: `Could not open a page: ${playwrightErrorText(error)}` }, { cause: error })
     }
     const { context, page } = opened
@@ -359,12 +373,32 @@ async function readBrowser(browser: Browser, engine: WebEngine, budget: Deadline
   }
 }
 
-function launchFailure(named: string, error: unknown, timeoutMs: number): string {
+// Lane D5: a browser that is not installed says how to install it, with the Playwright release the driver runs, since
+// each release starts the builds of its own.
+function launchFailure(named: string, error: unknown, timeoutMs: number, channel: string | undefined): string {
   if (isTimeout(error)) return `${named} did not start on the Playwright driver within ${timeoutMs} ms.`
-  const said = playwrightErrorText(error)
-  const install = /Executable doesn't exist/.test(said) ? ` Install Playwright's ${named} with npx playwright install ${named.toLowerCase()}.` : ''
+  const missing = /Executable doesn't exist|distribution '[^']+' is not found/.test(playwrightErrorText(error))
+  // Playwright ends a missing channel's first line with its own "Failed to launch browser", which the advice replaces.
+  const said = missing ? playwrightErrorText(error).replace(/\s*Failed to launch browser\.?$/, '') : playwrightErrorText(error)
+  const install = missing ? ` ${installAdvice(named, channel)}` : ''
   return `${named} did not start on the Playwright driver: ${said}${said.endsWith('.') ? '' : '.'}${install}`
 }
+
+/**
+ * What to run to install a browser the Playwright driver starts: Playwright's own build of an engine, or a channel of
+ * Chrome or Edge that Playwright's installer puts in place. Chrome's dev and canary and Edge's canary come only from
+ * Google's and Microsoft's own downloads.
+ *
+ * @example installAdvice('Firefox', undefined) // 'Install it with npx playwright@1.65.1 install firefox.'
+ */
+export function installAdvice(named: string, channel: string | undefined): string {
+  if (channel === undefined) return `Install it with npx playwright@${playwrightVersion} install ${named.toLowerCase()}.`
+  if (installableChannels.has(channel)) return `Install it with npx playwright@${playwrightVersion} install ${channel}.`
+  return `Install it from ${channel.startsWith('msedge') ? "Microsoft's" : "Google's"} own download page; Playwright's installer does not install ${channel}.`
+}
+
+// The channels Playwright 1.65.1's installer can install, read from its registry.
+const installableChannels: ReadonlySet<string> = new Set(['chrome', 'chrome-beta', 'msedge', 'msedge-beta', 'msedge-dev'])
 
 // Retest's own lines in the browser's log, each marked [retest], beside the browser's own output (runtime-output.ts). A
 // line that cannot be written is dropped: the log is evidence, not the run.

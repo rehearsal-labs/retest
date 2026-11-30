@@ -1,3 +1,4 @@
+import type { DriverDeclaration } from '../driver/capabilities.ts'
 import type { CdpConnection } from './cdp/connection.ts'
 import type { CdpSession } from './cdp/session.ts'
 import type { ChromiumProcess } from './chromium-process.ts'
@@ -12,6 +13,7 @@ import { s } from '../protocol/schema.ts'
 import { withoutCredentials } from '../protocol/url.ts'
 import { describeExit } from '../shared/process-exit.ts'
 import { BrowserError } from './browser-error.ts'
+import { retestChromiumCapabilities } from './capabilities.ts'
 import { CdpClosedError, CdpDisconnectedError } from './cdp/errors.ts'
 import { request, sendOptions } from './cdp-results.ts'
 import { closeGraceMs, webRuntimeIdentity } from './contract.ts'
@@ -50,6 +52,7 @@ type OpenedTarget = { restoredOrigins: string[]; target: { targetId: string }; s
 
 /** A Chromium browser this run launched and owns: a web runtime. */
 export class ChromiumBrowser implements WebRuntime {
+  readonly capabilities: DriverDeclaration = retestChromiumCapabilities
   readonly product: string
   readonly version: string
   /** The source revision the running browser said it was built from, when it said one. */

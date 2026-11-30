@@ -108,10 +108,11 @@ describe('a wait set up before its action, in the parent', () => {
     const own = scriptedHost(new OwnDriverPage(browser, {}))
     const dialogs = new TestDialogs(own.host)
     dialogs.receive({ type: 'dialog', testId: 'test-1', attemptId: 'attempt-1', id: 1, app: 'web', request: { kind: 'wait', waitForEvent: true }, timeoutMs: 1000 })
+    // The one error, naming the capability the wait stands on.
     const refused: Failure = {
       class: 'unsupported',
-      message: "page.waitForEvent('dialog') runs on the Playwright driver, and this page runs on Retest's own driver. Wrap the action that opens it instead: page.dialog(() => button.click()).",
-      details: { capability: 'waitForEvent', driver: 'retest' },
+      message: "Not supported: dialogs\nThe fake browser cannot wait for one with page.waitForEvent('dialog'), set up before its action.\nWrap the action that opens it instead: page.dialog(() => button.click()).",
+      details: { capability: 'dialogs', driver: 'retest', drives: 'chromium', inputSent: false },
     }
     assert.deepEqual(own.sent, [{ type: 'dialog-result', id: 1, answer: { kind: 'failed', failure: refused } }])
     assert.deepEqual(own.observed, [refused], "the refusal is the parent's own failure")
@@ -171,8 +172,8 @@ describe("routes, in the parent", () => {
     assert.deepEqual(
       scripted.sent.map((message) => (message.type === 'route-result' ? (message.answer.ok ? message.answer.kind : `${message.answer.failure.class}: ${message.answer.failure.message}`) : message.type)),
       [
-        "unsupported: context.route() runs on the Playwright driver, and this page runs on Retest's own driver. Use page.route() on each page instead.",
-        "unsupported: page.unrouteAll() runs on the Playwright driver, and this page runs on Retest's own driver. Take the routes away one pattern at a time with page.unroute().",
+        'unsupported: Not supported: routes\nThe fake browser cannot run context.route(), which only the Playwright driver runs.\nUse page.route() on each page instead.',
+        'unsupported: Not supported: routes\nThe fake browser cannot run page.unrouteAll(), which only the Playwright driver runs.\nTake the routes away one pattern at a time with page.unroute().',
         "usage: page.route() matches the whole address, received '/api/tasks'. Start it with ** or a scheme, such as '**/api/tasks'.",
         'usage: page.route() takes status as a whole number from 200 to 599, received 600.',
         'added',

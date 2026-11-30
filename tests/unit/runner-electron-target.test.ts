@@ -1,3 +1,4 @@
+import type { DriverDeclaration } from '../../src/driver/capabilities.ts'
 import type { Transport } from '../../src/browser/cdp/transport.ts'
 import type { BrowserCommand, DispatchedCommand, NewPageOptions, OwnedPage, PageNavigation, PageReading, SessionIdentity, WebRuntimeIdentity, WebSession } from '../../src/browser/contract.ts'
 import type { ElectronLaunchOptions, ElectronRuntime } from '../../src/browser/electron.ts'
@@ -54,6 +55,8 @@ import { windowsStandIn } from '../support/stand-in-program.ts'
 import { tempFolder } from '../support/temp-folder.ts'
 import { mainFrame, protocolError, scriptedSession } from './browser-fixtures.ts'
 import { escapePattern } from './builds-fixtures.ts'
+import { retestElectronCapabilities } from '../../src/browser/capabilities.ts'
+import { openingCapabilities } from '../../src/driver/capabilities.ts'
 
 const desktopTarget: LoadedElectronTarget = {
   name: 'electron',
@@ -282,6 +285,7 @@ describe('launching an Electron binary', () => {
 
 /** A window that answers every command it gets with `answer`, and keeps each command. */
 class FakeWindow implements WebSession {
+  readonly capabilities: DriverDeclaration = retestElectronCapabilities
   url: string | undefined = 'file:///work/desktop/index.html'
   readonly commands: BrowserCommand[] = []
   stops = 0
@@ -356,8 +360,8 @@ describe('the page of an Electron app', () => {
         ok: false,
         failure: {
           class: 'unsupported',
-          message: "goto() is not available on the Electron app desktop (target electron): the app has no address, and the test's page is the first window the app opened.",
-          details: { app: 'desktop', target: 'electron', command: 'goto' },
+          message: "Not supported: navigate\nRetest's own driver of an Electron app cannot open an address in the Electron app desktop (target electron): the app has no address, and the test's page is the first window the app opened.\nOpen the page through the app itself.",
+          details: { app: 'desktop', target: 'electron', command: 'goto', capability: 'navigate', driver: 'retest', drives: 'electron', inputSent: false },
         },
       },
     })
@@ -385,8 +389,8 @@ describe('the page of an Electron app', () => {
       assert.ok(error instanceof BrowserError)
       assert.deepEqual(error.failure, {
         class: 'unsupported',
-        message: "Retest cannot save a sign-in state from the Electron app desktop: the app keeps its own storage. Set userDataDir to keep the app's data from one launch to the next.",
-        details: { app: 'desktop', target: 'electron' },
+        message: "Not supported: savedState\nRetest's own driver of an Electron app cannot save or restore a sign-in state in an app that keeps its own storage.\nSet userDataDir to keep the app's data from one launch to the next.",
+        details: { app: 'desktop', target: 'electron', capability: 'savedState', driver: 'retest', drives: 'electron', inputSent: false },
       })
       return true
     })
@@ -449,17 +453,19 @@ describe('the page of an Electron app', () => {
     assert.deepEqual(events, ['diagnostics.started', 'diagnostics.finished'])
   })
 
-  test('the page takes no base URL, emulated screen, proxy or saved state, each refused by name', () => {
+  test('the page takes no base URL, and declares no emulated screen, proxy or saved state, each refused by name', () => {
     assert.equal(electronPageRefusal({}), undefined)
     assert.match(electronPageRefusal({ baseUrl: 'http://127.0.0.1:4173' }) ?? '', /^has no address, so it takes no base URL/)
-    assert.match(electronPageRefusal({ emulation: { viewport: { width: 400, height: 800 }, deviceScaleFactor: 2, touch: true, isMobile: true } }) ?? '', /emulates no screen/)
-    assert.match(electronPageRefusal({ proxy: { server: 'http://127.0.0.1:8080', bypass: [] } }) ?? '', /gives it no proxy/)
-    assert.match(electronPageRefusal({ storageState: { cookies: [], origins: [] } }) ?? '', /cannot restore a saved sign-in state into it\. Set userDataDir/)
+    // The rest are capabilities the driver does not declare, which the one error refuses.
+    assert.equal(electronPageRefusal({ proxy: { server: 'http://127.0.0.1:8080', bypass: [] } }), undefined)
+    const opening = { emulation: { viewport: { width: 400, height: 800 }, deviceScaleFactor: 2, touch: true, isMobile: true }, proxy: { server: 'http://127.0.0.1:8080', bypass: [] }, storageState: { cookies: [], origins: [] } }
+    assert.deepEqual(openingCapabilities(opening).filter((capability) => !retestElectronCapabilities.capabilities.has(capability)), ['emulation', 'touch', 'mobileLayout', 'proxy', 'savedState'])
   })
 })
 
 /** An Electron app as the pool holds it, which records how it was launched and can be lost. Its page is the fake task app. */
 class FakeElectron implements ElectronRuntime {
+  readonly capabilities: DriverDeclaration = retestElectronCapabilities
   readonly product = 'Electron'
   readonly version = versions.version
   readonly userAgent = `Mozilla/5.0 tasks/1.0.0 Chrome/${versions.chromium} Electron/${versions.version} Safari/537.36`
@@ -843,7 +849,9 @@ describe('what an Electron app does not do is refused as unsupported', () => {
     const opened = await openPage(pagesContext(t), new RefusingElectron(launchOptionsOf('desktop'), 7001), { storageState: { cookies: [], origins: [] } })
     assert.ok(!opened.ok)
     assert.equal(opened.failure.class, 'unsupported')
-    assert.match(opened.failure.message, /^Retest could not open a page: The Electron app desktop keeps its own storage/)
+    // The driver does not declare a saved state, so the runner refuses it before the app is asked.
+    assert.equal(opened.failure.message, "Not supported: savedState\nRetest's own driver of an Electron app cannot save or restore a sign-in state in an app that keeps its own storage.\nSet userDataDir to keep the app's data from one launch to the next.")
+    assert.deepEqual(opened.failure.details, { capability: 'savedState', driver: 'retest', drives: 'electron', inputSent: false })
   })
 
   test("a setup's sign-in state the app cannot give", async (t) => {
@@ -852,6 +860,6 @@ describe('what an Electron app does not do is refused as unsupported', () => {
     const session: SessionIdentity = { sessionId: 'k3v9q0x2mb:desktop', owner: { runId: 'run', testId: 'tests/desktop.retest.ts > signs in', attemptId: 'k3v9q0x2mb', app: 'desktop' }, runtime: app.identity }
     const unsaved = await saveState(pagesContext(t), { app: 'desktop', page, browser: app, touch: false, session }, 'signed-in', 'electron')
     assert.equal(unsaved?.class, 'unsupported')
-    assert.match(unsaved?.message ?? '', /^Retest could not save the state "signed-in": Retest cannot save a sign-in state from the Electron app desktop/)
+    assert.equal(unsaved?.message, "Not supported: savedState\nRetest's own driver of an Electron app cannot save or restore a sign-in state in an app that keeps its own storage.\nSet userDataDir to keep the app's data from one launch to the next.")
   })
 })
