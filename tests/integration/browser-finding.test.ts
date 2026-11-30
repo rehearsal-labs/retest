@@ -237,6 +237,7 @@ test("phase D's finders find on the Playwright driver, and fail by name on Retes
   assert.deepEqual(
     clicks.map((event) => event.locator),
     [
+      { by: 'filter', visible: true, within: [{ by: 'testId', value: 'copy-save' }] },
       { by: 'and', locator: [{ by: 'title', text: 'Subscribe' }], within: [{ by: 'role', role: 'button' }] },
       { by: 'pick', pick: 0, within: [{ by: 'role', role: 'button', name: { pattern: '^(Join|Subscribe)$', flags: '' }, pick: 'last' }] },
       {
