@@ -68,14 +68,14 @@ const page = String.raw`<!doctype html>
 <input type="image" data-testid="image-input" alt="Go" width="40" height="30" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==">
 <div data-testid="hero" style="width: 40px; height: 30px; background-image: url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==)"></div>
 <div style="display: flex; gap: 10px">
-  <div><h3 data-testid="crooked-title">Alpha</h3></div>
-  <div><h3 data-testid="crooked-title">Beta</h3></div>
-  <div style="padding-top: 8px"><h3 data-testid="crooked-title">Gamma</h3></div>
+  <div><div data-testid="crooked-title">Alpha</div></div>
+  <div><div data-testid="crooked-title">Beta</div></div>
+  <div style="padding-top: 8px"><div data-testid="crooked-title">Gamma</div></div>
 </div>
 <div style="display: flex; gap: 10px">
-  <div><h3 data-testid="straight-title">One</h3></div>
-  <div><h3 data-testid="straight-title">Two</h3></div>
-  <div><h3 data-testid="straight-title">Three</h3></div>
+  <div><div data-testid="straight-title">One</div></div>
+  <div><div data-testid="straight-title">Two</div></div>
+  <div><div data-testid="straight-title">Three</div></div>
 </div>
 <div style="display: flex; flex-direction: column; align-items: center">
   <span data-testid="centred" style="display: block; width: 200px">Wide</span>
