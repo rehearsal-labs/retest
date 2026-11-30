@@ -1,5 +1,6 @@
 import type { NativeKind, NewPageOptions, WebEngine } from '../browser/contract.ts'
 import type { PageCommand } from '../protocol/commands.ts'
+import type { NotEnforced } from '../protocol/execution.ts'
 import type { Failure, FailureDetail } from '../protocol/failures.ts'
 import { commandLocators } from '../protocol/commands.ts'
 
@@ -64,6 +65,11 @@ export type DriverIdentity = {
   readonly drives: Driven
   readonly who: string
   readonly advice?: Readonly<Partial<Record<Capability, CapabilityAdvice>>>
+  /**
+   * The parts of R7 and R8 the driver enforces in its own code although it lacks the capability the part stands on,
+   * such as Retest's own Firefox driver, which fails the action on a dialog it cannot hand to a test.
+   */
+  readonly enforcesInOwnCode?: readonly NotEnforced['part'][]
 }
 
 /** What a driver declares: who it is, and the capabilities it has. */
@@ -75,8 +81,9 @@ export type DriverDeclaration = DriverIdentity & { readonly capabilities: Readon
  * @example declareDriver({ driver: 'playwright', drives: 'firefox', who: 'The Playwright driver on Firefox' }, ['click', 'fill']).capabilities.has('swipe') // false
  */
 export function declareDriver(identity: DriverIdentity, capabilities: readonly Capability[]): DriverDeclaration {
-  const { driver, drives, who, advice } = identity
-  return Object.freeze({ driver, drives, who, ...(advice === undefined ? {} : { advice }), capabilities: new Set(capabilities) })
+  const { driver, drives, who, advice, enforcesInOwnCode } = identity
+  const own = enforcesInOwnCode === undefined ? {} : { enforcesInOwnCode }
+  return Object.freeze({ driver, drives, who, ...(advice === undefined ? {} : { advice }), ...own, capabilities: new Set(capabilities) })
 }
 
 /** Whether a driver declared a capability. */
@@ -200,36 +207,35 @@ export function openingCapabilities(options: NewPageOptions): readonly Capabilit
   return [...screen, ...(proxy === undefined ? [] : ['proxy' as const]), ...(storageState === undefined ? [] : ['savedState' as const])]
 }
 
-/** A part of a trust rule that stands on a capability, and the rule it belongs to. */
-export type RulePart = { readonly rule: 'R7 real-input' | 'R8 nothing-unasked'; readonly part: string; readonly capability: NamedCapability }
+/** A part of R7 or R8 and the capability it stands on, as an execution record names it. */
+export type RulePart = NotEnforced & { readonly capability: NamedCapability }
 
-// The four capabilities R7 and R8 stand on (SURFACE.md part 5). A driver that does not declare one cannot enforce
-// that part of the rule.
-const ruleParts: readonly RulePart[] = [
-  { rule: 'R8 nothing-unasked', part: 'a dialog nobody waited for fails the action', capability: 'dialogs' },
-  { rule: 'R8 nothing-unasked', part: 'a file picker nobody waited for fails the action', capability: 'filePicker' },
-  { rule: 'R8 nothing-unasked', part: 'a window the page opens with no click is blocked', capability: 'popupBlocker' },
-  { rule: 'R7 real-input', part: 'a key that would land on another element is stopped', capability: 'keyGuard' },
+// The capabilities the parts of R7 and R8 stand on (SURFACE.md part 5). A web page's dialogs, file pickers, windows and
+// keys stand on four; a native app has none of them, and R8's dialog part stands on its alerts, while its drivers keep
+// the rest of R7 and R8 in their own code this round. A driver that lacks the capability cannot enforce that part.
+const webParts: readonly RulePart[] = [
+  { rule: 'R8', part: 'dialog', capability: 'dialogs' },
+  { rule: 'R8', part: 'file-picker', capability: 'filePicker' },
+  { rule: 'R8', part: 'window', capability: 'popupBlocker' },
+  { rule: 'R7', part: 'key', capability: 'keyGuard' },
 ]
+const nativeParts: readonly RulePart[] = [{ rule: 'R8', part: 'dialog', capability: 'alerts' }]
+const nativeKinds: ReadonlySet<Driven> = new Set<NativeKind>(['ios-simulator', 'macos', 'android'])
 
 /**
- * The parts of R7 and R8 a driver cannot enforce, because it does not declare the capability each stands on, so the
- * run's record can name them. R8's window part does not apply to an Electron app, whose windows the app opens by
- * itself as a matter of course (DECISIONS.md D104).
+ * The parts of R7 and R8 a driver does not enforce, because it lacks the capability each stands on and does not
+ * enforce the part in its own code, so the session's record can name them. R8's window part does not apply to an
+ * Electron app, which opens its own windows as a matter of course (DECISIONS.md D104). Empty for a driver that
+ * enforces every part.
  *
- * @example unenforcedRuleParts(agentDeviceOnAndroid).map((each) => each.capability) // ['dialogs', 'filePicker', 'popupBlocker', 'keyGuard']
+ * @example unenforcedRuleParts(agentDeviceOnAndroid) // [{ rule: 'R8', part: 'dialog', capability: 'alerts' }]
  */
-export function unenforcedRuleParts(declaration: DriverDeclaration): readonly RulePart[] {
-  return ruleParts.filter(({ capability }) => !declaration.capabilities.has(capability) && !(capability === 'popupBlocker' && declaration.drives === 'electron'))
-}
-
-/**
- * A rule part a driver does not enforce, in one line for a record: the rule, the part and who.
- *
- * @example describeUnenforced(part, agentDeviceOnAndroid) // 'R8 nothing-unasked is not enforced by agent-device on Android: a dialog nobody waited for fails the action.'
- */
-export function describeUnenforced(part: RulePart, driver: DriverIdentity): string {
-  return `${part.rule} is not enforced by ${driverInSentence(driver)}: ${part.part}.`
+export function unenforcedRuleParts(declaration: DriverDeclaration): RulePart[] {
+  const parts = nativeKinds.has(declaration.drives) ? nativeParts : webParts
+  return parts.filter(({ part, capability }) => {
+    if (declaration.capabilities.has(capability) || declaration.enforcesInOwnCode?.includes(part) === true) return false
+    return !(part === 'window' && declaration.drives === 'electron')
+  }).map((part) => ({ ...part }))
 }
 
 /**

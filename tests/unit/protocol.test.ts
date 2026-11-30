@@ -1449,3 +1449,22 @@ test('native secret pixel branches and masked proof are additive version 1 recor
     }
   }
 })
+
+test('a session names the parts of R7 and R8 its driver does not enforce, in an optional list with closed values', () => {
+  const started = sample('test.started')
+  const execution = started.execution
+  assert.ok(execution !== undefined)
+  const [session] = execution.sessions
+  assert.ok(session !== undefined)
+  assert.equal('notEnforced' in session, false)
+  const withParts = (notEnforced: unknown): Record<string, unknown> => ({ ...started, execution: { ...execution, sessions: [{ ...session, notEnforced }] } })
+  roundTrips(retestEventSchema, withParts([{ rule: 'R8', part: 'dialog', capability: 'alerts' }, { rule: 'R7', part: 'key', capability: 'keyGuard' }]))
+  const wrong = [
+    [{ rule: 'R9', part: 'dialog', capability: 'alerts' }],
+    [{ rule: 'R8', part: 'popup', capability: 'popupBlocker' }],
+    [{ rule: 'R8', part: 'window' }],
+    [{ rule: 'R8', part: 'window', capability: 'popupBlocker', why: 'no blocker' }],
+    'R8 window',
+  ]
+  for (const notEnforced of wrong) assert.ok(issues(retestEventSchema, withParts(notEnforced)).length > 0, JSON.stringify(notEnforced))
+})

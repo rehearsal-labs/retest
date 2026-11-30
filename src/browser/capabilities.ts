@@ -19,7 +19,8 @@ const chromium: readonly Capability[] = [
 
 // What Retest's Firefox and WebKit drivers do. Neither emulates a touch screen, so neither taps; neither hands a test its
 // dialogs, answers requests with routes, sends a page through a proxy, drags, reaches inside a frame, measures the
-// layout or takes a picture of one element; and neither blocks a window the page opens by itself, as Chrome does.
+// layout or takes a picture of one element; and neither blocks a window the page opens by itself, as Chrome does. A
+// dialog still holds the page, so the action that opened it fails: each enforces R8's dialog part in its own code.
 const firefoxAndWebKit: readonly Capability[] = [
   'click', 'hover', 'fill', 'press', 'selectOption', 'check', 'scroll', 'setInputFiles',
   'navigate', 'address', 'title',
@@ -66,10 +67,10 @@ const electronAdvice: Readonly<Partial<Record<Capability, CapabilityAdvice>>> = 
 }
 
 /** What Retest's own Firefox driver declares. */
-export const retestFirefoxCapabilities: DriverDeclaration = declareDriver({ driver: 'retest', drives: 'firefox', who: "Retest's own Firefox driver", advice: firefoxAdvice }, firefoxAndWebKit)
+export const retestFirefoxCapabilities: DriverDeclaration = declareDriver({ driver: 'retest', drives: 'firefox', who: "Retest's own Firefox driver", advice: firefoxAdvice, enforcesInOwnCode: ['dialog'] }, firefoxAndWebKit)
 
 /** What Retest's own WebKit driver declares. */
-export const retestWebKitCapabilities: DriverDeclaration = declareDriver({ driver: 'retest', drives: 'webkit', who: "Retest's own WebKit driver", advice: webKitAdvice }, firefoxAndWebKit)
+export const retestWebKitCapabilities: DriverDeclaration = declareDriver({ driver: 'retest', drives: 'webkit', who: "Retest's own WebKit driver", advice: webKitAdvice, enforcesInOwnCode: ['dialog'] }, firefoxAndWebKit)
 
 /** What Retest's own Chromium driver declares in the windows of an Electron app. */
 export const retestElectronCapabilities: DriverDeclaration = declareDriver({ driver: 'retest', drives: 'electron', who: "Retest's own driver of an Electron app", advice: electronAdvice }, electron)
