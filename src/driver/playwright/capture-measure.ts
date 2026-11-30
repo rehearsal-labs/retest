@@ -2,8 +2,8 @@ import type { DocumentFacts } from '../../browser/document-facts.ts'
 import type { LayoutReading } from '../../browser/layout.ts'
 import type { EmptyStep } from '../../protocol/locator.ts'
 import type { Call } from './call.ts'
-import type { Locator, Page } from './library.ts'
-import type { LocatedStep } from './locators.ts'
+import type { Locator } from './library.ts'
+import type { FinderScope, LocatedStep } from './locators.ts'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { documentFactsSchema } from '../../browser/document-facts.ts'
 import { layoutReadingSchema } from '../../browser/layout.ts'
@@ -144,18 +144,19 @@ const answerSchema = s.union([
 ])
 
 /**
- * Reads the page once in Playwright's utility world: the layout of each target and the page around it, as the layout
- * checks measure it, with `words` read when a check needs them and at most `limit` elements inside each target. Sends no
- * input and never waits for an element. Throws what Playwright throws, and an `Error` that names an answer Retest's
- * finder could not give.
+ * Reads a document once in Playwright's utility world: the layout of each target and the document around it, as the
+ * layout checks measure it, with `words` read when a check needs them and at most `limit` elements inside each target.
+ * `scope` is the page, or the frame whose document the targets are in, which the targets' own steps start in too.
+ * Sends no input and never waits for an element. Throws what Playwright throws, and an `Error` that names an answer
+ * Retest's finder could not give.
  *
  * @example await measurePage(page, [{ locator, steps }], { words: false, limit: 200 }, call)
  */
-export async function measurePage(page: Page, targets: readonly MeasuredTarget[], options: { readonly words: boolean; readonly limit: number; readonly eachMost?: number }, call: Call): Promise<MeasuredPage> {
+export async function measurePage(scope: FinderScope<Locator>, targets: readonly MeasuredTarget[], options: { readonly words: boolean; readonly limit: number; readonly eachMost?: number }, call: Call): Promise<MeasuredPage> {
   await call.within(registered())
   const id = randomUUID()
   const selector = (request: Record<string, unknown>): string => `${engineName}=${Buffer.from(JSON.stringify({ id, ...request })).toString('base64url')}`
-  let read = page.locator(selector({ op: 'begin' }))
+  let read = scope.locator(selector({ op: 'begin' }))
   const slots: string[] = []
   targets.forEach((target, index) => {
     const slot = `t${index}`

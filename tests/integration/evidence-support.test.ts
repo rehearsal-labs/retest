@@ -22,14 +22,13 @@ export const ffmpeg: string = process.env['RETEST_TEST_FFMPEG'] ?? '/opt/homebre
 export const ffprobe: string = process.env['RETEST_TEST_FFPROBE'] ?? '/opt/homebrew/bin/ffprobe'
 export const binary: string = process.env['RETEST_TEST_MEDIA_BINARY'] ?? join(repositoryRoot, 'media/target/release/retest-media')
 
-// Observation only: original calls receive their original arguments and their results are returned unchanged. The
-// recorder is Retest's media process (`MediaProcess` in client.ts) on its own drivers, and Retest's own process
-// (`PlaywrightMedia` in playwright-media.ts) on the Playwright driver (lane D7): each recording's frames are observed
-// as they are handed to whichever records.
+// Observation only: original calls receive their original arguments and their results are returned unchanged.
 export function observationLoader(folder: string): string {
   mkdirSync(folder, { recursive: true })
   const path = join(folder, 'observe.mjs')
-  const observe = (recorder: string): string => `
+  // Retest's own recorder's client, and on the Playwright driver the recorder on Playwright's ffmpeg (lane B5): both hand
+  // a started recording back from record(), whose frames are observed the same way.
+  const observed = (recorder: string): string => `
 import { appendFileSync as evidenceAppend, mkdirSync as evidenceMkdir, writeFileSync as evidenceWrite } from 'node:fs'
 import { join as evidenceJoin } from 'node:path'
 const evidenceFolder = ${JSON.stringify(folder)}
@@ -38,10 +37,10 @@ ${recorder}.prototype.record = async function(...args) {
  const answer = await evidenceRecord.apply(this, args)
  if (answer.kind !== 'started') return answer
  const recording = answer.recording
+ const identity = recording.identity ?? recording.started.identity
  const folder = evidenceJoin(evidenceFolder, recording.id)
  evidenceMkdir(folder, { recursive: true })
  evidenceWrite(evidenceJoin(folder, 'start.json'), JSON.stringify(recording.started))
- const identity = recording.identity ?? recording.started.identity
  const send = recording.frame.bind(recording)
  recording.frame = frame => {
   const outcome = send(frame)
@@ -55,11 +54,11 @@ ${recorder}.prototype.record = async function(...args) {
 }
 `
   writeFileSync(path, `import { registerHooks } from 'node:module'
-const recorders = ${JSON.stringify({ '/src/media/client.ts': observe('MediaProcess'), '/src/media/playwright-media.ts': observe('PlaywrightMedia') })}
 registerHooks({ load(url, context, nextLoad) {
  const loaded = nextLoad(url, context)
- const file = Object.keys(recorders).find((ending) => url.endsWith(ending))
- return file === undefined ? loaded : { ...loaded, source: String(loaded.source) + recorders[file] }
+ if (url.endsWith('/src/media/client.ts')) return { ...loaded, source: String(loaded.source) + ${JSON.stringify(observed('MediaProcess'))} }
+ if (url.endsWith('/src/media/playwright-media.ts')) return { ...loaded, source: String(loaded.source) + ${JSON.stringify(observed('PlaywrightMedia'))} }
+ return loaded
 } })\n`)
   return path
 }

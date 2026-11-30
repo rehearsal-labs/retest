@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { recordedWindow } from '../../src/browser/default-window.ts'
 import { assertOk, goto, launchGated, observe, openPage, servePages, setupMs, within } from './browser-harness.ts'
+import { protocolOnly } from './engines.ts'
 
 // How a Chromium page opens on real Chrome, counted on the wire: which commands go out together, and how many times
 // opening a page waits for an answer before it sends more.
@@ -50,6 +51,7 @@ const afterWatch = [
 const touchPhone: NewPageOptions['emulation'] = { viewport: { width: 400, height: 700 }, deviceScaleFactor: 1, touch: true, isMobile: true }
 
 test('a page opens in four rounds of commands, its whole set-up in the last, and its capture starts in one more', async (t) => {
+  if (!protocolOnly(t, 'chromium', "this case counts the rounds of Retest's own DevTools commands that open a page")) return
   const wire: Wire = []
   const browser = await launchGated(t, {
     hold: (method) => {

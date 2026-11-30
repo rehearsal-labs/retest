@@ -6,6 +6,7 @@ import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { BrowserError } from '../../src/browser/browser-error.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import {
   assertOk,
@@ -29,7 +30,7 @@ import {
   sharedBrowser,
   timed,
 } from './browser-harness.ts'
-import { protocolOnly } from './engines.ts'
+import { drivenByPlaywright, engineUnderTest, protocolOnly } from './engines.ts'
 
 // Locators inside frames against the frames fixture: an order form in a frame of the page's own origin, a notes frame
 // inside it, a payment form in a frame of another site, which Chrome runs in a process of its own, a receipt frame a
@@ -250,8 +251,12 @@ test('an element inside a frame the page hides is hidden to a look, a layout and
 test('a press that an element of the page takes as the mouse reaches a frame is stopped there, before any listener hears it', async (t) => {
   const { page } = await checkoutPage(t)
   const failure = failureOf(await click(page, inFrame(order, byTestId('trap'))))
-  assert.equal(failure.class, 'not_actionable')
-  assert.deepEqual(failure.details, { check: 'hit-target', interceptedBy: '<div data-testid="cover">', event: 'pointerdown' })
+  assert.equal(failure.class, 'not_actionable', JSON.stringify(failure))
+  // On the Playwright driver Playwright's own wait then found the cover still over the frame until the time ran out,
+  // which the details say too, with the count of events the guard stopped.
+  const stopped = drivenByPlaywright() ? { covering: '<div data-testid="cover">', waitedMs: failure.details?.['waitedMs'], stoppedEvents: failure.details?.['stoppedEvents'] } : {}
+  if (drivenByPlaywright()) assert.ok(typeof stopped.stoppedEvents === 'number' && stopped.stoppedEvents > 0, JSON.stringify(failure.details))
+  assert.deepEqual(failure.details, { check: 'hit-target', interceptedBy: '<div data-testid="cover">', event: 'pointerdown', ...stopped })
   assert.equal((await observe(page, byTestId('top-status'))).text, 'Top ready', 'the cover heard no click')
   assert.equal((await observe(page, inFrame(order, byTestId('order-status')))).text, 'Order ready', 'the trap heard no click')
 })
@@ -278,7 +283,9 @@ async function pickInFrame(t: TestContext, page: OwnedPage, button: LocatorRecip
   const unwaited = failureOf(await click(page, button))
   assert.equal(unwaited.class, 'not_actionable')
   assert.match(unwaited.message, /^The page opened a file picker as Retest went to click frame\(.+\)\.getByRole\('button', \{ name: '.+' \}\), and nothing was waiting for one\. Retest closed the picker\.$/)
-  await observeUntil(page, status, (seen) => seen.text === 'Picker closed')
+  // Playwright's Chromium and WebKit tell the page nothing of a picker closed unanswered, where Retest's own Chromium
+  // driver and Playwright's Firefox fire cancel (lane B3's measure, as browser-files holds it).
+  if (!drivenByPlaywright() || engineUnderTest().name === 'firefox') await observeUntil(page, status, (seen) => seen.text === 'Picker closed')
   const arm = files.armFileChooser()
   assertOk(await click(page, button))
   const caught = await within(arm.opened, defaultTimeouts.action, 'the frame opened no file picker')
@@ -304,8 +311,22 @@ test('a scroll in a frame on a phone page zoomed out to fit moves by the CSS pix
   const app = await openApp(t)
   const other = await openApp(t)
   const phone = { emulation: { viewport: { width: 412, height: 915 }, deviceScaleFactor: 2.625, touch: true, isMobile: true } }
+  // On the Playwright driver, Firefox refuses a phone's layout as the page opens, and WebKit turns no wheel on one
+  // (docs/compatibility/firefox.md item 18, webkit.md item 18); each is refused by name.
+  const engine = engineUnderTest().name
+  if (drivenByPlaywright() && engine === 'firefox') {
+    await assert.rejects(openPage(t, browser(), app.url, phone), (error: unknown) => error instanceof BrowserError && error.failure.details?.['capability'] === 'mobileLayout')
+    return
+  }
   const page = await openPage(t, browser(), app.url, phone)
   assertOk(await goto(page, `/frames?payment=${encodeURIComponent(other.url.replace('127.0.0.1', 'localhost'))}`))
-  assertOk(await scroll(page, inFrame(order, byTestId('list')), { y: 60 }))
+  const scrolled = await scroll(page, inFrame(order, byTestId('list')), { y: 60 })
+  if (drivenByPlaywright() && engine === 'webkit') {
+    const refused = failureOf(scrolled)
+    assert.equal(refused.details?.['capability'], 'scroll', JSON.stringify(scrolled))
+    assert.match(refused.message, /^Not supported: scroll\nThe Playwright driver on WebKit cannot scroll .+ with the mouse wheel on a page laid out as a phone/)
+    return
+  }
+  assertOk(scrolled)
   await observeUntil(page, inFrame(order, byTestId('list-top')), (seen) => Math.abs(Number(seen.text) - 60) <= 2)
 })

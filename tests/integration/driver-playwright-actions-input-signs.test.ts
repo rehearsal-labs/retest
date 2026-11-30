@@ -245,6 +245,50 @@ test('files whose input event the page holds past the limit found their input, s
   assert.equal(held.state, 'unknown', held.shown)
 })
 
+test('a covered double click and a click at a covered point read not sent, naming the cover (lane D3)', { skip }, async () => {
+  const twice = await attempt('dblclick', { cover: ['target'] }, (page) => page.locator('#target').dblclick({ timeout: 1500 })) // as the covered click
+  assert.ok(twice.state === 'not_sent' && twice.lines.some((line) => / intercepts pointer events$/.test(line)) && presses(twice) === 0, twice.shown)
+  const point = await attempt('click', { cover: ['target'] }, (page) => page.locator('#target').click({ position: { x: 5, y: 5 }, timeout: 1500 })) // as the covered click
+  assert.ok(point.state === 'not_sent' && point.lines.some((line) => / intercepts pointer events$/.test(line)) && presses(point) === 0, point.shown)
+})
+
+test('a double click cut after its first press logs performing dblclick and reads unknown, and the page heard the press (lane D3)', { skip }, async () => {
+  const cut = await attempt('dblclick', {}, (page) => page.locator('#target').dblclick({ delay: 4000, timeout: 1500 })) // as the click cut after its press
+  assert.ok(cut.lines.includes('performing dblclick action'), cut.shown)
+  assert.ok(cut.state === 'unknown' && heardAny(cut, ['pointerdown', 'mousedown']), cut.shown)
+})
+
+test('a click that holds Shift presses it after "done scrolling" and before "performing click action", and a cut there reads unknown (lane D3)', { skip }, async (t) => {
+  // The page holds its keydown four seconds, so the call is cut while Playwright presses the key, or just after.
+  const holding: InputAction = { action: 'click', holding: ['Shift'] }
+  const cut = await attempt(holding, { block: { events: ['keydown'], element: 'text', ms: 4000 } }, async (page) => {
+    await page.focus('#text')
+    await page.locator('#target').click({ modifiers: ['Shift'], timeout: 1500 }) // as the click cut after its press
+  })
+  await t.test('the page heard the key', () => assert.ok(heardAny(cut, ['keydown']), cut.shown))
+  await t.test('unknown', () => assert.equal(cut.state, 'unknown', cut.shown))
+  await t.test('the log stops at done scrolling, or went on to performing', () => {
+    const pressed = cut.lines.includes('performing click action')
+    assert.ok(pressed || cut.lines.at(-1) === 'done scrolling', cut.shown)
+    t.diagnostic(`${engineName}: ${pressed ? 'the press went too' : 'cut at the keys'}`)
+  })
+})
+
+test("what Playwright's typing calls write into their failures: insertText never its text, which is why a secret goes in with it alone (lane D3)", { skip }, async (t) => {
+  const text = 'pin-text-7f3a'
+  const shown = (outcome: Outcome): string => `${outcome.error instanceof Error ? outcome.error.message : ''}\n${outcome.lines.join('\n')}`
+  const closedThen = (typing: (page: Page) => Promise<unknown>) => async (page: Page) => {
+    await page.close()
+    await typing(page)
+  }
+  const inserted = await attempt('fill', {}, closedThen((page) => page.keyboard.insertText(text)))
+  const typed = await attempt('fill', {}, closedThen((page) => page.keyboard.type(text)))
+  const sequential = await attempt('fill', { hide: ['text'] }, (page) => page.locator('#text').pressSequentially(text, { timeout: 1500 })) // as the hidden field's fill
+  t.diagnostic(`insertText: ${shown(inserted).includes(text)}; keyboard.type: ${shown(typed).includes(text)}; pressSequentially: ${shown(sequential).includes(text)}`)
+  assert.ok(inserted.error instanceof Error, inserted.shown)
+  assert.equal(shown(inserted).includes(text), false, inserted.shown)
+})
+
 test('a drag whose target is covered pressed at the source and reads sent', { skip }, async () => {
   const drag = await attempt('dragTo', { cover: ['dest'] }, (page) => page.locator('#source').dragTo(page.locator('#dest'), { timeout: 2000 })) // the budget probe A2 measured this sign with
   assert.ok(drag.state === 'sent' && heardAny(drag, ['mousedown', 'pointerdown']) && drag.lines.includes('move and down action done'), drag.shown)

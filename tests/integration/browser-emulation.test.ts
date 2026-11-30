@@ -172,7 +172,10 @@ test('a cover that appears when the screen is touched takes the click the tap ma
     failure.message,
     `Could not tap getByTestId('save-task'): it took the touch, but the click that follows a tap went to another element, <div data-testid="cover">. Retest stopped the click before the page received it.`,
   )
-  assert.deepEqual(failure.details, { check: 'hit-target', interceptedBy: '<div data-testid="cover">', event: 'mousedown' })
+  // The Playwright driver's guard also counts the events it stopped.
+  const stopped = drivenByPlaywright() ? { stoppedEvents: failure.details?.['stoppedEvents'] } : {}
+  if (drivenByPlaywright()) assert.ok(typeof stopped.stoppedEvents === 'number' && stopped.stoppedEvents > 0, JSON.stringify(failure.details))
+  assert.deepEqual(failure.details, { check: 'hit-target', interceptedBy: '<div data-testid="cover">', event: 'mousedown', ...stopped })
   assert.equal((await observe(page, 'saved-task')).text, '')
   assert.equal(app.submissions(), 0)
 })

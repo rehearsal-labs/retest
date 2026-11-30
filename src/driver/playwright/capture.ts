@@ -5,7 +5,7 @@ import type { CommandResult } from '../../protocol/commands.ts'
 import type { Failure } from '../../protocol/failures.ts'
 import type { RecordIdentity } from '../../protocol/identity.ts'
 import type { LayoutBox, LayoutLook, MeasuredElement } from '../../protocol/layout.ts'
-import type { LocatorRecipe } from '../../protocol/locator.ts'
+import type { EmptyStep, LocatorRecipe } from '../../protocol/locator.ts'
 import type { PageFacts } from '../../protocol/page-facts.ts'
 import type { ScreenshotTarget } from '../../protocol/screenshot.ts'
 import type { MeasuredPage, MeasuredTarget } from './capture-measure.ts'
@@ -16,7 +16,7 @@ import { BrowserError } from '../../browser/browser-error.ts'
 import { measureLayout } from '../../browser/layout.ts'
 import { errorMessage } from '../../protocol/failures.ts'
 import { layoutLimits } from '../../protocol/layout.ts'
-import { describeLocator } from '../../protocol/locator.ts'
+import { describeLocator, sameFramePath } from '../../protocol/locator.ts'
 import { defaultMaskColor } from '../../protocol/screenshot.ts'
 import { Call } from './call.ts'
 import { measurePage } from './capture-measure.ts'
@@ -25,6 +25,7 @@ import { maskedPicture, paintMasks } from './pictures-mask.ts'
 import { connectionEnded, failureFromPlaywright, isBetweenDocuments } from './errors.ts'
 import { noteChanges, waitAfter } from './finders-changes.ts'
 import { changesPart, readAnswer } from './finders-engine.ts'
+import { enterFrames, frameNavigationsOf } from './finders-look.ts'
 import { locate } from './locators.ts'
 
 // Lane B5, pictures and layout: the screenshot, the picture a screenshot check compares, the layout measure, and frame
@@ -95,6 +96,10 @@ export async function takePicture(session: PageSession, request: PictureRequest,
   }
   const lost = session.lost()
   if (lost !== undefined) return { ok: false, failure: connectionEnded(described, false, lost) }
+  // The picture's clip is measured in the page's own coordinates, which an element in a frame does not have.
+  if (locator !== undefined && (locator.frame ?? []).length > 0) {
+    return { ok: false, failure: { class: 'unsupported', message: `Could not ${described}: Retest does this in the page's own document only, not inside a frame yet, so it sent nothing.`, details: { inputSent: false } } }
+  }
   const taken = comparedAs(request)
   const color = request.maskColor ?? defaultMaskColor
   try {
@@ -142,6 +147,12 @@ export async function takePicture(session: PageSession, request: PictureRequest,
  */
 export async function observeLayout(session: PageSession, command: Extract<BrowserCommand, { kind: 'observeLayout' }>, call: Call): Promise<CommandResult> {
   const recipes = [command.locator, command.other, ...(command.also ?? [])].filter((recipe): recipe is LocatorRecipe => recipe !== undefined)
+  const [first] = recipes
+  // One read measures one document, so the elements a look compares must be in the same frame, or both in the page.
+  if (first !== undefined && !recipes.every((recipe) => sameFramePath(recipe.frame, first.frame))) {
+    const described = `measure ${describeLocator(first)}`
+    return { ok: false, failure: { class: 'usage', message: `Could not ${described}: its locators are in different frames, and Retest reads them together in one document only.` } }
+  }
   const located: MeasuredTarget[] = []
   for (const recipe of recipes) {
     const found = locate(session.page, recipe)
@@ -150,7 +161,8 @@ export async function observeLayout(session: PageSession, command: Extract<Brows
   }
   const waitedMs = await waitAfter(session, command.after, call)
   const changes = await countChanges(session, call)
-  const read = await readSettled(session, located, { words: command.words === true, every: command.every === true }, call)
+  const framed = first !== undefined && (first.frame ?? []).length > 0 ? first : undefined
+  const read = await readSettled(session, located, { words: command.words === true, every: command.every === true }, call, framed)
   if (!read.ok) return read
   const { look, measured, page } = read
   const targets = look.targets.slice(0, recipes.length).map((target, index) => {
@@ -193,8 +205,9 @@ export function frameSource(session: PageSession, own: RecordIdentity | undefine
 type Read = { readonly ok: true; readonly look: LayoutLook; readonly measured: MeasuredPage; readonly page: PageFacts }
 
 // One read of the page, taken once the main frame is not between two documents, again when a document commits as it
-// runs, within the call's time.
-async function readSettled(session: PageSession, targets: readonly MeasuredTarget[], { words, every }: { readonly words: boolean; readonly every: boolean }, call: Call): Promise<Read | { readonly ok: false; readonly failure: Failure }> {
+// runs, within the call's time. Targets in a frame, which `framed` names, are measured in the frame's own document,
+// reached as a look reaches it: each frame on the way one match, and none on its way to another document.
+async function readSettled(session: PageSession, targets: readonly MeasuredTarget[], { words, every }: { readonly words: boolean; readonly every: boolean }, call: Call, framed?: LocatorRecipe): Promise<Read | { readonly ok: false; readonly failure: Failure }> {
   for (;;) {
     const opening = session.navigation.opening()
     if (opening !== undefined) {
@@ -203,14 +216,42 @@ async function readSettled(session: PageSession, targets: readonly MeasuredTarge
       continue
     }
     try {
-      const measured = await measurePage(session.page, targets, { words, limit: layoutLimits.descendants, ...(every ? { eachMost: layoutLimits.eachMost } : {}) }, call)
-      return { ok: true, look: measureLayout(measured.reading, words), measured, page: pageFactsOf(measured.page) }
+      const limits = { words, limit: layoutLimits.descendants, ...(every ? { eachMost: layoutLimits.eachMost } : {}) }
+      if (framed === undefined) {
+        const measured = await measurePage(session.page, targets, limits, call)
+        return { ok: true, look: measureLayout(measured.reading, words), measured, page: pageFactsOf(measured.page) }
+      }
+      // Follows the page's frames from this read on, so a frame that sets off from now is known below.
+      const navigations = frameNavigationsOf(session)
+      const path = await enterFrames(session.page, framed, call)
+      if (!path.found) return withoutFrame(await measurePage(session.page, [], limits, call), targets.length, path.empty, words, path.page)
+      const measured = await measurePage(path.scope, targets, limits, call)
+      const leaving = navigations.openingIn([...path.documents, measured.page.href])
+      if (leaving !== undefined) {
+        if (call.deadline.reached) return { ok: false, failure: unreadWhileOpening(leaving, call) }
+        await call.pause(retryPauseMs)
+        continue
+      }
+      const look = measureLayout(measured.reading, words)
+      return { ok: true, look: path.hidden ? hiddenTargets(look) : look, measured, page: path.page ?? pageFactsOf(measured.page) }
     } catch (error) {
       // A document that commits as the read runs takes the page's worlds with it; the read is taken again in the new one.
       if (!isBetweenDocuments(error) || call.deadline.reached) throw error
       await call.pause(retryPauseMs)
     }
   }
+}
+
+// A read whose frame is not there: the page around it as it stands, and each target matched nothing, at the frame.
+function withoutFrame(measured: MeasuredPage, count: number, empty: EmptyStep, words: boolean, page: PageFacts | undefined): Read {
+  const look = { ...measureLayout(measured.reading, words), targets: Array.from({ length: count }, () => ({ count: 0 })) }
+  return { ok: true, look, measured: { ...measured, emptySteps: Array.from({ length: count }, () => empty) }, page: page ?? pageFactsOf(measured.page) }
+}
+
+// Elements inside a frame the page hides are hidden too, as an element inside any hidden element is; the frame's own
+// document cannot tell, so the look says so for it.
+function hiddenTargets(look: LayoutLook): LayoutLook {
+  return { ...look, targets: look.targets.map((target) => (target.element === undefined ? target : { ...target, element: { ...target.element, shown: false } })) }
 }
 
 // A picture's pixels for each CSS pixel: one at CSS scale, the device's at the device's.

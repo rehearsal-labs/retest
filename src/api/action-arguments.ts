@@ -43,6 +43,27 @@ export function readSelectArgument(argument: unknown): ReadArgument<SelectArgume
 }
 
 /**
+ * Reads what `selectOption()` was given, in Playwright's forms (C-020): a string, which names the option whose value or
+ * label it is; an object of `value`, `label` and `index`, each of which must match; or a non-empty list of these for a
+ * `<select multiple>`.
+ *
+ * @example readSelectOptionArgument({ index: 2 }) // { ok: true, value: { choices: [{ index: 2 }] } }
+ */
+export function readSelectOptionArgument(argument: unknown): ReadArgument<SelectArgument> {
+  const refusal = (): Refusal =>
+    usage(`selectOption() takes an option's value or label, such as 'ca', an object of value, label and index, such as { label: 'Canada' } or { index: 2 }, or a list of these, received ${formatValue(argument)}.`)
+  const items: readonly unknown[] = isArray(argument) ? argument : [argument]
+  const choices: OptionChoiceRecord[] = []
+  for (const item of items) {
+    const choice = selectOptionChoice(item)
+    if (choice === undefined) return refusal()
+    choices.push(choice)
+  }
+  if (choices.length === 0) return usage('selectOption() needs at least one option, received an empty list.')
+  return { ok: true, value: isArray(argument) ? { choices, multiple: true } : { choices } }
+}
+
+/**
  * Reads what `scroll()` was given: `{ x, y }` in CSS pixels, either left out for 0, and not both 0.
  *
  * @example readScrollArgument({ y: 600 }) // { ok: true, value: { x: 0, y: 600 } }
@@ -61,6 +82,21 @@ function optionChoice(value: unknown): OptionChoiceRecord | undefined {
   if (!isPlainObject(value) || Object.keys(value).length !== 1) return undefined
   const { value: optionValue } = value
   return typeof optionValue === 'string' ? { value: optionValue } : undefined
+}
+
+// One option as selectOption names it: a string, or an object of value, label and index, at least one of them.
+function selectOptionChoice(item: unknown): OptionChoiceRecord | undefined {
+  if (typeof item === 'string') return { text: item }
+  if (!isPlainObject(item)) return undefined
+  const named = Object.entries(item).filter(([, value]) => value !== undefined)
+  if (named.length === 0 || named.some(([key]) => key !== 'value' && key !== 'label' && key !== 'index')) return undefined
+  const { value, label, index } = item
+  if ((value !== undefined && typeof value !== 'string') || (label !== undefined && typeof label !== 'string')) return undefined
+  if (index !== undefined && (typeof index !== 'number' || !Number.isInteger(index) || index < 0)) return undefined
+  const at = typeof index === 'number' ? { index } : {}
+  if (typeof label === 'string') return { label, ...(typeof value === 'string' ? { value } : {}), ...at }
+  if (typeof value === 'string') return { value, ...at }
+  return typeof index === 'number' ? { index } : undefined
 }
 
 function usage(message: string): Refusal {
