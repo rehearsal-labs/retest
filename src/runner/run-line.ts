@@ -199,8 +199,20 @@ async function runInProcess(setup: LineSetup, folder: string, startedAt: number,
     const shown = problem === undefined ? {} : { failure: redactor.redactFailure(problem) }
     return { status: problem === undefined ? 'passed' : 'failed', ...shown, steps, looks, events, output: output.join(''), durationMs: elapsedMs(startedAt) }
   }
+  // The stop and the page's release are heard from the moment the line's process starts: before the line runs, either
+  // ends the process and the line answers that it was stopped; once it runs, either stops it as a stopped test stops.
+  let stopping: Failure | undefined
+  let stop = (problem: Failure): void => {
+    stopping ??= problem
+    void child.kill()
+  }
+  const stopped = (): void => stop(failure('interrupted', 'The line was stopped.'))
+  signal?.addEventListener('abort', stopped, { once: true })
+  const stopHearing = setup.onRelease?.(() => stop(failure('interrupted', 'The held page was released, so the line stopped.')))
+  if (signal?.aborted === true) stopped()
   try {
     const loaded = await loadTests(child, { file: lineFile, rootDir: folder, timeoutMs: timeouts.collection })
+    if (stopping !== undefined) return answer(stopping)
     if (!loaded.ok) return answer(loaded.failure)
     const attemptId = newAttemptId()
     const running = new RunningTest({
@@ -215,18 +227,13 @@ async function runInProcess(setup: LineSetup, folder: string, startedAt: number,
       ...(setup.inbox === undefined ? {} : { inbox: setup.inbox }),
       ...(setup.touch ? { touch: new Set([setup.app]) } : {}),
     })
-    const stop = (problem: Failure): void => running.revoke(problem, abortGraceMs)
-    const stopped = (): void => stop(failure('interrupted', 'The line was stopped.'))
-    signal?.addEventListener('abort', stopped, { once: true })
-    const stopHearing = setup.onRelease?.(() => stop(failure('interrupted', 'The held page was released, so the line stopped.')))
+    stop = (problem: Failure): void => running.revoke(problem, abortGraceMs)
     let report: BodyReport
     try {
       report = await running.run()
       await running.settle(timeouts.cleanup)
     } finally {
       running.close()
-      signal?.removeEventListener('abort', stopped)
-      stopHearing?.()
     }
     const closed = await child.close(abortGraceMs)
     const ended = fileProcessFailure({ file: lineFile, closed, errors: child.errors, killed: child.killed, exitRecorded: laterTestsReason(lineTestName, report) !== undefined })
@@ -234,6 +241,8 @@ async function runInProcess(setup: LineSetup, folder: string, startedAt: number,
     if (verdict === undefined) return answer(ended)
     return answer(ended === undefined ? verdict : withAlso(verdict, [ended]))
   } finally {
+    signal?.removeEventListener('abort', stopped)
+    stopHearing?.()
     await child.kill()
   }
 }

@@ -177,9 +177,23 @@ describe('one line of test code on a held page', () => {
   test('the line’s process starts with the test’s environment, never the runner’s', async (t) => {
     const { held } = await heldPage({ testEnvironment: { LINE_SEES: 'the test environment' } })
     t.after(() => held.release())
-    const answer = await runLine(held, 'console.log(process.env.LINE_SEES, String(process.env.PATH))')
+    const answer = await runLine(held, 'console.log(process.env.LINE_SEES, JSON.stringify(process.env.PATH ?? null))')
     assert.equal(answer.status, 'passed', JSON.stringify(answer.failure))
-    assert.equal(answer.output.trim(), 'the test environment undefined')
+    // Windows gives every process a PATH; Retest gives it empty there, never the runner's (testFileEnvironment).
+    assert.equal(answer.output.trim(), `the test environment ${process.platform === 'win32' ? '""' : 'null'}`)
+  })
+
+  test('a stop that comes while the line’s process is still starting stops the line, which never reaches the page', async (t) => {
+    const { held } = await heldPage()
+    t.after(() => held.release())
+    const stop = new AbortController()
+    const started = performance.now()
+    const pending = runLine(held, "await new Promise((resolve) => setTimeout(resolve, 5000)); await page.getByTestId('save-task').click()", { signal: stop.signal })
+    // Aborted before the process has loaded the line: the process is only being started.
+    stop.abort()
+    const stopped = await pending
+    assert.deepEqual([stopped.status, stopped.failure?.class, stopped.steps], ['failed', 'interrupted', []])
+    assert.ok(performance.now() - started < 4000, 'the line was stopped, not waited for')
   })
 
   test('no line runs on a released page or one whose browser was lost', async () => {
