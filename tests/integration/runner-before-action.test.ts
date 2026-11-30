@@ -1,9 +1,11 @@
 import type { FinishedRun } from './cli-harness.ts'
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { EDIT_HEADING } from '../../fixtures/task-app/leaving-page.ts'
 import { openApp, servePages } from './browser-harness.ts'
-import { configSource, hostScript, runHost, runProject, testNamed, writeProject } from './cli-harness.ts'
+import { configSource, eventsOf, hostScript, runHost, runProject, testNamed, writeProject } from './cli-harness.ts'
 import { drivenByPlaywright, engineUnderTest } from './engines.ts'
 
 // Lane C2: the rules the runner judges before and after an action, through whole runs on the engine under test. On the
@@ -182,4 +184,73 @@ test('saves the form', async ({ page }) => {
   assert.deepEqual((saved.hostChecks ?? []).map((entry) => entry.status), ['failed'])
   assert.equal(saved.failure?.class, 'host_check_failed')
   assert.match(saved.failure?.message ?? '', /the page does not show "Editing: Release checklist"/)
+})
+
+// D28, D46, D127: what the guard on input did for an action reaches the step's record and both reports. A cover that
+// the mouse brings up over the button takes the first presses, which the guard stops before the page hears them and
+// sends again until the click lands; a page that rewrote itself with document.open() has no guard, so a fill there goes
+// unguarded, and a person reading either report sees it.
+const coverPage = `<!doctype html><meta charset="utf-8"><title>Cover</title>
+<button data-testid="save" style="display:block;width:200px;height:60px;margin:40px">Save</button>
+<p data-testid="saved">0</p>
+<div id="cover" style="position:fixed;left:0;top:0;width:100vw;height:100vh;display:none;background:rgba(0,0,0,0.1)"></div>
+<script>
+  const button = document.querySelector('[data-testid="save"]')
+  const cover = document.getElementById('cover')
+  let shown = false
+  button.addEventListener('pointerover', () => {
+    if (shown) return
+    shown = true
+    cover.style.display = 'block'
+    setTimeout(() => { cover.style.display = 'none' }, 500)
+  })
+  button.addEventListener('click', () => { const saved = document.querySelector('[data-testid="saved"]'); saved.textContent = String(Number(saved.textContent) + 1) })
+</script>`
+
+const rewrittenPage = `<!doctype html><meta charset="utf-8"><title>Rewritten</title><script>
+  setTimeout(() => {
+    document.open()
+    document.write('<!doctype html><meta charset="utf-8"><title>Rewritten</title><input aria-label="Name" data-testid="field">')
+    document.close()
+  }, 0)
+</script>`
+
+const guardTests = `import { expect, test } from '@rehearsal-labs/retest'
+
+test('a click the guard held while a cover passed over the button', async ({ page }) => {
+  await page.goto('/cover')
+  await page.getByTestId('save').click()
+  await expect(page.getByTestId('saved')).toHaveText('1')
+})
+
+test('a fill into a page that rewrote itself', async ({ page }) => {
+  await page.goto('/rewritten')
+  await expect(page.locator('body > input')).toBeVisible()
+  await page.getByTestId('field').fill('plain words')
+  await expect(page.getByTestId('field')).toHaveValue('plain words')
+})
+`
+
+test(`the guard's facts reach the step and both reports, on ${engine.label}`, async (t) => {
+  if (!playwright) return t.skip("Retest's own drivers do not say what their guard on input did")
+  const site = await servePages(t, { '/cover': coverPage, '/rewritten': rewrittenPage })
+  const root = await writeProject(t, {
+    'retest.config.ts': configSource(`{ apps: { web: ${engine.target(`baseUrl: ${JSON.stringify(site.url)}`)} } }`),
+    'tests/guard.retest.ts': guardTests,
+  })
+  const run = await runProject(t, root, { env: engine.environment, reporter: 'human' })
+  assert.equal(run.exit.code, 0, run.stderr)
+  const actions = [...eventsOf(run.events, 'action.completed'), ...eventsOf(run.events, 'action.failed')]
+  const click = actions.find((event) => event.command === 'click')
+  const fill = actions.find((event) => event.command === 'fill')
+  assert.ok(click !== undefined && fill !== undefined, 'both actions were written')
+  assert.ok((click.stoppedEvents ?? 0) >= 1, `the guard stopped what the cover took: ${JSON.stringify(click)}`)
+  assert.equal(click.unguarded, undefined)
+  assert.equal(fill.unguarded, true, 'the fill went where no guard was in place')
+
+  const said = "fill getByTestId('field') went unguarded: Retest's guard on input was not in place in the page"
+  assert.ok(run.stdout.includes(said), `the human report says the fill went unguarded:\n${run.stdout}`)
+  const html = await readFile(join(run.output, 'report.html'), 'utf8')
+  assert.ok(html.includes('went unguarded: Retest&#39;s guard on input was not in place in the page'), 'the HTML report says the fill went unguarded')
+  assert.match(html, /the guard stopped \d+ input events? the page never heard/, 'the HTML report says what the guard stopped')
 })
