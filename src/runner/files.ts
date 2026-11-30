@@ -152,9 +152,10 @@ export class AttemptFiles {
     if (undeclaredDownloads !== undefined) return refused(undeclaredDownloads)
     const refusal = page.files?.downloadsRefused
     if (refusal !== undefined) return refused(refusal)
-    if (page.files?.onDownload === undefined) return refused(notSupported(page.capabilities, { capability: 'downloads' }))
-    // A run that gave the page no downloads folder keeps no download, whatever its driver can do.
+    // A run that gave the page no downloads folder keeps no download, whatever its driver can do, and its browser context
+    // then refuses them, so it tells of none.
     if (page.downloads === undefined) return refused(filesRefused('download', page.where))
+    if (page.files?.onDownload === undefined) return refused(notSupported(page.capabilities, { capability: 'downloads' }))
     if (this.#waiting.has(app)) return refused(failure('usage', 'page.download() is already waiting for a download on this app. Await it before you wait for the next.'))
     const began = Promise.withResolvers<Kept>()
     // The download is the test's as soon as it is taken, so its event says so even when it ends at once, before the
