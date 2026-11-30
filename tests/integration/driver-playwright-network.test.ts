@@ -270,18 +270,19 @@ for (const engine of engines) {
 
 // Lane B10, finding 13 of the second review: on Chromium a service worker's lines reach the context, which every page
 // of it, a popup included, shares. Each line is recorded once for the context, by its first page's records.
-test('chromium: a service worker that logs once is recorded once, for the page and not again for its popup', { skip }, async (t) => {
+test("chromium: a service worker's line and request are recorded once, for the page, and not again for its popup", { skip }, async (t) => {
   const pages: Record<string, { type: string; body: string }> = {
     '/': { type: 'text/html', body: `<!doctype html><title>Worker</title><p data-testid="status">waiting</p>
 <button data-testid="open" onclick="window.open('/popup')">Open</button><button data-testid="ping">Ping</button>
 <script>let pings = 0
 document.querySelector('[data-testid=ping]').addEventListener('click', () => { pings += 1; const ping = 'ping ' + pings; navigator.serviceWorker.ready.then((registration) => registration.active.postMessage(ping)) })
 navigator.serviceWorker.register('/worker.js').then(() => navigator.serviceWorker.ready).then(() => { document.querySelector('[data-testid=status]').textContent = 'ready' })</script>` },
-    '/worker.js': { type: 'text/javascript', body: "self.addEventListener('message', (event) => console.log('worker line ' + event.data))" },
+    '/worker.js': { type: 'text/javascript', body: "self.addEventListener('message', (event) => { console.log('worker line ' + event.data); fetch('/from-worker?' + encodeURIComponent(event.data)) })" },
+    '/from-worker': { type: 'text/plain', body: 'fetched' },
     '/popup': { type: 'text/html', body: '<!doctype html><title>Popup</title><p>Popup</p>' },
   }
   const server = createServer((request, response) => {
-    const page = pages[request.url ?? '/']
+    const page = pages[(request.url ?? '/').split('?')[0] ?? '/']
     response.writeHead(page === undefined ? 404 : 200, { 'content-type': page?.type ?? 'text/plain', 'cache-control': 'no-store' })
     response.end(page?.body ?? 'Not found')
   })
@@ -317,5 +318,9 @@ navigator.serviceWorker.register('/worker.js').then(() => navigator.serviceWorke
   t.diagnostic(`the page's records: ${shown(opener.observations)}; the popup's: ${shown(popup.observations)}`)
   assert.deepEqual(lines(opener.observations), [...new Set(lines(opener.observations))], "the page's records hold each of the worker's lines once")
   assert.deepEqual(lines(popup.observations), [], "the popup's records do not hold them again")
+  // The worker's own request is recorded once too, by the same records.
+  const fetched = (observations: readonly Observation[]): number => observations.filter((observation) => observation.kind === 'request' && observation.url.includes('/from-worker')).length
+  assert.equal(fetched(opener.observations), lines(opener.observations).length, "the page's records hold each of the worker's requests once")
+  assert.equal(fetched(popup.observations), 0, "the popup's records do not hold them again")
   await waited.popup.page.dispose(closeMs)
 })

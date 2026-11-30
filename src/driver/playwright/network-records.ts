@@ -123,12 +123,16 @@ export class PlaywrightRecords implements DiagnosticCollection {
     this.#markOf = markOf
     this.#maxTrackedRequests = maxTrackedRequests
     const { page } = session
-    const message = this.#guarded('console', (heard: ConsoleMessage) => this.#console(heard))
+    // On Chromium a service worker's lines and requests reach every page it controls as well as its context; the
+    // context's first collector records them, once, so a page's own collector leaves them (measured on 1.65.1).
+    const ofWorker = (worker: ReturnType<ConsoleMessage['worker']>): boolean => session.engine === 'chromium' && worker !== null && session.context.serviceWorkers().includes(worker)
+    const fromWorker = (request: Request): boolean => session.engine === 'chromium' && request.serviceWorker() !== null
+    const message = this.#guarded('console', (heard: ConsoleMessage) => (ofWorker(heard.worker()) ? undefined : this.#console(heard)))
     const pageError = this.#guarded('pageerror', (error: Error) => this.#pageError(error))
-    const sent = this.#guarded('request', (request: Request) => this.#request(request))
-    const answered = this.#guarded('response', (response: Response) => this.#response(response))
-    const finished = this.#guarded('requestfinished', (request: Request) => this.#finished(request))
-    const failed = this.#guarded('requestfailed', (request: Request) => this.#failed(request))
+    const sent = this.#guarded('request', (request: Request) => (fromWorker(request) ? undefined : this.#request(request)))
+    const answered = this.#guarded('response', (response: Response) => (fromWorker(response.request()) ? undefined : this.#response(response)))
+    const finished = this.#guarded('requestfinished', (request: Request) => (fromWorker(request) ? undefined : this.#finished(request)))
+    const failed = this.#guarded('requestfailed', (request: Request) => (fromWorker(request) ? undefined : this.#failed(request)))
     const crashed = (): void => this.#lose('page_crashed', 'the page crashed')
     const closed = (): void => this.#lose('connection_lost', session.lost() ?? 'the page was closed')
     page.on('console', message)
