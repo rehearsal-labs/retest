@@ -38,7 +38,8 @@ export const observedRecordSchema: Schema<ObservedRecord> = s.object({
 })
 
 /**
- * An observation as its event records it. Nothing is left out: only text is cut.
+ * An observation as its event records it. Only text is cut, and the facts a check asked for beyond what every look
+ * reads (`Observation.facts`) are left out, so the event keeps its shape: the assertion's `actual` says what they were.
  *
  * @example observedRecord(observation).text // { text: 'Saved', truncated: false, length: 5 }
  */

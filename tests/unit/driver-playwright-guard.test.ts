@@ -2,7 +2,8 @@ import type { Judging, Verdict } from '../../src/driver/playwright/guard.ts'
 import type { LocatorRecipe } from '../../src/protocol/locator.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { judge, needsStrays, pressTaken } from '../../src/driver/playwright/guard.ts'
+import { Call } from '../../src/driver/playwright/call.ts'
+import { guardRecordOf, inputGuardFactsOf, judge, keepGuardRecord, needsStrays, pressTaken } from '../../src/driver/playwright/guard.ts'
 import { guardFinderSource, guardInitSource } from '../../src/driver/playwright/guard-source.ts'
 
 // How the guard's answers become an action's outcome, without a browser. The guard itself, in the page, is proved on
@@ -135,8 +136,18 @@ describe('typing', () => {
     assert.equal(judged.kind === 'failed' && judged.failure.class, 'outcome_unknown')
   })
 
-  test("Playwright's own fill of a field it sets by script sends no input, and with nothing stopped anywhere it is done", () => {
-    assert.deepEqual(judge(seen(), arming('fill'), undefined), { kind: 'reached' })
+  test('text that reached no element and that nothing stopped leaves the outcome unknown, never done (R4)', () => {
+    const judged = judge(seen({ focus: '<body>' }), arming('fill'), undefined)
+    assert.deepEqual(judged, {
+      kind: 'failed',
+      failure: {
+        class: 'outcome_unknown',
+        message: "Retest typed into getByTestId('field'), but the text never reached the element's document, and the keyboard focus is on <body>. Retest cannot tell what received the text.",
+        details: { focus: '<body>' },
+      },
+    })
+    const typed = judge(seen({ focus: '<button>' }), arming('type'), undefined)
+    assert.equal(typed.kind === 'failed' && typed.failure.class, 'outcome_unknown')
   })
 
   test('that a document which replaced the armed one stopped fails, naming where the page went', () => {
@@ -197,5 +208,52 @@ describe('the page sources', () => {
     // report tells Retest the options it holds (lane B2); nothing typed goes there.
     assert.deepEqual(source.match(/console\.\w+/g), ['console.debug'])
     assert.ok(source.includes('"retest-report-name"'), 'the report carries a name no page knows')
+  })
+})
+
+describe("what the guard did for a command (review of phase B, finding 3)", () => {
+  test('adds up over every input of the command, and is not in place once any input went unguarded', () => {
+    const call = new Call({ timeoutMs: 1000 })
+    assert.equal(call.guard, undefined)
+    call.noteGuard({ stoppedEvents: 2, landedOn: '<div id="cover">', inPlace: true })
+    call.noteGuard({ stoppedEvents: 0, landedOn: undefined, inPlace: false })
+    call.noteGuard({ stoppedEvents: 1, landedOn: '<span>', inPlace: true })
+    assert.deepEqual(call.guard, { stoppedEvents: 3, landedOn: '<div id="cover">', inPlace: false })
+  })
+
+  test("goes out with the command's result, and a result with no guarded input has none", () => {
+    const result = keepGuardRecord({ ok: true, kind: 'fill' }, { stoppedEvents: 0, landedOn: undefined, inPlace: false })
+    assert.deepEqual(guardRecordOf(result), { stoppedEvents: 0, landedOn: undefined, inPlace: false })
+    // In the shape the runner reads from a page (lane C2's inputGuardOf).
+    assert.deepEqual(inputGuardFactsOf(result), { stoppedEvents: 0, inPlace: false })
+    assert.equal(guardRecordOf(keepGuardRecord({ ok: true, kind: 'fill' }, undefined)), undefined)
+  })
+})
+
+describe('a pointer action (review of phase B, findings 7 and 10)', () => {
+  test('during which the guard held back a navigation the page set off says so, and does not try again', () => {
+    const judged = judge(seen({ pressesStopped: 1, stopped: 3, intercepted: cover, leaving: 'http://127.0.0.1:5000' }), arming('click'), undefined)
+    assert.deepEqual(judged, {
+      kind: 'failed',
+      failure: {
+        class: 'not_actionable',
+        message: "Could not click getByTestId('save'): while Retest held back input another element took, the page set off for http://127.0.0.1:5000, and Retest cancelled that navigation, so the page stayed where it was.",
+        details: { check: 'navigation', cancelled: 'http://127.0.0.1:5000' },
+      },
+    })
+    const hovered = judge(seen({ movesStopped: 1, stopped: 1, intercepted: cover, leaving: 'http://127.0.0.1:5000' }), arming('hover'), undefined)
+    assert.equal(hovered.kind === 'failed' && hovered.failure.details?.['check'], 'navigation')
+  })
+
+  test('of several presses whose first reached and a later one another element took did not reach whole', () => {
+    const judged = judge(seen({ pressesReached: 1, pressesStopped: 1, stopped: 3, intercepted: cover }), arming('click'), undefined)
+    assert.deepEqual(judged, {
+      kind: 'failed',
+      failure: {
+        class: 'not_actionable',
+        message: `Could not click getByTestId('save'): it took a press, but another element, <div id="cover">, took a later one. Retest stopped that press before the page received it.`,
+        details: { check: 'hit-target', interceptedBy: '<div id="cover">', event: 'pointerdown', stoppedEvents: 3 },
+      },
+    })
   })
 })

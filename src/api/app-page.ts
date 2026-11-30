@@ -3,6 +3,7 @@ import type { SourceLocation } from '../protocol/failures.ts'
 import type { FrameRecipe, LocatorDialect, LocatorRecipe } from '../protocol/locator.ts'
 import type { AppDialog } from './dialog.ts'
 import type { InboxLink } from './inbox.ts'
+import type { PlaywrightPage } from './raw-page.ts'
 import type { BuiltRecipe } from './locator-recipes.ts'
 import type { Alert, BrowserContext, Download, FileChooser, Frame, Locator, NativeKeyboard, NativeLocatorStep, Page, SwipeDirection } from './page.ts'
 import type { TestRun } from './test-run.ts'
@@ -12,6 +13,7 @@ import { parseKey } from '../protocol/keys.ts'
 import { pageAddress } from '../protocol/locator-checks.ts'
 import { framePathOf, sameFramePath } from '../protocol/locator.ts'
 import { recordedTitle } from '../protocol/page-facts.ts'
+import { rawAccessHas, rawTestSecret } from '../protocol/raw-access.ts'
 import { maxTimeout } from '../protocol/timeouts.ts'
 import { isPlainObject } from '../protocol/schema.ts'
 import { listWords } from '../shared/list-words.ts'
@@ -76,6 +78,8 @@ export class AppPage implements Page<true> {
   goto(url: string | InboxLink, options?: unknown): Promise<void> {
     const location = this.#run.location()
     const link = inboxLinkReference(url)
+    // Lane D9: a link from an inbox can carry a token, and a test with raw access could read it from the page's address.
+    if (link !== undefined && this.#run.raw) throw this.#run.fail(withLocation(rawTestSecret('goto() of a link from an inbox'), location))
     if (link !== undefined) return this.#run.action(this.#app, { kind: 'goto', url: link }, location, options)
     if (typeof url !== 'string') throw misuse(`goto() takes a URL string, received ${formatValue(url)}.`, this.#run)
     return this.#run.action(this.#app, { kind: 'goto', url }, location, options)
@@ -230,6 +234,12 @@ export class AppPage implements Page<true> {
     return swipe({ run: this.#run, app: this.#app }, direction, options)
   }
 
+  // Lane D9: Playwright's own page for this app's page, which the test's process joins; refused by name in a test that
+  // did not ask for raw access.
+  raw(): Promise<PlaywrightPage> {
+    return this.#run.rawPage(this.#app, this.#run.location())
+  }
+
   #locator(built: BuiltRecipe): AppLocator {
     if ('problem' in built) throw misuse(built.problem, this.#run)
     const recipe = this.#dialect === undefined ? built.recipe : { ...built.recipe, dialect: this.#dialect }
@@ -292,7 +302,7 @@ export class AppContext implements BrowserContext {
 // A listener in the test's process could answer a dialog or a file picker with no failure, so the page's events come
 // with raw Playwright access only (R8); one of them is waited for with `page.waitForEvent()`.
 function listenerRefused(call: string, run: TestRun): Error {
-  const message = `${call} comes with raw Playwright access, since a listener in the test's process could answer a dialog or a file picker with no failure. Wait for one event with page.waitForEvent() instead.`
+  const message = `${call} is refused, since a listener in the test's process could answer a dialog or a file picker with no failure. Wait for one event with page.waitForEvent() instead. ${rawAccessHas(call)}`
   return run.fail({ ...failure('unsupported', message, run.location()), details: { rule: 'R8' } })
 }
 
@@ -362,7 +372,10 @@ export class AppLocator implements Locator<true> {
     const location = run.location()
     // A code from an inbox is a secret too, so it is told apart first.
     const code = inboxCodeReference(value)
+    // Lane D9: a test with raw access holds Playwright's page and could read the field, so it is typed no secret (R1).
+    if (code !== undefined && run.raw) throw run.fail(withLocation(rawTestSecret("fill() of an inbox message's code"), location))
     if (code !== undefined) return run.action(app, { kind: 'fill', locator: recipe, value: code }, location, options)
+    if (value instanceof Secret && run.raw) throw run.fail(withLocation(rawTestSecret(`fill() of secret(${JSON.stringify(value.name)})`), location))
     if (value instanceof Secret) return run.action(app, { kind: 'fill', locator: recipe, value: { secret: value.name } }, location, options)
     if (typeof value !== 'string') throw misuse(`fill() takes a string, received ${formatValue(value)}.`, run)
     return run.action(app, { kind: 'fill', locator: recipe, value }, location, options)

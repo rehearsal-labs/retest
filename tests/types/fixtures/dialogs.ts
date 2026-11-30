@@ -42,8 +42,8 @@ test('waits set up before their action', async ({ page }) => {
   await page.waitForEvent('request') // type-error TS2769 No overload matches this call.
   await page.waitForEvent('dialog', () => true) // type-error TS2769 No overload matches this call.
   await page.waitForEvent('popup', { predicate: () => true }) // type-error TS2769 No overload matches this call.
-  page.on('dialog', () => undefined) // type-error TS2345 page.on() comes with raw Playwright access. Wait for one event with page.waitForEvent().
-  page.once('popup', () => undefined) // type-error TS2345 page.once() comes with raw Playwright access.
+  page.on('dialog', () => undefined) // type-error TS2345 page.on() is refused under R8. Wait for one event with page.waitForEvent(). Raw Playwright access has page.on(): give the test { raw: true } and call page.raw().
+  page.once('popup', () => undefined) // type-error TS2345 page.once() is refused under R8.
   expect(download.suggestedFilename).toBe('tasks.csv')
 })
 

@@ -163,6 +163,8 @@ const heldElsewhere: Readonly<Partial<Record<NamedCapability, string>>> = {
   liveFrames: 'tests/integration/recording-*.test.ts and driver-playwright-capture.test.ts',
   consoleRecords: 'tests/integration/diagnostics-*.test.ts',
   networkRecords: 'tests/integration/diagnostics-*.test.ts',
+  // Lane D9: raw access is a browser launched for one test alone and shared with its process, which a page alone has none of.
+  raw: 'tests/integration/driver-playwright-raw.test.ts',
 }
 
 // How each capability is asked of the page directly, past the runner, so a driver that lacks it answers by itself.

@@ -150,11 +150,11 @@ describe('page.waitForEvent()', () => {
       assert.equal(harness.messages.filter((message) => message.type !== 'event').length, 0, 'nothing reached the parent')
     }
     assert.deepEqual(outcomes, [
-      { class: 'unsupported', message: "page.waitForEvent(\"request\") is not in Retest, which waits for 'dialog', 'popup', 'filechooser' and 'download'. The page's other events come with raw Playwright access.", rule: undefined },
-      { class: 'usage', message: 'page.waitForEvent() takes no predicate. Retest hands over the next dialog the page opens, and only a check on the page decides the test. Wait for it as it is, then check what the page shows with expect().', rule: 'R6' },
-      { class: 'usage', message: 'page.waitForEvent() takes no predicate. Retest hands over the next page the page opens, and only a check on the page decides the test. Wait for it as it is, then check what the page shows with expect().', rule: 'R6' },
+      { class: 'unsupported', message: "page.waitForEvent(\"request\") is not in Retest, which waits for 'dialog', 'popup', 'filechooser' and 'download'. Raw Playwright access has the page's other events: give the test { raw: true } and call page.raw().", rule: undefined },
+      { class: 'usage', message: 'page.waitForEvent() takes no predicate. Retest hands over the next dialog the page opens, and only a check on the page decides the test. Wait for it as it is, then check what the page shows with expect(). Raw Playwright access has a predicate: give the test { raw: true } and call page.raw().', rule: 'R6' },
+      { class: 'usage', message: 'page.waitForEvent() takes no predicate. Retest hands over the next page the page opens, and only a check on the page decides the test. Wait for it as it is, then check what the page shows with expect(). Raw Playwright access has a predicate: give the test { raw: true } and call page.raw().', rule: 'R6' },
       { class: 'usage', message: 'Unknown waitForEvent() option "wait". Its only option is timeout.', rule: undefined },
-      { class: 'unsupported', message: "page.on() comes with raw Playwright access, since a listener in the test's process could answer a dialog or a file picker with no failure. Wait for one event with page.waitForEvent() instead.", rule: 'R8' },
+      { class: 'unsupported', message: "page.on() is refused, since a listener in the test's process could answer a dialog or a file picker with no failure. Wait for one event with page.waitForEvent() instead. Raw Playwright access has page.on(): give the test { raw: true } and call page.raw().", rule: 'R8' },
     ])
   })
 })

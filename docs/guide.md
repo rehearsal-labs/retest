@@ -1194,14 +1194,14 @@ await page.getByRole('link', { name: 'Export CSV' }).click()
 const download = await downloading
 ```
 
-- It takes `'dialog'`, `'popup'`, `'filechooser'` or `'download'`, and gives what `page.dialog()`, `page.popup()`, `page.fileChooser()` and `page.download()` give. Any other of Playwright's page events fails `unsupported` by name: they come with raw Playwright access.
+- It takes `'dialog'`, `'popup'`, `'filechooser'` or `'download'`, and gives what `page.dialog()`, `page.popup()`, `page.fileChooser()` and `page.download()` give. Any other of Playwright's page events fails `unsupported` by name. [Raw Playwright access](#raw-playwright-access) has them.
 - Retest arms the page the moment the wait is set up. The wait holds no app, so the action after it is no second command, and `Promise.all` with the action works.
 - The wait lasts the action budget, or a shorter `{ timeout }`, from the moment it is set up. No dialog, page, picker or download in that time fails `timeout`.
 - A dialog holds the page, so the click that opened it is still running when the wait gives the dialog. Start the click without awaiting it, answer the dialog, then await the click. `dialog.accept()` and `dialog.dismiss()` resolve once the action that was running is over too. Awaiting the click first waits for the dialog the test holds, and the click fails `timeout`, naming the dialog.
 - A wait the test never awaits fails `not_awaited`: "page.waitForEvent('dialog') on line 7 was never awaited. Add await before it."
-- It takes no predicate, as a function or as `{ predicate }`, and fails `usage` with rule R6 for one: the next one the page opens is handed over, and a check on the page decides the test.
+- It takes no predicate, as a function or as `{ predicate }`, and fails `usage` with rule R6 for one: the next one the page opens is handed over, and a check on the page decides the test. [Raw Playwright access](#raw-playwright-access) has a predicate.
 - A wait for one thing is no wait for another. A dialog or a file picker nothing waited for fails the action that opened it, as above (R8), whatever else the test waits for.
-- `page.on()`, `page.once()` and `page.off()` fail `unsupported` with rule R8: a listener in the test's process could answer a dialog or a file picker with no failure. They come with raw Playwright access.
+- `page.on()`, `page.once()` and `page.off()` fail `unsupported` with rule R8: a listener in the test's process could answer a dialog or a file picker with no failure. [Raw Playwright access](#raw-playwright-access) has them.
 
 On Retest's own drivers, `page.waitForEvent()` fails `unsupported` by name, and says which wrapping form to write instead: "page.waitForEvent('dialog') runs on the Playwright driver, and this page runs on Retest's own driver. Wrap the action that opens it instead: page.dialog(() => button.click())."
 
@@ -1242,21 +1242,36 @@ On Firefox and WebKit, `dragTo` fails `unsupported`, naming the engine. An agent
 Locator matchers look again until they pass or the assertion budget runs out. They never repeat an action. Await them. Retest's own process makes each check: the test file's process sends the matcher and its time, and Retest's process looks, judges each look, looks again and writes the result. The page tells Retest when its document changes, so a look follows a change as soon as 50 ms have passed since the previous look; without a change, looks come 50, 100 and 250 ms apart, then every 500 ms.
 
 - `toBeVisible()`: exactly one match, and it is visible.
-- `toBeHidden()`: nothing matches, or nothing that matches is visible.
+- `toBeHidden()`: nothing matches, or the one match is hidden. Several matches fail `ambiguous`, hidden or not.
 - `toBeChecked()`: exactly one match, a checkbox, a radio button or an element with a checkable role, and it is checked, as `check()` reads it. `aria-checked="mixed"` is not checked.
-- `toBeEnabled()` and `toBeDisabled()`: exactly one match, and it is enabled, or disabled. Disabled is a native control that is disabled, on its own or in a disabled `<fieldset>`, or an element whose nearest `aria-disabled`, on itself or an ancestor, is `true`. Actions check only the native disabled state, so a click still goes to an element that `aria-disabled` alone marks.
+- `toBeEnabled()` and `toBeDisabled()`: exactly one match, and it is enabled, or disabled. On the Playwright driver, disabled is read as Playwright's checks read it. The match, or the button, checkbox or radio it is inside, or the control its `<label>` names, is a native control that is disabled: on its own, in a disabled `<optgroup>`, or in a disabled `<fieldset>` outside its legend. Or its role takes `aria-disabled`, such as a button, a link, a checkbox, a text box, a tab or an option, and the nearest `aria-disabled` on it or an ancestor is `true`. So a plain `<div>` inside an `aria-disabled` container is enabled, and the text inside a disabled button is disabled. On Retest's own drivers, as in 0.5.2, the match itself is read, and its nearest `aria-disabled` counts whatever its role. Actions check only the native disabled state, so a click still goes to an element that `aria-disabled` alone marks.
 - `toHaveText(text)`: exactly one match, whose whole text equals `text`, or matches a `RegExp` anywhere.
 - `toHaveText([...texts])`: the matches, hidden ones included, have exactly these texts, in document order. The list may hold strings and `RegExp`s.
 - `toContainText(text)`: exactly one match, whose text holds `text`, case and all, or matches a `RegExp` anywhere.
+- `toContainText([...texts])`: each text is held by a match, in order, each by a later match than the one before, as Playwright's does. The matches may be more than the texts, hidden ones included.
 - `toHaveCount(n)`: exactly `n` matches, visible or not.
-- `toHaveValue(value)`: exactly one field matches, and its whole value is exactly `value`, or matches a `RegExp` anywhere.
+- `toBeAttached()`: exactly one match. With `{ attached: false }`, nothing matches.
+- `toHaveValue(value)`: exactly one field matches, and its whole value is exactly `value`, or matches a `RegExp` anywhere. On the Playwright driver a match inside a `<label>`, that is not itself a field, a button, a link or a checkable control, reads the value of the control the label names, as Playwright's does: `expect(page.getByText('Title')).toHaveValue('Release')` reads the field that label is for. On Retest's own drivers such a match is not a field, as in 0.5.2.
 
-`toHaveText` and `toContainText` trim both ends and read each run of spaces or line breaks as one space, and a `RegExp` reads the text the same way. Nothing else is loosened, and `toHaveValue` loosens nothing. An observation lists at most 100 matches, so `toHaveText([...])` and `toBeHidden()` cannot pass when more match.
+Eight more matchers read one more fact of the one match. They run on the Playwright driver, which reads each fact in Playwright's own world, in the same step as the rest of the look, so a page's own scripts cannot change what Retest reads. On Retest's own drivers, and on a native app, each fails as `unsupported` before any look, naming the matcher, as in `expect(getByLabel('Title')).toBeFocused() runs on the Playwright driver, and this page runs on Retest's own driver.` An `observation` event keeps its shape and never holds the fact; the assertion's `actual` says what it was.
+
+- `toBeEditable()`: the match takes typing, as Playwright's reads it: an `<input>`, `<textarea>` or `<select>` without `readonly`, an element whose role takes `aria-readonly` without `aria-readonly="true"`, or editable content, that is not disabled. The match, or the button, checkbox or radio it is inside, or the control its `<label>` names, is read. Any other element is neither editable nor read only, and passes neither way. With `{ editable: false }`, the match is disabled or read only. The failure says which.
+- `toBeEmpty()`: an `<input>` or `<textarea>` with no value, or any other element whose `textContent` is only spaces.
+- `toBeFocused()`: the match is the active element of its document or shadow root, and its document has the focus.
+- `toBeInViewport()`: the viewport shows some of the match, or with `{ ratio }`, from 0 to 1, at least that part of it. Retest works out at once what an IntersectionObserver gives Playwright: the match's box, cut by each element whose overflow it is inside of and that does not show it, then by the viewport. An element with no box shows none of itself. One of no size shows all of itself when it is inside. Inside a frame, the frame's own viewport is used. `.not.toBeInViewport()` passes when nothing matches.
+- `toHaveAttribute(name)`: the match has the attribute. `toHaveAttribute(name, value)`: the attribute's whole value is exactly `value`, or matches a `RegExp`, with `{ ignoreCase }` as for text. Nothing is trimmed. A match without the attribute fails, so `.not.toHaveAttribute(name, value)` passes on it. The `value` attribute of a password field is never read (R1), since a page can keep what was typed there: a check of its value passes neither way and says so. Its presence is read.
+- `toHaveClass(expected)`: the match's whole class attribute is exactly `expected`, or matches a `RegExp`. `toHaveClass([...])`: the matches have exactly these class attributes, in order.
+- `toHaveCSS(name, value)`: the computed value of the CSS property `name` is exactly `value`, or matches a `RegExp`, as `getComputedStyle` gives it, such as `rgb(185, 28, 28)` for a colour.
+- `toHaveId(id)`: the match's id is exactly `id`, or matches a `RegExp`.
+
+A string in `toHaveText`, `toContainText` and `toHaveTitle` is compared as Playwright's checks compare it: zero-width spaces and soft hyphens are dropped on both sides, both ends are trimmed, and each run of spaces or line breaks reads as one space. Case counts. A `RegExp` meets the text as the page has it, spaces and line breaks included, as Playwright's does. `toHaveValue` compares exactly. Retest 0.5.2 kept zero-width spaces and soft hyphens, and tried a `RegExp` on the folded text, so `/^Saved \d tasks$/` passed on `Saved   3 tasks`. Write `/^Saved\s+\d tasks$/` for that page now. An observation lists at most 100 matches, so `toHaveText([...])` cannot pass when more match.
+
+A matcher about one element fails `ambiguous` on the first look that finds several, as Playwright's do, and is not looked at again: every matcher above but `toHaveCount` and `toHaveText([...])`, each after `.not` too, the layout matchers and `toHaveScreenshot` of an element. Its failure says how many matched. Retest 0.5.2 kept looking until the time ran out.
 
 The page has two matchers of its own, which look again in the same way:
 
 - `expect(page).toHaveURL(url)`: the page's whole address, query and fragment included, equals `url`, as Playwright compares it. A relative URL resolves against the app's base URL. A `RegExp` is searched for anywhere in the whole address.
-- `expect(page).toHaveTitle(title)`: the page's whole title equals `title`, with both ends trimmed and each run of spaces read as one, or matches a `RegExp` anywhere. On Firefox and WebKit, a look while another document is on its way has no title, and passes neither way.
+- `expect(page).toHaveTitle(title)`: the page's whole title equals `title`, compared as `toHaveText` compares a string, or matches a `RegExp` anywhere in the title as the page has it. On Firefox and WebKit, a look while another document is on its way has no title, and passes neither way.
 
 Both read the address and the title as the page has them, up to 65,536 characters each, with every secret value replaced by its placeholder. A page that holds more than that passes neither way. A negation also fails when the part it compares holds a placeholder, since Retest cannot tell what the page showed there; the failure says it could not judge.
 
@@ -1268,9 +1283,18 @@ The parent judges each passed page matcher on the look it names, as it judges a 
 - `.not.toBeHidden()` passes once exactly one element matches and it is visible. No match fails `not_found`, and several fail `ambiguous`.
 - A check that passes because nothing matches cannot tell an element the page never showed from a locator that finds nothing, such as a misspelt test id. It still passes. When no look of the test's attempt had found an element for that locator by then, its `assertion.passed` says `neverMatched: true`, `result.json` counts such checks in `neverMatchedChecks`, and the human report prints one line, such as `No match  1 check passed with a locator that matched nothing in its test`. To prove such a locator, check it once in the same test where the element is there, before the check that it is gone, as in `await expect(banner).toBeVisible()` after the action that shows it.
 - An element that cannot have the state passes neither way: `.not.toBeChecked()` on a paragraph fails, as `toBeChecked()` does.
-- Events and reports write a negated matcher as `not.toBeVisible`. Value matchers have no `.not`.
+- `.not.toBeAttached()`, `toBeAttached({ attached: false })` and `.not.toBeInViewport()` pass when nothing matches, as Playwright's do.
+- Events and reports write a negated matcher as `not.toBeVisible`.
 
 Every locator and page matcher takes `{ timeout }` in milliseconds, as in `toBeVisible({ timeout: 2000 })`. It sets that check's time, shorter or longer than the assertion budget, as Playwright's does, and never more than the test has left. `page.setDefaultTimeout()` leaves checks alone, as Playwright's leaves `expect` alone. The event records the time the assertion had in `timeoutMs`.
+
+The options Playwright's checks take, each judged by Retest's own process:
+
+- `{ ignoreCase: true }` on `toHaveText`, `toContainText`, `toHaveAttribute` with a value, and `toHaveURL`: a string is compared in any case, and a `RegExp` gets the `i` flag. `{ ignoreCase: false }` takes the `i` flag off a `RegExp`. Without it, text is whole and case-sensitive (R9).
+- `toBeVisible({ visible: false })` is `toBeHidden()`. `toBeChecked({ checked: false })`, `toBeEnabled({ enabled: false })`, `toBeEditable({ editable: false })` and `toBeAttached({ attached: false })` check the opposite state. Each keeps its own name in events, and its expected value says the state it checked, such as `unchecked`.
+- `toHaveURL(new URLPattern({ pathname: '/tasks/:id' }))` tests the page's whole address, part by part. The pattern crosses to Retest's own process as its parts, so an `ignoreCase` given when it was made is not carried, and `{ ignoreCase }` beside it is refused by the type check.
+
+What stays out is refused by name, as `unsupported`, with a sentence that says raw Playwright access has it: the options `useInnerText`, `indeterminate` and `pseudo`, and the matchers `toContainClass`, `toHaveJSProperty`, `toHaveRole`, `toHaveAccessibleName`, `toHaveAccessibleDescription`, `toHaveAccessibleErrorMessage`, `toHaveValues` and `toMatchAriaSnapshot`, as in `toHaveRole is not in Retest. Find the element by its role with getByRole(). Raw Playwright access has it.` `toHaveURL()` with a function fails as `usage` with rule R6: only Retest's own process judges the page, on an address it read itself. The type check refuses each of them too.
 
 Four layout matchers measure where the page draws an element. Each names a layout problem and passes while the page shows it, so `.not` passes once the problem is gone. A test that a layout bug stays fixed uses `.not`:
 
@@ -1298,19 +1322,31 @@ A failure names what was measured, in CSS pixels, and the viewport's width: "get
 
 Layout matchers measure Chrome and Chromium pages. They were run on Chrome on macOS, at emulated widths. On Firefox, on WebKit and on a native app they fail as `unsupported`.
 
-Value matchers check at once:
+Value matchers check at once. They are the ones Playwright Test has, and `.not` turns each around, as in `expect(tags).not.toContain('archived')`. A value check is the test's own: it never looked at the page, so a test whose only checks are value checks passes with R2's warning. A value matcher given a locator, a page or a promise is refused, as `expect(promise)` is; so are `.resolves` and `.rejects` (R2).
 
 - `toBe(expected)` compares with `Object.is`.
-- `toEqual(expected)` compares deeply: primitives by `Object.is`, plain objects by their own keys, arrays item by item, `Date` by its time, `Map` by key then value, and `Set` by member. Any other object must be the same object.
-- `toContain(item)` looks in a string or an array.
-- `toMatch(pattern)` tests a string against a `RegExp`.
+- `toEqual(expected)` compares deeply: primitives by `Object.is`, plain objects by their own keys, arrays item by item, `Date` by its time, `Map` by key then value, and `Set` by member. Any other object must be the same object. A key set to undefined still counts.
+- `toStrictEqual(expected)` compares deeply as Playwright Test's does: the same constructor, own keys set to undefined included, the same holes in arrays, `Date` by its time, `RegExp` by its source and flags, an `Error` by its message, `Map` and `Set` in any order, and typed arrays by their bytes. Two instances of one class with equal fields are equal.
+- `toContain(item)` looks in a string for the text, or in an array, a set or another iterable for the item, by SameValueZero.
+- `toContainEqual(item)` looks in an array or another iterable for an item equal to `item`, as `toEqual` compares.
+- `toMatch(pattern)` tests a string against a `RegExp`, or looks in it for a string.
+- `toMatchObject(object)` checks that the value holds every key of `object`, each value matching in turn: an object by its own keys again, an array item by item with the same length, anything else as `toEqual` compares.
+- `toHaveLength(n)` reads the value's numeric `length`.
+- `toHaveProperty(path, value?)` checks that the value has a property at `path`, written `'owner.name'`, `'items[0]'` or `['owner', 'name']`, own or inherited as `in` reads it, and, given `value`, that it equals `value` as `toEqual` compares.
+- `toBeTruthy()`, `toBeFalsy()`, `toBeNull()`, `toBeUndefined()`, `toBeDefined()` and `toBeNaN()`.
+- `toBeGreaterThan(n)`, `toBeGreaterThanOrEqual(n)`, `toBeLessThan(n)` and `toBeLessThanOrEqual(n)` compare numbers or bigints.
+- `toBeCloseTo(n, digits)` checks that a number is within half a unit of the `digits`th decimal place of `n`, 2 when left out. Infinity is close only to itself.
+- `toBeInstanceOf(Class)` reads `instanceof`.
+- `toThrow(expected?)`, and `toThrowError`, call the function once, at once, and check that it threw: anything, an error whose message holds a string or matches a `RegExp`, one with the same message as an error, or an instance of a class. A function that returns a promise is refused (R2): await the call inside a `try` block instead. A Retest error from inside the function, such as an action Retest refused, fails the test as it would anywhere.
+
+A matcher used on something it cannot judge, such as `toBeGreaterThan` on text or `toHaveLength` on a number, fails as `usage`, whether or not it is negated.
 
 Two more ways to check:
 
-- `expect.poll(fn, { timeout?, intervals? })` calls `fn` again until its value passes a value matcher or its time runs out. Its time is `timeout`, or the assertion budget. `intervals` are the waits between looks, the last one repeating. `fn` may only read. An action inside it fails the test, because it would run again on every look.
+- `expect.poll(fn, { timeout?, intervals? })` calls `fn` again until its value passes `toBe`, `toEqual`, `toContain` or `toMatch`, or its time runs out. The other value matchers and `.not` are refused there by name, as `unsupported`: raw Playwright access has them. Its time is `timeout`, or the assertion budget. `intervals` are the waits between looks, the last one repeating. `fn` may only read. An action inside it fails the test, because it would run again on every look.
 - `expect.soft(x)` records a failure and lets the test go on. The test fails at the end, with its first failure leading and the others in `failure.details.also`. Every soft failure has its own event, marked `soft: true`.
 
-The type check rejects a value matcher on a locator, a locator matcher on a value or a page, a page matcher on a locator, a layout matcher on a native app's locator, `.not` written twice, and any matcher on a secret.
+The type check rejects a value matcher on a locator, a locator matcher on a value or a page, a page matcher on a locator, a layout matcher or a matcher of a web page's element on a native app's locator, a number matcher on anything but a number, `toThrow` on anything but a function, `.not` written twice, and any matcher on a secret.
 
 #### Screenshots
 
@@ -1503,6 +1539,31 @@ In `result.json` and in the `test.finished` event, the test keeps the status `pa
 An advisory [AI check](#ai-checks) that did not pass is a warning too, kept in its own record. The reports show both kinds in one place under the test, the rule's first, and count a test with either as passed with a warning. The human report prints them under the test and again in one block at the end, as in `Tests  3 passed · 1 passed with a warning`, and says which of those tests Retest does not accept as proof: those with a rule's warning. The agent report, `inspect` and the HTML report show them too.
 
 A run with warnings and no failure passes, with exit code 0. To stop a run in which a test passed with a rule's warning, pass `--fail-on-warnings`, or set `failOnWarnings: true` in the config or in `runFiles`. The run then exits 2 with a failure of its own, `no_assertions` with `details.rule` naming the rules, such as `R2`, and every test keeps its status. An advisory AI check's warning stays advisory: it never stops a run.
+
+### Raw Playwright access
+
+Retest's page is small on purpose. When a test needs something it leaves out, such as a script in the page, the page's own events or one of Playwright's rarer options, it can ask for Playwright's own page. It asks by name, in its options, and takes the page with `page.raw()`:
+
+```ts
+test('reads the total from the cart', { raw: true }, async ({ page }) => {
+  await page.goto('/cart')
+  const playwrightPage = await page.raw()
+  const total = await playwrightPage.evaluate(() => document.querySelector('[data-testid="total"]')?.textContent)
+  expect(total).toBe('$42.00')
+  await expect(page.getByRole('heading', { name: 'Cart' })).toBeVisible()
+})
+```
+
+- `page.raw()` gives Playwright's own `Page` for the page Retest drives, typed with Playwright's own types. A test with apps takes each app's page from its own handle, as `owner.raw()`. `{ raw: true }` goes on `test`, `test.only`, `test.skip` and `test.for`, not on `test.describe` or `test.setup`. Without it, `page.raw()` fails `usage` by name.
+- It runs on the Playwright driver, `RETEST_DRIVER=playwright`, on Chromium, Firefox and WebKit. On Retest's own drivers, and in an Electron app or a native app, the test does not run, and its result says why with `Not supported: raw`.
+- The test gets a browser of its own, launched for it alone and closed when it ends. No other test's page is in it. Its process joins that browser through a socket that only this user can open.
+- The test is typed no secret. Once it holds the page, it can read every field and every address. So `secret()`, an inbox message's `code` and its `link()` fail `usage` with rule R1, before any value is read. A target that gives its pages HTTP credentials from a secret does not run such a test.
+- Retest still listens to the page. A dialog the test answers itself, as with `playwrightPage.on('dialog')`, goes through. A dialog nobody answers within a second is dismissed by Retest, and it fails the test as any dialog nothing waited for does. A window the page opens is kept, and a file picker is left to the test.
+- Checks on Retest's own page count as ever. A raw test whose only checks are values, such as `expect(total)` above on its own, passes with R2's warning.
+- The result says that raw access was used. `result.json` and the `test.finished` event carry `rawAccess`, with what the test loses: `{ "loses": ["R7", "R8", "calls", "secrets"] }`. R7's guard lets the test's own typing through Playwright, R8 is not enforced for the dialogs, windows and file pickers the test takes itself, Retest records what the page did and not each call the test made through Playwright, and no secret is typed. The human, agent and HTML reports say so under the test. `rawAccessUsed(test)` from `@rehearsal-labs/retest/protocol` reads it.
+- A run that fails on warnings, with `--fail-on-warnings` or `failOnWarnings: true`, refuses a test that asks for raw access, before any browser starts for it. Such a test is never a clean pass there. Rehearsal runs this way.
+
+Every refusal of something Retest leaves out and raw access has ends with the same sentence, such as "Raw Playwright access has page.on(): give the test { raw: true } and call page.raw()."
 
 ### TypeScript and imports
 
@@ -2005,10 +2066,10 @@ retest run --playwright tests/checkout.spec.ts --browser /usr/bin/chromium --bas
 - Files end in `.spec.ts`, `.spec.js`, `.spec.mts` or `.spec.mjs`, or the same with `.test.`. With none named, Retest takes every `.spec.` file under the folder and leaves `.test.` files out, since a project's unit tests end the same way.
 - `@playwright/test` and `playwright/test` resolve to Retest's own `@rehearsal-labs/retest/playwright`, wherever the file is. Neither package has to be installed in the project.
 - Imports resolve as in Retest's own test files: `./helper` finds `./helper.ts`, then `./helper.js`, `./helper.mts` and `./helper.mjs`, then the folder's `index.ts` or `index.js`; `./helper.js` loads `./helper.ts` when that file exists; and the `paths` of the nearest `tsconfig.json` apply, as under "TypeScript and imports".
-- What runs: `test`, `test.describe`, `test.beforeEach`, `test.afterEach` and `test.step`; the `page` fixture; `page.goto`, `reload`, `goBack`, `goForward` and `title`; `getByRole`, `getByLabel`, `getByText`, `getByTestId`, `getByPlaceholder` and `locator`, on a page and on a locator; a locator's `first`, `last` and `nth`; `page.keyboard.press`; a locator's `fill`, `click`, `hover`, `press`, `check`, `uncheck` and `selectOption`; `expect` with `toBeVisible`, `toBeHidden`, `toBeChecked`, `toBeEnabled`, `toBeDisabled`, `toHaveText`, `toContainText`, `toHaveCount`, `toHaveValue`, `toHaveURL` and `toHaveTitle`, each also after `.not`, and `toBe`, `toEqual`, `toContain` and `toMatch`; `expect.soft` and `expect.poll`.
+- What runs: `test`, `test.describe`, `test.beforeEach`, `test.afterEach` and `test.step`; the `page` fixture; `page.goto`, `reload`, `goBack`, `goForward` and `title`; `getByRole`, `getByLabel`, `getByText`, `getByTestId`, `getByPlaceholder` and `locator`, on a page and on a locator; a locator's `first`, `last` and `nth`; `page.keyboard.press`; a locator's `fill`, `click`, `hover`, `press`, `check`, `uncheck` and `selectOption`; `expect` with every locator, page and value matcher Retest has, each also after `.not`, with the options Retest takes; `expect.soft` and `expect.poll`.
 - `selectOption` takes one option, named by its label, `{ label: 'High' }`, or by its value, `{ value: 'high' }`, and chooses it with Retest's `select`. A bare string is refused by name, since Playwright matches it against each option's value and its label at once and Retest has to know which; so are a list, `{ index }`, `null` and an option named both ways.
-- `{ timeout }` on `goto`, `reload`, `goBack`, `goForward`, those actions and those locator and page matchers goes to Retest's own, which sets that call's time, shorter or longer than the budget, inside the test's time. So do `page.setDefaultTimeout()` and `page.setDefaultNavigationTimeout()`.
-- Everything else fails where it is used, as `unsupported`, naming the member: "page.getByAltText is not supported yet by Retest's Playwright compatibility." Nothing is skipped or dropped. Any other option is refused by name, such as `page.goto(url, { waitUntil })`, `locator.click({ force })`, `locator.fill(value, { noWaitAfter })`, `locator.press(key, { delay })`, `locator.selectOption(values, { force })`, `page.getByRole(role, { level })` or `expect().toHaveText(…, { ignoreCase })`, and so is `test.step`'s third argument. `.not` on a value, `toContainText` with a list, `page.url`, which Playwright reads at once where Retest has to ask the page, `getByRole('row', { name })`, `test.skip`, `test.only`, `test.use`, test details, a titled hook and a fixture other than `page` are each refused by name too. A test that meets one ends as an error at that line, and the run exits 2, or 1 when another test failed its checks.
+- `{ timeout }` on `goto`, `reload`, `goBack`, `goForward`, those actions and the matchers goes to Retest's own, which sets that call's time, shorter or longer than the budget, inside the test's time. So do `page.setDefaultTimeout()` and `page.setDefaultNavigationTimeout()`. A matcher's other options go to Retest's matcher as they are, and one Retest leaves out, such as `useInnerText`, fails by name there.
+- Everything else fails where it is used, as `unsupported`, naming the member: "page.getByAltText is not supported yet by Retest's Playwright compatibility." Nothing is skipped or dropped. Any other option is refused by name, such as `page.goto(url, { waitUntil })`, `locator.click({ force })`, `locator.fill(value, { noWaitAfter })`, `locator.press(key, { delay })`, `locator.selectOption(values, { force })`, `page.getByRole(role, { level })` or `expect().toHaveText(…, { useInnerText })`, and so is `test.step`'s third argument. `page.url`, which Playwright reads at once where Retest has to ask the page, `getByRole('row', { name })`, `test.skip`, `test.only`, `test.use`, test details, a titled hook and a fixture other than `page` are each refused by name too. A test that meets one ends as an error at that line, and the run exits 2, or 1 when another test failed its checks.
 - Files are not supported yet. `setInputFiles` is refused by name, since Playwright reads a path against the folder it runs in and Retest against the test file's. Retest's own `fileChooser` and `download` are refused too. A file picker the page opens fails the action that opened it, and Retest closes the picker.
 - Playwright's `goto`, `reload`, `goBack` and `goForward` answer a response, and `selectOption` the values it chose. Retest's answer nothing, so under `--playwright` each answers a value that fails by name, as `unsupported`, the moment the test reads anything from it: "The response page.goto() returns is not supported yet by Retest's Playwright compatibility." Awaiting the call and leaving its answer alone is fine, and a call nothing awaited is still reported as not awaited.
 - The rules are Retest's. A test that checked nothing on the page passes with a warning, a locator that matches several elements is ambiguous, an action is sent once, and `toHaveText` compares whole text.
@@ -2018,7 +2079,7 @@ retest run --playwright tests/checkout.spec.ts --browser /usr/bin/chromium --bas
 - What still differs from Playwright:
   - Names come from Chrome's accessibility tree, not from Playwright's own reckoning, for the roles that are not refused too. The comparison's corpus finds buttons, links, tabs, cells, column headers, headings, alerts, status lines and unnamed rows by role, and Playwright and Retest agreed on every one of those lookups.
   - `getByLabel` finds a form control that Chrome names by its `placeholder` or `title`, which Playwright's does not, and leaves out a form control Chrome leaves out of its tree, such as a hidden one, which Playwright's finds.
-  - `toBeEnabled` and `toBeDisabled` take `aria-disabled` from the element or the nearest ancestor that has it, whatever the element's role. Playwright reads it only for an element whose role takes `aria-disabled`, such as a button, so a plain element inside an `aria-disabled` container is disabled to Retest and enabled to Playwright.
+  - On Retest's own drivers, `toBeEnabled` and `toBeDisabled` take `aria-disabled` from the element or the nearest ancestor that has it, whatever the element's role. Playwright reads it only for an element whose role takes `aria-disabled`, such as a button, so a plain element inside an `aria-disabled` container is disabled to Retest's own drivers and enabled to Playwright. The Playwright driver reads it as Playwright does.
   - `selectOption` chooses with the keyboard, so the page hears the keys as well as `input` and `change`, where Playwright sets the choice from a script. It waits for the select to be visible, stable, enabled and not covered, where Playwright needs it visible and enabled. It refuses an option that several options name, where Playwright takes the first. It sends nothing when the select already holds the option, where Playwright sets it again and fires `input` and `change`. It works on the select itself, where Playwright also follows a `<label>` to its control. Both compare a label trimmed with each run of spaces read as one; Playwright also drops zero-width spaces and soft hyphens first.
   - Budgets are Retest's: a test has 60 seconds and an action 10, where Playwright gives a test 30 seconds and an action no limit of its own. Both give a check 5 seconds.
   - A `{ timeout }`, or a page's default time, never runs past the test's own time, and a time of `0` is refused.
