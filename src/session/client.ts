@@ -102,8 +102,11 @@ export class SessionClient {
     if (first.kind === 'stopped') return stopped()
     const starts = startingCalls.has(call.call)
     if (first.kind === 'answered' && (!starts || !isEnding(first.reply))) return replied(first.reply)
-    // A holder that took the call and broke may still be running; only one that is gone is replaced.
-    if (first.kind === 'cut' && holderRuns(place)) return { ok: false, failure: refusal('session_lost', first.problem, 'holder-cut') }
+    // A holder that is ending took no call, and is waited for until it leaves its place. One that took the call and
+    // broke, and keeps running past that wait, is never replaced.
+    const left = await leaving(place, signal)
+    if (left === 'stopped') return stopped()
+    if (first.kind === 'cut' && left === 'there') return { ok: false, failure: refusal('session_lost', first.problem, 'holder-cut') }
     const lastHolder = first.kind === 'answered' ? undefined : readLastHolder(place)
     const last = lastHolder === undefined ? {} : { lastHolder }
     if (!starts) return { ...noHolderAnswer(call, found.project, lastHolder), ...last }
@@ -140,12 +143,21 @@ export class SessionClient {
   async #endHolder(place: HolderPlace, config: string, signal: AbortSignal | undefined): Promise<{ readonly ok: true; readonly lastHolder?: LastHolder } | { readonly ok: false; readonly failure: Failure }> {
     const asked = await this.#exchange(place, config, { call: 'end', args: {} }, signal)
     if (asked.kind === 'stopped') return stopped()
-    if (asked.kind === 'absent') {
+    if (asked.kind === 'absent' || asked.kind === 'cut') {
+      // Nothing listens, or the connection was cut: a holder that is ending has stopped listening and closes its
+      // browsers before it leaves its place, so the run waits for it, as for one that answered.
+      const left = await leaving(place, signal)
+      if (left === 'stopped') return stopped()
+      if (left === 'there' && asked.kind === 'cut') return { ok: false, failure: refusal('session_lost', asked.problem, 'holder-cut') }
+      if (left === 'there') {
+        const pid = readLastHolder(place)
+        const named = pid?.kind === 'died' ? ` (process ${pid.pid})` : ''
+        const message = `The session holder for this project${named} answers no call and did not end within ${endWithinMs} ms, so Retest ran nothing. Its log is ${place.log}.`
+        return { ok: false, failure: refusal('setup_failed', message, 'holder-start') }
+      }
       const last = readLastHolder(place)
       return last?.kind === 'died' ? { ok: true, lastHolder: last } : { ok: true }
     }
-    // A holder that took the call and broke may still be running; only one that is gone is replaced.
-    if (asked.kind === 'cut') return holderRuns(place) ? { ok: false, failure: refusal('session_lost', asked.problem, 'holder-cut') } : { ok: true }
     if (!asked.reply.ok) return { ok: false, failure: asked.reply.failure }
     const read = parse(endAnswerSchema, asked.reply.answer)
     if (!read.ok) return { ok: false, failure: refusal('session_lost', 'The session holder answered its end in a shape this Retest does not read.', 'bad-answer') }
@@ -240,6 +252,21 @@ function stillThere(place: HolderPlace, pid: number): boolean {
 function holderRuns(place: HolderPlace): boolean {
   const last = readLastHolder(place)
   return last?.kind === 'died' && isAlive(last.pid)
+}
+
+/**
+ * Waits, at most `endWithinMs`, while the project's place is held by a holder that runs and did not answer: one that is
+ * ending has stopped listening and leaves its place once it has closed its browsers. Says whether it `left`, is still
+ * `there`, or the caller `stopped` waiting. A holder that died, or none, has left at once.
+ */
+async function leaving(place: HolderPlace, signal: AbortSignal | undefined): Promise<'left' | 'there' | 'stopped'> {
+  const deadline = performance.now() + endWithinMs
+  while (holderRuns(place)) {
+    if (signal?.aborted === true) return 'stopped'
+    if (performance.now() > deadline) return 'there'
+    await sleep(25)
+  }
+  return 'left'
 }
 
 // With no holder, a list is empty, a run folder's trace is read from its files with no screen open, and any other call

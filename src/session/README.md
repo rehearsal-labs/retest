@@ -163,7 +163,9 @@ own (decision D35 of the round), so it types the secrets of the command that ask
 1. The client sends `end` to the project's holder, when one answers. That holder stops a run it was running, closes
    every session and kept screen and every browser it launched, answers with how each of its sessions ended, and
    exits. The client waits until it has left its place (its record is gone), at most `endWithinMs`. A holder of
-   another Retest version answers `end` too.
+   another Retest version answers `end` too. A holder that is already ending, as one does when its last session
+   closes, has stopped listening, so `end` finds nothing there or has its connection cut; the client waits for it to
+   leave its place the same way, so the new holder never starts beside it.
 2. The client starts a new holder with its own environment and start mark, and sends `run` with the mark. A holder
    refuses a run without its start mark (`not-starter`), since the run would type the secrets of another command's
    environment.
@@ -328,6 +330,12 @@ holder won, or why it could not start; the client then lets go of it, so the com
 A holder that does not say it is ready within twenty seconds is ended by the client that started it.
 
 Nothing ends the holder when the terminal closes: it has no terminal. Its idle time ends it.
+
+A holder stops listening as soon as it begins to end, then closes its browsers, writes how it ended and removes its
+record. A call that finds nothing listening, or whose connection was cut, while the record names a holder that still
+runs, waits for that holder to leave its place, at most ten seconds, before it says what became of it or starts a new
+one; so a call right after the last session closed never reads an ending holder as one that died. A holder removes only
+its own record.
 
 The holder launches browsers as a run does, through the same drivers:
 

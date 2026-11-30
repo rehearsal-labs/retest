@@ -134,6 +134,31 @@ describe('the session client', () => {
     assert.equal(refusal(closing), 'session-ended')
   })
 
+  test('a call right after a holder began to end waits for it to leave, and never reads it as one that died', async (t) => {
+    const made = project(t)
+    const caller = client(t, made)
+    // A holder that is ending: it no longer listens, its record names a process that runs, and a moment later it writes
+    // how it ended and removes its record.
+    const ending = (): void => {
+      writeFileSync(made.place.record, `${JSON.stringify({ pid: process.pid, startedAt: '2026-11-30T10:00:00.000Z', retest: '0.6.0', project: made.place.project, address: made.place.address })}\n`)
+      const leaves = setTimeout(() => {
+        writeFileSync(made.place.ended, `${JSON.stringify({ kind: 'ended', endedAt: '2026-11-30T10:00:01.000Z', why: 'last-session-ended', sessions: [{ id: 's1', app: 'web', ending: 'ended' }] })}\n`)
+        rmSync(made.place.record, { force: true })
+      }, 300)
+      t.after(() => clearTimeout(leaves))
+    }
+    ending()
+    const listing = await caller.call({ call: 'list', args: {} })
+    assert.ok(listing.ok)
+    assert.equal(listing.lastHolder?.kind, 'ended', 'the list waited for the holder to leave, and says it ended')
+    ending()
+    const reopened = await caller.call({ call: 'open', args: {} })
+    assert.notEqual(reopened.lastHolder?.kind, 'died', 'an open right after the last session closed does not say the holder died')
+    assert.equal(opened(reopened).id, 's1')
+    assert.deepEqual(made.starts, ['ready'], 'one holder started, once the ending one had left')
+    assert.ok((await caller.call({ call: 'close', args: {} })).ok)
+  })
+
   test('two clients that start at once share one holder, and the second holder never listens', async (t) => {
     const made = project(t)
     const [first, second] = await Promise.all([client(t, made).call({ call: 'open', args: {} }), client(t, made).call({ call: 'open', args: {} })])

@@ -59,7 +59,7 @@ async function closeWhenEnding(holder: SessionHolder, server: Server, place: Hol
   void holder.endingStarted.then(() => server.close(() => closed.resolve()))
   const ending = await holder.ended
   await closed.promise
-  writeEnding(place, ending)
+  writeEnding(place, ending, holder.pid)
   return ending
 }
 
