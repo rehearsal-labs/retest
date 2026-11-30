@@ -368,7 +368,7 @@ for (const engine of engines) {
     assert.equal(secretCheck.class, 'check_failed', JSON.stringify(secretCheck))
     assert.match(
       secretCheck.message ?? '',
-      /^getByLabel\('Card'\) has a value Retest does not write down, since it is the value of a field Retest typed a secret into \(R1\), expected 'wrong'\./,
+      /^getByLabel\('Card'\) has a value Retest does not write down, since it is the value of a field Retest typed a secret into \(R1\), expected "wrong"\./,
     )
     const checked = eventsOf(finished.events, 'assertion.passed').filter((event) => event.testId === testIdOf(finished, names.secretCheck))
     assert.deepEqual(checked.map((event) => [event.matcher, event.actual?.text]), [['toHaveValue', ''], ['toHaveValue', '{{card}}']])

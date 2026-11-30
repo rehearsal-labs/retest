@@ -99,11 +99,11 @@ describe('locatorCheck', () => {
     }
     assert.equal(
       locatorCheck({ matcher: 'toHaveValue', value: 'wrong' }).mismatch(reversed, "getByLabel('Card')"),
-      "getByLabel('Card') has a value Retest does not write down, since it is the value of a field Retest typed a secret into (R1), expected 'wrong'.",
+      `getByLabel('Card') has a value Retest does not write down, since it is the value of a field Retest typed a secret into (R1), expected "wrong".`,
     )
     assert.equal(
       locatorCheck({ matcher: 'toHaveValue', value: 'wrong' }).mismatch(pageOwn, "getByLabel('Password')"),
-      "getByLabel('Password') has a value Retest does not write down, since it is the value of a password field (R1), expected 'wrong'.",
+      `getByLabel('Password') has a value Retest does not write down, since it is the value of a password field (R1), expected "wrong".`,
     )
   })
 
