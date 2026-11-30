@@ -1,15 +1,20 @@
 <!--
 Gate C (lane C4): each rule's named test, which passes on Chromium, Firefox and WebKit on the Playwright driver.
 The suite is tests/integration/rules.test.ts; firefox-rules.test.ts and webkit-rules.test.ts run it on those engines.
+Each case reaches the part of Retest that holds its rule, so it fails if that part breaks.
 
 | Rule | Test file | Test name |
 | --- | --- | --- |
 | R1 | rules.test.ts | R1: a secret is never typed on an origin it may not go to, and the refusal names the rule |
+| R1 | rules.test.ts | R1: a secret typed on its own origin and shown on the page is in no file the run wrote, a failed check included |
 | R1 | rules.test.ts | R1: the browser lives only in Retest's process, never in the test's |
 | R2 | rules.test.ts | R2: a pass the test file reports from its own check, which the runner never judged, carries R2's warning |
 | R3 | rules.test.ts | R3: a test whose only passed check is a model's passes with R2's warning, never as proof |
-| R4 | rules.test.ts | R4: a test cut short by its time is no pass, and the test after it in its file does not run |
+| R4 | rules.test.ts | R4: a click whose browser is killed while the click is with the page is no pass: its outcome is unknown |
+| R4 | runner-lifecycle.test.ts (unit) | lost during an action that does not answer in time: its outcome is unknown, reported once |
+| R4 | runner-end-of-body.test.ts (unit) | an action still with the page when the process says the test passed fails it as outcome_unknown |
 | R5 | rules.test.ts | R5: a failed check the test caught still fails the test |
+| R6 | rules.test.ts | R6: a pass the test's process sends itself, on a look where the element was hidden, is refused by the runner |
 | R6 | rules.test.ts | R6: toHaveURL() with a function is refused, since only the runner judges the page |
 | R7 | rules.test.ts | R7: force is refused by name, and the page hears no click |
 | R7 | runner-before-action.test.ts | R7: a key on a hidden element is refused, and the page hears no key |
@@ -157,7 +162,8 @@ To do: let a failure stand, and fix what failed.
 Only Retest's own process decides that a test passed, on a look it took itself.
 
 A check that takes the test's own function as its judge is refused, as `toHaveURL(predicate)` or a predicate for
-`page.waitForEvent()`.
+`page.waitForEvent()`. A pass the test's process sends for a check of the page that Retest did not judge, or on a look
+where the check fails, is refused too, and the test ends with `test_error`.
 
 ```
 Refused: R6 runner-judges

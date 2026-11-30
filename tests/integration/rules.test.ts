@@ -3,28 +3,37 @@ import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { servePages } from './browser-harness.ts'
-import { configSource, runProject, scratchFolder, testNamed, writeProject } from './cli-harness.ts'
+import { OwnedProcessGroup } from '../../src/shared/process-ownership.ts'
+import { launchesHeldByJob } from '../../src/shared/process-system.ts'
+import { awaitPosts, servePages } from './browser-harness.ts'
+import { assertStdoutIsEvents, budgets, configSource, eventsOf, finishRun, runProject, scratchFolder, startRun, testNamed, writeProject } from './cli-harness.ts'
 import { engineUnderTest } from './engines.ts'
+import { killBrowserFromOutside } from './outside-kill.ts'
+import { filesHolding, textHolds } from './secret-search.ts'
 
 // Lane C4, gate C: each of the nine trust rules (SURFACE part 1) holds through a whole run on the engine under test,
 // one case named for each, so the gate can list them by rule and browser. The Firefox and WebKit files run this suite
 // on those engines. A refusal is read in the rule's form: its first line names the rule, `details.rule` carries it, and
-// its class is the one it always had. R7, R8 and R9 also have the cases of `runner-before-action.test.ts`.
+// its class is the one it always had. R7, R8 and R9 also have the cases of `runner-before-action.test.ts`. Each case
+// reaches the part of Retest that holds its rule: R6's pass is refused by the runner, never by the test's own process,
+// R4's click is with the page when its browser is killed, and R1 searches every file the run wrote for the value.
 
 const engine = engineUnderTest()
 const fakeJudge = fileURLToPath(new URL('../support/fake-evaluator.ts', import.meta.url))
-const password = 'rules-gate-c-password-6b1e'
+// No part of ten characters of the value is a word the run could write for another reason.
+const password = 'gateC-7Rq2x91vTpL4w8zN'
 
 const names = {
   r1: 'R1: a secret is never typed on an origin it may not go to, and the refusal names the rule',
   r1Browser: "R1: the browser lives only in Retest's process, never in the test's",
+  r1Written: 'R1: a secret typed on its own origin and shown on the page is in no file the run wrote, a failed check included',
   r2: "R2: a pass the test file reports from its own check, which the runner never judged, carries R2's warning",
   r3: "R3: a test whose only passed check is a model's passes with R2's warning, never as proof",
-  r4: 'R4: a test cut short by its time is no pass, and the test after it in its file does not run',
-  r4After: 'R4: the test after the one cut short',
+  r4: 'R4: a click whose browser is killed while the click is with the page is no pass: its outcome is unknown',
+  r4After: 'R4: the test after the browser was lost',
   r5: 'R5: a failed check the test caught still fails the test',
   r6: 'R6: toHaveURL() with a function is refused, since only the runner judges the page',
+  r6Forged: "R6: a pass the test's process sends itself, on a look where the element was hidden, is refused by the runner",
   r7: 'R7: force is refused by name, and the page hears no click',
   r8: 'R8: an alert nobody waited for fails the click that opened it',
   r9: "R9: a name that is only part of an element's, in another case, finds nothing and clicks nothing",
@@ -39,8 +48,11 @@ const page = `<!doctype html>
 <button type="button" data-testid="partial">Not saved yet</button>
 <label>Password <input type="password" data-testid="password"></label>
 <p data-testid="status">Ready</p>
+<p data-testid="echo"></p>
+<p data-testid="later" hidden>Later</p>
 <script>
 const byTestId = (id) => document.querySelector('[data-testid="' + id + '"]')
+byTestId('password').addEventListener('input', () => { byTestId('echo').textContent = byTestId('password').value })
 byTestId('save').addEventListener('click', () => fetch('/clicked', { method: 'POST' }))
 byTestId('partial').addEventListener('click', () => fetch('/partial', { method: 'POST' }))
 byTestId('pay').addEventListener('click', () => { alert('Card declined'); byTestId('status').textContent = 'Paid' })
@@ -78,6 +90,13 @@ import { browsersBelowRetest, browsersBelowTest } from './process-tree.ts'
 test(${JSON.stringify(names.r1)}, async ({ page }) => {
   await page.goto(${JSON.stringify(`${elsewhere}/`)})
   await page.getByLabel('Password').fill(secret('password'))
+})
+
+test(${JSON.stringify(names.r1Written)}, async ({ page }) => {
+  await page.goto('/')
+  await page.getByLabel('Password').fill(secret('password'))
+  await expect(page.getByTestId('echo')).toHaveText('{{password}}')
+  await expect(page.getByTestId('status')).toHaveText('Signed in', { timeout: 500 }) // a check that must fail, so the run writes a failure's evidence: no wait is wanted
 })
 
 test(${JSON.stringify(names.r1Browser)}, async ({ page }) => {
@@ -125,17 +144,61 @@ test(${JSON.stringify(names.r9)}, async ({ page }) => {
 `
 }
 
-// R4 ends the file's process with the test it cuts short, so its two tests have a file of their own.
-const cutTests = `import { expect, test } from '@rehearsal-labs/retest'
+// R6's file speaks the protocol itself, as a test file that lies would: it asks Retest for a look at an element that is
+// there but hidden, then sends a pass of toBeVisible that names that look. The runner ends the file's process with the
+// test, so the test has a file of its own.
+const forgedTests = `import { test } from '@rehearsal-labs/retest'
 
-test(${JSON.stringify(names.r4)}, { timeout: 1500 }, async ({ page }) => { // the test's time must cut its check short
+let scope = {}
+const answers = new Map()
+
+process.on('message', (message) => {
+  if (message === null || typeof message !== 'object') return
+  if (message.type === 'run') scope = { testId: message.testId, attemptId: message.attemptId }
+  if (message.type === 'command-result') answers.get(message.id)?.(message.result)
+})
+
+test(${JSON.stringify(names.r6Forged)}, async ({ page }) => {
   await page.goto('/')
-  await expect(page.getByTestId('status')).toHaveText('Never', { timeout: 20000 })
+  const locator = { by: 'testId', value: 'later' }
+  const look = await new Promise((resolve) => {
+    answers.set(9001, resolve)
+    process.send({ type: 'command', ...scope, id: 9001, app: 'web', command: { kind: 'observe', locator }, timeoutMs: 5000 })
+  })
+  const visible = { text: 'visible', truncated: false, length: 7 }
+  const claim = { type: 'assertion.passed', ...scope, session: 'web', matcher: 'toBeVisible', locator, expected: visible, actual: visible, attempts: 1, durationMs: 1 }
+  process.send({ type: 'event', event: { ...claim, observationId: look.observationId, sessionId: look.sessionId, check: { matcher: 'toBeVisible' } } })
+  await new Promise(() => {})
+})
+`
+
+// R4's page tells the server of the press with a request that waits for its answer, then never returns, so the click is
+// still with the page when the browser is killed.
+const freezeOnPress = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Frozen</title><link rel="icon" href="data:,"></head>
+<body>
+<button type="button" data-testid="freeze" style="width: 200px; height: 60px">Freeze</button>
+<script>
+document.querySelector('[data-testid="freeze"]').addEventListener('mousedown', () => {
+  const request = new XMLHttpRequest()
+  request.open('POST', '/pressed', false)
+  request.send()
+  for (;;) {}
+})
+</script>
+</body>
+</html>`
+
+const lostTests = `import { test } from '@rehearsal-labs/retest'
+
+test(${JSON.stringify(names.r4)}, async ({ page }) => {
+  await page.goto('/frozen')
+  await page.getByTestId('freeze').click()
 })
 
 test(${JSON.stringify(names.r4After)}, async ({ page }) => {
   await page.goto('/')
-  await expect(page.getByTestId('status')).toHaveText('Ready')
 })
 `
 
@@ -175,13 +238,19 @@ test(`gate C: each trust rule holds through a whole run on ${engine.label}`, asy
 }`),
     'tests/process-tree.ts': processTree,
     'tests/rules.retest.ts': tests(elsewhere),
-    'tests/cut.retest.ts': cutTests,
+    'tests/forged.retest.ts': forgedTests,
   })
   const run = await runProject(t, root, { env: { ...engine.environment, RETEST_RULES_PASSWORD: password, RETEST_RULES_JUDGE_KEY: 'sk-rules-judge-1f3a' } })
   assert.equal(run.exit.code, 1, run.stderr)
 
   await t.test(names.r1, () => {
     assertRefused(run, names.r1, { rule: 'R1', title: 'secret-stays-out', class: 'not_actionable', words: /\nRetest did not type the secret "password": the page is on http:\/\/localhost:\d+, and it may be typed only on http:\/\/127\.0\.0\.1:\d+\.\nAdd the origin to secretOrigins if it belongs there\.$/ })
+  })
+  await t.test(names.r1Written, () => {
+    const result = testNamed(run, names.r1Written)
+    assert.deepEqual([result.status, result.failure?.class], ['failed', 'check_failed'], result.failure?.message)
+    assert.deepEqual(filesHolding(run.output, password, (paths) => t.diagnostic(`files a running browser held for itself, not searched: ${paths.join(', ')}`)), [], 'no file the run wrote holds the value in any form')
+    assert.ok(!textHolds(run.stdout, password) && !textHolds(run.stderr, password), 'nor does what the run printed')
   })
   await t.test(names.r1Browser, { skip: process.platform === 'win32' ? 'the test reads its process tree with ps, which Windows does not have' : false }, () => {
     const result = testNamed(run, names.r1Browser)
@@ -192,12 +261,6 @@ test(`gate C: each trust rule holds through a whole run on ${engine.label}`, asy
     assertWarned(run, names.r3, 'page_not_checked')
     assert.deepEqual(testNamed(run, names.r3).evaluations?.map((evaluation) => evaluation.verdict), ['pass'], "the model's check passed, and proved nothing")
   })
-  await t.test(names.r4, () => {
-    const cut = testNamed(run, names.r4)
-    assert.notEqual(cut.status, 'passed', JSON.stringify(cut))
-    assert.equal(cut.failure?.class, 'timeout', cut.failure?.message)
-    assert.equal(testNamed(run, names.r4After).status, 'not_run')
-  })
   await t.test(names.r5, () => {
     const caught = testNamed(run, names.r5)
     assert.equal(caught.status, 'failed', JSON.stringify(caught))
@@ -205,6 +268,11 @@ test(`gate C: each trust rule holds through a whole run on ${engine.label}`, asy
   })
   await t.test(names.r6, () => {
     assertRefused(run, names.r6, { rule: 'R6', title: 'runner-judges', class: 'usage', words: /\ntoHaveURL\(\) takes no function\. Only Retest's own process judges the page, on an address it read itself\.\nPass the address as a string, a RegExp or a URLPattern\.$/ })
+  })
+  await t.test(names.r6Forged, () => {
+    assertRefused(run, names.r6Forged, { rule: 'R6', title: 'runner-judges', class: 'test_error', words: /\nThe process for this file sent assertion\.passed for expect\(getByTestId\('later'\)\)\.toBeVisible\(\), which fails on o\d+, the look it named, where 1 element matched\.\nCheck the page with Retest's expect\(\), whose look Retest judges itself\.$/ })
+    const forged = testNamed(run, names.r6Forged)
+    assert.deepEqual(eventsOf(run.events, 'assertion.passed').filter((event) => event.testId === forged.testId), [], 'no pass is written for the claim')
   })
   await t.test(names.r7, () => {
     assertRefused(run, names.r7, { rule: 'R7', title: 'real-input', class: 'usage', words: /\nclick\(\) has no force option: Retest acts only on an element a person could reach\.\nWait for the element with expect\(\), or close what covers it first\.$/ })
@@ -217,5 +285,40 @@ test(`gate C: each trust rule holds through a whole run on ${engine.label}`, asy
     const result = testNamed(run, names.r9)
     assert.deepEqual([result.status, result.failure?.class], ['failed', 'not_found'], result.failure?.message)
     assert.equal(site.posts('/partial'), 0, 'nothing was clicked')
+  })
+})
+
+test(`gate C: R4, a browser killed while a click is with the page, on ${engine.label}`, async (t) => {
+  const site = await servePages(t, { '/': page, '/frozen': freezeOnPress })
+  const root = await writeProject(t, {
+    'retest.config.ts': configSource(`{ apps: { web: ${engine.target(`baseUrl: ${JSON.stringify(site.url)}`)} } }`),
+    'tests/lost.retest.ts': lostTests,
+  })
+  const started = await startRun(t, { files: [], cwd: root, browser: false, timeouts: budgets({ action: 20_000, test: 30_000 }), env: engine.environment })
+  const browser = await started.retest.waitForEvent('browser.started')
+  await awaitPosts(site, '/pressed', 1, 20_000)
+  // The browser is killed from outside, as a crash would end it, through the record of what the run launched, each
+  // process checked against its record first. On Windows that record is the job the harness holds the run in, and the
+  // browser's helpers end with its main process.
+  if (launchesHeldByJob) killBrowserFromOutside(started.retest.pid, browser.pid)
+  else {
+    const launched = new OwnedProcessGroup(started.retest.pid)
+    launched.capture()
+    const lostBrowser = launched.groupFor(browser.pid)
+    assert.ok(lostBrowser !== undefined, 'the browser is recorded as one the run launched')
+    assert.deepEqual(lostBrowser.signalReport('SIGKILL').problems, [], 'every process of the browser was killed after its identity was checked')
+  }
+  const run = await finishRun(started)
+  assertStdoutIsEvents(run)
+
+  await t.test(names.r4, () => {
+    assert.equal(run.exit.code, 2, run.stderr)
+    const lost = testNamed(run, names.r4)
+    assert.deepEqual([lost.status, lost.failure?.class], ['error', 'outcome_unknown'], lost.failure?.message)
+    assert.match(lost.failure?.message ?? '', /^Retest lost the page after it began to click getByTestId\('freeze'\), so it cannot tell whether that took effect/)
+    assert.deepEqual(eventsOf(run.events, 'action.completed').filter((event) => event.command === 'click'), [], 'no click is written as done')
+    const after = testNamed(run, names.r4After)
+    assert.deepEqual([after.status, after.failure?.class], ['not_run', 'session_lost'])
+    assert.equal(site.posts('/pressed'), 1, 'the press was never sent again')
   })
 })

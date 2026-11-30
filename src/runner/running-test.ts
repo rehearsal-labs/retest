@@ -1026,7 +1026,8 @@ export class RunningTest {
     const { screenshot: _claimedScreenshot, attachments: _claimedAttachments, ...sent } = assertion
     const judged = this.#observations.judge(sent, { app, ...looked })
     if (!judged.ok) {
-      this.#violation(judged.problem)
+      if (sent.type === 'assertion.passed') this.#refusePass(judged.problem)
+      else this.#violation(judged.problem)
       return undefined
     }
     const verdict = this.#settlePicture(this.#parentVerdict(judged.event, { app, check: event.check, nativeFailure }), event.check)
@@ -1407,6 +1408,13 @@ export class RunningTest {
   #violation(problem: string): void {
     if (this.#report !== undefined) return
     this.revoke(failure('test_error', `The process for this file ${problem}.`), 0)
+  }
+
+  // A pass the process sent that the runner cannot judge as one, on a look it served, is R6's: only the runner decides
+  // that a check passed. It ends the test as any other violation does, in the rule's form.
+  #refusePass(problem: string): void {
+    if (this.#report !== undefined) return
+    this.revoke(ruleRefusal('R6', { class: 'test_error', happened: `The process for this file ${problem}.`, todo: "Check the page with Retest's expect(), whose look Retest judges itself." }), 0)
   }
 
   // The address moves at the commit; the event waits for the title. A navigation a command started belongs to that
