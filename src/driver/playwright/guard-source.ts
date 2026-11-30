@@ -10,7 +10,7 @@
 // Retest compiles without the DOM's types, so the page's code is text, as the old drivers' page scripts are.
 
 /** The two event names of one process's bridge: the request the finder sends, and the guard's reply. */
-export type BridgeNames = { readonly request: string; readonly reply: string }
+export type BridgeNames = { readonly request: string; readonly reply: string; readonly report: string }
 
 /** Takes the browser functions the guard needs, before any page script can change them. */
 const captureSource = String.raw`function capturePrimordials() {
@@ -74,6 +74,14 @@ const captureSource = String.raw`function capturePrimordials() {
     inputSelect: HTMLInputElement.prototype.select,
     textAreaSelect: HTMLTextAreaElement.prototype.select,
     inputType: getter(HTMLInputElement.prototype, 'type'),
+    labelControl: getter(HTMLLabelElement.prototype, 'control'),
+    selectPrototype: HTMLSelectElement.prototype,
+    selectedOptions: getter(HTMLSelectElement.prototype, 'selectedOptions'),
+    collectionLength: getter(HTMLCollection.prototype, 'length'),
+    collectionItem: HTMLCollection.prototype.item,
+    optionLabel: getter(HTMLOptionElement.prototype, 'label'),
+    consoleObject: console,
+    consoleDebug: console.debug,
     inputReadOnly: getter(HTMLInputElement.prototype, 'readOnly'),
     textAreaReadOnly: getter(HTMLTextAreaElement.prototype, 'readOnly'),
     getSelection: window.getSelection,
@@ -105,7 +113,7 @@ const captureSource = String.raw`function capturePrimordials() {
  * and an arming that stopped input holds it until Retest has read what it stopped. `document.open()` erases every
  * listener of the window; the guard notices, counts it, and listens again. `command(json, target)` runs one command.
  */
-const guardSource = String.raw`function createGuard(P) {
+const guardSource = String.raw`function createGuard(P, reportName) {
   const apply = P.apply
   const blank = () => P.create(null)
   const field = (object, name) => (object !== null && typeof object === 'object' && P.hasOwn(object, name) ? object[name] : undefined)
@@ -129,7 +137,8 @@ const guardSource = String.raw`function createGuard(P) {
   const clicking = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'auxclick', 'dblclick', 'contextmenu', 'pointermove', 'mousemove']
   const tapping = ['pointerdown', 'touchstart', 'pointerup', 'touchend', 'touchcancel', 'mousedown', 'mouseup', 'click', 'pointermove', 'mousemove']
   const hovering = ['pointermove', 'mousemove']
-  const listened = ['keydown', 'keypress', 'beforeinput', 'input', 'keyup', 'compositionstart', 'compositionupdate', 'compositionend', 'pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'auxclick', 'dblclick', 'contextmenu', 'touchstart', 'touchend', 'touchcancel', 'pointermove', 'mousemove']
+  const dragging = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'dragstart', 'dragenter', 'dragover', 'drop']
+  const listened = ['change', 'dragstart', 'dragenter', 'dragover', 'drop', 'keydown', 'keypress', 'beforeinput', 'input', 'keyup', 'compositionstart', 'compositionupdate', 'compositionend', 'pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'auxclick', 'dblclick', 'contextmenu', 'touchstart', 'touchend', 'touchcancel', 'pointermove', 'mousemove']
   const fieldTypes = ['text', 'search', 'email', 'url', 'tel', 'password', 'number']
   const idOf = () => apply(P.slice, apply(P.numberToString, P.random(), [36]), [2])
   const documentId = 'd' + idOf() + idOf()
@@ -322,7 +331,63 @@ const guardSource = String.raw`function createGuard(P) {
     }
     if (armed.decides !== null && type === armed.decides) armed.decided = armed.intercepted === null ? 'reached' : 'stopped'
   }
+  // A drag (lane B2): its press must start on the source, and its release, or the drop of an HTML drag, must land on the
+  // target Retest aimed it at. One that would land elsewhere is stopped, so the page hears no drop there. The guard hears
+  // the page begin an HTML drag before any listener of the page can stop its dragstart from going further.
+  const onDrag = (armed, event, type, target) => {
+    if (type === 'dragstart') {
+      armed.dragEvent = event
+      return
+    }
+    // The drag events a page answers on its way to the drop: one at the target is a drag that reached it.
+    if (type === 'dragenter' || type === 'dragover') {
+      if (armed.dropTarget !== null && inside(armed.dropTarget, target)) armed.dragReached = true
+      return
+    }
+    const starts = type === 'pointerdown' || (type === 'mousedown' && !armed.pressOpen)
+    if (starts) {
+      armed.pressOpen = true
+      if (inside(armed.hitTarget, target)) {
+        armed.press = 'reached'
+        armed.pressesReached += 1
+        return
+      }
+      armed.press = 'stopped'
+      armed.pressesStopped += 1
+      stop(event)
+      armed.stopped += 1
+      intercept(armed, type, target)
+      return
+    }
+    if (armed.press === 'stopped') {
+      stop(event)
+      armed.stopped += 1
+      return
+    }
+    // The click a press and its release make goes with them: stopped after a release the guard stopped, let be otherwise.
+    if (type === 'click') {
+      if (armed.partial !== null) {
+        stop(event)
+        armed.stopped += 1
+      }
+      return
+    }
+    // Only the release and the drop land somewhere; the mousedown that follows a pointerdown is the same press.
+    const lands = type === 'pointerup' || type === 'mouseup' || type === 'drop'
+    if (!lands || armed.dropTarget === null) return
+    if (inside(armed.dropTarget, target)) {
+      // An HTML drag reaches its target by its drop; a drag by the mouse alone, or one whose dragstart the page
+      // cancelled, by its release.
+      const html = armed.dragEvent !== null && apply(P.defaultPrevented, armed.dragEvent, []) !== true
+      if (type === 'drop' || !html) armed.dropReached = true
+      return
+    }
+    stop(event)
+    armed.stopped += 1
+    if (armed.partial === null) armed.partial = make([['event', type], ['by', describe(target)]])
+  }
   const onPointer = (armed, event, type, target) => {
+    if (armed.action === 'drag') return onDrag(armed, event, type, target)
     if (has(moves, type)) {
       // A move outside the element's box is not this action's: the pointer on its way, or the page scrolling under it.
       if (!withinBox(armed.element, event)) return
@@ -352,6 +417,8 @@ const guardSource = String.raw`function createGuard(P) {
       return
     }
     if (type === 'click') armed.pressOpen = false
+    // A click a label took passes on to its own control, as the browser's own behaviour for a label (lane B2).
+    if (type === 'click' && armed.press === 'reached' && apply(P.localName, armed.hitTarget, []) === 'label' && apply(P.labelControl, armed.hitTarget, []) === target) return
     if (armed.press === 'stopped') {
       stop(event)
       armed.stopped += 1
@@ -363,11 +430,36 @@ const guardSource = String.raw`function createGuard(P) {
     if (armed.press === null) intercept(armed, type, target)
     else if (armed.partial === null) armed.partial = make([['event', type], ['by', describe(target)]])
   }
+  // A select armed with a report name tells Retest's own process the options it holds at each of its own input and
+  // change events, as one console message under that name, which no page script can know. The message reaches Retest
+  // even when the select's change sends the page on to another document before any read could ask (lane B2).
+  const reportChoice = (armed, type, event) => {
+    // The window and the select itself can both hear one event; it is told once.
+    if (armed.reportedEvent === event) return
+    armed.reportedEvent = event
+    try {
+      if (!isA(armed.element, P.selectPrototype)) return
+      const options = apply(P.selectedOptions, armed.element, [])
+      const count = apply(P.collectionLength, options, [])
+      let labels = '['
+      for (let index = 0; index < count; index += 1) labels += (index === 0 ? '' : ',') + P.stringify(apply(P.optionLabel, apply(P.collectionItem, options, [index]), []))
+      apply(P.consoleDebug, P.consoleObject, [reportName + armed.report + ':' + type + ':' + labels + ']'])
+    } catch (error) {}
+  }
+  // A select inside a shadow root keeps its change event inside that root, where the window never hears it, so a select
+  // armed with a report name is listened to on itself too, always with this one listener, which the browser adds once.
+  const onChoice = (event) => {
+    if (event.isTrusted !== true) return
+    const armed = state.armed
+    if (armed === null || armed.report === null || targetOf(event) !== armed.element) return
+    reportChoice(armed, apply(P.eventType, event, []), event)
+  }
   const onEvent = (event) => {
     if (event.isTrusted !== true) return
     const type = apply(P.eventType, event, [])
     const target = targetOf(event)
     const armed = state.armed
+    if (armed !== null && armed.report !== null && (type === 'input' || type === 'change') && target === armed.element) reportChoice(armed, type, event)
     if (armed === null || !has(armed.events, type)) {
       if (!isTyping(event, type)) return
       stop(event)
@@ -451,7 +543,7 @@ const guardSource = String.raw`function createGuard(P) {
   const arm = (request, target) => {
     keepListening()
     const action = field(request, 'action')
-    const typingAction = action === 'fill' || action === 'press'
+    const typingAction = action === 'fill' || action === 'type' || action === 'press'
     const whole = field(request, 'whole') === true
     const element = whole ? P.document : target
     if (whole ? false : !isElement(element)) return make([['status', 'absent']])
@@ -473,7 +565,12 @@ const guardSource = String.raw`function createGuard(P) {
       whole,
       hitTarget: typingAction || whole ? element : hitTargetOf(element),
       typing: typingAction,
-      events: action === 'click' ? clicking : action === 'tap' ? tapping : action === 'hover' ? hovering : typing,
+      events: action === 'click' ? clicking : action === 'tap' ? tapping : action === 'hover' ? hovering : action === 'drag' ? dragging : typing,
+      action,
+      dropTarget: null,
+      dragEvent: null,
+      dropReached: false,
+      dragReached: false,
       decides: action === 'press' ? 'keydown' : null,
       select: action === 'fill',
       origins,
@@ -491,8 +588,14 @@ const guardSource = String.raw`function createGuard(P) {
       movesStopped: 0,
       stopped: 0,
       erasedAtArm: state.erased,
+      report: typeof field(request, 'report') === 'string' ? field(request, 'report') : null,
+      reportedEvent: null,
     }
     state.armed = armed
+    if (armed.report !== null) {
+      apply(P.addEventListener, element, ['input', onChoice, listenerOptions()])
+      apply(P.addEventListener, element, ['change', onChoice, listenerOptions()])
+    }
     if (typingAction && field(request, 'focus') === true) {
       apply(P.focus, element, [])
       if (action === 'fill') selectAll(element)
@@ -536,6 +639,11 @@ const guardSource = String.raw`function createGuard(P) {
       ['partial', armed.partial],
       ['leaving', armed.leaving === null ? null : field(armed.leaving, 'origin')],
       ['erased', state.erased - armed.erasedAtArm],
+      ['dragStarted', armed.dragEvent !== null && apply(P.defaultPrevented, armed.dragEvent, []) !== true],
+      // A drag whose press went and which reached its target by no drop, release or drag event: a target that left the
+      // page or was covered when the drop came, or an HTML drag the browser carried no further. A target that heard the
+      // drag and took no drop is the page's answer, not a miss.
+      ['dropMissed', armed.dropTarget !== null && armed.press === 'reached' && !armed.dropReached && !armed.dragReached],
       ['focus', describe(deepActive())],
       ['strays', strayAnswer()],
     ])
@@ -558,12 +666,20 @@ const guardSource = String.raw`function createGuard(P) {
     }
     return make([['status', 'ready']])
   }
+  // A drag's target, named by a query of its own once the drag is armed in this document.
+  const aim = (target) => {
+    const armed = state.armed
+    if (armed === null || armed.action !== 'drag' || !isElement(target)) return make([['status', 'absent']])
+    armed.dropTarget = target
+    return make([['status', 'ready']])
+  }
   const command = (json, target) => {
     const request = P.parse(json)
     const op = field(request, 'op')
     let result
     if (op === 'arm') result = arm(request, target)
     else if (op === 'ready') result = ready(request)
+    else if (op === 'aim') result = aim(target)
     else if (op === 'verdict') result = verdict(request)
     else if (op === 'stray') result = make([['status', 'stray'], ['documentId', documentId], ['strays', strayAnswer()]])
     else if (op === 'disarm') {
@@ -584,7 +700,7 @@ export function guardInitSource(names: BridgeNames): string {
   const capture = ${captureSource}
   const createGuard = ${guardSource}
   const P = capture()
-  const guard = createGuard(P)
+  const guard = createGuard(P, ${JSON.stringify(names.report)})
   const options = P.create(null)
   options.capture = true
   const onRequest = (event) => {
