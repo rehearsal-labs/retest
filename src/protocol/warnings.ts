@@ -34,10 +34,10 @@ export const testWarningSchema: Schema<TestWarning> = s.object({
 export type MustCheckReason = 'no_checks' | 'page_not_checked'
 
 /** The rule a test that proved nothing breaks. */
-export const mustCheckRule = trustRules.R2.id
+export const mustCheckRule: 'R2' = trustRules.R2.id
 
 /** The rule's name, as the first line of its warning says it after the id. */
-export const mustCheckName = trustRules.R2.name
+export const mustCheckName: string = trustRules.R2.name
 
 const reasonSentences: Readonly<Record<MustCheckReason, string>> = {
   no_checks: 'There are no checks in this test.',

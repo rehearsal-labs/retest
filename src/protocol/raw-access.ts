@@ -24,7 +24,7 @@ export function rawAccessHas<const What extends string>(what: What): RawAccessHa
 }
 
 /** The rule a secret in a test with raw access would break, as `details.rule` names it. */
-export const rawSecretRule = trustRules.R1.id
+export const rawSecretRule: 'R1' = trustRules.R1.id
 
 /**
  * The refusal of a secret, an inbox's code or a link that carries a token, in a test with raw Playwright access: such a

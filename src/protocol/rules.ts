@@ -12,10 +12,10 @@ export const ruleIds = ['R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'R7', 'R8', 'R9'] as
 export type RuleId = (typeof ruleIds)[number]
 
 /** One trust rule: its id, its name as the first line of a refusal says it, and the wrong result it stops, in one sentence. */
-export type TrustRule = { readonly id: RuleId; readonly name: string; readonly guards: string }
+export type TrustRule<Id extends RuleId = RuleId> = { readonly id: Id; readonly name: string; readonly guards: string }
 
 /** The nine trust rules, by id. */
-export const trustRules: Readonly<Record<RuleId, TrustRule>> = {
+export const trustRules: { readonly [Id in RuleId]: TrustRule<Id> } = {
   R1: { id: 'R1', name: 'secret-stays-out', guards: "A secret's value never reaches the test's code, a log, a report or a picture Retest writes." },
   R2: { id: 'R2', name: 'must-check', guards: 'A test that checked nothing on the page is never a clean pass.' },
   R3: { id: 'R3', name: 'no-model-decides', guards: 'A model never acts on the page and never passes a test.' },
