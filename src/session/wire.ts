@@ -54,6 +54,13 @@ export type RunArgs = { file: string; line?: number; row?: number; targets?: str
 export type TraceArgs = { run: string }
 
 /**
+ * Ending the project's holder: `why` is `run` when a plain `retest run` of the project ends it, so that the run never
+ * reuses an app server a session holds; the holder's sessions then end as `run`. Absent: a run that keeps its screen
+ * ends it to run in a holder of its own, and they end as `stopped`.
+ */
+export type EndArgs = { why?: 'run' }
+
+/**
  * A look at a session's screen: the session, or the only one open; and `in`, one part of the page to look inside,
  * written as a line of the look names it, such as `region "Cookies"`.
  */
@@ -64,7 +71,8 @@ export type TryArgs = { session?: string; line: string }
 
 /** One call and its arguments. */
 export type SessionCall =
-  | { readonly call: 'hello' | 'list' | 'end'; readonly args: Readonly<Record<string, never>> }
+  | { readonly call: 'hello' | 'list'; readonly args: Readonly<Record<string, never>> }
+  | { readonly call: 'end'; readonly args: EndArgs }
   | { readonly call: 'open'; readonly args: OpenArgs }
   | { readonly call: 'close'; readonly args: CloseArgs }
   | { readonly call: 'run'; readonly args: RunArgs }
@@ -93,9 +101,9 @@ export type HolderFacts = { pid: number; startedAt: string; retest: string; proj
 export type BrowserFacts = { product: string; version: string; processIds: number[] }
 
 /** How a session ended, as `AgentSession` says it. */
-export type EndingKind = 'ended' | 'held_too_long' | 'caller_silent' | 'stopped' | 'lost'
+export type EndingKind = 'ended' | 'held_too_long' | 'caller_silent' | 'stopped' | 'lost' | 'run'
 
-export const endingKinds: readonly EndingKind[] = ['ended', 'held_too_long', 'caller_silent', 'stopped', 'lost']
+export const endingKinds: readonly EndingKind[] = ['ended', 'held_too_long', 'caller_silent', 'stopped', 'lost', 'run']
 
 /** Where a kept screen came from: the run folder of the run that kept it, and the file and line of its test's failure. */
 export type KeptFrom = { runFolder: string; file: string; line: number }
@@ -122,7 +130,7 @@ export type SessionFacts = {
 export type EndedSession = { id: string; app: string; ending: EndingKind; message?: string }
 
 /** Why a holder ended. */
-export type HolderEndReason = 'last-session-ended' | 'idle' | 'empty' | 'stopped' | 'failed'
+export type HolderEndReason = 'last-session-ended' | 'idle' | 'empty' | 'stopped' | 'failed' | 'run'
 
 /** What a client found of the holder before, when none answered: one that died, or one that ended on its own. */
 export type LastHolder =
@@ -225,7 +233,7 @@ export type TryAnswer = {
 }
 
 const engines = ['chromium', 'firefox', 'webkit'] as const
-const endingSchema = s.enum(['ended', 'held_too_long', 'caller_silent', 'stopped', 'lost'])
+const endingSchema = s.enum(['ended', 'held_too_long', 'caller_silent', 'stopped', 'lost', 'run'])
 
 export const holderFactsSchema: Schema<HolderFacts> = s.object({
   pid: s.number({ integer: true, min: 1 }),
@@ -258,7 +266,7 @@ export const endedSessionSchema: Schema<EndedSession> = s.object({ id: s.string(
 
 export const lastHolderSchema: Schema<LastHolder> = s.discriminatedUnion('kind', [
   s.object({ kind: s.literal('died'), pid: s.number({ integer: true, min: 1 }), startedAt: s.string() }),
-  s.object({ kind: s.literal('ended'), endedAt: s.string(), why: s.enum(['last-session-ended', 'idle', 'empty', 'stopped', 'failed']), sessions: s.array(endedSessionSchema) }),
+  s.object({ kind: s.literal('ended'), endedAt: s.string(), why: s.enum(['last-session-ended', 'idle', 'empty', 'stopped', 'failed', 'run']), sessions: s.array(endedSessionSchema) }),
 ])
 
 export const openAnswerSchema: Schema<OpenAnswer> = s.object({ session: sessionFactsSchema, withheld: s.array(s.string()), holder: holderFactsSchema })
@@ -478,7 +486,14 @@ export function isCallName(name: string): name is CallName {
 }
 
 function readCall(call: CallName, args: Record<string, unknown>): { ok: true; call: SessionCall } | { ok: false; problems: string[] } {
-  if (call === 'hello' || call === 'list' || call === 'end') {
+  if (call === 'end') {
+    const keys = Object.keys(args).filter((key) => key !== 'why')
+    if (keys.length > 0) return { ok: false, problems: keys.map((key) => `args.${key}: end takes only why`) }
+    const why = args['why']
+    if (why === undefined) return { ok: true, call: { call, args: {} } }
+    return why === 'run' ? { ok: true, call: { call, args: { why } } } : { ok: false, problems: ["args.why: expected 'run'"] }
+  }
+  if (call === 'hello' || call === 'list') {
     const keys = Object.keys(args)
     return keys.length === 0 ? { ok: true, call: { call, args: {} } } : { ok: false, problems: keys.map((key) => `args.${key}: ${call} takes no arguments`) }
   }

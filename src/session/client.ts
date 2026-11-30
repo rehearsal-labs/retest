@@ -2,7 +2,7 @@ import type { ChildProcess } from 'node:child_process'
 import type { Failure } from '../protocol/failures.ts'
 import type { Exchanged } from './exchange.ts'
 import type { HolderPlace } from './place.ts'
-import type { CallContext, HolderStartMessage, LastHolder, ListAnswer, SessionCall, SessionReply } from './wire.ts'
+import type { CallContext, EndArgs, HolderStartMessage, LastHolder, ListAnswer, SessionCall, SessionReply } from './wire.ts'
 import { fork } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { extname } from 'node:path'
@@ -139,9 +139,26 @@ export class SessionClient {
     return { ok: false, failure: refusal('setup_failed', `The session holder started, and nothing answers at ${place.address}.`, 'holder-start'), ...last }
   }
 
+  /**
+   * Ends the project's holder before a plain `retest run`, when one runs, so that the run never reuses an app server a
+   * session holds: the holder closes every session and screen and every server it started, and its sessions end as
+   * `run`, which a later call naming one of them reads. Starts no holder. Never throws.
+   */
+  async endForRun(): Promise<{ readonly ok: true } | { readonly ok: false; readonly failure: Failure }> {
+    let found: { readonly config: string; readonly project: string }
+    try {
+      found = configOf(this.#options.config)
+    } catch (error) {
+      return { ok: false, failure: refusal('usage', `Retest could not read the config ${this.#options.config}: ${errorMessage(error)}`, 'bad-request') }
+    }
+    const place = this.#options.place ?? holderPlace(found.project)
+    const ended = await this.#endHolder(place, found.config, this.#options.signal, { why: 'run' })
+    return ended.ok ? { ok: true } : ended
+  }
+
   // Ends the project's holder, if one answers, and waits until it has left its place; says what became of it.
-  async #endHolder(place: HolderPlace, config: string, signal: AbortSignal | undefined): Promise<{ readonly ok: true; readonly lastHolder?: LastHolder } | { readonly ok: false; readonly failure: Failure }> {
-    const asked = await this.#exchange(place, config, { call: 'end', args: {} }, signal)
+  async #endHolder(place: HolderPlace, config: string, signal: AbortSignal | undefined, args: EndArgs = {}): Promise<{ readonly ok: true; readonly lastHolder?: LastHolder } | { readonly ok: false; readonly failure: Failure }> {
+    const asked = await this.#exchange(place, config, { call: 'end', args }, signal)
     if (asked.kind === 'stopped') return stopped()
     if (asked.kind === 'absent' || asked.kind === 'cut') {
       // Nothing listens, or the connection was cut: a holder that is ending has stopped listening and closes its

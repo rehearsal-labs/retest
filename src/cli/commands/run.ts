@@ -99,6 +99,7 @@ export const runCommand: Command = {
     const parsed = parseArguments(options, args)
     if (parsed.flag('keep')) return runKept(args, dependencies, connectClient)
     const plan = await planRun(parsed, dependencies)
+    if (plan.options.apps.kind === 'config') await endProjectHolder(plan.options.apps.config.file, dependencies)
     const { reporter, onOutput } = await createReporter(plan.reporter, plan.runFolder, dependencies)
     const watched = watchRunEnd(reporter)
     const runOptions = { ...plan.options, ...(onOutput === undefined ? {} : { onOutput }) }
@@ -270,6 +271,14 @@ async function createReporter(name: ReporterName, runFolder: string, dependencie
 // `retest run <file>[:line] --keep`: one call to the session holder, which runs the test with every rule a run has and
 // keeps the screen of a test that fails. The command reads its arguments, makes the call, prints the answer, and exits
 // with the run's own code. Everything else is the holder's.
+
+// A plain run never reuses an app server a session holds: the project's session holder, when one runs, ends first, and
+// the client says so to a later call naming one of its sessions. The client loads only for a run of a config.
+async function endProjectHolder(config: string, dependencies: CliDependencies): Promise<void> {
+  const { SessionClient } = await import('../../session/client.ts')
+  const ended = await new SessionClient({ config, env: dependencies.env, signal: dependencies.signal }).endForRun()
+  if (!ended.ok) throw new CliError(ended.failure.message)
+}
 
 // The client loads only when a run keeps its screen.
 const connectClient: ConnectSession = async (clientOptions) => new (await import('../../session/client.ts')).SessionClient(clientOptions)

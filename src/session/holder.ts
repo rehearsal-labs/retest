@@ -7,6 +7,7 @@ import type { Failure } from '../protocol/failures.ts'
 import type { RunResult } from '../protocol/result.ts'
 import type { Timeouts } from '../protocol/timeouts.ts'
 import type { ShortTrace, TraceScreen } from '../reporters/trace.ts'
+import type { AppServerHandle } from '../runner/app-server.ts'
 import type { ResolvedSecret } from '../runner/contract.ts'
 import type { HeldPage, KeptRun } from '../runner/held-page.ts'
 import type { LinePage } from '../runner/run-line.ts'
@@ -14,14 +15,17 @@ import type { LookScreen } from './look.ts'
 import type { PlannedRun, RunTest } from './run-call.ts'
 import type { HolderSettings } from './settings.ts'
 import type { FindTarget, HostTargets } from './targets.ts'
-import type { CallAnswer, CallContext, CloseAnswer, CloseArgs, EndAnswer, EndedSession, EndingKind, HelloAnswer, HolderEndReason, HolderFacts, KeptFrom, ListAnswer, LookArgs, OpenAnswer, OpenArgs, RunAnswer, RunArgs, SessionFacts, SessionRequest, TryArgs } from './wire.ts'
+import type { CallAnswer, CallContext, CloseAnswer, CloseArgs, EndAnswer, EndArgs, EndedSession, EndingKind, HelloAnswer, HolderEndReason, HolderFacts, KeptFrom, ListAnswer, LookArgs, OpenAnswer, OpenArgs, RunAnswer, RunArgs, SessionFacts, SessionRequest, TryArgs } from './wire.ts'
+import { join } from 'node:path'
 import { AgentHost, AgentHostError } from '../agent/host.ts'
+import { closeGraceMs } from '../browser/contract.ts'
 import { judgeVariables } from '../evaluation/judges.ts'
 import { errorMessage, failure, failureSchema } from '../protocol/failures.ts'
 import { parse } from '../protocol/schema.ts'
 import { defaultTimeouts, mergeTimeouts } from '../protocol/timeouts.ts'
 import { readOrigin } from '../protocol/url.ts'
 import { shortTrace } from '../reporters/trace.ts'
+import { AppServerError, startAppServer } from '../runner/app-server.ts'
 import { Redactor } from '../runner/redactor.ts'
 import { resolveSecrets, SecretFiller, secretVariables } from '../runner/secrets.ts'
 import { SessionBudget } from '../runner/sessions.ts'
@@ -178,6 +182,10 @@ export class SessionHolder {
   readonly #now: () => Date
   readonly #sessions = new Map<string, HeldSession>()
   readonly #kept = new Map<string, KeptScreen>()
+  // The app servers the holder started for opened sessions, by app, stopped when the holder ends.
+  readonly #servers = new Map<string, AppServerHandle>()
+  // How the holder's sessions end when it stops: `run` when a plain run of the project ended it.
+  #stoppedAs: EndingKind = 'stopped'
   readonly #clocks = new WeakMap<KeptScreen, ScreenClock>()
   readonly #releases = new Set<Promise<unknown>>()
   readonly #endings: EndedSession[] = []
@@ -244,7 +252,7 @@ export class SessionHolder {
    */
   async answer(request: SessionRequest, signal?: AbortSignal): Promise<CallAnswer> {
     // Any caller may end the holder, of any version: ending it is how a run gets a holder of its own command.
-    if (request.call === 'end') return this.#end()
+    if (request.call === 'end') return this.#end(request.args)
     if (this.#stopping !== undefined) return { ok: false, failure: refusal('interrupted', 'The session holder is ending, so it took no new call.', 'holder-ending') }
     if (request.call === 'hello') {
       const answer: HelloAnswer = { holder: this.facts() }
@@ -311,6 +319,10 @@ export class SessionHolder {
       if (!closed.ok) problem = closed.failure.message
     }
     for (const held of [...this.#sessions.values()]) this.#forget(held, held.session.ending?.kind ?? 'stopped', held.session.ending?.reason?.message)
+    const servers = await Promise.allSettled([...this.#servers.values()].map((server) => server.stop(closeGraceMs)))
+    this.#servers.clear()
+    const unstopped = servers.flatMap((each) => (each.status === 'rejected' ? [errorMessage(each.reason)] : []))
+    if (unstopped.length > 0) problem = [problem, ...unstopped].filter((each) => each !== undefined).join(' ')
     const ending: HolderEnding = { endedAt: this.#now().toISOString(), why, sessions: [...this.#endings], ...(problem === undefined ? {} : { problem }) }
     this.#ended.resolve(ending)
     return ending
@@ -324,6 +336,8 @@ export class SessionHolder {
     if (full !== undefined) return { ok: false, failure: full }
     const chosen = chooseTarget(bound.loaded, bound.targets, args)
     if (!chosen.ok) return chosen
+    const served = await this.#serve(bound, chosen.app)
+    if (served !== undefined) return { ok: false, failure: served }
     const starter = this.#options.starter !== undefined && request.starter === this.#options.starter
     const opened = await bound.host.open({
       owner,
@@ -370,6 +384,22 @@ export class SessionHolder {
     return { ok: true, answer }
   }
 
+  // The app's server, made ready as a run makes it before its first page: started from the config's `start` when nothing
+  // answers at its address yet, and found when something does. A server the holder started stays until the holder
+  // ends, for every session of the app; a plain run of the project ends the holder first, so no run reuses it.
+  async #serve(bound: Bound, appName: string): Promise<Failure | undefined> {
+    const app = bound.loaded.apps.get(appName)
+    if (app?.start === undefined || this.#servers.has(appName)) return undefined
+    const hidden = [...secretVariables(bound.loaded.secrets), ...judgeVariables(bound.loaded.evaluation), startVariable]
+    try {
+      const server = await startAppServer({ name: appName, start: app.start, logFile: join(this.#options.dependencies.logFolder, `server-${appName}.log`), hiddenVariables: hidden }, app.start.timeoutMs ?? bound.timeouts.setup)
+      if (server.status === 'started') this.#servers.set(appName, server)
+      return undefined
+    } catch (error) {
+      return error instanceof AppServerError ? error.failure : failure('setup_failed', `The server for ${appName} could not start: ${errorMessage(error)}`)
+    }
+  }
+
   async #close(args: CloseArgs): Promise<CallAnswer> {
     const which = this.#which(args.session)
     if (!which.ok) return which
@@ -400,8 +430,9 @@ export class SessionHolder {
 
   // Ends the holder at a caller's asking, and answers once it has: every run stopped, every screen and session closed,
   // every browser it launched closed.
-  async #end(): Promise<CallAnswer> {
-    const ending = await this.stop('stopped')
+  async #end(args: EndArgs): Promise<CallAnswer> {
+    if (args.why === 'run' && this.#stopping === undefined) this.#stoppedAs = 'run'
+    const ending = await this.stop(args.why === 'run' ? 'run' : 'stopped')
     const answer: EndAnswer = { pid: this.pid, sessions: [...ending.sessions] }
     return { ok: true, answer }
   }
@@ -521,7 +552,8 @@ export class SessionHolder {
   // A kept screen that ends, however it ends, leaves the holder, is remembered with how it ended, and its page is
   // released: its context, its browser and its app's server closed, its sessions given back. Answers with what went
   // wrong closing it. The holder may end once the release is done.
-  #endKept(screen: KeptScreen, ending: EndingKind, message?: string): Promise<readonly Failure[]> {
+  #endKept(screen: KeptScreen, given: EndingKind, message?: string): Promise<readonly Failure[]> {
+    const ending = given === 'stopped' ? this.#stoppedAs : given
     const clock = this.#clocks.get(screen)
     if (this.#kept.get(screen.id) !== screen || clock === undefined) return clock?.released ?? Promise.resolve([])
     this.#kept.delete(screen.id)
@@ -743,8 +775,9 @@ export class SessionHolder {
   }
 
   // A session that ended, however it ended, leaves the holder and is remembered with how it ended.
-  #forget(held: HeldSession, ending: EndingKind, message: string | undefined): void {
+  #forget(held: HeldSession, given: EndingKind, message: string | undefined): void {
     if (this.#sessions.get(held.id) !== held) return
+    const ending = given === 'stopped' ? this.#stoppedAs : given
     this.#sessions.delete(held.id)
     held.watch.stop()
     this.#remember({ id: held.id, app: held.app, ending, ...(message === undefined || ending === 'ended' ? {} : { message }) })
