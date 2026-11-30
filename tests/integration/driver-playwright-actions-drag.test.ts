@@ -11,7 +11,7 @@ import { drivenByPlaywright } from './engines.ts'
 // Retest lets the drag go with a time of its own, cancels it, and stops its release, so neither zone takes a drop, the
 // drag ends outcome_unknown, and the page takes input again.
 
-const skip = drivenByPlaywright() ? false : 'the drag is the Playwright driver's; run with RETEST_DRIVER=playwright'
+const skip = drivenByPlaywright() ? false : 'this drag runs on the Playwright driver; run with RETEST_DRIVER=playwright'
 const browser = sharedBrowser()
 
 const board = `<!doctype html><meta charset="utf-8"><body>
