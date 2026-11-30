@@ -27,6 +27,10 @@ const pages: Record<string, string> = {
   '/signed': `<!doctype html><title>Sign in</title>${field}`,
   '/opener-with-widget': '<!doctype html><title>Opener</title><button onclick="window.open(\'/signed\')">Sign in</button><iframe src="/widget"></iframe>',
   '/b': '<!doctype html><title>B</title><p>Server B</p>',
+  // A page with a field that opens a helper of its own site; the test makes the helper up with a route of the context.
+  '/with-helper': `<!doctype html><title>With a helper</title>${field}<button onclick="window.open('/helper')">Help</button>`,
+  // A page that opens two windows by name: the one with the field, and a helper the test makes up.
+  '/hub': '<!doctype html><title>Hub</title><button onclick="window.open(\'/signed\', \'field\')">Sign in</button><button onclick="window.open(\'/maker\', \'maker\')">Maker</button>',
   // The frame is on the same server under another name, so it is of another site.
   '/scripted': `<!doctype html><title>Scripted</title><p data-testid="ran">Waiting</p>${field}<script>document.write('<iframe src="' + location.href.replace('127.0.0.1', 'localhost').replace('/scripted', '/cross') + '"></iframe>')</script><script src="/app.js"></script>`,
 }
@@ -83,6 +87,34 @@ test('a page a route served, gone back to after the route went', async ({ page }
   await page.getByLabel('Password').fill(secret('password'))
 })
 
+test('a made-up page the field\'s page opened', async ({ page }) => {
+  await page.context().route('**/helper', { contentType: 'text/html', body: '<!doctype html><title>Helper</title><p>Helper</p>' })
+  await page.goto('/with-helper')
+  const helper = await page.popup(() => page.getByRole('button', { name: 'Help' }).click())
+  await expect(helper.getByText('Helper')).toBeVisible()
+  await page.getByLabel('Password').fill(secret('password'))
+})
+
+test('a made-up page opened beside the field\'s page, which can reach it by name', async ({ page }) => {
+  await page.context().route('**/maker', { contentType: 'text/html', body: '<!doctype html><title>Maker</title><p>Maker</p>' })
+  await page.goto('/hub')
+  const signIn = await page.popup(() => page.getByRole('button', { name: 'Sign in' }).click())
+  const maker = await page.popup(() => page.getByRole('button', { name: 'Maker' }).click())
+  await expect(maker.getByText('Maker')).toBeVisible()
+  await expect(signIn.getByLabel('Password')).toBeVisible()
+  await signIn.getByLabel('Password').fill(secret('password'))
+})
+
+test('a made-up page the field\'s page opened, closed before the secret', async ({ page }) => {
+  await page.context().route('**/helper', { contentType: 'text/html', body: '<!doctype html><title>Helper</title><p>Helper</p>' })
+  await page.goto('/with-helper')
+  const helper = await page.popup(() => page.getByRole('button', { name: 'Help' }).click())
+  await expect(helper.getByText('Helper')).toBeVisible()
+  await helper.close()
+  await page.getByLabel('Password').fill(secret('password'))
+  await expect(page.getByLabel('Password')).toHaveValue('{{password}}')
+})
+
 test('a real page with a made-up script and a made-up frame of another site', async ({ page }) => {
   await page.route('**/app.js', { contentType: 'text/javascript', body: "document.querySelector('[data-testid=ran]').textContent = 'Ran'" })
   await page.route('**/cross', { contentType: 'text/html', body: '<!doctype html><p>Cross</p>' })
@@ -100,7 +132,9 @@ const refused: Readonly<Record<string, RegExp>> = {
   'a page from the server opened by a page with a made-up frame of its own site': /a document of the page that opened this one, at http:\/\/127\.0\.0\.1:\d+\/widget, which can read the field, shows a made-up response/,
   "a made-up frame of the page's own site beside a real field": /a frame of the page at http:\/\/127\.0\.0\.1:\d+\/widget, which can read the field, shows a made-up response/,
   'a field inside a made-up frame': /the frame the field is in shows a made-up response/,
-  'a page a route served, gone back to after the route went': /a made-up response answered http:\/\/127\.0\.0\.1:\d+\/a earlier in this test/,
+  'a page a route served, gone back to after the route went': /a made-up response answered http:\/\/127\.0\.0\.1:\d+\/a earlier in this test.* Type the secret in a test that does not make up http:\/\/127\.0\.0\.1:\d+\/a\.$/,
+  "a made-up page the field's page opened": /a page this one opened, at http:\/\/127\.0\.0\.1:\d+\/helper, which can read the field, shows a made-up response/,
+  "a made-up page opened beside the field's page, which can reach it by name": /another page opened from the same pages as this one, at http:\/\/127\.0\.0\.1:\d+\/maker, which can read the field, shows a made-up response/,
 }
 
 // Every form a value could be written in, and every run of ten characters of it.
@@ -161,6 +195,10 @@ for (const engine of engines) {
         assert.match(message, /^Retest did not type the secret "password": the page has not opened a web address yet/)
       }
       t.diagnostic(`${engine}: the popup a made-up page wrote: ${message}`)
+    })
+    await t.test("a made-up page the field's page opened takes nothing once it is closed", () => {
+      const result = testNamed(run, "a made-up page the field's page opened, closed before the secret")
+      assert.equal(result.status, 'passed', result.failure?.message)
     })
     await t.test('a real page with a made-up script and a made-up frame of another site takes the secret', () => {
       const result = testNamed(run, 'a real page with a made-up script and a made-up frame of another site')

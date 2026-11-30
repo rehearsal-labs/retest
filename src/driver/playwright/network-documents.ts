@@ -24,8 +24,11 @@ export type MadeUpReader = {
   readonly frame: Frame
   /** The document's address, as its frame has it. */
   readonly url: string
-  /** Whose document it is: the field's own, another frame's of the page, or one of a page along its chain of openers. */
-  readonly whose: 'field' | 'frame' | 'opener'
+  /**
+   * Whose document it is: the field's own, another frame's of the field's page, one of a page along its chain of
+   * openers, one of a page it opened or that one of those opened, or one of another page opened from the same pages.
+   */
+  readonly whose: 'field' | 'frame' | 'opener' | 'opened' | 'related'
   /** The pattern of the route that served it, when a route did. */
   readonly route?: string
   /** Why Retest cannot tell it from a made-up document, when it cannot. */
@@ -128,8 +131,11 @@ export class ContextDocuments {
 
   /**
    * The first document that can read a field in the frame `field` of `page` and that a made-up response served, or that
-   * Retest cannot tell from one; undefined when there is none, and always in a context that never had a route. With no
-   * frame for the field its origin is unknown, and every document of the pages counts.
+   * Retest cannot tell from one; undefined when there is none, and always in a context that never had a route. The
+   * documents that can read it are those of the field's origin in every page that shares the field's page's group of
+   * windows (D117, D136): the page itself, the pages along its chain of openers, the pages it opened and theirs, and the
+   * other pages opened from the same pages, any of which can reach it through `window.opener` or by its name. With no
+   * frame for the field its origin is unknown, and every document of those pages counts.
    */
   async readerOf(page: Page, field: Frame | undefined): Promise<MadeUpReader | undefined> {
     if (!this.#routed) return undefined
@@ -139,20 +145,14 @@ export class ContextDocuments {
       if (own !== undefined) return own
     }
     const origin = field === undefined ? undefined : await this.#originOf(field)
-    const seen = new Set<Page>()
-    let current: Page | null = page
-    let whose: 'frame' | 'opener' = 'frame'
-    while (current !== null && !seen.has(current)) {
-      seen.add(current)
-      for (const frame of current.frames()) {
+    for (const { member, whose } of await groupOf(page)) {
+      for (const frame of member.frames()) {
         if (frame === field) continue
         const other = await this.#originOf(frame)
         if (origin !== undefined && other !== undefined && other !== origin) continue
-        const madeUp = await this.#madeUp(frame, current, whose)
+        const madeUp = await this.#madeUp(frame, member, whose)
         if (madeUp !== undefined) return madeUp
       }
-      current = await current.opener()
-      whose = 'opener'
     }
     return undefined
   }
@@ -297,6 +297,48 @@ function inherited(url: string, writer: Standing | undefined): Standing {
   if (writer === undefined) return { url }
   const untold = writer.untold === true || writer.waiting !== undefined
   return { url, ...(writer.route === undefined ? {} : { route: writer.route }), ...(untold ? { untold: true as const } : {}) }
+}
+
+/**
+ * The pages of `page`'s browser context that share its group of windows, as far as Playwright tells it, and how each
+ * stands to it: `page` itself first, then the pages along its chain of openers, the pages it opened and theirs, and the
+ * other pages opened from the same pages. Playwright names each page's opener while it is open, so a page whose opener
+ * has closed starts a group of its own here, though the browser may still let the two reach each other by name.
+ */
+export async function groupOf(page: Page): Promise<readonly { readonly member: Page; readonly whose: 'frame' | 'opener' | 'opened' | 'related' }[]> {
+  const pages = page.context().pages()
+  const openers = new Map<Page, Page>()
+  for (const each of pages) {
+    const opener = await each.opener()
+    if (opener !== null && pages.includes(opener)) openers.set(each, opener)
+  }
+  const chain: Page[] = []
+  for (let current = openers.get(page); current !== undefined && current !== page && !chain.includes(current); current = openers.get(current)) chain.push(current)
+  const rootOf = (each: Page): Page => {
+    const seen = new Set<Page>([each])
+    let current = each
+    for (let opener = openers.get(current); opener !== undefined && !seen.has(opener); opener = openers.get(current)) {
+      seen.add(opener)
+      current = opener
+    }
+    return current
+  }
+  const below = (each: Page): boolean => {
+    const seen = new Set<Page>()
+    for (let opener = openers.get(each); opener !== undefined && !seen.has(opener); opener = openers.get(opener)) {
+      if (opener === page) return true
+      seen.add(opener)
+    }
+    return false
+  }
+  const root = rootOf(page)
+  const rest = pages.filter((each) => each !== page && !chain.includes(each) && rootOf(each) === root)
+  return [
+    { member: page, whose: 'frame' },
+    ...chain.map((member) => ({ member, whose: 'opener' as const })),
+    ...rest.filter(below).map((member) => ({ member, whose: 'opened' as const })),
+    ...rest.filter((each) => !below(each)).map((member) => ({ member, whose: 'related' as const })),
+  ]
 }
 
 /** The frame that made a request, or undefined for a service worker's request or a navigation whose frame Playwright cannot name yet. */

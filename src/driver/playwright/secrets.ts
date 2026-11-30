@@ -107,7 +107,7 @@ async function madeUpRefusal(session: PageSession, command: ResolvedFill, field:
   const shown = shownOf(command.secret)
   return {
     class: 'not_actionable',
-    message: `Could not fill ${describeLocator(command.locator)} with ${shown}: ${readerReason(reader)}, and Retest never types ${shown} ${reader.whose === 'field' ? 'into one' : 'where a made-up response can read it'}. Retest did not type it.`,
+    message: `Could not fill ${describeLocator(command.locator)} with ${shown}: ${readerReason(reader)}, and Retest never types ${shown} ${reader.whose === 'field' ? 'into one' : 'where a made-up response can read it'}. Retest did not type it.${readerAdvice(reader)}`,
     details: { rule: 'R1', madeUp: true, inputSent: false },
   }
 }
@@ -132,14 +132,28 @@ async function fieldFrame(session: PageSession, recipe: LocatorRecipe, field: Lo
 
 // Why a made-up document can read the field, in words: which document, and what made it so.
 function readerReason(reader: MadeUpReader): string {
-  const parsed = URL.parse(reader.url)
-  const address = parsed === null || parsed.origin === 'null' ? reader.url : originAndPath(parsed)
-  const whose = reader.whose === 'field'
-    ? reader.frame.parentFrame() === null ? 'the page' : 'the frame the field is in'
-    : reader.whose === 'frame' ? `a frame of the page at ${address}, which can read the field,` : `a document of the page that opened this one, at ${address}, which can read the field,`
+  const address = addressOf(reader)
+  const readsIt = `at ${address}, which can read the field,`
+  const whose = {
+    field: reader.frame.parentFrame() === null ? 'the page' : 'the frame the field is in',
+    frame: `a frame of the page ${readsIt}`,
+    opener: `a document of the page that opened this one, ${readsIt}`,
+    opened: `a page this one opened, ${readsIt}`,
+    related: `another page opened from the same pages as this one, ${readsIt}`,
+  }[reader.whose]
   if (reader.untold === 'served-before') return `a made-up response answered ${address} earlier in this test, and the browser can show it again from its cache, so Retest cannot tell whether ${whose} shows one`
   if (reader.untold === 'unanswered') return `Retest saw no answer for the document ${whose} shows, so it cannot tell whether it is a made-up response`
   return `${whose} shows a made-up response`
+}
+
+// What to do about a refusal Retest cannot lift by itself: a page at an address the test made up earlier.
+function readerAdvice(reader: MadeUpReader): string {
+  return reader.untold === 'served-before' ? ` Type the secret in a test that does not make up ${addressOf(reader)}.` : ''
+}
+
+function addressOf(reader: MadeUpReader): string {
+  const parsed = URL.parse(reader.url)
+  return parsed === null || parsed.origin === 'null' ? reader.url : originAndPath(parsed)
 }
 
 // How a fill names what it types: a secret by its placeholder, anything else as the text.
