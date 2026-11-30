@@ -2,6 +2,7 @@ import type * as PlaywrightLibrary from 'playwright'
 import './dom-names.ts'
 import { LaunchError } from '../../browser/contract.ts'
 import { errorMessage } from '../../protocol/failures.ts'
+import { registerActionEngine } from './actions-world.ts'
 import { lookEngineName, lookEngineSource } from './finders-engine.ts'
 
 // The one door to the `playwright` library. Every file of the driver takes Playwright's types from here, and only
@@ -40,6 +41,9 @@ async function load(): Promise<Playwright> {
     loading = undefined
     throw new LaunchError(`RETEST_DRIVER=playwright needs the playwright package, release ${playwrightVersion}, and it could not be loaded: ${errorMessage(error)}. Install it with npm install playwright@${playwrightVersion}.`, { cause: error })
   }
+  // The actions lane's selector engine, which Playwright gives a document only when registered before it first
+  // queries it, so before any page opens (actions-world.ts).
+  await registerActionEngine(library)
   // Every look runs in Playwright's own world through Retest's look engine (finders-engine.ts), which each context of
   // each browser must know from its first page on, so it is registered once, before any browser starts.
   try {

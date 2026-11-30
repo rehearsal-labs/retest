@@ -17,12 +17,12 @@ Eight lanes fill the driver at once. Each lane changes its own file and nothing 
 | File | Lane | What it answers |
 | --- | --- | --- |
 | `finders.ts`, `finders-*.ts` | B1 looks and finders | How a recipe's step becomes a Playwright finder (`stepFinder`), frames (`frameScope`, `enterFrames`), shadow roots, whole-text matching (R9), the looks: `observe`, `observePage`, `readLook`, the look engine (`finders-engine.ts`), the change count a look waits on (`waitAfter`), and element identity (`readElements`, `dispatchPinned`). |
-| `actions.ts` | B2 actions | `click`, `fill` of plain text, and every other action: `tap`, `hover`, `press`, `select`, `check`, `uncheck`, `scroll`, `setInputFiles`, `dragTo`. The look for one match before an action (`awaitOneMatch`). |
+| `actions.ts` | B2 actions | `click`, `tap`, `hover`, `fill` of plain text, `check` and `uncheck`, the look for one match before an action (`awaitOneMatch`), and the hand-over every action shares (`deliver`). Beside it: `actions-keys.ts` (`press`, `select`), `actions-scroll.ts`, `actions-drag.ts`, `actions-files.ts` (`setInputFiles`), `actions-failures.ts` (the failures' words), and `actions-world.ts` (reads apart from the page's scripts). |
 | `page-events.ts` | B3 what the page opens | `armDialog`, `answerDialog`, `onUnwaitedDialog`, `armPopup`, `files` (file pickers and downloads), `setChooserFiles`, `close`, and the context's download setting (`eventContextOptions`). |
 | `network.ts` | B4 network and records, D4 routes of a context | `addRoute`, `removeRoute`, `addRouteIn`, `removeRoutesIn`, `onRouteRefused`, `collectDiagnostics`, the proxy (`networkContextOptions`, `throughProxy`), and the page session's `madeUpDocument`, which lane B6 reads. Beside it: `network-routes.ts` (the routes of a page or a context, and which documents a route served), `network-patterns.ts` (Playwright's own pattern rules) and `network-records.ts` (the console and network records). |
 | `capture.ts` | B5 pictures and layout | `screenshot`, `takePicture`, `observeLayout`. Live frames (`frameSource`) are added to the page class once they are built. |
 | `secrets.ts` | B6 secrets | A `fill` that carries a secret or is bound to origins (`isSecretFill`, `fillSecret`). |
-| `guard.ts`, `guard-source.ts` | B6 secrets | The guard on input (R7) every lane that sends input calls: `guardedInput`, and the page source it runs. `guard-plain-fill.ts` holds the foundation's plain fill, guarded, until B2 routes its own fill through `guardedInput`. |
+| `guard.ts`, `guard-source.ts` | B6 secrets | The guard on input (R7) every lane that sends input calls: `guardedInput`, and the page source it runs. |
 | `runtime.ts` and `runtime-*.ts` | B7 browsers and state | The launch and the close (`startBrowser`, `PlaywrightBrowser`), contexts and their refusals (`runtimeRefusal`), navigation and its reports (`NavigationTracker`, `goto`, `history`), the page's loss (`PageLoss`), disposal (`disposePage`). `runtime-context.ts`: emulation, saved state and its capture (`contextOptionsFor`, `contextRefusal`, `captureState`). `runtime-page-text.ts`: the page's text for host checks (`readPage`). `runtime-output.ts`: the browser's own output in its log. |
 | `electron.ts`, `electron-*.ts` | B8 Electron | An Electron app on Playwright's Electron support (`launchElectron`), which the browser pool starts an Electron target with: the launch and what Retest adds to it (`electron-launch.ts`), each window as a page of this driver (`electron-page.ts`), and the windows record and the main process's windows (`electron-windows.ts`). |
 
@@ -39,7 +39,7 @@ orchestrator.
 | `call.ts` | `Call`: one command's deadline, signal, token and how far its input got. |
 | `errors.ts` | How a Playwright error becomes a Retest failure. |
 | `locators.ts` | The entry point from a locator recipe to Playwright locators (`locate`). |
-| `input-state.ts` | How far input got when Playwright failed after the hand-over (R4), where probe A2's rule goes. |
+| `input-state.ts` | How far input got when Playwright failed after the hand-over (R4): probe A2's rule, read from Playwright's call log. Lane B2 owns it since probe A2 reported. |
 | `not-built.ts` | The failure for a member no lane has built yet. |
 
 ## What the foundation built
@@ -151,6 +151,39 @@ secret gate found it there. Chromium and WebKit keep neither.
 engines (probe A1), whether the document has a body and whether its visible text holds each query. The page's scripts
 cannot change the answer, and only the answers and the title leave the page. A read that saw the main frame commit
 while it ran reads again, so every answer is of one document.
+
+## Actions
+
+The actions lane's own rules, beside the conventions above:
+
+- Retest reads what an action needs of the page through a selector engine Playwright runs in its own utility world
+  (`actions-world.ts`), registered when the library loads, before any page opens: Playwright gives a document only the
+  engines registered when it first queries it. Nothing of it runs in the page's own world.
+- Every click, tap, hover, fill, key and drag goes through lane B6's `guardedInput` (`guard.ts`), which also tries a
+  press another element took again. A drag's press must start on its source, and its release, or its HTML drop, must
+  land on its target. A wheel, a mouse moved to a point of the page and files go as they are: the guard takes none of
+  them. A select's choice reaches Retest from the guard at the select's own change, even when that change sends the
+  page on.
+- How far input got is read from Playwright's call log of the action (`input-state.ts`), pinned by
+  `tests/integration/driver-playwright-actions-input-signs.test.ts`. A key or a wheel sent through Playwright's keyboard
+  or mouse keeps no call log, so it counts as unknown once handed over.
+- The running action is stopped when the page crashes or closes, its context closes or its browser goes: on WebKit
+  Playwright otherwise waits out its whole time, or reports a hover or a tap as done (decision D47).
+- Never `locator.check()`, which clicks again when the page replaces the box, and never `trial: true` as a look, which
+  sends the real input (decision D47).
+- Firefox drops input that arrives while a page holds a synchronous request open, and Playwright reports the click as
+  done (decision D49). No rule of Retest's notices it; an app that does this loses the click on Firefox.
+- A drag is Retest's own steps with Playwright's mouse, not Playwright's `dragTo` (decision D110): Playwright's `hover`
+  over the source, with its own wait, then the press, the moves to the target's centre, one fresh read of the target, a
+  last move onto its centre when the page moved it, and the release (`actions-drag.ts`). Playwright's `dragTo` reads the
+  target once, before its moves, and releases where it stood, so a sortable list that moves the slot aside as the drag
+  begins would get no drop. One fresh read and no loop: a target that moves again after it gets the release where it
+  stood, and the guard stops that release. An HTML drag goes through Playwright's own handling of the mouse, as it does
+  in `dragTo`.
+- On Chromium, Playwright hears that the page began an HTML drag through a `dragstart` listener of its own, and throws
+  the drag away when it hears none. A page whose own listener stops every `dragstart` first therefore gets no drop, and
+  the drag fails by name: the guard heard the drag begin, and no drag event reached the target (decision D111). Retest
+  0.5.2 carried such a drag to its drop.
 
 ### Network and records (lane B4)
 

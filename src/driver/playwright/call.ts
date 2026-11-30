@@ -1,4 +1,5 @@
 import type { InputDispatch } from '../../browser/contract.ts'
+import type { InputAction } from './input-state.ts'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { Deadline, monotonicClock } from '../../protocol/deadline.ts'
 import { inputAfterFailure } from './input-state.ts'
@@ -7,6 +8,12 @@ import { inputAfterFailure } from './input-state.ts'
 export class DeadlineReached extends Error {
   override readonly name = 'DeadlineReached'
 }
+
+/**
+ * Which Playwright action's call log tells how far input got when a hand-over fails: the action itself, or a function
+ * asked at the failure, for a hand-over of several calls whose reading depends on how far they got.
+ */
+export type InputReadingOf = InputAction | (() => InputAction | undefined)
 
 /** What every Playwright call that takes them is given: the time left, never zero, and the signal that stops it. */
 export type CallLimits = { readonly timeout: number; readonly signal?: AbortSignal }
@@ -48,10 +55,11 @@ export class Call {
 
   /**
    * Hands an action to Playwright, whose own wait for the element runs inside the time left. From the hand-over the
-   * input counts as unknown until Playwright answers that it is done; a failure after it stays unknown unless
-   * `inputAfterFailure` can prove nothing went. Nothing is handed over once the time is up or the signal has fired.
+   * input counts as unknown until Playwright answers that it is done; a failure after it is read by `inputAfterFailure`
+   * from the call log of `action`, the Playwright action `act` calls, and stays unknown without one. Nothing is handed
+   * over once the time is up or the signal has fired.
    */
-  async handOver<T>(act: (limits: CallLimits) => Promise<T>): Promise<T> {
+  async handOver<T>(act: (limits: CallLimits) => Promise<T>, action?: InputReadingOf): Promise<T> {
     this.signal?.throwIfAborted()
     if (this.deadline.reached) throw new DeadlineReached('The time ran out before Retest handed the action over.')
     this.#input = 'unknown'
@@ -60,7 +68,7 @@ export class Call {
       this.#input = 'sent'
       return value
     } catch (error) {
-      this.#input = inputAfterFailure(error)
+      this.#input = inputAfterFailure(error, typeof action === 'function' ? action() : action)
       throw error
     }
   }

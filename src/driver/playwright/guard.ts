@@ -25,7 +25,8 @@ import { loadPlaywright } from './library.ts'
 //   record sent.guard.stopped, sent.guard.landedOn and sent.guard.inPlace on the step
 //
 // `action` is what the input is: 'click' (a press of the mouse, also for check, dblclick and a click at a point),
-// 'tap', 'hover', 'fill' (text) or 'press' (a key; `locator` undefined for the page's keyboard). It arms the guard for
+// 'tap', 'hover', 'fill' (text in place of the field's), 'type' (text at the caret, as a character no key types goes) or
+// 'press' (a key; `locator` undefined for the page's keyboard). It arms the guard for
 // the element the locator finds now, in one task of the element's own document, then runs `send`, then reads what the
 // guard saw. Armed, the guard stops a press, a release, a click, a move, a touch, a key or text that would land on
 // another element before any listener of the page hears it.
@@ -41,7 +42,7 @@ import { loadPlaywright } from './library.ts'
 // A Playwright error that `send` throws is thrown on, after the guard is let go of; the caller maps it as before.
 
 /** What the input is, as the guard judges it. */
-export type GuardedAction = 'click' | 'tap' | 'hover' | 'fill' | 'press'
+export type GuardedAction = 'click' | 'tap' | 'hover' | 'fill' | 'type' | 'press' | 'drag'
 
 /** The element an action's input goes to, as the look found it, and what the input is. */
 export type GuardTarget = {
@@ -50,6 +51,13 @@ export type GuardTarget = {
   /** The locator `locate` built from the recipe; undefined for a key on the page's keyboard, which goes to its document. */
   readonly locator: Locator | undefined
   readonly action: GuardedAction
+  /**
+   * For a key to a select: a token the guard reports the select's options under, at its own input and change events,
+   * through the page's console (`choiceReportPrefix`), so they are known even when the change sends the page on.
+   */
+  readonly reportChoice?: string
+  /** For a drag: the element it drops on, whose release, or HTML drop, must land on it (lane B2). */
+  readonly dropTarget?: Locator
 }
 
 /** What the guard did on the way, for the step's record. */
@@ -60,6 +68,8 @@ export type GuardRecord = {
   readonly landedOn: string | undefined
   /** False when no guard was in place in the element's document, so the input went unguarded. */
   readonly inPlace: boolean
+  /** For a drag: whether the page began an HTML drag, which the guard hears before any listener of the page. */
+  readonly dragStarted?: boolean
 }
 
 /** What `guardedInput` answers. */
@@ -92,7 +102,22 @@ const engineName = 'retestguard'
 
 // The bridge's two event names, made once per process and written into both halves. No page script can learn them:
 // they are in no global, no element and no event a page listener can ask for by name.
-const names: BridgeNames = { request: `retest-${randomBytes(12).toString('hex')}`, reply: `retest-${randomBytes(12).toString('hex')}` }
+const names: BridgeNames = { request: `retest-${randomBytes(12).toString('hex')}`, reply: `retest-${randomBytes(12).toString('hex')}`, report: `retest-${randomBytes(12).toString('hex')}` }
+
+/**
+ * What a guard armed with the report `token` (`GuardTarget.reportChoice`) writes to the page's console before the
+ * options a select holds at each of its own input and change events: `<prefix><input|change>:<labels as JSON>`.
+ *
+ * @example message.text().startsWith(choiceReportPrefix(token))
+ */
+export function choiceReportPrefix(token: string): string {
+  return `${names.report}${token}:`
+}
+
+/** Whether a console message is one of the guard's own reports, which belong in no record of the page's console. */
+export function isGuardReport(text: string): boolean {
+  return text.startsWith(names.report)
+}
 
 // A verdict is read even when the action used up the command's time, since without it nobody can say where the input
 // went. It has a second of its own at least.
@@ -190,6 +215,8 @@ export type Verdict =
       pressesReached: number
       pressesStopped: number
       moveReached: boolean
+      dragStarted: boolean
+      dropMissed: boolean
       movesStopped: number
       stopped: number
       intercepted: Taken | null
@@ -244,6 +271,8 @@ const verdictSchema: Schema<Verdict> = s.discriminatedUnion('status', [
     pressesReached: count(),
     pressesStopped: count(),
     moveReached: s.boolean(),
+    dragStarted: s.boolean(),
+    dropMissed: s.boolean(),
     movesStopped: count(),
     stopped: count(),
     intercepted: takenShape,
@@ -294,26 +323,35 @@ class GuardedRun {
       }
       if (armed.status === 'ready') throw new Error("Retest's guard answered an arming as a check")
       if (armed.status !== 'armed') return { ok: false, failure: arming.refusal(armed, arming) }
+      // A drag's target is named to the same guard once the drag is armed. A target the guard cannot reach, as in
+      // another document, leaves the release unjudged.
+      if (arming.action === 'drag' && arming.dropTarget !== undefined) await this.#aim(arming.dropTarget)
       // Input that goes with no call that focuses is checked once more just before it goes.
       const ready = arming.focus ? await this.#ready(armed.documentId) : undefined
       if (ready !== undefined && ready.status !== 'ready') {
         if (ready.status === 'armed') throw new Error("Retest's guard answered a check as an arming")
         return { ok: false, failure: arming.refusal(ready, arming) }
       }
+      // A key for the page's keyboard goes wherever a person left the focus, a field in a frame among them, so every
+      // frame of the page is armed for it too and lets it through, instead of stopping it as typing nothing armed.
+      const frames = arming.action === 'press' && arming.locator === undefined ? await this.#armFrames() : []
       let value: T
       try {
         value = await send()
       } catch (error) {
         this.#letGo()
+        letFramesGo(frames)
         throw error
       }
+      letFramesGo(frames)
       const seen = await this.#verdict(armed.documentId)
       const strays = needsStrays(seen, arming.action) ? await this.#straysElsewhere() : undefined
       const judged = judge(seen, arming, strays)
       stoppedEvents += seen.status === 'seen' ? seen.stopped : 0
       if (seen.status === 'seen' && seen.intercepted !== null) landedOn ??= seen.intercepted.by
       const inPlace = armed.erased === 0 && (seen.status !== 'seen' || seen.erased === 0)
-      if (judged.kind === 'reached') return { ok: true, value, guard: { stoppedEvents, landedOn, inPlace }, page: pageFactsOf(armed.facts) }
+      const dragged = seen.status === 'seen' && arming.action === 'drag' ? { dragStarted: seen.dragStarted } : {}
+      if (judged.kind === 'reached') return { ok: true, value, guard: { stoppedEvents, landedOn, inPlace, ...dragged }, page: pageFactsOf(armed.facts) }
       if (judged.kind === 'failed') return { ok: false, failure: judged.failure }
       if (this.#call.deadline.reached) return { ok: false, failure: pressTaken(arming, judged, stoppedEvents) }
       await this.#call.pause(againPauses[Math.min(attempt, againPauses.length - 1)] ?? 500)
@@ -324,8 +362,8 @@ class GuardedRun {
   // One query of the element's own document checks the element is the one the locator finds now, checks the origin and
   // the focus where asked, and arms the guard for it, in one task.
   async #arm(): Promise<ArmAnswer> {
-    const { locator, recipe, action, focus, origins, secret, multiline } = this.#arming
-    const command = { op: 'arm', action, whole: locator === undefined, focus, origins: origins ?? null, secret: secret !== undefined, multiline }
+    const { locator, recipe, action, focus, origins, secret, multiline, reportChoice } = this.#arming
+    const command = { op: 'arm', action, whole: locator === undefined, focus, origins: origins ?? null, secret: secret !== undefined, multiline, report: reportChoice ?? null }
     const scope: Scope = locator ?? this.#documentScope(recipe)
     const call = this.#call
     try {
@@ -360,6 +398,32 @@ class GuardedRun {
     return answers.find((stray) => stray !== undefined)
   }
 
+  // Names a drag's target to the guard armed for its source.
+  async #aim(target: Locator): Promise<void> {
+    try {
+      await this.#call.within(target.locator(selectorFor({ op: 'aim' })).textContent({ timeout: this.#call.deadline.commandTimeoutMs }))
+    } catch {
+      // A target the guard could not be told of is not judged at the drop.
+    }
+  }
+
+  // Arms every frame of the page but the main one for a key of the page's keyboard, and gives those that armed.
+  async #armFrames(): Promise<readonly Frame[]> {
+    const main = this.#session.page.mainFrame()
+    const frames = this.#session.page.frames().filter((frame) => frame !== main)
+    const command = { op: 'arm', action: 'press', whole: true, focus: false, origins: null, secret: false, multiline: false }
+    const budget = this.#graceMs()
+    const armed = await Promise.all(frames.map(async (frame) => {
+      try {
+        const answer = readArmAnswer(await frame.locator(selectorFor(command)).textContent({ timeout: Math.max(1, Math.ceil(budget)) }))
+        return answer.status === 'armed' ? frame : undefined
+      } catch {
+        return undefined
+      }
+    }))
+    return armed.filter((frame) => frame !== undefined)
+  }
+
   // An arming the action never used is ended in the background, with a budget of its own, so the document keeps no
   // guard armed for input that never comes. A document that went took its arming with it.
   #letGo(): void {
@@ -392,6 +456,11 @@ async function ask(scope: Scope, command: Record<string, unknown>, timeoutMs: nu
   }
 }
 
+// The frames armed for a key of the page's keyboard are let go of in the background, once it went.
+function letFramesGo(frames: readonly Frame[]): void {
+  for (const frame of frames) ask(frame, { op: 'disarm' }, verdictGraceMs).catch(() => undefined)
+}
+
 async function strayIn(frame: Frame, timeoutMs: number): Promise<Stray | undefined> {
   const answer = await ask(frame, { op: 'stray' }, timeoutMs)
   return answer.status === 'stray' ? (answer.strays.stray ?? undefined) : undefined
@@ -421,9 +490,9 @@ function isStrictViolation(error: unknown): boolean {
 
 /** Whether typing or a key that reached nothing in the armed document may have been stopped by another of the page's. */
 export function needsStrays(seen: Verdict, action: GuardedAction): boolean {
-  if (action !== 'fill' && action !== 'press') return false
+  if (action !== 'fill' && action !== 'type' && action !== 'press') return false
   if (seen.status !== 'seen') return false
-  const reached = action === 'fill' ? seen.textReached || seen.keyReached : seen.keyReached
+  const reached = action === 'press' ? seen.keyReached : seen.textReached || seen.keyReached
   return !reached && seen.intercepted === null && seen.leaving === null
 }
 
@@ -461,6 +530,7 @@ export function judge(seen: Verdict, arming: Judging, strayElsewhere: Stray | un
   }
   switch (arming.action) {
     case 'fill':
+    case 'type':
       return judgeText(seen, arming, target, strayElsewhere)
     case 'press':
       return judgeKey(seen, arming, strayElsewhere)
@@ -470,8 +540,13 @@ export function judge(seen: Verdict, arming: Judging, strayElsewhere: Stray | un
       return { kind: 'failed', failure: unknownOutcome(arming, target, 'the mouse never reached the element') }
     }
     case 'click':
-    case 'tap': {
+    case 'tap':
+    case 'drag': {
       if (seen.partial !== null) return { kind: 'failed', failure: releaseTaken(arming, target, seen.partial, seen.stopped) }
+      // A drag whose press went and whose drop, or release, never reached its target dropped nothing there.
+      if (arming.action === 'drag' && seen.pressesReached > 0 && seen.dropMissed) {
+        return { kind: 'failed', failure: { class: 'not_actionable', message: `Could not drag ${target}: no drop reached the target.`, details: { check: 'drop', missed: true, inputSent: true } } }
+      }
       if (seen.pressesReached > 0) return { kind: 'reached' }
       if (seen.pressesStopped > 0 && seen.intercepted !== null) return { kind: 'again', landedOn: seen.intercepted.by, event: seen.intercepted.event }
       return { kind: 'failed', failure: unknownOutcome(arming, target, `the ${arming.action === 'tap' ? 'touch' : 'press'} never reached the element's document`) }

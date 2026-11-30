@@ -4,6 +4,7 @@ import type { ConsoleLevel, DiagnosticScope, FrameRole, ScopeArea } from '../../
 import type { ConsoleMessage, JSHandle, Page, Request, Response } from './library.ts'
 import type { RouteMark } from './network-routes.ts'
 import type { PageSession } from './session.ts'
+import { isGuardReport } from './guard.ts'
 import { frameOf } from './network-routes.ts'
 
 // Lane B4, the console and network records on the Playwright driver, from the page's own events: `console`,
@@ -206,6 +207,8 @@ export class PlaywrightRecords implements DiagnosticCollection {
   // as a message at the debug level with no arguments, which Playwright gives as `debug`: it is recorded as the page's
   // `count`, as Retest's own WebKit driver recorded it.
   #console(message: ConsoleMessage): void {
+    // The guard on input reports a select's choice to Retest through the console; that is Retest's, not the page's.
+    if (isGuardReport(message.text())) return
     const args = message.args()
     const worker = message.worker()
     const text = args.length === 0 ? message.text() : args.map(argumentText).join(' ')
