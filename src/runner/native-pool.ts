@@ -1,3 +1,4 @@
+import type { DriverDeclaration } from '../driver/capabilities.ts'
 import type { AppStateReading, BrowserCommand, DispatchedRequest, LaunchSpec, NativeRuntime, NativeRuntimeIdentity, NewPageOptions, OwnedBrowser, OwnedPage, PageNavigation, SessionOwner } from '../browser/contract.ts'
 import type { LoadedAgentDeviceTarget, LoadedNativeTarget } from '../config/loaded.ts'
 import type { ExecutorBuild, ExecutorName } from '../native/executors.ts'
@@ -30,6 +31,7 @@ import { endHolder, holdKernelLock } from '../native/desktop-lock.ts'
 import { readAppBundle } from '../native/identity.ts'
 import { ensureExecutorBuild } from '../native/executors.ts'
 import { IosSimulatorRuntime } from '../native/ios-simulator.ts'
+import { nativeCapabilities } from '../native/capabilities.ts'
 import { NativeInteractionSession } from '../native/interaction-session.ts'
 import { launchLoggedNativeApp } from '../native/logs.ts'
 import { MacosDesktop } from '../native/macos-app.ts'
@@ -266,6 +268,8 @@ export class NativeBrowserAdapter implements OwnedBrowser {
   constructor(options: NativeBrowserOptions) { this.#options = options }
   get page(): NativePageAdapter | undefined { return this.#page }
   get target(): LoadedNativeTarget { return this.#options.target }
+  /** What the driver of this target declares: agent-device's, WebDriverAgent's or the mac2 runner's. */
+  get capabilities(): DriverDeclaration { return nativeCapabilities(this.target.platform, throughAgentDevice(this.target)) }
   get owner(): SessionOwner { return this.#options.owner }
   get identity(): NativeRuntimeIdentity & { readonly execution: NativeExecutionIdentity } { return { ...this.#options.runtime.identity, execution: this.#options.runtime.execution } }
   get product(): string { return this.#options.runtime.bundle.displayName ?? this.#options.runtime.bundle.name ?? this.#options.runtime.bundle.executable }
@@ -398,6 +402,8 @@ export class NativePageAdapter implements OwnedPage {
       return { source, id: outcome.id, kind: outcome.kind, generation: outcome.generation, ...(source === 'input' && 'route' in outcome ? { route: outcome.route, input: outcome.input } : {}), ...(outcome.failure === undefined ? {} : { failure: outcome.failure }), ...reconciled }
     })
   }
+  /** What the session's driver declares it can do. */
+  get capabilities(): DriverDeclaration { return this.native.capabilities }
   /** The bundle id the installed app names: a native app's only secret destination. */
   get bundleId(): string { return this.native.bundleId }
   get url(): undefined { return undefined }

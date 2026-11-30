@@ -1,3 +1,4 @@
+import type { DriverDeclaration } from '../../driver/capabilities.ts'
 import type { ActionTarget, PendingNavigation, ReadyTarget } from '../actionability.ts'
 import type { BrowserCommand, DispatchedCommand, ElementIdentity, FilesCapability, KeyedReading, PageDownload, PageNavigation, PageReading, RequestResult, SessionIdentity, TextQuery, WebSession } from '../contract.ts'
 import type { ActionIntent, PlannedKey, Pointer, Selection } from '../element-queries.ts'
@@ -37,6 +38,7 @@ import { secretPlaceholder } from '../../protocol/secret.ts'
 import { isWebUrl } from '../../protocol/url.ts'
 import { invalidSelector, shadowRefused, waitUntilActionable } from '../actionability.ts'
 import { BrowserError } from '../browser-error.ts'
+import { retestWebKitCapabilities } from '../capabilities.ts'
 import { Channel } from '../cdp/channel.ts'
 import { CdpAbortedError, CdpClosedError, CdpDisconnectedError, CdpInvalidResponseError, CdpProtocolError, CdpTimeoutError } from '../cdp/errors.ts'
 import { CdpSession } from '../cdp/session.ts'
@@ -198,6 +200,7 @@ const pinnedList = new AsyncLocalStorage<string>()
 
 /** One page of a WebKit browser context: a web session that tells one element from another. */
 export class WebKitPage implements WebSession, ElementIdentity, PopupPage {
+  readonly capabilities: DriverDeclaration = retestWebKitCapabilities
   readonly pageProxyId: string
   readonly browserContextId: string
   /** The page proxy of the page that opened this one, for a popup. */

@@ -2,6 +2,7 @@ import type { NativeExecutionIdentity } from '../native/identity.ts'
 import type { NativeAppSession, NativeSessionOptions, NativeCapture, UnknownOutcome } from '../native/session.ts'
 import type { NativeUnknownOutcome } from '../native/interaction-session.ts'
 import type { FrameSource } from '../media/capture.ts'
+import type { DriverDeclaration } from '../driver/capabilities.ts'
 import type { RecordIdentity } from '../protocol/identity.ts'
 import type { DiagnosticCollection, DiagnosticSink } from '../diagnostics/observations.ts'
 import type { CommandResult, Observation, PageCommand } from '../protocol/commands.ts'
@@ -298,6 +299,11 @@ export interface ContextCapability {
 
 /** A browser this run launched, with its own process group and temporary profile. */
 export interface OwnedBrowser {
+  /**
+   * What the driver that launched it declares it can do, which the runner reads before it opens a page with an emulated
+   * screen, a proxy or a saved state (`src/driver/capabilities.ts`).
+   */
+  readonly capabilities: DriverDeclaration
   readonly product: string
   readonly version: string
   readonly userAgent: string
@@ -324,6 +330,11 @@ export interface OwnedBrowser {
 
 /** A web page as the runner holds it: its commands, navigation, storage state, a screenshot and disposal. */
 export interface OwnedPage extends NavigationCapability, StorageStateCapability {
+  /**
+   * What the page's driver declares it can do. The runner reads it before it calls: a command or a request whose
+   * capability is not declared never reaches the page, and fails with the one error (`src/driver/capabilities.ts`).
+   */
+  readonly capabilities: DriverDeclaration
   identify?(session: SessionIdentity): void
   /**
    * Runs a command within `timeoutMs`, and answers as `Session.dispatch` does, without saying how far the input got.

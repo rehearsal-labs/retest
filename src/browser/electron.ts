@@ -1,3 +1,4 @@
+import type { DriverDeclaration } from '../driver/capabilities.ts'
 import type { FrameSource } from '../media/capture.ts'
 import type { RecordIdentity } from '../protocol/identity.ts'
 import type { RequestResult, SessionIdentity } from './contract.ts'
@@ -39,6 +40,7 @@ import { s } from '../protocol/schema.ts'
 import { errorCode } from '../shared/error-code.ts'
 import { describeExit } from '../shared/process-exit.ts'
 import { BrowserError } from './browser-error.ts'
+import { retestElectronCapabilities } from './capabilities.ts'
 import { CdpConnection } from './cdp/connection.ts'
 import { CdpClosedError, CdpDisconnectedError, CdpProtocolError, CdpTimeoutError } from './cdp/errors.ts'
 import { PipeTransport } from './cdp/transport.ts'
@@ -434,6 +436,7 @@ type AppOptions = {
 
 /** An Electron app this run launched and owns. */
 class ElectronApp implements ElectronRuntime {
+  readonly capabilities: DriverDeclaration = retestElectronCapabilities
   readonly product = 'Electron'
   readonly version: string
   readonly userAgent: string
@@ -597,6 +600,7 @@ export type ElectronWindowParts = {
  * @example new ElectronWindowSession({ window, app: 'desktop', target: 'electron', targetId, waits, showsPage, firstClosed: () => false, quit: (timeoutMs) => app.close(timeoutMs) })
  */
 export class ElectronWindowSession implements WebSession {
+  readonly capabilities: DriverDeclaration = retestElectronCapabilities
   readonly #window: WebSession
   readonly #app: string
   readonly #target: string

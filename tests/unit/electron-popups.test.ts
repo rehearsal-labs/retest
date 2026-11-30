@@ -1,3 +1,4 @@
+import type { DriverDeclaration } from '../../src/driver/capabilities.ts'
 import type { OutgoingMessage, Transport, TransportHandlers } from '../../src/browser/cdp/transport.ts'
 import type { BrowserCommand, DispatchedCommand, PageNavigation, PageReading, SessionIdentity, WebSession } from '../../src/browser/contract.ts'
 import type { DialogReply } from '../../src/browser/dialogs.ts'
@@ -19,6 +20,7 @@ import { guardScript } from '../../src/browser/page-scripts.ts'
 import { PagePopups } from '../../src/browser/popups.ts'
 import { Deadline } from '../../src/protocol/deadline.ts'
 import { functionsCalled, scriptedSession } from './browser-fixtures.ts'
+import { retestElectronCapabilities } from '../../src/browser/capabilities.ts'
 
 // The windows an Electron app opens after its first, over scripted connections and fake windows: which window the app's
 // watch hands each new one to, a window named by the one that opened it or one the main process made; the one wait an
@@ -168,6 +170,7 @@ describe("an Electron app's watch of its windows", () => {
 
 /** A window that answers every command with `answer`, and keeps every command and call it got. */
 class FakeWindow implements WebSession {
+  readonly capabilities: DriverDeclaration = retestElectronCapabilities
   url: string | undefined = 'file:///work/desktop/settings.html'
   readonly commands: BrowserCommand[] = []
   readonly answered: string[] = []

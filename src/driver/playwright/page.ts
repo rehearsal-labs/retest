@@ -1,3 +1,4 @@
+import type { DriverDeclaration } from '../capabilities.ts'
 import type { BrowserCommand, DispatchedCommand, ElementIdentity, FilesCapability, KeyedReading, PageNavigation, PageReading, RequestResult, SessionIdentity, SessionOwner, TextQuery, WebSession } from '../../browser/contract.ts'
 import type { DialogArming, DialogReply, UnwaitedDialog } from '../../browser/dialogs.ts'
 import type { PopupArming, PopupWaitOptions } from '../../browser/popups.ts'
@@ -27,6 +28,7 @@ import { setInputFiles } from './actions-files.ts'
 import { press, select } from './actions-keys.ts'
 import { scroll } from './actions-scroll.ts'
 import { Call } from './call.ts'
+import { playwrightCapabilities } from './capabilities.ts'
 import { frameSource, observeLayout, screenshot, takePicture } from './capture.ts'
 import { connectionEnded, failureFromPlaywright } from './errors.ts'
 import { dispatchPinned } from './finders-identity.ts'
@@ -104,6 +106,11 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
   /** Lane B8: the page a popup of this page becomes. A window of an Electron app makes a window of the same app. */
   popupPage(opened: OpenedPage, context: ContextEvents): WebSession {
     return new PlaywrightPage(opened, context)
+  }
+
+  /** What the Playwright driver declares on this page's engine. */
+  get capabilities(): DriverDeclaration {
+    return playwrightCapabilities(this.#session.engine)
   }
 
   get url(): string | undefined {

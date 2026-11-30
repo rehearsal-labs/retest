@@ -1,3 +1,4 @@
+import type { DriverDeclaration } from '../../driver/capabilities.ts'
 import type { AppBuild, DispatchedCommand, DispatchedRequest, Gesture, InputDispatch, LaunchSpec } from '../../browser/contract.ts'
 import type { FrameSource } from '../../media/capture.ts'
 import type { Failure } from '../../protocol/failures.ts'
@@ -25,6 +26,7 @@ import { secretPlaceholder } from '../../protocol/secret.ts'
 import { quoteText } from '../../protocol/text.ts'
 import { maxTimeout } from '../../protocol/timeouts.ts'
 import { steadyFrameGapMs, unverifiedSentence } from '../actionability.ts'
+import { nativeCapabilities } from '../capabilities.ts'
 import { observeTree } from '../assertions.ts'
 import { nativeSecretField, secureFieldPixels } from '../input.ts'
 import { coveringKeyboard } from '../keyboard.ts'
@@ -100,6 +102,7 @@ const maxPauseMs = 200
 export class AgentDeviceInteraction implements NativeInteraction {
   readonly sessionId: string
   readonly platform: 'ios-simulator' | 'android'
+  readonly capabilities: DriverDeclaration
   readonly #options: AgentDeviceInteractionOptions
   readonly #lane = new SerialLane()
   readonly #cancel = new AbortController()
@@ -122,6 +125,7 @@ export class AgentDeviceInteraction implements NativeInteraction {
     this.#options = options
     this.sessionId = options.sessionId
     this.platform = options.platform
+    this.capabilities = nativeCapabilities(options.platform, true)
   }
 
   get bundleId(): string {

@@ -1,3 +1,4 @@
+import type { DriverDeclaration } from '../driver/capabilities.ts'
 import type { CdpConnection } from './cdp/connection.ts'
 import type { CdpSession } from './cdp/session.ts'
 import type { ChromiumCaptureOptions } from './capture.ts'
@@ -40,6 +41,7 @@ import { secretPlaceholder } from '../protocol/secret.ts'
 import { isWebUrl } from '../protocol/url.ts'
 import { invalidSelector, shadowRefused, waitUntilActionable } from './actionability.ts'
 import { BrowserError } from './browser-error.ts'
+import { retestChromiumCapabilities } from './capabilities.ts'
 import { ChromiumFrameSource } from './capture.ts'
 import { CdpClosedError, CdpDisconnectedError, CdpInvalidResponseError, CdpProtocolError, CdpTimeoutError } from './cdp/errors.ts'
 import { readProtocol, request, sendOptions } from './cdp-results.ts'
@@ -203,6 +205,7 @@ const withinDocument: ReadonlySet<string> = new Set(['sameDocument', 'historySam
 
 /** One page in a browser context of its own: a web session, which tells one element from another. */
 export class ChromiumPage implements WebSession, ElementIdentity {
+  readonly capabilities: DriverDeclaration = retestChromiumCapabilities
   readonly #connection: CdpConnection
   readonly #session: CdpSession
   readonly #browserContextId: string

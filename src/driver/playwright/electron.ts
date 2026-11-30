@@ -6,6 +6,7 @@ import type { DialogType } from '../../protocol/dialogs.ts'
 import type { Failure } from '../../protocol/failures.ts'
 import type { StorageState } from '../../protocol/storage-state.ts'
 import type { ProcessExit } from '../../shared/process-exit.ts'
+import type { DriverDeclaration } from '../capabilities.ts'
 import type { ElectronApp } from './electron-page.ts'
 import type { BrowserContext, Dialog, ElectronApplication, Page } from './library.ts'
 import type { ContextEvents } from './page-events.ts'
@@ -30,6 +31,7 @@ import { isDialogType } from '../../protocol/dialogs.ts'
 import { errorMessage } from '../../protocol/failures.ts'
 import { parse, s } from '../../protocol/schema.ts'
 import { describeExit } from '../../shared/process-exit.ts'
+import { playwrightElectronCapabilities } from './capabilities.ts'
 import { registerMeasureEngine } from './capture-measure.ts'
 import { electronArguments, electronEnvironment, electronHold, fuseFile, readInspectFuse, releaseSource, withoutPlaywrightSignalHandlers } from './electron-launch.ts'
 import { committedFirst, ElectronWindowPage } from './electron-page.ts'
@@ -265,6 +267,7 @@ type AppParts = {
 
 /** An Electron app this run launched on the Playwright driver, and owns. */
 class PlaywrightElectronApp implements ElectronRuntime {
+  readonly capabilities: DriverDeclaration = playwrightElectronCapabilities
   readonly product = 'Electron'
   readonly version: string
   readonly userAgent: string

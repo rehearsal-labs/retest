@@ -1,3 +1,4 @@
+import type { DriverDeclaration } from '../../src/driver/capabilities.ts'
 import type { Transport } from '../../src/browser/cdp/transport.ts'
 import type { BrowserCommand, DispatchedCommand, NewPageOptions, OwnedPage, PageNavigation, PageReading, SessionIdentity, WebRuntimeIdentity, WebSession } from '../../src/browser/contract.ts'
 import type { ElectronLaunchOptions, ElectronRuntime } from '../../src/browser/electron.ts'
@@ -54,6 +55,7 @@ import { windowsStandIn } from '../support/stand-in-program.ts'
 import { tempFolder } from '../support/temp-folder.ts'
 import { mainFrame, protocolError, scriptedSession } from './browser-fixtures.ts'
 import { escapePattern } from './builds-fixtures.ts'
+import { retestElectronCapabilities } from '../../src/browser/capabilities.ts'
 
 const desktopTarget: LoadedElectronTarget = {
   name: 'electron',
@@ -282,6 +284,7 @@ describe('launching an Electron binary', () => {
 
 /** A window that answers every command it gets with `answer`, and keeps each command. */
 class FakeWindow implements WebSession {
+  readonly capabilities: DriverDeclaration = retestElectronCapabilities
   url: string | undefined = 'file:///work/desktop/index.html'
   readonly commands: BrowserCommand[] = []
   stops = 0
@@ -460,6 +463,7 @@ describe('the page of an Electron app', () => {
 
 /** An Electron app as the pool holds it, which records how it was launched and can be lost. Its page is the fake task app. */
 class FakeElectron implements ElectronRuntime {
+  readonly capabilities: DriverDeclaration = retestElectronCapabilities
   readonly product = 'Electron'
   readonly version = versions.version
   readonly userAgent = `Mozilla/5.0 tasks/1.0.0 Chrome/${versions.chromium} Electron/${versions.version} Safari/537.36`

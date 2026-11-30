@@ -1,3 +1,4 @@
+import type { DriverDeclaration } from '../../driver/capabilities.ts'
 import type { BidiClient } from './bidi-client.ts'
 import type { BrowserCommand, DispatchedCommand, ElementIdentity, FilesCapability, KeyedReading, PageDownload, PageNavigation, PageReading, RequestResult, SessionIdentity, TextQuery, WebSession } from '../contract.ts'
 import type { PopupEnd, PopupWaitOptions } from '../popups.ts'
@@ -33,6 +34,7 @@ import { secretPlaceholder } from '../../protocol/secret.ts'
 import { isWebUrl } from '../../protocol/url.ts'
 import { invalidSelector, shadowRefused, waitUntilActionable } from '../actionability.ts'
 import { BrowserError } from '../browser-error.ts'
+import { retestFirefoxCapabilities } from '../capabilities.ts'
 import { CdpClosedError, CdpDisconnectedError, CdpInvalidResponseError, CdpTimeoutError } from '../cdp/errors.ts'
 import { awaitCheckedState } from '../checked-state.ts'
 import { commandStopped, connectionEnded, dialogOpened, failureFromError } from '../command-failures.ts'
@@ -252,6 +254,7 @@ const keystrokesFunction = `function typeKeys(token, strokes) {
  * of each document through `FirefoxBridge`; navigation, input, storage and capture speak BiDi.
  */
 export class FirefoxPage implements WebSession, ElementIdentity {
+  readonly capabilities: DriverDeclaration = retestFirefoxCapabilities
   #navigationHold: NavigationHold | undefined
   readonly #client: BidiClient
   readonly #bridge: FirefoxBridge

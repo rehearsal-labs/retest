@@ -1,0 +1,56 @@
+import type { WebEngine } from '../../browser/contract.ts'
+import type { Capability, DriverDeclaration } from '../capabilities.ts'
+import { declareDriver } from '../capabilities.ts'
+
+// What the Playwright driver declares, as measured in its code (SURFACE.md part 5, "The drivers after step 2"). A
+// capability is declared only where a command of Retest's reaches it today and the driver answers it on that engine:
+// the actions Retest's test API has no command for yet (a double click, a click at a point, holding keys, typing key by
+// key, moving the focus) wait for the lane that adds the command, and so do the clock, a PDF and a picture of the whole
+// page. Where an engine lacks a capability Playwright offers on the others, the engine's declaration leaves it out, so
+// the runner refuses it by name before the driver is asked: Playwright takes `isMobile` on Firefox and does nothing with
+// it, and Playwright's WebKit on macOS puts a page's proxy in place only after the page's first requests have gone
+// (DECISIONS.md D85).
+
+const engineNames: Readonly<Record<WebEngine, string>> = { chromium: 'Chromium', firefox: 'Firefox', webkit: 'WebKit' }
+
+// What the driver does on every engine.
+const everyEngine: readonly Capability[] = [
+  'click', 'tap', 'hover', 'fill', 'press', 'selectOption', 'check', 'scroll', 'dragTo', 'setInputFiles',
+  'navigate', 'address', 'title',
+  'dialogs', 'filePicker', 'downloads', 'windows', 'popupBlocker', 'frames', 'shadowRoots',
+  'routes', 'consoleRecords', 'networkRecords',
+  'emulation', 'touch', 'savedState',
+  'secretFill', 'keyGuard',
+  'elementPicture', 'liveFrames', 'layout', 'elementIdentity',
+]
+
+// Each engine and system's declaration, made once.
+const declared = new Map<string, DriverDeclaration>()
+
+/**
+ * What the Playwright driver declares for pages of `engine`, on the system `platform` runs: everything it does on every
+ * engine, a phone's layout on Chromium and WebKit, and a proxy wherever the engine puts it in place before a page's
+ * first request.
+ *
+ * @example playwrightCapabilities('firefox').capabilities.has('mobileLayout') // false
+ */
+export function playwrightCapabilities(engine: WebEngine, platform: NodeJS.Platform = process.platform): DriverDeclaration {
+  const key = `${engine} ${platform}`
+  const known = declared.get(key)
+  if (known !== undefined) return known
+  const mobileLayout: readonly Capability[] = engine === 'firefox' ? [] : ['mobileLayout']
+  const proxy: readonly Capability[] = engine === 'webkit' && platform === 'darwin' ? [] : ['proxy']
+  const declaration = declareDriver({ driver: 'playwright', drives: engine, who: `The Playwright driver on ${engineNames[engine]}` }, [...everyEngine, ...mobileLayout, ...proxy])
+  declared.set(key, declaration)
+  return declaration
+}
+
+/**
+ * What the Playwright driver declares for the windows of an Electron app: what it does on Chromium, but an emulated
+ * screen, a touch screen and its taps, a proxy and a popup blocker, since the app shows its own windows, sends its
+ * requests its own way and opens a window by itself as a matter of course (DECISIONS.md D104).
+ */
+export const playwrightElectronCapabilities: DriverDeclaration = declareDriver(
+  { driver: 'playwright', drives: 'electron', who: 'The Playwright driver on an Electron app' },
+  everyEngine.filter((capability) => !['emulation', 'touch', 'tap', 'popupBlocker'].includes(capability)),
+)

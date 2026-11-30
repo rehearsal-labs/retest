@@ -1,3 +1,4 @@
+import type { DriverDeclaration } from '../driver/capabilities.ts'
 import type { BrowserCommand, DispatchedCommand, FilesCapability, PageNavigation, PageReading, RequestResult, SessionIdentity, TextQuery, WebSession } from './contract.ts'
 import type { DialogArming, DialogReply, UnwaitedDialog } from './dialogs.ts'
 import type { AppWindowWaits } from './electron-window-watch.ts'
@@ -6,6 +7,7 @@ import type { RouteRemoval } from './routes.ts'
 import type { CommandResult } from '../protocol/commands.ts'
 import type { StorageState } from '../protocol/storage-state.ts'
 import { BrowserError } from './browser-error.ts'
+import { retestElectronCapabilities } from './capabilities.ts'
 import { browserCommandLocators, framesUnreached } from './frames.ts'
 import { routesRefused } from './routes.ts'
 
@@ -69,6 +71,7 @@ export async function armWindow(window: WebSession, waits: AppWindowWaits, { app
  * @example new ElectronPopupWindow({ window, app: 'desktop', target: 'electron', targetId, waits, reached: (id, page) => windows.reached(id, page) })
  */
 export class ElectronPopupWindow implements WebSession {
+  readonly capabilities: DriverDeclaration = retestElectronCapabilities
   readonly #window: WebSession
   readonly #app: AppWindow
   readonly #waits: AppWindowWaits

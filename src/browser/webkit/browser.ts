@@ -1,3 +1,4 @@
+import type { DriverDeclaration } from '../../driver/capabilities.ts'
 import type { PipeStreams, Transport } from '../cdp/transport.ts'
 import type { NewPageOptions, OutputRedactor, WebRuntime, WebRuntimeIdentity, WebSession } from '../contract.ts'
 import type { Deadline } from '../../protocol/deadline.ts'
@@ -11,6 +12,7 @@ import { errorMessage } from '../../protocol/failures.ts'
 import { s } from '../../protocol/schema.ts'
 import { describeExit } from '../../shared/process-exit.ts'
 import { BrowserError } from '../browser-error.ts'
+import { retestWebKitCapabilities } from '../capabilities.ts'
 import { CdpClosedError, CdpDisconnectedError, CdpTimeoutError } from '../cdp/errors.ts'
 import { PipeTransport } from '../cdp/transport.ts'
 import { readProtocol } from '../cdp-results.ts'
@@ -107,6 +109,7 @@ type BrowserParts = { process: WebKitProcess; connection: WebKitConnection; buil
 
 /** A WebKit build this run launched and owns: a web runtime whose every session opens in a context of its own. */
 export class WebKitBrowser implements WebRuntime {
+  readonly capabilities: DriverDeclaration = retestWebKitCapabilities
   readonly product: string = 'WebKit'
   readonly version: string
   readonly pid: number

@@ -1,3 +1,4 @@
+import type { DriverDeclaration } from '../../driver/capabilities.ts'
 import type { BidiClient } from './bidi-client.ts'
 import type { NewPageOptions, WebRuntime, WebRuntimeIdentity, WebSession } from '../contract.ts'
 import type { SessionFacts } from './launch.ts'
@@ -11,6 +12,7 @@ import { errorMessage } from '../../protocol/failures.ts'
 import { s } from '../../protocol/schema.ts'
 import { describeExit } from '../../shared/process-exit.ts'
 import { BrowserError } from '../browser-error.ts'
+import { retestFirefoxCapabilities } from '../capabilities.ts'
 import { Listeners } from '../listeners.ts'
 import { BidiClosedError, BidiDisconnectedError, BidiProtocolError, BidiTimeoutError } from './bidi-errors.ts'
 import { FirefoxPage } from './page.ts'
@@ -43,6 +45,7 @@ const closeAnswerMs = 1000
  * the ones `session.new` reported.
  */
 export class FirefoxBrowser implements WebRuntime {
+  readonly capabilities: DriverDeclaration = retestFirefoxCapabilities
   readonly product = 'Firefox'
   readonly version: string
   /** The build the version comes from, as `session.new` reported it in `moz:buildID`, when it did. */

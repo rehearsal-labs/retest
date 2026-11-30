@@ -1,3 +1,4 @@
+import type { DriverDeclaration } from '../../src/driver/capabilities.ts'
 import type { BrowserCommand, DispatchedCommand, InputDispatch, LaunchOptions, NewPageOptions, OwnedBrowser, OwnedPage, PageNavigation, PageReading, TextQuery, WebRuntimeIdentity } from '../../src/browser/contract.ts'
 import type { CaptureAvailability, CaptureStart, CaptureStats, FrameSource } from '../../src/media/capture.ts'
 import type { CommandResult, Observation } from '../../src/protocol/commands.ts'
@@ -8,6 +9,8 @@ import type { StorageState } from '../../src/protocol/storage-state.ts'
 import type { ElementIdentity, KeyedReading } from '../../src/agent/identity.ts'
 import type { AgentLauncher } from '../../src/agent/targets.ts'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { retestChromiumCapabilities } from '../../src/browser/capabilities.ts'
+import { declareDriver } from '../../src/driver/capabilities.ts'
 import { failureSchema } from '../../src/protocol/failures.ts'
 import { pageTextHolds } from '../../src/protocol/host-check.ts'
 import { describeLocator, locatorSteps } from '../../src/protocol/locator.ts'
@@ -66,7 +69,11 @@ export function keyOf(element: FakeElement): string {
   return key
 }
 
+/** What the agent sessions' fake browser declares: what Retest's own Chromium driver does. */
+const agentFakeCapabilities: DriverDeclaration = declareDriver({ driver: 'retest', drives: 'chromium', who: 'The fake browser' }, [...retestChromiumCapabilities.capabilities])
+
 export class AgentFakePage implements OwnedPage {
+  readonly capabilities: DriverDeclaration = agentFakeCapabilities
   readonly browser: AgentFakeBrowser
   readonly options: NewPageOptions
   readonly commands: BrowserCommand[] = []
@@ -301,6 +308,7 @@ export class FakeFrameSource implements FrameSource {
 const firstFakePid = 2 ** 31 - 1
 
 export class AgentFakeBrowser implements OwnedBrowser {
+  readonly capabilities: DriverDeclaration = agentFakeCapabilities
   readonly product = 'FakeBrowser'
   readonly version = '1.0'
   readonly userAgent = 'FakeBrowser/1.0'
