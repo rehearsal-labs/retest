@@ -1344,6 +1344,7 @@ export class RunSession {
       connected: (browser) => this.#connected(browser),
       rootOf: (app) => this.#popupRoots.get(app) ?? app,
       notABrowser: notHeldOn,
+      raw: described.test.registered.raw === true,
     })
     const { cleanupFailures, leftOpen } = await this.#closePages(context, [...popups.open(), ...pages].filter((page) => page !== kept))
     for (const { session } of popups.all()) this.#policy?.pageLeft(recordIdentity(described, session.owner.app, session.sessionId), 'session_ended')

@@ -1,6 +1,8 @@
+import type { Failure } from '../protocol/failures.ts'
 import type { LineAnswer, LinePage, LineStep } from '../runner/run-line.ts'
 import type { Redactor } from '../runner/redactor.ts'
 import type { CallAnswer, TryAnswer, TryArgs, TryStep } from './wire.ts'
+import { rawNotDeclared } from '../protocol/raw-access.ts'
 import { printable } from '../reporters/format.ts'
 import { shortLocator } from '../reporters/trace.ts'
 import { HeldPage } from '../runner/held-page.ts'
@@ -32,12 +34,20 @@ function tryAnswer({ session, line, answer, redactor, failingScreen }: { readonl
   const steps = answer.steps.map(stepOf)
   const printed = printedOf(answer.output)
   const shown = { session, status: answer.status, steps, durationMs: answer.durationMs, ...(printed === undefined ? {} : { printed }), ...(failingScreen ? { failingScreen: true as const } : {}) }
-  if (answer.status === 'failed') return { ...shown, ...(answer.failure === undefined ? {} : { failure: answer.failure }) }
+  if (answer.status === 'failed') return { ...shown, ...(answer.failure === undefined ? {} : { failure: sessionFailure(answer.failure) }) }
   if (failingScreen) return shown
   const written = line.trim()
   // A line that holds the value of a secret is never given back: a test never holds one (R1).
   if (redactor.redact(written) !== written) return { ...shown, notKept: 'The line holds the value of a secret, so Retest does not give it back. Type the secret by its name, with secret().' }
   return { ...shown, keep: written }
+}
+
+// A session's line never asks for raw Playwright access: `page.raw()` there is refused by name, with the way a test asks
+// for it, since a session holds only a page Retest alone drives.
+function sessionFailure(failure: Failure): Failure {
+  if (failure.message !== rawNotDeclared().message) return failure
+  const message = "A line of a session never gets raw Playwright access, so page.raw() is refused here. A test that needs it asks with test(name, { raw: true }, fn), and runs with retest run."
+  return { ...failure, message, details: { ...failure.details, refused: 'raw-access' } }
 }
 
 // An action or a check of the line, written short, as the short trace writes a call.
