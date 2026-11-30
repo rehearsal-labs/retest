@@ -281,6 +281,29 @@ describe('secrets', () => {
     assert.deepEqual(page.commands, [])
   })
 
+  // Lane D1: the door refuses what the runner refuses, by the same check, so a string is refused the same way on every path.
+  test("a selector Playwright would read as more than CSS, a form Retest's own drivers lack, and a secret in a filter never reach the page", async (t) => {
+    const { session, page } = await openSession(t, { host: { secrets } })
+    for (const selector of ['_react=Checkout', '*retest-look=n', 'p:has-text("Saved")', 'p>>text=Saved']) {
+      const look = await session.observe({ by: 'css', selector })
+      assert.ok(!look.ok, selector)
+      assert.equal(look.failure.class, 'usage', selector)
+      assert.match(look.failure.message, /^locator\(\) takes a CSS or XPath selector/, selector)
+    }
+    const newer = await session.observe({ by: 'filter', hasText: 'Saved', within: [{ by: 'role', role: 'paragraph' }] })
+    assert.ok(!newer.ok)
+    assert.equal(newer.failure.class, 'unsupported')
+    assert.match(newer.failure.message, /^filter\(\) needs the Playwright driver, and Retest's own drivers do not have it/)
+    const action = await session.act({ kind: 'click', locator: { by: 'altText', text: 'Logo' } })
+    assert.ok(!action.result.ok)
+    assert.equal(action.input, 'not_sent')
+    assert.match(action.result.failure.message, /^getByAltText\(\) needs the Playwright driver/)
+    const held = await session.observe({ by: 'filter', hasText: 'correct horse battery staple', within: [{ by: 'role', role: 'paragraph' }] })
+    assert.ok(!held.ok)
+    assert.match(held.failure.message, /holds the value of a secret/)
+    assert.deepEqual(page.commands, [])
+  })
+
   test('a session without secrets refuses a secret fill by name', async (t) => {
     const { session } = await openSession(t)
     const action = await session.act({ kind: 'fill', locator: { by: 'testId', value: 'password' }, value: { secret: 'password' } })
