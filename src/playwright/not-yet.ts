@@ -22,12 +22,16 @@ const hints: Readonly<Record<string, string>> = {
   'page.getByRole(row, { name })': rowNameHint,
   'locator.setInputFiles': "Retest reads a path against the test file's folder, and Playwright against the folder it runs in, so a Playwright test file gives no file input files yet.",
   'locator.getByRole(row, { name })': rowNameHint,
+  'page.on': 'A listener could answer a dialog or a file picker with no failure. Wait for one event with page.waitForEvent().',
+  'page.once': 'A listener could answer a dialog or a file picker with no failure. Wait for one event with page.waitForEvent().',
+  'page.off': 'A listener could answer a dialog or a file picker with no failure. Wait for one event with page.waitForEvent().',
 }
 
 // Members Retest has under a name Playwright gives to something else, or with other rules, as setInputFiles reads its
-// paths, refused rather than mistaken for it; and Retest's own waits for a file picker or a download, which Playwright
-// has as events.
-const refused: ReadonlySet<string> = new Set(['page.url', 'locator.setInputFiles', 'page.fileChooser', 'page.download'])
+// paths, refused rather than mistaken for it; Retest's own waits for a file picker or a download, which Playwright has
+// as events; the page's listeners, which Retest refuses by name; and the page's context, which Retest's own API has only
+// for its routes.
+const refused: ReadonlySet<string> = new Set(['page.url', 'locator.setInputFiles', 'page.fileChooser', 'page.download', 'page.on', 'page.once', 'page.off', 'page.context'])
 
 /** Where a member takes Playwright's options, which of them Retest takes, and how messages write the call. */
 type OptionsAt = { readonly index: number; readonly keys: readonly string[]; readonly call: string }

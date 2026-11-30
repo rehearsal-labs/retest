@@ -2,7 +2,7 @@ import type { LoadedConfig } from '../../config/loaded.ts'
 import type { ExitCode } from '../../protocol/events.ts'
 import type { RunResult } from '../../protocol/result.ts'
 import type { Reporter } from '../../reporters/reporter.ts'
-import type { ChildOutput, RunApps, RunOptions } from '../../runner/contract.ts'
+import type { ChildOutput, RunApps, RunOptions, SingleBrowserName } from '../../runner/contract.ts'
 import type { SessionCall } from '../../session/wire.ts'
 import { defaultBrowsers, defaultWorkers } from '../../runner/workers.ts'
 import type { CliDependencies, Command } from '../command.ts'
@@ -40,8 +40,8 @@ const timeoutList = formatTimeouts(defaultTimeouts)
 const options = {
   config: value({ placeholder: '<path>', description: `Config file. Default: ${defaultConfigFile}` }),
   browser: value({
-    placeholder: '<path>',
-    description: 'Run without a config, in this Chromium or Chrome executable.\nNot allowed when a config exists',
+    placeholder: '<name|path>',
+    description: 'Run without a config, in chromium, firefox or webkit,\nor in the Chromium or Chrome at a path. Not allowed when a config exists',
   }),
   'base-url': list({
     placeholder: '<url>',
@@ -69,10 +69,11 @@ const options = {
   playwright: flag('Run Playwright test files: @playwright/test resolves to Retest,\nas far as its compatibility goes. With no files, every .spec file under this folder'),
   'allow-only': flag('Run the tests marked only even when CI is set, which otherwise refuses them'),
   'update-screenshots': flag('Write every screenshot baseline the run compares against\nfrom the picture it took, and pass those checks'),
+  'fail-on-warnings': flag('Fail the run with exit 2 when a test passed with a warning,\nsuch as a test that checked nothing on the page'),
   headed: flag('Show every browser window'),
   agent: flag('Print the short report for coding agents'),
   'no-agent': flag('Print the report for people, even when a coding agent is detected'),
-  keep: flag('Run one test, and keep its screen open as a session when it fails.\nPrints the short trace of a failure. Goes with --config and --target'),
+  keep: flag('Run one test, and keep its screen open as a session when it fails.\nPrints the short trace of a failure. Goes with --config, --target\nand --fail-on-warnings only'),
 }
 
 export const runCommand: Command = {
@@ -83,19 +84,22 @@ export const runCommand: Command = {
     `Runs the tests with the apps and browsers in ${defaultConfigFile}, up to --workers files at once.`,
     'With no files, it runs every .retest.ts file under this folder. Add :line to a file to run the test on that line.',
     'Add #row after the line to run one row of a test.for, counted from 1, such as a.retest.ts:12#2.',
-    'Without a config, --browser runs the named files in one browser.',
+    'Without a config, --browser runs the named files in one browser: chromium, firefox, webkit, or a path.',
     'The run folder keeps events.jsonl, result.json, logs and screenshots.',
     'When a coding agent is detected, the short agent report is printed unless you pick --reporter or --no-agent.',
     'test.only keeps only the tests it marks, and the report warns. When CI is set, a run with test.only fails before any test runs, unless --allow-only is given.',
     'With --keep it runs one test in the session holder. When the test fails, it prints the short trace and keeps the screen open for retest session.',
   ].join('\n'),
   options,
-  notes:
+  notes: [
     'Exit codes: 0 every test passed, 1 a test failed its checks, 2 the run could not check everything, 130 interrupted, 143 stopped by SIGTERM.',
+    'A test that passed with a warning, such as one that checked nothing on the page, still exits 0. Retest prints the warning and does not accept the test as proof. --fail-on-warnings, or failOnWarnings: true in the config, makes it exit 2.',
+  ].join('\n'),
   async run(args, dependencies) {
     const parsed = parseArguments(options, args)
     if (parsed.flag('keep')) return runKept(args, dependencies, connectClient)
     const plan = await planRun(parsed, dependencies)
+    if (plan.options.apps.kind === 'config') await endProjectHolder(plan.options.apps.config.file, dependencies)
     const { reporter, onOutput } = await createReporter(plan.reporter, plan.runFolder, dependencies)
     const watched = watchRunEnd(reporter)
     const runOptions = { ...plan.options, ...(onOutput === undefined ? {} : { onOutput }) }
@@ -166,6 +170,7 @@ async function planRun(parsed: Parsed, dependencies: CliDependencies): Promise<R
     ...(playwright ? { playwright: true as const } : {}),
     ...(forbidOnly === undefined ? {} : { forbidOnly }),
     ...(parsed.flag('update-screenshots') ? { updateScreenshots: true as const } : {}),
+    ...(parsed.flag('fail-on-warnings') ? { failOnWarnings: true } : {}),
     signal: dependencies.signal,
   }
   return { options: runOptions, reporter, runFolder }
@@ -187,7 +192,7 @@ async function chooseMode(parsed: Parsed, dependencies: CliDependencies): Promis
     const config = await findConfig({ cwd: dependencies.cwd, given }, dependencies)
     if (config !== undefined) return { kind: 'config', config }
     throw new UsageError(
-      `No ${defaultConfigFile} here. Run ${retestCommand} init to write one, or pass --browser <path> to run without a config.`,
+      `No ${defaultConfigFile} here. Run ${retestCommand} init to write one, or pass --browser chromium, firefox, webkit or a path to run without a config.`,
     )
   }
   if (given !== undefined) throw new UsageError('--browser runs without a config, so it cannot go with --config.')
@@ -197,10 +202,16 @@ async function chooseMode(parsed: Parsed, dependencies: CliDependencies): Promis
   return { kind: 'browser', browser }
 }
 
+// Lane D5: chromium, firefox and webkit name an engine (C-128); anything else is a Chromium's path, so a program named
+// chromium in this folder is written ./chromium.
 function browserApps(parsed: Parsed, browser: string, cwd: string): RunApps {
   const baseUrl = singleBaseUrl(parsed.list('base-url'))
-  return { kind: 'browser', browserPath: resolve(cwd, browser), ...(baseUrl === undefined ? {} : { baseUrl }) }
+  const url = baseUrl === undefined ? {} : { baseUrl }
+  const engine = singleBrowserNames.find((name) => name === browser)
+  return engine === undefined ? { kind: 'browser', browserPath: resolve(cwd, browser), ...url } : { kind: 'browser', browserName: engine, ...url }
 }
+
+const singleBrowserNames: readonly SingleBrowserName[] = ['chromium', 'firefox', 'webkit']
 
 function configApps(parsed: Parsed, config: LoadedConfig, dependencies: CliDependencies): RunApps {
   const baseUrls = configBaseUrls(parsed.list('base-url'), config)
@@ -261,15 +272,21 @@ async function createReporter(name: ReporterName, runFolder: string, dependencie
 // keeps the screen of a test that fails. The command reads its arguments, makes the call, prints the answer, and exits
 // with the run's own code. Everything else is the holder's.
 
+// A plain run never reuses an app server a session holds: the project's session holder, when one runs, ends first, and
+// the client says so to a later call naming one of its sessions. The client loads only for a run of a config.
+async function endProjectHolder(config: string, dependencies: CliDependencies): Promise<void> {
+  const { SessionClient } = await import('../../session/client.ts')
+  const ended = await new SessionClient({ config, env: dependencies.env, signal: dependencies.signal }).endForRun()
+  if (!ended.ok) throw new CliError(ended.failure.message)
+}
+
 // The client loads only when a run keeps its screen.
 const connectClient: ConnectSession = async (clientOptions) => new (await import('../../session/client.ts')).SessionClient(clientOptions)
 
-// What a run that keeps its screen cannot go with: it runs one test, in the session holder, as the holder prints it.
-const notWithKeep = {
-  values: ['browser', 'grep', 'tag', 'reporter', 'output', 'timeouts', 'workers', 'browsers'],
-  lists: ['base-url'],
-  flags: ['last-failed', 'playwright', 'allow-only', 'update-screenshots', 'headed', 'agent', 'no-agent'],
-} as const
+// What a run that keeps its screen goes with: it runs one test, in the session holder, as the holder prints it. Every
+// other option of `run` is refused by name, so an option added to `run` later is never dropped in silence.
+// Typed by `run`'s own options, so an option renamed there (D134: --fail-on-warnings becomes --strict) is named here too.
+const withKeep: readonly (keyof typeof options)[] = ['keep', 'config', 'target', 'fail-on-warnings']
 
 /**
  * Runs `retest run <file>[:line] --keep` through `connect`: the run call for its arguments, its answer printed, and the
@@ -294,15 +311,14 @@ export async function runKept(args: readonly string[], dependencies: CliDependen
   return shown.exitCode
 }
 
-// The run call `--keep` makes: the one file named, as a path from the config's folder, the line and row after it, and
-// the targets `--target` names. Nothing else goes with it.
+// The run call `--keep` makes: the one file named, as a path from the config's folder, the line and row after it, the
+// targets `--target` names, and whether warnings fail the run. Nothing else goes with it.
 function keptRunCall(parsed: Parsed, cwd: string, project: string): SessionCall {
-  const given = [
-    ...notWithKeep.values.filter((name) => parsed.value(name) !== undefined),
-    ...notWithKeep.lists.filter((name) => parsed.list(name).length > 0),
-    ...notWithKeep.flags.filter((name) => parsed.flag(name)),
-  ]
-  if (given.length > 0) throw new UsageError(`--keep runs one test in the session holder, so it cannot go with ${listWords(given.map((name) => `--${name}`))}.`)
+  const given = parsed.given.filter((name) => !withKeep.some((allowed) => allowed === name))
+  if (given.length > 0) {
+    const allowed = listWords(withKeep.filter((name) => name !== 'keep').map((name) => `--${name}`), 'and')
+    throw new UsageError(`--keep runs one test in the session holder, and goes only with ${allowed}, so it cannot go with ${listWords(given.map((name) => `--${name}`))}.`)
+  }
   const [where, ...more] = parsed.positionals
   if (where === undefined || more.length > 0) throw new UsageError('--keep runs one test. Name its file and the line its test( starts on, such as tests/checkout.retest.ts:3.')
   const named = readFileArguments(cwd, [where])
@@ -318,6 +334,7 @@ function keptRunCall(parsed: Parsed, cwd: string, project: string): SessionCall 
       file: relativePosixPath(project, resolve(cwd, file)),
       ...(place === undefined ? {} : { line: place.line, ...(place.row === undefined ? {} : { row: place.row }) }),
       ...(targets.length === 0 ? {} : { targets }),
+      ...(parsed.flag('fail-on-warnings') ? { failOnWarnings: true } : {}),
       keep: 'on-failure',
     },
   }

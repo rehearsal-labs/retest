@@ -42,9 +42,9 @@ import { TestFileProcess } from './test-file-process.ts'
  * file's process gets in the run the page came from, never the runner's own: the variables secrets and judges read from
  * are left out.
  *
- * - Every rule of a test holds, but one: a line that made no check is not failed for it (`no_assertions`), since one
- *   line that only clicks is not a test. A line that forgets its `await`, or sends two commands to the page at once,
- *   fails as a test does.
+ * - Every rule of a test holds, but one: a line that made no check carries no warning for it (R2), since one line that
+ *   only clicks is not a test. A line that forgets its `await`, or sends two commands to the page at once, fails as a
+ *   test does.
  * - A line sees no variable of an earlier line. Each call is its own body.
  * - One line at a time on a page: a second call while one runs on the same page is refused with `concurrent_commands`,
  *   and nothing reaches the page.
@@ -64,7 +64,9 @@ import { TestFileProcess } from './test-file-process.ts'
  * screen, the budgets a line runs within, and the config whose secrets and inboxes a line may use, as `ConfiguredApps`
  * gives them to a run. `openedAt` is when the session began: an inbox read takes only mail that came after it. The
  * line's process starts with `environment`, or this process's own, without the variables the config's secrets and
- * judges read from.
+ * judges read from. `redactor` is the session's own, which every value a line reads (a secret a function gives, an
+ * inbox code, a link with a token) is taught to and every word of every line is hidden by, so a value one line learned
+ * stays hidden from the next line and from the session's looks (R1); a line given none gets one of its own.
  */
 export type LinePage = {
   readonly page: OwnedPage
@@ -74,6 +76,7 @@ export type LinePage = {
   readonly apps?: ConfiguredApps
   readonly openedAt?: Date
   readonly environment?: Readonly<Record<string, string>>
+  readonly redactor?: Redactor
 }
 
 export type LineOptions = {
@@ -196,8 +199,20 @@ async function runInProcess(setup: LineSetup, folder: string, startedAt: number,
     const shown = problem === undefined ? {} : { failure: redactor.redactFailure(problem) }
     return { status: problem === undefined ? 'passed' : 'failed', ...shown, steps, looks, events, output: output.join(''), durationMs: elapsedMs(startedAt) }
   }
+  // The stop and the page's release are heard from the moment the line's process starts: before the line runs, either
+  // ends the process and the line answers that it was stopped; once it runs, either stops it as a stopped test stops.
+  let stopping: Failure | undefined
+  let stop = (problem: Failure): void => {
+    stopping ??= problem
+    void child.kill()
+  }
+  const stopped = (): void => stop(failure('interrupted', 'The line was stopped.'))
+  signal?.addEventListener('abort', stopped, { once: true })
+  const stopHearing = setup.onRelease?.(() => stop(failure('interrupted', 'The held page was released, so the line stopped.')))
+  if (signal?.aborted === true) stopped()
   try {
     const loaded = await loadTests(child, { file: lineFile, rootDir: folder, timeoutMs: timeouts.collection })
+    if (stopping !== undefined) return answer(stopping)
     if (!loaded.ok) return answer(loaded.failure)
     const attemptId = newAttemptId()
     const running = new RunningTest({
@@ -212,33 +227,24 @@ async function runInProcess(setup: LineSetup, folder: string, startedAt: number,
       ...(setup.inbox === undefined ? {} : { inbox: setup.inbox }),
       ...(setup.touch ? { touch: new Set([setup.app]) } : {}),
     })
-    const stop = (problem: Failure): void => running.revoke(problem, abortGraceMs)
-    const stopped = (): void => stop(failure('interrupted', 'The line was stopped.'))
-    signal?.addEventListener('abort', stopped, { once: true })
-    const stopHearing = setup.onRelease?.(() => stop(failure('interrupted', 'The held page was released, so the line stopped.')))
+    stop = (problem: Failure): void => running.revoke(problem, abortGraceMs)
     let report: BodyReport
     try {
       report = await running.run()
       await running.settle(timeouts.cleanup)
     } finally {
       running.close()
-      signal?.removeEventListener('abort', stopped)
-      stopHearing?.()
     }
     const closed = await child.close(abortGraceMs)
     const ended = fileProcessFailure({ file: lineFile, closed, errors: child.errors, killed: child.killed, exitRecorded: laterTestsReason(lineTestName, report) !== undefined })
-    const verdict = withEvaluationFailures({ reported: withoutNoChecks(report.failure), recorded: [], observed: report.observed ?? [] })
+    const verdict = withEvaluationFailures({ reported: report.failure, recorded: [], observed: report.observed ?? [] })
     if (verdict === undefined) return answer(ended)
     return answer(ended === undefined ? verdict : withAlso(verdict, [ended]))
   } finally {
+    signal?.removeEventListener('abort', stopped)
+    stopHearing?.()
     await child.kill()
   }
-}
-
-// A line that made no check is not failed for it: the test file's process says so only when nothing else failed, so the
-// line then passed.
-function withoutNoChecks(reported: Failure | undefined): Failure | undefined {
-  return reported?.class === 'no_assertions' && reported.details?.['also'] === undefined ? undefined : reported
 }
 
 // A held page's line runs as its test's body ran: its budgets, its secrets, its inboxes, its redactor and the
@@ -267,7 +273,7 @@ function heldSetup(held: HeldPage): LineSetup {
 // A page the caller owns types the config's secrets on the origins of its app's base address and those each secret
 // lists, and reads the config's inboxes from when the session began; with no config, it types and reads nothing.
 function ownedSetup(on: LinePage): LineSetup {
-  const redactor = new Redactor()
+  const redactor = on.redactor ?? new Redactor()
   const app = on.app ?? 'page'
   const base = { page: on.page, app, touch: on.touch === true, timeouts: on.timeouts, redactor, ...(on.environment === undefined ? {} : { environment: on.environment }) }
   const { apps } = on

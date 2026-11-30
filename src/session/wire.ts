@@ -2,6 +2,7 @@ import type { ExitCode } from '../protocol/events.ts'
 import type { Failure, FailureClass, FailureDetail } from '../protocol/failures.ts'
 import type { Schema } from '../protocol/schema.ts'
 import type { ShortTrace, TraceScreen } from '../reporters/trace.ts'
+import type { RunOptions } from '../runner/contract.ts'
 import { exitCodeSchema } from '../protocol/events.ts'
 import { failure, failureSchema } from '../protocol/failures.ts'
 import { describeValue, isPlainObject, parse, s } from '../protocol/schema.ts'
@@ -48,23 +49,32 @@ export type CloseArgs = { session?: string }
  * row of a `test.for` there; `app=target` pairs that pick its target, as `--target` takes them; and `keep: 'on-failure'`
  * to keep the screen of a test that fails as a session.
  */
-export type RunArgs = { file: string; line?: number; row?: number; targets?: string[]; keep?: 'on-failure' }
+// `failOnWarnings` is typed by the runner's own option, so a rename there (D134) is a rename here.
+export type RunArgs = { file: string; line?: number; row?: number; targets?: string[]; failOnWarnings?: NonNullable<RunOptions['failOnWarnings']>; keep?: 'on-failure' }
 
 /** The short trace of a finished run, again: its run folder, absolute or relative to the config's folder. */
 export type TraceArgs = { run: string }
 
 /**
+ * Ending the project's holder: `why` is `run` when a plain `retest run` of the project ends it, so that the run never
+ * reuses an app server a session holds; the holder's sessions then end as `run`. Absent: a run that keeps its screen
+ * ends it to run in a holder of its own, and they end as `stopped`.
+ */
+export type EndArgs = { why?: 'run' }
+
+/**
  * A look at a session's screen: the session, or the only one open; and `in`, one part of the page to look inside,
  * written as a line of the look names it, such as `region "Cookies"`.
  */
-export type LookArgs = { session?: string; in?: string }
+export type LookArgs = { session?: string; in?: string; trace?: boolean }
 
 /** One line of test code to run on a session's screen: the session, or the only one open, and the line. */
 export type TryArgs = { session?: string; line: string }
 
 /** One call and its arguments. */
 export type SessionCall =
-  | { readonly call: 'hello' | 'list' | 'end'; readonly args: Readonly<Record<string, never>> }
+  | { readonly call: 'hello' | 'list'; readonly args: Readonly<Record<string, never>> }
+  | { readonly call: 'end'; readonly args: EndArgs }
   | { readonly call: 'open'; readonly args: OpenArgs }
   | { readonly call: 'close'; readonly args: CloseArgs }
   | { readonly call: 'run'; readonly args: RunArgs }
@@ -93,9 +103,9 @@ export type HolderFacts = { pid: number; startedAt: string; retest: string; proj
 export type BrowserFacts = { product: string; version: string; processIds: number[] }
 
 /** How a session ended, as `AgentSession` says it. */
-export type EndingKind = 'ended' | 'held_too_long' | 'caller_silent' | 'stopped' | 'lost'
+export type EndingKind = 'ended' | 'held_too_long' | 'caller_silent' | 'stopped' | 'lost' | 'run'
 
-export const endingKinds: readonly EndingKind[] = ['ended', 'held_too_long', 'caller_silent', 'stopped', 'lost']
+export const endingKinds: readonly EndingKind[] = ['ended', 'held_too_long', 'caller_silent', 'stopped', 'lost', 'run']
 
 /** Where a kept screen came from: the run folder of the run that kept it, and the file and line of its test's failure. */
 export type KeptFrom = { runFolder: string; file: string; line: number }
@@ -122,7 +132,7 @@ export type SessionFacts = {
 export type EndedSession = { id: string; app: string; ending: EndingKind; message?: string }
 
 /** Why a holder ended. */
-export type HolderEndReason = 'last-session-ended' | 'idle' | 'empty' | 'stopped' | 'failed'
+export type HolderEndReason = 'last-session-ended' | 'idle' | 'empty' | 'stopped' | 'failed' | 'run'
 
 /** What a client found of the holder before, when none answered: one that died, or one that ended on its own. */
 export type LastHolder =
@@ -136,7 +146,11 @@ export type OpenAnswer = { session: SessionFacts; withheld: string[]; holder: Ho
 export type ClosedSession = { id: string; ending: EndingKind }
 
 /** `close`'s answer: the session and how it ended, what went wrong closing it, and whether the holder now ends. */
-export type CloseAnswer = { session: ClosedSession; problem?: string; holderEnding: boolean }
+/**
+ * `close`'s answer: the session it closed; or, when no session was open and a run was going, the run it stopped, whose
+ * result is written and whose screen is not kept.
+ */
+export type CloseAnswer = { session?: ClosedSession; stoppedRun?: string; problem?: string; holderEnding: boolean }
 
 /** `list`'s answer. With no holder, `holder` is null and `sessions` is empty. */
 export type ListAnswer = { sessions: SessionFacts[]; holder: HolderFacts | null }
@@ -218,12 +232,14 @@ export type TryAnswer = {
   failure?: Failure
   keep?: string
   notKept?: string
+  /** The line ran on the screen a failed test kept, which shows the app as it fails: no line of it is one to keep. */
+  failingScreen?: true
   printed?: string
   durationMs: number
 }
 
 const engines = ['chromium', 'firefox', 'webkit'] as const
-const endingSchema = s.enum(['ended', 'held_too_long', 'caller_silent', 'stopped', 'lost'])
+const endingSchema = s.enum(['ended', 'held_too_long', 'caller_silent', 'stopped', 'lost', 'run'])
 
 export const holderFactsSchema: Schema<HolderFacts> = s.object({
   pid: s.number({ integer: true, min: 1 }),
@@ -256,14 +272,14 @@ export const endedSessionSchema: Schema<EndedSession> = s.object({ id: s.string(
 
 export const lastHolderSchema: Schema<LastHolder> = s.discriminatedUnion('kind', [
   s.object({ kind: s.literal('died'), pid: s.number({ integer: true, min: 1 }), startedAt: s.string() }),
-  s.object({ kind: s.literal('ended'), endedAt: s.string(), why: s.enum(['last-session-ended', 'idle', 'empty', 'stopped', 'failed']), sessions: s.array(endedSessionSchema) }),
+  s.object({ kind: s.literal('ended'), endedAt: s.string(), why: s.enum(['last-session-ended', 'idle', 'empty', 'stopped', 'failed', 'run']), sessions: s.array(endedSessionSchema) }),
 ])
 
 export const openAnswerSchema: Schema<OpenAnswer> = s.object({ session: sessionFactsSchema, withheld: s.array(s.string()), holder: holderFactsSchema })
 
 const closedSessionSchema: Schema<ClosedSession> = s.object({ id: s.string(), ending: endingSchema })
 
-export const closeAnswerSchema: Schema<CloseAnswer> = s.object({ session: closedSessionSchema, problem: s.optional(s.string()), holderEnding: s.boolean() })
+export const closeAnswerSchema: Schema<CloseAnswer> = s.object({ session: s.optional(closedSessionSchema), stoppedRun: s.optional(s.string()), problem: s.optional(s.string()), holderEnding: s.boolean() })
 
 export const listAnswerSchema: Schema<ListAnswer> = s.object({ sessions: s.array(sessionFactsSchema), holder: s.nullable(holderFactsSchema) })
 
@@ -339,6 +355,7 @@ export const tryAnswerSchema: Schema<TryAnswer> = s.object({
   failure: s.optional(failureSchema),
   keep: s.optional(s.string()),
   notKept: s.optional(s.string()),
+  failingScreen: s.optional(s.literal(true)),
   printed: s.optional(s.string()),
   durationMs: s.number({ min: 0 }),
 })
@@ -354,10 +371,11 @@ const runArgsSchema: Schema<RunArgs> = s.object({
   line: s.optional(s.number({ integer: true, min: 1 })),
   row: s.optional(s.number({ integer: true, min: 1 })),
   targets: s.optional(s.array(s.string())),
+  failOnWarnings: s.optional(s.boolean()),
   keep: s.optional(s.literal('on-failure')),
 })
 const traceArgsSchema: Schema<TraceArgs> = s.object({ run: s.string() })
-const lookArgsSchema: Schema<LookArgs> = s.object({ session: s.optional(s.string()), in: s.optional(s.string()) })
+const lookArgsSchema: Schema<LookArgs> = s.object({ session: s.optional(s.string()), in: s.optional(s.string()), trace: s.optional(s.boolean()) })
 const tryArgsSchema: Schema<TryArgs> = s.object({ session: s.optional(s.string()), line: s.string() })
 
 /** A call read from a line, or the failure to answer it with, and the id it carried when it carried one. */
@@ -474,7 +492,14 @@ export function isCallName(name: string): name is CallName {
 }
 
 function readCall(call: CallName, args: Record<string, unknown>): { ok: true; call: SessionCall } | { ok: false; problems: string[] } {
-  if (call === 'hello' || call === 'list' || call === 'end') {
+  if (call === 'end') {
+    const keys = Object.keys(args).filter((key) => key !== 'why')
+    if (keys.length > 0) return { ok: false, problems: keys.map((key) => `args.${key}: end takes only why`) }
+    const why = args['why']
+    if (why === undefined) return { ok: true, call: { call, args: {} } }
+    return why === 'run' ? { ok: true, call: { call, args: { why } } } : { ok: false, problems: ["args.why: expected 'run'"] }
+  }
+  if (call === 'hello' || call === 'list') {
     const keys = Object.keys(args)
     return keys.length === 0 ? { ok: true, call: { call, args: {} } } : { ok: false, problems: keys.map((key) => `args.${key}: ${call} takes no arguments`) }
   }

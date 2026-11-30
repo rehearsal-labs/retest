@@ -1,5 +1,5 @@
 import type { JsonSchema, Schema } from '../protocol/schema.ts'
-import type { CloseArgs, OpenArgs, SessionCall } from '../session/wire.ts'
+import type { CloseArgs, OpenArgs, RunArgs as SessionRunArgs, SessionCall } from '../session/wire.ts'
 import { parse, s, toJsonSchema } from '../protocol/schema.ts'
 
 // The five tools of `retest mcp`, one session call each. A tool reads its arguments into the call the command line
@@ -28,8 +28,8 @@ export type ReadTool = { readonly ok: true; readonly call: SessionCall } | { rea
 /** A tool: how `tools/list` shows it, and how its arguments become a call. */
 export type Tool = { readonly definition: ToolDefinition; read(args: unknown): ReadTool }
 
-type RunArgs = { file: string; line?: number; keep?: 'on-failure' }
-type LookArgs = { session?: string; in?: string }
+type RunArgs = Pick<SessionRunArgs, 'file' | 'line' | 'failOnWarnings' | 'keep'>
+type LookArgs = { session?: string; in?: string; trace?: boolean }
 type TryArgs = { session?: string; line: string }
 
 const sessionWords = 'The session\'s id, such as s1. Needed only when several are open.'
@@ -39,10 +39,11 @@ export const tools: readonly Tool[] = [
   tool<RunArgs>({
     name: 'run',
     description: 'Run one test and read its short trace. Use it on a red test with keep set to on-failure, so its screen stays open, and again after each fix of the app. Only run decides whether a test passed. Never change a check to get green.',
-    schema: s.object({ file: s.string(), line: s.optional(s.number({ integer: true, min: 1 })), keep: s.optional(s.enum(['on-failure'])) }),
+    schema: s.object({ file: s.string(), line: s.optional(s.number({ integer: true, min: 1 })), failOnWarnings: s.optional(s.boolean()), keep: s.optional(s.enum(['on-failure'])) }),
     properties: {
-      file: 'The test file, such as tests/checkout.retest.ts.',
+      file: 'The test file, as a path from the folder of retest.config.ts, such as tests/checkout.retest.ts.',
       line: 'The line its test( starts on, to run that one test of the file.',
+      failOnWarnings: 'true makes a test that passed with a warning, such as one that checked nothing on the page, fail the run.',
       keep: 'on-failure keeps the screen of a failing test open as a session.',
     },
     call: (args) => ({ call: 'run', args }),
@@ -60,13 +61,17 @@ export const tools: readonly Tool[] = [
   tool<LookArgs>({
     name: 'look',
     description: 'Read the open screen: its address, what a person can act on, any dialog, and new console errors and failed requests. Use it after a failed run, and before each line you try.',
-    schema: s.object({ session: s.optional(s.string()), in: s.optional(s.string()) }),
-    properties: { session: sessionWords, in: 'One part of the page to look inside, as a line of the look names it, such as region "Cookies".' },
+    schema: s.object({ session: s.optional(s.string()), in: s.optional(s.string()), trace: s.optional(s.boolean()) }),
+    properties: {
+      session: sessionWords,
+      in: 'One part of the page to look inside, as a line of the look names it, such as region "Cookies".',
+      trace: 'true gives the short trace of the run that kept this screen again, for a run whose answer never came.',
+    },
     call: (args) => ({ call: 'look', args }),
   }),
   tool<TryArgs>({
     name: 'try',
-    description: 'Run one line of test code, an action or a check, on the open screen. It says what happened and gives the line to keep in the test. Use it to test an idea without a new run. A green try is not a pass.',
+    description: 'Run one line of test code, an action or a check, on the open screen. It says what happened. On a screen opened to write a test it gives a line that passed back to keep; on the screen a failed test kept it never does. Use it to test an idea without a new run. A green try is not a pass.',
     schema: s.object({ session: s.optional(s.string()), line: s.string() }),
     properties: { session: sessionWords, line: "One line of test code, such as await page.getByRole('button', { name: 'Pay now' }).click()" },
     call: (args) => ({ call: 'try', args }),

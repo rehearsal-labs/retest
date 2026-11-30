@@ -157,7 +157,7 @@ test('a holder killed outright leaves no browser, the next command says it died,
   assert.notEqual(reopened.answer.holder.pid, holder.pid, 'a new holder answers')
   assert.equal(reopened.answer.session.id, 's2', 'the new holder hands out no id the dead one used')
   const closed = answerOf(await retest(project, ['session', 'close', '--json']), closeAnswerSchema)
-  assert.equal(closed.answer.session.id, 's2')
+  assert.equal(closed.answer.session?.id, 's2')
   await waitFor('the new browser to end after the close', () => reopened.answer.session.browser.processIds.every(browserGone), 30_000)
   await waitFor('the new holder to end', () => !isRunning(reopened.answer.holder.pid), 30_000)
 })

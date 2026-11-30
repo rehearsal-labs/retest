@@ -1,8 +1,10 @@
+import type { SessionCall } from '../../src/session/wire.ts'
 import assert from 'node:assert/strict'
-import { chmodSync, statSync } from 'node:fs'
+import { chmodSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { holderPlace, preparePlace } from '../../src/session/place.ts'
+import { SessionClient } from '../../src/session/client.ts'
+import { checkPlace, currentAddress, holderPlace, listeningAddress, preparePlace } from '../../src/session/place.ts'
 import { refusedAs } from '../../src/session/wire.ts'
 import { tempFolder } from '../support/temp-folder.ts'
 
@@ -51,5 +53,44 @@ describe("where a project's holder listens", () => {
     const other = preparePlace(place, { ...system, uid: (uid ?? 0) + 1 })
     assert.ok(other !== undefined)
     assert.match(other.message, /it belongs to user \d+, not to this user/)
+  })
+
+  // Review finding 4: another user who made the folder first could answer every call, or write the files a client reads.
+  test('a client checks the folder before it connects or reads a record, and uses no holder in one that is not its own', { skip: process.platform === 'win32' ? 'Windows folders have no mode bits' : false }, async () => {
+    const uid = process.getuid?.()
+    const system = { platform: process.platform, tmpdir: tempFolder('retest-session-place-'), uid, user: '' }
+    const place = { ...holderPlace('/work/shop', system), folder: join(system.tmpdir, 'retest-shared') }
+    assert.equal(checkPlace(place, system), undefined, 'a folder that is not there holds no holder, and passes')
+    mkdirSync(place.folder, { mode: 0o700 })
+    assert.equal(checkPlace(place, system), undefined)
+    chmodSync(place.folder, 0o777)
+    assert.equal(refusedAs(checkPlace(place, system) ?? { class: 'usage', message: '' }), 'holder-folder', 'a folder others may write is refused')
+    chmodSync(place.folder, 0o700)
+    assert.match(checkPlace(place, { ...system, uid: (uid ?? 0) + 1 })?.message ?? '', /it belongs to user \d+, not to this user/)
+    const config = join(tempFolder('retest-session-place-project-'), 'retest.config.ts')
+    writeFileSync(config, 'export default {}\n')
+    chmodSync(place.folder, 0o777)
+    const client = new SessionClient({ config, env: {}, place, start: async () => assert.fail('no holder starts in a folder that is not this user’s alone') })
+    const calls: readonly SessionCall[] = [{ call: 'list', args: {} }, { call: 'open', args: {} }, { call: 'run', args: { file: 'a.retest.ts' } }]
+    for (const call of calls) {
+      const answer = await client.call(call)
+      assert.equal(answer.ok ? undefined : refusedAs(answer.failure), 'holder-folder', `${call.call} is refused before it connects`)
+    }
+    assert.deepEqual(await client.endForRun(), { ok: true }, 'a plain run finds no holder of its own there to end')
+  })
+
+  test('on Windows a holder listens on a pipe with a random part, which a client finds in the record', () => {
+    const system = { platform: 'win32' as const, tmpdir: tempFolder('retest-session-place-'), uid: undefined, user: 'DOMAIN\\ada' }
+    const place = { ...holderPlace('C:\\work\\shop', system), record: join(system.tmpdir, 'holder.json') }
+    const first = listeningAddress(place, system)
+    assert.match(first, /-[0-9a-f]{24}$/)
+    assert.ok(first.startsWith(`${place.address}-`))
+    assert.notEqual(listeningAddress(place, system), first, 'each holder picks its own')
+    assert.equal(currentAddress(place, system), undefined, 'with no record, no holder runs')
+    writeFileSync(place.record, JSON.stringify({ pid: 4242, startedAt: '2026-11-30T10:00:00.000Z', address: first }))
+    assert.equal(currentAddress(place, system), first)
+    writeFileSync(place.record, JSON.stringify({ pid: 4242, startedAt: '2026-11-30T10:00:00.000Z', address: '\\\\.\\pipe\\someone-else' }))
+    assert.equal(currentAddress(place, system), undefined, "a record that names another pipe than the project's is not followed")
+    assert.equal(currentAddress(place, { ...system, platform: 'linux' }), place.address, 'elsewhere it is the socket')
   })
 })

@@ -104,6 +104,8 @@ async function session(t: TestContext, engine: WebEngine): Promise<void> {
   const browsers: number[] = []
   const holders: number[] = []
   const printed: string[] = []
+  // On Windows a running Chromium holds some files of its profile for itself alone; the search names them.
+  const locked = (paths: readonly string[]): void => t.diagnostic(`not read, held by the running browser for itself alone: ${paths.join(', ')}`)
   t.after(() => {
     for (const pid of holders) if (isRunning(pid)) process.kill(pid, 'SIGKILL')
     for (const pid of browsers) if (!browserGone(pid)) process.kill(process.platform === 'win32' ? pid : -pid, 'SIGKILL')
@@ -147,7 +149,7 @@ async function session(t: TestContext, engine: WebEngine): Promise<void> {
   for (const [what, text] of [['the fill', typed.stdout], ['the look', look.stdout]] as const) {
     for (const value of [email, password]) assert.equal(text.includes(value), false, `${what} holds nothing of ${value}`)
   }
-  assert.deepEqual(filesHolding(folder, email), [], "while the session is open, no file of the project holds the secret's value, the browser's profile and the holder's files included")
+  assert.deepEqual(filesHolding(folder, email, locked), [], "while the session is open, no file of the project holds the secret's value, the browser's profile and the holder's files included, but for what the browser holds for itself alone")
 
   const narrowed = await command(['session', 'look', '--in', 'form "Sign in"'])
   shown(t, 'retest session look --in', narrowed)
@@ -165,5 +167,5 @@ async function session(t: TestContext, engine: WebEngine): Promise<void> {
   // The holder writes how it ended into the project's temporary folder as it goes; the folder is removed after it.
   await waitFor('the holder to end with its last session', () => !holders.some(isRunning), 30_000)
   assert.equal(printed.some((text) => textHolds(text, email)), false, "nothing any command printed holds the secret's value in any form")
-  assert.deepEqual(filesHolding(folder, email), [], "after the holder ended, no file of the project holds the secret's value")
+  assert.deepEqual(filesHolding(folder, email, locked), [], "after the holder ended, no file of the project holds the secret's value")
 }

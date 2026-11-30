@@ -48,8 +48,8 @@ export async function takeLock(path: string, waitMs = 10_000): Promise<TakenLock
 }
 
 /** Writes the running holder's record: who it is, and where it listens. */
-export function writeRecord(place: HolderPlace, facts: HolderFacts): void {
-  const record = { pid: facts.pid, startedAt: facts.startedAt, retest: facts.retest, project: facts.project, address: place.address }
+export function writeRecord(place: HolderPlace, facts: HolderFacts, address: string = place.address): void {
+  const record = { pid: facts.pid, startedAt: facts.startedAt, retest: facts.retest, project: facts.project, address }
   writeFileSync(place.record, `${JSON.stringify(record)}\n`, { mode: 0o600 })
 }
 

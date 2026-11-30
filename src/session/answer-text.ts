@@ -35,7 +35,8 @@ export function answerText(call: SessionCall, answer: ClientAnswer, now: number)
   if (call.call === 'try' && answer.ok) return tryText(answer.answer)
   const said = lastHolderLines(answer.lastHolder, now)
   if (!answer.ok) return { ok: false, text: [...failureLines(answer.failure), ...said].join('\n') }
-  const words = answerWords(call.call, answer.answer, now)
+  // A look with `trace` answers with the short trace of the run that kept the screen, worded as the trace call's.
+  const words = answerWords(call.call === 'look' && call.args.trace === true ? 'trace' : call.call, answer.answer, now)
   if (!words.ok) return { ok: false, text: words.problem }
   return { ok: true, text: [...said, ...words.lines].join('\n') }
 }
@@ -84,7 +85,7 @@ function answerWords(call: CallName, answer: unknown, now: number): Words {
       })
     case 'close':
       return read(closeAnswerSchema, answer, (closed) => [
-        `Session ${closed.session.id} is closed.`,
+        closed.session === undefined ? `The run of ${closed.stoppedRun ?? 'a test'} is stopped. Its result is written, and its screen is not kept.` : `Session ${closed.session.id} is closed.`,
         ...(closed.problem === undefined ? [] : [`It did not close cleanly: ${closed.problem}`]),
         ...(closed.holderEnding ? ['No session is open now, so the session holder ends.'] : []),
       ])
@@ -114,6 +115,13 @@ function answerWords(call: CallName, answer: unknown, now: number): Words {
   }
 }
 
+// What a line that passed on a failed test's screen comes to: it says something about the app as it fails, never what the
+// test should check (the fix job: never change a check to get green).
+const failingScreenWords = [
+  'It passed on the screen the failed test kept, which shows the app as it fails.',
+  "It is not a line to keep. Leave the test's checks as they are and fix the app.",
+]
+
 // A try's answer: whether the line passed and in how long, each action and check it made, its failure, what it printed,
 // and the line to keep, given back only when it passed. The last line says a try is not a pass. A line that failed
 // exits 1, as a failed test does; the call itself went through.
@@ -130,8 +138,9 @@ function tryText(answer: unknown): AnswerText {
     lines.push(...words.slice(0, -1), ...said.split('\n').flatMap((paragraph) => wrapped(paragraph, traceWidth)))
   }
   if (tried.printed !== undefined) lines.push('It printed:', ...tried.printed.split('\n').map((line) => cut(`  ${line}`, traceWidth)))
-  if (tried.keep !== undefined) lines.push('Keep this line in the test:', `  ${tried.keep}`)
-  else if (tried.notKept !== undefined) lines.push(tried.notKept)
+  if (passed && tried.failingScreen === true) lines.push(...failingScreenWords)
+  else if (tried.keep !== undefined) lines.push('Keep this line in the test:', `  ${tried.keep}`)
+  else if (tried.notKept !== undefined) lines.push(...wrapped(tried.notKept, traceWidth))
   else lines.push('A line that failed is never one to keep.')
   lines.push('A try is not a pass. Only run decides whether the test passes.')
   return passed ? { ok: true, text: lines.join('\n') } : { ok: true, text: lines.join('\n'), exitCode: 1 }

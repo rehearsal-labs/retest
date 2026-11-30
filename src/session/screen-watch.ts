@@ -138,11 +138,14 @@ export class ScreenWatch {
       case 'request':
         this.#requests.set(observation.key, { method: observation.method, url: observation.url })
         return
+      // A request is kept only until it is answered or fails, so a page that polls for hours keeps no list that grows.
       case 'response':
         if (observation.status >= 400) this.#request(observation.key, { status: observation.status })
+        this.#requests.delete(observation.key)
         return
       case 'failed':
         if (observation.canceled !== true) this.#request(observation.key, { failed: observation.blocked ?? observation.reason })
+        this.#requests.delete(observation.key)
         return
       default:
         return

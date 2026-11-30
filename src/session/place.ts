@@ -1,15 +1,18 @@
+import type { Stats } from 'node:fs'
 import type { Failure } from '../protocol/failures.ts'
-import { createHash } from 'node:crypto'
-import { lstatSync, mkdirSync, realpathSync } from 'node:fs'
+import { createHash, randomBytes } from 'node:crypto'
+import { lstatSync, mkdirSync, readFileSync, realpathSync } from 'node:fs'
 import { tmpdir, userInfo } from 'node:os'
 import { dirname, posix, win32 } from 'node:path'
 import { errorMessage } from '../protocol/failures.ts'
+import { errorCode } from '../shared/error-code.ts'
 import { refusal } from './wire.ts'
 
 // Where a project's session holder listens, and the files it keeps beside its socket. A project is the folder its
 // config file is in; its holder is named after a hash of that folder, so every command run against the same config
 // reaches the same one. Only the same user reaches it: on macOS and Linux its folder is this user's own, mode 0700, and
-// on Windows a named pipe's default access lets only its creator write to it.
+// both the holder and every client check that before they use it; on Windows a named pipe's default access lets only
+// its creator write to it, and its name carries a random part kept in the record in the user's own temporary folder.
 
 /**
  * A project's holder: the folder it was named after and the key of that name, the private folder its files are in, the
@@ -86,8 +89,26 @@ export function preparePlace(place: HolderPlace, system: PlaceSystem = thisSyste
   } catch (error) {
     return refusal('setup_failed', `Retest could not make the folder for session holders, ${place.folder}: ${errorMessage(error)}`, 'holder-folder')
   }
+  return checkPlace(place, system)
+}
+
+/**
+ * Checks, before a client connects to a holder or reads a holder's files, that the place's folder is this user's alone,
+ * as `preparePlace` does for a holder: on macOS and Linux a folder, not a link, owned by this user, that nobody else may
+ * read or enter. A folder that is not there holds no holder, and passes. Another user who made the folder first could
+ * listen there and answer every call, or write the files a client reads, so such a folder is refused by name.
+ *
+ * @example checkPlace(holderPlace(project)) // undefined when the folder is this user's alone, or not there
+ */
+export function checkPlace(place: HolderPlace, system: PlaceSystem = thisSystem()): Failure | undefined {
   if (system.platform === 'win32') return undefined
-  const stats = lstatSync(place.folder)
+  let stats: Stats
+  try {
+    stats = lstatSync(place.folder)
+  } catch (error) {
+    if (errorCode(error) === 'ENOENT') return undefined
+    return refusal('setup_failed', `Retest could not check the folder for session holders, ${place.folder}: ${errorMessage(error)}`, 'holder-folder')
+  }
   const problem =
     stats.isSymbolicLink() || !stats.isDirectory() ? 'it is not a folder of its own'
     : system.uid !== undefined && stats.uid !== system.uid ? `it belongs to user ${stats.uid}, not to this user, ${system.uid}`
@@ -95,6 +116,29 @@ export function preparePlace(place: HolderPlace, system: PlaceSystem = thisSyste
     : undefined
   if (problem === undefined) return undefined
   return refusal('setup_failed', `Retest keeps session holders in ${place.folder}, and ${problem}, so it uses no holder there. Remove it, and Retest makes it again for this user alone.`, 'holder-folder')
+}
+
+/**
+ * Where the project's holder listens now: on macOS and Linux the place's socket; on Windows the named pipe the running
+ * holder's record names, which is the place's name and a random part the holder chose, so another user cannot make the
+ * pipe first. The record lives in the user's own temporary folder. Undefined on Windows when no record names one.
+ *
+ * @example currentAddress(holderPlace(project)) // '\\.\pipe\retest-session-1a2b3c4d-3f1c0e5b9a7d2c41-9e0f…'
+ */
+export function currentAddress(place: HolderPlace, system: PlaceSystem = thisSystem()): string | undefined {
+  if (system.platform !== 'win32') return place.address
+  try {
+    const record: unknown = JSON.parse(readFileSync(place.record, 'utf8'))
+    const address = typeof record === 'object' && record !== null && 'address' in record ? record.address : undefined
+    return typeof address === 'string' && address.startsWith(`${place.address}-`) ? address : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** A Windows pipe of its own for a holder that starts: the place's name and a random part. Elsewhere the socket. */
+export function listeningAddress(place: HolderPlace, system: PlaceSystem = thisSystem()): string {
+  return system.platform === 'win32' ? `${place.address}-${randomBytes(12).toString('hex')}` : place.address
 }
 
 function placeIn(project: string, key: string, folder: string, address: string, join: (...parts: string[]) => string): HolderPlace {

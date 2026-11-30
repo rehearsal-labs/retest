@@ -50,9 +50,10 @@ const answerMs = 10_000
 
 /**
  * A request a route matched whose answer Chrome refused: the route's pattern as the test wrote it, the request's
- * address, and Chrome's reason. Retest failed the request in its place, so it was not left held.
+ * address, and Chrome's reason. Retest failed the request in its place, so it was not left held. `scope` is `context`
+ * for a route of the page's browser context, which only the Playwright driver has.
  */
-export type RouteRefusal = { readonly pattern: string; readonly url: string; readonly reason: string }
+export type RouteRefusal = { readonly pattern: string; readonly url: string; readonly reason: string; readonly scope?: 'context' }
 
 /** What a route did to one hop of a request, for the page's diagnostics: its pattern, and Chrome's reason when it refused the route's answer. */
 export type RouteMark = { readonly route: string; readonly refused?: string }
@@ -248,14 +249,6 @@ function ignore(): void {
   // The page closed or cancelled the request; nothing waits for it.
 }
 
-/**
- * The refusal an engine without mocked responses gives `page.route()` and `page.unroute()`, naming it. Nothing changes.
- *
- * @example routesRefused('on Firefox').message // 'page.route() is not available on Firefox yet. Retest answers requests on Chrome, Chromium and Edge.'
- */
-export function routesRefused(where: string): Failure {
-  return { class: 'unsupported', message: `page.route() is not available ${where} yet. Retest answers requests on Chrome, Chromium and Edge.` }
-}
 
 /**
  * The pattern Chrome is asked to hold for a route: for a glob, any run of stars becomes Chrome's own wildcard, which

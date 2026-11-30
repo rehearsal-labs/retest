@@ -19,8 +19,8 @@ import { drivenByPlaywright, engineUnderTest } from './engines.ts'
 import { filesHolding, textHolds } from './secret-search.ts'
 
 // The whole door on the lamp shop of examples/door-sample, each call a process of its own as a coding agent makes it:
-// the red test run with --keep keeps the checkout page; a look reads it; a try of a check of the alert passes and gives
-// the line back; a try that types a secret into a field shows nothing of its value, nor does the next look; close
+// the red test run with --keep keeps the checkout page; a look reads it; a try of a check of the alert, the symptom,
+// passes and is not offered for keeping, since that screen shows the app as it fails; a try that types a secret into a field shows nothing of its value, nor does the next look; close
 // leaves no browser. A second red test, which pays with the cookie banner open, keeps its page, and a try of its click
 // on "Pay now" is refused, naming the banner that covers the button. Then the same calls through `retest mcp`, whose
 // tools answer with the same text, and the server closes the screen it kept when its input ends.
@@ -285,11 +285,14 @@ test(`the lamp shop through the door: run --keep, look, try, close, from the com
   const browsers = new Set<number>()
   const clients: Client[] = []
   endAfter(t, shop, browsers, clients)
+  // On Windows a running Chromium holds some files of its profile for itself alone; the search names them.
+  const locked = (paths: readonly string[]): void => t.diagnostic(`not read, held by the running browser for itself alone: ${paths.join(', ')}`)
   try {
     const redLine = lineOf(files, redTest, "test('pays for a cart'")
     const checkLine = lineOf(files, redTest, "getByTestId('notice')")
     const bannerLine = lineOf(files, bannerTest, "test('pays with the cookie banner open'")
     const said: Record<string, string> = {}
+    const exits: Record<string, number | null> = {}
 
     // The command line.
     const red = await retest(shop, ['run', `${redTest}:${redLine}`, '--keep'])
@@ -297,6 +300,7 @@ test(`the lamp shop through the door: run --keep, look, try, close, from the com
     assert.equal(red.code, 1, `the run's own exit code for a failed test. stderr:\n${red.stderr}`)
     assert.match(red.stdout, / {2}screen {3}kept open as session s\d+ +next: look s\d+\n$/)
     said['run'] = red.stdout
+    exits['run'] = red.code
     const kept = await openBrowsers(shop, browsers)
 
     const look = await retest(shop, ['session', 'look'])
@@ -315,13 +319,16 @@ test(`the lamp shop through the door: run --keep, look, try, close, from the com
     assert.match(look.stdout, /\n {2}dialogs {2}none since the screen was kept\n/)
     for (const line of lines) assert.ok([...line].length < 80, `a line shorter than 80 columns: ${line}`)
     said['look'] = look.stdout
+    exits['look'] = look.code
 
     const checked = await retest(shop, ['session', 'try', alertCheck])
     shown(t, `retest session try "${alertCheck}"`, checked.stdout)
     assert.equal(checked.code, 0, `${checked.stdout}\n${checked.stderr}`)
     assert.match(checked.stdout, /^The line passed in \d+\.\ds\.\n {2}expect alert toHaveText +passed\n/)
-    assert.ok(checked.stdout.endsWith(`Keep this line in the test:\n  ${alertCheck}\nA try is not a pass. Only run decides whether the test passes.\n`), 'the line comes back as written, and the last line says only a run decides')
+    assert.equal(checked.stdout.includes('Keep this line'), false, "a check of the symptom that passes on the failed test's screen is never offered for keeping")
+    assert.ok(checked.stdout.endsWith("\nIt passed on the screen the failed test kept, which shows the app as it fails.\nIt is not a line to keep. Leave the test's checks as they are and fix the app.\nA try is not a pass. Only run decides whether the test passes.\n"), 'it says the screen shows the app as it fails, and the last line says only a run decides')
     said['try check'] = checked.stdout
+    exits['try check'] = checked.code
 
     const typed = await retest(shop, ['session', 'try', secretFill])
     shown(t, `retest session try "${secretFill}"`, typed.stdout)
@@ -333,14 +340,17 @@ test(`the lamp shop through the door: run --keep, look, try, close, from the com
     assert.match(after.stdout, /\n {2}dialogs {2}none since the last look\n/)
     if (drivenByPlaywright()) assert.match(after.stdout, /\n(?: {2}tree {5}| {11}) *textbox "Name on card": \{\{cardholder\}\}\n/, 'the typed secret is in the field, and reads as its name')
     for (const [what, text] of [['the try', typed.stdout], ['the look after it', after.stdout]] as const) assert.equal(text.includes(cardholder), false, `${what} holds nothing of the secret's value`)
-    assert.deepEqual(filesHolding(shop.folder, cardholder), [], "while the screen is open, no file of the shop's folder holds the secret's value, the browser's profile included")
+    assert.deepEqual(filesHolding(shop.folder, cardholder, locked), [], "while the screen is open, no file of the shop's folder holds the secret's value, the browser's profile included, but for what it holds for itself alone")
     said['try secret'] = typed.stdout
+    exits['try secret'] = typed.code
     said['look again'] = after.stdout
+    exits['look again'] = after.code
 
     const closed = await retest(shop, ['session', 'close'])
     assert.equal(closed.code, 0, closed.stderr)
     assert.match(closed.stdout, /^Session s\d+ is closed\.\nNo session is open now, so the session holder ends\.\n$/)
     said['close'] = closed.stdout
+    exits['close'] = closed.code
     await waitFor('the kept browser to end after the close', () => kept.every(browserGone), 30_000)
     await waitFor('the holder to end with its last screen', () => holderPid(shop) === undefined, 30_000)
 
@@ -348,6 +358,7 @@ test(`the lamp shop through the door: run --keep, look, try, close, from the com
     shown(t, `retest run ${bannerTest}:${bannerLine} --keep, exit ${String(banner.code)}`, banner.stdout)
     assert.equal(banner.code, 1, banner.stderr)
     said['run banner'] = banner.stdout
+    exits['run banner'] = banner.code
     const covered = await openBrowsers(shop, browsers)
     const click = await retest(shop, ['session', 'try', payClick])
     shown(t, `retest session try "${payClick}", exit ${String(click.code)}`, click.stdout)
@@ -357,9 +368,11 @@ test(`the lamp shop through the door: run --keep, look, try, close, from the com
     for (const line of click.stdout.trimEnd().split('\n')) assert.ok([...line].length < 80, `a line shorter than 80 columns: ${line}`)
     assert.match(click.stdout, /\nA line that failed is never one to keep\.\nA try is not a pass\. Only run decides whether the test passes\.\n$/)
     said['try click'] = click.stdout
+    exits['try click'] = click.code
     const shut = await retest(shop, ['session', 'close'])
     assert.equal(shut.code, 0, shut.stderr)
     said['close banner'] = shut.stdout
+    exits['close banner'] = shut.code
     await waitFor("the banner screen's browser to end", () => covered.every(browserGone), 30_000)
     await waitFor('the holder to end', () => holderPid(shop) === undefined, 30_000)
 
@@ -381,7 +394,10 @@ test(`the lamp shop through the door: run --keep, look, try, close, from the com
     ]
     for (const [what, tool, args] of calls) {
       const answer = await client.tool(tool, args)
-      assert.equal(answer.isError, false, `${what}: ${answer.text}`)
+      // D130: a call the holder refused is exit 2 on the command line and an error over MCP; a test or a line that failed
+      // is exit 1 there and an ordinary answer here, since the call itself went through. The words are the same.
+      assert.ok(exits[what] === 0 || exits[what] === 1 || exits[what] === 2, `${what} has its command line's exit code`)
+      assert.equal(answer.isError, exits[what] === 2, `${what}: the call went through on both doors, or was refused on both. ${answer.text}`)
       assert.equal(sameWords(answer.text), sameWords(said[what] ?? ''), `${what} reads the same over MCP as on the command line`)
       if (tool === 'run') await openBrowsers(shop, browsers)
     }
@@ -400,7 +416,7 @@ test(`the lamp shop through the door: run --keep, look, try, close, from the com
     assert.match(client.stderr, /retest mcp: closed session s\d+, which it opened, as it ended\./)
     await waitFor('the browser of the screen the server kept to end', () => left.every(browserGone), 30_000)
     await waitFor('the holder to end with it', () => holderPid(shop) === undefined, 30_000)
-    assert.deepEqual(filesHolding(shop.folder, cardholder), [], "after the last holder ended, no file of the shop's folder holds the secret's value")
+    assert.deepEqual(filesHolding(shop.folder, cardholder, locked), [], "after the last holder ended, no file of the shop's folder holds the secret's value")
   } catch (error) {
     // The holder's own log names how each holder ended and any error it did not expect, and never a value.
     shown(t, "the session holders' log", existsSync(shop.place.log) ? readFileSync(shop.place.log, 'utf8') : 'none')

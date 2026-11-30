@@ -153,8 +153,20 @@ describe('the short trace of a run', () => {
     assert.ok(lines.some((line) => line.startsWith('  step 41  see a task that was never saved')), lines.join('\n'))
   })
 
-  test('is undefined for a run whose tests all passed', async () => {
+  test('is undefined for a run whose tests all passed cleanly', async () => {
     const { trace } = await ranFolder('shows the save button')
     assert.equal(trace, undefined)
+  })
+
+  test('names a test that passed with a warning as WARNING, with the rule and what to do, never as a clean pass', async () => {
+    const { trace } = await ranFolder('opens the page and checks nothing')
+    assert.ok(trace !== undefined, 'a test that proved nothing has a trace')
+    assert.deepEqual([trace.status, trace.rule, trace.failedStep, trace.failure], ['warned', 'R2', null, {}])
+    const lines = traceLines(trace, { kind: 'not-kept', reason: 'Every test passed, so no page was kept.' })
+    fitsOneScreen(lines)
+    assert.match(lines[0] ?? '', new RegExp(`^WARNING opens the page and checks nothing +${runFile.replaceAll('.', '\\.')}:${lineOf("test('opens the page and checks nothing'")} +0:0\\d$`))
+    assert.ok(lines.includes('  rule     R2'), lines.join('\n'))
+    const warning = lines.slice(lines.findIndex((line) => line.startsWith('  warning')))
+    assert.match(warning.join(' ').replace(/\s+/g, ' '), /warning R2 must-check: There are no checks in this test\. Add an expect\(\) on the page for what the person should see at the end\./)
   })
 })

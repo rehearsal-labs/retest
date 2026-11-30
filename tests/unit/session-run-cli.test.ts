@@ -99,10 +99,17 @@ describe('retest run --keep', () => {
     assert.deepEqual(made.calls, [{ call: 'run', args: { file: 'tests/checkout.retest.ts', line: 3, row: 2, targets: ['shop=chrome'], keep: 'on-failure' } }])
   })
 
+  test('--fail-on-warnings goes with it, to the holder, so a test that passed with a warning fails the run there too', async () => {
+    const made = door({ ok: true, answer: keptRunAnswer })
+    await runKept(['tests/checkout.retest.ts:3', '--keep', '--fail-on-warnings'], dependencies(shop(), capture()), made.connect)
+    assert.deepEqual(made.calls, [{ call: 'run', args: { file: 'tests/checkout.retest.ts', line: 3, failOnWarnings: true, keep: 'on-failure' } }])
+  })
+
   test('refuses what cannot go with it, by name, before it calls anything', async () => {
     const root = shop()
     for (const [args, words] of [
-      [['tests/checkout.retest.ts:3', '--keep', '--workers', '2', '--headed'], /--keep runs one test in the session holder, so it cannot go with --workers or --headed\./],
+      [['tests/checkout.retest.ts:3', '--keep', '--workers', '2', '--headed'], /--keep runs one test in the session holder, and goes only with --config, --target and --fail-on-warnings, so it cannot go with --workers or --headed\./],
+      [['tests/checkout.retest.ts:3', '--keep', '--browser', 'firefox'], /so it cannot go with --browser\./],
       [['--keep'], /--keep runs one test\. Name its file and the line its test\( starts on/],
       [['tests/checkout.retest.ts:3', 'tests/checkout.retest.ts:9', '--keep'], /--keep runs one test\./],
       [['tests/missing.retest.ts:3', '--keep'], /tests\/missing\.retest\.ts does not exist\./],

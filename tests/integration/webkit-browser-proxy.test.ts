@@ -18,8 +18,9 @@ if (!drivenByPlaywright()) {
     const proxy = { server: 'http://ada:proxy-pass@127.0.0.1:9', bypass: ['<-loopback>'] }
     await assert.rejects(openPage(t, browser, undefined, { proxy }), (error: unknown) => {
       assert.ok(error instanceof BrowserError)
-      assert.deepEqual(error.failure.details, { capability: 'proxy', driver: 'playwright', engine: 'webkit', platform: 'darwin' })
-      assert.match(error.failure.message, /^WebKit on macOS puts a page's proxy in place only after the page's first requests have gone, so they would go around http:\/\/127\.0\.0\.1:9\/\. /)
+      // The Playwright driver declares no proxy on WebKit on macOS: the one error, naming the capability.
+      assert.deepEqual(error.failure.details, { capability: 'proxy', driver: 'playwright', drives: 'webkit', inputSent: false, platform: 'darwin' })
+      assert.match(error.failure.message, /^Not supported: proxy\nThe Playwright driver on WebKit cannot send a page through a proxy on macOS, where WebKit puts a page's proxy in place only after the page's first requests have gone\.\nRun this target on Chromium or Firefox, or on WebKit on Linux or Windows, or leave out its proxy\.$/)
       assert.doesNotMatch(error.failure.message, /proxy-pass/, 'the refusal names the proxy by its address alone')
       return true
     })

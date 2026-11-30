@@ -6,7 +6,7 @@ import type { Failure } from '../../protocol/failures.ts'
 import type { Call } from './call.ts'
 import type { Page } from './library.ts'
 import type { PageDialogs } from './page-events-dialogs.ts'
-import type { WindowAllowance } from './page-events-windows.ts'
+import type { UnaskedWindows, WindowAllowance } from './page-events-windows.ts'
 import { BrowserError } from '../../browser/browser-error.ts'
 import { keptByBeforeunload } from '../../browser/dialogs.ts'
 import { Listeners } from '../../browser/listeners.ts'
@@ -40,6 +40,8 @@ export type PagePopupsOptions = {
   /** Adds a line to the browser's log, where a window Retest closed as blocked is recorded. */
   readonly note: ((line: string) => void) | undefined
   readonly onListenerError: (error: unknown) => void
+  /** What becomes of a window with no input of Retest's behind it: closed in a browser, kept in an Electron app. */
+  readonly unasked: UnaskedWindows
 }
 
 // A wait armed for a popup: when it began, how it settles, and how it is taken once a popup came.
@@ -106,6 +108,7 @@ export class PagePopups {
   #opened(popup: Page): void {
     if (this.#lostReason !== undefined) return
     const judged = this.#options.windows.opened(this.#waiter?.armedAt)
+    if (judged.verdict === 'blocked' && this.#options.unasked.target === 'electron') return this.#options.unasked.keep(popup)
     if (judged.verdict === 'blocked') {
       const url = popup.url()
       popup.close().catch(() => undefined)

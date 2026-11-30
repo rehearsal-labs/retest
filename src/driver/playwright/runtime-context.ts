@@ -4,8 +4,11 @@ import type { StorageState, StoredCookie } from '../../protocol/storage-state.ts
 import type { BrowserContextOptions } from './library.ts'
 import type { PageSession } from './session.ts'
 import { BrowserError } from '../../browser/browser-error.ts'
+import { playwrightDatabases, storedDatabases } from './browsers-state.ts'
 import { Call } from './call.ts'
 import { connectionEnded, failureFromPlaywright } from './errors.ts'
+import { openingCapabilities, undeclared } from '../capabilities.ts'
+import { playwrightCapabilities } from './capabilities.ts'
 
 // Lane B7, a page's browser context: the screen it emulates and the sign-in state it starts from, as Playwright's
 // context options, what of either the driver refuses, and saving the state again. Playwright applies both before the
@@ -36,9 +39,9 @@ export function contextRefusal(options: NewPageOptions, engine: WebEngine): Fail
 }
 
 /**
- * Reads the context's cookies, and the localStorage of each origin the page visited, within `timeoutMs`, sending the
- * site no request. What it returns holds session cookies: the caller keeps it in the run folder's states and nowhere
- * else. A page already lost fails as a lost session, having read nothing.
+ * Reads the context's cookies, and the localStorage and IndexedDB of each origin the page visited, within `timeoutMs`,
+ * sending the site no request. What it returns holds session cookies: the caller keeps it in the run folder's states and
+ * nowhere else. A page already lost fails as a lost session, having read nothing.
  */
 export async function captureState(session: PageSession, timeoutMs: number): Promise<StorageState> {
   const command = 'save the sign-in state'
@@ -46,10 +49,14 @@ export async function captureState(session: PageSession, timeoutMs: number): Pro
   if (lost !== undefined) throw new BrowserError(connectionEnded(command, false, lost))
   const call = new Call({ timeoutMs })
   try {
-    const saved = await call.within(session.context.storageState())
+    // Lane D5: IndexedDB with the rest (C-084).
+    const saved = await call.within(session.context.storageState({ indexedDB: true }))
     return {
       cookies: saved.cookies.map(storedCookie),
-      origins: saved.origins.map(({ origin, localStorage }) => ({ origin, localStorage: localStorage.map(({ name, value }) => ({ name, value })) })),
+      origins: saved.origins.map((stored) => {
+        const databases = storedDatabases(stored)
+        return { origin: stored.origin, localStorage: stored.localStorage.map(({ name, value }) => ({ name, value })), ...(databases === undefined ? {} : { indexedDB: databases }) }
+      }),
     }
   } catch (error) {
     throw new BrowserError(failureFromPlaywright(error, { command, timeoutMs, inputSent: false, lost: session.lost() }), { cause: error })
@@ -65,19 +72,18 @@ function screenOptions(emulation: Emulation | undefined): BrowserContextOptions 
 }
 
 // Playwright lays a page out as a phone's on Chromium and WebKit; on Firefox it takes the option and does nothing with
-// it, so a phone's layout there would be a screen that only looks emulated.
+// it, so a phone's layout there would be a screen that only looks emulated. The engine's declaration leaves it out, and
+// the runner refuses it before it gets here; this answers a caller that did not ask first.
 function screenRefusal(emulation: Emulation | undefined, engine: WebEngine): Failure | undefined {
-  if (emulation?.isMobile !== true || engine !== 'firefox') return undefined
-  return {
-    class: 'unsupported',
-    message: 'The Playwright driver cannot lay a page out as a phone does on Firefox, which Playwright does not support there. Give this Firefox target a screen with isMobile false, or run it on Chromium or WebKit.',
-    details: { capability: 'mobileLayout', driver: 'playwright', engine },
-  }
+  return emulation === undefined ? undefined : undeclared(playwrightCapabilities(engine), openingCapabilities({ emulation }))
 }
 
-// A saved state names each origin it holds localStorage for as an http or https origin alone, and each cookie says
-// its SameSite rule, which every state Retest saves does: a browser fills in a missing rule its own way.
-function stateRefusal(state: StorageState | undefined): Failure | undefined {
+/**
+ * Why a saved state cannot be restored as it is, or undefined when it can: it names each origin it holds localStorage
+ * for as an http or https origin alone, and each cookie says its SameSite rule, which every state Retest saves does, since
+ * a browser fills in a missing rule its own way. An Electron app's default session is refused the same state the same way.
+ */
+export function stateRefusal(state: StorageState | undefined): Failure | undefined {
   if (state === undefined) return undefined
   for (const { origin } of state.origins) {
     const parsed = URL.parse(origin)
@@ -89,11 +95,19 @@ function stateRefusal(state: StorageState | undefined): Failure | undefined {
   return undefined
 }
 
-function playwrightState(state: StorageState): PlaywrightState {
+/** A saved state as Playwright restores it, once `stateRefusal` has passed it. */
+export function playwrightState(state: StorageState): PlaywrightState {
   return {
     cookies: state.cookies.flatMap((cookie): PlaywrightCookie[] => (cookie.sameSite === undefined ? [] : [{ ...cookie, sameSite: cookie.sameSite }])),
-    origins: state.origins.map(({ origin, localStorage }) => ({ origin, localStorage: localStorage.map(({ name, value }) => ({ name, value })) })),
+    origins: state.origins.map(playwrightOrigin),
   }
+}
+
+// Lane D5: an origin's IndexedDB goes back beside its localStorage. Playwright's types leave it out of a state, though
+// Playwright restores it, so the origin is built whole first and handed over as the narrower type.
+function playwrightOrigin({ origin, localStorage, indexedDB }: StorageState['origins'][number]): PlaywrightState['origins'][number] {
+  const restored = { origin, localStorage: localStorage.map(({ name, value }) => ({ name, value })), ...(indexedDB === undefined ? {} : { indexedDB: playwrightDatabases(indexedDB) }) }
+  return restored
 }
 
 // A cookie as Retest's saved state keeps it: the fields its schema knows, and nothing else Playwright reports.

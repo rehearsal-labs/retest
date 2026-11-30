@@ -13,6 +13,7 @@ import { parse } from '../../src/protocol/schema.ts'
 import { describeDownload } from '../../src/reporters/format.ts'
 import { AttemptFiles, freeName } from '../../src/runner/files.ts'
 import { artifactPath, downloadFileName, downloadsFolder, referenceProblem } from '../../src/store/artifacts.ts'
+import { retestFirefoxCapabilities } from '../../src/browser/capabilities.ts'
 
 const identity = { testId: 'tests/a.retest.ts > a', attemptId: 'k3v9q0x2mb', app: 'web', sessionId: 'k3v9q0x2mb:web' }
 
@@ -128,7 +129,7 @@ test('a download whose browser tells no bytes is written down without a count, a
     }
     const files: FilesCapability = { armFileChooser: () => ({ opened: new Promise(() => {}), release: () => {} }), onDownload }
     const events: EventBody[] = []
-    const pages = new Map([['web', { files, where: 'on Firefox', sessionId: 'a1:web', downloads: { folder: join(runFolder, 'downloads'), reference: 'artifacts/a1/web/downloads' } }]])
+    const pages = new Map([['web', { capabilities: retestFirefoxCapabilities, files, where: 'on Firefox', sessionId: 'a1:web', downloads: { folder: join(runFolder, 'downloads'), reference: 'artifacts/a1/web/downloads' } }]])
     const attempt = new AttemptFiles({ pages, runFolder, testId: 't', attemptId: 'a1', emit: (body) => events.push(body) })
     const begin = (name: string): void => {
       const ended = Promise.withResolvers<DownloadEnd>()

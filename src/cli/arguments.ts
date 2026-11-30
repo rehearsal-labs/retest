@@ -14,6 +14,8 @@ type NamesOfKind<O extends OptionSpecs, Kind> = { [K in keyof O]: O[K] extends {
 
 export type ParsedArguments<O extends OptionSpecs> = {
   positionals: string[]
+  /** Every option given, by its name, in the order first given. */
+  given: string[]
   value(name: NamesOfKind<O, 'value'>): string | undefined
   list(name: NamesOfKind<O, 'list'>): string[]
   flag(name: NamesOfKind<O, 'flag'>): boolean
@@ -76,6 +78,7 @@ export function parseArguments<O extends OptionSpecs>(specs: O, args: readonly s
   }
   return {
     positionals,
+    given: [...values.keys()],
     value: (name) => texts(name)[0],
     list: (name) => texts(name),
     flag: (name) => values.get(name) === true,

@@ -25,6 +25,8 @@ import { isGoneContext } from './isolated-world.ts'
 import { locatorArguments } from './locate.ts'
 import { originAndPath } from './page-url.ts'
 import { locatorHelpers, pageFactsFunction } from './page-scripts.ts'
+import { retestChromiumCapabilities } from './capabilities.ts'
+import { notSupported } from '../driver/capabilities.ts'
 
 // Drag and drop on a Chromium page. The mouse is pressed on the source, moved through the steps to the target and
 // released there, which drives a page that follows the mouse itself, such as a sortable list. Chrome does not run an
@@ -291,11 +293,12 @@ function judged(readiness: Readiness, role: Role, command: DragCommand): Judged 
       return failedWith({ class: 'usage', message: `${couldNot(command)}: the page cannot read the CSS selector in ${selector}. ${readiness.message}`, details: { selector } })
     }
     case 'shadow':
-      return failedWith({
-        class: 'unsupported',
-        message: `${couldNot(command)}: the page holds an open shadow root, in ${readiness.host}. Playwright looks inside shadow roots and Retest does not, so Retest refuses the lookup rather than find less than Playwright would.`,
+      return failedWith(notSupported(retestChromiumCapabilities, {
+        capability: 'shadowRoots',
+        cannot: `look inside the open shadow root of ${readiness.host} to drag, and refuses the lookup rather than find less than Playwright would`,
+        instead: 'Find the element by test id, text or CSS.',
         details: { host: readiness.host },
-      })
+      }))
     case 'moved':
       return failedWith({ class: 'not_actionable', message: `${couldNot(command)}: ${describeLocator(locator)} finds another element than the one Retest was asked to drag, and Retest sent nothing.`, details: { refused: 'moved', inputSent: false } })
     default:
@@ -671,18 +674,9 @@ function droppedElsewhere(command: DragCommand, by: string): Failure {
 function framed(command: DragCommand): Failure | undefined {
   const inFrame = [command.locator, command.target].find((locator) => locator.frame !== undefined && locator.frame.length > 0)
   if (inFrame === undefined) return undefined
-  return { class: 'unsupported', message: `${couldNot(command)}: ${describeLocator(inFrame)} is inside a frame, and dragTo() drags between elements of the page itself.`, details: { inputSent: false } }
+  return notSupported(retestChromiumCapabilities, { capability: 'frames', cannot: `drag ${describeLocator(inFrame)}, which is inside a frame, since it drags between elements of the page itself` })
 }
 
 function touchRefused(command: DragCommand): Failure {
-  return { class: 'unsupported', message: `${couldNot(command)}: the page emulates a touch screen, and dragTo() drags with the mouse.`, details: { inputSent: false } }
-}
-
-/**
- * The failure an engine without drag and drop gives `dragTo()`, naming the engine. Nothing is sent.
- *
- * @example dragRefused('Firefox').message // 'dragTo() is not available on Firefox yet. Retest drags on Chrome, Chromium, Edge and Electron.'
- */
-export function dragRefused(engine: string): Failure {
-  return { class: 'unsupported', message: `dragTo() is not available on ${engine} yet. Retest drags on Chrome, Chromium, Edge and Electron.`, details: { inputSent: false } }
+  return notSupported(retestChromiumCapabilities, { capability: 'dragTo', cannot: `drag ${describeLocator(command.locator)} on a page that emulates a touch screen, since it drags with the mouse` })
 }

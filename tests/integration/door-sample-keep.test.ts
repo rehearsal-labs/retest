@@ -167,6 +167,7 @@ test("the lamp shop's red test with --keep prints the short trace and keeps the 
   assert.equal(red.code, 1, `the run's own exit code for a failed test. stderr:\n${red.stderr}`)
   assert.match(lines[0] ?? '', new RegExp(`^FAIL pays for a cart +${redTest.replaceAll('.', '\\.')}:${checkLine} +\\d+:\\d\\d$`), 'it names the failing line')
   assert.ok(lines.includes('           saw: "Card declined"'), 'it shows what the check saw')
+  assert.ok(lines.includes('           expected: /^Order #\\d+ is paid\\.$/'), 'and the pattern it expected, as the test wrote it')
   const said = lines.join(' ').replace(/\s+/g, ' ')
   assert.match(said, / console 1 error Payment failed: POST \/orders answered 500: Something went wrong\. \(checkout\.js:\d+\) /, "it names the page's console error by its text and place")
   assert.ok(lines.includes('  network  POST /orders 500'), 'it names the failed request')

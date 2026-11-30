@@ -142,7 +142,11 @@ export class AgentHost {
   readonly #launchers: AgentLaunchers
   readonly #hidden: readonly string[]
   readonly #redactor = new Redactor()
-  readonly #secrets: SecretFiller | undefined
+  readonly #declaredSecrets: AgentSecrets | undefined
+  // Each owner's own hiding (C-113): the values its sessions read and typed, and the host's, so a placeholder never
+  // tells one owner that a text is another owner's secret. The host's own redactor hides every owner's values in what
+  // no owner reads, such as the browsers' logs.
+  readonly #owners = new Map<string, { readonly redactor: Redactor; readonly secrets: SecretFiller | undefined }>()
   readonly #secretNames: ReadonlySet<string>
   readonly #locks = new SharedLocks()
   readonly #launches = new Map<string, Promise<Launched>>()
@@ -173,7 +177,7 @@ export class AgentHost {
     this.#timeouts = { ...defaultAgentTimeouts, ...definedTimeouts(options.timeouts) }
     this.#launchers = options.launchers ?? {}
     this.#hidden = [...(options.hiddenVariables ?? [])]
-    this.#secrets = options.secrets === undefined ? undefined : secretFiller(options.secrets, this.#redactor)
+    this.#declaredSecrets = options.secrets
     this.#secretNames = new Set(Object.keys(options.secrets?.values ?? {}))
   }
 
@@ -189,7 +193,7 @@ export class AgentHost {
    * wrong in Retest itself are each the answer's failure, and nothing is left held.
    */
   open(request: AgentOpenRequest): Promise<AgentOpened> {
-    const opening = this.#open(request).catch((error: unknown): AgentOpened => ({ ok: false, failure: this.#redactor.redactFailure(failure('setup_failed', `Retest could not open the session: ${errorMessage(error)}`)) }))
+    const opening = this.#open(request).catch((error: unknown): AgentOpened => ({ ok: false, failure: this.#ownerOf(request.owner).redactor.redactFailure(failure('setup_failed', `Retest could not open the session: ${errorMessage(error)}`)) }))
     this.#opening.add(opening)
     void opening.then(() => this.#opening.delete(opening))
     return opening
@@ -260,7 +264,7 @@ export class AgentHost {
       },
       this.#stopped.promise,
     )
-    if (!grant.ok) return { ok: false, failure: grant.stopped ? (this.#stopReason ?? grant.failure) : this.#redactor.redactFailure(grant.failure) }
+    if (!grant.ok) return { ok: false, failure: grant.stopped ? (this.#stopReason ?? grant.failure) : this.#ownerOf(request.owner).redactor.redactFailure(grant.failure) }
     const { lease } = grant
     // Every way past the grant ends here, so the grant goes back exactly once, whatever threw on the way.
     const outcome = await this.#openGranted({ request, target, attemptId, sessionId, lease }).catch(
@@ -268,7 +272,7 @@ export class AgentHost {
     )
     if (outcome.ok) return outcome
     await giveBack(lease, outcome.free)
-    return { ok: false, failure: this.#redactor.redactFailure(outcome.failure) }
+    return { ok: false, failure: this.#ownerOf(request.owner).redactor.redactFailure(outcome.failure) }
   }
 
   // Everything an open does once its session was granted. A failure says what, and `free` settles once nothing it
@@ -287,7 +291,7 @@ export class AgentHost {
     let session: AgentSession
     try {
       session = new AgentSession({
-        host: this.#sessionHost(),
+        host: this.#sessionHost(request.owner),
         identity,
         runtime,
         owner: request.owner,
@@ -338,10 +342,22 @@ export class AgentHost {
     return scope
   }
 
-  #sessionHost(): SessionHost {
+  // One owner's hiding, made the first time it opens a session: the config's values, and every value one of its sessions
+  // reads, taught to its own redactor and to the host's.
+  #ownerOf(owner: string): { readonly redactor: Redactor; readonly secrets: SecretFiller | undefined } {
+    const known = this.#owners.get(owner)
+    if (known !== undefined) return known
+    const redactor = new OwnerRedactor(this.#redactor)
+    const made = { redactor, secrets: this.#declaredSecrets === undefined ? undefined : secretFiller(this.#declaredSecrets, redactor) }
+    this.#owners.set(owner, made)
+    return made
+  }
+
+  #sessionHost(owner: string): SessionHost {
+    const own = this.#ownerOf(owner)
     return {
-      redactor: this.#redactor,
-      secrets: this.#secrets,
+      redactor: own.redactor,
+      secrets: own.secrets,
       timeouts: this.#timeouts,
       stopped: this.#stopped.promise,
       stopReason: () => this.#stopReason,
@@ -605,6 +621,21 @@ function definedTimeouts(timeouts: Partial<AgentTimeouts> | undefined): Partial<
 }
 
 // The host's secrets as the runner's filler takes them: a declared secret's origins are the only part it reads.
+/** One owner's redactor: what it learns it hides, and teaches the host's redactor too, which hides every owner's values. */
+class OwnerRedactor extends Redactor {
+  readonly #all: Redactor
+
+  constructor(all: Redactor) {
+    super()
+    this.#all = all
+  }
+
+  override learn(name: string, value: string): void {
+    super.learn(name, value)
+    this.#all.learn(name, value)
+  }
+}
+
 function secretFiller(secrets: AgentSecrets, redactor: Redactor): SecretFiller {
   const values = new Map(Object.entries(secrets.values))
   const declared = new Map<string, LoadedSecret>(

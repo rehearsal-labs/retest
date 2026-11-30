@@ -1,16 +1,18 @@
-import type { HeldPage } from '../runner/held-page.ts'
 import type { LineAnswer, LinePage, LineStep } from '../runner/run-line.ts'
 import type { Redactor } from '../runner/redactor.ts'
 import type { CallAnswer, TryAnswer, TryArgs, TryStep } from './wire.ts'
 import { printable } from '../reporters/format.ts'
 import { shortLocator } from '../reporters/trace.ts'
+import { HeldPage } from '../runner/held-page.ts'
 import { runLine } from '../runner/run-line.ts'
 
 // The try: one line of test code on a session's open screen, run by the runner's own `runLine`, so every rule is the one
 // a test gets. The runner judges each look, a secret is typed by name only, and no click is forced. The line sees the
 // session's pages by their app names and as `page`, with `expect`, `secret` and `inbox`, and no variable of an earlier
-// line. "This test made no check" is not raised for a line. The answer says what the line did, and gives the line back
-// to keep in the test only when it passed: as it was written, since it is test code the agent wrote.
+// line. "This test made no check" is not raised for a line. The answer says what the line did. On an opened session, the
+// job of writing a test, it gives the line back to keep only when it passed, as it was written, since it is test code the
+// agent wrote. On the screen a failed test kept it never does: that screen shows the app as it fails, so a check that
+// passes there checks the bug, and the test's own checks stay as they are (the fix job: never change a check).
 
 /** The most lines of what a line printed that its answer shows. */
 const printedLines = 5
@@ -23,14 +25,15 @@ const printedLines = 5
  */
 export async function tryLine(screen: { readonly session: string; readonly on: HeldPage | LinePage; readonly redactor: Redactor }, args: TryArgs, signal: AbortSignal | undefined): Promise<CallAnswer> {
   const answer = await runLine(screen.on, args.line, signal === undefined ? {} : { signal })
-  return { ok: true, answer: tryAnswer(screen.session, args.line, answer, screen.redactor) }
+  return { ok: true, answer: tryAnswer({ session: screen.session, line: args.line, answer, redactor: screen.redactor, failingScreen: screen.on instanceof HeldPage }) }
 }
 
-function tryAnswer(session: string, line: string, answer: LineAnswer, redactor: Redactor): TryAnswer {
+function tryAnswer({ session, line, answer, redactor, failingScreen }: { readonly session: string; readonly line: string; readonly answer: LineAnswer; readonly redactor: Redactor; readonly failingScreen: boolean }): TryAnswer {
   const steps = answer.steps.map(stepOf)
   const printed = printedOf(answer.output)
-  const shown = { session, status: answer.status, steps, durationMs: answer.durationMs, ...(printed === undefined ? {} : { printed }) }
+  const shown = { session, status: answer.status, steps, durationMs: answer.durationMs, ...(printed === undefined ? {} : { printed }), ...(failingScreen ? { failingScreen: true as const } : {}) }
   if (answer.status === 'failed') return { ...shown, ...(answer.failure === undefined ? {} : { failure: answer.failure }) }
+  if (failingScreen) return shown
   const written = line.trim()
   // A line that holds the value of a secret is never given back: a test never holds one (R1).
   if (redactor.redact(written) !== written) return { ...shown, notKept: 'The line holds the value of a secret, so Retest does not give it back. Type the secret by its name, with secret().' }

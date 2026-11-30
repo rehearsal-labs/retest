@@ -90,6 +90,7 @@ export function planHeldRun(args: RunArgs, source: HeldRunSource, now: Date, sig
     commandLineTimeouts: {},
     outputDir: resolve(source.project, shownFolder),
     headless: true,
+    ...(args.failOnWarnings === true ? { failOnWarnings: true } : {}),
     ...(Object.keys(selection).length === 0 ? {} : { selection }),
     ...(forbidOnly === undefined ? {} : { forbidOnly }),
     sessions: { owner: source.owner, budget: source.budget },

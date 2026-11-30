@@ -147,7 +147,7 @@ test("close runs the popup's beforeunload, whose dialog holds the popup and fail
   const { page } = await popupsPage(t)
   const { popup } = await popupFrom(page, 'dialogs')
   assertOk(await check(popup.page, 'guard'))
-  assert.deepEqual(popup.page.armDialog?.(1000), { ok: false, failure: { class: 'unsupported', message: 'Retest hands dialogs to a test on Chrome and Chromium only, and not on WebKit yet.' } })
+  assert.deepEqual(popup.page.armDialog?.(1000), { ok: false, failure: { class: 'unsupported', message: "Not supported: dialogs\nRetest's own WebKit driver cannot hand a test its dialogs.\nRun this test on Chromium, Chrome or Edge.", details: { capability: 'dialogs', driver: 'retest', drives: 'webkit', inputSent: false } } })
   const { value: closing, ms } = await timed(popup.page.execute({ kind: 'close' }, 3000))
   if (closing.ok) assert.fail(`The close passed, as no beforeunload dialog held the popup.${webKitStoppedWaiting()}`)
   assert.deepEqual(failureOf(closing), {

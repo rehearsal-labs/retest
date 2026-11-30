@@ -11,6 +11,7 @@ import type { Timeouts } from '../protocol/timeouts.ts'
 import type { RunStore } from '../store/run-store.ts'
 import type { Opened } from './browser-pool.ts'
 import { BrowserError } from '../browser/browser-error.ts'
+import { openingCapabilities, undeclared } from '../driver/capabilities.ts'
 import { errorMessage, failure } from '../protocol/failures.ts'
 import { failureScreenshotFile, stateFile } from '../protocol/run-folder.ts'
 import { PrivateFolderError } from '../shared/private-file.ts'
@@ -56,6 +57,9 @@ export type PixelJudge = { decide(request: PixelRequest): PixelDecision; clock()
 /** Opens a page within the setup budget; one the run gave up on is disposed when it arrives. */
 export async function openPage(context: PagesContext, browser: OwnedBrowser, options: NewPageOptions): Promise<Opened<OwnedPage>> {
   const { setup, cleanup } = context.timeouts
+  // A screen, a proxy or a saved state the browser's driver did not declare is refused before the browser is asked.
+  const refused = undeclared(browser.capabilities, openingCapabilities(options))
+  if (refused !== undefined) return { ok: false, failure: refused }
   const opening = browser.newPage(options, setup)
   const opened = await bounded(opening, timerMs(setup + abortGraceMs), context.stopped)
   if (opened.status === 'done') return { ok: true, value: opened.value }
@@ -94,6 +98,8 @@ export async function captureFailure(context: PagesContext, pages: readonly AppP
  */
 export async function saveState(context: PagesContext, { app, page, session }: AppPage, state: string, target: string): Promise<Failure | undefined> {
   const { setup } = context.timeouts
+  const refused = undeclared(page.capabilities, ['savedState'])
+  if (refused !== undefined) return refused
   const captured = await bounded(page.captureState(setup), timerMs(setup + abortGraceMs), context.stopped)
   if (captured.status === 'stopped') return context.interruption()
   const unsaved = (detail: string): Failure => failure('setup_failed', `Retest could not save the state ${JSON.stringify(state)}: ${detail}`)

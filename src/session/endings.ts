@@ -22,6 +22,8 @@ export function endingWords(ending: EndingKind): string {
       return 'it was open for its whole hold'
     case 'stopped':
       return 'its session holder stopped'
+    case 'run':
+      return 'a retest run of this project closed it, so that the run starts the app server itself and never shares one with a session'
   }
 }
 
@@ -32,7 +34,7 @@ export function endingWords(ending: EndingKind): string {
  * @example endedSessionFailure({ id: 's1', app: 'web', ending: 'lost' }).details?.ended // 'lost'
  */
 export function endedSessionFailure(ended: EndedSession): Failure {
-  const kind: FailureClass = ended.ending === 'lost' ? 'session_lost' : ended.ending === 'caller_silent' || ended.ending === 'held_too_long' ? 'timeout' : ended.ending === 'stopped' ? 'interrupted' : 'usage'
+  const kind: FailureClass = ended.ending === 'lost' ? 'session_lost' : ended.ending === 'caller_silent' || ended.ending === 'held_too_long' ? 'timeout' : ended.ending === 'stopped' || ended.ending === 'run' ? 'interrupted' : 'usage'
   return refusal(kind, `Session ${ended.id} has ended: ${endingWords(ended.ending)}.`, 'session-ended', { session: ended.id, ended: ended.ending })
 }
 
@@ -53,6 +55,8 @@ export function holderEndWords(why: HolderEndReason): string {
       return 'it was stopped'
     case 'failed':
       return 'it failed'
+    case 'run':
+      return 'a retest run of this project ended it'
   }
 }
 
