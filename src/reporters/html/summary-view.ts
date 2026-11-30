@@ -121,8 +121,8 @@ function noticesView(context: ReportContext): Markup {
   const narrowed = result.narrowed === undefined ? undefined : html`<div class="notice notice-error words">${describeNarrowed(result.narrowed)}</div>`
   const baselines = result.baselinesWritten === undefined ? undefined : html`<div class="notice notice-error words">Screenshot baselines: ${describeBaselinesWritten(result.baselinesWritten)}, so their checks compared nothing.</div>`
   const warned = countWarned(result.files.flatMap((file) => file.tests))
-  const warnings = warned === 0 ? undefined : html`<div class="notice notice-error"><a href="#warnings">${warned === 1 ? '1 test passed with a warning.' : `${warned} tests passed with a warning.`}</a> ${warnedTestsNote}</div>`
-  return html`${read}${failed}${warnings}${stopped}${incomplete}${narrowed}${baselines}`
+  const warnedNotice = warned === 0 ? undefined : html`<div class="notice notice-error"><a href="#warnings">${warned === 1 ? '1 test passed with a warning.' : `${warned} tests passed with a warning.`}</a> ${warnedTestsNote}</div>`
+  return html`${read}${failed}${warnedNotice}${stopped}${incomplete}${narrowed}${baselines}`
 }
 
 /**
