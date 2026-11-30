@@ -107,7 +107,7 @@ async function madeUpRefusal(session: PageSession, command: ResolvedFill, field:
   const shown = shownOf(command.secret)
   return {
     class: 'not_actionable',
-    message: `Could not fill ${describeLocator(command.locator)} with ${shown}: ${readerReason(reader)}, and Retest never types ${shown} where a made-up response can read it. Retest did not type it.`,
+    message: `Could not fill ${describeLocator(command.locator)} with ${shown}: ${readerReason(reader)}, and Retest never types ${shown} ${reader.whose === 'field' ? 'into one' : 'where a made-up response can read it'}. Retest did not type it.`,
     details: { rule: 'R1', madeUp: true, inputSent: false },
   }
 }
