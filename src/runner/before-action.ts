@@ -1,4 +1,4 @@
-import type { BrowserCommand, OwnedPage } from '../browser/contract.ts'
+import type { BrowserCommand, DispatchedCommand, InputDispatch, OwnedPage, WebSession } from '../browser/contract.ts'
 import type { CommandResult, Observation, PageCommand } from '../protocol/commands.ts'
 import type { Failure } from '../protocol/failures.ts'
 import type { LocatorRecipe } from '../protocol/locator.ts'
@@ -77,15 +77,39 @@ export async function lookBeforeAction({ page, command, deadline, signal, touch 
  *
  * @example const result = await sendAction(page, { kind: 'click', locator }, 5000)
  */
-export async function sendAction(page: LookingPage, command: BrowserCommand, timeoutMs: number, options: { readonly signal?: AbortSignal; readonly commandToken?: number; readonly touch?: boolean } = {}): Promise<CommandResult> {
+export async function sendAction(page: LookingPage, command: BrowserCommand, timeoutMs: number, options: SendOptions = {}): Promise<CommandResult> {
+  return lookThenSend(page, command, timeoutMs, options, (told, handedMs) => page.execute(told, handedMs, options.signal, options.commandToken))
+}
+
+/** How an action is sent outside a running test: the signal that stops it, its token, and whether its page emulates a touch screen. */
+export type SendOptions = { readonly signal?: AbortSignal; readonly commandToken?: number; readonly touch?: boolean }
+
+/**
+ * `sendAction` for a caller that keeps how far the page's input got, as an agent session does: the page's own
+ * `dispatch`, after the runner's look. An action the look refused sent nothing.
+ *
+ * @example const { result, input } = await dispatchAction(page, { kind: 'click', locator }, 5000, { signal })
+ */
+export async function dispatchAction(page: LookingPage & Pick<WebSession, 'dispatch'>, command: BrowserCommand, timeoutMs: number, options: SendOptions = {}): Promise<DispatchedCommand> {
+  let input: InputDispatch = 'not_sent'
+  const result = await lookThenSend(page, command, timeoutMs, options, async (told, handedMs) => {
+    const dispatched = await page.dispatch(told, handedMs, options.signal, options.commandToken)
+    input = dispatched.input
+    return dispatched.result
+  })
+  return { result, input }
+}
+
+// The look before an action, then the action through `send` with the time left, again after each `stale` answer.
+async function lookThenSend(page: LookingPage, command: BrowserCommand, timeoutMs: number, options: SendOptions, send: (told: BrowserCommand, handedMs: number) => Promise<CommandResult>): Promise<CommandResult> {
   const deadline = new Deadline(timeoutMs)
   const signal = options.signal ?? new AbortController().signal
   const touch = options.touch === true
   const looked = await lookBeforeAction({ page, command, deadline, signal, touch })
   if (!looked.ok) return { ok: false, failure: looked.failure }
   const told = toldInput(page, command, touch)
-  if (!looked.looked) return page.execute(told, timeoutMs, options.signal, options.commandToken)
-  return sendLooked({ page, command, deadline, signal, touch }, (handedMs) => page.execute(told, handedMs, options.signal, options.commandToken))
+  if (!looked.looked) return send(told, timeoutMs)
+  return sendLooked({ page, command, deadline, signal, touch }, (handedMs) => send(told, handedMs))
 }
 
 /**
