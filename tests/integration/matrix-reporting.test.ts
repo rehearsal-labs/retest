@@ -126,7 +126,8 @@ test('report interruption: the profile a killed run left is retained when the ne
   for (const browser of eventsOf(next.events, 'browser.started')) await waitForGroupEnd(browser.pid, 5000)
   assert.equal(next.exit.code, 0)
   assert.deepEqual(profilesIn(killed.tmp), retained)
-  assert.deepEqual(retestEntriesIn(killed.tmp), retained, 'the next run leaves exactly the prior killed profile and no new Retest folder')
+  // On the Playwright driver the profile is Playwright's folder, not one of Retest's own.
+  assert.deepEqual(retestEntriesIn(killed.tmp), retained.filter((name) => name.startsWith('retest-')), 'the next run leaves exactly the prior killed profile and no new Retest folder')
   assert.deepEqual(await processesUsing(killed.tmp), [], 'no process of either run uses the retained temporary folder')
   assert.deepEqual(statesLeftIn(next.output), [], 'the next run leaves no saved sign-in state')
 })

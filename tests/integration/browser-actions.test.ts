@@ -139,8 +139,11 @@ test('a cover that appears when the pointer arrives takes the press, and the pag
   if (drivenByPlaywright()) {
     // On the Playwright driver the guard stops the press the cover took, Playwright tries again, and its own wait finds
     // the cover over the button until the time runs out: nothing reached the page.
+    // The details also name the press the guard stopped.
     assert.equal(failure.message, `Could not click getByTestId('save-task') within ${defaultTimeouts.action} ms: another element, <div data-testid="cover">, covers its centre.`)
-    assert.deepEqual(failure.details, { check: 'hit-target', covering: '<div data-testid="cover">', waitedMs: defaultTimeouts.action })
+    const stoppedEvents = failure.details?.['stoppedEvents']
+    assert.ok(typeof stoppedEvents === 'number' && stoppedEvents > 0, JSON.stringify(failure.details))
+    assert.deepEqual(failure.details, { check: 'hit-target', covering: '<div data-testid="cover">', waitedMs: defaultTimeouts.action, interceptedBy: '<div data-testid="cover">', event: 'pointerdown', stoppedEvents })
     await assertNothingSaved(page, app)
     return
   }
@@ -993,18 +996,22 @@ test('a covered checkbox is not checked, and no listener of the page hears any p
   })
   // On the Playwright driver the guard stops the press the cover took, and Playwright's own wait then finds the cover
   // over the box until the time runs out: nothing reached the page.
+  // Its details also name the press the guard stopped.
+  const hoverFailure = failureOf(await check(page, 'hover-covered'))
+  const stoppedEvents = hoverFailure.details?.['stoppedEvents']
   const hoverCovered = drivenByPlaywright()
     ? {
         class: 'not_actionable',
         message: `Could not check getByTestId('hover-covered') within ${defaultTimeouts.action} ms: another element, <span class="cover" data-testid="hover-cover">, covers its centre.`,
-        details: { check: 'hit-target', covering: '<span class="cover" data-testid="hover-cover">', waitedMs: defaultTimeouts.action },
+        details: { check: 'hit-target', covering: '<span class="cover" data-testid="hover-cover">', waitedMs: defaultTimeouts.action, interceptedBy: '<span class="cover" data-testid="hover-cover">', event: 'pointerdown', stoppedEvents },
       }
     : {
         class: 'not_actionable',
         message: `Could not check getByTestId('hover-covered'): another element, <span class="cover" data-testid="hover-cover">, was on top of it when Retest pressed. Retest stopped the click before the page received it.`,
         details: { check: 'hit-target', interceptedBy: '<span class="cover" data-testid="hover-cover">', event: 'pointerdown' },
       }
-  assert.deepEqual(failureOf(await check(page, 'hover-covered')), hoverCovered)
+  if (drivenByPlaywright()) assert.ok(typeof stoppedEvents === 'number' && stoppedEvents > 0, JSON.stringify(hoverFailure.details))
+  assert.deepEqual(hoverFailure, hoverCovered)
   assert.equal((await observe(page, 'pointer-heard')).text, '')
   assert.match((await observe(page, 'checks-shown')).text ?? '', /covered=false/)
 })

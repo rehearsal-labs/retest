@@ -96,8 +96,9 @@ test('select chooses by label, by value and from a list with the keyboard; check
     { check: 'hit-target', covering: '<span class="cover" data-testid="cover">', waitedMs: 2000 },
   ])
   const taken = testNamed(run, 'stops the click on a checkbox a cover takes as the pointer arrives')
-  // The Playwright driver's guard also counts the events it stopped.
-  const stopped = drivenByPlaywright() ? { stoppedEvents: taken.failure?.details?.['stoppedEvents'] } : {}
+  // On the Playwright driver Playwright's own wait then found the cover still there until the time ran out, which the
+  // details say too, with the count of events the guard stopped.
+  const stopped = drivenByPlaywright() ? { covering: '<span class="cover" data-testid="hover-cover">', waitedMs: taken.failure?.details?.['waitedMs'], stoppedEvents: taken.failure?.details?.['stoppedEvents'] } : {}
   if (drivenByPlaywright()) assert.ok(typeof stopped.stoppedEvents === 'number' && stopped.stoppedEvents > 0, JSON.stringify(taken.failure?.details))
   assert.deepEqual([taken.status, taken.failure?.class, taken.failure?.details], [
     'failed',

@@ -251,8 +251,9 @@ test('a press that an element of the page takes as the mouse reaches a frame is 
   const { page } = await checkoutPage(t)
   const failure = failureOf(await click(page, inFrame(order, byTestId('trap'))))
   assert.equal(failure.class, 'not_actionable', JSON.stringify(failure))
-  // The Playwright driver's guard also counts the events it stopped.
-  const stopped = drivenByPlaywright() ? { stoppedEvents: failure.details?.['stoppedEvents'] } : {}
+  // On the Playwright driver Playwright's own wait then found the cover still over the frame until the time ran out,
+  // which the details say too, with the count of events the guard stopped.
+  const stopped = drivenByPlaywright() ? { covering: '<div data-testid="cover">', waitedMs: failure.details?.['waitedMs'], stoppedEvents: failure.details?.['stoppedEvents'] } : {}
   if (drivenByPlaywright()) assert.ok(typeof stopped.stoppedEvents === 'number' && stopped.stoppedEvents > 0, JSON.stringify(failure.details))
   assert.deepEqual(failure.details, { check: 'hit-target', interceptedBy: '<div data-testid="cover">', event: 'pointerdown', ...stopped })
   assert.equal((await observe(page, byTestId('top-status'))).text, 'Top ready', 'the cover heard no click')

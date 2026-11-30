@@ -12,7 +12,7 @@ import { originRefusal } from '../../browser/origin-refusal.ts'
 import { describeLocator, frameLocator } from '../../protocol/locator.ts'
 import { parse, s } from '../../protocol/schema.ts'
 import { secretPlaceholder } from '../../protocol/secret.ts'
-import { lastFailedCheck } from './actions-failures.ts'
+import { lastFailedCheck, notReady } from './actions-failures.ts'
 import { isTimeout } from './errors.ts'
 import { frameScope } from './finders.ts'
 import { frameNavigationsOf } from './finders-look.ts'
@@ -365,7 +365,7 @@ class GuardedRun {
         // A try that Playwright's own wait gave up on, having sent nothing, after the guard stopped a press another
         // element took: that element is still on top, and the failure names it as the guard saw it.
         if (taken !== undefined && arming.action !== 'drag' && isTimeout(error) && !this.#call.inputSent && lastFailedCheck(callLog(error)) === 'hit-target') {
-          return { ok: false, failure: pressTaken(arming, taken, stoppedEvents) }
+          return { ok: false, failure: coverStayed(arming, taken, stoppedEvents, this.#call.deadline.budgetMs) }
         }
         throw error
       }
@@ -759,6 +759,19 @@ export function pressTaken(arming: Pick<Arming, 'recipe' | 'action'>, again: Ext
     message: `Could not ${arming.action} ${target}: another element, ${again.landedOn}, was on top of it each time Retest ${verb}. Retest stopped ${input} before the page received it.`,
     details: { check: 'hit-target', interceptedBy: again.landedOn, event: again.event, stoppedEvents },
   }
+}
+
+/**
+ * The failure for an action whose press the guard stopped on another element, after which Playwright's own wait found
+ * that element still over it until the time ran out: worded as Playwright's wait failed, with the press the guard
+ * stopped in its details. Nothing of it reached the page.
+ *
+ * @example coverStayed({ recipe, action: 'click' }, { kind: 'again', landedOn: '<div id="cover">', event: 'pointerdown' }, 3, 10000).details // { check: 'hit-target', covering: '<div id="cover">', waitedMs: 10000, interceptedBy: '<div id="cover">', event: 'pointerdown', stoppedEvents: 3 }
+ */
+export function coverStayed(arming: Pick<Arming, 'recipe' | 'action'>, taken: Extract<Judged, { kind: 'again' }>, stoppedEvents: number, waitedMs: number): Failure {
+  const target = arming.recipe === undefined ? 'the page' : describeLocator(arming.recipe)
+  const failure = notReady(`${arming.action} ${target}`, 'hit-target', taken.landedOn, waitedMs)
+  return { ...failure, details: { ...failure.details, interceptedBy: taken.landedOn, event: taken.event, stoppedEvents } }
 }
 
 function unknownOutcome(arming: Pick<Arming, 'action'>, target: string, reason: string): Failure {

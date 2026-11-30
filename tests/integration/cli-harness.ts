@@ -616,10 +616,13 @@ export async function assertReleased(retest: RetestProcess, events: readonly Ret
   if (output !== undefined) assert.deepEqual(statesLeftIn(output), [], 'no saved sign-in state is left in the run folder')
 }
 
-/** The Retest browser profiles in a folder. */
+/** The browser profiles a run of Retest made in a folder: its own, and on the Playwright driver Playwright's. */
 export function profilesIn(folder: string): string[] {
-  return readdirSync(folder).filter((name) => name.startsWith(profilePrefix))
+  return readdirSync(folder).filter((name) => name.startsWith(profilePrefix) || (drivenByPlaywright() && playwrightProfile.test(name)))
 }
+
+// The profile folder Playwright makes for each browser it starts, which is the browser's profile on the Playwright driver.
+const playwrightProfile = /^playwright_(?:chromium|firefox|webkit)dev_profile-/
 
 /** Everything in a folder that Retest names as its own: browser profiles, and any other `retest-` folder or file. */
 export function retestEntriesIn(folder: string): string[] {
