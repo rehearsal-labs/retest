@@ -5,6 +5,8 @@ import { registerGuardEngine } from './guard.ts'
 import { loadPlaywright } from './library.ts'
 import { pageOpener } from './page.ts'
 import { registerFilesFinder } from './page-events-files.ts'
+import { registerFieldFinder } from './pictures-fields.ts'
+import { registerMaskFinder } from './pictures-mask.ts'
 import { startBrowser } from './runtime.ts'
 
 // The Playwright driver as the runner, the agent host and the tests start it. Nothing else of the folder is imported
@@ -24,9 +26,12 @@ export { nearestDevice, playwrightDevice } from './browsers-context.ts'
 export async function launchPlaywright(options: PlaywrightLaunch, timeoutMs: number): Promise<WebRuntime> {
   // Lane B3: Retest's finder of a file input's files is in every document of every page, so it is registered first.
   await registerFilesFinder()
-  // Lane B5's layout measure, and lane B6's guard on input, for the same reason.
+  // Lane B5's layout measure, lane B6's guard on input and lane D7's read of the field a secret is typed into, for the
+  // same reason.
   await registerMeasureEngine()
   await registerGuardEngine()
+  await registerFieldFinder()
+  await registerMaskFinder()
   return startBrowser(options, timeoutMs, pageOpener)
 }
 

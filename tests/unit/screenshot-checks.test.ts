@@ -1,5 +1,6 @@
 import type { OwnedPage } from '../../src/browser/contract.ts'
 import type { TakenPicture } from '../../src/browser/screenshot.ts'
+import type { LocatorRecipe } from '../../src/protocol/locator.ts'
 import type { PictureSize, ScreenshotCheckRecord, ScreenshotLook } from '../../src/protocol/screenshot.ts'
 import type { PictureCommand } from '../../src/runner/screenshot-baselines.ts'
 import type { PagesContext } from '../../src/runner/test-pages.ts'
@@ -10,7 +11,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { readScreenshotCall } from '../../src/assertions/screenshot.ts'
-import { allowedPixels, baselineFile, screenshotCheck, screenshotCheckProblem, screenshotNameProblem, screenshotRequestProblem } from '../../src/protocol/screenshot.ts'
+import { allowedPixels, baselineFile, maskRgb, screenshotCheck, screenshotCheckProblem, screenshotNameProblem, screenshotRequestProblem } from '../../src/protocol/screenshot.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { AttemptScreenshots, ScreenshotBaselines } from '../../src/runner/screenshot-baselines.ts'
 import { readPng, writePng } from '../../src/shared/png.ts'
@@ -91,15 +92,52 @@ test('a look that does not pass says why, in a sentence', () => {
   assert.deepEqual(check.measured(compared(352)), { name: 'page', baseline, threshold: 0.2, settled: true, picture: size, baselineState: 'compared', expected: size, differentPixels: 352, allowedPixels: 0 })
 })
 
+// A mask reader that takes a recipe as the locator it stands for, and refuses anything else.
+const readMask = (value: unknown): LocatorRecipe | string => (typeof value === 'object' && value !== null && 'by' in value ? { by: 'testId', value: 'clock' } : 'not a locator')
+
+// The sentence of a refused call.
+const refusal = (call: ReturnType<typeof readScreenshotCall>): string => ('kind' in call ? call.message : 'no refusal')
+
 test('what a test passes toHaveScreenshot is read, a .png left off, and anything else refused with a sentence', () => {
-  assert.deepEqual(readScreenshotCall('chart.png', { maxDiffPixels: 50, timeout: 2000 }), { record: { matcher: 'toHaveScreenshot', name: 'chart', maxDiffPixels: 50 }, timeoutMs: 2000 })
-  assert.deepEqual(readScreenshotCall('chart', undefined), { record: { matcher: 'toHaveScreenshot', name: 'chart' } })
-  assert.match(String(readScreenshotCall(3, undefined)), /^toHaveScreenshot\(\) takes the name of its baseline, such as 'dashboard', received 3\.$/)
-  assert.match(String(readScreenshotCall('Chart', undefined)), /^toHaveScreenshot\(\) received the name 'Chart'\. A screenshot's name is lowercase letters/)
-  assert.match(String(readScreenshotCall('chart', { maxDiff: 5 })), /Its options are threshold, maxDiffPixels, maxDiffPixelRatio and timeout\.$/)
-  assert.match(String(readScreenshotCall('chart', { threshold: 2 })), /^The threshold option of toHaveScreenshot\(\) is a colour distance from 0 to 1, received 2\.$/)
-  assert.match(String(readScreenshotCall('chart', { maxDiffPixels: 1.5 })), /^The maxDiffPixels option of toHaveScreenshot\(\) is a whole number of pixels from 0, received 1\.5\.$/)
-  assert.match(String(readScreenshotCall('chart', { timeout: 0 })), /^The timeout option of toHaveScreenshot\(\) must be a whole number of milliseconds from 1 to/)
+  assert.deepEqual(readScreenshotCall('chart.png', { maxDiffPixels: 50, timeout: 2000 }, readMask), { record: { matcher: 'toHaveScreenshot', name: 'chart', maxDiffPixels: 50 }, timeoutMs: 2000 })
+  assert.deepEqual(readScreenshotCall('chart', undefined, readMask), { record: { matcher: 'toHaveScreenshot', name: 'chart' } })
+  assert.match(refusal(readScreenshotCall(3, undefined, readMask)), /^toHaveScreenshot\(\) takes the name of its baseline, such as 'dashboard', received 3\.$/)
+  assert.match(refusal(readScreenshotCall('Chart', undefined, readMask)), /^toHaveScreenshot\(\) received the name 'Chart'\. A screenshot's name is lowercase letters/)
+  assert.match(refusal(readScreenshotCall('chart', { maxDiff: 5 }, readMask)), /Its options are threshold, maxDiffPixels, maxDiffPixelRatio, timeout, mask, maskColor, animations, caret and scale\.$/)
+  assert.match(refusal(readScreenshotCall('chart', { threshold: 2 }, readMask)), /^The threshold option of toHaveScreenshot\(\) is a colour distance from 0 to 1, received 2\.$/)
+  assert.match(refusal(readScreenshotCall('chart', { maxDiffPixels: 1.5 }, readMask)), /^The maxDiffPixels option of toHaveScreenshot\(\) is a whole number of pixels from 0, received 1\.5\.$/)
+  assert.match(refusal(readScreenshotCall('chart', { timeout: 0 }, readMask)), /^The timeout option of toHaveScreenshot\(\) must be a whole number of milliseconds from 1 to/)
+})
+
+// Lane D7, C-060 and C-061: how the picture is taken.
+test("toHaveScreenshot takes mask, maskColor, animations, caret and scale, and refuses Playwright's rarer options by name", () => {
+  const locator = { by: 'testId', value: 'clock' } as const
+  assert.deepEqual(readScreenshotCall('chart', { mask: [locator], maskColor: '#0A0', animations: 'allow', caret: 'initial', scale: 'device' }, readMask), {
+    record: { matcher: 'toHaveScreenshot', name: 'chart', mask: [locator], maskColor: '#0A0', animations: 'allow', caret: 'initial', scale: 'device' },
+  })
+  assert.equal(refusal(readScreenshotCall('chart', { mask: locator }, readMask)), "The mask option of toHaveScreenshot() is a list of locators, such as [page.getByTestId('clock')], received { by: 'testId', value: 'clock' }.")
+  assert.equal(refusal(readScreenshotCall('chart', { mask: ['clock'] }, readMask)), 'not a locator')
+  assert.equal(refusal(readScreenshotCall('chart', { mask: Array.from({ length: 33 }, () => locator) }, readMask)), 'The mask option of toHaveScreenshot() takes at most 32 locators, received 33.')
+  assert.equal(refusal(readScreenshotCall('chart', { maskColor: 'red' }, readMask)), "The maskColor option of toHaveScreenshot() is a colour as '#rrggbb' or '#rgb', such as '#ff00ff', received 'red'.")
+  assert.equal(refusal(readScreenshotCall('chart', { animations: 'paused' }, readMask)), "The animations option of toHaveScreenshot() is 'disabled' or 'allow', received 'paused'.")
+  assert.equal(refusal(readScreenshotCall('chart', { caret: true }, readMask)), "The caret option of toHaveScreenshot() is 'hide' or 'initial', received true.")
+  assert.equal(refusal(readScreenshotCall('chart', { scale: 2 }, readMask)), "The scale option of toHaveScreenshot() is 'css' or 'device', received 2.")
+  for (const [option, has] of [['fullPage', 'page.screenshot({ fullPage })'], ['clip', 'page.screenshot({ clip })'], ['omitBackground', 'page.screenshot({ omitBackground })'], ['stylePath', 'page.screenshot({ style })'], ['signal', 'page.screenshot({ signal })']] as const) {
+    const call = readScreenshotCall('chart', { [option]: true }, readMask)
+    assert.deepEqual(call, { kind: 'leftOut', option, message: `toHaveScreenshot({ ${option} }) is not in Retest. Raw Playwright access has ${has}: give the test { raw: true } and call page.raw().` })
+  }
+  assert.equal(screenshotRequestProblem({ name: 'chart', maskColor: '#12345' }), "The maskColor option of toHaveScreenshot() is a colour as '#rrggbb' or '#rgb', such as '#ff00ff', received \"#12345\".")
+  assert.deepEqual(maskRgb('#0a0'), [0, 170, 0])
+  assert.deepEqual(maskRgb('#FF00ff'), [255, 0, 255])
+})
+
+test('a look records that Retest scrolled the element into view, and an element larger than the viewport fails by name', () => {
+  const check = screenshotCheck({ matcher: 'toHaveScreenshot', name: 'swatch' })
+  const swatch = { by: 'testId', value: 'swatch' } as const
+  const baseline = 'tests/__screenshots__/a.retest.ts/swatch-chromium-linux-x64.png'
+  assert.equal(check.unmet({ baseline, target: { count: 1, refused: 'larger' }, settled: false }, swatch).message, "getByTestId('swatch') is larger than the viewport, so no picture of it fits there and Retest took none. Compare a smaller part of it, or give the target a larger viewport.")
+  const measured = check.measured({ baseline, picture: { width: 10, height: 10, scale: 1 }, scrolled: true, settled: false })
+  assert.equal(measured.scrolled, true)
 })
 
 test('a run writes each baseline once, with its scale, and refuses a second, different picture for it', (t) => {

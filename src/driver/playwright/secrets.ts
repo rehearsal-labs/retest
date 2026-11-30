@@ -14,6 +14,7 @@ import { stillOneMatch } from './actions.ts'
 import { DeadlineReached } from './call.ts'
 import { armingFailure, runGuarded } from './guard.ts'
 import { locate } from './locators.ts'
+import { foundField, readFields } from './pictures-fields.ts'
 
 // Lane B6, secrets (R1): a fill that carries a secret, or that is bound to the origins it may be typed on. The runner
 // reads the secret's value and decides where it may go; the driver is handed the text and those origins, and checks the
@@ -70,9 +71,16 @@ export async function fillSecret(session: PageSession, command: ResolvedFill, ca
     if (session.navigation.opening() !== undefined) continue
     const madeUp = await madeUpRefusal(session, command, located.locator, call)
     if (madeUp !== undefined) return { ok: false, failure: madeUp }
-    const typed = await runGuarded(session, call, armingOf(command, located.locator), () =>
-      call.handOver(() => session.navigation.delivering(call.commandToken, () => call.within(session.page.keyboard.insertText(command.value)))),
-    )
+    const typed = await runGuarded(session, call, armingOf(command, located.locator), async () => {
+      // Lane D7 (C-063): the field the guard armed is read for the pixel policy just before the first key, and from the
+      // last key on, read again and again while the policy asks.
+      const watched = await foundField(session, { locator: located.locator, frame: () => fieldFrame(session, command.locator, located.locator, call) }, call)
+      try {
+        return await call.handOver(() => session.navigation.delivering(call.commandToken, () => call.within(session.page.keyboard.insertText(command.value))))
+      } finally {
+        if (watched !== undefined) readFields(session, watched)
+      }
+    })
     if (typed.ok) return { ok: true, kind: 'fill', page: typed.page ?? found.page }
     // A field the page removed between the look and the arming is looked for again while time is left.
     if (typed.failure.details?.['guard'] !== 'unreached' || call.deadline.reached) return typed

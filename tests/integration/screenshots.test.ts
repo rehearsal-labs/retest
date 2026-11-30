@@ -7,7 +7,7 @@ import { test } from 'node:test'
 import { startTaskApp } from '../../fixtures/task-app/server.ts'
 import { readPng, writePng } from '../../src/shared/png.ts'
 import { budgets, configSource, eventsOf, runCli, runProject, testNamed, writeProject } from './cli-harness.ts'
-import { engineUnderTest, protocolOnly } from './engines.ts'
+import { drivenByPlaywright, engineUnderTest, protocolOnly } from './engines.ts'
 
 // `toHaveScreenshot` end to end, through the command line, on the stable fixture page at 400 by 300 pixels. A first
 // run of the matching cases fails for want of baselines and leaves each candidate; a run with --update-screenshots
@@ -193,7 +193,7 @@ test('a page\'s baseline is missing, then written by --update-screenshots, then 
 
   const colour = failed(run, 'another colour differs by the swatch')
   assert.equal(colour.failure.class, 'check_failed')
-  assert.match(colour.failure.message, /^9600 pixels differ from the baseline "page", a ratio of 0\.08 of its 120000 pixels\. At most 0 may differ\. Looked/)
+  assert.match(colour.failure.message, /^9600 pixels differ from the baseline "page", a ratio of 0\.08 of its 120000 pixels\. At most 0 may differ\. Looked/, JSON.stringify(colour.failure.details?.['also']))
   assert.deepEqual([colour.screenshot?.differentPixels, colour.screenshot?.allowedPixels], [9600, 0])
   assert.deepEqual(colour.attachments?.map((attachment) => attachment.name), ['expected', 'actual', 'diff'])
   const [expected, actual, diff] = (colour.attachments ?? []).map((attachment) => picture(run.output, attachment.path))
@@ -206,10 +206,13 @@ test('a page\'s baseline is missing, then written by --update-screenshots, then 
   assert.match(both.failure.message, /^9600 pixels differ from the baseline "page", a ratio of 0\.08 of its 120000 pixels\. At most 6000 may differ\./)
 
   const moving = failed(run, 'a page that never stops moving does not settle')
-  assert.match(moving.failure.message, /^The page never settled\. No two pictures in a row were the same, so Retest compared none with the baseline "page"\. An animation that never stops cannot be compared\. Looked \d+ times in 1500 ms\.$/)
-  assert.equal(moving.screenshot?.settled, false)
+  // C-060: the Playwright driver stops the page's animations for each picture, as Playwright's toHaveScreenshot does, so
+  // the page settles with its moving box at its start, and the box's 1600 pixels differ from the baseline.
+  if (drivenByPlaywright()) assert.match(moving.failure.message, /^1600 pixels differ from the baseline "page", a ratio of 0\.0133 of its 120000 pixels\. At most 0 may differ\. Looked \d+ times? in 1500 ms\.$/)
+  else assert.match(moving.failure.message, /^The page never settled\. No two pictures in a row were the same, so Retest compared none with the baseline "page"\. An animation that never stops cannot be compared\. Looked \d+ times in 1500 ms\.$/)
+  assert.equal(moving.screenshot?.settled, drivenByPlaywright())
   assert.ok(moving.attempts > 2, 'it kept looking')
-  assert.deepEqual(moving.attachments?.map((attachment) => attachment.name), ['actual'])
+  assert.deepEqual(moving.attachments?.map((attachment) => attachment.name), drivenByPlaywright() ? ['expected', 'actual', 'diff'] : ['actual'])
 
   // The HTML report shows each failure's pictures side by side, and every one of them is named by a record.
   const report = await runCli(t, ['report', run.output])
