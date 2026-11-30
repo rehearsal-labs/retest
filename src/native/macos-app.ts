@@ -25,6 +25,8 @@ import { macosResetPolicy } from './reset-policy.ts'
 import { NativeAppSession, NativeError, SerialLane } from './session.ts'
 import { makeOwnedFolder } from './temporary-folders.ts'
 import { ExecutorClient } from './webdriver-client.ts'
+import { notSupported } from '../driver/capabilities.ts'
+import { mac2Capabilities } from './capabilities.ts'
 
 // The macOS runner on the Mac Retest runs on. A macOS UI test takes the interactive desktop: focus, the pointer and the
 // keyboard. So one runner serves the desktop, one session at a time opens on it, and every request of that session
@@ -434,7 +436,7 @@ class MacosAppDriver implements NativeAppDriver {
   }
 
   async install(): Promise<DriverAnswer<unknown>> {
-    return { status: 'failed', input: 'not_sent', failure: { class: 'unsupported', message: 'A macOS app is not installed: Retest launches it where it is, at its path.' } }
+    return { status: 'failed', input: 'not_sent', failure: notSupported(mac2Capabilities, { capability: 'install' }) }
   }
 
   // XCTest launches by bundle id behind the path, so a copy running from anywhere would be brought to the front in

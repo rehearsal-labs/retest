@@ -5,12 +5,12 @@ import type { ChildMessage } from '../protocol/messages.ts'
 import type { RouteAnswerSummary, RouteReply, RouteRequest } from '../protocol/routes.ts'
 import type { TestHost } from './dialogs.ts'
 import { originAndPath } from '../browser/page-url.ts'
+import { notSupported, undeclared } from '../driver/capabilities.ts'
 import { smallestBudget } from '../protocol/deadline.ts'
 import { formatSessionId } from '../protocol/evidence.ts'
 import { errorMessage, failure, withLocation } from '../protocol/failures.ts'
 import { describeRoutePattern, describeRouteRequest, ownDriverRoute, routeRequestProblem, summarizeRouteAnswer } from '../protocol/routes.ts'
 import { shorten } from '../protocol/text.ts'
-import { NativePageAdapter } from './native-pool.ts'
 
 type RouteMessage = Extract<ChildMessage, { type: 'route' }>
 
@@ -52,16 +52,20 @@ export class TestRoutes {
       })
   }
 
-  async #change({ app, request, timeoutMs, location }: RouteMessage, page: OwnedPage): Promise<RouteReply> {
+  async #change({ request, timeoutMs, location }: RouteMessage, page: OwnedPage): Promise<RouteReply> {
     const refusal = this.#host.refusal()
     if (refusal !== undefined) return { ok: false, failure: withLocation(refusal, location) }
     const problem = routeRequestProblem(request)
     if (problem !== undefined) return { ok: false, failure: problem }
     const remaining = this.#host.remainingMs()
     const budget = Math.max(1, remaining === undefined ? timeoutMs : smallestBudget(timeoutMs, remaining))
+    // A page whose driver did not declare routes is never asked, and one that declared them with no way to change them
+    // gives the same error.
+    const refused = undeclared(page.capabilities, ['routes'])
+    if (refused !== undefined) return { ok: false, failure: refused }
     if (page.addRouteIn !== undefined && page.removeRoutesIn !== undefined) return byPlaywright({ add: page.addRouteIn.bind(page), remove: page.removeRoutesIn.bind(page) }, request, budget)
-    if (page.addRoute === undefined || page.removeRoute === undefined) return { ok: false, failure: noRoutes(app, page) }
-    const own = ownDriverRoute(request)
+    if (page.addRoute === undefined || page.removeRoute === undefined) return { ok: false, failure: notSupported(page.capabilities, { capability: 'routes' }) }
+    const own = ownDriverRoute(request, (cannot, instead) => notSupported(page.capabilities, { capability: 'routes', cannot, instead }))
     if (!own.ok) return own
     if (own.request.kind === 'add') {
       const added = await page.addRoute(own.request.pattern, own.request.answer, budget)
@@ -162,9 +166,4 @@ function redacted(problem: Failure, redact: (text: string) => string): Failure {
   return { ...problem, message: redact(problem.message) }
 }
 
-// A native app has no network a route can answer for; any other page without routes belongs to an engine that refuses
-// them, and says so itself.
-function noRoutes(app: string, page: OwnedPage): Failure {
-  if (page instanceof NativePageAdapter) return failure('unsupported', `${app} is a native app, and page.route() answers the requests of a web page.`)
-  return failure('unsupported', `The page of ${app} cannot answer its requests with routes.`)
-}
+

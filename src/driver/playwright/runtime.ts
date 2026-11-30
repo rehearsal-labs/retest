@@ -1,4 +1,5 @@
 import type { NewPageOptions, PageNavigation, PageReading, ProxyOptions, TextQuery, WebEngine, WebRuntime, WebRuntimeIdentity, WebSession } from '../../browser/contract.ts'
+import type { DriverDeclaration } from '../capabilities.ts'
 import type { CommandResult } from '../../protocol/commands.ts'
 import type { Failure } from '../../protocol/failures.ts'
 import type { NavigationCause, PageFacts } from '../../protocol/page-facts.ts'
@@ -22,6 +23,7 @@ import { errorCode } from '../../shared/error-code.ts'
 import { describeExit } from '../../shared/process-exit.ts'
 import { holdLaunch, prepareOwnedLaunch } from '../../shared/process-system.ts'
 import { Call } from './call.ts'
+import { playwrightCapabilities } from './capabilities.ts'
 import { closedReason, connectionEnded, failureFromPlaywright, isTimeout, navigationErrorText, playwrightErrorText } from './errors.ts'
 import { loadPlaywright, playwrightVersion, quietPlaywright } from './library.ts'
 import { contextRefusal } from './runtime-context.ts'
@@ -224,6 +226,11 @@ export class PlaywrightBrowser implements WebRuntime {
 
   get identity(): WebRuntimeIdentity {
     return webRuntimeIdentity(this, this.#engine)
+  }
+
+  /** What the Playwright driver declares on this browser's engine. */
+  get capabilities(): DriverDeclaration {
+    return playwrightCapabilities(this.#engine)
   }
 
   get connected(): boolean {

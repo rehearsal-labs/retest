@@ -113,7 +113,7 @@ test(oneProxyWebKit ? 'two pages share one proxy, and a page without one is refu
   const first = await openPage(t, browser(), app.url, settings)
   const second = await openPage(t, browser(), app.url, settings)
   if (oneProxyWebKit) {
-    await assert.rejects(openPage(t, browser(), app.url), (error: unknown) => error instanceof BrowserError && error.failure.class === 'unsupported' && /^WebKit on Windows sends every page of one browser through the same proxy/.test(error.failure.message))
+    await assert.rejects(openPage(t, browser(), app.url), (error: unknown) => error instanceof BrowserError && error.failure.class === 'unsupported' && /^Not supported: proxy\nThe Playwright driver on WebKit cannot open this page with no proxy on Windows, where WebKit sends every page of one browser through the same proxy/.test(error.failure.message))
     for (const page of [first, second]) {
       assertOk(await goto(page, PROXY_CHECK_PATH))
       await everyRequestAnswered(page)
