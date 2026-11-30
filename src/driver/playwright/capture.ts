@@ -4,7 +4,7 @@ import type { FrameSource } from '../../media/capture.ts'
 import type { CommandResult } from '../../protocol/commands.ts'
 import type { Failure } from '../../protocol/failures.ts'
 import type { RecordIdentity } from '../../protocol/identity.ts'
-import type { LayoutBox, LayoutLook } from '../../protocol/layout.ts'
+import type { LayoutBox, LayoutLook, MeasuredElement } from '../../protocol/layout.ts'
 import type { EmptyStep, LocatorRecipe } from '../../protocol/locator.ts'
 import type { PageFacts } from '../../protocol/page-facts.ts'
 import type { MeasuredPage, MeasuredTarget } from './capture-measure.ts'
@@ -84,14 +84,14 @@ export async function takePicture(session: PageSession, request: PictureRequest,
   }
   try {
     if (locator === undefined) {
-      const read = await readSettled(session, [], false, call)
+      const read = await readSettled(session, [], { words: false, every: false }, call)
       if (!read.ok) return read
       const png = await session.page.screenshot({ type: 'png', ...asShown, timeout: call.deadline.commandTimeoutMs })
       return { ok: true, png, scale: read.measured.viewport.scale }
     }
     const located = locate(session.page, locator)
     if (!located.ok) return located
-    const read = await readSettled(session, [located], false, call)
+    const read = await readSettled(session, [located], { words: false, every: false }, call)
     if (!read.ok) return read
     const { look, measured, page } = read
     const [found] = look.targets
@@ -119,7 +119,7 @@ export async function takePicture(session: PageSession, request: PictureRequest,
  * page's change count, for the next look's wait. Sends no input.
  */
 export async function observeLayout(session: PageSession, command: Extract<BrowserCommand, { kind: 'observeLayout' }>, call: Call): Promise<CommandResult> {
-  const recipes = [command.locator, command.other].filter((recipe): recipe is LocatorRecipe => recipe !== undefined)
+  const recipes = [command.locator, command.other, ...(command.also ?? [])].filter((recipe): recipe is LocatorRecipe => recipe !== undefined)
   const [first] = recipes
   // One read measures one document, so the elements a look compares must be in the same frame, or both in the page.
   if (first !== undefined && !recipes.every((recipe) => sameFramePath(recipe.frame, first.frame))) {
@@ -135,14 +135,26 @@ export async function observeLayout(session: PageSession, command: Extract<Brows
   const waitedMs = await waitAfter(session, command.after, call)
   const changes = await countChanges(session, call)
   const framed = first !== undefined && (first.frame ?? []).length > 0 ? first : undefined
-  const read = await readSettled(session, located, command.words === true, call, framed)
+  const read = await readSettled(session, located, { words: command.words === true, every: command.every === true }, call, framed)
   if (!read.ok) return read
   const { look, measured, page } = read
-  const targets = look.targets.map((target, index) => {
+  const targets = look.targets.slice(0, recipes.length).map((target, index) => {
     const empty = measured.emptySteps[index]
-    return target.count === 0 && empty !== undefined ? { ...target, emptyStep: empty } : target
+    const counted = target.count === 0 && empty !== undefined ? { ...target, emptyStep: empty } : target
+    return measured.each === undefined ? counted : { ...counted, elements: eachOf(look, measured.each[index] ?? []) }
   })
-  return { ok: true, kind: 'observeLayout', observation: { ...look, targets }, page, ...(changes === undefined ? {} : { changes }), ...(waitedMs > 0 ? { waitedMs } : {}) }
+  // A look at every match measures each one alone after the targets, so which holds which says nothing: it is left out.
+  const { nesting: _nesting, ...measuredLook } = look
+  const observation = measured.each === undefined ? { ...look, targets } : { ...measuredLook, targets }
+  return { ok: true, kind: 'observeLayout', observation, page, ...(changes === undefined ? {} : { changes }), ...(waitedMs > 0 ? { waitedMs } : {}) }
+}
+
+// Lane D2: each match of a target, as the read measured it alone, in document order.
+function eachOf(look: LayoutLook, places: readonly number[]): MeasuredElement[] {
+  return places.flatMap((place) => {
+    const element = look.targets[place]?.element
+    return element === undefined ? [] : [element]
+  })
 }
 
 // The page's change count, read in Playwright's own world just before the measure, which is its own read: a change
@@ -168,7 +180,7 @@ type Read = { readonly ok: true; readonly look: LayoutLook; readonly measured: M
 // One read of the page, taken once the main frame is not between two documents, again when a document commits as it
 // runs, within the call's time. Targets in a frame, which `framed` names, are measured in the frame's own document,
 // reached as a look reaches it: each frame on the way one match, and none on its way to another document.
-async function readSettled(session: PageSession, targets: readonly MeasuredTarget[], words: boolean, call: Call, framed?: LocatorRecipe): Promise<Read | { readonly ok: false; readonly failure: Failure }> {
+async function readSettled(session: PageSession, targets: readonly MeasuredTarget[], { words, every }: { readonly words: boolean; readonly every: boolean }, call: Call, framed?: LocatorRecipe): Promise<Read | { readonly ok: false; readonly failure: Failure }> {
   for (;;) {
     const opening = session.navigation.opening()
     if (opening !== undefined) {
@@ -177,15 +189,16 @@ async function readSettled(session: PageSession, targets: readonly MeasuredTarge
       continue
     }
     try {
+      const limits = { words, limit: layoutLimits.descendants, ...(every ? { eachMost: layoutLimits.eachMost } : {}) }
       if (framed === undefined) {
-        const measured = await measurePage(session.page, targets, { words, limit: layoutLimits.descendants }, call)
+        const measured = await measurePage(session.page, targets, limits, call)
         return { ok: true, look: measureLayout(measured.reading, words), measured, page: pageFactsOf(measured.page) }
       }
       // Follows the page's frames from this read on, so a frame that sets off from now is known below.
       const navigations = frameNavigationsOf(session)
       const path = await enterFrames(session.page, framed, call)
-      if (!path.found) return withoutFrame(await measurePage(session.page, [], { words, limit: layoutLimits.descendants }, call), targets.length, path.empty, words, path.page)
-      const measured = await measurePage(path.scope, targets, { words, limit: layoutLimits.descendants }, call)
+      if (!path.found) return withoutFrame(await measurePage(session.page, [], limits, call), targets.length, path.empty, words, path.page)
+      const measured = await measurePage(path.scope, targets, limits, call)
       const leaving = navigations.openingIn([...path.documents, measured.page.href])
       if (leaving !== undefined) {
         if (call.deadline.reached) return { ok: false, failure: unreadWhileOpening(leaving, call) }

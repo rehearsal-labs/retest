@@ -61,8 +61,8 @@ type Looked = { attempts: number; timeoutMs: number }
 /**
  * How one kind of check looks and decides: the look it sends, what it reads from the answer, when it may stop looking,
  * whether what it saw passes, what its assertion says, and why it failed. `ambiguous` says a look found several
- * elements where the check needs one, which no later look is waited for (C-043). `delays` spaces its looks, as a
- * picture's are.
+ * elements where the check needs one, which no later look is waited for (C-043), or an element the check is not made on
+ * at all. `delays` spaces its looks, as a picture's are.
  */
 type Plan<Observed> = {
   command(after: ObserveAfter | undefined, previous: string | undefined): LookCommand
@@ -151,13 +151,15 @@ async function runPlan<Observed>(plan: Plan<Observed>, request: CheckRequest, { 
 
 function locatorPlan(record: LocatorCheckRecord, recipe: LocatorRecipe): Plan<Observation> {
   const check = locatorCheck(record)
+  // The one element a check is not made on at all, as an element that is not an image for toBeLoaded, by name.
+  const refusedOn = (observation: Observation): string | undefined => (observation.count === 1 ? check.refused?.(observation, describeLocator(recipe)) : undefined)
   // A check that needs a fact every look does not read asks its looks for it (C-049).
   const facts = lookFactsFor(record)
   return {
     command: (after) => ({ kind: 'observe', locator: recipe, ...(after === undefined ? {} : { after }), check: true, ...(facts === undefined ? {} : { facts }) }),
     read: (result) => (result.kind === 'observe' ? result.observation : undefined),
     settled: check.passes,
-    ambiguous: (observation) => check.single && observation.count > 1,
+    ambiguous: (observation) => (check.single && observation.count > 1) || refusedOn(observation) !== undefined,
     passes: check.passes,
     described: (last) => ({
       matcher: check.matcher,
@@ -182,6 +184,8 @@ function locatorPlan(record: LocatorCheckRecord, recipe: LocatorRecipe): Plan<Ob
       }
       // Several matches end the check on the look that found them, so how long it looked says nothing.
       if (check.single && last.count > 1) return { ...failure('ambiguous', `${named} matched ${last.count} elements, and ${check.matcher} needs exactly one.`), details }
+      const refused = refusedOn(last)
+      if (refused !== undefined) return { ...failure('unsupported', refused), details }
       return { ...failure('check_failed', `${check.mismatch(last, named)} ${looked}`), details }
     },
   }
@@ -216,7 +220,8 @@ function layoutPlan(record: LayoutCheckRecord, recipe: LocatorRecipe | undefined
     command: (after) => ({ kind: 'observeLayout', ...request, ...(after === undefined ? {} : { after }), check: true }),
     read: (result) => (result.kind === 'observeLayout' ? result.observation : undefined),
     settled: check.passes,
-    ambiguous: (look) => look.targets.some((target) => target.count > 1),
+    // A check that compares every match takes several, so only a check about one element each ends at once on several.
+    ambiguous: (look) => request.every !== true && look.targets.some((target) => target.count > 1),
     passes: check.passes,
     described: (last) => ({
       matcher: check.matcher,

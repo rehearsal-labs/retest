@@ -18,6 +18,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { agentVariables } from '../../src/cli/agent-detection.ts'
 import { locateSupervisor } from '../../src/cli/install/supervisor-locate.ts'
 import { retestEventSchema } from '../../src/protocol/events.ts'
+import { layoutMatchers } from '../../src/protocol/layout-checks.ts'
 import { runResultSchema } from '../../src/protocol/result.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { childLogFile, eventsFile, resultFile, statesFolder } from '../../src/protocol/run-folder.ts'
@@ -567,7 +568,7 @@ export function assertJudged(events: readonly RetestEvent[]): void {
   for (const [index, event] of events.entries()) {
     if (event.type !== 'assertion.passed') continue
     const passed = `assertion.passed ${event.matcher} at sequence ${event.sequence}`
-    if (/^(not\.)?(toOverlap|toOverflowViewport|toHaveClippedText|toScrollHorizontally)$/.test(event.matcher)) {
+    if (layoutMatchers.some((matcher) => event.matcher === matcher || event.matcher === `not.${matcher}`)) {
       assert.equal(event.judgedBy, 'parent', `${passed} was judged by the parent`)
       assert.match(event.observationId ?? '', /^o\d+$/, `${passed} names the layout look it rested on`)
       assert.ok(event.layout !== undefined, `${passed} records what that look measured`)
