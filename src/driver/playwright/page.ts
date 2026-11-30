@@ -42,6 +42,7 @@ import { browserWindows } from './page-events-windows.ts'
 import { captureState, contextOptionsFor, disposePage, goto, history, NavigationTracker, PageLoss, readPage, runtimeRefusal } from './runtime.ts'
 import { watchNextFill } from './pictures-fields.ts'
 import { fillSecret, isSecretFill } from './secrets.ts'
+import { typeSequentially } from './actions-typing.ts'
 
 // The thin page class: one page of the Playwright driver, as the runner holds it, composed of the lanes. It routes
 // each command to the lane that owns it, gives every member of the contract to the lane file that answers it, and keeps
@@ -328,7 +329,9 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
       case 'click':
         return click(session, command, call)
       case 'fill':
-        return isSecretFill(command) ? fillSecret(session, command, call) : fill(session, command, call)
+        if (isSecretFill(command)) return fillSecret(session, command, call)
+        // Lane D3: typed key by key at the caret, as pressSequentially types it (C-023).
+        return command.sequentially === true ? typeSequentially(session, command, call) : fill(session, command, call)
       case 'tap':
         return tap(session, command, call)
       case 'hover':
@@ -383,11 +386,13 @@ export function describeCommand(command: BrowserCommand, baseUrl: string | undef
     case 'fill':
       return `fill ${describeLocator(command.locator)}${command.secret === undefined ? '' : ` with ${secretPlaceholder(command.secret)}`}`
     case 'press': {
-      const verb = `press ${shorten(command.key)}`
+      // Lane D3: text typed on the page's keyboard is named by its length, never by its text (C-023).
+      const verb = command.typed !== undefined ? `type ${[...command.key].length} characters` : command.stroke === 'down' ? `hold ${shorten(command.key)} down` : command.stroke === 'up' ? `let ${shorten(command.key)} up` : `press ${shorten(command.key)}`
       return command.locator === undefined ? verb : `${verb} on ${describeLocator(command.locator)}`
     }
     case 'select': {
-      const choices = command.multiple === true ? `[${command.choices.map(describeOptionChoice).join(', ')}]` : describeOptionChoices(command.choices)
+      const method = command.method ?? 'select'
+      const choices = command.multiple === true ? `[${command.choices.map((choice) => describeOptionChoice(choice, method)).join(', ')}]` : describeOptionChoices(command.choices, method)
       return `select ${choices} in ${describeLocator(command.locator)}`
     }
     case 'scroll':

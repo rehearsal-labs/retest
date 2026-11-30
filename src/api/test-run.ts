@@ -23,7 +23,7 @@ import { failure, withAlso, withLocation } from '../protocol/failures.ts'
 import { formatLine } from '../protocol/location.ts'
 import { rawNotDeclared } from '../protocol/raw-access.ts'
 import { ruleRefusal } from '../protocol/rules.ts'
-import { readCallOptions } from './call-options.ts'
+import { readCallOptions, type ReadCallOptions } from './call-options.ts'
 import { CommandLanes } from './command-lanes.ts'
 import { callInScope, currentScope, type Scope } from './context.ts'
 import { failureFrom, fromEarlierTest, RetestError } from './failure.ts'
@@ -130,7 +130,8 @@ type WaitRequest = { kind: 'wait'; waitForEvent?: true } | { kind: 'stop'; wait:
 /** How a test ended, as the child reports it. */
 export type Verdict = { status: 'passed' | 'failed'; failure?: Failure; assertionCount: number; durationMs: number }
 
-type ActionCommand = Exclude<PageCommand, { kind: 'observe' | 'observePage' | 'observeLayout' | 'observeScreenshot' }>
+/** A page command a test's action sends: every command but a look. */
+export type ActionCommand = Exclude<PageCommand, { kind: 'observe' | 'observePage' | 'observeLayout' | 'observeScreenshot' }>
 type Progress = { readonly observed: boolean; readonly settled: boolean }
 type Tracked = Work & { kind: 'action' | 'assertion' | 'read' | 'step'; operation: Progress }
 type Ending = { kind: 'returned' } | { kind: 'threw'; error: unknown } | { kind: 'aborted' }
@@ -719,9 +720,24 @@ export class TestRun {
    * config's budget, inside the test's time (C-169); without one, the page's default time does, when the test set one.
    */
   action(app: string, command: ActionCommand, location: SourceLocation | undefined, options?: unknown): Operation<void> {
+    return this.actionRead(app, command, location, readCallOptions(calledMethod(command), options))
+  }
+
+  /**
+   * `action`, with its options already read by the method that took them, as a pointer action reads its button,
+   * modifiers, position, click count and delay beside its time (C-017); a refusal rejects the action as `action` does.
+   */
+  actionRead(app: string, command: ActionCommand, location: SourceLocation | undefined, read: ReadCallOptions): Operation<void> {
+    return this.actionAnswered<void>(app, command, { location, read }, () => undefined)
+  }
+
+  /**
+   * `actionRead`, resolved with what `answer` makes of the page's answer, as `selectOption` resolves with the values it
+   * chose (C-020).
+   */
+  actionAnswered<T>(app: string, command: ActionCommand, { location, read }: { readonly location: SourceLocation | undefined; readonly read: ReadCallOptions }, answer: (result: Extract<CommandResult, { ok: true }>) => T): Operation<T> {
     const work = { label: describeCommand(command), location }
-    const operation = this.#track<void>('action', work)
-    const read = readCallOptions(calledMethod(command), options)
+    const operation = this.#track<T>('action', work)
     if (!read.ok) {
       const refused = failure('usage', read.problem, location)
       operation.reject(this.#refusal() ?? this.fail(read.rule === undefined ? refused : { ...refused, details: { rule: read.rule } }))
@@ -743,7 +759,7 @@ export class TestRun {
       this.#lanes.endAction(app, work)
       if (result.ok) {
         acting.end()
-        operation.resolve()
+        operation.resolve(answer(result))
         return
       }
       const problem = this.fail(withLocation(result.failure, location))
@@ -1026,7 +1042,12 @@ function capitalize(text: string): string {
 function calledMethod(command: ActionCommand): string {
   switch (command.kind) {
     case 'press':
+      // Lane D3: the page keyboard's other members are presses too (C-023).
+      if (command.stroke !== undefined) return `keyboard.${command.stroke}`
+      if (command.typed !== undefined) return command.typed === 'keys' ? 'keyboard.type' : 'keyboard.insertText'
       return command.locator === undefined ? 'keyboard.press' : 'press'
+    case 'fill':
+      return command.sequentially === true ? 'pressSequentially' : 'fill'
     case 'nativeKeyboard':
       return `keyboard.${command.operation}`
     case 'nativeAlert':

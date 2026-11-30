@@ -4,6 +4,8 @@ import type { AriaRole } from '../protocol/aria-role.ts'
 import type { DialogType } from '../protocol/dialogs.ts'
 import type { RawAccessHas } from '../protocol/raw-access.ts'
 import type { AbortReason } from '../protocol/routes.ts'
+import type { ModifierName } from '../protocol/keys.ts'
+import type { MouseButton } from '../protocol/pointer.ts'
 import type { CallOptions } from './call-options.ts'
 import type { DragOptions } from './drag.ts'
 import type { InboxLink } from './inbox.ts'
@@ -557,16 +559,75 @@ export type ElectronPage = Omit<Page<false>, 'goto' | 'popup' | 'route' | 'unrou
   readonly context: RetestTypeError<"An Electron app's routes are not Retest's yet. context() is for a browser's page.">
 }
 
+/** A point of an element, in CSS pixels from the top left corner of its padding box. */
+export type ElementPoint = { readonly x: number; readonly y: number }
+
+/**
+ * Playwright's options every action leaves out (V13), each a type error that says what to do instead. `force` stays
+ * refused under R7.
+ */
+export type LeftOutActionOptions = {
+  readonly force?: RetestTypeError<'force is refused: Retest acts only on an element a person could reach (R7 real-input). Wait for it with expect(), or close what covers it first.'>
+  readonly trial?: RetestTypeError<`trial is left out: Retest runs an action only for real. Check that the element is ready with expect(). ${RawAccessHas<'trial'>}`>
+  readonly noWaitAfter?: RetestTypeError<`noWaitAfter is left out: a navigation the action starts is the action's own. ${RawAccessHas<'noWaitAfter'>}`>
+  readonly signal?: RetestTypeError<`signal is left out: an action ends when its time does. ${RawAccessHas<'signal'>}`>
+}
+
+/** The options of `check` and `uncheck`: the point of the control to click, and the call's time. */
+export type PositionOptions = CallOptions & LeftOutActionOptions & { readonly position?: ElementPoint }
+
+/** The options of `hover`: the point of the element, the modifiers held through it, and the call's time. */
+export type PointOptions = PositionOptions & { readonly modifiers?: readonly ModifierName[] }
+
+/** The options of `dblclick`: as `click`'s, but its two presses are fixed. */
+export type DblclickOptions = PointOptions & { readonly button?: MouseButton; readonly delay?: number }
+
+/** The options of `click`: `button`, `modifiers`, `position`, `clickCount` from 1 to 3, `delay` in milliseconds. */
+export type ClickOptions = DblclickOptions & { readonly clickCount?: number }
+
+/** The options of `press`: `delay`, the milliseconds between the key's press and its release, and the call's time. */
+export type PressOptions = CallOptions & LeftOutActionOptions & { readonly delay?: number }
+
 /** An app's keyboard. Await each press, because an app takes one command at a time. */
 export interface Keyboard {
   /**
    * Presses a key and releases it on whatever holds the keyboard focus, or on the page's body when nothing does.
    * It takes a named key such as `Enter` or `ArrowDown`, one character, or modifiers and a key, such as `Control+A`,
-   * which hold Shift, Control, Alt or Meta down around the key.
+   * which hold Shift, Control, Alt or Meta down around the key. On the Playwright driver it takes every key Playwright
+   * names, such as `F1`, `Insert`, `KeyA` or `Shift+a`, and `delay`.
    *
    * @example await page.keyboard.press('Shift+Tab')
    */
-  press<const K extends string>(key: KeyArgument<K>, options?: CallOptions): Promise<void>
+  press<const K extends string>(key: KeyArgument<K>, options?: PressOptions): Promise<void>
+  /**
+   * Holds one key down on whatever holds the keyboard focus, until `up()` lets it go. It takes one key of a US keyboard,
+   * such as `Shift`, `ArrowDown` or `KeyA`, with no modifiers. A key held stays held across actions, so a click while
+   * Shift is down is a Shift-click. Only the Playwright driver holds keys.
+   *
+   * @example await page.keyboard.down('Shift')
+   */
+  down<const K extends string>(key: KeyArgument<K>, options?: CallOptions): Promise<void>
+  /**
+   * Lets go of a key `down()` held, on whatever holds the keyboard focus.
+   *
+   * @example await page.keyboard.up('Shift')
+   */
+  up<const K extends string>(key: KeyArgument<K>, options?: CallOptions): Promise<void>
+  /**
+   * Types text key by key on whatever holds the keyboard focus, as Playwright's keyboard does: a character of a US
+   * keyboard as its key, any other as its text. `delay` holds each key. It names no field, so it never types a
+   * `secret()`: use `fill()` or `pressSequentially()` on the field. Only the Playwright driver types this way.
+   *
+   * @example await page.keyboard.type('Release notes')
+   */
+  type(text: string, options?: PressOptions): Promise<void>
+  /**
+   * Puts text in at once where the keyboard focus is, with no key events, as Playwright's `insertText` does. It never
+   * types a `secret()`. Only the Playwright driver puts text in this way.
+   *
+   * @example await page.keyboard.insertText('ü')
+   */
+  insertText(text: string, options?: CallOptions): Promise<void>
 }
 
 /**
@@ -627,26 +688,46 @@ export interface Locator<Touch extends boolean = boolean> extends Finders<Touch>
    */
   fill(value: string | Secret, options?: CallOptions): Promise<void>
   /**
-   * Clicks the element's centre once it is visible, stable, enabled and not covered. On a touch screen it taps.
+   * Types the value key by key at the caret once the element is visible, enabled and keeps the keyboard focus, as
+   * Playwright's `pressSequentially` does. `delay` holds each key. A `secret()` is typed through the same checks as
+   * `fill()`'s. Only the Playwright driver types this way.
+   *
+   * @example await page.getByLabel('Search').pressSequentially('rel', { delay: 50 })
+   */
+  pressSequentially(value: string | Secret, options?: PressOptions): Promise<void>
+  /**
+   * Clicks the element's centre, or the point `position` names, once it is visible, stable, enabled and not covered
+   * there. `button`, `modifiers` held through the press, `clickCount` presses in a row and a `delay` before each release
+   * are as in Playwright. On a touch screen a click is a tap.
    *
    * @example await page.getByTestId('save-task').click({ timeout: 2000 })
+   * @example await page.getByRole('row', { name: 'Ada' }).click({ button: 'right' })
    */
-  click(options?: CallOptions): Promise<void>
+  click(options?: ClickOptions): Promise<void>
   /**
-   * Moves the mouse to the element's centre once it is visible, stable and not covered. A disabled element can be
-   * hovered.
+   * Clicks the element twice in a row, which the page hears as two clicks and a `dblclick`, once it is visible, stable,
+   * enabled and not covered. Each press goes through the guard on input: a second press another element takes is
+   * stopped, and the double click fails.
+   *
+   * @example await page.getByText('Release checklist').dblclick()
+   */
+  dblclick(options?: DblclickOptions): Promise<void>
+  /**
+   * Moves the mouse to the element's centre, or the point `position` names, once it is visible, stable and not covered.
+   * A disabled element can be hovered.
    *
    * @example await page.getByRole('button', { name: 'Share' }).hover()
    */
-  hover(options?: CallOptions): Promise<void>
+  hover(options?: PointOptions): Promise<void>
   /**
    * Focuses the element once it is visible and enabled, then presses a key on it and releases it. It takes a named
    * key such as `Enter` or `ArrowDown`, one character, or modifiers and a key, such as `Control+A`. An uppercase
-   * letter is typed with Shift.
+   * letter is typed with Shift. On the Playwright driver it takes every key Playwright names, such as `F1`, `Insert`,
+   * `KeyA` or `Shift+a`, and `delay`.
    *
    * @example await page.getByLabel('Search').press('Enter')
    */
-  press<const K extends string>(key: KeyArgument<K>, options?: CallOptions): Promise<void>
+  press<const K extends string>(key: KeyArgument<K>, options?: PressOptions): Promise<void>
   /**
    * Chooses options in a `<select>` once it is visible, stable, enabled and not covered, with the keyboard, as a person
    * can: it types the start of the option's label, or for a `<select multiple>` moves to each option and toggles it.
@@ -657,19 +738,29 @@ export interface Locator<Touch extends boolean = boolean> extends Finders<Touch>
    */
   select(choice: OptionChoice | readonly OptionChoice[], options?: CallOptions): Promise<void>
   /**
+   * Chooses options as Playwright's `selectOption` names them, with the keyboard as `select()` does, and resolves with
+   * the values of the options chosen. A string names the option whose value or label it is; an object names it by any
+   * of `value`, `label` and `index`, each of which must match; a list chooses exactly those options in a
+   * `<select multiple>`. A string that names two options, one by its value and one by its label, fails `ambiguous`.
+   * Only the Playwright driver takes it.
+   *
+   * @example const [chosen] = await page.getByLabel('Country').selectOption({ label: 'Canada' })
+   */
+  selectOption(values: SelectOptionValue | readonly SelectOptionValue[], options?: CallOptions & LeftOutActionOptions): Promise<string[]>
+  /**
    * Ticks a checkbox, radio button or switch by clicking it once, unless it is ticked already. A hidden native
    * control is clicked through its label. It fails if the click leaves it unticked, and never clicks again.
    *
    * @example await page.getByRole('checkbox', { name: 'Remember me' }).check()
    */
-  check(options?: CallOptions): Promise<void>
+  check(options?: PositionOptions): Promise<void>
   /**
    * Unticks a checkbox or switch by clicking it once, unless it is unticked already. A radio button is unticked by
    * choosing another one.
    *
    * @example await page.getByLabel('Newsletter').uncheck()
    */
-  uncheck(options?: CallOptions): Promise<void>
+  uncheck(options?: PositionOptions): Promise<void>
   /**
    * Turns the mouse wheel once over the element's centre, by `x` and `y` CSS pixels, once it is visible, stable,
    * enabled and not covered. Every action already brings its element into view: scroll for what the page does on
@@ -696,11 +787,12 @@ export interface Locator<Touch extends boolean = boolean> extends Finders<Touch>
    */
   dragTo(target: Locator, options?: DragOptions): Promise<void>
   /**
-   * Taps the element's centre, on an app whose every target has a touch screen.
+   * Taps the element's centre, or the point `position` names, on an app whose every target has a touch screen.
+   * `modifiers` are held through the tap.
    *
    * @example await phone.getByRole('button', { name: 'Save' }).tap()
    */
-  readonly tap: Touch extends true ? (options?: CallOptions) => Promise<void> : RetestTypeError<"One of this app's targets has no touch screen. Use click().">
+  readonly tap: Touch extends true ? (options?: PointOptions) => Promise<void> : RetestTypeError<"One of this app's targets has no touch screen. Use click().">
 }
 
 /**
@@ -820,6 +912,12 @@ export interface NativeLocator<Platform extends NativePlatform = NativePlatform>
 
 /** An option by its label, as a person reads it, or by its `value` attribute. */
 export type OptionChoice = string | { readonly value: string }
+
+/**
+ * An option as `selectOption` names it (C-020): a string, the option's value or its label, or any of `value`, `label`
+ * and `index`, each of which must match.
+ */
+export type SelectOptionValue = string | { readonly value?: string; readonly label?: string; readonly index?: number }
 
 /** CSS pixels. Positive is right and down. An axis not given is 0. */
 export type ScrollDelta = { readonly x?: number | undefined; readonly y?: number | undefined }

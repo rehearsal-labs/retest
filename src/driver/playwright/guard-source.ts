@@ -5,7 +5,8 @@
 //
 // The page shares the guard's world, so the guard takes every browser function it calls before any page script runs
 // and calls each through `Reflect.apply`; what it answers is an object with no prototype, so no `toJSON` the page adds
-// runs on it. The guard never reads the text that is typed: no `data`, no `key`, no field's value.
+// runs on it. The guard never reads the text that is typed: no `data`, no field's value, and a key's name only to compare
+// it with the modifiers a pointer action holds, such as Shift for a Shift-click (lane D3), never to keep or tell it.
 //
 // Retest compiles without the DOM's types, so the page's code is text, as the old drivers' page scripts are.
 
@@ -28,6 +29,7 @@ const captureSource = String.raw`function capturePrimordials() {
     getPrototypeOf: Object.getPrototypeOf,
     parse: JSON.parse,
     stringify: JSON.stringify,
+    isArray: Array.isArray,
     random: Math.random,
     numberToString: Number.prototype.toString,
     slice: String.prototype.slice,
@@ -38,6 +40,7 @@ const captureSource = String.raw`function capturePrimordials() {
     stopImmediatePropagation: Event.prototype.stopImmediatePropagation,
     composedPath: Event.prototype.composedPath,
     eventType: getter(Event.prototype, 'type'),
+    keyName: getter(KeyboardEvent.prototype, 'key'),
     eventTarget: getter(Event.prototype, 'target'),
     cancelable: getter(Event.prototype, 'cancelable'),
     defaultPrevented: getter(Event.prototype, 'defaultPrevented'),
@@ -322,7 +325,7 @@ const guardSource = String.raw`function createGuard(P, reportName, straysPass) {
     }
     if (armed.decided === 'reached') return
     if (armed.whole || inside(armed.element, target)) {
-      if (type === 'keydown') armed.keyReached = true
+      if (type === 'keydown' || type === armed.keyEvent) armed.keyReached = true
       if (has(textEvents, type)) armed.textReached = true
       // A page that moved the caret since the field was selected would otherwise keep part of what it held.
       if (armed.select && type === 'beforeinput' && apply(P.cancelable, event, []) === true) selectAll(armed.element)
@@ -470,6 +473,8 @@ const guardSource = String.raw`function createGuard(P, reportName, straysPass) {
     const target = targetOf(event)
     const armed = state.armed
     if (armed !== null && armed.report !== null && (type === 'input' || type === 'change') && target === armed.element) reportChoice(armed, type, event)
+    // A modifier a pointer action holds goes down and up as a key of its own, where the focus is, as a person's does.
+    if (armed !== null && armed.held !== null && (type === 'keydown' || type === 'keyup') && has(armed.held, apply(P.keyName, event, []))) return
     if (armed === null || !has(armed.events, type)) {
       if (!isTyping(event, type) || straysPass === true) return
       stop(event)
@@ -563,7 +568,8 @@ const guardSource = String.raw`function createGuard(P, reportName, straysPass) {
     const asked = field(request, 'origins')
     const origins = asked === undefined || asked === null ? null : asked
     if (origins !== null && !has(origins, origin)) return make([['status', 'refused'], ['origin', origin]])
-    if (action === 'fill' && field(request, 'focus') === true) {
+    // A secret typed key by key (lane D3) goes only into a field, as a filled one does (R1).
+    if ((action === 'fill' || field(request, 'secret') === true) && field(request, 'focus') === true) {
       const kind = kindOf(element)
       if (kind === 'other') return make([['status', 'not-a-field'], ['field', describeField(element)]])
       if (kind === 'one-line' && field(request, 'multiline') === true) return make([['status', 'one-line'], ['field', describeField(element)]])
@@ -581,7 +587,9 @@ const guardSource = String.raw`function createGuard(P, reportName, straysPass) {
       dragEvent: null,
       dropReached: false,
       dragReached: false,
-      decides: action === 'press' ? 'keydown' : null,
+      // A key let up alone, as keyboard.up() lets it (lane D3), is judged by its keyup; every other key by its keydown.
+      keyEvent: field(request, 'keyEvent') === 'keyup' ? 'keyup' : 'keydown',
+      decides: action === 'press' ? (field(request, 'keyEvent') === 'keyup' ? 'keyup' : 'keydown') : null,
       select: action === 'fill',
       origins,
       leaving: null,
@@ -600,6 +608,7 @@ const guardSource = String.raw`function createGuard(P, reportName, straysPass) {
       erasedAtArm: state.erased,
       report: typeof field(request, 'report') === 'string' ? field(request, 'report') : null,
       cancel: field(request, 'cancel') === true,
+      held: P.isArray(field(request, 'held')) ? field(request, 'held') : null,
       id: idOf() + idOf(),
       reportedEvent: null,
     }
