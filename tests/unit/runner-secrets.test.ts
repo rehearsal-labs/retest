@@ -104,14 +104,14 @@ describe('SecretFiller', () => {
       failure: {
         class: 'not_actionable',
         message:
-          'Retest did not type the secret "code": the page is on https://evil.example, and it may be typed only on http://127.0.0.1:4173. Add the origin to secretOrigins if it belongs there.',
-        details: { origin: 'https://evil.example' },
+          'Refused: R1 secret-stays-out\nRetest did not type the secret "code": the page is on https://evil.example, and it may be typed only on http://127.0.0.1:4173.\nAdd the origin to secretOrigins if it belongs there.',
+        details: { origin: 'https://evil.example', rule: 'R1' },
       },
     })
     const blank = await secrets.resolve(fill('code'), on(undefined))
     assert.ok(!blank.ok)
     assert.match(blank.failure.message, /the page has not opened a web address yet/)
-    assert.deepEqual(blank.failure.details, { origin: null })
+    assert.deepEqual(blank.failure.details, { origin: null, rule: 'R1' })
     assert.equal(reads, 0, 'the source was never called')
   })
 
@@ -125,8 +125,8 @@ describe('SecretFiller', () => {
       failure: {
         class: 'not_actionable',
         message:
-          'Retest did not type the secret "password": the window is on http://127.0.0.1:4173, and in an Electron app it may be typed only on https://login.example, the origins secretOrigins lists for it. An Electron app shows whatever origin it chooses, so no base URL counts there. Add the origin to secretOrigins if it belongs there.',
-        details: { origin: 'http://127.0.0.1:4173' },
+          'Refused: R1 secret-stays-out\nRetest did not type the secret "password": the window is on http://127.0.0.1:4173, and in an Electron app it may be typed only on https://login.example, the origins secretOrigins lists for it. An Electron app shows whatever origin it chooses, so no base URL counts there.\nAdd the origin to secretOrigins if it belongs there.',
+        details: { origin: 'http://127.0.0.1:4173', rule: 'R1' },
       },
     })
     assert.deepEqual(await secrets.resolve(fill('token'), electron('http://127.0.0.1:4173/login')), {
@@ -134,8 +134,8 @@ describe('SecretFiller', () => {
       failure: {
         class: 'not_actionable',
         message:
-          'Retest did not type the secret "token": the window is on http://127.0.0.1:4173, and in an Electron app it may be typed only on an origin secretOrigins lists for it, and it lists none. An Electron app shows whatever origin it chooses, so no base URL counts there. Add the origin to secretOrigins if it belongs there.',
-        details: { origin: 'http://127.0.0.1:4173' },
+          'Refused: R1 secret-stays-out\nRetest did not type the secret "token": the window is on http://127.0.0.1:4173, and in an Electron app it may be typed only on an origin secretOrigins lists for it, and it lists none. An Electron app shows whatever origin it chooses, so no base URL counts there.\nAdd the origin to secretOrigins if it belongs there.',
+        details: { origin: 'http://127.0.0.1:4173', rule: 'R1' },
       },
     })
     assert.equal(reads, 0, 'no source was called for a refused window')
@@ -147,7 +147,7 @@ describe('SecretFiller', () => {
 
   // An Electron app's window can be reached before its first document commits, as one under load was.
   describe('on a window that has opened no address yet', () => {
-    const blankWindow = 'Retest did not type the secret "password": the window has not opened a web address yet, and in an Electron app it may be typed only on https://login.example, the origins secretOrigins lists for it. An Electron app shows whatever origin it chooses, so no base URL counts there. Add the origin to secretOrigins if it belongs there.'
+    const blankWindow = 'Refused: R1 secret-stays-out\nRetest did not type the secret "password": the window has not opened a web address yet, and in an Electron app it may be typed only on https://login.example, the origins secretOrigins lists for it. An Electron app shows whatever origin it chooses, so no base URL counts there.\nAdd the origin to secretOrigins if it belongs there.'
     // A window whose address is `first` until `after` ms have passed, then `then`; it counts how often it was read.
     function windowAt(first: string | undefined, then: string, after: number, timeoutMs: number, signal = new AbortController().signal): { context: FillContext; reads: () => number } {
       const opened = performance.now()
@@ -163,7 +163,7 @@ describe('SecretFiller', () => {
       assert.ok(performance.now() - started >= 50, 'it waited for the address')
       assert.deepEqual(resolved.ok ? resolved.command.allowedOrigins : resolved.failure, ['https://login.example'])
       const blank = await secrets.resolve(fill('password'), windowAt('about:blank', 'http://127.0.0.1:4173/index.html', 40, 2000).context)
-      assert.deepEqual(blank.ok ? blank.command : blank.failure.details, { origin: 'http://127.0.0.1:4173' }, 'the first address is refused when secretOrigins does not list it')
+      assert.deepEqual(blank.ok ? blank.command : blank.failure.details, { origin: 'http://127.0.0.1:4173', rule: 'R1' }, 'the first address is refused when secretOrigins does not list it')
     })
 
     test('refuses in the same words once its time is spent with no address, without reading the value', async () => {
@@ -172,7 +172,7 @@ describe('SecretFiller', () => {
       const started = performance.now()
       const refused = await secrets.resolve(fill('password'), windowAt('about:blank', 'about:blank', 0, 120).context)
       assert.ok(performance.now() - started >= 110, 'it waited out the fill\'s time')
-      assert.deepEqual(refused, { ok: false, failure: { class: 'not_actionable', message: blankWindow, details: { origin: null } } })
+      assert.deepEqual(refused, { ok: false, failure: { class: 'not_actionable', message: blankWindow, details: { origin: null, rule: 'R1' } } })
       assert.equal(reads, 0)
     })
 
@@ -183,7 +183,7 @@ describe('SecretFiller', () => {
       const refused = await secrets.resolve(fill('password'), known.context)
       assert.ok(performance.now() - started < 50)
       assert.equal(known.reads(), 0)
-      assert.equal(refused.ok ? undefined : refused.failure.message, 'Retest did not type the secret "password": the window is on http://127.0.0.1:4173, and in an Electron app it may be typed only on https://login.example, the origins secretOrigins lists for it. An Electron app shows whatever origin it chooses, so no base URL counts there. Add the origin to secretOrigins if it belongs there.')
+      assert.equal(refused.ok ? undefined : refused.failure.message, 'Refused: R1 secret-stays-out\nRetest did not type the secret "password": the window is on http://127.0.0.1:4173, and in an Electron app it may be typed only on https://login.example, the origins secretOrigins lists for it. An Electron app shows whatever origin it chooses, so no base URL counts there.\nAdd the origin to secretOrigins if it belongs there.')
     })
 
     test('a fill stopped while it waits ends as the stop says, and reads nothing', async () => {
@@ -214,10 +214,10 @@ describe('SecretFiller', () => {
     const refused = await secrets.resolve(fill('pin'), on('https://Example.com/login'))
     assert.equal(
       refused.ok ? undefined : refused.failure.message,
-      'Retest did not type the secret "pin": the page is on https://example.com, and it may be typed only on http://127.0.0.1:4173, https://login.example, example.com, dev.retest.fixtures.taskphone. secretOrigins lists example.com without a scheme, which Retest reads as a native app\'s bundle id: write https://example.com if this page is where it belongs.',
+      'Refused: R1 secret-stays-out\nRetest did not type the secret "pin": the page is on https://example.com, and it may be typed only on http://127.0.0.1:4173, https://login.example, example.com, dev.retest.fixtures.taskphone.\nsecretOrigins lists example.com without a scheme, which Retest reads as a native app\'s bundle id: write https://example.com if this page is where it belongs.',
     )
     const elsewhere = await secrets.resolve(fill('pin'), on('https://other.example/login'))
-    assert.match(elsewhere.ok ? '' : elsewhere.failure.message, /\. Add the origin to secretOrigins if it belongs there\.$/, 'a page on another host gets the usual advice')
+    assert.match(elsewhere.ok ? '' : elsewhere.failure.message, /\.\nAdd the origin to secretOrigins if it belongs there\.$/, 'a page on another host gets the usual advice')
   })
 
   test('calls a function source on every use and teaches each new value to the redactor', async () => {

@@ -4,6 +4,7 @@ import type { ElectronPage, Locator, NativeLocator, Page } from '../api/page.ts'
 import type { RetestTypeError } from '../config/register.ts'
 import type { AlignEdge, LayoutCheckRecord } from '../protocol/layout-checks.ts'
 import type { ExpectedText, LocatorCheckRecord, PageCheckRecord } from '../protocol/locator-checks.ts'
+import type { MaskReader, ScreenshotCallProblem } from './screenshot.ts'
 import type { Called, OrderMatcher, ThrownExpectation, ValueCheck } from './value-checks.ts'
 import { locatorTarget, pageTarget } from '../api/app-page.ts'
 import { requireScope } from '../api/context.ts'
@@ -20,6 +21,7 @@ import { describeLocator, textPatternOf } from '../protocol/locator.ts'
 import { rawAccessHas } from '../protocol/raw-access.ts'
 import { isPlainObject } from '../protocol/schema.ts'
 import { maxTimeout } from '../protocol/timeouts.ts'
+import { ruleRefusal } from '../protocol/rules.ts'
 import { askCheck } from './ask-check.ts'
 import { pollValue } from './poll-value.ts'
 import { readScreenshotCall } from './screenshot.ts'
@@ -90,6 +92,12 @@ const misplaced = {
   useInnerText: "useInnerText is not in Retest, which reads the element's text nodes. Leave it out, or read innerText with page.evaluate() and check it with toBe(), a check that does not count as a check of the page (R2). Raw Playwright access has page.evaluate(): give the test { raw: true } and call page.raw().",
   indeterminate: "toBeChecked({ indeterminate }) is not in Retest. Check aria-checked with toHaveAttribute('aria-checked', 'mixed').",
   pseudo: "toHaveCSS(…, { pseudo }) is not in Retest, which reads the element's own style. Read the pseudo-element's style with page.evaluate() and check it with toBe(), a check that does not count as a check of the page (R2). Raw Playwright access has page.evaluate(): give the test { raw: true } and call page.raw().",
+  // Lane D7, C-061: Playwright's rarer screenshot options, in the words readScreenshotCall refuses them with.
+  screenshotFullPage: 'toHaveScreenshot({ fullPage }) is not in Retest. Raw Playwright access has page.screenshot({ fullPage }): give the test { raw: true } and call page.raw().',
+  screenshotClip: 'toHaveScreenshot({ clip }) is not in Retest. Raw Playwright access has page.screenshot({ clip }): give the test { raw: true } and call page.raw().',
+  screenshotOmitBackground: 'toHaveScreenshot({ omitBackground }) is not in Retest. Raw Playwright access has page.screenshot({ omitBackground }): give the test { raw: true } and call page.raw().',
+  screenshotStylePath: 'toHaveScreenshot({ stylePath }) is not in Retest. Raw Playwright access has page.screenshot({ style }): give the test { raw: true } and call page.raw().',
+  screenshotSignal: 'toHaveScreenshot({ signal }) is not in Retest. Raw Playwright access has page.screenshot({ signal }): give the test { raw: true } and call page.raw().',
 } as const
 
 type Misplaced = typeof misplaced
@@ -119,7 +127,7 @@ export const asymmetricMatchers: readonly (keyof Asymmetric)[] = Object.freeze(O
 export type AssertionOptions = { readonly timeout?: number | undefined }
 
 /** An option of Playwright's that Retest leaves out: the type check gives the sentence the run gives. */
-type NotInRetest<Option extends 'useInnerText' | 'indeterminate' | 'pseudo'> = RetestTypeError<Misplaced[Option]>
+type NotInRetest<Option extends 'useInnerText' | 'indeterminate' | 'pseudo' | 'screenshotFullPage' | 'screenshotClip' | 'screenshotOmitBackground' | 'screenshotStylePath' | 'screenshotSignal'> = RetestTypeError<Misplaced[Option]>
 
 /**
  * A text matcher's options: `ignoreCase: true` compares in any case, and `false` takes the `i` flag off a `RegExp`.
@@ -159,12 +167,28 @@ export type CSSOptions = AssertionOptions & { readonly pseudo?: NotInRetest<'pse
  * different: 0.2 when left out. `maxDiffPixels` is how many pixels may differ, and `maxDiffPixelRatio` what part of
  * them, from 0 to 1; with both, each must hold, and with neither, no pixel may differ. `timeout` sets the check's time,
  * in milliseconds, shorter or longer than the assertion budget, never more than the test has left.
+ *
+ * How the picture is taken, on the Playwright driver: `mask` lists elements of the same page that Retest paints over in
+ * `maskColor` (`'#rrggbb'` or `'#rgb'`, `'#ff00ff'` when left out) before it compares; a mask can hide the very part of
+ * the page that broke. `animations` is `'disabled'` (stopped for the picture) or `'allow'`, `caret` is `'hide'` or
+ * `'initial'`, and `scale` is `'css'` (one pixel for each CSS pixel) or `'device'`; Playwright's choices, `'disabled'`,
+ * `'hide'` and `'css'`, when left out. `fullPage`, `clip`, `omitBackground`, `stylePath` and `signal` are not in Retest.
  */
 export type ScreenshotOptions = {
   readonly threshold?: number | undefined
   readonly maxDiffPixels?: number | undefined
   readonly maxDiffPixelRatio?: number | undefined
   readonly timeout?: number | undefined
+  readonly mask?: readonly Locator[] | undefined
+  readonly maskColor?: string | undefined
+  readonly animations?: 'disabled' | 'allow' | undefined
+  readonly caret?: 'hide' | 'initial' | undefined
+  readonly scale?: 'css' | 'device' | undefined
+  readonly fullPage?: NotInRetest<'screenshotFullPage'>
+  readonly clip?: NotInRetest<'screenshotClip'>
+  readonly omitBackground?: NotInRetest<'screenshotOmitBackground'>
+  readonly stylePath?: NotInRetest<'screenshotStylePath'>
+  readonly signal?: NotInRetest<'screenshotSignal'>
 }
 
 /**
@@ -1006,8 +1030,8 @@ class LocatorExpectation {
     const location = run.location()
     if (negated) throw misuse(misplaced.screenshotNot, run)
     if (this.#target.run !== run) throw misuse('This locator belongs to another test. Find it again with its page.', run)
-    const call = readScreenshotCall(name, options)
-    if (typeof call === 'string') throw misuse(call, run)
+    const call = readScreenshotCall(name, options, maskReader(run, app))
+    if ('kind' in call) throw screenshotProblem(call, this.#scope)
     const label = `${soft ? 'expect.soft' : 'expect'}(${describeLocator(recipe)}).toHaveScreenshot()`
     return run.assertion(label, location, () => askCheck({ run, stepId, app, recipe, record: call.record, location, soft, timeoutMs: call.timeoutMs }), app)
   }
@@ -1081,8 +1105,8 @@ class PageExpectation {
     const { run } = this.#scope
     // A function in the test would judge the page, which only Retest's own process does (R6).
     if (typeof url === 'function') {
-      const message = "toHaveURL() takes no function. Only Retest's own process judges the page, on an address it read itself. Pass the address as a string, a RegExp or a URLPattern."
-      throw run.fail({ ...failure('usage', message, run.location()), details: { rule: 'R6' } })
+      const happened = "toHaveURL() takes no function. Only Retest's own process judges the page, on an address it read itself."
+      throw run.fail(ruleRefusal('R6', { class: 'usage', happened, todo: 'Pass the address as a string, a RegExp or a URLPattern.', location: run.location() }))
     }
     if (url instanceof URLPattern) return this.#assert({ matcher: 'toHaveURL', urlPattern: urlPatternParts(url) }, readMatcherOptions('toHaveURL', options, this.#scope).timeoutMs)
     const { timeoutMs, values } = readMatcherOptions('toHaveURL', options, this.#scope, { ignoreCase: 'boolean' })
@@ -1120,8 +1144,8 @@ class PageExpectation {
     const location = run.location()
     if (negated) throw misuse(misplaced.screenshotNot, run)
     if (this.#target.run !== run) throw misuse('This page belongs to another test. Use the page this test was given.', run)
-    const call = readScreenshotCall(name, options)
-    if (typeof call === 'string') throw misuse(call, run)
+    const call = readScreenshotCall(name, options, maskReader(run, app))
+    if ('kind' in call) throw screenshotProblem(call, this.#scope)
     const label = `${soft ? 'expect.soft' : 'expect'}(page).toHaveScreenshot()`
     return run.assertion(label, location, () => askCheck({ run, stepId, app, recipe: undefined, record: call.record, location, soft, timeoutMs: call.timeoutMs }), app)
   }
@@ -1415,8 +1439,8 @@ class ValueExpectation {
       if (isThenable(returned)) {
         // Settled quietly, so its own end is never an unhandled rejection; the test fails here, by name.
         Promise.resolve(returned).catch(() => undefined)
-        const message = `${matcher}() calls the function at once, and this one returned a promise, which ends later. Await the call inside a try block instead, and check what it threw.`
-        throw run.fail({ ...failure('usage', message, run.location()), details: { rule: 'R2' } })
+        const happened = `${matcher}() calls the function at once, and this one returned a promise, which ends later.`
+        throw run.fail(ruleRefusal('R2', { class: 'usage', happened, todo: 'Await the call inside a try block instead, and check what it threw.', location: run.location() }))
       }
       called = { threw: false }
     } catch (error) {
@@ -1428,8 +1452,8 @@ class ValueExpectation {
 
   #promiseRefused(member: 'resolves' | 'rejects'): RetestError {
     const { run } = this.#scope
-    const message = `expect().${member} is not in Retest: a value matcher checks a value, never a promise (R2). Await the promise first, then check its value, or what the page shows.`
-    return run.fail({ ...failure('usage', message, run.location()), details: { rule: 'R2' } })
+    const happened = `expect().${member} is not in Retest: a value matcher checks a value, never a promise.`
+    return run.fail(ruleRefusal('R2', { class: 'usage', happened, todo: 'Await the promise first, then check its value, or what the page shows.', location: run.location() }))
   }
 
   #assert(check: ValueCheck, shownActual: unknown = this.#actual): void {
@@ -1616,4 +1640,21 @@ function caseOption(values: Readonly<Record<string, boolean | number>>): { ignor
 function notInRetest(matcher: string, message: string, scope: Scope): RetestError {
   const { run } = scope
   return run.fail({ ...failure('unsupported', message, run.location()), details: { matcher } })
+}
+
+// What toHaveScreenshot throws for options it cannot take: a misuse as `usage`, an option Retest leaves out as
+// `unsupported` (lane D7, C-061).
+function screenshotProblem(problem: ScreenshotCallProblem, scope: Scope): RetestError {
+  return problem.kind === 'leftOut' ? notInRetest(`toHaveScreenshot({ ${problem.option ?? ''} })`, problem.message, scope) : misuse(problem.message, scope.run)
+}
+
+// Reads a mask's locator for a picture of `app` in this test: its recipe, or why it cannot mask.
+function maskReader(run: Scope['run'], app: string): MaskReader {
+  return (value) => {
+    const found = locatorTarget(value)
+    if (found === undefined) return `The mask option of toHaveScreenshot() takes locators, such as page.getByTestId('clock'), received ${formatValue(value)}.`
+    if (found.run !== run) return 'A locator in the mask option belongs to another test. Find it again with its page.'
+    if (found.app !== app) return `toHaveScreenshot() masks elements of the page it pictures: ${describeLocator(found.recipe)} is on ${found.app}, and the picture is of ${app}.`
+    return found.recipe
+  }
 }

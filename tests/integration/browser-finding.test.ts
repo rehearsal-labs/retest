@@ -157,7 +157,7 @@ const cases: readonly Case[] = [
   },
   {
     name: "locator() refuses Playwright's :has-text() by name, on a page whose \"Not saved\" it would match (finding 1, R9)",
-    refused: /^locator\(\) takes a CSS or XPath selector, received "p:has-text\(\\"Saved\\"\)"\. :has-text is Playwright's own, not CSS, and Retest does not take it: use filter\(\{ hasText \}\) or getByText\(\) instead, which match whole text\. Raw Playwright access has :has-text: give the test \{ raw: true \} and call page\.raw\(\)\.$/,
+    refused: /^Refused: R9 whole-text\nlocator\(\) takes a CSS or XPath selector, received "p:has-text\(\\"Saved\\"\)"\. :has-text is Playwright's own, not CSS, which matches part of a text and ignores case, and Retest does not take it\.\nUse getByText\(\) or filter\(\{ hasText \}\) instead, which match whole text\. Raw Playwright access has :has-text: give the test \{ raw: true \} and call page\.raw\(\)\.$/,
     body: `  await expect(page.locator('p:has-text("Saved")')).toBeVisible()`,
   },
   {

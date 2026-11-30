@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { BrowserError } from '../../src/browser/browser-error.ts'
+import { ruleMessage } from '../../src/protocol/rules.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import {
   assertOk,
@@ -111,8 +112,8 @@ test('an overlay stops the click, names what covers the button, and nothing is s
   const { app, page } = await taskPage(t, { mode: 'overlay' })
   const failure = failureOf(await click(page, 'save-task', 500))
   assert.equal(failure.class, 'not_actionable')
-  assert.deepEqual(failure.details, { check: 'hit-target', covering: '<div>', waitedMs: 500 })
-  assert.equal(failure.message, "Could not click getByTestId('save-task') within 500 ms: another element, <div>, covers its centre.")
+  assert.deepEqual(failure.details, { check: 'hit-target', covering: '<div>', waitedMs: 500, rule: 'R7' })
+  assert.equal(failure.message, ruleMessage('R7', 'refused', { happened: "Could not click getByTestId('save-task') within 500 ms: another element, <div>, covers its centre.", todo: 'Close what covers it first, or check that it belongs there.' }))
   await assertNothingSaved(page, app)
 })
 
@@ -139,8 +140,8 @@ test('a cover that appears when the pointer arrives takes the press, and the pag
   if (drivenByPlaywright()) {
     // On the Playwright driver the guard stops the press the cover took, Playwright tries again, and its own wait finds
     // the cover over the button until the time runs out: nothing reached the page.
-    assert.equal(failure.message, `Could not click getByTestId('save-task') within ${defaultTimeouts.action} ms: another element, <div data-testid="cover">, covers its centre.`)
-    assert.deepEqual(failure.details, { check: 'hit-target', covering: '<div data-testid="cover">', waitedMs: defaultTimeouts.action })
+    assert.equal(failure.message, ruleMessage('R7', 'refused', { happened: `Could not click getByTestId('save-task') within ${defaultTimeouts.action} ms: another element, <div data-testid="cover">, covers its centre.`, todo: 'Close what covers it first, or check that it belongs there.' }))
+    assert.deepEqual(failure.details, { check: 'hit-target', covering: '<div data-testid="cover">', waitedMs: defaultTimeouts.action, rule: 'R7' })
     await assertNothingSaved(page, app)
     return
   }
@@ -199,7 +200,7 @@ test('a disabled field is not filled and keeps its value', async (t) => {
   const { page } = await taskPage(t, { mode: 'disabled' })
   const failure = failureOf(await fill(page, 'task-title', 'Release checklist', 500))
   assert.equal(failure.class, 'not_actionable')
-  assert.equal(failure.message, "Could not fill getByTestId('task-title') within 500 ms: it is disabled.")
+  assert.equal(failure.message, ruleMessage('R7', 'refused', { happened: "Could not fill getByTestId('task-title') within 500 ms: it is disabled.", todo: 'Wait until the element is enabled, or check why the page keeps it disabled.' }))
   assertOk(await click(page, 'save-task'))
   await observeUntil(page, 'saved-task', (seen) => seen.text === 'Existing task')
 })
@@ -349,8 +350,8 @@ test('fill stops the typing when the focus moves after Retest focused the field,
       if (drivenByPlaywright()) {
         // On the Playwright driver the field is found without the focus just before the text would go, so nothing is
         // typed and no event is stopped: the failure names where the focus went.
-        assert.equal(failure.message, `Could not fill getByTestId('field'): the keyboard focus moved to another element, <input data-testid="other">, before Retest typed. Retest typed nothing.`)
-        assert.deepEqual(failure.details, { check: 'focused', focus: '<input data-testid="other">' })
+        assert.equal(failure.message, ruleMessage('R7', 'refused', { happened: `Could not fill getByTestId('field'): the keyboard focus moved to another element, <input data-testid="other">, before Retest typed. Retest typed nothing.`, todo: 'Check what moves the keyboard focus away from the element.' }))
+        assert.deepEqual(failure.details, { check: 'focused', focus: '<input data-testid="other">', rule: 'R7' })
         assert.equal((await observe(page, 'values')).text, 'Old|Other')
         return
       }
@@ -591,8 +592,8 @@ test('a click that opens an alert nothing waited for fails at once, and the next
   engineCase.assertOutcome(t, observed, {
     click: {
       class: 'not_actionable',
-      message: "The page opened an alert dialog while Retest tried to click getByTestId('warn'). Retest dismissed it. To answer it, wrap the action in page.dialog().",
-      details: { dialog: 'alert', dialogMessage: 'Careful', answered: 'dismissed', command: "click getByTestId('warn')", inputSent: true },
+      message: "Refused: R8 nothing-unasked\nThe page opened an alert dialog while Retest tried to click getByTestId('warn'). Retest dismissed it.\nTo answer it, wrap the action in page.dialog().",
+      details: { dialog: 'alert', dialogMessage: 'Careful', answered: 'dismissed', command: "click getByTestId('warn')", inputSent: true, rule: 'R8' },
     },
     next: 'answered',
     screenshot: 'taken',
@@ -728,18 +729,17 @@ test('a key is not pressed on an element that is hidden, disabled or cannot take
     `<input data-testid="hidden" style="visibility: hidden"><input data-testid="disabled" disabled><div data-testid="plain">Text</div>`,
   )
   const cases = [
-    ['hidden', 'visible', 'it is not visible'],
-    ['disabled', 'enabled', 'it is disabled'],
-    ['plain', 'focused', 'it did not keep the keyboard focus'],
+    ['hidden', 'visible', 'it is not visible', 'Wait until a person can see the element, or act on one they can see.'],
+    ['disabled', 'enabled', 'it is disabled', 'Wait until the element is enabled, or check why the page keeps it disabled.'],
+    ['plain', 'focused', 'it did not keep the keyboard focus', 'Check what moves the keyboard focus away from the element.'],
   ] as const
-  for (const [testId, check, reason] of cases) {
-    // Lane C2: on the Playwright driver the runner judges what R7 asks of a key's element before the driver is asked,
-    // in the same words, and names the rule; keeping the focus is the driver's guard's, at the moment of input.
-    const rule = drivenByPlaywright() && check !== 'focused' ? { rule: 'R7' } : {}
+  for (const [testId, check, reason, todo] of cases) {
+    // Lane C2: on the Playwright driver the runner judges what R7 asks of a key's element before the driver is asked;
+    // keeping the focus is the driver's guard's, at the moment of input. Every driver words each in R7's form (lane C4).
     assert.deepEqual(failureOf(await press(page, testId, 'Enter', 300)), {
       class: 'not_actionable',
-      message: `Could not press Enter on getByTestId('${testId}') within 300 ms: ${reason}.`,
-      details: { check, covering: null, waitedMs: 300, ...rule },
+      message: ruleMessage('R7', 'refused', { happened: `Could not press Enter on getByTestId('${testId}') within 300 ms: ${reason}.`, todo }),
+      details: { check, covering: null, waitedMs: 300, rule: 'R7' },
     })
   }
 })
@@ -999,16 +999,16 @@ test('a covered checkbox is not checked, and no listener of the page hears any p
   // The controlled actionability tests check the exact short deadline. This browser check uses the public action budget.
   assert.deepEqual(failureOf(await check(page, 'covered')), {
     class: 'not_actionable',
-    message: `Could not check getByTestId('covered') within ${defaultTimeouts.action} ms: another element, <span class="cover" data-testid="cover">, covers its centre.`,
-    details: { check: 'hit-target', covering: '<span class="cover" data-testid="cover">', waitedMs: defaultTimeouts.action },
+    message: ruleMessage('R7', 'refused', { happened: `Could not check getByTestId('covered') within ${defaultTimeouts.action} ms: another element, <span class="cover" data-testid="cover">, covers its centre.`, todo: 'Close what covers it first, or check that it belongs there.' }),
+    details: { check: 'hit-target', covering: '<span class="cover" data-testid="cover">', waitedMs: defaultTimeouts.action, rule: 'R7' },
   })
   // On the Playwright driver the guard stops the press the cover took, and Playwright's own wait then finds the cover
   // over the box until the time runs out: nothing reached the page.
   const hoverCovered = drivenByPlaywright()
     ? {
         class: 'not_actionable',
-        message: `Could not check getByTestId('hover-covered') within ${defaultTimeouts.action} ms: another element, <span class="cover" data-testid="hover-cover">, covers its centre.`,
-        details: { check: 'hit-target', covering: '<span class="cover" data-testid="hover-cover">', waitedMs: defaultTimeouts.action },
+        message: ruleMessage('R7', 'refused', { happened: `Could not check getByTestId('hover-covered') within ${defaultTimeouts.action} ms: another element, <span class="cover" data-testid="hover-cover">, covers its centre.`, todo: 'Close what covers it first, or check that it belongs there.' }),
+        details: { check: 'hit-target', covering: '<span class="cover" data-testid="hover-cover">', waitedMs: defaultTimeouts.action, rule: 'R7' },
       }
     : {
         class: 'not_actionable',
@@ -1091,8 +1091,8 @@ test('a covered list is not scrolled, and no listener of the page hears the whee
   const { page } = await scrollPage(t)
   assert.deepEqual(failureOf(await scroll(page, 'covered-list', { y: 100 }, 300)), {
     class: 'not_actionable',
-    message: `Could not scroll getByTestId('covered-list') within 300 ms: another element, <div class="cover" data-testid="list-cover">, covers its centre.`,
-    details: { check: 'hit-target', covering: '<div class="cover" data-testid="list-cover">', waitedMs: 300 },
+    message: ruleMessage('R7', 'refused', { happened: `Could not scroll getByTestId('covered-list') within 300 ms: another element, <div class="cover" data-testid="list-cover">, covers its centre.`, todo: 'Close what covers it first, or check that it belongs there.' }),
+    details: { check: 'hit-target', covering: '<div class="cover" data-testid="list-cover">', waitedMs: 300, rule: 'R7' },
   })
   assert.equal((await observe(page, 'wheels-heard')).text, '')
 })

@@ -171,7 +171,7 @@ export class TestDialogs {
     if (dialog.during || !this.#host.answerable() || !this.#host.commandsSent()) return
     const popup = dialog.popup === true
     const message = unwaitedDialogMessage({ type: dialog.type, text: this.#host.redact(dialog.message), answered: dialog.answered, popup })
-    this.#host.observe({ ...failure('not_actionable', message), details: { dialog: dialog.type, answered: dialog.answered, ...(popup ? { popup: true } : {}) } })
+    this.#host.observe({ ...failure('not_actionable', message), details: { dialog: dialog.type, answered: dialog.answered, ...(popup ? { popup: true } : {}), rule: 'R8' } })
   }
 
   /** Stops every wait still running, with `reason`, as the test is stopped or ends; none is answered. */

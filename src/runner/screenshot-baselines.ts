@@ -5,10 +5,10 @@ import type { EventBody } from '../protocol/events.ts'
 import type { Failure, SourceLocation } from '../protocol/failures.ts'
 import type { CaptureSourceName, RecordIdentity } from '../protocol/identity.ts'
 import type { LayoutBox } from '../protocol/layout.ts'
-import type { LocatorRecipe } from '../protocol/locator.ts'
 import type { PageFacts } from '../protocol/page-facts.ts'
 import type { Attachment, BaselineComparison, ScreenshotCheckRecord, ScreenshotLook } from '../protocol/screenshot.ts'
 import type { PngPicture, RgbaImage } from '../shared/png.ts'
+import type { PixelDecision } from '../media/policy.ts'
 import type { PagesContext } from './test-pages.ts'
 import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, posix } from 'node:path'
@@ -18,7 +18,9 @@ import { notSupported, undeclared } from '../driver/capabilities.ts'
 import { monotonicClock } from '../protocol/deadline.ts'
 import { formatSessionId } from '../protocol/evidence.ts'
 import { errorMessage, failure } from '../protocol/failures.ts'
-import { baselineFile, baselineHoldMs, defaultScreenshotThreshold, screenshotCheck, screenshotRequestProblem, settleGapMs } from '../protocol/screenshot.ts'
+import { baselineFile, baselineHoldMs, defaultScreenshotThreshold, pictureOptionsOf, screenshotCheck, screenshotRequestProblem, settleGapMs } from '../protocol/screenshot.ts'
+import { refusedNow, settleWaitMs } from '../media/policy.ts'
+import { ruleRefusal } from '../protocol/rules.ts'
 import { comparePixels, differencePicture, samePixels } from '../shared/image-diff.ts'
 import { readPng, writePng } from '../shared/png.ts'
 import { sha256Hex } from '../shared/sha256.ts'
@@ -125,9 +127,10 @@ export type PictureApp = { page: OwnedPage; engine: WebEngine | undefined; sourc
 
 /**
  * A picture a look took, as the parent keeps it: its bytes, scale, clip and pixels, when the parent asked for it on the
- * monotonic clock, and since when the check's pictures have been the same, from the first of the run of equal ones.
+ * monotonic clock, since when the check's pictures have been the same, from the first of the run of equal ones, and
+ * whether Retest scrolled the element into view for this picture or one before it in its check (C-059).
  */
-export type KeptPicture = { png: Uint8Array; scale?: number; clip?: LayoutBox; decoded?: PngPicture; askedAt: number; sameSince: number }
+export type KeptPicture = { png: Uint8Array; scale?: number; clip?: LayoutBox; decoded?: PngPicture; askedAt: number; sameSince: number; scrolled?: true }
 
 /** What a look's picture came to: the look the test process is told of, the picture kept, and the page it looked at. */
 export type TakenLook = { ok: true; look: ScreenshotLook; picture?: KeptPicture; page?: PageFacts } | { ok: false; failure: Failure; refused?: true }
@@ -204,13 +207,15 @@ export class AttemptScreenshots implements ScreenshotAccess {
     const before = this.#withheld(identity, source)
     if (before !== undefined) return { ok: false, refused: true, failure: before }
     const askedAt = monotonicClock()
-    const taken = await takeFrom(page, command.locator, timeoutMs, signal)
+    const taken = await takeFrom(page, command, timeoutMs, signal)
     if (!taken.ok) return taken
     const baseline = this.#baselines.path(this.#testFile, command.name, engine)
     const looked = taken.page === undefined ? {} : { page: taken.page }
     if (!('png' in taken)) return { ok: true, look: { baseline, target: taken.target, settled: false }, ...looked }
-    // A picture asked for before a secret's stretch began and back after it may show the secret, so it is asked about again.
-    const after = askedUs === undefined ? undefined : this.#withheld(identity, source, { earliestUs: askedUs, arrivedUs: this.#context.pixels?.clock() ?? askedUs })
+    const scrolledNow = taken.scrolled === true ? { scrolled: true as const } : {}
+    // A picture asked for before a secret's stretch began and back after it may show the secret, so it is asked about
+    // again, once a field a secret is in has been read since it was taken (C-063).
+    const after = askedUs === undefined ? undefined : await this.#settledDecision(identity, source, { earliestUs: askedUs, arrivedUs: this.#context.pixels?.clock() ?? askedUs }, timeoutMs)
     if (after !== undefined) return { ok: false, refused: true, failure: after }
     const elementTarget = command.locator === undefined ? {} : { target: { count: 1 } }
     let decoded: PngPicture
@@ -218,14 +223,16 @@ export class AttemptScreenshots implements ScreenshotAccess {
       decoded = readPng(taken.png)
     } catch (error) {
       // The check cannot be made on a picture that cannot be read, so the look says so and ends the check.
-      return { ok: true, look: { baseline, ...elementTarget, settled: false, unreadable: `The browser's picture of ${app} is not a PNG Retest reads: ${errorMessage(error)}` }, ...looked }
+      return { ok: true, look: { baseline, ...elementTarget, ...scrolledNow, settled: false, unreadable: `The browser's picture of ${app} is not a PNG Retest reads: ${errorMessage(error)}` }, ...looked }
     }
-    const picture: KeptPicture = { png: taken.png, ...(taken.scale === undefined ? {} : { scale: taken.scale }), ...(taken.clip === undefined ? {} : { clip: taken.clip }), decoded, askedAt, sameSince: askedAt }
+    const picture: KeptPicture = { png: taken.png, ...(taken.scale === undefined ? {} : { scale: taken.scale }), ...(taken.clip === undefined ? {} : { clip: taken.clip }), decoded, askedAt, sameSince: askedAt, ...scrolledNow }
     const size = { width: decoded.width, height: decoded.height, ...(picture.scale === undefined ? {} : { scale: picture.scale }) }
     const chain = this.#settled(keyOf(app, command), command.previous, picture)
     const comparison = this.#compare({ baseline, decoded, scale: picture.scale, settled: chain.settled, threshold: command.threshold ?? defaultScreenshotThreshold })
     const shown = { ...(chain.first ? { first: true as const } : {}), ...(chain.steady === undefined ? {} : { steady: chain.steady }), ...(comparison === undefined ? {} : { comparison }) }
-    return { ok: true, look: { baseline, ...elementTarget, picture: size, settled: chain.settled, ...shown }, picture, ...looked }
+    // A scroll for an earlier picture of the check is the check's too: the settled picture is of the scrolled page.
+    const scrolled = picture.scrolled === true ? { scrolled: true as const } : {}
+    return { ok: true, look: { baseline, ...elementTarget, picture: size, ...scrolled, settled: chain.settled, ...shown }, picture, ...looked }
   }
 
   keep({ observationId, app, command, look, picture }: ServedPicture): void {
@@ -308,6 +315,7 @@ export class AttemptScreenshots implements ScreenshotAccess {
     const before = earlier.picture
     earlier.picture = undefined
     if (before === undefined) return { settled: false, first: true }
+    if (before.scrolled === true) picture.scrolled = true
     if (!samePicture(before, picture)) return { settled: false, first: false }
     picture.sameSince = before.sameSince
     const forMs = picture.askedAt - picture.sameSince
@@ -330,18 +338,37 @@ export class AttemptScreenshots implements ScreenshotAccess {
     return { kind: 'compared', expected, differentPixels: comparePixels(read.picture, decoded, threshold).differentPixels }
   }
 
-  #withheld(identity: RecordIdentity, source: CaptureSourceName | undefined, span?: { earliestUs: number; arrivedUs: number }): Failure | undefined {
+  // The policy's refusal of a picture about to be asked for. One that waits for the next read of a field a secret is in
+  // is taken, and that read decides it (#settledDecision).
+  #withheld(identity: RecordIdentity, source: CaptureSourceName | undefined): Failure | undefined {
     const { pixels } = this.#context
     if (pixels === undefined) return undefined
     if (source === undefined) return failure('unsupported', `Retest does not know what takes a picture of ${identity.app}, so its capture policy withheld it.`)
-    const decision = pixels.decide({ identity, use: 'comparison', source, ...(span === undefined ? {} : { span }) })
-    return decision.capture ? undefined : failure('unsupported', this.#context.redact(decision.message))
+    const decision = pixels.decide({ identity, use: 'comparison', source })
+    return refusedNow(decision) ? withheldPicture(decision, (text) => this.#context.redact(text)) : undefined
+  }
+
+  async #settledDecision(identity: RecordIdentity, source: CaptureSourceName | undefined, span: { earliestUs: number; arrivedUs: number }, timeoutMs: number): Promise<Failure | undefined> {
+    const { pixels } = this.#context
+    if (pixels === undefined) return undefined
+    if (source === undefined) return failure('unsupported', `Retest does not know what takes a picture of ${identity.app}, so its capture policy withheld it.`)
+    const request = { identity, use: 'comparison' as const, source, span }
+    const decision = pixels.settle === undefined ? pixels.decide(request) : await pixels.settle(request, Math.min(timeoutMs, settleWaitMs))
+    return decision.capture ? undefined : withheldPicture(decision, (text) => this.#context.redact(text))
   }
 
   #identity(app: string): RecordIdentity {
     const { testId, attemptId } = this.#context
     return { testId, attemptId, app, sessionId: formatSessionId(attemptId, app) }
   }
+}
+
+// The refusal of a picture the capture policy withheld. One withheld because a secret was on screen is R1's, in its form
+// (lane C4); one the config's own rules leave out is the config's, and keeps its plain words.
+function withheldPicture(decision: Extract<PixelDecision, { capture: false }>, redact: (text: string) => string): Failure {
+  const happened = redact(decision.message)
+  if (decision.withheld !== 'secret_entry') return failure('unsupported', happened)
+  return ruleRefusal('R1', { class: 'unsupported', happened, todo: 'Check the picture once the field that took the secret shows it no longer.' })
 }
 
 // Two pictures are the same when they were clipped to one place at one scale and hold the same pixels.
@@ -351,10 +378,12 @@ function samePicture(before: KeptPicture, picture: KeptPicture): boolean {
   return before.decoded !== undefined && picture.decoded !== undefined && samePixels(before.decoded, picture.decoded)
 }
 
-// A picture through the page's own comparison capture, or, for the viewport of a page without one, its screenshot,
-// whose scale the page does not say.
-async function takeFrom(page: OwnedPage, locator: LocatorRecipe | undefined, timeoutMs: number, signal: AbortSignal): Promise<TakenPicture> {
-  if (page.takePicture !== undefined) return page.takePicture(locator === undefined ? {} : { locator }, timeoutMs, signal)
+// A picture through the page's own comparison capture, taken as the command's options say, or, for the viewport of a
+// page without one, its screenshot, whose scale the page does not say. Options a page's driver did not declare never
+// reach it: the runner refuses them first (commandCapabilities).
+async function takeFrom(page: OwnedPage, command: PictureCommand, timeoutMs: number, signal: AbortSignal): Promise<TakenPicture> {
+  const { locator } = command
+  if (page.takePicture !== undefined) return page.takePicture({ ...(locator === undefined ? {} : { locator }), ...pictureOptionsOf(command) }, timeoutMs, signal)
   try {
     return { ok: true, png: await page.screenshot(timeoutMs) }
   } catch (error) {
@@ -364,7 +393,7 @@ async function takeFrom(page: OwnedPage, locator: LocatorRecipe | undefined, tim
 }
 
 function keyOf(app: string, command: PictureCommand): string {
-  return JSON.stringify([app, command.locator ?? null, command.name, command.threshold ?? null])
+  return JSON.stringify([app, command.locator ?? null, command.name, command.threshold ?? null, pictureOptionsOf(command)])
 }
 
 function readBaseline(file: string, path: string): ReadBaseline {

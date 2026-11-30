@@ -86,7 +86,7 @@ describe('per-call timeouts', () => {
     assert.deepEqual(readCallOptions('click', { delay: 10 }), { ok: false, problem: 'Unknown click() option "delay". Its only option is timeout.' })
     assert.deepEqual(readCallOptions('click', { force: true }), {
       ok: false,
-      problem: 'click() has no force option: Retest acts only on an element a person could reach (R7 real-input). Wait for it with expect(), or close what covers it first.',
+      problem: 'Refused: R7 real-input\nclick() has no force option: Retest acts only on an element a person could reach.\nWait for the element with expect(), or close what covers it first.',
       rule: 'R7',
     })
     assert.deepEqual(readCallOptions('fill', { timeout: 0 }), {
@@ -187,7 +187,7 @@ describe('per-call timeouts', () => {
     })
     assert.equal(verdict.status, 'failed')
     assert.equal(verdict.failure?.class, 'usage')
-    assert.equal(verdict.failure?.message, 'click() has no force option: Retest acts only on an element a person could reach (R7 real-input). Wait for it with expect(), or close what covers it first.')
+    assert.equal(verdict.failure?.message, 'Refused: R7 real-input\nclick() has no force option: Retest acts only on an element a person could reach.\nWait for the element with expect(), or close what covers it first.')
     assert.equal(verdict.failure?.details?.['rule'], 'R7')
     assert.equal(commandsOf(messages).length, 0)
   })

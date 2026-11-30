@@ -2,10 +2,25 @@ import type { CaptureAvailability, CaptureStart, CaptureStats, CapturedFrame, Ca
 import type { PixelDecision, PixelRequest } from '../media/policy.ts'
 import type { CaptureSourceName, RecordIdentity } from '../protocol/identity.ts'
 import { bounded } from './bounded.ts'
+import { refusedNow } from '../media/policy.ts'
 import { errorMessage } from '../protocol/failures.ts'
 
-/** What a policed source asks of the pixel capture policy: a decision on one frame. `PixelCapturePolicy` is one. */
-export type FrameJudge = { decide(request: PixelRequest): PixelDecision }
+/**
+ * What a policed source asks of the pixel capture policy: a decision on one frame, and, for a frame that waits for the
+ * next read of a field a secret is in, the decision once that read came or the time ran out. `PixelCapturePolicy` is one.
+ */
+export type FrameJudge = { decide(request: PixelRequest): PixelDecision; settle?(request: PixelRequest, timeoutMs: number): Promise<PixelDecision> }
+
+/**
+ * How long, in milliseconds, a frame waits at most for the read of a field that decides it (C-063). The driver reads a
+ * watched field every few tens of milliseconds; a frame still undecided after this is withheld.
+ */
+export const frameWaitMs = 2000
+
+/** How many frames wait for such a read at most; a frame that comes when this many wait is withheld. */
+export const waitingFramesMost = 120
+
+type Waiting = { readonly frame: CapturedFrame; readonly source: FrameSource; readonly startedUs: number }
 
 /**
  * How a policed source is made. `open` gives a new source of the session each time it is called, since a source
@@ -51,6 +66,9 @@ export class PolicedSource implements FrameSource {
   #restarting: Promise<boolean> | undefined
   #withholdingStop: Promise<CaptureStats | undefined> | undefined
   #cancellationStop: Promise<CaptureStats | undefined> | undefined
+  // Frames that wait, in order, for the read of a field that decides them, and the loop that hands them on (C-063).
+  readonly #waiting: Waiting[] = []
+  #draining: Promise<void> | undefined
 
   constructor(options: PolicedSourceOptions) {
     this.#options = options
@@ -111,6 +129,9 @@ export class PolicedSource implements FrameSource {
     this.#options.runSignal?.removeEventListener('abort', this.#cancel)
     if (this.#restarting !== undefined) await bounded(this.#restarting, timeoutMs)
     const last = await (this.#cancellationStop ?? this.#stopCurrent(timeoutMs))
+    // Frames that came before the stop are decided first, within half the stop's time; any still waiting are withheld.
+    if (this.#draining !== undefined) await bounded(this.#draining, Math.max(1, Math.floor(timeoutMs / 2)))
+    for (const waiting of this.#waiting.splice(0)) this.#refuse(waiting)
     return this.#combined(last)
   }
 
@@ -154,18 +175,13 @@ export class PolicedSource implements FrameSource {
     const startedUs = this.#startedUs
     const deliver = (frame: CapturedFrame): void => {
       if (source !== this.#current || this.#options.runSignal?.aborted === true) return
-      const judge = this.#options.judge
-      const decision = judge?.decide({ identity: this.identity, use: 'recording', source: this.name, span: { earliestUs: frame.earliestUs ?? startedUs, arrivedUs: frame.timestampUs } })
-      if (decision !== undefined && !decision.capture) {
-        this.#withheld += 1
-        // Another session's stretch can open and close while this Mac window capture is already in flight.
-        try { capture.gap?.({ fromUs: frame.earliestUs ?? startedUs, toUs: frame.timestampUs, reason: 'pixels_withheld' }) }
-        catch (error) { if (this.#problems.length < 8) this.#problems.push(`Reporting withheld capture failed: ${errorMessage(error)}`) }
-        return
-      }
-      capture.deliver(frame)
-      this.#firstFrameDelivered = true
-      if (this.#startAnswer !== undefined) this.#began.resolve(this.#startAnswer)
+      const waiting = { frame, source, startedUs }
+      // A frame behind one that waits waits too, so frames are handed on in the order they came.
+      if (this.#waiting.length > 0) return this.#wait(waiting)
+      const decision = this.#options.judge?.decide(this.#request(waiting))
+      if (decision !== undefined && !decision.capture && decision.pending === true && this.#options.judge?.settle !== undefined) return this.#wait(waiting)
+      if (decision !== undefined && !decision.capture) return this.#refuse(waiting)
+      this.#hand(waiting)
     }
     const ended = (reason: string): void => {
       if (source === this.#current && !this.#stopped) capture.ended(reason)
@@ -173,7 +189,8 @@ export class PolicedSource implements FrameSource {
     try {
       const result = await bounded(source.start({ ...capture, deliver, ended,
         // The policy also withholds a Mac window capture while another session exposes pixels.
-        withheld: () => capture.withheld?.() === true || this.#options.suspension.suspended || this.#options.judge?.decide({ identity: this.identity, use: 'recording', source: this.name }).capture === false,
+        // A frame that waits for the next read of a field is still taken; that read decides it.
+        withheld: () => capture.withheld?.() === true || this.#options.suspension.suspended || this.#refusesNow(),
       }), capture.timeoutMs)
       if (result.status === 'done') {
         if (result.value.ok) this.#mode = result.value.mode
@@ -182,6 +199,55 @@ export class PolicedSource implements FrameSource {
       return { ok: false, reason: result.status === 'failed' ? errorMessage(result.error) : 'The capture did not answer its start within its budget.' }
     } catch (error) {
       return { ok: false, reason: errorMessage(error) }
+    }
+  }
+
+  #refusesNow(): boolean {
+    const decision = this.#options.judge?.decide({ identity: this.identity, use: 'recording', source: this.name })
+    return decision !== undefined && refusedNow(decision)
+  }
+
+  #request({ frame, startedUs }: Waiting): PixelRequest {
+    return { identity: this.identity, use: 'recording', source: this.name, span: { earliestUs: frame.earliestUs ?? startedUs, arrivedUs: frame.timestampUs } }
+  }
+
+  // Hands a permitted frame to the recording.
+  #hand({ frame }: Waiting): void {
+    const capture = this.#capture
+    if (capture === undefined) return
+    capture.deliver(frame)
+    this.#firstFrameDelivered = true
+    if (this.#startAnswer !== undefined) this.#began.resolve(this.#startAnswer)
+  }
+
+  // Withholds a frame, counted, and tells the recording of the gap it leaves.
+  #refuse({ frame, startedUs }: Waiting): void {
+    this.#withheld += 1
+    // Another session's stretch can open and close while this Mac window capture is already in flight.
+    try { this.#capture?.gap?.({ fromUs: frame.earliestUs ?? startedUs, toUs: frame.timestampUs, reason: 'pixels_withheld' }) }
+    catch (error) { if (this.#problems.length < 8) this.#problems.push(`Reporting withheld capture failed: ${errorMessage(error)}`) }
+  }
+
+  // Puts a frame behind those that wait for a field's read, withheld when too many wait, and hands each on in order once
+  // its read has decided it.
+  #wait(waiting: Waiting): void {
+    if (this.#waiting.length >= waitingFramesMost) return this.#refuse(waiting)
+    this.#waiting.push(waiting)
+    this.#draining ??= this.#drain().finally(() => {
+      this.#draining = undefined
+    })
+  }
+
+  async #drain(): Promise<void> {
+    const judge = this.#options.judge
+    for (let head = this.#waiting[0]; head !== undefined; head = this.#waiting[0]) {
+      const decision = judge?.settle === undefined ? judge?.decide(this.#request(head)) : await judge.settle(this.#request(head), frameWaitMs)
+      // The stop withholds what is left; a frame of a capture that stopped meanwhile is dropped, as one that comes then is.
+      if (this.#waiting[0] !== head) return
+      this.#waiting.shift()
+      if (head.source !== this.#current || this.#options.runSignal?.aborted === true) continue
+      if (decision !== undefined && !decision.capture) this.#refuse(head)
+      else this.#hand(head)
     }
   }
 

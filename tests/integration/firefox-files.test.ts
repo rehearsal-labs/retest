@@ -170,7 +170,7 @@ test('a hidden input gets files, and a disabled one is waited for and refused', 
   const disabled = failureOf(await give(page, byLabel('Locked'), [path], 1500))
   assert.ok(performance.now() - started >= 1490, 'a disabled input is waited for until the time runs out')
   assert.equal(disabled.class, 'not_actionable')
-  assert.equal(disabled.message, "Could not set the files of getByLabel('Locked') within 1500 ms: it is disabled.")
+  assert.equal(disabled.message, "Refused: R7 real-input\nCould not set the files of getByLabel('Locked') within 1500 ms: it is disabled.\nWait until the element is enabled, or check why the page keeps it disabled.")
 })
 
 test('an element that is not a file input fails at once by name, and a label stands for its input', { skip }, async (t) => {

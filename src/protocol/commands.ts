@@ -8,7 +8,7 @@ import { describeLocator, emptyStepSchema, locatorRecipeSchema, stringLiteral, t
 import { describeOptionChoice, describeOptionChoices, optionChoiceRecordSchema, type OptionChoiceRecord } from './option-choices.ts'
 import { pageFactsSchema, type PageFacts } from './page-facts.ts'
 import { s, type Schema } from './schema.ts'
-import { screenshotLookSchema, type ScreenshotLook } from './screenshot.ts'
+import { screenshotLookSchema, type PictureOptions, type ScreenshotLook } from './screenshot.ts'
 import { describeScrollDelta } from './scroll-delta.ts'
 import { secretRefSchema, type SecretRef } from './secret.ts'
 import { shorten } from './text.ts'
@@ -78,7 +78,7 @@ export type PageCommand =
    * it stands against the baseline `name`, counting pixels further apart than `threshold`. `previous` names the look
    * before it in the same check, whose picture this one must match to have settled.
    */
-  | { kind: 'observeScreenshot'; locator?: LocatorRecipe; name: string; threshold?: number; previous?: string; check?: true }
+  | ({ kind: 'observeScreenshot'; locator?: LocatorRecipe; name: string; threshold?: number; previous?: string; check?: true } & PictureOptions)
 
 /** What an `observe` waits for first: a change after the page's `changes` count, or `waitMs`, whichever comes first. */
 export type ObserveAfter = { changes: number; waitMs: number }
@@ -255,6 +255,12 @@ export const pageCommandSchema: Schema<PageCommand> = s.discriminatedUnion('kind
     threshold: s.optional(s.number({ min: 0 })),
     previous: s.optional(s.string()),
     check: s.optional(s.literal(true)),
+    // Lane D7: how the picture is taken, as `PictureOptions` names it.
+    mask: s.optional(s.array(locatorRecipeSchema)),
+    maskColor: s.optional(s.string()),
+    animations: s.optional(s.enum(['disabled', 'allow'])),
+    caret: s.optional(s.enum(['hide', 'initial'])),
+    scale: s.optional(s.enum(['css', 'device'])),
   }),
 ])
 
@@ -428,17 +434,18 @@ function describeFillValue(value: FillValue): string {
 }
 
 /**
- * Every locator a command names: the one an action or a look acts on, the other element a layout look measures, the
- * element a drag drops on, and the element of each frame either is inside, before it. A new command that carries a
- * locator names it here: the runner and the agent session check each locator this lists, its selectors
- * (`locatorProblem`), its texts against the secrets (`locatorTexts`) and the forms its driver declares
+ * Every locator a command names: the one an action or a look acts on, the other elements a layout look measures, the
+ * element a drag drops on, each element a picture masks, and the element of each frame any is inside, before it. A new
+ * command that carries a locator names it here: the runner and the agent session check each locator this lists, its
+ * selectors (`locatorProblem`), its texts against the secrets (`locatorTexts`) and the forms its driver declares
  * (`locatorFormUndeclared`), and check no other.
  *
  * @example commandLocators({ kind: 'observeLayout', locator: save, other: help }) // [save, help]
  */
 export function commandLocators(command: PageCommand): LocatorRecipe[] {
   const own = 'locator' in command && command.locator !== undefined ? [command.locator] : []
+  const masked = command.kind === 'observeScreenshot' ? (command.mask ?? []) : []
   const layout = command.kind === 'observeLayout' ? [...(command.other === undefined ? [] : [command.other]), ...(command.also ?? [])] : []
-  const named = command.kind === 'observeLayout' ? [...own, ...layout] : command.kind === 'dragTo' ? [...own, command.target] : own
+  const named = command.kind === 'observeLayout' ? [...own, ...layout] : command.kind === 'dragTo' ? [...own, command.target] : [...own, ...masked]
   return named.flatMap((locator) => [...(locator.frame ?? []), locator])
 }

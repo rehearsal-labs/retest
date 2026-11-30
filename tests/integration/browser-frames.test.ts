@@ -228,7 +228,8 @@ test('a click in a frame that an element of the page covers is refused, naming t
   assertOk(await click(page, byTestId('cover-toggle')))
   const covered = failureOf(await click(page, inFrame(order, byRole('button', 'Save order')), 600))
   assert.equal(covered.class, 'not_actionable')
-  assert.deepEqual(covered.details, { check: 'hit-target', covering: '<div data-testid="cover">', waitedMs: 600 })
+  assert.deepEqual(covered.details, { check: 'hit-target', covering: '<div data-testid="cover">', waitedMs: 600, rule: 'R7' })
+  assert.match(covered.message, /^Refused: R7 real-input\n.*covers its centre\.\nClose what covers it first, or check that it belongs there\.$/)
   assert.equal((await observe(page, inFrame(order, byTestId('order-status')))).text, 'Order ready', 'the order frame heard no click')
 })
 
