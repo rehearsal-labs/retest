@@ -35,6 +35,7 @@ import { observe, observePage, readElements } from './finders.ts'
 import { installGuard } from './guard.ts'
 import { addRoute, collectDiagnostics, followProxy, madeUpDocumentOf, networkContextOptions, networkRefusal, onRouteRefused, removeRoute, throughProxy } from './network.ts'
 import { contextEvents, eventContextOptions, PageEvents } from './page-events.ts'
+import { browserWindows } from './page-events-windows.ts'
 import { captureState, contextOptionsFor, disposePage, goto, history, NavigationTracker, PageLoss, readPage, runtimeRefusal } from './runtime.ts'
 import { fillSecret, isSecretFill } from './secrets.ts'
 
@@ -99,6 +100,8 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
       onBrowserLost: opened.onBrowserLost,
       context,
       openPopup: (popup) => this.popupPage({ ...opened, page: popup }, context),
+      // Lane B8: R8's window part asks the kind of target; a browser's page blocks a window no input opened.
+      unasked: opened.unaskedWindows ?? browserWindows,
     })
     this.#guarded = installGuard(opened.context)
     this.#guarded.catch(() => undefined)
