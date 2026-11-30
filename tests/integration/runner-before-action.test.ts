@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { EDIT_HEADING } from '../../fixtures/task-app/leaving-page.ts'
-import { assertOk, byTestId, click, failureOf, goto, launch, observe, openApp, openPage, servePages } from './browser-harness.ts'
+import { assertOk, byTestId, click, failureOf as commandFailure, goto, launch, observe, openApp, openPage, servePages } from './browser-harness.ts'
 import { configSource, eventsOf, hostScript, runCli, runHost, runProject, testNamed, writeProject } from './cli-harness.ts'
 import { drivenByPlaywright, engineUnderTest } from './engines.ts'
 
@@ -280,14 +280,14 @@ test(`the driver answers stale at the hand-over when the element is not the one 
   // Sent with no look before it, as if the page changed after the runner's: the driver neither waits nor words it.
   for (const [testId, count] of [['gone', 0], ['twin', 2]] as const) {
     const startedAt = performance.now()
-    const answer = failureOf(await opened.execute({ kind: 'click', locator: byTestId(testId) }, 5000))
+    const answer = commandFailure(await opened.execute({ kind: 'click', locator: byTestId(testId) }, 5000))
     assert.equal(answer.class, 'not_actionable', answer.message)
     assert.deepEqual(answer.details, { stale: true, count, inputSent: false })
     assert.ok(performance.now() - startedAt < 2500, `the driver looked once and waited for nothing (${Math.round(performance.now() - startedAt)} ms)`)
   }
 
   // Through the runner's look, several elements are refused at once in the runner's words.
-  const refused = failureOf(await click(opened, 'twin', 2000))
+  const refused = commandFailure(await click(opened, 'twin', 2000))
   assert.equal(refused.class, 'ambiguous')
   assert.equal(refused.message, "Could not click getByTestId('twin'): it matches 2 elements, and a locator must match exactly one. Retest did not click any of them.")
   assert.equal((await observe(opened, 'heard')).text, '', 'the page heard no click')
