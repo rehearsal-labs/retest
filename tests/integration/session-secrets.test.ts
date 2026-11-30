@@ -148,6 +148,8 @@ async function session(t: TestContext, engine: WebEngine): Promise<void> {
   const browsers: number[] = []
   const holders: number[] = []
   const printed: string[] = []
+  // On Windows a running Chromium holds some files of its profile for itself alone; the search names them.
+  const locked = (paths: readonly string[]): void => t.diagnostic(`not read, held by the running browser for itself alone: ${paths.join(', ')}`)
   t.after(() => {
     for (const pid of holders) if (isRunning(pid)) process.kill(pid, 'SIGKILL')
     for (const pid of browsers) if (!browserGone(pid)) process.kill(process.platform === 'win32' ? pid : -pid, 'SIGKILL')
@@ -191,8 +193,8 @@ async function session(t: TestContext, engine: WebEngine): Promise<void> {
     assert.match(look, /textbox "Token": \{\{token\}\}\n/, 'the look shows the field holds the secret, by its name')
     assert.match(look, /textbox "Code": \{\{code[^}]*\}\}\n/, 'and the code, by its placeholder')
   }
-  assert.deepEqual(filesHolding(folder, values.token), [], 'while the session is open, no file of the project holds the function secret')
-  assert.deepEqual(filesHolding(folder, values.code), [], 'nor the code')
+  assert.deepEqual(filesHolding(folder, values.token, locked), [], 'while the session is open, no file of the project holds the function secret')
+  assert.deepEqual(filesHolding(folder, values.code, locked), [], 'nor the code')
 
   await tried('try the link', "await page.goto((await inbox('owner').latest({ subject: 'Your code' })).link())", 0)
   const linkCheck = await tried('a later line fails a check of the page the link opened', "await expect(page.getByRole('heading')).toHaveText('Not signed in')", 1)
@@ -200,11 +202,11 @@ async function session(t: TestContext, engine: WebEngine): Promise<void> {
   const linked = await command('retest session look, on the page the link opened', ['session', 'look'], 0)
   holdsNone('the look of the page the link opened', linked)
   assert.match(linked, /\n {2}page {5}http:\/\/127\.0\.0\.1:\d+\/magic\/(?:…|\{\{link[^}]*\}\}) /, 'the address shows where the link went, not its token')
-  assert.deepEqual(filesHolding(folder, values.link), [], "while the session is open, no file of the project holds the link's token")
+  assert.deepEqual(filesHolding(folder, values.link, locked), [], "while the session is open, no file of the project holds the link's token")
 
   await command('retest session close', ['session', 'close'], 0)
   await waitFor('the browser to end after the close', () => browsers.every(browserGone), 30_000)
   await waitFor('the holder to end with its last session', () => !holders.some(isRunning), 30_000)
   holdsNone('everything the commands printed', printed.join('\n'))
-  for (const [name, value] of Object.entries(values)) assert.deepEqual(filesHolding(folder, value), [], `after the holder ended, no file of the project holds the ${name}`)
+  for (const [name, value] of Object.entries(values)) assert.deepEqual(filesHolding(folder, value, locked), [], `after the holder ended, no file of the project holds the ${name}`)
 }

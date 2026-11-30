@@ -37,15 +37,19 @@ export function textHolds(text: string, value: string): boolean {
 /**
  * The files under `folder` that hold `value` in any form or part, each as its path relative to the folder and the forms
  * it holds. A link is not followed, so a project's link to Retest's own source is not searched. A file a browser removed
- * between the listing and the read is gone and holds nothing. A file that is there and cannot be read whole, locked by
- * a browser or larger than the search reads, fails the search by name: a search that skipped it would claim too much.
+ * between the listing and the read is gone and holds nothing. On Windows a running Chromium holds some files of its
+ * profile open for itself alone (its cookies, its databases' locks), and no other process can read them while it runs:
+ * those are handed to `noteLocked` by name, so the test says which files its search could not read, and the claim is
+ * of every other file. Any other file that cannot be read whole fails the search by name, since skipping it would claim
+ * too much.
  *
- * @example filesHolding(project.folder, 'ada.canary@example.com') // []
+ * @example filesHolding(project.folder, 'ada.canary@example.com', (paths) => t.diagnostic(paths.join(', '))) // []
  */
-export function filesHolding(folder: string, value: string): string[] {
+export function filesHolding(folder: string, value: string, noteLocked: (paths: readonly string[]) => void): string[] {
   const forms = formsOf(value)
   const found: string[] = []
   const unread: string[] = []
+  const locked: string[] = []
   for (const path of filesUnder(folder, '')) {
     let bytes: Buffer
     try {
@@ -56,13 +60,16 @@ export function filesHolding(folder: string, value: string): string[] {
       }
       bytes = readFileSync(file)
     } catch (error) {
-      if (errorCode(error) !== 'ENOENT') unread.push(`${path}: ${errorCode(error) ?? String(error)}`)
+      const code = errorCode(error)
+      if (code === 'EBUSY' && process.platform === 'win32') locked.push(path)
+      else if (code !== 'ENOENT') unread.push(`${path}: ${code ?? String(error)}`)
       continue
     }
     const held = [...new Set(forms.filter((form) => bytes.includes(form.bytes)).map((form) => form.name))]
     if (held.length > 0) found.push(`${path}: ${held.join(', ')}`)
   }
   if (unread.length > 0) throw new Error(`The secret search could not read every file under ${folder}, so it proves nothing of them: ${unread.join('; ')}`)
+  if (locked.length > 0) noteLocked(locked)
   return found
 }
 

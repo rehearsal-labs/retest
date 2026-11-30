@@ -285,6 +285,8 @@ test(`the lamp shop through the door: run --keep, look, try, close, from the com
   const browsers = new Set<number>()
   const clients: Client[] = []
   endAfter(t, shop, browsers, clients)
+  // On Windows a running Chromium holds some files of its profile for itself alone; the search names them.
+  const locked = (paths: readonly string[]): void => t.diagnostic(`not read, held by the running browser for itself alone: ${paths.join(', ')}`)
   try {
     const redLine = lineOf(files, redTest, "test('pays for a cart'")
     const checkLine = lineOf(files, redTest, "getByTestId('notice')")
@@ -338,7 +340,7 @@ test(`the lamp shop through the door: run --keep, look, try, close, from the com
     assert.match(after.stdout, /\n {2}dialogs {2}none since the last look\n/)
     if (drivenByPlaywright()) assert.match(after.stdout, /\n(?: {2}tree {5}| {11}) *textbox "Name on card": \{\{cardholder\}\}\n/, 'the typed secret is in the field, and reads as its name')
     for (const [what, text] of [['the try', typed.stdout], ['the look after it', after.stdout]] as const) assert.equal(text.includes(cardholder), false, `${what} holds nothing of the secret's value`)
-    assert.deepEqual(filesHolding(shop.folder, cardholder), [], "while the screen is open, no file of the shop's folder holds the secret's value, the browser's profile included")
+    assert.deepEqual(filesHolding(shop.folder, cardholder, locked), [], "while the screen is open, no file of the shop's folder holds the secret's value, the browser's profile included, but for what it holds for itself alone")
     said['try secret'] = typed.stdout
     exits['try secret'] = typed.code
     said['look again'] = after.stdout
@@ -414,7 +416,7 @@ test(`the lamp shop through the door: run --keep, look, try, close, from the com
     assert.match(client.stderr, /retest mcp: closed session s\d+, which it opened, as it ended\./)
     await waitFor('the browser of the screen the server kept to end', () => left.every(browserGone), 30_000)
     await waitFor('the holder to end with it', () => holderPid(shop) === undefined, 30_000)
-    assert.deepEqual(filesHolding(shop.folder, cardholder), [], "after the last holder ended, no file of the shop's folder holds the secret's value")
+    assert.deepEqual(filesHolding(shop.folder, cardholder, locked), [], "after the last holder ended, no file of the shop's folder holds the secret's value")
   } catch (error) {
     // The holder's own log names how each holder ended and any error it did not expect, and never a value.
     shown(t, "the session holders' log", existsSync(shop.place.log) ? readFileSync(shop.place.log, 'utf8') : 'none')
