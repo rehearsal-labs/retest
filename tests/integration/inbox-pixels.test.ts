@@ -53,7 +53,9 @@ for (const engine of engines) {
     const compared = testNamed(run, 'a code typed into a field keeps the page out of a screenshot check')
     // A picture the policy refuses is Retest's own refusal, so the test ends as an error, not as the app's failure.
     assert.deepEqual([compared.status, compared.failure?.class], ['error', 'unsupported'], JSON.stringify(compared.failure))
-    assert.match(compared.failure?.message ?? '', /^Retest withheld this capture of web by policy: the secret "code" was typed into a field that shows its text/)
+    // The Playwright driver reads the field and finds it shows its text; Retest's own drivers read no field (C-063).
+    const field = drivenByPlaywright() ? 'a field that shows its text' : 'a field Retest could not read'
+    assert.match(compared.failure?.message ?? '', new RegExp(`^Retest withheld this capture of web by policy: the secret "code" was typed into ${field}`))
     const pictures = readdirSync(run.output, { recursive: true, encoding: 'utf8' }).filter((path) => path.endsWith('.png'))
     assert.deepEqual(pictures, [], 'the run folder keeps no picture at all')
 
