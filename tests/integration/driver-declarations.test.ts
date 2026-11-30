@@ -124,6 +124,9 @@ const probes: Readonly<Partial<Record<NamedCapability, (context: Context) => Pro
     await ok(await (page.removeRoute?.('**/never', actionMs) ?? { ok: false }), 'removeRoute')
   },
   proxy: async (context) => {
+    // WebKit on Windows keeps one proxy for its whole browser, so a page with another proxy than an open page's is refused
+    // there as one case of the capability: the probe's own page goes first.
+    await context.page.dispose(closeMs)
     await opens(context, { proxy: { server: 'http://127.0.0.1:9', bypass: ['<-loopback>'] } })
   },
   emulation: async (context) => {
