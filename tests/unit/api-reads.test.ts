@@ -139,7 +139,7 @@ describe('the reads and waits of an element and of the page (C-068, C-069)', () 
       page.getByTestId('status').textContent()
     })
     assert.equal(verdict.failure?.class, 'not_awaited')
-    assert.match(verdict.failure?.message ?? '', /^getByTestId\('status'\)\.textContent\(\) on line \d+ was never awaited\./)
+    assert.match(verdict.failure?.message ?? '', /^getByTestId\('status'\)\.textContent\(\) on \S+ was never awaited\. Add await before it\.$/)
   })
 
   check('the waits cross as data, with their own time or their budget', async () => {

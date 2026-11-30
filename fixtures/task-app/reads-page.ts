@@ -5,7 +5,7 @@ import { HTML_TYPE, respondWith } from './route.ts'
 // element has a test id, and a status line says what the page heard, so a test checks it on the page.
 
 /** The title of the reads page, longer than the 300 code units Retest's records keep, with its end marked. */
-export const READS_TITLE = `Reads ${'x'.repeat(320)} end`
+export const READS_TITLE: string = `Reads ${'x'.repeat(320)} end`
 
 const readsPage = `<!doctype html>
 <html><head><meta charset="utf-8"><title>${READS_TITLE}</title>
