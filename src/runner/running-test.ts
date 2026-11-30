@@ -43,7 +43,7 @@ import { formatSessionId } from '../protocol/evidence.ts'
 import { errorMessage, failure, withAlso, withLocation } from '../protocol/failures.ts'
 import { inputFilesProblem } from '../protocol/files.ts'
 import { pickerRefusal, withPickerAdvice } from '../browser/file-chooser.ts'
-import { answerOf, driverFault } from '../driver/answers.ts'
+import { answerOf, driverFault, inputSaid } from '../driver/answers.ts'
 import { commandCapabilities, locatorFormUndeclared, notSupported, undeclared } from '../driver/capabilities.ts'
 import { pressProblem } from '../protocol/press-keys.ts'
 import { tapRefusal } from './touch-pointer.ts'
@@ -736,9 +736,11 @@ export class RunningTest {
     if (isLook(command)) return result
     const read = answerOf(command, result, { stopped: signal.aborted, lookedFirst })
     if (read.answer === 'fault') return { ok: false, failure: driverFault(describeCommand(command), result, page.capabilities) }
-    // R4 (SURFACE part 5): a driver's own time that ran out once input was sent, or may have been, leaves the action's
-    // outcome unknown, which is never the app's failure. Only one that sent nothing fails the step as a timeout.
-    if (read.answer === 'timeout' && read.input !== 'not_sent' && !result.ok) return { ok: false, failure: { ...result.failure, class: 'outcome_unknown' } }
+    // R4 (SURFACE part 5): a driver's own time that ran out once, as the driver says, its input was sent or may have been
+    // leaves the action's outcome unknown, which is never the app's failure. One that sent nothing fails the step as a
+    // timeout, and so does one that says nothing of its input, as Retest's own drivers answer, which stay as they were.
+    const said = result.ok ? undefined : inputSaid(result.failure)
+    if (read.answer === 'timeout' && !result.ok && (said === 'sent' || said === 'unknown')) return { ok: false, failure: { ...result.failure, class: 'outcome_unknown' } }
     return result
   }
 

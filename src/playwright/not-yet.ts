@@ -163,7 +163,9 @@ export function guard<T extends object>(target: T, label: string): T {
       if (typeof value !== 'function') return guardResult(value)
       return (...args: unknown[]): unknown => {
         const given = playwrightArguments(label, property, value.length, args)
-        if (alias === undefined || !alias.applies(given)) return guardResult(Reflect.apply(value, target, given.map(unguardedArgument)))
+        if (alias === undefined) return answering(member, guardResult(Reflect.apply(value, target, given.map(unguardedArgument))))
+        // Retest's own member of the same name answers for itself, as selectOption answers the values it chose.
+        if (!alias.applies(given)) return guardResult(Reflect.apply(value, target, given.map(unguardedArgument)))
         const renamedValue: unknown = Reflect.get(target, alias.to, target)
         if (typeof renamedValue !== 'function') throw notYet(member)
         return answering(member, guardResult(Reflect.apply(renamedValue, target, alias.translate(given).map(unguardedArgument))))

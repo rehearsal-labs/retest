@@ -1003,7 +1003,7 @@ function driverNotes(comparison: Comparison): string[] {
   const listed = ids.length === 1 ? (ids[0] ?? '') : `${ids.slice(0, -1).join(', ')} and ${ids.at(-1) ?? ''}`
   const [first] = differing
   const there = first === undefined ? supported() : supportOn(first.testCase, other)
-  const said = there.supported ? 'are declared supported' : `are declared gaps: ${there.gap}`
+  const said = there.supported ? 'are declared supported.' : `are declared gaps. ${there.gap}`
   const drivers = other === 'playwright' ? 'On the Playwright driver' : "On Retest's own drivers, which go in this release,"
   return [`${drivers} ${listed} ${said}`, '']
 }

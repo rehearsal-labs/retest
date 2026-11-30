@@ -230,7 +230,7 @@ export const compatibilityCases: readonly CompatibilityCase[] = [
         {
           support: {
             supported: false,
-            gap: "Retest's own drivers, which go in this release, refuse selectOption with a bare string by name: they choose an option by its label or its value, never by either.",
+            gap: 'These drivers refuse selectOption with a bare string by name: they choose an option by its label or its value, never by either.',
           },
         },
       ],
