@@ -40,6 +40,8 @@ export type DisconnectStage = 'after_input' | 'before_input' | 'no_answer'
 export type FakeOptions = {
   /** What the fake's pages declare; absent, what Retest's own Chromium driver declares. */
   capabilities?: DriverDeclaration
+  /** The answer a page gives a command in place of its own, when this gives one, as a driver at fault might. */
+  answer?: (command: BrowserCommand) => CommandResult | undefined
   /** How long the task app takes to show a saved task. */
   saveDelayMs?: number
   /** Commands of this kind never answer before their timeout, unless they are stopped. */
@@ -212,7 +214,7 @@ export class FakePage implements OwnedPage {
     this.#browser.commands.push(command)
     this.commandTokens.push(commandToken)
     options.onCommand?.(command)
-    const result = await this.#run(command, timeoutMs, signal, commandToken)
+    const result = options.answer?.(command) ?? (await this.#run(command, timeoutMs, signal, commandToken))
     if (result.ok && command.kind !== 'observe') this.changed()
     await options.holdAnswer?.(command)
     return result
