@@ -26,7 +26,7 @@ test('an action still with the page when the process says the test passed fails 
   const report = await run.finish()
   gate.resolve()
   assert.deepEqual(report.observed?.map((failure) => failure.class), ['outcome_unknown'])
-  assert.match(report.observed?.[0]?.message ?? '', /^The test's process said the test had ended while click getByTestId\('save-task'\) was still with the page, so whether it took effect is unknown\.$/)
+  assert.match(report.observed?.[0]?.message ?? '', /^The test's process said the test had ended while getByTestId\('save-task'\)\.click\(\) was still with the page, so whether it took effect is unknown\.$/)
 })
 
 test('a check still looking when the process says the test passed fails it as not awaited, under R2', async () => {

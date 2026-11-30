@@ -1287,6 +1287,8 @@ export class RunningTest {
     }
     for (const { message } of this.#inFlight.values()) {
       const { command, location } = message
+      // A look of the runner's own check, under an id no process sends, is that check's, which was reported above.
+      if (message.id < 0) continue
       if (isLook(command)) {
         this.#observed.push(ruleRefusal('R2', { class: 'not_awaited', happened: `${describeCommand(command)}${onLine(location)} was still running when the test's process said the test had ended.`, todo: 'Add await before it.', location }))
         continue
