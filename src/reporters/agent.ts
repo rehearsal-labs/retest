@@ -7,6 +7,7 @@ import { formatLine } from '../protocol/location.ts'
 import { describeLocator } from '../protocol/locator.ts'
 import { describeRawAccess, rawAccessTitle } from '../protocol/raw-access.ts'
 import { countRuleWarned, countWarned, proofNote, warningLines as testWarningLines } from '../protocol/warnings.ts'
+import { describeActionCall, unguardedNote, type ActionEvent } from './actions.ts'
 import { formatInspectCommand } from './commands.ts'
 import {
   callLocator,
@@ -57,20 +58,23 @@ export type AgentReporterOptions = { stdout: Writer; runFolder: string }
  */
 export function createAgentReporter(options: AgentReporterOptions): Reporter {
   const record = new RunRecord()
+  // Each action that went unguarded, kept as it comes, since a passed test's events are let go when it finishes.
+  const unguarded: ActionEvent[] = []
   return {
     name: 'agent',
     onEvent(event) {
       record.add(event)
+      if ((event.type === 'action.completed' || event.type === 'action.failed') && event.unguarded === true) unguarded.push(event)
       // Only a test this report makes a card for is read again.
       if (event.type === 'test.finished') record.release(event)
     },
     onRunEnd(result) {
-      options.stdout.write(renderAgentReport(result, record, options.runFolder))
+      options.stdout.write(renderAgentReport(result, record, options.runFolder, unguarded))
     },
   }
 }
 
-function renderAgentReport(result: RunResult, record: RunRecord, runFolder: string): string {
+function renderAgentReport(result: RunResult, record: RunRecord, runFolder: string, unguarded: readonly ActionEvent[]): string {
   const targets = runTargets(record, result)
   const cards = failureCards(result, { record, runFolder, targets })
   const narrowed = result.narrowed === undefined ? [] : [`warning: ${describeNarrowed(result.narrowed)}`]
@@ -79,6 +83,7 @@ function renderAgentReport(result: RunResult, record: RunRecord, runFolder: stri
   for (const card of cards) lines.push(...cardLines(card))
   for (const test of result.files.flatMap((file) => file.tests)) if (test.status === 'passed') lines.push(...warningLines(test))
   for (const test of result.files.flatMap((file) => file.tests)) lines.push(...rawAccessLines(test))
+  for (const test of result.files.flatMap((file) => file.tests)) lines.push(...unguardedLines(test, unguarded))
   for (const test of testsNotRun(result)) lines.push(...notRunLines(test, notRunReason(result, test), targets))
   const first = cards.find((card) => card.test !== undefined)?.test
   lines.push(`next: ${formatInspectCommand({ runFolder, testId: first?.testId, targets: first?.targets, json: true })}`)
@@ -194,6 +199,14 @@ function notRunLines(test: TestResult, reason: Failure | undefined, targets: Run
 }
 
 // Lane D9: every test that used raw Playwright access, whatever its status, and what it lost.
+// Review finding 11: each action of the test's last attempt that went unguarded, whatever the test's status (D28), so an
+// agent never reads a pass whose input R7's guard on input did not hold as a plain one.
+function unguardedLines(test: TestResult, unguarded: readonly ActionEvent[]): string[] {
+  const actions = unguarded.filter((action) => action.testId === test.testId && action.attemptId === test.attemptId)
+  if (actions.length === 0) return []
+  return [`unguarded ${formatLine(test.location)} ${titleWithin(test.name, test.describePath)}`, ...actions.map((action) => `  ${describeActionCall(action)} ${unguardedNote}${action.location === undefined ? '' : `  ${formatLine(action.location)}`}`)]
+}
+
 function rawAccessLines(test: TestResult): string[] {
   if (test.rawAccess === undefined) return []
   return [`raw ${formatLine(test.location)} ${titleWithin(test.name, test.describePath)}`, `  ${rawAccessTitle}: ${describeRawAccess(test.rawAccess)}`]
