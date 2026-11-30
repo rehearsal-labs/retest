@@ -105,12 +105,14 @@ test('a value the field does not keep fails, naming what it holds, and never pas
 })
 
 test('a date field the page disables is not set, and a secret is never set in one', { skip }, async (t) => {
-  const { page, origin } = await pageWith(t, `<input type="date" data-testid="date" aria-label="Date" disabled>`)
+  const { page, origin } = await pageWith(t, `<input type="date" data-testid="date" aria-label="Date" disabled><input type="date" data-testid="birthday" aria-label="Birthday">`)
   const disabled = failureOf(await fill(page, 'date', '2026-12-01', 1000))
   assert.equal(disabled.class, 'not_actionable', JSON.stringify(disabled))
   assert.equal((await observe(page, 'date')).value, '')
-  const secret = failureOf(await page.execute({ kind: 'fill', locator: byTestId('date'), value: '2026-12-01', secret: 'birthday', allowedOrigins: [origin] }, 1000))
+  const secret = failureOf(await page.execute({ kind: 'fill', locator: byTestId('birthday'), value: '2026-12-01', secret: 'birthday', allowedOrigins: [origin] }, 1000))
   t.diagnostic(`${engineUnderTest().label}: ${secret.class}: ${secret.message}`)
-  assert.equal((await observe(page, 'date')).value, '')
+  assert.equal(secret.class, 'unsupported', JSON.stringify(secret))
+  assert.ok(!secret.message.includes('2026-12-01'), 'the failure never holds the secret')
+  assert.equal((await observe(page, 'birthday')).value, '')
   assert.deepEqual(await heardOf(page), [])
 })
