@@ -114,6 +114,9 @@ const captureSource = String.raw`function capturePrimordials() {
  * listener of the window; the guard notices, counts it, and listens again. `command(json, target)` runs one command.
  */
 const guardSource = String.raw`function createGuard(P, reportName) {
+  // Strict mode keeps every function of the guard off a stack a page can read: V8 hands a page that asks for them
+  // (Error.prepareStackTrace and getFunction) only the functions of frames that are not strict.
+  'use strict'
   const apply = P.apply
   const blank = () => P.create(null)
   const field = (object, name) => (object !== null && typeof object === 'object' && P.hasOwn(object, name) ? object[name] : undefined)
@@ -697,6 +700,7 @@ const guardSource = String.raw`function createGuard(P, reportName) {
  */
 export function guardInitSource(names: BridgeNames): string {
   return String.raw`(() => {
+  'use strict'
   const capture = ${captureSource}
   const createGuard = ${guardSource}
   const P = capture()
