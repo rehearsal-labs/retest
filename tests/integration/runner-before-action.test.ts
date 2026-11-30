@@ -148,8 +148,10 @@ test(`the rules before and after an action hold through a whole run on ${engine.
   await t.test(names.row, () => {
     // Playwright's role finder names a row from its cells (lane B1), so the runner no longer refuses it there. Retest's
     // own drivers still refuse it, since their accessibility trees give a row no name.
-    if (playwright) return assert.equal(testNamed(run, names.row).status, 'passed')
-    assert.equal(failureOf(run, names.row).class, 'unsupported')
+    const found = testNamed(run, names.row)
+    if (playwright) return assert.equal(found.status, 'passed')
+    // A refusal by name is Retest's own, which ends the test as an error, not as a failure of the app.
+    assert.deepEqual([found.status, found.failure?.class], ['error', 'unsupported'])
   })
 })
 
