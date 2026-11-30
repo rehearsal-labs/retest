@@ -1,6 +1,6 @@
 import type { ElementRef } from '../../src/agent/looks.ts'
 import type { AgentSession } from '../../src/agent/session.ts'
-import type { CapturedFrame } from '../../src/media/capture.ts'
+import type { CaptureMode, CapturedFrame } from '../../src/media/capture.ts'
 import type { LocatorRecipe } from '../../src/protocol/locator.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -9,6 +9,7 @@ import { isRecord } from '../../src/browser/cdp/message.ts'
 import { IsolatedWorld } from '../../src/browser/isolated-world.ts'
 import { prepareFunction } from '../../src/browser/page-scripts.ts'
 import { keptLooks } from '../../src/agent/looks.ts'
+import { frameRoute } from '../../src/driver/playwright/capture-frames.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { openApp, servePages } from './browser-harness.ts'
 import { filesHolding } from './cli-harness.ts'
@@ -63,9 +64,10 @@ function clicks(site: { posts(path: string): number }): Record<string, number> {
 }
 
 // The mode a page's frames come in: Chrome's screencast on Retest's own Chromium driver and a loop of screenshots on its
-// Firefox and WebKit drivers; on the Playwright driver every engine's frames come from Playwright's screencast (lane B5).
-function captureMode(): 'screencast' | 'screenshot-loop' {
-  return drivenByPlaywright() || engineName() === 'chromium' ? 'screencast' : 'screenshot-loop'
+// Firefox and WebKit drivers; on the Playwright driver the route lane B5 chose for the engine and the system.
+function captureMode(): CaptureMode {
+  if (drivenByPlaywright()) return frameRoute(engineName())
+  return engineName() === 'chromium' ? 'screencast' : 'screenshot-loop'
 }
 
 test('discovery and reproduction are distinct sessions: saved sign-in reaches only the session the host restores it into', async (t) => {
@@ -405,7 +407,8 @@ test("the browser frame source carries the session's identity and keeps its fram
   const [frame] = frames
   assert.ok(frame !== undefined, 'the source handed over a frame')
   assert.deepEqual(frame.identity, { testId: 'discovery', attemptId: session.identity.owner.attemptId, app: 'web', sessionId: session.sessionId })
-  if (captureMode() === 'screencast') {
+  // Every frame of the Playwright driver is a JPEG, from its stream or its screenshots.
+  if (drivenByPlaywright() || engineName() === 'chromium') {
     assert.equal(frame.format, 'jpeg')
     assert.deepEqual([...frame.bytes.subarray(0, 3)], [0xff, 0xd8, 0xff], 'a JPEG as the browser encoded it')
   } else {

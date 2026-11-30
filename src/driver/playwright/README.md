@@ -105,7 +105,10 @@ engine part that notes each match, and, joined by `or()`, an engine part that re
 title and change count, and answers as the text of an element it keeps out of the document. Retest reads that text with
 `textContent()`. Never read a look through `evaluate`, `evaluateAll` or `$$eval`: they run in the page's own world.
 While the main frame is opening another document, nothing is read, and a look a navigation began or ended during is
-read again. A frame on the path is checked one document at a time: one match, and a frame (`enterFrames`). The page's
+read again. A navigation the guard on input hears the page begin while an action's input arrives (the document's own
+`navigate` event, before Playwright tells of its request) counts as on its way from that moment: the main frame's is the
+action's, and a frame's holds every look into that document, until Playwright tells of its request or the frame commits,
+for two seconds at most. A frame on the path is checked one document at a time: one match, and a frame (`enterFrames`). The page's
 text for host checks is read in the same world by a finder of its own; see below.
 
 ### The guard on input (R7)
