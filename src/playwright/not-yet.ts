@@ -34,7 +34,8 @@ type OptionsAt = { readonly index: number; readonly keys: readonly string[]; rea
 
 // A goto, a reload and every action take Retest's own `{ timeout }`; finders take the options Retest's finders take.
 const timeout = ['timeout']
-const filterKeys = ['has', 'hasNot', 'hasText', 'hasNotText']
+const locatorKeys = ['has', 'hasNot', 'hasText', 'hasNotText']
+const filterKeys = [...locatorKeys, 'visible']
 const finders: Readonly<Record<string, OptionsAt>> = {
   getByRole: {
     index: 1,
@@ -47,7 +48,7 @@ const finders: Readonly<Record<string, OptionsAt>> = {
   getByAltText: { index: 1, keys: ['exact'], call: 'getByAltText(text, options)' },
   getByTitle: { index: 1, keys: ['exact'], call: 'getByTitle(text, options)' },
   getByTestId: { index: 1, keys: [], call: 'getByTestId(testId, options)' },
-  locator: { index: 1, keys: filterKeys, call: 'locator(selector, options)' },
+  locator: { index: 1, keys: locatorKeys, call: 'locator(selector, options)' },
 }
 const optionsOf: Readonly<Record<string, Readonly<Record<string, OptionsAt>>>> = {
   page: {

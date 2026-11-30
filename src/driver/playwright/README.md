@@ -21,6 +21,7 @@ Eight lanes fill the driver at once. Each lane changes its own file and nothing 
 | `page-events.ts` | B3 what the page opens | `armDialog`, `answerDialog`, `onUnwaitedDialog`, `armPopup`, `files` (file pickers and downloads), `setChooserFiles`, `close`, and the context's download setting (`eventContextOptions`). |
 | `network.ts` | B4 network and records, D4 routes of a context | `addRoute`, `removeRoute`, `addRouteIn`, `removeRoutesIn`, `onRouteRefused`, `collectDiagnostics`, the proxy (`networkContextOptions`, `throughProxy`), and the page session's `madeUpReader`, which lane B6 reads. Beside it: `network-routes.ts` (the routes of a page or a context), `network-documents.ts` (which documents of a context a route served, and which can read a field), `network-patterns.ts` (Playwright's own pattern rules) and `network-records.ts` (the console and network records). |
 | `capture.ts` | B5 pictures and layout | `screenshot`, `takePicture`, `observeLayout`. Live frames (`frameSource`) are added to the page class once they are built. |
+| `pictures-fields.ts`, `pictures-mask.ts` | D7 pictures | The read of the field a secret goes into, just before the first key and again every 40 ms from the last (`foundField`, `readFields`), for the pixel policy (C-063, C-064); and the masks of a compared picture, read in Playwright's utility world and painted in Retest's own process (`maskBoxes`, `paintMasks`, C-061). How a compared picture is taken (`comparedAs`, C-060) and the scroll of an element into view (C-059) are in `capture.ts`. |
 | `secrets.ts` | B6 secrets | A `fill` that carries a secret or is bound to origins (`isSecretFill`, `fillSecret`). |
 | `guard.ts`, `guard-source.ts` | B6 secrets | The guard on input (R7) every lane that sends input calls: `guardedInput`, and the page source it runs. |
 | `runtime.ts` and `runtime-*.ts` | B7 browsers and state | The launch and the close (`startBrowser`, `PlaywrightBrowser`), contexts and their refusals (`runtimeRefusal`), navigation and its reports (`NavigationTracker`, `goto`, `history`), the page's loss (`PageLoss`), disposal (`disposePage`). `runtime-context.ts`: emulation, saved state and its capture (`contextOptionsFor`, `contextRefusal`, `captureState`). `runtime-page-text.ts`: the page's text for host checks (`readPage`). `runtime-output.ts`: the browser's own output in its log. `runtime-folders.ts`: the folder each launch's profile and artifacts go in, and the sweep of a killed run's. |
@@ -125,7 +126,9 @@ action hands Playwright keeps only the pinned node.
 Phase D's forms (lane D1, `stepIn` in `finders.ts`): XPath goes to `locator()` after `xpath=`; `getByRole`'s
 description and states go as they are; a pick step, `filter()`, `and()` and `or()` work on what the step before kept.
 Where Playwright has no `exact` or compares an attribute as written, Retest's whole-text rule goes as a pattern
-(`spacedPattern`): a filter's `hasText` and `hasNotText`, alt text and a title, as for a placeholder. The locators a
+(`spacedPattern`): a filter's `hasText` and `hasNotText`, alt text and a title, as for a placeholder. A filter's
+`visible` is not Playwright's own: it is a part of the look engine (`visiblePart`) chained after the filter, which keeps
+an element by the same visibility a look reads for `toBeVisible`, in Playwright's own world. The locators a
 step holds (`has`, `hasNot`, `and`, `or`) are built from the page, never through the frames on the recipe's path, since
 Playwright reads them from each match or from the document the recipe finds in. The driver declares the capability
 `locatorForms` (`capabilities.ts`); the runner refuses each of these forms on a page that does not, with the one error,

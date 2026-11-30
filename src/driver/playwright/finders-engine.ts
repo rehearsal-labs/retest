@@ -156,6 +156,8 @@ export const lookEngineSource: string = String.raw`(() => {
         secretFields.add(root)
         return []
       }
+      // A filter's visible: the element itself, when it is shown as a look reads it for toBeVisible, or hidden for v:0.
+      if (kind === 'v') return root instanceof Element && isVisible(root) === (request === '1') ? [root] : []
       if (kind === 'n') return [answerElement({ reads: [], page: facts() })]
       throw new Error('Retest asked its look engine for something it does not know')
     },
@@ -243,7 +245,7 @@ export function newRequest(): string {
 /**
  * The selector part that notes each element the selector before it kept, in group `group` of `request`.
  *
- * @example collectPart('r1', 0) // 'retest-look=c:r1:0'
+ * @example collectPart('r1', 0) // 'retest-look-3f9c…=c:r1:0'
  */
 export function collectPart(request: string, group: number): string {
   return `${lookEngineName}=c:${request}:${group}`
@@ -252,7 +254,7 @@ export function collectPart(request: string, group: number): string {
 /**
  * The selector that answers `request`, read from the document: `groups` groups, each as `collectPart` noted it.
  *
- * @example answerPart('r1', 1, { keyed: true }) // 'retest-look=a:r1:1:k'
+ * @example answerPart('r1', 1, { keyed: true }) // 'retest-look-3f9c…=a:r1:1:k'
  */
 export function answerPart(request: string, groups: number, flags: AnswerFlags = {}): string {
   const letters = `${flags.keyed === true ? 'k' : ''}${flags.frameHidden === true ? 'h' : ''}${flags.frameCheck === true ? 'f' : ''}`
@@ -262,9 +264,19 @@ export function answerPart(request: string, groups: number, flags: AnswerFlags =
 }
 
 /**
+ * The selector part that keeps an element only when it is shown, or with `false` only when it is hidden, as the look reads
+ * an element's `visible` for `toBeVisible`: a filter's `visible`, judged in Playwright's own world as every look is.
+ *
+ * @example visiblePart(true) // 'retest-look-3f9c…=v:1'
+ */
+export function visiblePart(shown: boolean): string {
+  return `${lookEngineName}=v:${shown ? 1 : 0}`
+}
+
+/**
  * The selector part that keeps an element only when it is the node a keyed look gave `key`, in this document.
  *
- * @example pinPart('0f3a-2') // 'retest-look=p:0f3a-2'
+ * @example pinPart('0f3a-2') // 'retest-look-3f9c…=p:0f3a-2'
  */
 export function pinPart(key: string): string {
   return `${lookEngineName}=p:${key}`

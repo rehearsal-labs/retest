@@ -68,10 +68,11 @@ export type FinderStep =
 export type PickStep = { by: 'pick'; pick: LocatorPick }
 
 /**
- * A filter on the matches of the step before that reads only their text: `hasText` keeps those whose text matches,
- * `hasNotText` those whose text does not. A string matches the whole text, case and all (R9); a pattern is searched for.
+ * A filter on the matches of the step before that holds no locator: `hasText` keeps those whose text matches,
+ * `hasNotText` those whose text does not, and `visible` those shown, or with `false` those hidden, as a look reads it
+ * for `toBeVisible`. A string matches the whole text, case and all (R9); a pattern is searched for.
  */
-export type TextFilterStep = { by: 'filter'; hasText?: TextMatch; hasNotText?: TextMatch; pick?: LocatorPick }
+export type TextFilterStep = { by: 'filter'; hasText?: TextMatch; hasNotText?: TextMatch; visible?: boolean; pick?: LocatorPick }
 
 /**
  * A step of a locator given to another, inside `has`, `hasNot`, `and()` or `or()`: any step but one that holds a locator
@@ -82,15 +83,16 @@ export type InnerStep = FinderStep | PickStep | TextFilterStep
 /**
  * One step of a recipe. A finder finds elements inside those the step before kept, never those elements themselves; the
  * first step of a recipe is always one. The other steps work on the matches of the step before: a pick step keeps one of
- * them; a filter keeps those that hold an element `has` finds inside them, those that hold none `hasNot` finds, and those
- * whose text `hasText` and `hasNotText` read as they say; `and` keeps those its locator finds too; `or` adds what its
- * locator finds, in document order. The locator of `has`, `hasNot`, `and` and `or` is its steps: those of `has` and
- * `hasNot` look inside each match, and those of `and` and `or` in the document the recipe finds in.
+ * them; a filter keeps those that hold an element `has` finds inside them, those that hold none `hasNot` finds, those
+ * whose text `hasText` and `hasNotText` read as they say, and those `visible` asks for, shown or hidden; `and` keeps
+ * those its locator finds too; `or` adds what its locator finds, in document order. The locator of `has`, `hasNot`,
+ * `and` and `or` is its steps: those of `has` and `hasNot` look inside each match, and those of `and` and `or` in the
+ * document the recipe finds in.
  */
 export type LocatorStep =
   | FinderStep
   | PickStep
-  | { by: 'filter'; has?: InnerStep[]; hasNot?: InnerStep[]; hasText?: TextMatch; hasNotText?: TextMatch; pick?: LocatorPick }
+  | { by: 'filter'; has?: InnerStep[]; hasNot?: InnerStep[]; hasText?: TextMatch; hasNotText?: TextMatch; visible?: boolean; pick?: LocatorPick }
   | { by: 'and'; locator: InnerStep[]; pick?: LocatorPick }
   | { by: 'or'; locator: InnerStep[]; pick?: LocatorPick }
 
@@ -145,7 +147,7 @@ const titleStep = { by: s.literal('title'), text: textMatch, exact, pick }
 const cssStep = { by: s.literal('css'), selector: s.string(), pick }
 const xpathStep = { by: s.literal('xpath'), selector: s.string(), pick }
 const pickStep = { by: s.literal('pick'), pick: pickValue }
-const textFilterStep = { by: s.literal('filter'), hasText: s.optional(textMatch), hasNotText: s.optional(textMatch), pick }
+const textFilterStep = { by: s.literal('filter'), hasText: s.optional(textMatch), hasNotText: s.optional(textMatch), visible: flag, pick }
 
 export const innerStepSchema: Schema<InnerStep> = s.discriminatedUnion('by', [
   s.object(testIdStep),
@@ -162,7 +164,7 @@ export const innerStepSchema: Schema<InnerStep> = s.discriminatedUnion('by', [
 ])
 
 const inner = s.array(innerStepSchema)
-const filterStep = { by: s.literal('filter'), has: s.optional(inner), hasNot: s.optional(inner), hasText: s.optional(textMatch), hasNotText: s.optional(textMatch), pick }
+const filterStep = { by: s.literal('filter'), has: s.optional(inner), hasNot: s.optional(inner), hasText: s.optional(textMatch), hasNotText: s.optional(textMatch), visible: flag, pick }
 const andStep = { by: s.literal('and'), locator: inner, pick }
 const orStep = { by: s.literal('or'), locator: inner, pick }
 
@@ -393,6 +395,7 @@ function describeFilter(step: Extract<LocatorStep, { by: 'filter' }>, dialect: L
     ...(step.hasNot === undefined ? [] : [`hasNot: ${describeSteps(step.hasNot, dialect)}`]),
     ...(step.hasText === undefined ? [] : [`hasText: ${describeTextMatch(step.hasText)}`]),
     ...(step.hasNotText === undefined ? [] : [`hasNotText: ${describeTextMatch(step.hasNotText)}`]),
+    ...(step.visible === undefined ? [] : [`visible: ${String(step.visible)}`]),
   ]
   return options.length === 0 ? '' : `{ ${options.join(', ')} }`
 }
@@ -773,7 +776,7 @@ export function readSelector(selector: string): { readonly by: 'css' | 'xpath'; 
 function insteadOf(pseudo: string): string {
   switch (pseudo) {
     case 'visible':
-      return 'find what is shown by its role, or check it with toBeVisible()'
+      return 'keep what is shown with filter({ visible: true }), or check it with toBeVisible()'
     case 'above':
     case 'below':
     case 'right-of':

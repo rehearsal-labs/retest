@@ -2,7 +2,6 @@ import type { AriaRole } from '../protocol/aria-role.ts'
 import type { InnerStep, LocatorPick, LocatorRecipe, LocatorStep, RoleStates, TextMatch } from '../protocol/locator.ts'
 import { ariaRoles } from '../protocol/aria-role.ts'
 import { locatorSteps, readSelector, roleStateKeys, textPatternOf } from '../protocol/locator.ts'
-import { rawAccessHas } from '../protocol/raw-access.ts'
 import { formatValue } from './format-value.ts'
 
 // Each builder checks what a JavaScript caller passed, since types do not reach it, and says what is wrong.
@@ -21,7 +20,9 @@ const roles: ReadonlySet<string> = new Set(ariaRoles)
 
 const roleOptionKeys: readonly string[] = ['name', 'description', 'exact', ...roleStateKeys]
 
-const filterKeys: readonly string[] = ['has', 'hasNot', 'hasText', 'hasNotText']
+// `locator(selector, options)` takes what Playwright's does; `filter()` takes `visible` besides, as Playwright's does.
+const locatorKeys: readonly string[] = ['has', 'hasNot', 'hasText', 'hasNotText']
+const filterKeys: readonly string[] = [...locatorKeys, 'visible']
 
 /**
  * The recipe `getByTestId(id)` makes.
@@ -135,15 +136,16 @@ export function pickedRecipe(recipe: LocatorRecipe, call: 'first()' | 'last()' |
 
 /**
  * The filter step `filter(options)` makes, or `locator(selector, options)` after its selector: `has` and `hasNot` take
- * a locator, read by `held`, and `hasText` and `hasNotText` text or a `RegExp`. A string matches the whole text, case
- * and all (R9); a `RegExp` loosens it. Options that ask nothing make no step, since such a filter keeps every match.
- * `member` names the call in what is refused.
+ * a locator, read by `held`, `hasText` and `hasNotText` text or a `RegExp`, and `filter()`'s `visible` true or false. A
+ * string matches the whole text, case and all (R9); a `RegExp` loosens it. Options that ask nothing make no step, since
+ * such a filter keeps every match.
  *
  * @example filterStep('filter', { hasText: 'Milk' }, held) // { step: { by: 'filter', hasText: 'Milk' } }
+ * @example filterStep('filter', { visible: true }, held) // { step: { by: 'filter', visible: true } }
  */
-export function filterStep(member: string, options: unknown, held: ReadHeld): { readonly step: LocatorStep | undefined } | { readonly problem: string } {
-  const read = readOptions(member, options, filterKeys)
-  if ('problem' in read) return refusedOption(member, options, read)
+export function filterStep(member: 'filter' | 'locator', options: unknown, held: ReadHeld): { readonly step: LocatorStep | undefined } | { readonly problem: string } {
+  const read = readOptions(member, options, member === 'filter' ? filterKeys : locatorKeys)
+  if ('problem' in read) return read
   const { given } = read
   const step: Extract<LocatorStep, { by: 'filter' }> = { by: 'filter' }
   for (const key of ['has', 'hasNot'] as const) {
@@ -159,14 +161,12 @@ export function filterStep(member: string, options: unknown, held: ReadHeld): { 
     if (text === null) return { problem: `${member}() takes ${key} as a string or a RegExp, received ${formatValue(value)}.` }
     step[key] = text
   }
+  const visible = given['visible']
+  if (visible !== undefined) {
+    if (typeof visible !== 'boolean') return { problem: `${member}() takes visible as true or false, received ${formatValue(visible)}.` }
+    step.visible = visible
+  }
   return { step: Object.keys(step).length > 1 ? step : undefined }
-}
-
-// Playwright's `visible` stays out of Retest's filters, so it is refused by name.
-function refusedOption(member: string, options: unknown, read: { readonly problem: string }): { readonly problem: string } {
-  const visible = typeof options === 'object' && options !== null && 'visible' in options
-  if (!visible) return read
-  return { problem: `${member}() takes has, hasNot, hasText and hasNotText. Retest does not take visible: find what is shown by its role, or check it with toBeVisible(). ${rawAccessHas('filter({ visible })')}` }
 }
 
 function finderCall(by: 'label' | 'text' | 'placeholder' | 'altText' | 'title'): string {

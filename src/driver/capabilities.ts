@@ -21,7 +21,7 @@ export const capabilityGroups = {
   network: ['routes', 'proxy', 'consoleRecords', 'networkRecords'],
   environment: ['emulation', 'touch', 'mobileLayout', 'savedState', 'clock'],
   secrets: ['secretFill', 'secretFieldMask', 'keyGuard'],
-  capture: ['elementPicture', 'fullPagePicture', 'pdf', 'liveFrames', 'layout', 'pageTree', 'elementIdentity', 'elementReads'],
+  capture: ['elementPicture', 'fullPagePicture', 'maskedPicture', 'stillPicture', 'cssScalePicture', 'pdf', 'liveFrames', 'layout', 'pageTree', 'elementIdentity', 'elementReads'],
   apps: ['install', 'launch', 'reset', 'alerts', 'keyboard'],
   raw: ['raw'],
 } as const
@@ -221,7 +221,7 @@ function ownCapabilities(command: PageCommand): readonly Capability[] {
     case 'setViewportSize':
       return ['emulation']
     case 'observeScreenshot':
-      return command.locator === undefined ? [] : ['elementPicture']
+      return pictureCapabilities(command)
   }
 }
 
@@ -230,6 +230,18 @@ function ownCapabilities(command: PageCommand): readonly Capability[] {
 function navigationOptions(command: Extract<PageCommand, { kind: 'goto' | 'reload' | 'goBack' | 'goForward' }>): Capability[] {
   const waits: Capability[] = command.waitUntil === undefined || command.waitUntil === 'load' ? [] : ['loadStates']
   return command.kind === 'goto' && command.referer !== undefined ? [...waits, 'referer'] : waits
+}
+
+// What a picture for a comparison needs beyond the viewport (lane D7, C-061): one element, masks painted over it,
+// animations stopped or the caret hidden, and CSS scale. An option that asks what every driver's picture already is
+// (`animations: 'allow'`, `caret: 'initial'`, `scale: 'device'`) needs nothing.
+function pictureCapabilities(command: Extract<PageCommand, { kind: 'observeScreenshot' }>): NamedCapability[] {
+  const needs: NamedCapability[] = []
+  if (command.locator !== undefined) needs.push('elementPicture')
+  if (command.mask !== undefined && command.mask.length > 0) needs.push('maskedPicture')
+  if (command.animations === 'disabled' || command.caret === 'hide') needs.push('stillPicture')
+  if (command.scale === 'css') needs.push('cssScalePicture')
+  return needs
 }
 
 /**
@@ -336,6 +348,9 @@ const capabilityWords: Readonly<Record<NamedCapability, Words>> = {
   keyGuard: { cannot: 'stop a key that would land on another element' },
   elementPicture: { cannot: 'take a picture of one element', instead: 'Compare the whole page instead.' },
   fullPagePicture: { cannot: 'take a picture of the whole page' },
+  maskedPicture: { cannot: 'paint over parts of a picture', instead: 'Compare a part of the page that does not change instead.' },
+  stillPicture: { cannot: 'stop animations or hide the text caret for a picture', instead: "Leave out animations and caret, or set animations: 'allow' and caret: 'initial'." },
+  cssScalePicture: { cannot: 'take a picture at CSS scale', instead: "Leave out scale, or set scale: 'device'." },
   pdf: { cannot: 'print the page as a PDF' },
   liveFrames: { cannot: 'record frames of the screen' },
   layout: { cannot: "measure the page's layout" },

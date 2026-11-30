@@ -59,6 +59,14 @@ export type LocatorOptions<Touch extends boolean = boolean> = {
 }
 
 /**
+ * What `filter()` keeps: what `LocatorOptions` keep, and with `visible: true` the matches that are shown, or with
+ * `false` those that are hidden, judged as `toBeVisible()` judges an element. Needs the Playwright driver.
+ */
+export type FilterOptions<Touch extends boolean = boolean> = LocatorOptions<Touch> & {
+  readonly visible?: boolean | undefined
+}
+
+/**
  * The ways a page and a locator find elements. On a locator, each finds elements inside those the locator keeps,
  * never those elements themselves.
  */
@@ -620,14 +628,15 @@ export interface Locator<Touch extends boolean = boolean> extends Finders<Touch>
    */
   nth(index: number): Locator<Touch>
   /**
-   * Keeps the matches that hold an element `has` finds, hold none `hasNot` finds, or whose text is `hasText` and is not
-   * `hasNotText`. Text matches whole and case-sensitive, as every finder's does; a `RegExp` is searched for instead.
-   * Needs the Playwright driver.
+   * Keeps the matches that hold an element `has` finds, hold none `hasNot` finds, whose text is `hasText` and is not
+   * `hasNotText`, or that are shown with `visible: true` and hidden with `false`. Text matches whole and
+   * case-sensitive, as every finder's does; a `RegExp` is searched for instead. Needs the Playwright driver.
    *
    * @example await expect(page.getByRole('listitem').filter({ hasText: 'Buy milk' })).toHaveCount(1)
    * @example await page.getByRole('listitem').filter({ has: page.getByRole('button', { name: 'Delete' }) }).first().click()
+   * @example await page.getByTestId('save').filter({ visible: true }).click()
    */
-  filter(options: LocatorOptions<Touch>): Locator<Touch>
+  filter(options: FilterOptions<Touch>): Locator<Touch>
   /**
    * Keeps the matches `locator` finds too: an element that both find. `locator` is of the same page and frame. Needs the
    * Playwright driver.

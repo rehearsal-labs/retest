@@ -1,5 +1,6 @@
 // A page for the finders of phase D (lane D1): getByRole's states and description, alt text and titles, a list that
-// XPath, filters, and(), or() and chained choices find in, and a frame for frameLocator(). Each element a finder should
+// XPath, filters, and(), or() and chained choices find in, copies of a control only one of which is shown, for
+// filter({ visible }), and a frame for frameLocator(). Each element a finder should
 // find carries text or an attribute of its own, so a check can tell which one it found. Near misses sit beside each
 // match, a word in another case, a part of the text and the text with more around it, so a finder that matched a part or
 // ignored case would count them too (R9).
@@ -72,6 +73,14 @@ img { width: 8px; height: 8px; }
 
 <section aria-label="Saving">
 <p>Not saved</p>
+</section>
+
+<section aria-label="Copies">
+<button data-testid="copy-save" style="display: none" onclick="said.textContent = 'Saved from the hidden copy'">Save on a phone</button>
+<button data-testid="copy-save" onclick="said.textContent = 'Saved'">Save</button>
+<span data-testid="copy-note" style="visibility: hidden">Hidden note</span>
+<span data-testid="copy-note">Shown note</span>
+<div style="display: none"><span data-testid="copy-note">Note in a closed panel</span></div>
 </section>
 
 <iframe title="Card" src="/finding-frame" width="320" height="120"></iframe>

@@ -44,9 +44,9 @@ const declarations: Readonly<Record<string, DriverDeclaration>> = {
 test('the list holds the capabilities SURFACE.md part 5 names, each once, by group', () => {
   assert.deepEqual(Object.keys(capabilityGroups), ['actions', 'navigation', 'finding', 'pageOpens', 'network', 'environment', 'secrets', 'capture', 'apps', 'raw'])
   assert.equal(new Set(capabilityNames).size, capabilityNames.length)
-  // Lane D1 added one, the locator forms; lane D6 three: a load state other than load, a Referer of the test's own, and
-  // the reads of an element.
-  assert.equal(capabilityNames.length, 56)
+  // Lane D7 (C-061) adds three of a picture: masks painted over it, animations and the caret held still, CSS scale.
+  // Lane D6 adds three: a load state other than load, a Referer of the test's own, and the reads of an element.
+  assert.equal(capabilityNames.length, 59)
   assert.ok(isCapability('swipe'))
   assert.ok(isCapability('extra.biometrics'))
   assert.equal(isCapability('Swipe'), false)
