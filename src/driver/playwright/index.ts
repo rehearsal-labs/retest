@@ -1,5 +1,6 @@
 import type { WebEngine, WebRuntime } from '../../browser/contract.ts'
 import type { PlaywrightLaunch } from '../choice.ts'
+import { registerMeasureEngine } from './capture-measure.ts'
 import { loadPlaywright } from './library.ts'
 import { pageOpener } from './page.ts'
 import { registerFilesFinder } from './page-events-files.ts'
@@ -20,6 +21,8 @@ export { launchElectron } from './electron.ts'
 export async function launchPlaywright(options: PlaywrightLaunch, timeoutMs: number): Promise<WebRuntime> {
   // Lane B3: Retest's finder of a file input's files is in every document of every page, so it is registered first.
   await registerFilesFinder()
+  // Lane B5's layout measure, for the same reason.
+  await registerMeasureEngine()
   return startBrowser(options, timeoutMs, pageOpener)
 }
 
