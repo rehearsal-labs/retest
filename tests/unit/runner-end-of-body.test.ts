@@ -47,3 +47,28 @@ test("a second word that the body ended changes nothing, and an honest end with 
   assert.equal(report.failure, undefined)
   assert.equal(report.observed, undefined, 'nothing was left in flight')
 })
+
+// Review finding 4: the end-of-body ask for pickers has a time of its own, outside the body's budget, and the test's
+// timer stops once the body has returned: a body that ended in time is never failed for the ask, and a picker the page
+// had already counted is never dropped for lack of time.
+test("a picker counted as the body ends is reported though the test's time ran out meanwhile, and the test is not failed as over its budget", async () => {
+  const pickers = { armFileChooser: () => ({ opened: new Promise<never>(() => {}), release: () => undefined }), unasked: () => new Promise<number>((resolve) => setTimeout(() => resolve(1), 300)) }
+  const run = await scriptedTest({
+    timeouts: { test: 400 },
+    // The fake page with files that count one picker and answer after 300 ms; its own members keep the fake page as `this`.
+    wrap: (page) =>
+      new Proxy(page, {
+        get: (target, key) => {
+          if (key === 'files') return pickers
+          const value: unknown = Reflect.get(target, key, target)
+          return typeof value === 'function' ? value.bind(target) : value
+        },
+      }),
+  })
+  assert.ok((await run.command(1, { kind: 'observe', locator: save })).ok)
+  await new Promise((resolve) => setTimeout(resolve, 250))
+  const report = await run.finish()
+  assert.equal(report.timedOut, false, 'the body ended in time')
+  assert.equal(report.failure, undefined)
+  assert.deepEqual(report.observed?.map((failure) => [failure.class, failure.details?.['rule']]), [['not_actionable', 'R8']])
+})

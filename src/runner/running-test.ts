@@ -1263,6 +1263,8 @@ export class RunningTest {
     // The body ends once: a second word from the process that it ended, as after one its own code sent, changes nothing.
     if (this.#bodyEnded) return
     this.#bodyEnded = true
+    // The body ended in its time: what the runner does after it, as asking the pages, is never the test's time.
+    clearTimeout(this.#testTimer)
     this.#unfinishedAtEnd()
     void this.#endBody(message)
   }
@@ -1300,10 +1302,11 @@ export class RunningTest {
   async #endBody(message: Extract<TestFileMessage, { type: 'test-finished' }>): Promise<void> {
     if (this.#sent.size > 0 && this.#revocation === undefined && this.#report === undefined) {
       const pages = [...this.#options.pages, ...this.#popupPages]
-      const timeoutMs = Math.max(1, Math.min(unaskedAskMs, this.#deadline?.remainingMs ?? unaskedAskMs))
       const advice = this.#options.playwright === true ? playwrightPickerAdvice : testPickerAdvice
-      for (const found of await askUnasked(pages, { several: pages.length > 1, location: this.#lastAction, timeoutMs })) {
-        if (this.#revocation === undefined && this.#report === undefined) this.#observed.push(pickerRefusal(found, advice))
+      // The ask has a time of its own, outside the body's budget, and the test's timer stopped as the body ended
+      // (review finding 4): a picker already heard is never dropped for lack of time.
+      for (const found of await askUnasked(pages, { several: pages.length > 1, location: this.#lastAction, timeoutMs: unaskedAskMs })) {
+        if (this.#revocation === undefined && this.#report === undefined) this.#observed.push(found.details?.['picker'] === 'file' ? pickerRefusal(found, advice) : found)
       }
     }
     const modules = message.modules === undefined ? {} : { modules: message.modules }
@@ -1360,7 +1363,7 @@ export class RunningTest {
 
   #armTestTimer(): void {
     const deadline = this.#deadline
-    if (deadline === undefined || this.#report !== undefined || this.#revocation !== undefined) return
+    if (deadline === undefined || this.#report !== undefined || this.#revocation !== undefined || this.#bodyEnded) return
     if (deadline.reached) return this.#runOutOfTime()
     this.#testTimer = setTimeout(() => this.#armTestTimer(), deadline.waitToEndMs)
   }
@@ -1378,7 +1381,7 @@ export class RunningTest {
 
   #runOutOfTime(): void {
     const startedAt = this.#startedAt
-    if (startedAt === undefined || this.#revocation !== undefined || this.#report !== undefined) return
+    if (startedAt === undefined || this.#revocation !== undefined || this.#report !== undefined || this.#bodyEnded) return
     const budget = this.#options.timeouts.test
     const waiting = this.#inFlight.values().next().value
     const detail = waiting === undefined ? '' : ` It was waiting for ${describeCommand(waiting.message.command)}.`
