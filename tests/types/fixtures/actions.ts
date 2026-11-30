@@ -62,6 +62,6 @@ test('refuses what the actions do not take', async ({ page }) => {
   await page.select('Canada') // type-error TS2339 Property 'select' does not exist on type 'Page<false>'.
   await page.check() // type-error TS2339 Property 'check' does not exist on type 'Page<false>'.
   await page.keyboard.scroll({ y: 600 }) // type-error TS2339 Property 'scroll' does not exist on type 'Keyboard'.
-  await country.selectOption({ index: '1' }) // type-error TS2322 Type 'string' is not assignable to type 'number'.
+  await country.selectOption({ index: '1' }) // type-error TS2345 Argument of type '{ index: string; }' is not assignable to parameter of type
   await country.selectOption(1) // type-error TS2345 Argument of type 'number' is not assignable to parameter of type
 })

@@ -5,10 +5,11 @@ import { describeOptionChoice, describeOptionChoices, optionChoiceRecordSchema, 
 import { parse } from '../../src/protocol/schema.ts'
 
 describe('option choices: what a select names', () => {
-  test('an option by its label or by its value, never both and never anything else', () => {
-    const records: OptionChoiceRecord[] = [{ label: 'Canada' }, { value: 'ca' }, { label: '' }]
+  test("an option by its label or by its value, and by selectOption's forms, never anything else", () => {
+    // Lane D3 (C-020): selectOption's bare string is `text`, and its object names any of label, value and index.
+    const records: OptionChoiceRecord[] = [{ label: 'Canada' }, { value: 'ca' }, { label: '' }, { label: 'Canada', value: 'ca' }, { text: 'Canada' }, { index: 0 }, { value: 'ca', index: 1 }]
     for (const value of records) assert.deepEqual(parse(optionChoiceRecordSchema, JSON.parse(JSON.stringify(value))), { ok: true, value })
-    for (const value of ['Canada', { label: 'Canada', value: 'ca' }, { text: 'Canada' }, { value: 1 }, {}]) {
+    for (const value of ['Canada', { value: 1 }, {}, { index: -1 }, { text: 'Canada', label: 'Canada' }, { name: 'Canada' }]) {
       assert.equal(parse(optionChoiceRecordSchema, value).ok, false, JSON.stringify(value))
     }
   })

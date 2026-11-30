@@ -19,6 +19,7 @@ import {
 import { truncateText, type Failure, type SourceLocation } from '../../src/protocol/failures.ts'
 import type { LocatorRecipe } from '../../src/protocol/locator.ts'
 import { observedRecord } from '../../src/protocol/observation-record.ts'
+import { selectCommandProblem } from '../../src/protocol/option-choices.ts'
 import {
   childMessageSchema,
   parentMessageSchema,
@@ -1072,13 +1073,14 @@ describe('commands', () => {
     assert.deepEqual(issues(commandResultSchema, { ok: true, kind: 'goBack' }), [{ path: '$.url', message: 'missing required key' }])
     assert.deepEqual(issues(commandResultSchema, { ok: true, kind: 'observePage', observation: { url: null } }).map((issue) => issue.path), ['$.observation.title'])
     assert.deepEqual(issues(pageCommandSchema, { kind: 'select', locator, choices: 'Canada' }), [{ path: '$.choices', message: 'expected array, received "Canada"' }])
-    assert.deepEqual(issues(pageCommandSchema, { kind: 'select', locator, choices: [{ label: 'Canada', value: 'ca' }] }).map((issue) => issue.path), [
-      '$.choices[0].value',
-    ])
-    assert.deepEqual(issues(pageCommandSchema, { kind: 'select', locator, choices: [{ text: 'Canada' }] }).map((issue) => issue.path), [
-      '$.choices[0].label',
-      '$.choices[0].text',
-    ])
+    // Lane D3 (C-020): the schema carries selectOption's forms; select() without that method is held to a label or a
+    // value by selectCommandProblem, in the parent.
+    for (const choice of [{ label: 'Canada', value: 'ca' }, { text: 'Canada' }, { index: 1 }]) {
+      assert.equal(parse(pageCommandSchema, { kind: 'select', locator, choices: [choice] }).ok, true, JSON.stringify(choice))
+      assert.equal(selectCommandProblem({ choices: [choice] })?.class, 'usage', JSON.stringify(choice))
+    }
+    assert.equal(parse(pageCommandSchema, { kind: 'select', locator, choices: [{ label: 'Canada', name: 'ca' }] }).ok, false)
+    assert.equal(parse(pageCommandSchema, { kind: 'select', locator, choices: [{ text: 'Canada', index: 1 }] }).ok, false)
     assert.deepEqual(issues(pageCommandSchema, { kind: 'select', locator, choices: [{ label: 'Red' }], multiple: false }), [
       { path: '$.multiple', message: 'expected true, received false' },
     ])

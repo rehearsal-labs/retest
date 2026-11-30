@@ -595,8 +595,10 @@ function option(label: string, value: string): FakeOption {
   return { label, value }
 }
 
+// The fake page takes select()'s two forms; the parent refuses the others for a driver without selectOption's.
 function matchesChoice(each: FakeOption, choice: OptionChoiceRecord): boolean {
-  return 'label' in choice ? each.label === choice.label : each.value === choice.value
+  if ('label' in choice) return each.label === choice.label
+  return 'value' in choice && each.value === choice.value
 }
 
 /**
