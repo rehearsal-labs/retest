@@ -47,6 +47,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { AttemptDiagnostics } from '../diagnostics/attempt.ts'
 import { defaultRecordingSettings, recordsApp, resolveRecording } from '../config/read-recording.ts'
 import { defaultDiagnosticsPolicy, recordedPolicy, resolveDiagnostics, withDiagnosticsFailure } from '../diagnostics/policy.ts'
+import { countsAsAssertion } from '../evaluation/policy.ts'
 import { notRunRecords, RunEvaluations, withEvaluationFailures } from '../evaluation/run-evaluations.ts'
 import { microsecondsSince } from '../media/capture.ts'
 import { defaultAppPixelRules, PixelCapturePolicy } from '../media/policy.ts'
@@ -82,6 +83,7 @@ import { lastRunOf, lastRunPath, writeLastRun } from './last-run.ts'
 import { FileLoad, loadTests, missingFileFailure } from './load-tests.ts'
 import { SharedLocks } from './locks.ts'
 import { inDeclarationOrder } from './result-order.ts'
+import { attemptWarning } from './must-check.ts'
 import { interruptionOf, runOutcome, stopReasonOf, testStatus } from './outcome.ts'
 import { collectedTest, planTests } from './plan.ts'
 import { declaredBackend, preparationsScopeProblem, preparationsShapeProblem, prepareAttempt, readPreparations, testPreparations } from './preparation.ts'
@@ -174,6 +176,8 @@ type AttemptRecords = { execution?: ExecutionRecord; preparations?: PreparationR
 type Finished = Described & {
   startedAt: number
   failure: Failure | undefined
+  /** The warning of an attempt that passed and proved nothing, which its result carries in place of a failure. */
+  warning?: Failure
   assertionCount: number
   evidence: Evidence[]
   cleanupFailures: Failure[]
@@ -1322,9 +1326,16 @@ export class RunSession {
     const crashed = report.crashed === true ? { crashed: true } : {}
     const seen = [...observed, ...(diagnosed.failure === undefined ? [] : [diagnosed.failure]), ...(unsaved === undefined ? [] : [unsaved])]
     const laterTests = laterTestsReason(described.test.registered.name, report)
+    const evaluated = [...evaluations.records]
+    // Whether a pass proved anything is decided from the parent's own records alone: the body's checks it wrote, its host
+    // checks and its AI checks. A test that failed, or whose cleanup failed, gets no warning on top.
+    const checks = { body: report.checks, hostChecks: checked?.results ?? [], evaluations: evaluated }
+    const warning = problem === undefined && cleanupFailures.length === 0 ? attemptWarning(checks, described.test.registered.location) : undefined
+    // The test's own AI checks the parent recorded count as assertions, as they did in the test's process.
+    const assertionCount = report.assertionCount + evaluated.filter((record) => record.source === 'test' && countsAsAssertion(record.mode, record.verdict)).length
     return {
       kind: 'finished',
-      finished: { ...finished, failure: problem, assertionCount: report.assertionCount, evidence, cleanupFailures, ...hostChecks, evaluated: [...evaluations.records], ...crashed, seen, browserLost, diagnostics: diagnosed.summaries, ...recordings },
+      finished: { ...finished, failure: problem, ...(warning === undefined ? {} : { warning }), assertionCount, evidence, cleanupFailures, ...hostChecks, evaluated, ...crashed, seen, browserLost, diagnostics: diagnosed.summaries, ...recordings },
       ...(laterTests === undefined ? {} : { laterTests }),
       ...(report.modules === undefined ? {} : { paths: report.modules }),
       leftOpen,
@@ -1627,12 +1638,15 @@ export class RunSession {
     return { kind: 'not_run', reason: endedBeforeTest(exit), cleanupFailures, leftOpen, ...recordings }
   }
 
+  // A passed attempt that proved nothing keeps its status and carries its warning where a failure would be, so a reader
+  // that knows nothing of warnings still reads a pass; its ending is a pass too.
   #finishTest(finished: Finished): TestResult {
     const { failure: problem, cleanupFailures } = finished
     const status = testStatus(problem, cleanupFailures)
     const durationMs = elapsedMs(finished.startedAt)
+    const shown = status === 'passed' ? finished.warning : problem
     const outcome = {
-      ...(problem === undefined ? {} : { failure: problem }),
+      ...(shown === undefined ? {} : { failure: shown }),
       ...(cleanupFailures.length === 0 ? {} : { cleanupFailures }),
     }
     const { testId: id, attemptId, assertionCount } = finished
@@ -2152,7 +2166,8 @@ export class RunSession {
 
   #result(facts: ResultFacts): RunResult {
     const lacking = facts.evidenceStatus === undefined ? undefined : evidenceFailure(facts.evidenceStatus)
-    const outcome = runOutcome({ stoppedBy: this.#stoppedBy, runFailures: this.#runFailures, hostFailures: this.#hostFailures, outputFailures: this.#events.failures, ...(lacking === undefined ? {} : { evidenceFailure: lacking }), files: facts.files })
+    const failOnWarnings = this.#options.failOnWarnings ?? (this.#options.apps.kind === 'config' && this.#options.apps.config.failOnWarnings === true)
+    const outcome = runOutcome({ stoppedBy: this.#stoppedBy, runFailures: this.#runFailures, hostFailures: this.#hostFailures, outputFailures: this.#events.failures, ...(lacking === undefined ? {} : { evidenceFailure: lacking }), ...(failOnWarnings ? { failOnWarnings } : {}), files: facts.files })
     return this.#redactor.redactFields(runResultSchema, withOutcome(facts, outcome))
   }
 }

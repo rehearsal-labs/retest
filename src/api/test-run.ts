@@ -1,4 +1,4 @@
-import type { ObserveAfter, CommandResult, PageCommand } from '../protocol/commands.ts'
+import type { CommandResult, PageCommand } from '../protocol/commands.ts'
 import type { EvaluationAnswer, EvaluationCall } from '../protocol/evaluation.ts'
 import type { ChildEvent } from '../protocol/events.ts'
 import type { Failure, SourceLocation } from '../protocol/failures.ts'
@@ -6,10 +6,9 @@ import type { DialogAnswer, DialogRecord, DialogType } from '../protocol/dialogs
 import type { FilesAnswer, FilesRequest } from '../protocol/files.ts'
 import type { RouteReply, RouteRequest } from '../protocol/routes.ts'
 import type { InboxAnswer, InboxRequest, ReceivedMessageRecord } from '../protocol/inbox.ts'
-import type { LayoutRequest } from '../protocol/layout-checks.ts'
 import type { LocatorRecipe } from '../protocol/locator.ts'
-import type { ChildMessage } from '../protocol/messages.ts'
-import type { ScreenshotRequest } from '../protocol/screenshot.ts'
+import type { CheckAnswer, ChildMessage } from '../protocol/messages.ts'
+import type { CheckRecord } from '../protocol/locator-checks.ts'
 import type { Timeouts } from '../protocol/timeouts.ts'
 import type { PopupAnswer, PopupRecord } from '../protocol/popups.ts'
 import type { Work } from './command-lanes.ts'
@@ -37,7 +36,6 @@ export type TestRunOptions = {
   /** The test's file, POSIX and relative to `rootDir`. */
   file: string
   rootDir: string
-  location: SourceLocation
   timeouts: Timeouts
   /** The apps the parent opened for the test, from the `run` message: its declared apps, or its default app. */
   apps: readonly string[]
@@ -85,6 +83,21 @@ export type DialogAnswering = {
   readonly label: string
   readonly location: SourceLocation | undefined
   readonly acted: Promise<void>
+}
+
+/**
+ * A check of an app's page, as the test asked for it: the matcher and its arguments, the element it was called on, absent
+ * for a check of the page, its time, where the test sent it from, and whether the test asked for `expect.soft`.
+ */
+export type CheckAsking = {
+  readonly app: string
+  readonly check: CheckRecord
+  readonly locator?: LocatorRecipe | undefined
+  readonly timeoutMs: number
+  readonly location: SourceLocation | undefined
+  /** The step the test was in when it called `expect()`. */
+  readonly stepId: string | undefined
+  readonly soft: boolean
 }
 
 /** A change to an app's routes, as the test asked for it: the app, the call as the test wrote it, and where it was sent from. */
@@ -141,6 +154,7 @@ export class TestRun {
   readonly #failures: Failure[] = []
   readonly #answers = new Map<number, (result: CommandResult) => void>()
   readonly #evaluations = new Map<number, (answer: EvaluationAnswer) => void>()
+  readonly #checks = new Map<number, (answer: CheckAnswer) => void>()
   readonly #inboxReads = new Map<number, (answer: InboxAnswer) => void>()
   // Waits for dialogs and popups and answers to dialogs, by id; a wait is answered more than once, armed then opened.
   readonly #pageWaits = new Map<number, (answer: DialogAnswer | PopupAnswer) => void>()
@@ -546,6 +560,41 @@ export class TestRun {
     return id
   }
 
+  /**
+   * Asks the parent to check an app's page. The parent looks, judges each look and looks again until the check passes or
+   * its time runs out, writes the assertion itself, and answers how it ended; this process never sees a verdict it could
+   * change. Ids share the command counter, so an answer meant for an earlier test never reaches a later one. A test that
+   * has ended asks nothing, and gets the refusal.
+   */
+  requestCheck({ app, check, locator, timeoutMs, location, stepId, soft }: CheckAsking): Promise<CheckAnswer> {
+    const refusal = this.#refusal()
+    if (refusal !== undefined) return Promise.resolve({ ok: false, failure: refusal.failure })
+    const id = this.#options.nextCommandId()
+    const { promise, resolve } = Promise.withResolvers<CheckAnswer>()
+    this.#checks.set(id, resolve)
+    this.#options.send({
+      type: 'check',
+      testId: this.testId,
+      attemptId: this.attemptId,
+      id,
+      app,
+      check,
+      ...(locator === undefined ? {} : { locator }),
+      timeoutMs,
+      ...(soft ? { soft: true as const } : {}),
+      ...(location === undefined ? {} : { location }),
+      ...(stepId === undefined ? {} : { stepId }),
+    })
+    return promise
+  }
+
+  resolveCheck(id: number, answer: CheckAnswer): void {
+    const resolve = this.#checks.get(id)
+    if (resolve === undefined) return
+    this.#checks.delete(id)
+    resolve(answer)
+  }
+
   resolveEvaluation(id: number, answer: EvaluationAnswer): void {
     const resolve = this.#evaluations.get(id)
     if (resolve === undefined) return
@@ -611,47 +660,6 @@ export class TestRun {
     const work = { label, location }
     const operation: Operation<void> = this.#track('assertion', work, () => this.#startAssertion(operation, work, check, app))
     return operation
-  }
-
-  /**
-   * Reads an app's page once for an assertion. With `after`, the page first waits for its next change, or `after.waitMs`.
-   * The look is marked as a check's, so the parent knows an assertion will report on it.
-   */
-  observe(app: string, locator: LocatorRecipe, timeoutMs: number, location: SourceLocation | undefined, after?: ObserveAfter): Promise<CommandResult> {
-    const refusal = this.#refusal()
-    if (refusal !== undefined) return Promise.resolve({ ok: false, failure: refusal.failure })
-    return this.#send(app, { kind: 'observe', locator, ...(after === undefined ? {} : { after }), check: true }, { timeoutMs, location })
-  }
-
-  /**
-   * Reads an app's page once for an assertion: its address and title. With `after`, the page first waits for its next
-   * change. The look is marked as a check's, as `observe` marks its own.
-   */
-  observePage(app: string, timeoutMs: number, location: SourceLocation | undefined, after?: ObserveAfter): Promise<CommandResult> {
-    const refusal = this.#refusal()
-    if (refusal !== undefined) return Promise.resolve({ ok: false, failure: refusal.failure })
-    return this.#send(app, { kind: 'observePage', ...(after === undefined ? {} : { after }), check: true }, { timeoutMs, location })
-  }
-
-  /**
-   * Measures an app's page once for a layout assertion: the elements `request` names, and their words when it asks. With
-   * `after`, the page first waits for its next change. The look is marked as a check's, as `observe` marks its own.
-   */
-  observeLayout(app: string, request: LayoutRequest, timeoutMs: number, location: SourceLocation | undefined, after?: ObserveAfter): Promise<CommandResult> {
-    const refusal = this.#refusal()
-    if (refusal !== undefined) return Promise.resolve({ ok: false, failure: refusal.failure })
-    return this.#send(app, { kind: 'observeLayout', ...request, ...(after === undefined ? {} : { after }), check: true }, { timeoutMs, location })
-  }
-
-  /**
-   * Takes a picture of an app's page, or of one element, for a screenshot assertion, and learns its size and how it
-   * stands against its baseline; the pixels stay with the parent. `previous` names the look before it in the same check,
-   * whose picture this one must match to have settled. The look is marked as a check's, as `observe` marks its own.
-   */
-  observeScreenshot(app: string, request: ScreenshotRequest, previous: string | undefined, timeoutMs: number, location: SourceLocation | undefined): Promise<CommandResult> {
-    const refusal = this.#refusal()
-    if (refusal !== undefined) return Promise.resolve({ ok: false, failure: refusal.failure })
-    return this.#send(app, { kind: 'observeScreenshot', ...request, ...(previous === undefined ? {} : { previous }), check: true }, { timeoutMs, location })
   }
 
   /**
@@ -864,15 +872,13 @@ export class TestRun {
     return this.fail({ ...failure('concurrent_commands', message, next.location), details })
   }
 
+  // A test that made no check is not failed here: the runner counts the checks it judged and decides whether a pass
+  // proved anything, so this process's word that it passed is never the last one.
   #finish(aborted: boolean): Verdict {
     const durationMs = elapsedMs(this.#startedAt, this.time.now)
     const assertionCount = this.#assertionCount
-    const problems = [...this.#failures]
-    if (!aborted && problems.length === 0 && assertionCount === 0) {
-      problems.push(failure('no_assertions', 'The test made no assertions. Check the outcome with expect().', this.#options.location))
-    }
     this.#state = 'finished'
-    const [first, ...rest] = problems
+    const [first, ...rest] = this.#failures
     if (first !== undefined) return { status: 'failed', failure: withAlso(first, rest), assertionCount, durationMs }
     return { status: aborted ? 'failed' : 'passed', assertionCount, durationMs }
   }

@@ -6,6 +6,7 @@ import { diagnosticsLocation, diagnosticsTotals } from '../diagnostics/report.ts
 import { evaluationWarnings } from '../evaluation/report.ts'
 import { formatLine } from '../protocol/location.ts'
 import { describeLocator } from '../protocol/locator.ts'
+import { countWarned, testWarning, warnedTestsNote } from '../protocol/warnings.ts'
 import { formatInspectCommand } from './commands.ts'
 import {
   callLocator,
@@ -74,7 +75,7 @@ function renderAgentReport(result: RunResult, record: RunRecord, runFolder: stri
   const cards = failureCards(result, { record, runFolder, targets })
   const narrowed = result.narrowed === undefined ? [] : [`warning: ${describeNarrowed(result.narrowed)}`]
   const baselines = result.baselinesWritten === undefined ? [] : [`baselines: ${describeBaselinesWritten(result.baselinesWritten)}`]
-  const lines = [firstLine(result, targets), ...narrowed, ...baselines, ...runFailureLines(result), ...diagnosticsLines(result, runFolder), ...evidenceLines(result)]
+  const lines = [firstLine(result, targets), ...warnedLine(result), ...narrowed, ...baselines, ...runFailureLines(result), ...diagnosticsLines(result, runFolder), ...evidenceLines(result)]
   for (const card of cards) lines.push(...cardLines(card))
   for (const test of result.files.flatMap((file) => file.tests)) if (test.status === 'passed') lines.push(...warningLines(test))
   for (const test of testsNotRun(result)) lines.push(...notRunLines(test, notRunReason(result, test), targets))
@@ -98,7 +99,8 @@ function evidenceLines(result: RunResult): string[] {
 function firstLine(result: RunResult, targets: RunTargets): string {
   const total = totalTests(result.counts)
   const across = acrossTargets(targetSummaries(result, targets).length)
-  const counted = total === 0 ? 'no tests ran' : `${countParts(result.counts).join(', ')} (${total})${across}`
+  const warned = countWarned(result.files.flatMap((file) => file.tests))
+  const counted = total === 0 ? 'no tests ran' : `${countParts(result.counts, warned).join(', ')} (${total})${across}`
   const notes = runNotes(result).map((note) => `, ${note}`)
   return `retest: ${counted} in ${formatDuration(result.durationMs)}, exit ${result.exitCode}${notes.join('')}`
 }
@@ -162,9 +164,18 @@ function hostCheckLines(check: FailedHostCheck): string[] {
   return lines
 }
 
-// A passing test's advisory AI checks that did not pass, one line each under the test.
+// How many tests passed with a warning, said once near the top, before each is listed with its warning.
+function warnedLine(result: RunResult): string[] {
+  const warned = countWarned(result.files.flatMap((file) => file.tests))
+  if (warned === 0) return []
+  return [`warning: ${warned === 1 ? '1 test passed with a warning.' : `${warned} tests passed with a warning.`} ${warnedTestsNote}`]
+}
+
+// A passing test's warnings, one line each under the test: its rule's warning, line by line, then its advisory AI checks
+// that did not pass.
 function warningLines(test: TestResult): string[] {
-  const warnings = evaluationWarnings(test)
+  const rule = testWarning(test)
+  const warnings = [...(rule === undefined ? [] : messageLines(rule.message)), ...evaluationWarnings(test)]
   if (warnings.length === 0) return []
   return [`warn ${formatLine(test.location)} ${titleWithin(test.name, test.describePath)}`, ...warnings.map((warning) => `  ${warning}`)]
 }

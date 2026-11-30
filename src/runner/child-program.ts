@@ -52,6 +52,8 @@ function receive(message: ParentMessage): void {
       return current?.resolveCommand(message.id, message.result)
     case 'evaluation-result':
       return current?.resolveEvaluation(message.id, message.answer)
+    case 'check-result':
+      return current?.resolveCheck(message.id, message.answer)
     case 'inbox-result':
       return current?.resolveInbox(message.id, message.answer)
     case 'dialog-result':
@@ -112,7 +114,6 @@ async function run({ testId, attemptId, timeouts, apps }: RunMessage): Promise<v
     name: found.test.name,
     file: found.file,
     rootDir: found.rootDir,
-    location: found.test.location,
     timeouts,
     apps,
     send,

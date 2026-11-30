@@ -99,8 +99,9 @@ function pagesOf(browsers: readonly FakeBrowser[]): FakePage[] {
 // without how many times a check looked, which its clock decides.
 const varying = new Set(['runId', 'attemptId', 'sessionId', 'startedAt', 'finishedAt', 'durationMs', 'elapsedMs', 'time', 'capturedAt', 'capturedElapsedMs', 'takenAt', 'waitedMs', 'path', 'sequence', 'rootDir', 'file', 'sha256', 'pid', 'attempts', 'observationId'])
 
+// How many looks a check took in its time varies from run to run, as `attempts` does, and a failure's words say it too.
 function comparable(value: unknown): unknown {
-  return JSON.parse(JSON.stringify(value, (key, each: unknown) => (varying.has(key) ? undefined : each)))
+  return JSON.parse(JSON.stringify(value, (key, each: unknown) => (varying.has(key) ? undefined : typeof each === 'string' ? each.replace(/Looked \d+ times? in/g, 'Looked in') : each)))
 }
 
 function withoutLooks(events: readonly RetestEvent[]): RetestEvent[] {
