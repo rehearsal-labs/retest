@@ -93,6 +93,24 @@ describe('C-048: the options a state matcher takes turn it around, under its own
     assert.equal(judge({ matcher: 'toHaveURL', urlPattern: { ...parts, pathname: '/projects/:id' } }), false)
     assert.equal(pageCheck({ matcher: 'toHaveURL', urlPattern: parts }).expected, "new URLPattern({ pathname: '/Tasks/:id' })")
   })
+
+  test('an address that matches a URLPattern only in another case passes neither way, since its ignoreCase does not cross', () => {
+    const parts = { protocol: '*', username: '*', password: '*', hostname: '*', port: '*', pathname: '/login', search: '*', hash: '*' }
+    const at = (path: string) => ({ url: `http://127.0.0.1:4173${path}`, title: 'Sign in', baseUrl: 'http://127.0.0.1:4173/' })
+    const check = pageCheck({ matcher: 'toHaveURL', urlPattern: parts })
+    const negated = pageCheck({ matcher: 'toHaveURL', urlPattern: parts, not: true })
+    // Review finding 12: a pattern made with { ignoreCase: true } loses it on the way, so on /Login a negated check that
+    // passed would pass only because the option was dropped.
+    assert.deepEqual([check.passes(at('/Login')), negated.passes(at('/Login'))], [false, false])
+    const sentence =
+      "The page is at \"http://127.0.0.1:4173/Login\", which matches new URLPattern({ pathname: '/login' }) only in another case. Retest cannot read whether a URLPattern ignores case, so it judges this address neither way. Pass a RegExp instead, with the i flag to ignore case."
+    assert.equal(negated.mismatch(at('/Login')), sentence)
+    assert.equal(check.mismatch(at('/Login')), sentence)
+    // Where case changes nothing, each is judged as before.
+    assert.deepEqual([check.passes(at('/login')), negated.passes(at('/login'))], [true, false])
+    assert.deepEqual([check.passes(at('/tasks')), negated.passes(at('/tasks'))], [false, true])
+    assert.equal(check.mismatch(at('/tasks')), "The page is at \"http://127.0.0.1:4173/tasks\", expected it to match new URLPattern({ pathname: '/login' }).")
+  })
 })
 
 describe('C-049: matchers that read one more fact of the element', () => {

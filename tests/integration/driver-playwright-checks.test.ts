@@ -147,6 +147,7 @@ const names = {
   alignOne: 'toBeMisaligned needs at least two elements',
   framesInView: 'toBeInViewport cuts a button by every frame it is in, up to the page's viewport',
   frameBelowFold: 'toBeInViewport fails for a button in a frame below the fold',
+  urlPatternCase: 'not.toHaveURL with a URLPattern does not pass on an address that matches it only in another case',
 } as const
 
 const tests = `import { expect, test } from '@rehearsal-labs/retest'
@@ -362,6 +363,12 @@ test(${JSON.stringify(names.framesInView)}, async ({ page }) => {
   await expect(inner.getByRole('button', { name: 'Inner cut' })).not.toBeInViewport()
 })
 
+test(${JSON.stringify(names.urlPatternCase)}, async ({ page }) => {
+  await page.goto('/checks')
+  // The pattern ignores case, which does not cross to the runner, so the address /checks is judged neither way.
+  await expect(page).not.toHaveURL(new URLPattern({ pathname: '/CHECKS' }, { ignoreCase: true }), { timeout: 1000 }) // it fails on purpose, so a short time keeps the run short
+})
+
 test(${JSON.stringify(names.frameBelowFold)}, async ({ page }) => {
   await page.goto('/frames')
   const below = page.frame(page.locator('iframe[title="Below the fold"]'))
@@ -426,6 +433,14 @@ for (const engine of engines) {
     assertFailed(finished, names.refusedMatcher, 'unsupported', /^toHaveRole is not in Retest\. Find the element by its role with getByRole\(\) and check it with toBeVisible\(\)\.$/)
     assertFailed(finished, names.refusedOption, 'unsupported', /^toHaveText\(…, \{ useInnerText \}\) is not in Retest, which reads the element's text nodes\. Leave it out, or read innerText with page\.evaluate\(\) and check it with toBe\(\), a check that does not count as a check of the page \(R2\)\. Raw Playwright access has page\.evaluate\(\): give the test \{ raw: true \} and call page\.raw\(\)\.$/)
     assertFailed(finished, names.predicate, 'usage', /^Refused: R6 runner-judges\ntoHaveURL\(\) takes no function\./)
+    // Review finding 12: Retest's own process judges the page's address on every driver, and a dropped ignoreCase never
+    // lets a negated check pass.
+    assertFailed(
+      finished,
+      names.urlPatternCase,
+      'check_failed',
+      /^The page is at "http:\/\/[^"]+\/checks", which matches new URLPattern\(\{ pathname: '\/CHECKS' \}\) only in another case\. Retest cannot read whether a URLPattern ignores case, so it judges this address neither way\. Pass a RegExp instead, with the i flag to ignore case\. Looked \d+ times? in 1000 ms\.$/,
+    )
 
     if (!onPlaywright) {
       // Retest's own driver reads a label and aria-disabled as Retest 0.5.2 did, and refuses each check that needs a new

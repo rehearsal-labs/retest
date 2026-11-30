@@ -1142,17 +1142,28 @@ function urlPatternRule(pattern: TextPattern, ignoreCase: boolean | undefined): 
 }
 
 // `toHaveURL(new URLPattern(…))`, as Playwright's: the pattern tests the page's whole address, part by part (C-048).
+// A URLPattern's `ignoreCase` does not cross, since nothing reads it back from a pattern, so the parts are tested as
+// written and in any case: an address that matches only in any case is one the dropped option would decide, and passes
+// neither way, so no check, negated or not, passes because the option was lost (review finding 12).
 function urlPartsRule(parts: UrlPatternParts): PageRule {
   const shown = describeRoutePattern({ urlPattern: parts })
+  const asWritten = (url: string): boolean => new URLPattern(parts).test(url)
+  const otherCase = (url: string): boolean => !asWritten(url) && new URLPattern(parts, { ignoreCase: true }).test(url)
   return {
     expected: shown,
-    comparison: "a URLPattern tested on the page's whole address, part by part",
-    holds: (look) => (look.url === null ? undefined : new URLPattern(parts).test(look.url)),
+    comparison: "a URLPattern tested on the page's whole address, part by part; an address that matches it only in another case is not judged",
+    holds: (look) => (look.url === null || otherCase(look.url) ? undefined : asWritten(look.url)),
     actual: (look) => look.url,
-    unmet: (look) => (look.url === null ? 'The page has no address yet.' : `The page is at ${quoteText(look.url)}, expected it to match ${shown}.`),
+    unmet: (look) => {
+      if (look.url === null) return 'The page has no address yet.'
+      if (otherCase(look.url)) return `The page is at ${quoteText(look.url)}, which matches ${shown} only in another case. ${caseUnknown}`
+      return `The page is at ${quoteText(look.url)}, expected it to match ${shown}.`
+    },
     met: (look) => `The page is at ${quoteText(look.url ?? '')}, which matches ${shown}, expected it not to.`,
   }
 }
+
+const caseUnknown = 'Retest cannot read whether a URLPattern ignores case, so it judges this address neither way. Pass a RegExp instead, with the i flag to ignore case.'
 
 /**
  * Why a URL pattern's parts make no `URLPattern`, or undefined when they do.
