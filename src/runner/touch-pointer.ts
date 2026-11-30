@@ -1,5 +1,6 @@
 import type { BrowserCommand } from '../browser/contract.ts'
 import type { DriverIdentity } from '../driver/capabilities.ts'
+import type { PageCommand } from '../protocol/commands.ts'
 import type { Failure } from '../protocol/failures.ts'
 import { inputDelayCapability, mouseButtonCapability, notSupported } from '../driver/capabilities.ts'
 import { describeCommand } from '../protocol/commands.ts'
@@ -15,7 +16,7 @@ const tapInstead = 'On a touch screen a click is a tap: give this target a scree
  *
  * @example tapRefusal(declaration, { kind: 'click', locator, clickCount: 2 })?.details?.['capability'] // 'doubleClick'
  */
-export function tapRefusal(driver: DriverIdentity, command: BrowserCommand): Failure | undefined {
+export function tapRefusal(driver: DriverIdentity, command: PageCommand | BrowserCommand): Failure | undefined {
   if (command.kind !== 'click') return undefined
   const named = describeCommand(command)
   if (command.method === 'dblclick' || (command.clickCount !== undefined && command.clickCount > 1)) {
