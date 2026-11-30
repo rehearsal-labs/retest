@@ -185,7 +185,6 @@ describe('the commands a native helper sends', () => {
     ['keyboard.dismissFirstRunCard', (handle) => handle.keyboard, 'dismissFirstRunCard', [{ delay: 10 }]],
     ['alert.accept', (handle) => handle.alert, 'accept', ['Allow', { delay: 10 }]],
     ['alert.dismiss', (handle) => handle.alert, 'dismiss', ['Not Now', { delay: 10 }]],
-    ['keyboard.press', (handle) => handle.keyboard, 'press', ['Enter', { delay: 10 }]],
   ]
   for (const [call, on, method, args] of optionRefusals) {
     test(`${call}() with an option other than timeout is refused under its own name before anything is sent`, async () => {
@@ -195,6 +194,14 @@ describe('the commands a native helper sends', () => {
       assert.equal(verdict.failure?.message, `Unknown ${call}() option "delay". Its only option is timeout.`)
     })
   }
+
+  // keyboard.press() takes delay beside its time (C-022); a driver that cannot wait refuses it by name in the parent.
+  test('keyboard.press() with an option it does not take names its options before anything is sent', async () => {
+    const { verdict, run } = await sentBy((handle) => callLoosely(handle.keyboard, 'press', ['Enter', { hold: 10 }]))
+    assert.deepEqual(run.commands, [])
+    assert.equal(verdict.failure?.class, 'usage')
+    assert.equal(verdict.failure?.message, 'Unknown keyboard.press() option "hold". Its options are delay and timeout.')
+  })
 
   // A timeout outside its range: [the call, its owner, the method, the arguments].
   const timeoutRefusals: [string, (handle: AppPage) => unknown, string, readonly unknown[]][] = [

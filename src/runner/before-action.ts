@@ -9,6 +9,7 @@ import { describeOptionChoice, describeOptionChoices } from '../protocol/option-
 import { unreachedFailure, unreachedReasons } from '../protocol/real-input.ts'
 import { shorten } from '../protocol/text.ts'
 import { wordedAnswer } from './rule-facts.ts'
+import { tapOf } from './touch-pointer.ts'
 
 // Lane C2: what the runner does before every action, once for every driver that leaves it the look (SURFACE part 5,
 // "Who does what"). It looks through the driver's own look, the one a check uses, until each element the action names
@@ -147,7 +148,8 @@ async function lookThenSend(page: LookingPage, command: BrowserCommand, timeoutM
  */
 export function toldInput(page: Pick<OwnedPage, 'runnerLooks'>, command: BrowserCommand, touch: boolean): BrowserCommand {
   if (page.runnerLooks !== true || !touch) return command
-  if (command.kind === 'click') return { kind: 'tap', locator: command.locator }
+  // Lane D3: the tap keeps the click's point and the keys it holds (touch-pointer.ts).
+  if (command.kind === 'click') return tapOf(command)
   if (command.kind === 'check' || command.kind === 'uncheck') return { ...command, tap: true }
   return command
 }
@@ -287,10 +289,14 @@ export function actionPhrase(command: PageCommand, touch: boolean): ActionPhrase
     case 'uncheck':
     case 'scroll':
       return command.locator === undefined ? { verb: command.kind, described: `${command.kind} the page` } : on(command.kind, command.locator)
-    case 'press':
-      return command.locator === undefined ? { verb: `press ${shorten(command.key)}`, described: `press ${shorten(command.key)}` } : on(`press ${shorten(command.key)} on`, command.locator)
+    case 'press': {
+      // Lane D3: text typed on the page's keyboard is named by its length, never by its text (C-023).
+      const verb = command.typed !== undefined ? `type ${[...command.key].length} characters` : command.stroke === 'down' ? `hold ${shorten(command.key)} down` : command.stroke === 'up' ? `let ${shorten(command.key)} up` : `press ${shorten(command.key)}`
+      return command.locator === undefined ? { verb, described: verb } : on(`${verb} on`, command.locator)
+    }
     case 'select': {
-      const choices = command.multiple === true ? `[${command.choices.map(describeOptionChoice).join(', ')}]` : describeOptionChoices(command.choices)
+      const method = command.method ?? 'select'
+      const choices = command.multiple === true ? `[${command.choices.map((choice) => describeOptionChoice(choice, method)).join(', ')}]` : describeOptionChoices(command.choices, method)
       return on(`select ${choices} in`, command.locator)
     }
     case 'setInputFiles':

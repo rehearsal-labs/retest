@@ -4,27 +4,32 @@ import type { Failure } from '../../protocol/failures.ts'
 import type { LocatorRecipe } from '../../protocol/locator.ts'
 import type { PageFacts } from '../../protocol/page-facts.ts'
 import type { Schema } from '../../protocol/schema.ts'
-import type { Check, ReadyAbout } from './actions-failures.ts'
+import type { Check } from './actions-failures.ts'
 import type { ActionRead, ReadinessAsk } from './actions-world.ts'
 import type { Call, CallLimits, InputReadingOf } from './call.ts'
 import type { BrowserContext, Locator } from './library.ts'
 import type { GuardRecord, GuardTarget } from './guard.ts'
 import type { Located } from './locators.ts'
+import type { ModifierName } from '../../protocol/keys.ts'
+import type { ElementPoint } from '../../protocol/pointer.ts'
 import type { PageSession } from './session.ts'
 import { randomUUID } from 'node:crypto'
 import { pageFactsOf } from '../../browser/document-facts.ts'
-import { describeLocator } from '../../protocol/locator.ts'
+import { describeLocator, frameLocator } from '../../protocol/locator.ts'
+import { pointerOptionsOf, pointerOptionsProblem } from '../../protocol/pointer.ts'
 import { s } from '../../protocol/schema.ts'
 import { reachAdviceFor } from '../../protocol/real-input.ts'
 import { ruleRefusal } from '../../protocol/rules.ts'
-import { lastFailedCheck, notReady, unfit } from './actions-failures.ts'
+import { lastFailedCheck, notReady, unfit, type Where } from './actions-failures.ts'
 import { labelOf, readInPlaywrightWorld } from './actions-world.ts'
 import { DeadlineReached } from './call.ts'
 import { connectionEnded, failureFromPlaywright, isTimeout } from './errors.ts'
+import { heldKeys, inputActionOf, sendPointer, type PointerCall } from './actions-pointer.ts'
+import { scriptedTypes, setByScript } from './actions-script.ts'
 import { readLook } from './finders.ts'
 import { guardedInput } from './guard.ts'
 import { callLog, InputMayHaveGone } from './input-state.ts'
-import { locate } from './locators.ts'
+import { buildSteps, locate } from './locators.ts'
 import { notSupported } from '../capabilities.ts'
 import { playwrightCapabilities } from './capabilities.ts'
 
@@ -56,9 +61,16 @@ const explainingMs = 250
  * tap in its place (R7, lane C2), so a click is always the mouse's.
  */
 export async function click(session: PageSession, command: Extract<BrowserCommand, { kind: 'click' }>, call: Call): Promise<CommandResult> {
+  // Lane D3: the pointer options and a double click go with it (actions-pointer.ts).
+  const pointer = { action: 'click', options: pointerOptionsOf(command), method: command.method } as const
+  const problem = pointerOptionsProblem(command.method ?? 'click', pointer.options)
+  if (problem !== undefined) return { ok: false, failure: problem }
   const found = await findOne(session, command.locator, call)
   if (!found.ok) return found
-  const failure = await pointerInput(session, call, { action: 'click', locator: found.locator, recipe: command.locator })
+  const hidden = await awaitShownInFrames(session, command.locator, `${command.method ?? 'click'} ${describeLocator(command.locator)}`, call)
+  if (hidden !== undefined) return { ok: false, failure: hidden }
+  const described = command.method === 'dblclick' ? { described: `dblclick ${describeLocator(command.locator)}` } : {}
+  const failure = await pointerInput(session, call, { action: 'click', locator: found.locator, recipe: command.locator, pointer, ...described })
   return failure === undefined ? { ok: true, kind: 'click', page: found.page } : { ok: false, failure }
 }
 
@@ -69,7 +81,9 @@ export async function tap(session: PageSession, command: Extract<BrowserCommand,
   }
   const found = await findOne(session, command.locator, call)
   if (!found.ok) return found
-  const failure = await pointerInput(session, call, { action: 'tap', locator: found.locator, recipe: command.locator })
+  const hidden = await awaitShownInFrames(session, command.locator, `tap ${describeLocator(command.locator)}`, call)
+  if (hidden !== undefined) return { ok: false, failure: hidden }
+  const failure = await pointerInput(session, call, { action: 'tap', locator: found.locator, recipe: command.locator, pointer: { action: 'tap', options: pointerOptionsOf(command) } })
   return failure === undefined ? { ok: true, kind: 'tap', page: found.page } : { ok: false, failure }
 }
 
@@ -77,16 +91,18 @@ export async function tap(session: PageSession, command: Extract<BrowserCommand,
 export async function hover(session: PageSession, command: Extract<BrowserCommand, { kind: 'hover' }>, call: Call): Promise<CommandResult> {
   const found = await findOne(session, command.locator, call)
   if (!found.ok) return found
-  const failure = await pointerInput(session, call, { action: 'hover', locator: found.locator, recipe: command.locator })
+  const hidden = await awaitShownInFrames(session, command.locator, `hover ${describeLocator(command.locator)}`, call)
+  if (hidden !== undefined) return { ok: false, failure: hidden }
+  const failure = await pointerInput(session, call, { action: 'hover', locator: found.locator, recipe: command.locator, pointer: { action: 'hover', options: pointerOptionsOf(command) } })
   return failure === undefined ? { ok: true, kind: 'hover', page: found.page } : { ok: false, failure }
 }
 
 const unfitSchema = s.object({
   status: s.literal('unsupported'),
-  reason: s.enum(['field', 'multiline', 'scripted', 'checkable', 'radio', 'select', 'multiple', 'unreachable']),
+  reason: s.enum(['field', 'checkable', 'radio', 'select', 'multiple', 'unreachable']),
   element: s.string(),
 })
-const fitFillSchema = s.union([s.object({ status: s.literal('ok') }), unfitSchema])
+const fitFillSchema = s.union([s.object({ status: s.literal('ok') }), s.object({ status: s.literal('script'), type: s.enum(scriptedTypes) }), unfitSchema])
 
 const selectTextSchema = s.object({ selected: s.boolean(), focus: s.optional(s.nullable(s.string())) })
 
@@ -102,15 +118,17 @@ function focusLost(action: string, focus: string | null): Failure {
  * a person type into, or an input of a text kind, holding one line, and visible, enabled, editable and uncovered (R7);
  * Playwright's own fill checks no cover. Retest focuses it, and once the page's own listeners of that focus have run,
  * checks that it kept the focus and selects its whole text, so the text replaces it whatever the page did to the caret.
- * Then the text goes in through Playwright's keyboard, or Delete for an empty value. A date, time, range or colour
- * field, which Playwright sets by script, is refused by name until the step's record can say "set by script".
+ * Then the text goes in through Playwright's keyboard, or Delete for an empty value. A line break in a one-line field
+ * goes in as the browser takes it. A date, time, range or colour field is set by script (actions-script.ts).
  */
 export async function fill(session: PageSession, command: ResolvedFill, call: Call): Promise<CommandResult> {
-  const found = await findOneAndRead(session, command.locator, call, { read: 'fit-fill', multiline: /[\n\r]/.test(command.value) }, fitFillSchema)
+  const found = await findOneAndRead(session, command.locator, call, { read: 'fit-fill' }, fitFillSchema)
   if (!found.ok) return found
   const action = `fill ${describeLocator(command.locator)}`
   const fit = found.read
   if (fit.status === 'unsupported') return { ok: false, failure: unfit(action, 'fill', fit, playwrightCapabilities(session.engine)) }
+  // Lane D3 (C-014): R7's named exception, set by script and read back.
+  if (fit.status === 'script') return setByScript(session, command, { located: found.locator, type: fit.type, page: found.page }, call)
   const ready = await awaitReady(session, found.locator, action, { enabled: true, editable: true, hit: true, focus: true }, call)
   if (!ready.ok) return ready
   // The field is selected whole just before the text goes. A field that gave the keyboard focus up once Retest focused
@@ -144,10 +162,17 @@ export async function check(session: PageSession, command: Extract<BrowserComman
   if (fit.status === 'unsupported') return { ok: false, failure: unfit(action, kind, fit, playwrightCapabilities(session.engine)) }
   if (fit.status === 'unchanged') return { ok: true, kind, changed: false, page: found.page }
   const via = fit.via
+  if (via === undefined) {
+    const hidden = await awaitShownInFrames(session, command.locator, action, call)
+    if (hidden !== undefined) return { ok: false, failure: hidden }
+  }
   // R7: the runner tells a tick on a touch screen to tap (lane C2).
   const touch = command.tap === true
   const clicked = via === 'label' ? labelOf(found.locator) : found.locator
-  const failure = await pointerInput(session, call, { action: touch ? 'tap' : 'click', locator: clicked, recipe: command.locator, described: action })
+  // Lane D3: a point of the control; a hidden control is clicked through its label, where that point means nothing.
+  if (via === 'label' && command.position !== undefined) return { ok: false, failure: notSupported(playwrightCapabilities(session.engine), { capability: 'clickAt', cannot: `${action} at a point: it is a hidden control, which Retest clicks through its label`, instead: 'Leave out position, or click the label at a point of its own.' }) }
+  const pointed = { action: touch ? 'tap' : 'click', options: pointerOptionsOf(command) } as const
+  const failure = await pointerInput(session, call, { action: touch ? 'tap' : 'click', locator: clicked, recipe: command.locator, described: action, pointer: pointed })
   if (failure !== undefined) return { ok: false, failure }
   const stayed = await awaitChecked(found.locator, wanted, call)
   if (stayed !== undefined) {
@@ -250,6 +275,32 @@ function staleFrame(recipe: LocatorRecipe, ambiguous: Failure): Failure {
   return { class: 'not_actionable', message, details: { stale: true, frame: ambiguous.details?.['frame'] ?? null, count: ambiguous.details?.['count'] ?? null, inputSent: false } }
 }
 
+/**
+ * Waits, within the call's time, until a look reads the element as shown, for an element inside a frame, and gives the
+ * failure of one still hidden once the time is up, having sent nothing. A frame the page hides hides what is inside it,
+ * which the frame's own document cannot tell Playwright's wait; the look knows the frames on its way (lane B1). An
+ * element of the page's own document goes on at once, to Playwright's own wait.
+ */
+async function awaitShownInFrames(session: PageSession, recipe: LocatorRecipe, action: string, call: Call): Promise<Failure | undefined> {
+  if ((recipe.frame ?? []).length === 0) return undefined
+  const located = locate(session.page, recipe)
+  if (!located.ok) return located.failure
+  for (let attempt = 0; ; attempt += 1) {
+    const finalLook = call.deadline.reached
+    let read: Awaited<ReturnType<typeof readLook>>
+    try {
+      read = await readLook(session, located, recipe, call)
+    } catch (error) {
+      if (error instanceof DeadlineReached) return notReady(action, 'visible', null, call.deadline.budgetMs)
+      throw error
+    }
+    if (!read.ok) return read.failure
+    if (read.look.observation.visible !== false) return undefined
+    if (finalLook) return notReady(action, 'visible', null, call.deadline.budgetMs)
+    await call.pause(Math.min(firstPauseMs * 2 ** attempt, longestPauseMs))
+  }
+}
+
 /** A pointer input: the Playwright action, the element it goes to, and how the failure names the command. */
 type PointerInput = {
   readonly action: 'click' | 'tap' | 'hover'
@@ -257,18 +308,62 @@ type PointerInput = {
   readonly recipe: LocatorRecipe
   /** The command as failures name it, when it is not the action itself, as "check getByLabel('Agree')". */
   readonly described?: string
+  /** Lane D3: the pointer options the action goes with, and a double click written as `dblclick()`. */
+  readonly pointer?: PointerCall
 }
 
 /**
  * Sends one click, tap or hover through the guard to Playwright, and gives the failure, or undefined when it went. The
  * guard tries a press another element took again itself, inside the call's time (lane B6), so nothing here does.
  */
-export async function pointerInput(session: PageSession, call: Call, { action, locator, recipe, described }: PointerInput): Promise<Failure | undefined> {
+export async function pointerInput(session: PageSession, call: Call, { action, locator, recipe, described, pointer }: PointerInput): Promise<Failure | undefined> {
   const own = `${action} ${describeLocator(recipe)}`
   const named = described ?? own
+  const zoomed = action === 'tap' && session.engine === 'webkit' ? await zoomedTap(session, call, named) : undefined
+  if (zoomed !== undefined) return zoomed
   const renamed: readonly (readonly [string, string])[] = named === own ? [] : [[own, named]]
-  const sent = await deliver(session, call, { recipe, locator, action }, action, (limits) => (action === 'click' ? locator.click(limits) : action === 'tap' ? locator.tap(limits) : locator.hover(limits)))
-  return sentFailure(session, call, sent, { action: named, located: locator, renamed })
+  const sending: PointerCall = pointer ?? { action, options: {} }
+  const held = heldKeys(sending.options)
+  const target = held.length === 0 ? { recipe, locator, action } : { recipe, locator, action, heldKeys: held }
+  const sent = await deliver(session, call, target, inputActionOf(sending), (limits) => sendPointer(locator, sending, limits))
+  const failure = await sentFailure(session, call, sent, { action: named, located: locator, renamed, at: sending.options.position })
+  if (failure === undefined) return undefined
+  return mayStillHold(await coverOverFrame(session, recipe, named, failure), sending.options.modifiers ?? [])
+}
+
+// Playwright's WebKit touches the screen at the element's place on the page as if it were not zoomed, so on a page zoomed
+// out to fit a phone's screen, as one with no viewport tag is, the touch lands elsewhere and its wait runs out (measured
+// on 1.65.1). Such a tap is refused before any input; a page at its own size takes it.
+async function zoomedTap(session: PageSession, call: Call, action: string): Promise<Failure | undefined> {
+  const view = await readPageView(session, call).catch(() => undefined)
+  if (view === undefined || Math.abs(view.scale - 1) < 0.01) return undefined
+  return notSupported(playwrightCapabilities(session.engine), {
+    capability: 'tap',
+    cannot: `${action} on a page zoomed to ${Math.round(view.scale * 100)}%, where Playwright's WebKit touches the screen at the element's place on the page unzoomed`,
+    instead: 'Give the page a viewport tag with width=device-width, give this WebKit target a screen with isMobile false, or run it on Chromium.',
+  })
+}
+
+// A cover the page puts over a frame is no element of the frame's own document, where Playwright's wait and the read
+// that names a cover both look, so a failure in a frame that found no cover asks again at the frame's element in the
+// page, and names the page's element on top of it.
+async function coverOverFrame(session: PageSession, recipe: LocatorRecipe, action: string, failure: Failure): Promise<Failure> {
+  const [outer] = recipe.frame ?? []
+  const waitedMs = failure.details?.['waitedMs']
+  if (outer === undefined || failure.details?.['check'] !== 'hit-target' || failure.details['covering'] !== null || typeof waitedMs !== 'number') return failure
+  const covering = await coveringOf(buildSteps(session.page, frameLocator(outer, recipe)).locator)
+  return covering === null ? failure : notReady(action, 'hit-target', covering, waitedMs)
+}
+
+// Lane D3: Playwright presses a click's modifiers before its press and lets them go after it. A call cut once input may
+// have gone, an unknown outcome or a time that ran out after the hand-over, may have been cut between the two, leaving
+// the keys down on Playwright's keyboard for the page's next action. Retest sends no release, which would be more input;
+// the failure names the keys.
+function mayStillHold(failure: Failure, modifiers: readonly ModifierName[]): Failure {
+  const cut = failure.class === 'outcome_unknown' || (failure.class === 'timeout' && failure.details?.['inputSent'] === true)
+  if (!cut || modifiers.length === 0) return failure
+  const keys = modifiers.length === 1 ? (modifiers[0] ?? '') : `${modifiers.slice(0, -1).join(', ')} and ${modifiers.at(-1) ?? ''}`
+  return { ...failure, message: `${failure.message} ${keys} may still be held down on the page's keyboard.`, details: { ...failure.details, mayBeHeld: modifiers.join(' ') } }
 }
 
 /** How one input went: done, refused by the guard with the command's failure, or thrown by Playwright. */
@@ -348,17 +443,17 @@ function watchLoss(session: PageSession): { sending<T>(send: (limits: CallLimits
  * How a failure names what went: the command as failures name it, and the element it went to. `renamed` holds each
  * phrase the guard names the command by, with the command's own, as "the key on X" and "Enter on X".
  */
-export type Sending = { readonly action: string; readonly located: Locator | undefined; readonly renamed?: readonly (readonly [string, string])[] }
+export type Sending = { readonly action: string; readonly located: Locator | undefined; readonly renamed?: readonly (readonly [string, string])[]; readonly at?: ElementPoint | undefined }
 
 /**
  * The failure of one input, or undefined when it went: the guard's refusal, in the command's own words, then a lost
  * page, then a check Playwright's wait gave up on before any input, named as Retest names it, then whatever else
  * Playwright said.
  */
-export async function sentFailure<T>(session: PageSession, call: Call, sent: Delivered<T>, { action, located, renamed }: Sending): Promise<Failure | undefined> {
+export async function sentFailure<T>(session: PageSession, call: Call, sent: Delivered<T>, { action, located, renamed, at }: Sending): Promise<Failure | undefined> {
   if (sent.ok) return undefined
   if ('failure' in sent) return renamed === undefined ? sent.failure : { ...sent.failure, message: renamed.reduce((message, [said, own]) => message.replaceAll(said, own), sent.failure.message) }
-  return thrownFailure(session, call, sent.error, action, located)
+  return thrownFailure(session, call, sent.error, action, located, { at })
 }
 
 /**
@@ -366,15 +461,15 @@ export async function sentFailure<T>(session: PageSession, call: Call, sent: Del
  * wait gave up on before any input fails as Retest's own drivers fail it, naming the check, and the element at its
  * centre when another covers it.
  */
-export async function thrownFailure(session: PageSession, call: Call, error: unknown, action: string, located: Locator | undefined, subject?: { readonly role: 'source' | 'target'; readonly named: string }): Promise<Failure> {
+export async function thrownFailure(session: PageSession, call: Call, error: unknown, action: string, located: Locator | undefined, where: Where = {}): Promise<Failure> {
   const lost = session.lost()
   if (lost !== undefined) return connectionEnded(action, call.inputSent, lost)
   const timeoutMs = call.deadline.budgetMs
   if (isTimeout(error) && !call.inputSent && call.signal?.aborted !== true) {
     const failed = lastFailedCheck(callLog(error))
     if (failed !== undefined) {
-      const covering = failed === 'hit-target' && located !== undefined ? await coveringOf(located) : null
-      return notReady(action, failed, covering, timeoutMs, subject === undefined ? {} : { subject })
+      const covering = failed === 'hit-target' && located !== undefined ? await coveringOf(located, where.at) : null
+      return notReady(action, failed, covering, timeoutMs, where)
     }
   }
   return failureFromPlaywright(error, { command: action, timeoutMs, inputSent: call.inputSent, lost, signal: call.signal })
@@ -390,10 +485,10 @@ type ReadinessAnswer = { readonly ok: true; readonly point: { readonly x: number
 
 /**
  * Reads until the element passes every check `ask` names, or the time runs out, and fails then with the check it last
- * failed. These are Retest's own checks, for what Playwright's wait does not check before this action. `about` says
+ * failed. These are Retest's own checks, for what Playwright's wait does not check before this action. `where` says
  * which end of a drag the element is, and whether the input is a key (R7).
  */
-export async function awaitReady(session: PageSession, locator: Locator, action: string, ask: ReadinessAsk, call: Call, about: ReadyAbout = {}): Promise<{ readonly ok: true; readonly point: { readonly x: number; readonly y: number } | null; readonly scale: number } | { readonly ok: false; readonly failure: Failure }> {
+export async function awaitReady(session: PageSession, locator: Locator, action: string, ask: ReadinessAsk, call: Call, where: Where = {}): Promise<{ readonly ok: true; readonly point: { readonly x: number; readonly y: number } | null; readonly scale: number } | { readonly ok: false; readonly failure: Failure }> {
   let last: ReadinessAnswer | undefined
   for (let attempt = 0; ; attempt += 1) {
     const finalRead = call.deadline.reached
@@ -407,16 +502,20 @@ export async function awaitReady(session: PageSession, locator: Locator, action:
     if (finalRead) {
       const check = last === undefined || last.ok ? 'attached' : last.check
       const covering = last === undefined || last.ok ? null : last.covering
-      return { ok: false, failure: notReady(action, check, covering, call.deadline.budgetMs, about) }
+      return { ok: false, failure: notReady(action, check, covering, call.deadline.budgetMs, where) }
     }
     await call.pause(Math.min(firstPauseMs * 2 ** attempt, longestPauseMs))
   }
 }
 
-/** The element at the centre of one Playwright's wait found covered, read once its time is up, or null. */
-export async function coveringOf(locator: Locator): Promise<string | null> {
+/**
+ * The element at the centre of one Playwright's wait found covered, or at the point of it the test named (lane D3),
+ * read once its time is up, or null.
+ */
+export async function coveringOf(locator: Locator, at?: ElementPoint): Promise<string | null> {
   try {
-    const read = await readInPlaywrightWorld({ locator }, { read: 'ready', ask: { enabled: false, editable: false, hit: true, focus: false } }, readinessSchema, explainingMs)
+    const ask = { enabled: false, editable: false, hit: true, focus: false, ...(at === undefined ? {} : { at }) }
+    const read = await readInPlaywrightWorld({ locator }, { read: 'ready', ask }, readinessSchema, explainingMs)
     return read.ok ? null : read.covering
   } catch {
     return null
@@ -447,7 +546,7 @@ export async function readOrNothing<T>(locator: Locator, request: ActionRead, sc
  * A read of the one element `locator` finds, read again after a pause while the page gives no answer, as when its
  * document's world is made anew as it reads, until the time runs out. Undefined once the time is up with no answer.
  */
-async function readAnswered<T>(locator: Locator, request: ActionRead, schema: Schema<T>, call: Call): Promise<T | undefined> {
+export async function readAnswered<T>(locator: Locator, request: ActionRead, schema: Schema<T>, call: Call): Promise<T | undefined> {
   for (let attempt = 0; ; attempt += 1) {
     const finalRead = call.deadline.reached
     const read = await readOrNothing(locator, request, schema, call)

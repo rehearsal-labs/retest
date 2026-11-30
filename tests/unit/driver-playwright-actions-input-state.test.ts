@@ -1,7 +1,8 @@
 import type { InputAction } from '../../src/driver/playwright/input-state.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { lastFailedCheck } from '../../src/driver/playwright/actions-failures.ts'
+import { lastFailedCheck, mobileWheel } from '../../src/driver/playwright/actions-failures.ts'
+import { playwrightCapabilities } from '../../src/driver/playwright/capabilities.ts'
 import { callLog, inputAfterFailure, readInputState } from '../../src/driver/playwright/input-state.ts'
 
 // How far an action's input got, read from the call log Playwright 1.65.1 attaches to its errors, by the rule probe A2
@@ -89,7 +90,7 @@ test('a log line the rule does not know, as a later release would word one, read
 })
 
 test('a failure with no call log never ran in Playwright, and one of no named action counts as unknown', () => {
-  const actions: readonly InputAction[] = ['click', 'dblclick', 'hover', 'tap', 'check', 'dragTo', 'press', 'fill', 'setInputFiles']
+  const actions = ['click', 'dblclick', 'hover', 'tap', 'check', 'dragTo', 'press', 'fill', 'setInputFiles'] as const satisfies readonly InputAction[]
   for (const action of actions) assert.equal(inputAfterFailure(new Error('locator.click: Target closed'), action), 'not_sent', action)
   assert.equal(inputAfterFailure(new Error('keyboard.press: Target crashed')), 'unknown')
 })
@@ -112,4 +113,31 @@ test('each check Playwright names in its log is the check Retest names, the last
   for (const [line, check] of cases) assert.equal(lastFailedCheck(['attempting click action', line]), check, line)
   assert.equal(lastFailedCheck(['element is not visible', 'element is not stable']), 'stable')
   assert.equal(lastFailedCheck(['attempting click action', 'performing click action']), undefined)
+})
+
+test("Playwright's WebKit refusing the wheel on a page laid out as a phone is the one error for scroll, in the words of release 1.65.1", () => {
+  const webkit = playwrightCapabilities('webkit')
+  assert.deepEqual(mobileWheel('Mouse wheel is not supported in mobile WebKit', "scroll getByTestId('terms')", webkit, true), {
+    class: 'unsupported',
+    message: "Not supported: scroll\nThe Playwright driver on WebKit cannot scroll getByTestId('terms') with the mouse wheel on a page laid out as a phone, which Playwright does not support on WebKit.\nScroll with keys there, give this WebKit target a screen with isMobile false, or run it on Chromium.",
+    // The mouse moved onto the element before the wheel was refused, so the call says it sent input.
+    details: { capability: 'scroll', driver: 'playwright', drives: 'webkit', inputSent: true },
+  })
+  assert.equal(mobileWheel('Target page, context or browser has been closed', "scroll getByTestId('terms')", webkit, true), undefined)
+})
+
+test('a pointer action that holds keys presses them after "done scrolling", so a log that stops there is unknown (lane D3)', () => {
+  const checks = [...resolved, '  - attempting click action', '    - waiting for element to be visible, enabled and stable', '    - element is visible, enabled and stable', '    - scrolling into view if needed']
+  const atKeys = playwrightError('locator.click: Timeout 1500ms exceeded.', [...checks, '    - done scrolling'], 'TimeoutError')
+  const holding: InputAction = { action: 'click', holding: ['Shift'] }
+  // Without the keys nothing goes between that line and "performing click action"; with them, the keys do.
+  assert.equal(inputAfterFailure(atKeys, 'click'), 'not_sent')
+  assert.deepEqual(readInputState(holding, atKeys), { state: 'unknown', reason: 'the call log stops at "done scrolling", after which Playwright presses Shift' })
+  // A log that stops earlier, or one that went on to the cover's line and a retry, sent no key; one past "performing" reads as its action does.
+  const waiting = playwrightError('locator.click: Timeout 1500ms exceeded.', checks, 'TimeoutError')
+  assert.equal(inputAfterFailure(waiting, holding), 'not_sent')
+  const covered = playwrightError('locator.dblclick: Timeout 1500ms exceeded.', [...checks, '    - done scrolling', '    - <div class="overlay"></div> intercepts pointer events', '  - retrying dblclick action'], 'TimeoutError')
+  assert.equal(inputAfterFailure(covered, { action: 'dblclick', holding: ['Control', 'Meta'] }), 'not_sent')
+  const pressed = playwrightError('locator.dblclick: Timeout 1500ms exceeded.', [...checks, '    - done scrolling', '    - performing dblclick action'], 'TimeoutError')
+  assert.deepEqual(readInputState({ action: 'dblclick', holding: ['Alt'] }, pressed), { state: 'unknown', reason: '"performing dblclick action" with no "done" after it' })
 })

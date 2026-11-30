@@ -84,7 +84,7 @@ export async function dragTo(session: PageSession, command: Extract<BrowserComma
   // A drag the time cut short between its press and its drop was let go with nothing dropped; what the page made of its
   // moves cannot be told.
   if (progress.pressing && call.inputSent && isTimeout(error) && session.lost() === undefined) return { ok: false, failure: cutShort(action, letGone, heard.dragStarted ? 'drag-events' : told) }
-  const failure = await thrownFailure(session, call, error, action, from.locator, { role: 'source', named: source })
+  const failure = await thrownFailure(session, call, error, action, from.locator, { subject: { role: 'source', named: source } })
   return { ok: false, failure: call.inputSent ? { ...failure, details: { ...failure.details, through: settled, inputSent: true } } : failure }
 }
 

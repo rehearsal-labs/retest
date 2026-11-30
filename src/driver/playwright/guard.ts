@@ -11,14 +11,19 @@ import type { PageSession } from './session.ts'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { pageFactsOf } from '../../browser/document-facts.ts'
 import { originRefusal } from '../../browser/origin-refusal.ts'
-import { describeLocator } from '../../protocol/locator.ts'
+import { describeLocator, frameLocator } from '../../protocol/locator.ts'
 import { parse, s } from '../../protocol/schema.ts'
 import { secretPlaceholder } from '../../protocol/secret.ts'
 import { coveredAdvice, reachAdviceFor } from '../../protocol/real-input.ts'
 import { ruleRefusal } from '../../protocol/rules.ts'
+import { lastFailedCheck, notReady } from './actions-failures.ts'
+import { isTimeout } from './errors.ts'
 import { frameScope } from './finders.ts'
+import { frameNavigationsOf } from './finders-look.ts'
 import { guardFinderSource, guardInitSource } from './guard-source.ts'
+import { callLog } from './input-state.ts'
 import { loadPlaywright } from './library.ts'
+import { buildSteps } from './locators.ts'
 
 // THE ENTRY FOR EVERY LANE THAT SENDS INPUT (R7). Call this in place of handing the input to Playwright yourself, once
 // the look before the action found exactly one match:
@@ -62,6 +67,13 @@ export type GuardTarget = {
   readonly reportChoice?: string
   /** For a drag: the element it drops on, whose release, or HTML drop, must land on it (lane B2). */
   readonly dropTarget?: Locator
+  /**
+   * For a pointer action that holds modifiers (lane D3): the names of the keys it presses and releases around its press,
+   * which the guard lets through to whatever holds the focus.
+   */
+  readonly heldKeys?: readonly string[]
+  /** For a key let up alone, as `keyboard.up()` lets it (lane D3): the guard judges the key by its keyup. */
+  readonly keyEvent?: 'keyup'
   /**
    * For the release that lets a drag go once its time ran out: every release and every drop is stopped, wherever it
    * lands, so the page hears no drop (review of phase B, finding 4).
@@ -186,9 +198,18 @@ export function installGuard(context: BrowserContext, straysPass = false): Promi
 }
 
 async function install(context: BrowserContext, straysPass: boolean): Promise<void> {
-  registering ??= register()
-  await registering
+  await registerGuardEngine()
   await context.addInitScript({ content: guardInitSource(names, straysPass) })
+}
+
+/**
+ * Registers the guard's finder with Playwright, once. Playwright gives a context only the engines registered before it
+ * was made, so the launch registers it before any browser starts: a context made while the first page's install was
+ * still registering it would never have it, and every armed input there would fail.
+ */
+export function registerGuardEngine(): Promise<void> {
+  registering ??= register()
+  return registering
 }
 
 async function register(): Promise<void> {
@@ -266,6 +287,8 @@ export type Verdict =
       intercepted: Taken | null
       partial: Taken | null
       leaving: string | null
+      /** The address of a navigation to another document the page began while armed, which no listener prevented. */
+      navigated: string | null
       erased: number
       focus: string
       strays: Strays
@@ -323,6 +346,7 @@ const verdictSchema: Schema<Verdict> = s.discriminatedUnion('status', [
     intercepted: takenShape,
     partial: takenShape,
     leaving: s.nullable(s.string()),
+    navigated: s.nullable(s.string()),
     erased: count(),
     focus: s.string(),
     strays: straysShape,
@@ -361,6 +385,8 @@ class GuardedRun {
     const arming = this.#arming
     let stoppedEvents = 0
     let landedOn: string | undefined
+    // The last press the guard stopped whole: a later try that Playwright's own wait gives up on still names it.
+    let taken: Extract<Judged, { kind: 'again' }> | undefined
     for (let attempt = 0; ; attempt += 1) {
       const armed = await this.#arm()
       if (armed.status === 'absent' && arming.secret === undefined && arming.origins === undefined) {
@@ -386,24 +412,39 @@ class GuardedRun {
       // A key for the page's keyboard goes wherever a person left the focus, a field in a frame among them, so every
       // frame of the page is armed for it too and lets it through, instead of stopping it as typing nothing armed.
       const frames = arming.action === 'press' && arming.locator === undefined ? await this.#armFrames() : []
+      const around = await this.#armAroundFrame()
       let value: T
       try {
         value = await send()
       } catch (error) {
         this.#letGo()
         letFramesGo(frames)
+        if (around !== undefined) ask(this.#session.page, { op: 'disarm' }, verdictGraceMs).catch(() => undefined)
+        // A try that Playwright's own wait gave up on, having sent nothing, after the guard stopped a press another
+        // element took: that element is still on top, and the failure names it as the guard saw it.
+        if (taken !== undefined && arming.action !== 'drag' && isTimeout(error) && !this.#call.inputSent && lastFailedCheck(callLog(error)) === 'hit-target') {
+          return { ok: false, failure: coverStayed(arming, taken, stoppedEvents, this.#call.deadline.budgetMs) }
+        }
         throw error
       }
       letFramesGo(frames)
       const seen = await this.#verdict(armed.documentId)
+      const outside = around === undefined ? undefined : await ask(this.#session.page, { op: 'verdict', documentId: around }, this.#graceMs())
       const strays = needsStrays(seen, arming.action) ? await this.#straysElsewhere() : undefined
-      const judged = judge(seen, arming, strays)
-      stoppedEvents += seen.status === 'seen' ? seen.stopped : 0
-      if (seen.status === 'seen' && seen.intercepted !== null) landedOn ??= seen.intercepted.by
+      const judged = takenAroundFrame(judge(seen, arming, strays), seen, outside, arming.action)
+      for (const verdict of [seen, outside]) {
+        if (verdict?.status !== 'seen') continue
+        stoppedEvents += verdict.stopped
+        if (verdict.intercepted !== null) landedOn ??= verdict.intercepted.by
+      }
       const inPlace = armed.erased === 0 && (seen.status !== 'seen' || seen.erased === 0)
       const dragged = seen.status === 'seen' && arming.action === 'drag' ? { dragStarted: seen.dragStarted } : {}
-      if (judged.kind === 'reached') return { ok: true, value, guard: { stoppedEvents, landedOn, inPlace, ...dragged }, page: pageFactsOf(armed.facts) }
+      if (judged.kind === 'reached') {
+        if (seen.status === 'seen' && seen.navigated !== null) this.#tellNavigation(seen.navigated, armed.facts.href)
+        return { ok: true, value, guard: { stoppedEvents, landedOn, inPlace, ...dragged }, page: pageFactsOf(armed.facts) }
+      }
       if (judged.kind === 'failed') return { ok: false, failure: judged.failure }
+      taken = judged
       if (this.#call.deadline.reached) return { ok: false, failure: pressTaken(arming, judged, stoppedEvents) }
       await this.#call.pause(againPauses[Math.min(attempt, againPauses.length - 1)] ?? 500)
       if (this.#call.deadline.reached) return { ok: false, failure: pressTaken(arming, judged, stoppedEvents) }
@@ -413,8 +454,8 @@ class GuardedRun {
   // One query of the element's own document checks the element is the one the locator finds now, checks the origin and
   // the focus where asked, and arms the guard for it, in one task.
   async #arm(): Promise<ArmAnswer> {
-    const { locator, recipe, action, focus, origins, secret, multiline, reportChoice, cancelDrop } = this.#arming
-    const command = { op: 'arm', action, whole: locator === undefined, focus, origins: origins ?? null, secret: secret !== undefined, multiline, report: reportChoice ?? null, cancel: cancelDrop === true }
+    const { locator, recipe, action, focus, origins, secret, multiline, reportChoice, cancelDrop, heldKeys, keyEvent } = this.#arming
+    const command = { op: 'arm', action, whole: locator === undefined, focus, origins: origins ?? null, secret: secret !== undefined, multiline, report: reportChoice ?? null, cancel: cancelDrop === true, held: heldKeys ?? null, keyEvent: keyEvent ?? 'keydown' }
     const scope: Scope = locator ?? this.#documentScope(recipe)
     const call = this.#call
     try {
@@ -477,6 +518,31 @@ class GuardedRun {
       }
     }))
     return armed.filter((frame) => frame !== undefined)
+  }
+
+  // A navigation to another document the page began as the input arrived, as the guard heard it in the document,
+  // before Playwright tells of its request: the main frame's is this command's, whenever its request comes, and a
+  // frame's holds every look into that document until it is told, so no look reads the document on its way out (R6).
+  #tellNavigation(url: string, documentHref: string): void {
+    if ((this.#arming.recipe?.frame ?? []).length > 0) frameNavigationsOf(this.#session).begun(documentHref, url)
+    else this.#session.navigation.begunBy(this.#call.commandToken, url)
+  }
+
+  // A press or a move into a frame lands in the page first: a cover the page puts over the frame takes it there, where
+  // the frame's own guard never hears it. So the frame's element is armed in the page for the same action, and the
+  // page's guard stops a press that lands on anything else there (R7). Gives the page document's id, or undefined.
+  async #armAroundFrame(): Promise<string | undefined> {
+    const { recipe, action } = this.#arming
+    const [outer] = recipe?.frame ?? []
+    if (recipe === undefined || outer === undefined || (action !== 'click' && action !== 'tap' && action !== 'hover')) return undefined
+    const element = buildSteps<Locator>(this.#session.page, frameLocator(outer, recipe)).locator
+    const command = { op: 'arm', action, whole: false, focus: false, origins: null, secret: false, multiline: false, report: null }
+    try {
+      const answer = readArmAnswer(await this.#call.within(element.locator(selectorFor(command)).textContent({ timeout: this.#call.deadline.commandTimeoutMs })))
+      return answer.status === 'armed' ? answer.documentId : undefined
+    } catch {
+      return undefined
+    }
   }
 
   // An arming the action never used is ended in the background, with a budget of its own, so the document keeps no
@@ -629,6 +695,22 @@ export function judge(seen: Verdict, arming: Judging, strayElsewhere: Stray | un
   }
 }
 
+/**
+ * A try whose frame heard nothing of it, and whose press or move the page's own guard stopped on an element the page
+ * put over the frame, may go again, as a press another element of the frame's own document took may.
+ *
+ * @example takenAroundFrame({ kind: 'failed', failure }, seenInFrame, seenInPage, 'click').kind // 'again'
+ */
+export function takenAroundFrame(judged: Judged, seen: Verdict, outside: Verdict | undefined, action: GuardedAction): Judged {
+  if (judged.kind !== 'failed' || outside?.status !== 'seen' || outside.intercepted === null) return judged
+  // A hover is judged by its move, a click or a tap by its press: the mouse can reach the frame and bring up the cover
+  // that then takes the press.
+  const hover = action === 'hover'
+  if (hover ? outside.movesStopped === 0 : outside.pressesStopped === 0) return judged
+  if (seen.status === 'seen' && (hover ? seen.moveReached || seen.movesStopped > 0 : seen.pressesReached > 0 || seen.pressesStopped > 0 || seen.partial !== null)) return judged
+  return { kind: 'again', landedOn: outside.intercepted.by, event: outside.intercepted.event }
+}
+
 function judgeText(seen: Extract<Verdict, { status: 'seen' }>, arming: Judging, target: string, strayElsewhere: Stray | undefined): Judged {
   if (seen.intercepted !== null) {
     return {
@@ -754,9 +836,13 @@ function typingStopped(arming: Judging, target: string, origin: string): Failure
 
 function releaseTaken(arming: Pick<Arming, 'action'>, target: string, taken: { readonly event: string; readonly by: string }, stoppedEvents: number): Failure {
   const noun = arming.action === 'tap' ? 'touch' : 'press'
-  const reason = taken.event === 'click' || taken.event === 'dblclick'
-    ? `it took the ${noun} and the release, but the click went to another element, ${taken.by}. Retest stopped the click before the page received it.`
-    : `it took the ${noun}, but another element, ${taken.by}, took the release. Retest stopped the release and the click before the page received them.`
+  // After a tap the browser makes mouse events and a click of its own, which a cover the touch brought up takes.
+  const tapsClick = arming.action === 'tap' && /^(mouse|click$|dblclick$)/.test(taken.event)
+  const reason = tapsClick
+    ? `it took the touch, but the click that follows a tap went to another element, ${taken.by}. Retest stopped the click before the page received it.`
+    : taken.event === 'click' || taken.event === 'dblclick'
+      ? `it took the ${noun} and the release, but the click went to another element, ${taken.by}. Retest stopped the click before the page received it.`
+      : `it took the ${noun}, but another element, ${taken.by}, took the release. Retest stopped the release and the click before the page received them.`
   return { class: 'not_actionable', message: `Could not ${arming.action} ${target}: ${reason}`, details: { check: 'hit-target', interceptedBy: taken.by, event: taken.event, stoppedEvents } }
 }
 
@@ -777,6 +863,19 @@ export function pressTaken(arming: Pick<Arming, 'recipe' | 'action'>, again: Ext
     todo: coveredAdvice,
     details: { check: 'hit-target', interceptedBy: again.landedOn, event: again.event, stoppedEvents },
   })
+}
+
+/**
+ * The failure for an action whose press the guard stopped on another element, after which Playwright's own wait found
+ * that element still over it until the time ran out: worded as Playwright's wait failed, with the press the guard
+ * stopped in its details. Nothing of it reached the page.
+ *
+ * @example coverStayed({ recipe, action: 'click' }, { kind: 'again', landedOn: '<div id="cover">', event: 'pointerdown' }, 3, 10000).details // { check: 'hit-target', covering: '<div id="cover">', waitedMs: 10000, interceptedBy: '<div id="cover">', event: 'pointerdown', stoppedEvents: 3 }
+ */
+export function coverStayed(arming: Pick<Arming, 'recipe' | 'action'>, taken: Extract<Judged, { kind: 'again' }>, stoppedEvents: number, waitedMs: number): Failure {
+  const target = arming.recipe === undefined ? 'the page' : describeLocator(arming.recipe)
+  const failure = notReady(`${arming.action} ${target}`, 'hit-target', taken.landedOn, waitedMs)
+  return { ...failure, details: { ...failure.details, interceptedBy: taken.landedOn, event: taken.event, stoppedEvents } }
 }
 
 function unknownOutcome(arming: Pick<Arming, 'action'>, target: string, reason: string): Failure {

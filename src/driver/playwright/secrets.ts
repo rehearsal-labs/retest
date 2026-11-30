@@ -75,10 +75,11 @@ export async function fillSecret(session: PageSession, command: ResolvedFill, ca
     if (madeUp !== undefined) return { ok: false, failure: madeUp }
     const typed = await runGuarded(session, call, armingOf(command, located.locator), async () => {
       // Lane D7 (C-063): the field the guard armed is read for the pixel policy just before the first key, and from the
-      // last key on, read again and again while the policy asks.
+      // last key on, read again and again while the policy asks. A secret typed key by key (lane D3, pressSequentially)
+      // is read the same way, before its first character and from its last on, so its frames follow the fill's rule.
       const watched = await foundField(session, { locator: located.locator, frame: () => fieldFrame(session, command.locator, located.locator, call) }, call)
       try {
-        return await call.handOver(() => session.navigation.delivering(call.commandToken, () => call.within(session.page.keyboard.insertText(command.value))))
+        return await call.handOver(() => session.navigation.delivering(call.commandToken, () => insertSecret(session, command, call)))
       } finally {
         if (watched !== undefined) readFields(session, watched)
       }
@@ -90,11 +91,22 @@ export async function fillSecret(session: PageSession, command: ResolvedFill, ca
   }
 }
 
+// The text goes in with insertText alone: at once for a fill, or one character at a time for pressSequentially, each
+// `delay` milliseconds after the last (lane D3, C-023), and never through Playwright's own typing.
+async function insertSecret(session: PageSession, command: ResolvedFill, call: Call): Promise<void> {
+  if (command.sequentially !== true) return call.within(session.page.keyboard.insertText(command.value))
+  for (const [index, character] of [...command.value].entries()) {
+    if (index > 0 && command.delay !== undefined && command.delay > 0) await call.pause(command.delay)
+    await call.within(session.page.keyboard.insertText(character))
+  }
+}
+
+// A fill selects what the field holds first; pressSequentially types at the caret, so the field keeps it.
 function armingOf(command: ResolvedFill, locator: Locator): Arming {
   return {
     recipe: command.locator,
     locator,
-    action: 'fill',
+    action: command.sequentially === true ? 'type' : 'fill',
     focus: true,
     origins: command.allowedOrigins,
     secret: command.secret,
