@@ -1997,6 +1997,37 @@ retest session close s1
 - `retest mcp` serves `run`, `open`, `look`, `try` and `close` as MCP tools over standard input and output, with the skill as its instructions. A request the client cancels stops its call. When its input ends, it closes the sessions it opened.
 - Retest names a next step as a call, such as `next: look s1`. In a terminal `run` is `retest run` and every other call `retest session <call>`; over MCP each is the tool of the same name.
 
+### Connecting an MCP client
+
+The session holder reads secrets only from the environment of the process that started it, and a terminal and an MCP server reach the same holder only when they see the same temporary folder. So a client's settings pass on three things: every variable the config's `env()` secrets read, `PATH`, and the temporary folder (`TMPDIR`, and `TEMP` and `TMP` on Windows). Name the variables; never write a value into the settings file. A run can take minutes, so raise the client's tool timeout.
+
+Claude Code, in the project's `.mcp.json`, started from a shell that has the variables:
+
+```json
+{
+  "mcpServers": {
+    "retest": {
+      "command": "npx",
+      "args": ["retest", "mcp"],
+      "env": { "TEST_PASSWORD": "${TEST_PASSWORD}", "TMPDIR": "${TMPDIR:-/tmp}" }
+    }
+  }
+}
+```
+
+Claude Code passes a `${VAR}` that is not set as its own text, so set every one. Codex, in `config.toml`:
+
+```toml
+[mcp_servers.retest]
+command = "npx"
+args = ["retest", "mcp"]
+cwd = "/absolute/path/to/the/project"
+env_vars = ["TEST_PASSWORD", "TMPDIR"]
+tool_timeout_sec = 600
+```
+
+Start the client in the project's folder, or add `"--config", "/absolute/path/to/retest.config.ts"` to `args`.
+
 ## Run Playwright test files
 
 `retest run --playwright` runs test files written for Playwright, unchanged, as far as Retest's compatibility goes. It is early, and the lists below are all of it. [The compatibility table](compatibility/playwright.md) runs a fixed corpus of Playwright tests under a pinned Playwright and under Retest, case by case, and says where they agree and which cases are declared gaps, counted out of all of them. A case agrees only when both runs end it alike, an intended failure at the same check on the same values, and only when both runs as wholes exit alike.
