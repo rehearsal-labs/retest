@@ -52,6 +52,7 @@ import { pointerRecordOf } from '../protocol/pointer.ts'
 import { codePlaceholderName, linkName } from '../protocol/inbox.ts'
 import { formatLine } from '../protocol/location.ts'
 import { rawNotDeclared, rawTestSecret } from '../protocol/raw-access.ts'
+import { isScriptedField } from '../protocol/real-input.ts'
 import { describeLocator, locatorProblem, locatorSteps, locatorTexts } from '../protocol/locator.ts'
 import { observedRecord } from '../protocol/observation-record.ts'
 import { selectCommandProblem } from '../protocol/option-choices.ts'
@@ -621,8 +622,8 @@ export class RunningTest {
     // its own timeout, as its timer stops it, before the page's answer goes anywhere. The two clocks end together, and
     // the page's can answer first; the failure must not depend on which.
     if (entry.testBound && !result.ok && result.failure.class === 'timeout') await this.#testTimeUp()
-    // R7: only a fill may be set by script, and only as its named exception; any other action said so is no real input.
-    result = scriptedOutsideFill(command, result)
+    // R7: only a fill of a field its named exception allows may be set by script; any other said so is no real input.
+    result = scriptedOutsideException(command, result)
     // A picker nobody waited for is answered by what this test file can call.
     result = withPickerAdvice(result, this.#options.playwright === true ? playwrightPickerAdvice : testPickerAdvice)
     // A dialog the page answered while the command ran is named in the failure, its text hidden as page text is.
@@ -1639,14 +1640,18 @@ function actionDetails(command: PageCommand, result: CommandResult, touch: boole
 }
 
 /**
- * R7: a driver that answers it set an action other than a `fill` by script sent no real input, which R7 never allows, so
- * the step fails as one whose outcome Retest cannot tell, naming the rule. A fill's script is R7's named exception for a
- * date, time, range or colour field, and its step says so (`input: 'script'`).
+ * R7: a driver that answers it set a value by script sent no real input, which R7 allows only as its named exception: a
+ * `fill` of a date, time, month, week, range or colour field, whose type the answer names (`field`), and whose step says
+ * so (`input: 'script'`). Any other action said so, a fill of any other field, and a fill that names no field fail as
+ * one whose outcome Retest cannot tell, naming the rule (review finding 10).
  */
-function scriptedOutsideFill(command: PageCommand, result: CommandResult): CommandResult {
-  if (!result.ok || command.kind === 'fill' || !('input' in result) || result.input !== 'script') return result
-  const happened = `Retest's driver answered that it did ${describeCommand(command)} by script, and a script may set only a date, time, range or colour field. Retest cannot tell what reached the page.`
-  return { ok: false, failure: ruleRefusal('R7', { class: 'outcome_unknown', happened, todo: 'This is a fault of the driver, not of the test: report it with the driver and the step.', details: { input: 'script' } }) }
+function scriptedOutsideException(command: PageCommand, result: CommandResult): CommandResult {
+  if (!result.ok || !('input' in result) || result.input !== 'script') return result
+  const field = 'field' in result ? result.field : undefined
+  if (command.kind === 'fill' && isScriptedField(field)) return result
+  const into = command.kind !== 'fill' ? '' : field === undefined ? ' without saying what kind of field it set' : ` into a field of type ${JSON.stringify(field)}`
+  const happened = `Retest's driver answered that it did ${describeCommand(command)} by script${into}, and a script may set only a date, time, month, week, range or colour field. Retest cannot tell what reached the page.`
+  return { ok: false, failure: ruleRefusal('R7', { class: 'outcome_unknown', happened, todo: 'This is a fault of the driver, not of the test: report it with the driver and the step.', details: { input: 'script', ...(field === undefined ? {} : { field }) } }) }
 }
 
 /**

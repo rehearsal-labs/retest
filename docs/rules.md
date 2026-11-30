@@ -198,8 +198,9 @@ Wait for the element with expect(), or close what covers it first.
 
 R7 has two named exceptions, where a value is set by script and the step says so (`input: 'script'`):
 
-- A date, time, range or colour field, as Playwright sets it, since no keyboard route works the same in every browser
-  and language.
+- A date, time, date and time, month, week, range or colour field, as Playwright sets it, since no keyboard route works
+  the same in every browser and language. The driver names the field's type, and Retest refuses a script on any other
+  field under R7.
 - Clearing a file input.
 
 To do: wait for the element a person would use, or close what covers it.

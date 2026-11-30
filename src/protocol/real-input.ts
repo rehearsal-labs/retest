@@ -34,6 +34,25 @@ const reachAdvice: Readonly<Record<Exclude<ReachCheck, 'attached'>, string>> = {
   focused: 'Check what moves the keyboard focus away from the element.',
 }
 
+/**
+ * The input types whose value R7's named exception lets a driver set by script, as Playwright sets them: a date, time,
+ * month, week, date and time, range or colour field, which no keyboard route sets alike in every browser (C-014).
+ */
+export const scriptedFields = ['date', 'time', 'datetime-local', 'month', 'week', 'range', 'color'] as const
+
+/** One input type R7's exception lets a driver set by script. */
+export type ScriptedField = (typeof scriptedFields)[number]
+
+/**
+ * Whether a driver that set a field by script set one R7's exception allows.
+ *
+ * @example isScriptedField('date') // true
+ * @example isScriptedField('text') // false
+ */
+export function isScriptedField(field: string | undefined): field is ScriptedField {
+  return scriptedFields.some((allowed) => allowed === field)
+}
+
 /** What to do about an element another element covers. */
 export const coveredAdvice = 'Close what covers it first, or check that it belongs there.'
 

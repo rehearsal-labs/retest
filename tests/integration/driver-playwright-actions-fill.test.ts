@@ -83,6 +83,8 @@ test('a date, time, month, week, range or colour field is set by script, as Play
     assertOk(result)
     const expected = types[index] === 'text' ? undefined : 'script'
     assert.equal(result.ok && 'input' in result ? result.input : undefined, expected, testId)
+    // The answer names the field's type, which the runner judges against R7's exception (review finding 10).
+    assert.equal(result.ok && 'field' in result ? result.field : undefined, expected === undefined ? undefined : types[index], testId)
   }
   assert.deepEqual(
     await Promise.all(values.map(async ([testId]) => (await observe(page, testId)).value)),
