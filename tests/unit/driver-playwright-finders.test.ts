@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { Call } from '../../src/driver/playwright/call.ts'
 import { ChangeCount } from '../../src/driver/playwright/finders-changes.ts'
-import { answerPart, changesPart, collectPart, lookEngineName, lookEngineSource, pinPart, readAnswer } from '../../src/driver/playwright/finders-engine.ts'
+import { answerPart, changesPart, collectPart, lookEngineName, lookEngineSource, pinPart, readAnswer, visiblePart } from '../../src/driver/playwright/finders-engine.ts'
 import { dispatchPinned, pinnedKey } from '../../src/driver/playwright/finders-identity.ts'
 import { readLook, spacedPattern } from '../../src/driver/playwright/finders.ts'
 
@@ -30,6 +30,8 @@ describe('the look engine', () => {
     assert.equal(answerPart('r7', 1, { keyed: true, frameHidden: true, frameCheck: true }), `${lookEngineName}=a:r7:1:khf`)
     assert.equal(pinPart('k1x-4'), `${lookEngineName}=p:k1x-4`)
     assert.equal(changesPart, `${lookEngineName}=n`)
+    assert.equal(visiblePart(true), `${lookEngineName}=v:1`)
+    assert.equal(visiblePart(false), `${lookEngineName}=v:0`)
   })
 })
 

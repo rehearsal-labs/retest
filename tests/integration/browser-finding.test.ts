@@ -101,6 +101,21 @@ const cases: readonly Case[] = [
   await expect(page.locator('//ul[@aria-label="Groceries"]/li', { hasNotText: /milk/i })).toHaveCount(2)`,
   },
   {
+    name: 'filter keeps the shown copies with visible: true and the hidden ones with false, as toBeVisible judges them (C-007)',
+    member: 'filter()',
+    body: `  const saves = page.getByTestId('copy-save')
+  await expect(saves).toHaveCount(2)
+  await expect(saves.filter({ visible: true })).toHaveText('Save')
+  await expect(saves.filter({ visible: false })).toBeHidden()
+  await expect(saves.filter({ visible: true, hasText: 'Save on a phone' })).toHaveCount(0)
+  const notes = page.getByTestId('copy-note')
+  await expect(notes.filter({ visible: true })).toHaveText('Shown note')
+  await expect(notes.filter({ visible: false })).toHaveCount(2)
+  await expect(notes.filter({ visible: false }).first()).toBeHidden()
+  await saves.filter({ visible: true }).click()
+  await expect(page.getByRole('status')).toHaveText('Saved')`,
+  },
+  {
     name: 'and keeps what both find, and or adds what either finds, in the order the page shows them (C-007)',
     member: 'and()',
     body: `  await expect(page.getByRole('button').and(page.getByTitle('Subscribe'))).toHaveText('Join')
