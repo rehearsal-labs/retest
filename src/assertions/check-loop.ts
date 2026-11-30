@@ -253,11 +253,12 @@ function screenshotPlan(record: ScreenshotCheckRecord, recipe: LocatorRecipe | u
   }
 }
 
-/** What a passed look's answer carries besides what it saw. */
-type Served = { observationId?: string; sessionId?: string; changes?: number }
-
-function lookOf<Observed>(observation: Observed, served: Served): Look<Observed> {
-  return { observation, observationId: served.observationId, sessionId: served.sessionId, changes: served.changes }
+// A look as the loop keeps it: what it saw, the id and the session it was served with, and the page's change count.
+function lookOf<Observed>(observation: Observed, result: Extract<CommandResult, { ok: true }>): Look<Observed> {
+  const observationId = 'observationId' in result ? result.observationId : undefined
+  const sessionId = 'sessionId' in result ? result.sessionId : undefined
+  const changes = 'changes' in result ? result.changes : undefined
+  return { observation, observationId, sessionId, changes }
 }
 
 // The id and the session of the look an assertion rested on, as its event names them.
