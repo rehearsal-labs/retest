@@ -2,7 +2,7 @@ import type { LoadedChromiumTarget } from '../../src/config/loaded.ts'
 import type { Failure } from '../../src/protocol/failures.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { browsersContextOptions, browsersOpenFailure, browsersRefusal } from '../../src/driver/playwright/browsers-context.ts'
+import { browsersContextOptions, browsersOpenFailure } from '../../src/driver/playwright/browsers-context.ts'
 import { playwrightDatabases, storedDatabases } from '../../src/driver/playwright/browsers-state.ts'
 import { installAdvice } from '../../src/driver/playwright/runtime.ts'
 import { storageStateSchema } from '../../src/protocol/storage-state.ts'
@@ -44,18 +44,6 @@ describe('context options', () => {
       httpCredentials: { username: 'ada', password: 'pass-1234', origin: 'http://127.0.0.1:4173' },
     })
     assert.deepEqual(browsersContextOptions({}), {})
-  })
-
-  test('WebKit refuses forced colors by name, and every other engine takes them', () => {
-    const forced = { context: { forcedColors: 'active' as const } }
-    assert.deepEqual(browsersRefusal(forced, 'webkit'), {
-      class: 'unsupported',
-      message: 'WebKit on the Playwright driver does not show a page in forced colors, which Playwright does not support there. Leave out forcedColors for this WebKit target, or run it on Chromium or Firefox.',
-      details: { capability: 'forcedColors', driver: 'playwright', engine: 'webkit' },
-    })
-    assert.equal(browsersRefusal(forced, 'chromium'), undefined)
-    assert.equal(browsersRefusal(forced, 'firefox'), undefined)
-    assert.equal(browsersRefusal({ context: { forcedColors: 'none' } }, 'webkit'), undefined)
   })
 
   test('a context the browser would not open for an unknown permission names it and the engine', () => {

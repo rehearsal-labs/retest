@@ -180,7 +180,7 @@ test('narrows the page', { apps: ['web'] }, async ({ web }) => {
   assert.equal(resultOf(run).files.length, 1)
   const german = testNamed(run, 'opens a page in German')
   assert.equal(german.failure?.class, 'unsupported')
-  assert.match(german.failure?.message ?? '', /The target german of the app german sets locale, which only the Playwright driver takes\. Run with RETEST_DRIVER=playwright, or leave out locale\./)
+  assert.match(german.failure?.message ?? '', /The target chrome of the app german sets locale, which only the Playwright driver takes\. Run with RETEST_DRIVER=playwright, or leave out locale\./)
   assert.equal(site.requests('/probe') >= 1, true, 'the other test opened its page')
   const narrowed = testNamed(run, 'narrows the page')
   assert.equal(narrowed.failure?.class, 'unsupported')

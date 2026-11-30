@@ -19,7 +19,7 @@ export type BrowsersSite = {
 }
 
 // Reads the settings a page shows, each into the element whose test id names it, and again whenever the size changes.
-const probe = String.raw`<!doctype html><meta charset="utf-8"><title>Probe</title>
+const probe = String.raw`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Probe</title>
 <p data-testid="language"></p><p data-testid="zone"></p><p data-testid="offset"></p>
 <p data-testid="dark"></p><p data-testid="reduce"></p><p data-testid="forced"></p>
 <p data-testid="screen"></p><p data-testid="viewport"></p><p data-testid="ratio"></p><p data-testid="online"></p>

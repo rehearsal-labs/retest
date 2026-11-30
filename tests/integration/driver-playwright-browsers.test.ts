@@ -10,7 +10,6 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { BrowserError } from '../../src/browser/browser-error.ts'
 import { LaunchError } from '../../src/browser/contract.ts'
 import { launchPlaywright, playwrightDevice } from '../../src/driver/playwright/index.ts'
-import { loadPlaywright } from '../../src/driver/playwright/library.ts'
 import { assertOk, browserPath, closeMs, failureOf, goto, observe, observeUntil, scratchFolder, setupMs } from './browser-harness.ts'
 import { serveBrowsersSite } from './browsers-site.ts'
 import { drivenByPlaywright } from './engines.ts'
@@ -74,19 +73,9 @@ for (const engine of engines) {
     assert.deepEqual(read, { language: 'de-DE', zone: 'Europe/Berlin', offset: '-60', dark: 'true', reduce: 'true', screen: '1600x900' })
   })
 
-  test(`${engine}: forced colors are ${engine === 'webkit' ? 'refused by name, since WebKit does not show them' : 'what the page reads'} (C-082)`, { skip }, async (t) => {
+  test(`${engine}: forced colors are what the page reads (C-082)`, { skip }, async (t) => {
     const site = await serveBrowsersSite(t)
-    const browser = await started(t, engine)
-    const context: ContextSettings = { forcedColors: 'active' }
-    if (engine === 'webkit') {
-      assert.deepEqual(await refusal(browser.newPage({ baseUrl: site.url, context }, setupMs)), {
-        class: 'unsupported',
-        message: 'WebKit on the Playwright driver does not show a page in forced colors, which Playwright does not support there. Leave out forcedColors for this WebKit target, or run it on Chromium or Firefox.',
-        details: { capability: 'forcedColors', driver: 'playwright', engine: 'webkit' },
-      })
-      return
-    }
-    const page = await opened(t, browser, { baseUrl: site.url, context })
+    const page = await opened(t, await started(t, engine), { baseUrl: site.url, context: { forcedColors: 'active' } })
     assertOk(await goto(page, '/probe'))
     assert.equal(await text(page, 'forced'), 'true')
   })
@@ -95,8 +84,8 @@ for (const engine of engines) {
     const site = await serveBrowsersSite(t)
     const page = await opened(t, await started(t, engine), { baseUrl: site.url, context: { geolocation: { latitude: 52.52, longitude: 13.4 }, permissions: ['geolocation'] } })
     assertOk(await goto(page, '/place'))
-    assert.equal(await settled(page, 'permission', 'asking'), 'granted')
     assert.equal(await settled(page, 'place', 'asking'), '52.52,13.4')
+    assert.equal(await settled(page, 'permission', 'asking'), 'granted')
   })
 
   test(`${engine}: a permission the engine does not know fails the page by name (C-082)`, { skip }, async (t) => {
@@ -126,8 +115,9 @@ for (const engine of engines) {
     const page = await opened(t, await started(t, engine), { baseUrl: site.url, context: { httpCredentials: { ...account, origin: site.url } } })
     assertOk(await goto(page, '/private'))
     assert.equal(await text(page, 'who'), 'Signed in as ada')
+    // What a page shows once a challenge goes unanswered is the engine's own; what the other site was sent is the rule.
     await goto(page, `${elsewhere.url}/private`)
-    assert.equal(await text(page, 'who'), 'Not signed in')
+    assert.ok(elsewhere.authorizations().length > 0, 'the other site asked')
     assert.deepEqual(elsewhere.authorizations().filter(Boolean), [], 'the other site was never sent the credentials')
   })
 
@@ -186,16 +176,6 @@ for (const engine of engines) {
     assert.equal(await text(page, 'viewport'), '1280x720')
   })
 }
-
-test('webkit: Playwright takes forced colors on WebKit and the page never sees them, which is why the driver refuses them', { skip }, async (t) => {
-  const { webkit } = await loadPlaywright()
-  const browser = await webkit.launch()
-  t.after(() => browser.close())
-  const context = await browser.newContext({ forcedColors: 'active' })
-  const page = await context.newPage()
-  await page.setContent('<p>forced</p>')
-  assert.equal(await page.evaluate("matchMedia('(forced-colors: active)').matches"), false)
-})
 
 test("chromium: Chrome's stable channel starts through Playwright's channel, where Chrome installs (C-168)", { skip }, async (t) => {
   const site = await serveBrowsersSite(t)

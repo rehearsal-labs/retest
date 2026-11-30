@@ -367,8 +367,9 @@ async function readBrowser(browser: Browser, engine: WebEngine, budget: Deadline
 // each release starts the builds of its own.
 function launchFailure(named: string, error: unknown, timeoutMs: number, channel: string | undefined): string {
   if (isTimeout(error)) return `${named} did not start on the Playwright driver within ${timeoutMs} ms.`
-  const said = playwrightErrorText(error)
-  const missing = /Executable doesn't exist|distribution '[^']+' is not found/.test(said)
+  const missing = /Executable doesn't exist|distribution '[^']+' is not found/.test(playwrightErrorText(error))
+  // Playwright ends a missing channel's first line with its own "Failed to launch browser", which the advice replaces.
+  const said = missing ? playwrightErrorText(error).replace(/\s*Failed to launch browser\.?$/, '') : playwrightErrorText(error)
   const install = missing ? ` ${installAdvice(named, channel)}` : ''
   return `${named} did not start on the Playwright driver: ${said}${said.endsWith('.') ? '' : '.'}${install}`
 }

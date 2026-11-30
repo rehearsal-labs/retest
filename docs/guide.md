@@ -670,13 +670,13 @@ web: chrome({
 - `timezoneId` is a time zone such as `Europe/Berlin`.
 - `geolocation: { latitude, longitude, accuracy? }` is the place the page reads. The page reads it only with the `geolocation` permission.
 - `permissions` lists what the page is allowed, such as `geolocation` or `notifications`. A name the engine does not know fails the test's setup and names it.
-- `colorScheme` is `light`, `dark` or `no-preference`; `reducedMotion` is `reduce` or `no-preference`; `forcedColors` is `active` or `none`. WebKit does not show a page in forced colors, so `forcedColors: 'active'` is refused there by name.
+- `colorScheme` is `light`, `dark` or `no-preference`; `reducedMotion` is `reduce` or `no-preference`; `forcedColors` is `active` or `none`.
 - `screen: { width, height }` is the size `window.screen` reads.
 - `offline: true` starts the page with no network.
-- `serviceWorkers: 'block'` keeps service workers from registering.
+- `serviceWorkers: 'block'` keeps service workers from registering. As Playwright does it, the page's registration answers with nothing, and Playwright writes a warning to the page's console, which the console record keeps.
 - `httpCredentials: { username, password, origin? }` answers a site that asks for a user name and password. `password` is always a secret, by its name in `secrets`, and `username` is text or a secret. The test's process never sees either value. They go to one origin and no other: `origin`, or the app's base URL's origin when it is left out. A secret goes there only when it may be typed there, so the origin is one of the test's apps' base URLs or one `secretOrigins` lists for the secret; any other fails the test's setup and says which origins it may go to.
 
-Retest's own drivers refuse each of these settings by name when the test's page would open, and say to run on the Playwright driver.
+Retest's own drivers refuse each of these settings by name: the test's setup fails before anything starts, and the message says to run on the Playwright driver.
 
 Some of Playwright's options are refused by name in every config, with the reason:
 

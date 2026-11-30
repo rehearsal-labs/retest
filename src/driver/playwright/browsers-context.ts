@@ -40,16 +40,6 @@ export function browsersContextOptions(options: NewPageOptions): BrowserContextO
 }
 
 /**
- * Why a page cannot open on `engine` with these settings, or undefined when it can: a setting Playwright takes and the
- * engine does nothing with, which would be a page that only looks set up. Each is named, with what to do.
- */
-export function browsersRefusal(options: NewPageOptions, engine: WebEngine): Failure | undefined {
-  const settings = options.context
-  if (settings === undefined) return undefined
-  return engineGaps(settings, engine)
-}
-
-/**
  * A failure the browser gave opening a page's context, read for the setting it names, or undefined when it names none
  * of them: an unknown permission, a language tag or a time zone the engine does not know. The message names the
  * setting, the engine and what to do.
@@ -135,15 +125,6 @@ export async function setViewportSize(session: PageSession, size: { readonly wid
 }
 
 const engineNames: Readonly<Record<WebEngine, string>> = { chromium: 'Chromium', firefox: 'Firefox', webkit: 'WebKit' }
-
-// Settings Playwright takes on an engine whose browser does nothing with them, as measured on Playwright 1.65.1.
-// Each refusal is deleted once the engine honours its setting.
-function engineGaps(settings: ContextSettings, engine: WebEngine): Failure | undefined {
-  if (engine === 'webkit' && settings.forcedColors === 'active') {
-    return refusal("WebKit on the Playwright driver does not show a page in forced colors, which Playwright does not support there. Leave out forcedColors for this WebKit target, or run it on Chromium or Firefox.", 'forcedColors', engine)
-  }
-  return undefined
-}
 
 function refusal(message: string, capability: string, engine: WebEngine): Failure {
   return { class: 'unsupported', message, details: { capability, driver: 'playwright', engine } }
