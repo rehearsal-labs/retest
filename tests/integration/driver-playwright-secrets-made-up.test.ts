@@ -147,6 +147,37 @@ function assertMadeUp(failure: { readonly message: string; readonly details?: Re
   assert.match(failure?.message ?? '', /^Refused: R1 secret-stays-out\nCould not fill getByLabel\('Password'\) with \{\{password\}\}: /)
 }
 
+// Every form a value could be written in, and every run of ten characters of it.
+const wanted: readonly Buffer[] = [
+  value,
+  encodeURIComponent(value),
+  value.replaceAll(' ', '+'),
+  JSON.stringify(value).slice(1, -1),
+  Buffer.from(value).toString('base64'),
+  ...Array.from({ length: value.length - 9 }, (_, index) => value.slice(index, index + 10)),
+].map((form) => Buffer.from(form)).concat([Buffer.from(value, 'utf16le')])
+
+// The files under `folder` that hold the value in any form or part, as paths relative to it.
+function holding(folder: string): string[] {
+  return readdirSync(folder, { recursive: true, encoding: 'utf8' }).filter((path) => {
+    const file = join(folder, path)
+    return statSync(file).isFile() && wanted.some((form) => readFileSync(file).includes(form))
+  })
+}
+
+function targetOf(engine: WebEngine, baseUrl: string): string {
+  return engine === 'chromium' ? `chrome({ baseUrl: ${JSON.stringify(baseUrl)} })` : `{ browser: '${engine}', baseUrl: ${JSON.stringify(baseUrl)} }`
+}
+
+async function madeUpRun(t: TestContext, engine: WebEngine): Promise<FinishedRun> {
+  const site = await servePages(t, pages)
+  const root = await writeProject(t, {
+    'retest.config.ts': configSource(`{ apps: { web: ${targetOf(engine, site.url)} }, secrets: { password: env('RETEST_MADE_UP_PASSWORD') } }`),
+    'tests/made-up.retest.ts': tests,
+  })
+  return runProject(t, root, { reporter: 'human', args: ['--no-agent'], env: { RETEST_MADE_UP_PASSWORD: value } })
+}
+
 for (const engine of engines) {
   test(`${engine}: a secret is refused where a made-up document can read its field, and typed into a real page a made-up script runs in`, { skip }, async (t) => {
     const run = await madeUpRun(t, engine)

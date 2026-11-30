@@ -99,7 +99,7 @@ test(${JSON.stringify(names.r3)}, async ({ page }) => {
 
 test(${JSON.stringify(names.r5)}, async ({ page }) => {
   await page.goto('/')
-  await expect(page.getByTestId('missing')).toBeVisible({ timeout: 300 }).catch(() => undefined)
+  await expect(page.getByTestId('missing')).toBeVisible({ timeout: 300 }).catch(() => undefined) // a check that must fail: no wait is wanted
   await expect(page.getByTestId('status')).toHaveText('Ready')
 })
 
@@ -120,7 +120,7 @@ test(${JSON.stringify(names.r8)}, async ({ page }) => {
 
 test(${JSON.stringify(names.r9)}, async ({ page }) => {
   await page.goto('/')
-  await page.getByRole('button', { name: 'not saved' }).click({ timeout: 500 })
+  await page.getByRole('button', { name: 'not saved' }).click({ timeout: 500 }) // no element may match: no wait is wanted
 })
 `
 }
@@ -128,7 +128,7 @@ test(${JSON.stringify(names.r9)}, async ({ page }) => {
 // R4 ends the file's process with the test it cuts short, so its two tests have a file of their own.
 const cutTests = `import { expect, test } from '@rehearsal-labs/retest'
 
-test(${JSON.stringify(names.r4)}, { timeout: 1500 }, async ({ page }) => {
+test(${JSON.stringify(names.r4)}, { timeout: 1500 }, async ({ page }) => { // the test's time must cut its check short
   await page.goto('/')
   await expect(page.getByTestId('status')).toHaveText('Never', { timeout: 20000 })
 })
