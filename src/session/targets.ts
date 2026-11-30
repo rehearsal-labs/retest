@@ -33,7 +33,7 @@ export type HostTargets = {
 
 /** The app, target and host target an open runs on, its engine and the app's base URL; or why none. */
 export type ChosenTarget =
-  | { readonly ok: true; readonly app: string; readonly target: string; readonly hostTarget: string; readonly engine: WebEngine; readonly baseUrl: string | undefined }
+  | { readonly ok: true; readonly app: string; readonly target: string; readonly hostTarget: string; readonly engine: WebEngine; readonly baseUrl: string | undefined; readonly viewport?: { readonly width: number; readonly height: number } }
   | { readonly ok: false; readonly failure: Failure }
 
 /**
@@ -87,8 +87,9 @@ export function chooseTarget(config: LoadedConfig, targets: HostTargets, asked: 
   if (!isWebTarget(target)) {
     return { ok: false, failure: refusal('unsupported', `The target ${targetName} of the app ${appName} is not a browser, and a session through the session holder runs in a browser.`, 'not-a-browser', { app: appName, target: targetName }) }
   }
-  if (target.emulate !== undefined) {
-    return { ok: false, failure: refusal('unsupported', `The target ${targetName} of the app ${appName} emulates a screen, and a session through the session holder cannot emulate one yet. Name a target that emulates none.`, 'emulation', { app: appName, target: targetName }) }
+  const viewport = windowOnly(target.emulate)
+  if (target.emulate !== undefined && viewport === undefined) {
+    return { ok: false, failure: refusal('unsupported', `The target ${targetName} of the app ${appName} emulates a device, and a session through the session holder can only set its window's size. Name a target that emulates no device.`, 'emulation', { app: appName, target: targetName }) }
   }
   if (target.proxy !== undefined) {
     return { ok: false, failure: refusal('unsupported', `The target ${targetName} of the app ${appName} goes through a proxy, and a session through the session holder cannot use one yet. Name a target with no proxy.`, 'proxy', { app: appName, target: targetName }) }
@@ -98,7 +99,15 @@ export function chooseTarget(config: LoadedConfig, targets: HostTargets, asked: 
   if (problem !== undefined) return { ok: false, failure: problem }
   const hostTarget = targets.names.get(key)
   if (hostTarget === undefined) return { ok: false, failure: refusal('setup_failed', `The browser of the target ${targetName} of the app ${appName} was not found.`, 'no-web-target', { app: appName, target: targetName }) }
-  return { ok: true, app: appName, target: targetName, hostTarget, engine: engineOf(target), baseUrl: app.baseUrl }
+  return { ok: true, app: appName, target: targetName, hostTarget, engine: engineOf(target), baseUrl: app.baseUrl, ...(viewport === undefined ? {} : { viewport }) }
+}
+
+// A target's emulation when it is only a window's size, as a config's `viewport` gives it: one pixel to a CSS pixel, no
+// touch, not a phone, the browser's own user agent. Undefined for a device or any other emulation.
+function windowOnly(emulate: LoadedWebTarget['emulate']): { readonly width: number; readonly height: number } | undefined {
+  if (emulate === undefined || typeof emulate === 'string') return undefined
+  const plain = emulate.deviceScaleFactor === 1 && !emulate.touch && !emulate.isMobile && emulate.userAgent === undefined
+  return plain ? { width: emulate.viewport.width, height: emulate.viewport.height } : undefined
 }
 
 /**

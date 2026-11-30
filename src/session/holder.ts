@@ -346,6 +346,7 @@ export class SessionHolder {
       target: chosen.hostTarget,
       engine: chosen.engine,
       ...(chosen.baseUrl === undefined ? {} : { baseUrl: chosen.baseUrl }),
+      ...(chosen.viewport === undefined ? {} : { viewport: chosen.viewport }),
       // Only the process that started the holder shares its environment, so only its sessions type its secrets.
       ...(starter ? {} : { secrets: [] }),
       waitMs: 1,
