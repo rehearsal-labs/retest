@@ -59,14 +59,15 @@ img { width: 8px; height: 8px; }
 <li>milk</li>
 <li>  Oat
     milk  </li>
-<li><span>Bread</span> <button>Remove</button></li>
+<li><span>Bread</span> <button onclick="this.closest('li').remove()">Remove</button></li>
 <li><span>Eggs</span> <del>Gone</del></li>
 </ul>
 
 <section aria-label="Joining">
-<button title="Subscribe">Join</button>
-<button>Subscribe</button>
+<button title="Subscribe" onclick="said.textContent = 'Joined'">Join</button>
+<button onclick="said.textContent = 'Subscribed'">Subscribe</button>
 <p>Nothing to accept</p>
+<p role="status" id="said">Nothing said</p>
 </section>
 
 <iframe title="Card" src="/finding-frame" width="320" height="120"></iframe>

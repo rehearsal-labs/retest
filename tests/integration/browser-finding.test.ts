@@ -117,6 +117,17 @@ const cases: readonly Case[] = [
   await expect(items.filter({ hasText: /milk/i }).last().nth(-1)).toHaveText('Oat milk')`,
   },
   {
+    name: 'an action takes the one element a filter, and() or a choice leaves (C-006, C-007, C-008)',
+    member: 'and()',
+    body: `  await page.getByRole('button').and(page.getByTitle('Subscribe')).click()
+  await expect(page.getByRole('status')).toHaveText('Joined')
+  await page.getByRole('button', { name: /^(Join|Subscribe)$/ }).last().nth(0).click()
+  await expect(page.getByRole('status')).toHaveText('Subscribed')
+  const items = page.getByRole('list', { name: 'Groceries' }).getByRole('listitem')
+  await items.filter({ hasText: /bread/i }).getByRole('button', { name: 'Remove' }).click()
+  await expect(items).toHaveCount(5)`,
+  },
+  {
     name: 'filter, and and or inside a frame read their locators in the frame (C-006, C-007, C-036)',
     member: 'filter()',
     body: `  const card = page.frameLocator('iframe[title="Card"]')
@@ -181,6 +192,20 @@ test("phase D's finders find on the Playwright driver, and fail by name on Retes
       { by: 'role', role: 'listitem', pick: 'first' },
     ],
   })
+  const clicks = eventsOf(run.events, 'action.completed').filter((event) => event.command === 'click')
+  assert.deepEqual(
+    clicks.map((event) => event.locator),
+    [
+      { by: 'and', locator: [{ by: 'title', text: 'Subscribe' }], within: [{ by: 'role', role: 'button' }] },
+      { by: 'pick', pick: 0, within: [{ by: 'role', role: 'button', name: { pattern: '^(Join|Subscribe)$', flags: '' }, pick: 'last' }] },
+      {
+        by: 'role',
+        role: 'button',
+        name: 'Remove',
+        within: [{ by: 'role', role: 'list', name: 'Groceries' }, { by: 'role', role: 'listitem' }, { by: 'filter', hasText: { pattern: 'bread', flags: 'i' } }],
+      },
+    ],
+  )
 })
 
 function escaped(text: string): string {
