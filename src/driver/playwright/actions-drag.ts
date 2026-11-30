@@ -57,7 +57,7 @@ export async function dragTo(session: PageSession, command: Extract<BrowserComma
     progress.pressing = true
     await carry(session, { from: from.locator, to: to.locator, steps, limits }, call)
   })
-  const heard = await endWatch(session, watch)
+  let heard = await endWatch(session, watch)
   // The guard hears a dragstart before the page's own listeners; the watch only after them, where the guard is not in place.
   const through: DragThrough = (sent.ok ? (sent.guard?.dragStarted ?? heard.dragStarted) : heard.dragStarted) ? 'drag-events' : 'mouse'
   if (sent.ok) return { ok: true, kind: 'dragTo', through, page: ends.page }
@@ -73,14 +73,18 @@ export async function dragTo(session: PageSession, command: Extract<BrowserComma
       return { ok: false, failure: notReady(action, failed, covering, call.deadline.budgetMs, { role: 'source', named: source }) }
     }
   }
-  const letGone = call.inputSent && session.lost() === undefined ? await letGo(session, through) : false
-  const after = progress.pressing && call.inputSent ? await afterPress(session, { action, target, letGone, through, to }) : undefined
+  // A page too busy to answer the watch could not say whether it began an HTML drag: Retest cancels the drag as one, and
+  // asks the watch again once the drag is let go.
+  const letGone = call.inputSent && session.lost() === undefined ? await letGo(session, heard.known ? through : 'drag-events') : false
+  if (!heard.known) heard = await endWatch(session, watch)
+  const settled: DragThrough = heard.dragStarted ? 'drag-events' : through
+  const after = progress.pressing && call.inputSent ? await afterPress(session, { action, target, letGone, through: settled, to }) : undefined
   if (after !== undefined) return { ok: false, failure: after }
   // A drag the time cut short between its press and its drop was let go with nothing dropped; what the page made of its
   // moves cannot be told.
-  if (progress.pressing && call.inputSent && isTimeout(error) && session.lost() === undefined) return { ok: false, failure: cutShort(action, letGone, through) }
+  if (progress.pressing && call.inputSent && isTimeout(error) && session.lost() === undefined) return { ok: false, failure: cutShort(action, letGone, settled) }
   const failure = await thrownFailure(session, call, error, action, from.locator, { role: 'source', named: source })
-  return { ok: false, failure: call.inputSent ? { ...failure, details: { ...failure.details, through, inputSent: true } } : failure }
+  return { ok: false, failure: call.inputSent ? { ...failure, details: { ...failure.details, through: settled, inputSent: true } } : failure }
 }
 
 type Ends = { readonly from: Extract<Located, { ok: true }>; readonly to: Extract<Located, { ok: true }> }
