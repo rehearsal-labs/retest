@@ -27,6 +27,8 @@ export type InProcessOptions = {
   rootDir?: string
   /** The clock and waits of the run, the host's by default. */
   time?: RunTime
+  /** Lane D9: the test asked for raw Playwright access. */
+  raw?: boolean
 }
 
 export type TestParts = { body: RuntimeBody; apps?: readonly string[]; beforeEach?: readonly Hook[]; afterEach?: readonly Hook[] }
@@ -64,6 +66,7 @@ export function inProcessRun(file: string, respond: Responder, options: InProces
     apps: options.apps ?? [singleAppName],
     nextCommandId: () => ++lastCommandId,
     ...(options.time === undefined ? {} : { time: options.time }),
+    ...(options.raw === true ? { raw: true } : {}),
     send: (message) => {
       const parsed = parse(childMessageSchema, message)
       if (!parsed.ok) throw new Error(`The run sent an invalid message: ${JSON.stringify(parsed.issues)}`)

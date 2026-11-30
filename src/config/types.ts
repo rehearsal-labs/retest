@@ -405,8 +405,10 @@ export type PixelsConfig = Readonly<Record<string, { readonly screenshots?: 'all
  *   nothing in it fails a test.
  * - `recording` records each app session as a video, and can require that evidence. Without it, nothing is recorded.
  * - `pixels` says, by app, whether screenshots and recordings may be taken at all.
- * - `failOnWarnings`: a test that passed with a warning, as one that checked nothing on the page does, stops the run with
- *   exit code 2. False by default: such a run passes, and its warnings are printed under each test and at the end.
+ * - `strict`: the run counts only clean proof. A test that passed with a rule's warning, as one that checked nothing on
+ *   the page does, stops the run with exit code 2, and a test that asks for raw Playwright access is refused before it
+ *   starts; an advisory AI check's warning stays advisory. False by default: a warned run passes, its warnings printed
+ *   under each test and at the end. It is not the diagnostics block's `strict`, which names what fails a test.
  */
 export type RetestConfig = {
   readonly apps: Readonly<Record<string, AppConfig | (WebTargetConfig & AppSettings) | ElectronApp | NativeApp>>
@@ -424,5 +426,5 @@ export type RetestConfig = {
   readonly diagnostics?: DiagnosticsConfig | undefined
   readonly recording?: RecordingConfig | undefined
   readonly pixels?: PixelsConfig | undefined
-  readonly failOnWarnings?: boolean | undefined
+  readonly strict?: boolean | undefined
 }

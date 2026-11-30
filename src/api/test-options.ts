@@ -21,10 +21,16 @@ export type DescribeOptions<Names extends AppName = never, Inherited extends App
 
 /**
  * Options for one test: `apps` it uses, `tags` that `--tag` selects it by, the saved `state` it starts from,
- * one name or one per app, the `locks` it holds while it runs, and its own `timeout` in milliseconds.
+ * one name or one per app, the `locks` it holds while it runs, its own `timeout` in milliseconds, and `raw`.
  */
 export interface TestOptions<Names extends AppName = never, Inherited extends AppName = never> extends DescribeOptions<Names, Inherited> {
   readonly timeout?: number | undefined
+  /**
+   * Raw Playwright access: `page.raw()` gives Playwright's own page. The test gets a browser of its own, is typed no
+   * secret, and its result says that raw access was used. It runs on the Playwright driver only, never in an Electron
+   * app, and a strict run refuses it before it starts.
+   */
+  readonly raw?: true | undefined
 }
 
 /** Options for a setup: the one app it signs in with, and its own `timeout` in milliseconds. */

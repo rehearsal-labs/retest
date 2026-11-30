@@ -49,8 +49,8 @@ export type CloseArgs = { session?: string }
  * row of a `test.for` there; `app=target` pairs that pick its target, as `--target` takes them; and `keep: 'on-failure'`
  * to keep the screen of a test that fails as a session.
  */
-// `failOnWarnings` is typed by the runner's own option, so a rename there (D134) is a rename here.
-export type RunArgs = { file: string; line?: number; row?: number; targets?: string[]; failOnWarnings?: NonNullable<RunOptions['failOnWarnings']>; keep?: 'on-failure' }
+// `strict` is typed by the runner's own option, so a rename there is a rename here.
+export type RunArgs = { file: string; line?: number; row?: number; targets?: string[]; strict?: NonNullable<RunOptions['strict']>; keep?: 'on-failure' }
 
 /** The short trace of a finished run, again: its run folder, absolute or relative to the config's folder. */
 export type TraceArgs = { run: string }
@@ -371,7 +371,7 @@ const runArgsSchema: Schema<RunArgs> = s.object({
   line: s.optional(s.number({ integer: true, min: 1 })),
   row: s.optional(s.number({ integer: true, min: 1 })),
   targets: s.optional(s.array(s.string())),
-  failOnWarnings: s.optional(s.boolean()),
+  strict: s.optional(s.boolean()),
   keep: s.optional(s.literal('on-failure')),
 })
 const traceArgsSchema: Schema<TraceArgs> = s.object({ run: s.string() })

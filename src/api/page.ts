@@ -2,11 +2,13 @@ import type { RetestTypeError, TestIdValue } from '../config/register.ts'
 import type { NativePlatform } from '../config/types.ts'
 import type { AriaRole } from '../protocol/aria-role.ts'
 import type { DialogType } from '../protocol/dialogs.ts'
+import type { RawAccessHas } from '../protocol/raw-access.ts'
 import type { AbortReason } from '../protocol/routes.ts'
 import type { CallOptions } from './call-options.ts'
 import type { DragOptions } from './drag.ts'
 import type { InboxLink } from './inbox.ts'
 import type { KeyArgument } from './key-argument.ts'
+import type { PlaywrightPage } from './raw-page.ts'
 import type { Secret } from './secret.ts'
 
 /**
@@ -227,6 +229,21 @@ export interface Page<Touch extends boolean = boolean> extends Finders<Touch> {
    */
   context(): BrowserContext
   /**
+   * Playwright's own page for this page, in a test with raw Playwright access: the page Retest drives, typed with
+   * Playwright's own declarations. Ask for it with `{ raw: true }` in the test's options. The test gets a browser of its
+   * own and is typed no secret, and its result says raw access was used. The Playwright driver's; refused in an Electron
+   * app and in a strict run.
+   *
+   * @example
+   * test('reads the cart total', { raw: true }, async ({ page }) => {
+   *   await page.goto('/cart')
+   *   const playwrightPage = await page.raw()
+   *   const total = await playwrightPage.evaluate(() => document.querySelector('#total')?.textContent)
+   *   expect(total).toBe('$42.00')
+   * })
+   */
+  raw(): Promise<PlaywrightPage>
+  /**
    * Starts waiting for the next dialog the page opens, before the action that opens it, as Playwright's
    * `page.waitForEvent('dialog')` does. Start the action, await this, and answer the dialog; `dialog.accept()` and
    * `dialog.dismiss()` resolve once the action that was running is over too. A dialog nothing waited for still fails the
@@ -269,14 +286,14 @@ export interface Page<Touch extends boolean = boolean> extends Finders<Touch> {
    */
   waitForEvent(event: 'download', options?: CallOptions): Promise<Download>
   /**
-   * Refused: a listener in the test's process could answer a dialog or a file picker with no failure (R8). It comes with
-   * raw Playwright access. Wait for one event with `page.waitForEvent()`.
+   * Refused: a listener in the test's process could answer a dialog or a file picker with no failure (R8). Wait for one
+   * event with `page.waitForEvent()`. Raw Playwright access has it: give the test `{ raw: true }` and call `page.raw()`.
    */
-  on(event: RetestTypeError<'page.on() comes with raw Playwright access. Wait for one event with page.waitForEvent().'>, ...rest: readonly unknown[]): void
+  on(event: RetestTypeError<`page.on() is refused under R8. Wait for one event with page.waitForEvent(). ${RawAccessHas<'page.on()'>}`>, ...rest: readonly unknown[]): void
   /** Refused, as `page.on()` is. */
-  once(event: RetestTypeError<'page.once() comes with raw Playwright access. Wait for one event with page.waitForEvent().'>, ...rest: readonly unknown[]): void
+  once(event: RetestTypeError<`page.once() is refused under R8. Wait for one event with page.waitForEvent(). ${RawAccessHas<'page.once()'>}`>, ...rest: readonly unknown[]): void
   /** Refused, as `page.on()` is. */
-  off(event: RetestTypeError<'page.off() comes with raw Playwright access. Wait for one event with page.waitForEvent().'>, ...rest: readonly unknown[]): void
+  off(event: RetestTypeError<`page.off() is refused under R8. Wait for one event with page.waitForEvent(). ${RawAccessHas<'page.off()'>}`>, ...rest: readonly unknown[]): void
 }
 
 /**
@@ -449,8 +466,10 @@ export type RouteAnswer = RouteFulfil | RouteAbort
  * An Electron app's page in a test: the first window the app opens, or a window `popup()` gave the test. It finds, acts
  * and checks as a web page does, and reloads and moves through its history, but it has no address to go to.
  */
-export type ElectronPage = Omit<Page<false>, 'goto' | 'popup' | 'route' | 'unroute' | 'unrouteAll' | 'context' | 'waitForEvent'> & {
+export type ElectronPage = Omit<Page<false>, 'goto' | 'popup' | 'route' | 'unroute' | 'unrouteAll' | 'context' | 'waitForEvent' | 'raw'> & {
   readonly goto: RetestTypeError<'An Electron app has no address. Its page is the first window the app opens.'>
+  /** Refused: Playwright has no way to share an Electron app with the test's process. */
+  readonly raw: RetestTypeError<'Raw Playwright access is refused in an Electron app: Playwright has no way to share one.'>
   /**
    * Runs `action` and gives the window it makes the app open, as a page of its own: a window this window's document
    * opens, by `window.open` or a link with a target, or a `BrowserWindow` the app's main process makes once the action's

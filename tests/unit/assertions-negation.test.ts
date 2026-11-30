@@ -73,15 +73,16 @@ describe('locator checks and their negations', () => {
 
   test('text checks: regex, contains, and negations that pass only on text that shows the opposite', () => {
     const saved = observationOf(one('  Saved   3 tasks '))
-    assert.equal(locatorCheck({ matcher: 'toHaveText', pattern: { pattern: '^Saved \\d tasks$', flags: '' } }).passes(saved), true, 'the pattern reads the trimmed text')
+    assert.equal(locatorCheck({ matcher: 'toHaveText', pattern: { pattern: '^Saved \\d tasks$', flags: '' } }).passes(saved), false, 'the pattern reads the text as the page has it (C-045)')
+    assert.equal(locatorCheck({ matcher: 'toHaveText', pattern: { pattern: '^\\s*Saved\\s+\\d tasks\\s*$', flags: '' } }).passes(saved), true)
     assert.equal(locatorCheck({ matcher: 'toHaveText', pattern: { pattern: '^saved', flags: '' } }).passes(saved), false)
-    assert.equal(locatorCheck({ matcher: 'toHaveText', pattern: { pattern: '^saved', flags: 'i' } }).passes(saved), true)
+    assert.equal(locatorCheck({ matcher: 'toHaveText', pattern: { pattern: '^\\s*saved', flags: 'i' } }).passes(saved), true)
     const contains = check({ matcher: 'toContainText', text: 'Saved 3' })
     assert.deepEqual([contains.plain.passes(saved), contains.negated.passes(saved), contains.negated.passes(none)], [true, false, false])
     assert.equal(locatorCheck({ matcher: 'toContainText', text: 'saved' }).passes(saved), false, 'case counts')
     const whole = check({ matcher: 'toHaveText', text: 'Saved' })
     assert.deepEqual([whole.negated.passes(saved), whole.negated.passes(observationOf(one('Saved'))), whole.negated.passes(none)], [true, false, false])
-    assert.equal(whole.negated.mismatch(observationOf(one('Saved')), locator), `${locator} has text "Saved", expected any other text. Compared whole text, ends trimmed, each run of spaces or line breaks read as one space.`)
+    assert.equal(whole.negated.mismatch(observationOf(one('Saved')), locator), `${locator} has text "Saved", expected any other text. Compared whole text, zero-width spaces and soft hyphens dropped, ends trimmed, each run of spaces or line breaks read as one space.`)
     assert.equal(contains.plain.expected, 'Saved 3')
     assert.equal(locatorCheck({ matcher: 'toContainText', pattern: { pattern: 'tasks?', flags: 'g' } }).expected, '/tasks?/g')
   })
@@ -272,11 +273,11 @@ describe('matchers in a test', () => {
 
   test('page and negated matchers refuse what they cannot compare, and look at nothing', async () => {
     const cases: [string, (handle: Parameters<Parameters<ReturnType<typeof inProcessRun>['runPage']>[0]>[0]['page']) => unknown, string][] = [
-      ['an empty URL', (handle) => expect(handle).toHaveURL(' '), "toHaveURL() takes the address as a string, such as '/tasks', or a RegExp, received ' '."],
+      ['an empty URL', (handle) => expect(handle).toHaveURL(' '), "toHaveURL() takes the address as a string, such as '/tasks', a RegExp or a URLPattern, received ' '."],
       ['a title that is a number', (handle) => callLoosely(expect(handle), 'toHaveTitle', [3]), 'toHaveTitle() takes the title as a string or a RegExp, received 3.'],
-      ['options with more than a timeout', (handle) => callLoosely(expect(handle.getByRole('dialog')), 'toBeVisible', [{ timeout: 10, ignoreCase: true }]), "toBeVisible() takes options such as { timeout: 2000 }, in milliseconds, received { timeout: 10, ignoreCase: true }. Its only option is timeout."],
+      ['options with more than a timeout', (handle) => callLoosely(expect(handle.getByRole('dialog')), 'toBeVisible', [{ timeout: 10, ignoreCase: true }]), "toBeVisible() takes options such as { timeout: 2000 }, in milliseconds, received { timeout: 10, ignoreCase: true }. Its options are timeout and visible."],
       ['a timeout that is not whole', (handle) => callLoosely(expect(handle.getByRole('dialog')), 'toBeVisible', [{ timeout: 1.5 }]), 'The timeout option of toBeVisible() must be a whole number of milliseconds from 1 to 2147483647, received 1.5.'],
-      ['not on a value', (handle) => Reflect.get(expect(handle.url), 'not'), '.not is for locator and page matchers. Write the value matcher that says what you expect.'],
+      ['not twice on a value', (handle) => Reflect.get(Reflect.get(expect(handle.url), 'not'), 'not'), '.not is written once.'],
     ]
     for (const [what, call, message] of cases) {
       const run = inProcessRun(file, page([]))
