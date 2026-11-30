@@ -21,8 +21,8 @@ import { drivenByPlaywright } from './engines.ts'
 // count of the rest, narrowed to one part by a locator. A password field's value is never in it, though the page's own
 // scripts make every input claim to be a text field, and a value that turns up as another element's name is taken out
 // too. A frame's content is not read. Then the look a door prints of that page, with a secret's value replaced by its
-// name. The lamp shop cannot start on this branch's Playwright driver yet (it emulates a screen); this is the tree's
-// proof until step 2 is merged.
+// name. The tree read through the holder, on a kept screen and on an opened session, is proven by
+// door-sample-door*.test.ts and session-look-try.test.ts.
 
 const password = 'hunter2-canary'
 const framePassword = 'frame-canary-77'

@@ -53,9 +53,14 @@ export function writeRecord(place: HolderPlace, facts: HolderFacts): void {
   writeFileSync(place.record, `${JSON.stringify(record)}\n`, { mode: 0o600 })
 }
 
-/** Writes how the holder ended, and removes its record, since it no longer runs. */
-export function writeEnding(place: HolderPlace, ending: HolderEnding): void {
+/**
+ * Writes how the holder `pid` ended, and removes its record, since it no longer runs. A record another holder wrote
+ * since, one that started while this one closed its browsers, is that holder's and stays.
+ */
+export function writeEnding(place: HolderPlace, ending: HolderEnding, pid: number): void {
   const ended: LastHolder = { kind: 'ended', endedAt: ending.endedAt, why: ending.why, sessions: [...ending.sessions] }
+  const record = readJson(place.record)
+  if (isPlainObject(record) && record['pid'] !== pid) return
   writeFileSync(place.ended, `${JSON.stringify(ended)}\n`, { mode: 0o600 })
   rmSync(place.record, { force: true })
 }

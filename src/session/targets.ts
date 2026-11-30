@@ -5,6 +5,8 @@ import type { Failure } from '../protocol/failures.ts'
 import type { OpenArgs } from './wire.ts'
 import { findFirefoxExecutable } from '../browser/firefox/executable.ts'
 import { webKitBuildPath } from '../browser/webkit/build.ts'
+import { webDriverChoice } from '../driver/choice.ts'
+import { errorMessage } from '../protocol/failures.ts'
 import { findTargetExecutable } from '../runner/target-executable.ts'
 import { listWords } from '../shared/list-words.ts'
 import { refusal } from './wire.ts'
@@ -100,13 +102,20 @@ export function chooseTarget(config: LoadedConfig, targets: HostTargets, asked: 
 }
 
 /**
- * Finds a web target's browser as a run does: Chromium, Chrome and Edge through the runner's own lookup, Firefox from
- * its path, Retest's cache or the system install, and WebKit from its path or `RETEST_WEBKIT_BUILD`.
+ * Finds a web target's browser as a run does: Chromium, Chrome and Edge through the runner's own lookup; on Retest's
+ * own drivers, Firefox from its path, Retest's cache or the system install, and WebKit from its path or
+ * `RETEST_WEBKIT_BUILD`; with RETEST_DRIVER=playwright, Firefox and WebKit from the path the target names, or
+ * Playwright's own build of the engine, as the browser pool starts them there.
  *
  * @example await findWebTarget('web', { name: 'chromium', browser: 'chromium', headless: true })
  */
 export async function findWebTarget(app: string, target: LoadedWebTarget): Promise<FoundTarget> {
   const { headless } = target
+  if (target.browser === 'firefox' || target.browser === 'webkit') {
+    const choice = webDriverChoice(process.env)
+    if (!choice.ok) return { ok: false, failure: refusal('setup_failed', choice.message, 'no-web-target', { app, target: target.name }) }
+    if (choice.driver === 'playwright') return onPlaywright(target.browser, target.executablePath, headless)
+  }
   if (target.browser === 'firefox') {
     const found = await findFirefoxExecutable(target, app, process.env)
     return found.ok ? { ok: true, target: { engine: 'firefox', executablePath: found.path, headless } } : { ok: false, failure: found.failure }
@@ -117,6 +126,18 @@ export async function findWebTarget(app: string, target: LoadedWebTarget): Promi
   }
   const found = await findTargetExecutable(target)
   return found.ok ? { ok: true, target: { engine: 'chromium', executablePath: found.path, headless } } : { ok: false, failure: found.failure }
+}
+
+// A Firefox or WebKit target on the Playwright driver: the program its config names, or Playwright's own build of the
+// engine. The driver loads only for a holder that runs on it.
+async function onPlaywright(engine: 'firefox' | 'webkit', named: string | undefined, headless: boolean): Promise<FoundTarget> {
+  if (named !== undefined) return { ok: true, target: { engine, executablePath: named, headless } }
+  try {
+    const { playwrightExecutable } = await import('../driver/playwright/index.ts')
+    return { ok: true, target: { engine, executablePath: await playwrightExecutable(engine), headless } }
+  } catch (error) {
+    return { ok: false, failure: refusal('setup_failed', `Could not find Playwright's own ${engine === 'firefox' ? 'Firefox' : 'WebKit'} build: ${errorMessage(error)}`, 'no-web-target') }
+  }
 }
 
 /** Whether a config target runs in a browser: not an Electron app, and not a native one. */
