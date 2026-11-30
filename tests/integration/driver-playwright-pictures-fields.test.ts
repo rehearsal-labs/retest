@@ -56,7 +56,7 @@ const pages = {
 
 const tests = `import { expect, secret, test } from '@rehearsal-labs/retest'
 
-const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms)) // the recording runs while the page shows each state
 
 test('a password field is recorded while it masks the secret, and withheld while it shows it', async ({ page }) => {
   await page.goto('/password')

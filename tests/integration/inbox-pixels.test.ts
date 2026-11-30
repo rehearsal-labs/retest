@@ -31,7 +31,7 @@ test('a test that fails with a code in a field leaves no screenshot of it', asyn
   await page.goto('/')
   const message = await inbox('owner').latest()
   await page.getByLabel('Code').fill(message.code)
-  await expect(page.getByTestId('status')).toHaveText('Never shown', { timeout: 500 })
+  await expect(page.getByTestId('status')).toHaveText('Never shown', { timeout: 500 }) // the check is meant to fail, soon
 })
 `
 
