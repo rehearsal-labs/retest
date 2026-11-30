@@ -51,7 +51,8 @@ for (const engine of engines) {
     const run = await runHost(t, { cwd: root, command: [process.execPath, '--conditions=retest-source', 'host.ts'] })
 
     const compared = testNamed(run, 'a code typed into a field keeps the page out of a screenshot check')
-    assert.deepEqual([compared.status, compared.failure?.class], ['failed', 'unsupported'], JSON.stringify(compared.failure))
+    // A picture the policy refuses is Retest's own refusal, so the test ends as an error, not as the app's failure.
+    assert.deepEqual([compared.status, compared.failure?.class], ['error', 'unsupported'], JSON.stringify(compared.failure))
     assert.match(compared.failure?.message ?? '', /^Retest withheld this capture of web by policy: the secret "code" was typed into a field that shows its text/)
     const pictures = readdirSync(run.output, { recursive: true, encoding: 'utf8' }).filter((path) => path.endsWith('.png'))
     assert.deepEqual(pictures, [], 'the run folder keeps no picture at all')
