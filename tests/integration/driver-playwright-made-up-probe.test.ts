@@ -74,10 +74,7 @@ for (const engine of engines) {
     const site = await servePages(t, { '/real': '<!doctype html><p>Real</p><input aria-label="Password">' })
     const browser = await launch(engine)
     t.after(() => browser.close())
-    const context = await browser.newContext({ baseURL: site.url })
-    const page = await context.newPage()
     const heard: Heard = []
-    context.on('page', (opened) => heard.push(`context page ${opened.url()}`))
     const scripts: Readonly<Record<string, string>> = {
       blank: "open('about:blank')",
       none: 'open()',
@@ -85,13 +82,18 @@ for (const engine of engines) {
       later: "const w = open('about:blank'); setTimeout(() => { w.document.write('<label>Password <input type=password></label>'); w.document.close() }, 300)",
       addressed: "open('/real')",
     }
-    const buttons = Object.entries(scripts).map(([id, script]) => `<button id="${id}" onclick="${script.replaceAll('"', '&quot;')}">${id}</button>`).join('')
-    await page.route('**/opener', (route) => route.fulfill({ contentType: 'text/html', body: `<!doctype html>${buttons}` }))
-    await page.goto('/opener')
-    for (const id of Object.keys(scripts)) {
+    for (const [id, script] of Object.entries(scripts)) {
+      const context = await browser.newContext({ baseURL: site.url })
+      const page = await context.newPage()
+      context.on('page', (opened) => heard.push(`${id}: context page ${opened.url()}`))
+      await page.route('**/opener', (route) => route.fulfill({ contentType: 'text/html', body: `<!doctype html><button id="${id}" onclick="${script.replaceAll('"', '&quot;')}">${id}</button>` }))
+      await page.goto('/opener')
       const waited = page.waitForEvent('popup', { timeout: 5000 }).then((popup) => `handed over at ${popup.url()}`, (error: unknown) => `none: ${String(error).split('\n')[0]}`)
-      await page.click(`#${id}`)
-      heard.push(`${id}: ${await waited}`)
+      const clicked = await page.click(`#${id}`, { timeout: 5000 }).then(() => 'clicked', (error: unknown) => `click failed: ${String(error).split('\n')[0]}`)
+      heard.push(`${id}: ${clicked}, ${await waited}`)
+      const answers = await page.locator('button').textContent({ timeout: 5000 }).then(() => 'the opener answers', (error: unknown) => `the opener does not answer: ${String(error).split('\n')[0]}`)
+      heard.push(`${id}: ${answers}`)
+      await context.close().catch(() => undefined)
     }
     t.diagnostic(`${engine}:\n${heard.join('\n')}`)
   })
