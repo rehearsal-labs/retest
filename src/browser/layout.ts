@@ -275,11 +275,4 @@ function shows(region: LayoutBox): boolean {
   return region.right - region.left >= layoutLimits.shown && region.bottom - region.top >= layoutLimits.shown
 }
 
-/**
- * The answer of a page whose engine Retest does not measure layout on yet. Nothing is read, and no input is sent.
- *
- * @example layoutUnmeasured('Firefox').class // 'unsupported'
- */
-export function layoutUnmeasured(engine: string): Failure {
-  return failure('unsupported', `Retest measures layout on Chrome and Chromium only, and not on ${engine} yet, so it measured nothing.`)
-}
+

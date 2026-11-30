@@ -9,7 +9,7 @@ import type { StorageState } from '../protocol/storage-state.ts'
 import { BrowserError } from './browser-error.ts'
 import { retestElectronCapabilities } from './capabilities.ts'
 import { browserCommandLocators, framesUnreached } from './frames.ts'
-import { routesRefused } from './routes.ts'
+import { notSupported } from '../driver/capabilities.ts'
 
 // The windows an Electron app opens after its first, which `page.popup()` gives a test. Each is a Chromium page Retest set
 // up while the app held it, as a Chrome popup is, and refuses by name what the app's first window refuses: an address to
@@ -48,7 +48,7 @@ export function acts(command: BrowserCommand): boolean {
  * @example await armWindow(window, waits, { app: 'desktop', target: 'electron', targetId }, { timeoutMs: 5000, setupMs: 10_000 })
  */
 export async function armWindow(window: WebSession, waits: AppWindowWaits, { app, targetId }: AppWindow, options: PopupWaitOptions): Promise<PopupArming> {
-  if (window.armPopup === undefined) return { ok: false, failure: { class: 'unsupported', message: `The window of the Electron app ${app} cannot hand a test the windows it opens.` } }
+  if (window.armPopup === undefined) return { ok: false, failure: notSupported(retestElectronCapabilities, { capability: 'windows', cannot: `hand a test the windows the window of the Electron app ${app} opens` }) }
   const done = waits.wait(targetId)
   if (done === undefined) {
     const message = `page.popup() is already waiting on another window of the Electron app ${app}. A window the app's main process opens names no window that opened it, so Retest could not tell which wait it answers. Await the first page.popup() before the next.`
@@ -106,11 +106,16 @@ export class ElectronPopupWindow implements WebSession {
   async dispatch(command: BrowserCommand, timeoutMs: number, signal?: AbortSignal, commandToken?: number): Promise<DispatchedCommand> {
     const { app, target } = this.#app
     if (command.kind === 'goto') {
-      const message = `goto() is not available on a window of the Electron app ${app} (target ${target}): the app has no address, and the window shows what the app opened in it.`
-      return { result: { ok: false, failure: { class: 'unsupported', message, details: { app, target, command: 'goto' } } }, input: 'not_sent' }
+      const failure = notSupported(this.capabilities, {
+        capability: 'navigate',
+        cannot: `open an address in a window of the Electron app ${app} (target ${target}): the app has no address, and the window shows what the app opened in it`,
+        instead: 'Open the page through the app itself.',
+        details: { app, target, command: 'goto' },
+      })
+      return { result: { ok: false, failure }, input: 'not_sent' }
     }
     // No test has looked inside a frame of an Electron window yet, so a frame there is refused by name.
-    const unreached = framesUnreached(browserCommandLocators(command), `a window of the Electron app ${app}`)
+    const unreached = framesUnreached(browserCommandLocators(command), this.capabilities)
     if (unreached !== undefined) return { result: { ok: false, failure: unreached }, input: 'not_sent' }
     if (acts(command)) this.#waits.acted()
     return this.#window.dispatch(command, timeoutMs, signal, commandToken)
@@ -133,12 +138,12 @@ export class ElectronPopupWindow implements WebSession {
   }
 
   armDialog(timeoutMs: number, signal?: AbortSignal): DialogArming {
-    return this.#window.armDialog?.(timeoutMs, signal) ?? { ok: false, failure: { class: 'unsupported', message: `A window of the Electron app ${this.#app.app} cannot hand its dialogs to a test.` } }
+    return this.#window.armDialog?.(timeoutMs, signal) ?? { ok: false, failure: notSupported(this.capabilities, { capability: 'dialogs', cannot: `hand a test the dialogs of a window of the Electron app ${this.#app.app}` }) }
   }
 
   // An answer is input to the app, which its main process may answer with a window.
   answerDialog(id: string, reply: DialogReply, timeoutMs: number): Promise<RequestResult> {
-    if (this.#window.answerDialog === undefined) return Promise.resolve({ ok: false, failure: { class: 'unsupported', message: `A window of the Electron app ${this.#app.app} cannot answer a dialog for a test.` } })
+    if (this.#window.answerDialog === undefined) return Promise.resolve({ ok: false, failure: notSupported(this.capabilities, { capability: 'dialogs', cannot: `answer a dialog of a window of the Electron app ${this.#app.app} for a test` }) })
     this.#waits.acted()
     return this.#window.answerDialog(id, reply, timeoutMs)
   }
@@ -153,17 +158,17 @@ export class ElectronPopupWindow implements WebSession {
 
   // The app's windows hold no route: Retest has not checked how an app's own requests meet a window's Fetch domain.
   async addRoute(): Promise<RequestResult> {
-    return { ok: false, failure: routesRefused('in an Electron app') }
+    return { ok: false, failure: notSupported(this.capabilities, { capability: 'routes' }) }
   }
 
   async removeRoute(): Promise<RouteRemoval> {
-    return { ok: false, failure: routesRefused('in an Electron app') }
+    return { ok: false, failure: notSupported(this.capabilities, { capability: 'routes' }) }
   }
 
   async captureState(_timeoutMs: number): Promise<StorageState> {
     const { app, target } = this.#app
-    const message = `Retest cannot save a sign-in state from the Electron app ${app}: the app keeps its own storage. Set userDataDir to keep the app's data from one launch to the next.`
-    throw new BrowserError({ class: 'unsupported', message, details: { app, target } })
+    const refused = notSupported(this.capabilities, { capability: 'savedState' })
+    throw new BrowserError({ ...refused, details: { ...refused.details, app, target } })
   }
 
   /** Closes the window, without its `beforeunload` handlers, and the windows it opened while nothing waited first. */

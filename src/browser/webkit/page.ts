@@ -52,13 +52,11 @@ import { describeAction, describeChoices, dispatchPinned, observe, observeKeyed,
 import { clickAt, moveTo, pressKey, replaceSelection, wheelAt } from '../input.ts'
 import { disarmGuard, guardFailure, guardInput } from '../input-guard.ts'
 import { IsolatedWorld, isGoneContext } from '../isolated-world.ts'
-import { dragRefused } from '../drag.ts'
-import { routesRefused, type RouteRemoval } from '../routes.ts'
+import type { RouteRemoval } from '../routes.ts'
 import { setInputFiles } from '../file-chooser.ts'
-import { dialogsUnsupported, type DialogArming } from '../dialogs.ts'
+import type { DialogArming } from '../dialogs.ts'
 import { browserCommandLocators, framesUnreached } from '../frames.ts'
 import { rolesStopAtShadowRoots } from '../locate.ts'
-import { layoutUnmeasured } from '../layout.ts'
 import type { PopupArming, PopupEnd, PopupWaitOptions } from '../popups.ts'
 import { Listeners } from '../listeners.ts'
 import { NavigationCauses } from '../navigation-causes.ts'
@@ -77,6 +75,7 @@ import { defaultScreen } from './screen.ts'
 import { readContextCookies, readOtherOrigins } from './storage.ts'
 import { LostReadingError, WebKitTargetSession } from './target-session.ts'
 import { WebKitFrameSource } from './capture.ts'
+import { notSupported } from '../../driver/capabilities.ts'
 
 /**
  * What a page needs to know before its first target is set up: its address base, its screen, its restored origins, and
@@ -449,7 +448,7 @@ export class WebKitPage implements WebSession, ElementIdentity, PopupPage {
   }
 
   async dispatch(command: BrowserCommand, timeoutMs: number, signal?: AbortSignal, commandToken?: number): Promise<DispatchedCommand> {
-    const unreached = framesUnreached(browserCommandLocators(command), 'WebKit')
+    const unreached = framesUnreached(browserCommandLocators(command), this.capabilities)
     if (unreached !== undefined) return { result: { ok: false, failure: unreached }, input: 'not_sent' }
     const dispatch = new Dispatch()
     const acting = !command.kind.startsWith('observe')
@@ -463,7 +462,7 @@ export class WebKitPage implements WebSession, ElementIdentity, PopupPage {
    * locators. Sends no input.
    */
   readElements(locators: readonly LocatorRecipe[], timeoutMs: number, signal?: AbortSignal): Promise<KeyedReading> {
-    const unreached = framesUnreached(locators, 'WebKit')
+    const unreached = framesUnreached(locators, this.capabilities)
     if (unreached !== undefined) return Promise.resolve({ ok: false, failure: unreached })
     return rolesStopAtShadowRoots('WebKit', () => this.#readElements(locators, timeoutMs, signal))
   }
@@ -596,7 +595,7 @@ export class WebKitPage implements WebSession, ElementIdentity, PopupPage {
 
   /** WebKit cannot hand its dialogs to a test yet, so the page refuses by name; a dialog it opens holds it as before. */
   armDialog(): DialogArming {
-    return { ok: false, failure: dialogsUnsupported('WebKit') }
+    return { ok: false, failure: notSupported(this.capabilities, { capability: 'dialogs' }) }
   }
 
   /**
@@ -611,11 +610,11 @@ export class WebKitPage implements WebSession, ElementIdentity, PopupPage {
 
   /** WebKit cannot answer a page's requests with routes yet, so the page refuses by name and holds no route. */
   async addRoute(): Promise<RequestResult> {
-    return { ok: false, failure: routesRefused('on WebKit') }
+    return { ok: false, failure: notSupported(this.capabilities, { capability: 'routes' }) }
   }
 
   async removeRoute(): Promise<RouteRemoval> {
-    return { ok: false, failure: routesRefused('on WebKit') }
+    return { ok: false, failure: notSupported(this.capabilities, { capability: 'routes' }) }
   }
 
   /**
@@ -757,13 +756,13 @@ export class WebKitPage implements WebSession, ElementIdentity, PopupPage {
       case 'observePage':
         return this.#observePage(command.after, deadline)
       case 'observeLayout':
-        return { ok: false, failure: layoutUnmeasured('WebKit') }
+        return { ok: false, failure: notSupported(this.capabilities, { capability: 'layout' }) }
       case 'close':
         return this.#close(deadline, dispatch)
       case 'press':
         return this.#pressKey(command, deadline, dispatch, commandToken)
       case 'tap':
-        return { ok: false, failure: noTouchScreen(command) }
+        return { ok: false, failure: notSupported(this.capabilities, { capability: 'tap' }) }
       case 'click':
         return this.#pointer(command, 'click', deadline, dispatch, commandToken)
       case 'hover': {
@@ -793,7 +792,7 @@ export class WebKitPage implements WebSession, ElementIdentity, PopupPage {
       case 'setChooserFiles':
         return this.#choosers.setFiles(command, deadline, dispatch)
       case 'dragTo':
-        return { ok: false, failure: dragRefused('WebKit') }
+        return { ok: false, failure: notSupported(this.capabilities, { capability: 'dragTo' }) }
     }
   }
 
@@ -1612,12 +1611,11 @@ function movedList(locator: LocatorRecipe, intent: Extract<ActionIntent, { actio
 function listRefused(status: 'apart' | 'detour' | 'unreachable', locator: LocatorRecipe, intent: Extract<ActionIntent, { action: 'select' }>): Failure {
   const action = `select ${describeChoices(intent)} in ${describeLocator(locator)}`
   const messages = {
-    apart: `Could not ${action}: in WebKit a list that takes several options widens its selection only to the options next to it, with Shift and the arrow keys, and these options are not next to each other. Retest typed nothing.`,
-    detour: `Could not ${action}: in WebKit a list that takes several options selects one option alone only from its first or its last, with Home or End, and these options touch neither end, so the keys would select an option nobody asked for on the way, which the page would hear. Retest typed nothing.`,
-    unreachable: `Could not ${action}: no key a person can press in this WebKit list reaches what was asked, such as a disabled or hidden option. Retest typed nothing.`,
+    apart: `${action}: in WebKit a list that takes several options widens its selection only to the options next to it, with Shift and the arrow keys, and these options are not next to each other`,
+    detour: `${action}: in WebKit a list that takes several options selects one option alone only from its first or its last, with Home or End, and these options touch neither end, so the keys would select an option nobody asked for on the way`,
+    unreachable: `${action}: no key a person can press in this WebKit list reaches what was asked, such as a disabled or hidden option`,
   }
-  const message = messages[status]
-  return { class: 'unsupported', message, details: { element: '<select multiple>' } }
+  return notSupported(retestWebKitCapabilities, { capability: 'selectOption', cannot: messages[status], instead: 'Choose options next to each other, or from an end of the list, or run this test on Chromium.', details: { element: '<select multiple>' } })
 }
 
 function selectionStayed(locator: LocatorRecipe, intent: Extract<ActionIntent, { action: 'select' }>, last: Selection | undefined): Failure {
@@ -1651,9 +1649,6 @@ function lostReading(command: string, timeoutMs: number, error: LostReadingError
   return { class: 'timeout', message, details: { inputSent } }
 }
 
-function noTouchScreen(command: Extract<BrowserCommand, { kind: 'tap' }>): Failure {
-  return { class: 'unsupported', message: `Could not tap ${describeLocator(command.locator)}: the page does not emulate a touch screen, and tap() needs one.` }
-}
 
 /**
  * The PNG inside a `data:image/png;base64,` URL, as `Page.snapshotRect` answers.

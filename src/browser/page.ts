@@ -73,6 +73,7 @@ import { PageRoutes, RouteTable, type RouteRefusal, type RouteRemoval } from './
 import { takeChromiumPicture } from './screenshot.ts'
 import { readCookies, readLocalStorage, readOriginStorage } from './storage-state.ts'
 import { wheelDelta } from './wheel-delta.ts'
+import { notSupported } from '../driver/capabilities.ts'
 
 export type PageOptions = {
   connection: CdpConnection
@@ -683,7 +684,7 @@ export class ChromiumPage implements WebSession, ElementIdentity {
    * document. A page whose popups Retest cannot reach refuses.
    */
   async armPopup(options: PopupWaitOptions): Promise<PopupArming> {
-    if (this.#popups === undefined) return { ok: false, failure: { class: 'unsupported', message: 'Retest cannot reach the pages this window opens, so page.popup() has nothing to wait for.' } }
+    if (this.#popups === undefined) return { ok: false, failure: notSupported(this.capabilities, { capability: 'windows', cannot: 'reach the pages this window opens' }) }
     const blocked = this.#blocked('wait for a popup', false)
     if (blocked !== undefined) return { ok: false, failure: blocked }
     return this.#popups.arm(options)
@@ -804,7 +805,7 @@ export class ChromiumPage implements WebSession, ElementIdentity {
       case 'press':
         return this.#pressKey(command, deadline, dispatch, commandToken)
       case 'tap':
-        if (!this.#touch) return { ok: false, failure: noTouchScreen(command) }
+        if (!this.#touch) return { ok: false, failure: notSupported(this.capabilities, { capability: 'tap', cannot: `tap ${describeLocator(command.locator)} on a page that does not emulate a touch screen`, instead: 'Give this target a screen with touch true, or use click().' }) }
         return this.#pointer(command, 'tap', deadline, dispatch, commandToken)
       case 'click':
         return this.#pointer(command, this.#pointerInput(), deadline, dispatch, commandToken)
@@ -1572,12 +1573,6 @@ function pointOf(point: Point | null): Point {
   return point
 }
 
-function noTouchScreen(command: Extract<BrowserCommand, { kind: 'tap' }>): Failure {
-  return {
-    class: 'unsupported',
-    message: `Could not tap ${describeLocator(command.locator)}: the page does not emulate a touch screen, and tap() needs one.`,
-  }
-}
 
 // Waits until `endsAt` on the monotonic clock has passed, or `signal` aborts. Each command's timer is set for the whole
 // milliseconds its budget has left and can fire a fraction of a millisecond early by the clock, so a timeout can come

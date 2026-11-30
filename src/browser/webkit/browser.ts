@@ -28,6 +28,7 @@ import { WebKitProcess } from './process.ts'
 import { defaultScreen, webKitScreen } from './screen.ts'
 import { restoreCookies, restoreOrigins } from './storage.ts'
 import { sweepWebKitHomes } from './sweep.ts'
+import { openingCapabilities, undeclared } from '../../driver/capabilities.ts'
 
 /**
  * How to launch a WebKit build: the path a target or `RETEST_WEBKIT_BUILD` gives, and what named it, the log, whether to
@@ -210,9 +211,8 @@ export class WebKitBrowser implements WebRuntime {
 
   async newPage(options: NewPageOptions, timeoutMs: number): Promise<WebSession> {
     if (this.#disconnectReason !== undefined) throw this.#lost(this.#disconnectReason)
-    if (options.proxy !== undefined) {
-      throw new BrowserError({ class: 'unsupported', message: "Retest's WebKit driver sends no page through a proxy. Remove the proxy from this WebKit target." })
-    }
+    const lacking = undeclared(this.capabilities, openingCapabilities(options))
+    if (lacking !== undefined) throw new BrowserError(lacking)
     const screen = webKitScreen(options.emulation)
     if (!screen.ok) throw new BrowserError(screen.failure)
     const deadline = new Budget(timeoutMs)

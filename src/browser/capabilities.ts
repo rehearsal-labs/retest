@@ -62,7 +62,7 @@ const webKitAdvice: Readonly<Partial<Record<Capability, CapabilityAdvice>>> = {
 const electronAdvice: Readonly<Partial<Record<Capability, CapabilityAdvice>>> = {
   emulation: { cannot: 'emulate a screen in an app that shows its own windows' },
   proxy: { cannot: 'send an app that sends its requests its own way through a proxy' },
-  savedState: { cannot: 'save a sign-in state from an app that keeps its own storage', instead: "Set userDataDir to keep the app's data from one launch to the next." },
+  savedState: { cannot: 'save or restore a sign-in state in an app that keeps its own storage', instead: "Set userDataDir to keep the app's data from one launch to the next." },
 }
 
 /** What Retest's own Firefox driver declares. */
@@ -73,3 +73,15 @@ export const retestWebKitCapabilities: DriverDeclaration = declareDriver({ drive
 
 /** What Retest's own Chromium driver declares in the windows of an Electron app. */
 export const retestElectronCapabilities: DriverDeclaration = declareDriver({ driver: 'retest', drives: 'electron', who: "Retest's own driver of an Electron app", advice: electronAdvice }, electron)
+
+/**
+ * The declaration of Retest's own driver whose name a shared page script knows it by: `Firefox`, `WebKit`, or none for
+ * Chromium, as `rolesStopAtShadowRoots` names the engine whose command is running.
+ *
+ * @example retestCapabilitiesNamed('WebKit') === retestWebKitCapabilities // true
+ */
+export function retestCapabilitiesNamed(engine: string | undefined): DriverDeclaration {
+  if (engine === 'Firefox') return retestFirefoxCapabilities
+  if (engine === 'WebKit') return retestWebKitCapabilities
+  return retestChromiumCapabilities
+}

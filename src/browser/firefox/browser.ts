@@ -19,6 +19,7 @@ import { FirefoxPage } from './page.ts'
 import { callInSandbox } from './sandbox.ts'
 import { restoreFirefoxState } from './storage.ts'
 import { inWindowOrder } from './window-order.ts'
+import { notSupported, openingCapabilities, undeclared } from '../../driver/capabilities.ts'
 
 /** What the runtime reads and asks of the process it drives; a launch hands it the `FirefoxProcess` it started. */
 export type FirefoxProcessHandle = Pick<FirefoxProcess, 'pid' | 'route' | 'outputSettled' | 'gone' | 'exited' | 'recordDescendants' | 'expectExit' | 'stop'> & Partial<Pick<FirefoxProcess, 'crash' | 'folder'>>
@@ -202,12 +203,14 @@ export class FirefoxBrowser implements WebRuntime {
  * @example refusedOptions({ proxy: { server: 'http://127.0.0.1:8080', bypass: [] } })?.class // 'unsupported'
  */
 export function refusedOptions(options: NewPageOptions): Failure | undefined {
-  if (options.proxy !== undefined) {
-    return { class: 'unsupported', message: 'Firefox cannot send one page\'s requests through a proxy here: the Firefox release Retest drives ignores the proxy of a user context. Leave out proxy for a Firefox target.' }
-  }
-  const unsupported = options.emulation === undefined ? [] : emulationParts(options.emulation)
-  if (unsupported.length === 0) return undefined
-  return { class: 'unsupported', message: `Firefox cannot emulate ${unsupported.join(', ')} through WebDriver BiDi in the release Retest drives. A Firefox target takes a viewport, and no device.` }
+  const lacking = undeclared(retestFirefoxCapabilities, openingCapabilities(options))
+  if (lacking !== undefined) return lacking
+  if (options.emulation?.userAgent === undefined) return undefined
+  return notSupported(retestFirefoxCapabilities, {
+    capability: 'emulation',
+    cannot: 'emulate another user agent through WebDriver BiDi in the release Retest drives',
+    instead: 'A Firefox target takes a viewport, and no device.',
+  })
 }
 
 // How long removing the user context of a page that failed to open may wait for the browser's other windows.
@@ -235,14 +238,6 @@ export async function openWindow(client: BidiClient, userContext: string, deadli
     }
     throw error
   }
-}
-
-function emulationParts(emulation: Emulation): string[] {
-  return [
-    ...(emulation.touch ? ['a touch screen'] : []),
-    ...(emulation.isMobile ? ['a mobile layout'] : []),
-    ...(emulation.userAgent === undefined ? [] : ['another user agent']),
-  ]
 }
 
 async function readUserAgent(client: BidiClient, deadline: Deadline): Promise<string> {
