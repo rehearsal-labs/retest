@@ -12,6 +12,9 @@ import { errorMessage, failure, withLocation } from '../protocol/failures.ts'
 import { describeRoutePattern, describeRouteRequest, ownDriverRoute, routeRequestProblem, summarizeRouteAnswer } from '../protocol/routes.ts'
 import { shorten } from '../protocol/text.ts'
 
+// The engine a page runs on, as a failure names it; a driver of no browser engine is "The browser".
+const engineNames: Readonly<Record<string, string>> = { chromium: 'Chromium', firefox: 'Firefox', webkit: 'WebKit' }
+
 type RouteMessage = Extract<ChildMessage, { type: 'route' }>
 
 /**
@@ -33,9 +36,10 @@ export class TestRoutes {
     this.#host = host
   }
 
-  /** Hears each request of an app's page whose route's answer Chrome refused. Returns a function that stops listening. */
+  /** Hears each request of an app's page whose route's answer the browser refused. Returns a function that stops listening. */
   watch(app: string, page: OwnedPage): () => void {
-    return page.onRouteRefused?.((refusal) => this.#refused(app, refusal)) ?? (() => undefined)
+    const browser = engineNames[page.capabilities.drives] ?? 'The browser'
+    return page.onRouteRefused?.((refusal) => this.#refused(app, browser, refusal)) ?? (() => undefined)
   }
 
   receive(message: RouteMessage): void {
@@ -103,16 +107,17 @@ export class TestRoutes {
     })
   }
 
-  // A request the route matched, whose answer Chrome would not take: the page failed it instead, so the test's own answer
-  // never reached the page, and the test fails for it.
-  #refused(app: string, { pattern, url, reason, scope }: RouteRefusal): void {
+  // A request the route matched, whose answer the browser would not take: the page failed it instead, so the test's own
+  // answer never reached the page, and the test fails for it. The failure names the engine in use (lane D7, review
+  // finding 13).
+  #refused(app: string, browser: string, { pattern, url, reason, scope }: RouteRefusal): void {
     const { testId, attemptId } = this.#host
     const parsed = URL.parse(url)
     const address = this.#host.redact(parsed === null ? url : originAndPath(parsed))
     const written = this.#written(pattern)
     const call = scope === 'context' ? 'context.route' : 'page.route'
     const problem: Failure = {
-      ...failure('setup_failed', this.#host.redact(`Chrome refused the answer ${call}(${pattern}) gave a request for ${address}: ${reason}. Retest failed the request in its place, so the page saw a network error.`)),
+      ...failure('setup_failed', this.#host.redact(`${browser} refused the answer ${call}(${pattern}) gave a request for ${address}: ${reason}. Retest failed the request in its place, so the page saw a network error.`)),
       details: { url: address },
     }
     const scoped = scope === 'context' ? { scope: 'context' as const } : {}

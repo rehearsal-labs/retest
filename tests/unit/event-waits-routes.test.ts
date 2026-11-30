@@ -1,6 +1,6 @@
 import type { OwnedPage, RequestResult } from '../../src/browser/contract.ts'
 import type { DialogArming } from '../../src/browser/dialogs.ts'
-import type { RouteRemoval } from '../../src/browser/routes.ts'
+import type { RouteRefusal, RouteRemoval } from '../../src/browser/routes.ts'
 import type { EventBody } from '../../src/protocol/events.ts'
 import type { Failure } from '../../src/protocol/failures.ts'
 import type { ParentMessage } from '../../src/protocol/messages.ts'
@@ -8,6 +8,7 @@ import type { RoutePattern, RouteRequest, RouteScope } from '../../src/protocol/
 import type { TestHost } from '../../src/runner/dialogs.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
+import { playwrightCapabilities } from '../../src/driver/playwright/capabilities.ts'
 import { childMessageSchema } from '../../src/protocol/messages.ts'
 import { parse } from '../../src/protocol/schema.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
@@ -210,5 +211,24 @@ describe('the new forms on the wire', () => {
     ]) {
       assert.equal(parse(childMessageSchema, message).ok, false, JSON.stringify(message))
     }
+  })
+})
+
+// Lane D7, review finding 13: a route's answer the browser refused names the engine the page runs on.
+describe('a route answer the browser refused', () => {
+  test('names the engine in use, not Chrome', () => {
+    let tell: ((refusal: RouteRefusal) => void) | undefined
+    class FirefoxPage extends PlaywrightDriverPage {
+      onRouteRefused(listener: (refusal: RouteRefusal) => void): () => void {
+        tell = listener
+        return () => undefined
+      }
+    }
+    const firefox = new FakeBrowser({ capabilities: playwrightCapabilities('firefox', 'linux') }, { executablePath: '/fake/firefox', logFile: '/dev/null', headless: true })
+    const scripted = scriptedHost(new FirefoxPage(firefox, {}))
+    new TestRoutes(scripted.host).watch('web', scripted.host.page('web') ?? assert.fail('the page'))
+    tell?.({ pattern: "'**/api/tasks'", url: 'http://127.0.0.1:4173/api/tasks', reason: 'Invalid http status code or phrase' })
+    const [failed] = scripted.observed
+    assert.equal(failed?.message, "Firefox refused the answer page.route('**/api/tasks') gave a request for http://127.0.0.1:4173/api/tasks: Invalid http status code or phrase. Retest failed the request in its place, so the page saw a network error.")
   })
 })
