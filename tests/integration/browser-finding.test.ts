@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { FINDING_FRAME, FINDING_PAGE } from '../../fixtures/task-app/finding-page.ts'
 import { servePages } from './browser-harness.ts'
-import { budgets, configSource, eventsOf, resultOf, runProject, writeProject } from './cli-harness.ts'
+import { configSource, eventsOf, resultOf, runProject, writeProject } from './cli-harness.ts'
 import { engineExpectations } from './engine-expectations.ts'
 import { drivenByPlaywright, engineUnderTest } from './engines.ts'
 
@@ -139,7 +139,7 @@ test("phase D's finders find on the Playwright driver, and fail by name on Retes
     'retest.config.ts': configSource(`{ apps: { web: ${engineUnderTest().target(`baseUrl: ${JSON.stringify(pages.url)}`)} } }`),
     'tests/finding.retest.ts': findingTests,
   })
-  const run = await runProject(t, root, { timeouts: budgets({ assertion: 3000 }) })
+  const run = await runProject(t, root)
   const results = resultOf(run).files.flatMap((file) => file.tests)
   assert.deepEqual(
     results.map((each) => each.name),
