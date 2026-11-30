@@ -253,7 +253,7 @@ async function letGo(session: PageSession, through: DragThrough): Promise<boolea
   }
   const releasing = new Call({ timeoutMs: letGoMs })
   const released = await deliver(session, releasing, { recipe: undefined, locator: undefined, action: 'drag', cancelDrop: true }, undefined, () => releasing.within(session.page.mouse.up()))
-  if (released.ok) return released.guard.inPlace
+  if (released.ok) return released.guard?.inPlace !== false
   return !('error' in released)
 }
 
