@@ -83,7 +83,7 @@ test("msedge: Edge's own reveal shows a password field's text with its type unch
     await page.keyboard.press('Alt+F8')
     await page.waitForTimeout(300)
     pictures.push(await page.screenshot({ caret: 'hide' }))
-    typeAfter = await page.locator('#f').evaluate((element) => (element instanceof HTMLInputElement ? element.type : ''))
+    typeAfter = (await page.locator('#f').getAttribute('type')) ?? ''
     await page.close()
   }
   const [first, second] = pictures
