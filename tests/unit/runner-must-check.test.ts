@@ -1,16 +1,19 @@
 import type { EvaluationRecord } from '../../src/protocol/evaluation.ts'
 import type { HostCheckResult } from '../../src/protocol/host-check.ts'
-import type { TestResult } from '../../src/protocol/result.ts'
+import type { RunResult, TestResult } from '../../src/protocol/result.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { testId } from '../../src/protocol/run-folder.ts'
-import { countWarned, mustCheckWarning, testWarning } from '../../src/protocol/warnings.ts'
+import { parse } from '../../src/protocol/schema.ts'
+import { runResultSchema } from '../../src/protocol/result.ts'
+import { countRuleWarned, countWarned, isWarned, mustCheckWarning, proofNote, testWarning, warningLines } from '../../src/protocol/warnings.ts'
 import { createAgentReporter } from '../../src/reporters/agent.ts'
 import { buildReport } from '../../src/reporters/html/build-report.ts'
 import { createHumanReporter } from '../../src/reporters/human.ts'
 import { attemptWarning, unprovenReason } from '../../src/runner/must-check.ts'
 import { runOutcome } from '../../src/runner/outcome.ts'
 import { eventsOfType, runSupportFiles, supportFile, testNamed } from '../support/run-harness.ts'
+import { tempFolder } from '../support/temp-folder.ts'
 
 // R2, must-check: the runner counts the checks it judged and decides whether a pass proved anything. A test that proved
 // nothing passes with a warning, never a clean pass and never a failure; a setting makes warnings stop the run.
@@ -24,6 +27,27 @@ function writer(): { text: string; write: (chunk: string) => boolean } {
 }
 
 const hostCheck = (status: HostCheckResult['status']): HostCheckResult => ({ check: { kind: 'text', text: 'Save' }, app: 'page', status })
+
+function passedTest(name: string, extra: Partial<TestResult>): TestResult {
+  return { testId: `a.retest.ts > ${name}`, name, file: 'a.retest.ts', location: { file: 'a.retest.ts', line: 1, column: 1 }, attemptId: `attempt ${name}`, status: 'passed', durationMs: 1, assertionCount: 1, evidence: [], ...extra }
+}
+
+function runOf(tests: TestResult[]): RunResult {
+  return {
+    schemaVersion: 1,
+    runId: 'run',
+    retestVersion: '0.0.0',
+    startedAt: '2026-11-30T00:00:00.000Z',
+    finishedAt: '2026-11-30T00:00:01.000Z',
+    complete: true,
+    status: 'passed',
+    exitCode: 0,
+    durationMs: 1000,
+    browser: null,
+    counts: { passed: tests.length, failed: 0, error: 0, notRun: 0, inconclusive: 0 },
+    files: [{ file: 'a.retest.ts', collection: 'ok', tests }],
+  }
+}
 
 function evaluation(verdict: EvaluationRecord['verdict'], mode: EvaluationRecord['mode'] = 'required'): EvaluationRecord {
   return { checkId: 'evaluation-1', source: 'test', mode, verdict, criteria: [], criteriaSha256: '0'.repeat(64), evidence: [], durationMs: 1 }
@@ -49,19 +73,30 @@ describe('what a pass proved, from the runner\'s own records', () => {
     assert.equal(unprovenReason({ body: { page: 0, value: 1 }, hostChecks: [], evaluations: [evaluation('pass')] }), 'page_not_checked')
   })
 
-  test('the warning names the rule, says why and what to do, at the test\'s own place, in the class a reader of 0.5 knows', () => {
+  test('the warning names the rule and the reason, says why and what to do, at the test\'s own place', () => {
     const location = { file: 'a.retest.ts', line: 3, column: 1 }
-    assert.deepEqual(attemptWarning({ body: none, hostChecks: [], evaluations: [] }, location), { class: 'no_assertions', message: noChecks, location, details: { rule: 'R2' } })
-    assert.equal(attemptWarning({ body: { page: 0, value: 1 }, hostChecks: [], evaluations: [] }, location)?.message, pageNotChecked)
+    assert.deepEqual(attemptWarning({ body: none, hostChecks: [], evaluations: [] }, location), { rule: 'R2', reason: 'no_checks', message: noChecks, location })
+    assert.deepEqual(attemptWarning({ body: { page: 0, value: 1 }, hostChecks: [], evaluations: [] }, location), { rule: 'R2', reason: 'page_not_checked', message: pageNotChecked, location })
     assert.equal(attemptWarning({ body: { page: 1, value: 0 }, hostChecks: [], evaluations: [] }, location), undefined)
   })
 
-  test('only a passed test carries a warning: any other test\'s failure is its own', () => {
+  test('a passed test with either kind of warning is warned; only a rule\'s warning is not accepted as proof', () => {
     const warning = mustCheckWarning('no_checks')
-    assert.equal(testWarning({ status: 'passed', failure: warning }), warning)
-    assert.equal(testWarning({ status: 'passed' }), undefined)
-    assert.equal(testWarning({ status: 'failed', failure: warning }), undefined)
-    assert.equal(countWarned([{ status: 'passed', failure: warning }, { status: 'passed' }, { status: 'failed', failure: warning }]), 1)
+    const advisory = { warning: 'The advisory AI check evaluation-1 failed.' }
+    assert.equal(testWarning({ warning }), warning)
+    assert.deepEqual([isWarned({ status: 'passed', warning }), isWarned({ status: 'passed', evaluations: [advisory] }), isWarned({ status: 'passed' }), isWarned({ status: 'failed', evaluations: [advisory] })], [true, true, false, false])
+    assert.deepEqual(warningLines({ status: 'passed', warning, evaluations: [advisory] }), [...noChecks.split('\n'), advisory.warning], 'both kinds in one place, the rule first')
+    const tests = [{ status: 'passed' as const, warning }, { status: 'passed' as const, evaluations: [advisory] }, { status: 'passed' as const }]
+    assert.deepEqual([countWarned(tests), countRuleWarned(tests)], [2, 1])
+    assert.equal(proofNote({ ruleWarned: 2, warned: 2 }), 'Retest does not accept these tests as proof.')
+    assert.equal(proofNote({ ruleWarned: 1, warned: 2 }), "Retest does not accept the 1 with a rule's warning as proof.")
+    assert.equal(proofNote({ ruleWarned: 0, warned: 2 }), undefined)
+  })
+
+  test('a reader of schema v1 reads a warning, and a later kind of warning, with no change', () => {
+    const later = { rule: 'R10', reason: 'survived_change', message: 'Warning: R10 survives\nThe test stayed green when Save was hidden.', details: { change: 'hid Save' } }
+    const result: RunResult = { ...runOf([]), files: [{ file: 'a.retest.ts', collection: 'ok', tests: [passedTest('a', { warning: mustCheckWarning('no_checks') }), passedTest('b', { warning: later })] }] }
+    assert.equal(parse(runResultSchema, result).ok, true)
   })
 })
 
@@ -75,7 +110,7 @@ describe('the run\'s outcome with warnings', () => {
     status: 'passed',
     durationMs: 1,
     assertionCount: 0,
-    failure: mustCheckWarning('no_checks', { file: 'a.retest.ts', line: 3, column: 1 }),
+    warning: mustCheckWarning('no_checks', { file: 'a.retest.ts', line: 3, column: 1 }),
     evidence: [],
   }
   const files = [{ file: 'a.retest.ts', collection: 'ok' as const, tests: [warned] }]
@@ -113,30 +148,31 @@ describe('a run whose passes the runner did not all judge', async () => {
   test('a test that only acts passes with the warning that it has no checks, at its own line', () => {
     const acted = testNamed(record.result, 'acts and checks nothing')
     assert.deepEqual([acted.status, acted.assertionCount, acted.ending?.kind], ['passed', 0, 'passed'])
-    assert.deepEqual(acted.failure, { class: 'no_assertions', message: noChecks, location: { file: supportFile('must-check.retest.ts'), line: 3, column: 1 }, details: { rule: 'R2' } })
+    assert.equal(acted.failure, undefined, 'a passed test has no failure')
+    assert.deepEqual(acted.warning, { rule: 'R2', reason: 'no_checks', message: noChecks, location: { file: supportFile('must-check.retest.ts'), line: 3, column: 1 } })
   })
 
   test('a test whose only check is a value passes with the warning that nothing checked the page', () => {
     const valued = testNamed(record.result, 'checks only a value')
-    assert.deepEqual([valued.status, valued.assertionCount, valued.failure?.message], ['passed', 1, pageNotChecked])
+    assert.deepEqual([valued.status, valued.assertionCount, valued.failure, valued.warning?.reason, valued.warning?.message], ['passed', 1, undefined, 'page_not_checked', pageNotChecked])
     assert.deepEqual(eventsOfType(record.events, 'assertion.passed').filter((event) => event.testId === valued.testId).map((event) => event.judgedBy), ['child'])
   })
 
   test('a test with a check the runner judged on the page is a clean pass', () => {
     const checked = testNamed(record.result, 'checks the page')
-    assert.deepEqual([checked.status, checked.failure, checked.assertionCount], ['passed', undefined, 2])
+    assert.deepEqual([checked.status, checked.failure, checked.warning, checked.assertionCount], ['passed', undefined, undefined, 2])
   })
 
   test('a test file that reports a pass the runner did not judge gets no clean pass, and its claimed count is not kept', () => {
     const claimed = testNamed(record.result, 'claims three checks the runner never saw')
-    assert.deepEqual([claimed.status, claimed.assertionCount, claimed.failure?.message], ['passed', 0, noChecks])
+    assert.deepEqual([claimed.status, claimed.assertionCount, claimed.failure, claimed.warning?.message], ['passed', 0, undefined, noChecks])
     assert.deepEqual(eventsOfType(record.events, 'assertion.passed').filter((event) => event.testId === claimed.testId), [])
   })
 
   test('each test.finished event carries the warning its result does', () => {
     for (const finished of eventsOfType(record.events, 'test.finished')) {
       const result = record.result.files.flatMap((file) => file.tests).find((each) => each.attemptId === finished.attemptId)
-      assert.deepEqual([finished.status, finished.failure], [result?.status, result?.failure])
+      assert.deepEqual([finished.status, finished.failure, finished.warning], [result?.status, result?.failure, result?.warning])
     }
   })
 
@@ -171,13 +207,50 @@ describe('a run whose passes the runner did not all judge', async () => {
     assert.match(page, /Tests<\/span> 1 passed · 3 passed with a warning/)
     const outcome = /<script type="application\/json" id="retest-outcome">([^<]*)<\/script>/.exec(page)?.[1]
     assert.ok(outcome !== undefined, 'the report has its outcome data')
-    assert.match(outcome, /"warned":true/)
+    assert.match(outcome, /"warned":true,"warning":\{"rule":"R2","reason":"no_checks"\}/)
   })
 
   test('with the setting, the same tests stop the run with exit 2, and each keeps its pass', () => {
     assert.deepEqual([strict.result.exitCode, strict.result.status, strict.result.complete], [2, 'error', true])
     assert.deepEqual([strict.result.failure?.class, strict.result.failure?.details], ['no_assertions', { rule: 'R2', warned: 2 }])
     assert.deepEqual(strict.result.files.flatMap((file) => file.tests).map((each) => each.status), ['passed', 'passed', 'passed'])
+  })
+})
+
+describe('a rule\'s warning and an advisory AI check\'s, in one place', () => {
+  const advisory = 'The advisory AI check evaluation-1 failed: the judge found "dark" not met.'
+  const tests = [
+    passedTest('proves nothing', { warning: mustCheckWarning('no_checks', { file: 'a.retest.ts', line: 3, column: 1 }) }),
+    passedTest('looks dark', { evaluations: [{ ...evaluation('fail', 'advisory'), warning: advisory }] }),
+    passedTest('checks the page', {}),
+  ]
+  const result = runOf(tests)
+
+  test('the human report lists both under each test and at the end, and says which it does not accept as proof', () => {
+    const human = writer()
+    createHumanReporter({ stdout: human, stderr: human, color: false, runFolder: 'run' }).onRunEnd(result)
+    const end = human.text.slice(human.text.indexOf('\n  Warnings  '))
+    assert.match(end, /^\n {2}Warnings {2}2 tests passed with a warning\. Retest does not accept the 1 with a rule's warning as proof\.\n/)
+    assert.match(end, /\n {4}! a\.retest\.ts › looks dark {2}a\.retest\.ts:1\n {6}! The advisory AI check evaluation-1 failed: /)
+    assert.match(end, /\n {4}! a\.retest\.ts › proves nothing {2}a\.retest\.ts:1\n {6}Warning: R2 must-check\n/)
+    assert.match(human.text, /\n {2}Tests +1 passed · 2 passed with a warning\n/)
+  })
+
+  test('the agent report and the HTML report count and show both', async () => {
+    const agent = writer()
+    createAgentReporter({ stdout: agent, runFolder: 'run' }).onRunEnd(result)
+    assert.match(agent.text, /^retest: 1 passed, 2 passed with a warning \(3\) in .*\nwarning: 2 tests passed with a warning\. Retest does not accept the 1 with a rule's warning as proof\.\n/)
+    assert.match(agent.text, /\nwarn a\.retest\.ts:1 looks dark\n {2}The advisory AI check evaluation-1 failed: /)
+    const page = await buildReport({ directory: tempFolder('must-check-report-'), shown: 'run', source: 'result.json', result, events: [], warnings: [] })
+    assert.equal(page.match(/<article class="test warned"/g)?.length, 2)
+    assert.match(page, /<h2 id="warnings">Warnings<\/h2><p>Retest does not accept the 1 with a rule&#39;s warning as proof\.<\/p>/)
+  })
+
+  test('only a rule\'s warning stops a run that fails on warnings', () => {
+    const outcome = runOutcome({ stoppedBy: undefined, runFailures: [], outputFailures: [], files: result.files, failOnWarnings: true })
+    assert.deepEqual([outcome.exitCode, outcome.failure?.details], [2, { rule: 'R2', warned: 1 }])
+    const advisoryOnly = runOf([passedTest('looks dark', { evaluations: [{ ...evaluation('fail', 'advisory'), warning: advisory }] })])
+    assert.equal(runOutcome({ stoppedBy: undefined, runFailures: [], outputFailures: [], files: advisoryOnly.files, failOnWarnings: true }).exitCode, 0)
   })
 })
 

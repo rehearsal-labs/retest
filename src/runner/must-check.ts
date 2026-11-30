@@ -1,7 +1,7 @@
 import type { EvaluationRecord } from '../protocol/evaluation.ts'
-import type { Failure, SourceLocation } from '../protocol/failures.ts'
+import type { SourceLocation } from '../protocol/failures.ts'
 import type { HostCheckResult } from '../protocol/host-check.ts'
-import { mustCheckWarning, type MustCheckReason } from '../protocol/warnings.ts'
+import { mustCheckWarning, type MustCheckReason, type TestWarning } from '../protocol/warnings.ts'
 
 /**
  * The checks of a test's body that passed, as the runner wrote them: `page` it judged itself on a look it served, `value`
@@ -34,9 +34,9 @@ export function unprovenReason(checks: AttemptChecks): MustCheckReason | undefin
  * The warning an attempt that passed carries when it proved nothing, at the test's own place, or nothing when it proved
  * something. Ask it only of an attempt that passed: a test that failed gets no warning on top.
  *
- * @example attemptWarning({ body: { page: 0, value: 0 }, hostChecks: [], evaluations: [] }, location)?.details?.rule // 'R2'
+ * @example attemptWarning({ body: { page: 0, value: 0 }, hostChecks: [], evaluations: [] }, location)?.rule // 'R2'
  */
-export function attemptWarning(checks: AttemptChecks, location: SourceLocation): Failure | undefined {
+export function attemptWarning(checks: AttemptChecks, location: SourceLocation): TestWarning | undefined {
   const reason = unprovenReason(checks)
   return reason === undefined ? undefined : mustCheckWarning(reason, location)
 }

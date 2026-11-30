@@ -405,8 +405,9 @@ export type PixelsConfig = Readonly<Record<string, { readonly screenshots?: 'all
  *   nothing in it fails a test.
  * - `recording` records each app session as a video, and can require that evidence. Without it, nothing is recorded.
  * - `pixels` says, by app, whether screenshots and recordings may be taken at all.
- * - `failOnWarnings`: a test that passed with a warning, as one that checked nothing on the page does, stops the run with
- *   exit code 2. False by default: such a run passes, and its warnings are printed under each test and at the end.
+ * - `failOnWarnings`: a test that passed with a rule's warning, as one that checked nothing on the page does, stops the run
+ *   with exit code 2; an advisory AI check's warning stays advisory. False by default: such a run passes, and its warnings
+ *   are printed under each test and at the end.
  */
 export type RetestConfig = {
   readonly apps: Readonly<Record<string, AppConfig | (WebTargetConfig & AppSettings) | ElectronApp | NativeApp>>

@@ -212,8 +212,8 @@ describe('required AI checks through the parent', async () => {
 
   test('a pass passes the test and counts as its assertion, though it is no check of the page', () => {
     const result = named(record, 'required pass')
-    assert.deepEqual([result.status, result.assertionCount, result.failure?.details], ['passed', 1, { rule: 'R2' }])
-    assert.match(result.failure?.message ?? '', /^Warning: R2 must-check\nNothing in this test checked the page\./)
+    assert.deepEqual([result.status, result.assertionCount, result.failure, result.warning?.rule, result.warning?.reason], ['passed', 1, undefined, 'R2', 'page_not_checked'])
+    assert.match(result.warning?.message ?? '', /^Warning: R2 must-check\nNothing in this test checked the page\./)
     const evaluation = onlyEvaluation(result)
     assert.deepEqual([evaluation.verdict, evaluation.mode, evaluation.source, evaluation.judge, evaluation.checkId], ['pass', 'required', 'test', 'fake', 'evaluation-1'])
     assert.deepEqual(evaluation.criteria, [{ id: 'pass', requirement: 'The banner says the task was saved.', verdict: 'pass', citations: ['e1'] }])
@@ -439,8 +439,8 @@ describe('advisory AI checks', async () => {
 
   test('alone are no check of the page: the test passes with the warning that nothing checked it', () => {
     const [result] = allTests(alone)
-    assert.deepEqual([result?.status, result?.failure?.class, result?.failure?.details, result?.assertionCount], ['passed', 'no_assertions', { rule: 'R2' }, 0])
-    assert.match(result?.failure?.message ?? '', /^Warning: R2 must-check\nNothing in this test checked the page\./)
+    assert.deepEqual([result?.status, result?.failure, result?.warning?.rule, result?.warning?.reason, result?.assertionCount], ['passed', undefined, 'R2', 'page_not_checked', 0])
+    assert.match(result?.warning?.message ?? '', /^Warning: R2 must-check\nNothing in this test checked the page\./)
     assert.equal(alone.result.exitCode, 0, whyExit(alone.result))
     assert.equal(onlyEvaluation(result ?? named(alone, 'advisory only')).verdict, 'pass')
   })
