@@ -118,10 +118,14 @@ test('the Playwright driver declares what each engine does: no phone layout on F
   for (const engine of ['chromium', 'firefox', 'webkit'] as const) {
     const declared = playwrightCapabilities(engine, 'linux')
     assert.equal(declared.who, `The Playwright driver on ${{ chromium: 'Chromium', firefox: 'Firefox', webkit: 'WebKit' }[engine]}`)
-    for (const capability of ['click', 'tap', 'dragTo', 'dialogs', 'frames', 'routes', 'proxy', 'keyGuard', 'popupBlocker', 'secretFill'] as const) assert.ok(declared.capabilities.has(capability), `${engine} ${capability}`)
+    for (const capability of ['click', 'dragTo', 'dialogs', 'frames', 'routes', 'proxy', 'touch', 'keyGuard', 'popupBlocker', 'secretFill'] as const) assert.ok(declared.capabilities.has(capability), `${engine} ${capability}`)
     for (const capability of ['swipe', 'longPress', 'pdf', 'keyboard', 'alerts'] as const) assert.equal(declared.capabilities.has(capability), false, `${engine} ${capability}`)
   }
   assert.equal(playwrightOnFirefox.capabilities.has('mobileLayout'), false)
+  // Firefox and WebKit report no touch points on a touch screen under Playwright, and the driver taps only where they do.
+  assert.ok(playwrightCapabilities('chromium', 'linux').capabilities.has('tap'))
+  assert.equal(playwrightOnFirefox.capabilities.has('tap'), false)
+  assert.equal(playwrightCapabilities('webkit', 'linux').capabilities.has('tap'), false)
   assert.ok(playwrightCapabilities('chromium', 'darwin').capabilities.has('mobileLayout'))
   assert.equal(playwrightCapabilities('webkit', 'darwin').capabilities.has('proxy'), false)
   assert.ok(playwrightCapabilities('webkit', 'win32').capabilities.has('proxy'))
