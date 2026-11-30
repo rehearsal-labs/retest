@@ -19,15 +19,33 @@ import { describeEmptyStep, describeLocator, locatorRecipeSchema } from './locat
 import { s, type Schema } from './schema.ts'
 
 /**
+ * The name of the layout matcher that checks items line up, kept here alone so it can change in one place: the records,
+ * the runner, `expect` and the Playwright dialect read it from here. Like the other layout matchers it names the
+ * problem, so a test that items line up asserts it negated.
+ */
+export const misaligned = 'toBeMisaligned'
+
+/**
+ * The line of each element a misalignment is measured on: an edge of its box, or the line through its middle across
+ * (`center`, where `text-align: center` puts text) or down (`middle`, where `vertical-align: middle` puts it).
+ */
+export const alignEdges = ['left', 'right', 'top', 'bottom', 'center', 'middle'] as const
+
+/** One line of an element's box `toBeMisaligned` compares. */
+export type AlignEdge = (typeof alignEdges)[number]
+
+/**
  * A layout matcher and its arguments, whole, and `not` when the test negated it. `toOverlap` names the other element's
  * locator; the element it is called on is the assertion's own `locator`. `toScrollHorizontally` is a page matcher and
- * has no locator.
+ * has no locator. `toBeMisaligned` names the line it compares and, in `with`, locators whose matches it compares beside
+ * the assertion's own.
  */
 export type LayoutCheckRecord = { not?: true } & (
   | { matcher: 'toOverlap'; other: LocatorRecipe }
   | { matcher: 'toOverflowViewport' }
   | { matcher: 'toHaveClippedText' }
   | { matcher: 'toScrollHorizontally' }
+  | { matcher: typeof misaligned; edge: AlignEdge; with?: LocatorRecipe[] }
 )
 
 const not = s.optional(s.literal(true))
@@ -37,16 +55,18 @@ export const layoutCheckRecordSchema: Schema<LayoutCheckRecord> = s.union([
   s.object({ matcher: s.literal('toOverflowViewport'), not }),
   s.object({ matcher: s.literal('toHaveClippedText'), not }),
   s.object({ matcher: s.literal('toScrollHorizontally'), not }),
+  s.object({ matcher: s.literal(misaligned), edge: s.enum(alignEdges), with: s.optional(s.array(locatorRecipeSchema)), not }),
 ])
 
 /** The layout matchers' names, as a test writes them. */
-export const layoutMatchers: readonly LayoutCheckRecord['matcher'][] = ['toOverlap', 'toOverflowViewport', 'toHaveClippedText', 'toScrollHorizontally']
+export const layoutMatchers: readonly LayoutCheckRecord['matcher'][] = ['toOverlap', 'toOverflowViewport', 'toHaveClippedText', 'toScrollHorizontally', misaligned]
 
 /**
  * What a layout look must measure for a check: the element the check is on, the other element `toOverlap` compares it
- * with, and, for `toHaveClippedText`, the words. A page check measures no element.
+ * with, and, for `toHaveClippedText`, the words. A page check measures no element. `every` measures each match of
+ * `locator` and of each locator in `also`, rather than the one element each must match, for `toBeMisaligned`.
  */
-export type LayoutRequest = { locator?: LocatorRecipe; other?: LocatorRecipe; words?: true }
+export type LayoutRequest = { locator?: LocatorRecipe; other?: LocatorRecipe; words?: true; every?: true; also?: LocatorRecipe[] }
 
 /**
  * The look a layout check needs, from its record and the locator it was called on.
@@ -56,7 +76,25 @@ export type LayoutRequest = { locator?: LocatorRecipe; other?: LocatorRecipe; wo
 export function layoutRequest(record: LayoutCheckRecord, locator: LocatorRecipe | undefined): LayoutRequest {
   const own = locator === undefined || record.matcher === 'toScrollHorizontally' ? {} : { locator }
   if (record.matcher === 'toOverlap') return { ...own, other: record.other }
+  if (record.matcher === misaligned) return { ...own, every: true, ...(record.with === undefined || record.with.length === 0 ? {} : { also: record.with }) }
   return record.matcher === 'toHaveClippedText' ? { ...own, words: true } : own
+}
+
+/**
+ * What a layout look's command asked it to measure, as the runner keeps it beside the look for the assertion that
+ * names it.
+ *
+ * @example layoutRequestOf({ kind: 'observeLayout', locator: save, words: true }) // { locator: save, words: true }
+ */
+export function layoutRequestOf(command: LayoutRequest): LayoutRequest {
+  const { locator, other, words, every, also } = command
+  return {
+    ...(locator === undefined ? {} : { locator }),
+    ...(other === undefined ? {} : { other }),
+    ...(words === undefined ? {} : { words }),
+    ...(every === undefined ? {} : { every }),
+    ...(also === undefined ? {} : { also }),
+  }
 }
 
 /**
@@ -162,6 +200,8 @@ function layoutRule(record: LayoutCheckRecord): LayoutRule {
       return clippedRule(matcherName(record))
     case 'toScrollHorizontally':
       return scrollRule
+    case misaligned:
+      return misalignedRule(record.edge, record.with ?? [], matcherName(record))
   }
 }
 
@@ -284,6 +324,97 @@ function stillSentence(look: LayoutLook, documentWidth: number, width: string): 
   if (documentWidth <= roundPixels(look.edge)) return `The page fits its viewport ${width}, so it does not scroll sideways.`
   if (look.hidesSideways) return `The page is ${documentWidth} pixels wide ${width}, but it hides what runs past the viewport, so it does not scroll sideways.`
   return `The page is ${documentWidth} pixels wide ${width}, and only more than ${describePixels(layoutLimits.tolerance)} past the edge counts.`
+}
+
+// What each line of a box is called in a sentence, and the axis it lies across.
+const lineWords: Readonly<Record<AlignEdge, { readonly lines: string; readonly across: boolean }>> = {
+  left: { lines: 'left edges', across: true },
+  right: { lines: 'right edges', across: true },
+  top: { lines: 'tops', across: false },
+  bottom: { lines: 'bottoms', across: false },
+  center: { lines: 'horizontal centres', across: true },
+  middle: { lines: 'vertical centres', across: false },
+}
+
+function lineOf(box: MeasuredElement['box'], edge: AlignEdge): number {
+  switch (edge) {
+    case 'left':
+      return box.left
+    case 'right':
+      return box.right
+    case 'top':
+      return box.top
+    case 'bottom':
+      return box.bottom
+    case 'center':
+      return (box.left + box.right) / 2
+    case 'middle':
+      return (box.top + box.bottom) / 2
+  }
+}
+
+/** One element a misalignment compares, and how a sentence names it. */
+type Lined = { element: MeasuredElement; named: string }
+
+// Every element a misalignment compares: each match of the check's own locator and of each locator in `with`, each
+// shown, at least two in all; or why the look cannot say, as a missing or hidden element is never read as out of line.
+function eachShown(look: LayoutLook, locators: readonly { described: string; locator: LocatorRecipe | undefined }[], matcher: string): { ok: true; lined: Lined[] } | { ok: false; verdict: Verdict } {
+  const unmeasured = (why: LayoutUnmet): { ok: false; verdict: Verdict } => ({ ok: false, verdict: { measured: false, actual: null, why } })
+  const lined: Lined[] = []
+  for (const [index, { described, locator }] of locators.entries()) {
+    const target = look.targets[index]
+    if (target === undefined || target.elements === undefined) return unmeasured({ class: 'check_failed', message: `Retest's look did not measure each match of ${described}.` })
+    if (target.count === 0) {
+      const step = target.emptyStep === undefined || locator === undefined ? undefined : describeEmptyStep(locator, target.emptyStep)
+      return unmeasured({ class: 'not_found', message: `${described} matched no element.${step === undefined ? '' : ` ${step}`}` })
+    }
+    if (target.count > layoutLimits.eachMost) {
+      return unmeasured({ class: 'check_failed', message: `${described} matched ${target.count} elements, and ${matcher} measures at most ${layoutLimits.eachMost}. Find fewer, such as the items of one row.` })
+    }
+    for (const [place, element] of target.elements.entries()) {
+      const named = target.count === 1 ? described : `match ${place + 1} of ${described}`
+      if (!element.shown) return unmeasured({ class: 'check_failed', message: `${named.charAt(0).toUpperCase()}${named.slice(1)} is not shown, so Retest cannot measure it.` })
+      lined.push({ element, named })
+    }
+  }
+  if (lined.length < 2) {
+    return unmeasured({ class: 'check_failed', message: `${locators[0]?.described ?? 'The element'} matched 1 element, and ${matcher} compares at least two. Find several with one locator, or name the others in { with }.` })
+  }
+  return { ok: true, lined }
+}
+
+// Elements are out of line when the line the check names, one per element, spreads over more than
+// `layoutLimits.lineUp` pixels from the first to the last. The one that strays most from the middle of them is named.
+function misalignedRule(edge: AlignEdge, others: readonly LocatorRecipe[], matcher: string): LayoutRule {
+  const { lines, across } = lineWords[edge]
+  const limit = layoutLimits.lineUp
+  return {
+    expected: `${lines} more than ${describePixels(limit)} apart`,
+    negatedExpected: `${lines} within ${describePixels(limit)} of each other`,
+    comparison: `the ${lines} of the boxes the page lays each element out in, from the first to the last`,
+    judge: (look, described, locator) => {
+      const named = [{ described, locator }, ...others.map((other) => ({ described: describeLocator(other), locator: other }))]
+      const shown = eachShown(look, named, matcher)
+      if (!shown.ok) return shown.verdict
+      const { lined } = shown
+      const values = lined.map(({ element }) => lineOf(element.box, edge))
+      const spread = roundPixels(Math.max(...values) - Math.min(...values))
+      const sorted = [...values].sort((first, second) => first - second)
+      const half = Math.floor(sorted.length / 2)
+      const middle = sorted.length % 2 === 1 ? (sorted[half] ?? 0) : ((sorted[half - 1] ?? 0) + (sorted[half] ?? 0)) / 2
+      const strays = lined.map((item, index) => ({ ...item, off: (values[index] ?? 0) - middle })).reduce((most, item) => (Math.abs(item.off) > Math.abs(most.off) ? item : most))
+      const way = across ? (strays.off > 0 ? 'right of' : 'left of') : strays.off > 0 ? 'below' : 'above'
+      const width = describeWidth(look)
+      const subject = others.length === 0 ? `The ${lined.length} matches of ${described}` : `${named.map((each) => each.described).join(' and ')}`
+      const off = roundPixels(Math.abs(strays.off))
+      const met = `${subject} are out of line: their ${lines} spread over ${describePixels(spread)}, and ${strays.named} sits ${describePixels(off)} ${way} the middle of them ${width}.`
+      const unmet =
+        spread === 0
+          ? `${subject} line up: their ${lines} lie on one line ${width}.`
+          : `${subject} line up: their ${lines} lie within ${describePixels(spread)} of each other ${width}, and only more than ${describePixels(limit)} apart counts.`
+      return { measured: true, holds: spread > limit, actual: `${lines} spread over ${describePixels(spread)} ${width}`, record: {}, met, unmet }
+    },
+  }
 }
 
 type Locating = { described: string; locator: LocatorRecipe | undefined; matcher: string }

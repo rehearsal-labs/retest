@@ -1,5 +1,6 @@
 import type { Observation, ObservedItem } from '../../src/protocol/commands.ts'
-import type { ObservedFacts } from '../../src/protocol/look-facts.ts'
+import type { LayoutLook, MeasuredElement } from '../../src/protocol/layout.ts'
+import type { ImageState, ObservedFacts } from '../../src/protocol/look-facts.ts'
 import type { LocatorCheckRecord, PageCheckRecord } from '../../src/protocol/locator-checks.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -7,8 +8,10 @@ import { retestChromiumCapabilities } from '../../src/browser/capabilities.ts'
 import { isNotSupported } from '../../src/driver/capabilities.ts'
 import { expect } from '../../src/index.ts'
 import { webDriverAgentCapabilities } from '../../src/native/capabilities.ts'
-import { locatorCheck, lookFactsFor, pageCheck, patternWithCase } from '../../src/protocol/locator-checks.ts'
+import { layoutCheck, layoutRequest, misaligned } from '../../src/protocol/layout-checks.ts'
+import { imageLoaded, locatorCheck, lookFactsFor, pageCheck, patternWithCase } from '../../src/protocol/locator-checks.ts'
 import { noLookFacts } from '../../src/protocol/look-facts.ts'
+import { rawAccessHas } from '../../src/protocol/raw-access.ts'
 import { lookFactsRefusal } from '../../src/runner/check-facts.ts'
 import { Redactor } from '../../src/runner/redactor.ts'
 import { callLoosely } from '../support/api/call-loosely.ts'
@@ -224,11 +227,31 @@ describe('C-048, C-049: the matchers send what Retest judges, and refuse what st
     assert.equal(checks[7]?.matcher, 'toHaveURL')
   })
 
+  // A refusal that says to read the fact with page.evaluate() ends with lane D9's sentence that turns raw access on.
+  const evaluateRaw = rawAccessHas('page.evaluate()')
   const refusals: [string, (x: unknown) => unknown, string, string][] = [
-    ['toHaveRole', (x) => callLoosely(x, 'toHaveRole', ['heading']), 'unsupported', 'toHaveRole is not in Retest. Find the element by its role with getByRole(). Raw Playwright access has it.'],
-    ['useInnerText', (x) => callLoosely(x, 'toHaveText', ['a', { useInnerText: true }]), 'unsupported', 'toHaveText(…, { useInnerText }) is not in Retest. Raw Playwright access has it.'],
-    ['indeterminate', (x) => callLoosely(x, 'toBeChecked', [{ indeterminate: true }]), 'unsupported', 'toBeChecked(…, { indeterminate }) is not in Retest. Raw Playwright access has it.'],
-    ['pseudo', (x) => callLoosely(x, 'toHaveCSS', ['color', 'red', { pseudo: 'before' }]), 'unsupported', 'toHaveCSS(…, { pseudo }) is not in Retest. Raw Playwright access has it.'],
+    [
+      'toHaveJSProperty',
+      (x) => callLoosely(x, 'toHaveJSProperty', ['checked', true]),
+      'unsupported',
+      `toHaveJSProperty is not in Retest, since a page's scripts can set any property. Check an attribute with toHaveAttribute(), or read the property with page.evaluate() and check it with toBe(), a check that does not count as a check of the page (R2). ${evaluateRaw}`,
+    ],
+    [
+      'toHaveValues',
+      (x) => callLoosely(x, 'toHaveValues', [['red', 'blue']]),
+      'unsupported',
+      `toHaveValues is not in Retest. Check the first chosen value with toHaveValue(), or read them all with page.evaluate() and check them with toEqual(), a check that does not count as a check of the page (R2). ${evaluateRaw}`,
+    ],
+    [
+      'toContainClass',
+      (x) => callLoosely(x, 'toContainClass', ['selected']),
+      'unsupported',
+      'toContainClass is not in Retest. Use toHaveClass(/(^|\\s)selected(\\s|$)/), which finds one whole class among the others in the class attribute.',
+    ],
+    ['toHaveRole', (x) => callLoosely(x, 'toHaveRole', ['heading']), 'unsupported', 'toHaveRole is not in Retest. Find the element by its role with getByRole() and check it with toBeVisible().'],
+    ['useInnerText', (x) => callLoosely(x, 'toHaveText', ['a', { useInnerText: true }]), 'unsupported', `toHaveText(…, { useInnerText }) is not in Retest, which reads the element's text nodes. Leave it out, or read innerText with page.evaluate() and check it with toBe(), a check that does not count as a check of the page (R2). ${evaluateRaw}`],
+    ['indeterminate', (x) => callLoosely(x, 'toBeChecked', [{ indeterminate: true }]), 'unsupported', "toBeChecked({ indeterminate }) is not in Retest. Check aria-checked with toHaveAttribute('aria-checked', 'mixed')."],
+    ['pseudo', (x) => callLoosely(x, 'toHaveCSS', ['color', 'red', { pseudo: 'before' }]), 'unsupported', `toHaveCSS(…, { pseudo }) is not in Retest, which reads the element's own style. Read the pseudo-element's style with page.evaluate() and check it with toBe(), a check that does not count as a check of the page (R2). ${evaluateRaw}`],
     ['a ratio past 1', (x) => callLoosely(x, 'toBeInViewport', [{ ratio: 2 }]), 'usage', 'The ratio option of toBeInViewport() must be a number from 0 to 1, received 2.'],
     ['a visible that is not true or false', (x) => callLoosely(x, 'toBeVisible', [{ visible: 'no' }]), 'usage', "The visible option of toBeVisible() must be true or false, received 'no'."],
   ]
@@ -340,12 +363,162 @@ describe('C-050: the value matchers Playwright Test has', () => {
     assert.equal(verdict.failure?.details?.['rule'], 'R2')
   })
 
+  test('the asymmetric matchers and expect.not are refused by name, each with what to write instead', async () => {
+    const sentences: [string, () => unknown, string][] = [
+      ['expect.any', () => callLoosely(expect, 'any', [Number]), "expect.any() is not in Retest. Check the field on its own, such as expect(typeof task.id).toBe('number') or expect(task.due).toBeInstanceOf(Date)."],
+      ['expect.anything', () => callLoosely(expect, 'anything', []), 'expect.anything() is not in Retest. Leave the field out of the object you check with toMatchObject(), and check it on its own with toBeDefined() and not.toBeNull().'],
+      ['expect.objectContaining', () => callLoosely(expect, 'objectContaining', [{}]), 'expect.objectContaining() is not in Retest. Use toMatchObject(), which checks the keys you name and leaves the others alone.'],
+      ['expect.arrayContaining', () => callLoosely(expect, 'arrayContaining', [[]]), 'expect.arrayContaining() is not in Retest. Check each item with toContain() or toContainEqual().'],
+      ['expect.stringContaining', () => callLoosely(expect, 'stringContaining', ['a']), 'expect.stringContaining() is not in Retest. Check the text on its own with toContain().'],
+      ['expect.stringMatching', () => callLoosely(expect, 'stringMatching', [/a/]), 'expect.stringMatching() is not in Retest. Check the text on its own with toMatch().'],
+      ['expect.closeTo', () => callLoosely(expect, 'closeTo', [0.3]), 'expect.closeTo() is not in Retest. Check the number on its own with toBeCloseTo().'],
+      ['expect.not', () => Reflect.get(expect, 'not'), 'expect.not is not in Retest. Put .not before the value matcher instead, such as expect(task).not.toMatchObject({ done: true }).'],
+    ]
+    for (const [name, body, message] of sentences) {
+      const verdict = await inProcessRun(file, () => undefined).runPage(body)
+      assert.equal(verdict.failure?.class, 'unsupported', name)
+      assert.equal(verdict.failure?.message, message, name)
+      assert.equal(verdict.failure?.details?.['matcher'], name)
+    }
+  })
+
   test('expect.poll keeps its four matchers: the rest and .not are refused by name', async () => {
     const run = inProcessRun(file, () => undefined)
     const verdict = await run.runPage(() => callLoosely(expect.poll(() => 3), 'toBeTruthy', []))
     assert.equal(verdict.failure?.class, 'unsupported')
-    assert.equal(verdict.failure?.message, 'expect.poll().toBeTruthy() is not in Retest, which polls with toBe, toEqual, toContain and toMatch. Raw Playwright access has it.')
+    assert.equal(verdict.failure?.message, 'expect.poll().toBeTruthy() is not in Retest, which polls with toBe, toEqual, toContain and toMatch. Return what you compare, and poll it with one of them, such as toBe(true).')
     const negated = await inProcessRun(file, () => undefined).runPage(() => Reflect.get(expect.poll(() => 3), 'not'))
     assert.equal(negated.failure?.class, 'unsupported')
+  })
+})
+
+describe('the image check (toBeLoaded)', () => {
+  const image = (state: Partial<Extract<ImageState, { kind: 'image' }>> = {}, visible = true): Observation => ({
+    ...observationOf([{ text: '', visible }]),
+    facts: { image: { kind: 'image', complete: true, naturalWidth: 640, naturalHeight: 480, asked: true, lazy: false, width: 320, height: 240, ...state } },
+  })
+  const loaded = locatorCheck({ matcher: imageLoaded })
+  const notLoaded = locatorCheck({ matcher: imageLoaded, not: true })
+
+  test('its look asks for the image, and its name is kept in one place', () => {
+    assert.equal(imageLoaded, 'toBeLoaded')
+    assert.deepEqual(lookFactsFor({ matcher: imageLoaded }), { image: true })
+  })
+
+  test('a loaded and shown image passes; a broken one, or one that asks for nothing, fails, and its negation passes', () => {
+    assert.deepEqual([loaded.passes(image()), notLoaded.passes(image())], [true, false])
+    assert.equal(loaded.actual(image()), 'loaded, 640 by 480 pixels')
+    const broken = image({ naturalWidth: 0, naturalHeight: 0 })
+    assert.deepEqual([loaded.passes(broken), notLoaded.passes(broken)], [false, true])
+    assert.equal(loaded.mismatch(broken, locator), `${locator} is broken: its picture's request ended with nothing to draw.`)
+    const nothing = image({ asked: false, naturalWidth: 0, naturalHeight: 0 })
+    assert.deepEqual([loaded.passes(nothing), notLoaded.passes(nothing)], [false, true])
+    assert.equal(loaded.mismatch(nothing, locator), `${locator} asks for no picture: it has no source.`)
+    assert.equal(notLoaded.mismatch(image(), locator), `${locator} has loaded its picture, 640 by 480 pixels, shown at 320 by 240.`)
+  })
+
+  test('one still loading, or loaded but not shown, passes neither way, and a lazy one says to scroll to it', () => {
+    for (const unsure of [image({ complete: false, naturalWidth: 0, naturalHeight: 0 }), image({}, false), image({ width: 0, height: 0 })]) {
+      assert.deepEqual([loaded.passes(unsure), notLoaded.passes(unsure)], [false, false])
+    }
+    assert.equal(loaded.mismatch(image({ complete: false, lazy: true }), locator), `${locator} is still loading its picture. It loads lazily, once it is near the viewport: scroll to it first.`)
+    assert.equal(loaded.mismatch(image({}, false), locator), `${locator} is not shown, so Retest cannot tell that a person sees its picture.`)
+  })
+
+  test('an element that is not an image is refused by name, each kind in its own words', () => {
+    const other = (what: 'input-image' | 'svg-image' | 'element', background = false, tag = 'div'): Observation => ({ ...observationOf([{ text: '', visible: true }]), facts: { image: { kind: 'other', what, tag, background } } })
+    assert.equal(loaded.refused?.(other('input-image', false, 'input'), locator), `${locator} is an <input type="image">, which toBeLoaded does not read. It reads an <img>, or the <img> of a <picture>.`)
+    assert.equal(loaded.refused?.(other('svg-image', false, 'image'), locator), `${locator} is an SVG <image>, which toBeLoaded does not read. It reads an <img>, or the <img> of a <picture>.`)
+    assert.equal(loaded.refused?.(other('element', true), locator), `${locator} shows its picture as a CSS background image, which toBeLoaded does not read. It reads an <img>, or the <img> of a <picture>.`)
+    assert.equal(loaded.refused?.(other('element', false, 'span'), locator), `${locator} is a <span>, not an image. toBeLoaded reads an <img>, or the <img> of a <picture>.`)
+    assert.equal(loaded.refused?.(image(), locator), undefined)
+    assert.deepEqual([loaded.passes(other('element')), notLoaded.passes(other('element'))], [false, false])
+  })
+
+  test('a refused element fails as unsupported on the first look, which is not looked at again', async () => {
+    const { runPage, commands } = inProcessRun(file, () => ({ ok: true, kind: 'observe', observation: { ...observationOf(shown('x')), facts: { image: { kind: 'other', what: 'element', tag: 'div', background: true } } } }), {
+      timeouts: { assertion: 5000 },
+    })
+    const verdict = await runPage(({ page }) => expect(page.getByTestId('x')).toBeLoaded())
+    assert.equal(verdict.failure?.class, 'unsupported')
+    assert.equal(verdict.failure?.message, "getByTestId('x') shows its picture as a CSS background image, which toBeLoaded does not read. It reads an <img>, or the <img> of a <picture>.")
+    assert.deepEqual(commands.map((command) => (command.kind === 'observe' ? command.facts : undefined)), [{ image: true }])
+  })
+})
+
+describe('the alignment check (toBeMisaligned)', () => {
+  const at = (left: number, top: number, width = 100, height = 20, shown = true): MeasuredElement => {
+    const box = { left, top, right: left + width, bottom: top + height }
+    return { shown, box, seen: box, field: false }
+  }
+  const look = (...targets: { count: number; elements?: MeasuredElement[] }[]): LayoutLook => ({ viewport: { width: 1280, height: 720 }, edge: 1280, documentWidth: 1280, hidesSideways: false, targets })
+  const titles = { by: 'testId', value: 'card-title' } as const
+  const row = look({ count: 3, elements: [at(0, 100), at(120, 108), at(240, 100)] })
+  const straight = look({ count: 3, elements: [at(0, 100), at(120, 101), at(240, 103)] })
+
+  test('its look measures every match, and those of each locator in with, and its name is kept in one place', () => {
+    assert.equal(misaligned, 'toBeMisaligned')
+    const gamma = { by: 'text', text: 'Gamma' } as const
+    assert.deepEqual(layoutRequest({ matcher: misaligned, edge: 'top', with: [gamma] }, titles), { locator: titles, every: true, also: [gamma] })
+    assert.deepEqual(layoutRequest({ matcher: misaligned, edge: 'top' }, titles), { locator: titles, every: true })
+  })
+
+  test('elements whose line spreads over more than 4 pixels are out of line, and the one that strays is named', () => {
+    const check = layoutCheck({ matcher: misaligned, edge: 'top' })
+    assert.deepEqual([check.passes(row), check.passes(straight)], [true, false])
+    assert.equal(check.actual(row), 'tops spread over 8 pixels at 1280 pixels wide')
+    assert.equal(check.expected, 'tops more than 4 pixels apart')
+    assert.deepEqual(check.measured(row), { viewport: { width: 1280, height: 720 }, edge: 1280 }, 'the event record keeps its shape')
+    const negated = layoutCheck({ matcher: misaligned, edge: 'top', not: true })
+    assert.deepEqual([negated.passes(row), negated.passes(straight)], [false, true])
+    assert.deepEqual(negated.unmet(row, titles), {
+      class: 'check_failed',
+      message: "The 3 matches of getByTestId('card-title') are out of line: their tops spread over 8 pixels, and match 2 of getByTestId('card-title') sits 8 pixels below the middle of them at 1280 pixels wide.",
+    })
+    assert.deepEqual(check.unmet(straight, titles), {
+      class: 'check_failed',
+      message: "The 3 matches of getByTestId('card-title') line up: their tops lie within 3 pixels of each other at 1280 pixels wide, and only more than 4 pixels apart counts.",
+    })
+  })
+
+  test('each edge and centre line reads its own side of the box', () => {
+    const column = look({ count: 3, elements: [at(100, 0, 200), at(150, 40, 100), at(175, 80, 50)] })
+    const judge = (edge: 'left' | 'right' | 'center' | 'middle' | 'bottom'): boolean => layoutCheck({ matcher: misaligned, edge }).passes(column)
+    assert.deepEqual([judge('center'), judge('left'), judge('right')], [false, true, true], 'centred items share their centre, not their sides')
+    const sized = look({ count: 2, elements: [at(0, 100, 50, 20), at(60, 90, 50, 40)] })
+    assert.deepEqual([layoutCheck({ matcher: misaligned, edge: 'middle' }).passes(sized), layoutCheck({ matcher: misaligned, edge: 'bottom' }).passes(sized)], [false, true])
+    assert.match(layoutCheck({ matcher: misaligned, edge: 'left' }).unmet(look({ count: 2, elements: [at(0, 0), at(10, 40)] }), titles).message, /sits 5 pixels (right|left) of the middle of them/)
+  })
+
+  test('the locators in with are compared beside its own, and named in the sentence', () => {
+    const gamma = { by: 'text', text: 'Gamma' } as const
+    const check = layoutCheck({ matcher: misaligned, edge: 'top', with: [gamma] })
+    const both = look({ count: 1, elements: [at(0, 100)] }, { count: 1, elements: [at(120, 110)] })
+    assert.equal(check.passes(both), true)
+    assert.match(check.unmet(look({ count: 1, elements: [at(0, 100)] }, { count: 1, elements: [at(120, 100)] }), titles).message, /^getByTestId\('card-title'\) and getByText\('Gamma'\) line up: their tops lie on one line/)
+  })
+
+  test('fewer than two, a hidden one, none, too many, or a look that measured none passes neither way', () => {
+    const check = layoutCheck({ matcher: misaligned, edge: 'top' })
+    const negated = layoutCheck({ matcher: misaligned, edge: 'top', not: true })
+    const cases: [LayoutLook, string, string][] = [
+      [look({ count: 1, elements: [at(0, 0)] }), 'check_failed', "getByTestId('card-title') matched 1 element, and toBeMisaligned compares at least two. Find several with one locator, or name the others in { with }."],
+      [look({ count: 2, elements: [at(0, 0), at(0, 40, 100, 20, false)] }), 'check_failed', "Match 2 of getByTestId('card-title') is not shown, so Retest cannot measure it."],
+      [look({ count: 0, elements: [] }), 'not_found', "getByTestId('card-title') matched no element."],
+      [look({ count: 51, elements: [] }), 'check_failed', "getByTestId('card-title') matched 51 elements, and toBeMisaligned measures at most 50. Find fewer, such as the items of one row."],
+      [look({ count: 2 }), 'check_failed', "Retest's look did not measure each match of getByTestId('card-title')."],
+    ]
+    for (const [measured, failureClass, message] of cases) {
+      assert.deepEqual([check.passes(measured), negated.passes(measured)], [false, false], message)
+      assert.deepEqual(check.unmet(measured, titles), { class: failureClass, message })
+      // As the other layout matchers do, a negated check names itself as the test wrote it.
+      assert.deepEqual(negated.unmet(measured, titles), { class: failureClass, message: message.replace('toBeMisaligned', 'not.toBeMisaligned') })
+    }
+  })
+
+  test("Retest's own drivers refuse it by name before any look", () => {
+    const refused = lookFactsRefusal({ matcher: misaligned, edge: 'top' }, titles, retestChromiumCapabilities)
+    assert.equal(refused?.message, "expect(getByTestId('card-title')).toBeMisaligned() runs on the Playwright driver, and this page runs on Retest's own driver. Run the test with RETEST_DRIVER=playwright.")
+    assert.equal(lookFactsRefusal({ matcher: imageLoaded }, titles, retestChromiumCapabilities)?.class, 'unsupported')
   })
 })

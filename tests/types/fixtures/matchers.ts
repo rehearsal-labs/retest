@@ -107,14 +107,22 @@ test("the options and the matchers of Playwright's checks", async ({ page }) => 
   await expect(field).toHaveId(/title/)
   await expect(page).toHaveURL(new URLPattern({ pathname: '/tasks/:id' }))
   await expect(page).toHaveURL('/TASKS', { ignoreCase: true })
-  await expect(field).toHaveText('x', { useInnerText: true }) // type-error TS2322 useInnerText is not in Retest. Raw Playwright access has it.
+  await expect(field).toHaveText('x', { useInnerText: true }) // type-error TS2322 useInnerText is not in Retest, which reads the element's text nodes.
   await expect(field).toBeChecked({ indeterminate: true }) // type-error TS2322 toBeChecked({ indeterminate }) is not in Retest.
-  await expect(field).toHaveCSS('color', 'red', { pseudo: 'before' }) // type-error TS2322 toHaveCSS(…, { pseudo }) is not in Retest.
+  await expect(field).toHaveCSS('color', 'red', { pseudo: 'before' }) // type-error TS2322 toHaveCSS(…, { pseudo }) is not in Retest, which reads the element's own style.
   await expect(field).toBeVisible({ visible: 'no' }) // type-error TS2322 Type 'string' is not assignable to type 'boolean
-  await expect(field).toHaveRole('heading') // type-error TS2349 toHaveRole is not in Retest. Find the element by its role with getByRole().
+  await expect(field).toHaveRole('heading') // type-error TS2349 toHaveRole is not in Retest. Find the element by its role with getByRole() and check it with toBeVisible().
   await expect(page).toHaveURL((url: URL) => url.pathname === '/tasks') // type-error TS2769 No overload matches this call.
   await expect(page).toHaveURL(new URLPattern({ pathname: '/tasks' }), { ignoreCase: true }) // type-error TS2769 No overload matches this call.
   await expect(field).toBeFocused({ ratio: 1 }) // type-error TS2353 'ratio' does not exist in type 'AssertionOptions'
+  await expect(page.getByRole('img', { name: 'Logo' })).toBeLoaded()
+  await expect(page.getByRole('img', { name: 'Logo' })).not.toBeLoaded({ timeout: 1000 })
+  await expect(page.getByTestId('card-title')).not.toBeMisaligned('top')
+  await expect(page.getByText('Alpha')).toBeMisaligned('middle', { with: [page.getByText('Gamma')], timeout: 1000 })
+  await expect(page.getByText('Alpha')).toBeMisaligned('diagonal') // type-error TS2345 Argument of type '"diagonal"' is not assignable to parameter of type
+  await expect(page.getByText('Alpha')).toBeMisaligned('top', { with: 'Gamma' }) // type-error TS2322 Type 'string' is not assignable to type
+  await expect(page).toBeLoaded() // type-error TS2339 Property 'toBeLoaded' does not exist on type 'PageAssertions'
+  expect(3).toBeLoaded() // type-error TS2349 This matcher is for locators. Use toBe on a value.
 })
 
 test("the value matchers of Playwright's checks", async () => {
@@ -143,4 +151,7 @@ test("the value matchers of Playwright's checks", async () => {
   expect(3).not.not.toBe(3) // type-error TS2339 .not is written once.
   expect(3).toBeFocused() // type-error TS2349 This matcher is for locators. Use toBe on a value.
   await expect.poll(() => 3).toBeTruthy() // type-error TS2339 Property 'toBeTruthy' does not exist on type 'PollAssertions<number>'
+  expect(task).toEqual(expect.objectContaining({ title: 'Release' })) // type-error TS2349 Use toMatchObject(), which checks the keys you name
+  expect(task.title).toEqual(expect.any(String)) // type-error TS2349 expect.any() is not in Retest.
+  expect(task).not.toEqual(expect.not.objectContaining({ done: true })) // type-error TS2339 expect.not is not in Retest.
 })
