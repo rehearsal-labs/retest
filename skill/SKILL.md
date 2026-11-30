@@ -14,11 +14,11 @@ You have two jobs here, the first one more often:
 
 Never change a check to get green. A check says what a person should see, so a red check means the app is wrong until you prove otherwise. Do not edit, weaken, skip or delete a check. If the check looks wrong, stop and report instead: name the file and line, what the check expects, what the page shows, and why you think the check is wrong.
 
-Retest's refusals and warnings are part of the answer, not obstacles. Each starts with a rule's id, such as `R7 real-input`, and ends with what to do. Do what it says. Never look for a way around a rule.
+Retest's refusals and warnings are part of the answer, not obstacles. Each starts with a rule's id, such as `R7 real-input`, and ends with what to do. Do what it says. Never look for a way around a rule. A strict run (`--strict`, or `strict: true` in the config) counts only clean proof: a warning fails it.
 
 ## Topics
 
-Read the topic for the job in hand. Each one fits on a screen.
+Read the topic for the job in hand. Each one fits on a screen; `retest guide fix` prints one in the terminal.
 
 - [fix](references/fix.md): A test is red. Find the cause, fix the app, see green.
 - [write](references/write.md): Write a new test one line at a time on an open screen.
@@ -26,8 +26,6 @@ Read the topic for the job in hand. Each one fits on a screen.
 - [rules](references/rules.md): The nine rules R1 to R9, what Retest says, and what to do.
 - [refused](references/refused.md): Retest refused a step or warned. What to do next.
 - [playwright](references/playwright.md): How Retest differs from Playwright, for one who knows it.
-
-Print a topic in the terminal with `retest guide <topic>`, such as `retest guide fix`.
 
 ## Calls
 

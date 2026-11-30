@@ -285,7 +285,16 @@ export type KeepChoice = {
   readonly rootOf: (app: string) => string
   /** What keeps an app's page from being held, when something does: an Electron app or a native app. */
   readonly notABrowser: (page: AppPage) => string | undefined
+  /** Whether the test asked for raw Playwright access, whose browser was shared with the test's own process. */
+  readonly raw?: boolean
 }
+
+/**
+ * Why the page of a test with raw Playwright access is never kept: its browser was shared with the test's own process,
+ * which drove it outside Retest's record, and launched with no secret; a session holds only a page Retest alone drove.
+ */
+export const rawNotKept = 'This test asked for raw Playwright access, so its screen is not kept: a session holds only a page Retest alone drove.'
+
 
 type Chosen = { readonly attemptId: string; readonly page: AppPage; readonly tools: AttemptLineTools }
 
@@ -354,6 +363,10 @@ export class PageKeeper {
     const reason = this.#unkept(choice)
     if (reason !== undefined) {
       this.#notHeld = reason
+      return undefined
+    }
+    if (choice.raw === true) {
+      this.#notHeld = rawNotKept
       return undefined
     }
     const failedOn = this.#firstFailure.get(choice.attemptId)

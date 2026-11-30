@@ -15,6 +15,7 @@ import { dialogTypeSchema, type DialogType } from './dialogs.ts'
 import { dragRecordSchema, type DragRecord } from './drag.ts'
 import { emulationSchema, type Emulation } from './emulation.ts'
 import { evaluationRecordSchema, hostEvaluationRecordSchema, type EvaluationRecord, type HostEvaluationRecord } from './evaluation.ts'
+import { testWarningSchema, type TestWarning } from './warnings.ts'
 import {
   bundleRecordSchema,
   cleanupRecordSchema,
@@ -64,6 +65,7 @@ import {
   type RecordingRecord,
   type RunEvidenceStatus,
 } from './recording.ts'
+import { rawAccessRecordSchema, type RawAccessRecord } from './raw-access.ts'
 import { routeAnswerSummarySchema, type RouteAnswerSummary } from './routes.ts'
 import { s, type Schema } from './schema.ts'
 import { attachmentSchema, screenshotRecordSchema, type Attachment, type ScreenshotRecord } from './screenshot.ts'
@@ -761,6 +763,8 @@ export type EventBody =
             durationMs: number
             assertionCount: number
             failure?: Failure
+            /** Why a test that passed is not accepted as proof, as the result's `warning` says it. Only on a test that passed. */
+            warning?: TestWarning
             cleanupFailures?: Failure[]
             /** What ended the attempt. Absent in runs recorded before endings were. */
             ending?: Ending
@@ -774,6 +778,8 @@ export type EventBody =
             hostChecksNotRun?: { check: HostCheckRecord; app: string }[]
             /** The attempt's evidence, apart from its status. Absent in a run that records nothing, and in runs recorded before it. */
             evidenceStatus?: EvidenceStatus
+            /** Lane D9: the test used raw Playwright access, and this is what it lost. Absent otherwise, and in runs recorded before it. */
+            rawAccess?: RawAccessRecord
           })
         | {
             type: 'run.finished'
@@ -1287,11 +1293,13 @@ export const retestEventSchema: Schema<RetestEvent> = s.discriminatedUnion('type
     durationMs: duration,
     assertionCount: count,
     failure: s.optional(failureSchema),
+    warning: s.optional(testWarningSchema),
     cleanupFailures: s.optional(s.array(failureSchema)),
     ending: s.optional(endingSchema),
     bundle: s.optional(bundleRecordSchema),
     hostChecksNotRun: s.optional(s.array(s.object({ check: hostCheckRecordSchema, app: s.string() }))),
     evidenceStatus: s.optional(evidenceStatusSchema),
+    rawAccess: s.optional(rawAccessRecordSchema),
   }),
   s.object({
     ...envelope,

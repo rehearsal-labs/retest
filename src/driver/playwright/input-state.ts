@@ -4,7 +4,8 @@ import type { InputDispatch } from '../../browser/contract.ts'
 // element and acts in one call, and says how far it got only in its call log: the lines it attaches to the error as
 // `log`. Probe A2 measured the rule below on Playwright 1.63.0, 1.64.1 and 1.65.1, on Chromium, Firefox and WebKit, on
 // Linux, macOS and Windows, across 1,449 failures, and it never read "not sent" when input had gone. Playwright logs
-// each of these lines before it sends the input it names, so a call log without the line proves the call sent nothing.
+// each of these lines before it sends the input it names, so a call log without the line, made only of lines Playwright
+// logs before input, proves the call sent nothing; a line the rule does not know leaves it unknown.
 // `tests/integration/driver-playwright-actions-input-signs.test.ts` pins every sign this rule reads to the release
 // package.json pins, and fails when a release changes one.
 
@@ -27,6 +28,29 @@ const fillCheckFailed = /^element (?:is not [a-z]+|is outside of the viewport|is
 
 // Press logs this line once the element is found, then focuses it by script and sends the keys.
 const pressLine = /^elementHandle\.press\(/
+
+// The lines Playwright 1.65.1 logs before any input of an action, while it looks for the element and waits for it. A
+// call log of these lines alone proves nothing went. Any other line, as a later release's wording of the line the rule
+// reads, leaves the outcome unknown, never "not sent" (review of phase B, finding 6).
+const beforeInputLines: readonly RegExp[] = [
+  /^waiting /,
+  /^locator resolved to /,
+  /^attempting .+ action$/,
+  /^retrying .+ action(, attempt #\d+)?$/,
+  /^element is (visible|not visible|not enabled|not editable|not stable|outside of the viewport|not attached to the DOM|inert)/,
+  /^element was detached from the DOM, retrying$/,
+  /^scrolling into view if needed$/,
+  /^done scrolling$/,
+  / intercepts pointer events$/,
+  /^operation was aborted/,
+]
+
+// The reading of a call log that holds no line of input: not sent when every line is one Playwright logs before input,
+// and unknown when a line is one the rule does not know.
+function noInputLine(lines: readonly string[], missing: string): InputReading {
+  const unknownLine = lines.find((line) => !beforeInputLines.some((pattern) => pattern.test(line)))
+  return unknownLine === undefined ? { state: 'not_sent', reason: missing } : { state: 'unknown', reason: `a line the rule does not know: ${unknownLine}` }
+}
 
 // Errors Playwright raises before any input, whatever the call log holds, read from the error's first line.
 const refusedBeforeInput = [
@@ -64,12 +88,15 @@ export function inputAfterFailure(error: unknown, action?: InputAction): InputDi
  *
  * 1. An error Playwright raises before any input, by its first line: not sent.
  * 2. No call log: the call never ran in Playwright, so not sent.
- * 3. `press`: a line `elementHandle.press(…)` means keys may have gone, so unknown; none, not sent.
+ * 3. `press`: a line `elementHandle.press(…)` means keys may have gone, so unknown; none, not sent (see the last rule).
  * 4. `fill`: the last line `waiting for element to be visible, enabled and editable`, followed by a line that says why
  *    the check failed, or no such line: not sent; followed by anything else, or by nothing: unknown.
- * 5. `setInputFiles`: a line `locator resolved to …` means the files may have been set, so unknown; none, not sent.
+ * 5. `setInputFiles`: a line `locator resolved to …` means the files may have been set, so unknown; none, not sent
+ *    (see the last rule).
  * 6. Every pointer action: the last line `performing <name> action`; none, not sent; a later `<name> action done`,
  *    sent; otherwise unknown. A `check` whose click went and whose box did not change is sent.
+ * 7. A call log with none of the lines 3, 5 and 6 read is "not sent" only when every line in it is one Playwright logs
+ *    before any input (`beforeInputLines`); a line the rule does not know, as a later release's wording, is unknown.
  *
  * @example readInputState('fill', timeoutWithLog([fillCheckLine, 'element is not editable'])).state // 'not_sent'
  */
@@ -82,7 +109,7 @@ export function readInputState(action: InputAction, error: unknown): InputReadin
   if (action === 'press') {
     return lines.some((line) => pressLine.test(line))
       ? { state: 'unknown', reason: 'the call log reached elementHandle.press, after which keys go' }
-      : { state: 'not_sent', reason: 'the call log never reached elementHandle.press' }
+      : noInputLine(lines, 'the call log never reached elementHandle.press')
   }
   if (action === 'fill') {
     const at = lines.lastIndexOf(fillCheckLine)
@@ -94,12 +121,12 @@ export function readInputState(action: InputAction, error: unknown): InputReadin
   if (action === 'setInputFiles') {
     return lines.some((line) => line.startsWith('locator resolved to'))
       ? { state: 'unknown', reason: 'the call log found the input, after which the files are set' }
-      : { state: 'not_sent', reason: 'the call log never found the input' }
+      : noInputLine(lines, 'the call log never found the input')
   }
   if (action === 'check' && /Clicking the checkbox did not change its state/.test(first)) return { state: 'sent', reason: 'the click went and the box did not change' }
   let lastPerforming = -1
   for (const [index, line] of lines.entries()) if (performingLine.test(line)) lastPerforming = index
-  if (lastPerforming < 0) return { state: 'not_sent', reason: 'no "performing … action" line in the call log' }
+  if (lastPerforming < 0) return noInputLine(lines, 'no "performing … action" line in the call log')
   const name = performingLine.exec(lines[lastPerforming] ?? '')?.[1]
   const done = lines.slice(lastPerforming + 1).some((line) => doneLine.exec(line)?.[1] === name)
   return done ? { state: 'sent', reason: `"${name} action done" follows the last "performing" line` } : { state: 'unknown', reason: `"performing ${name} action" with no "done" after it` }

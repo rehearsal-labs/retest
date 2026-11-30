@@ -272,6 +272,8 @@ function lastHolderLines(last: LastHolder | undefined, now: number): string[] {
   if (last === undefined) return []
   if (last.kind === 'died') return [`The session holder for this project died (process ${last.pid}), and its sessions ended with it.`]
   const unclosed = last.sessions.filter((session) => session.ending !== 'ended').slice(-5)
+  // A holder that ended as it should, its sessions closed or none opened, as after a green run, is nothing to tell.
+  if (unclosed.length === 0 && (last.why === 'empty' || last.why === 'last-session-ended')) return []
   return [`The last session holder ended ${ago(last.endedAt, now)}: ${holderEndWords(last.why)}.`, ...unclosed.map((session) => `Session ${session.id} ended: ${endingWords(session.ending)}.`)]
 }
 

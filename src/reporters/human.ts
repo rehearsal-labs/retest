@@ -1,5 +1,4 @@
 import type { TestStatus } from '../protocol/events.ts'
-import type { Failure } from '../protocol/failures.ts'
 import type { EvidenceGap, EvidenceStatus, RunEvidenceStatus } from '../protocol/recording.ts'
 import type { RunResult } from '../protocol/result.ts'
 import type { ChildOutput } from '../runner/contract.ts'
@@ -7,8 +6,9 @@ import type { Reporter } from './reporter.ts'
 import { diagnosticsLocation, diagnosticsTotals } from '../diagnostics/report.ts'
 import { countEvaluations } from '../evaluation/report.ts'
 import { formatLine } from '../protocol/location.ts'
+import { describeRawAccess, rawAccessTitle } from '../protocol/raw-access.ts'
 import { variantKey } from '../protocol/variant.ts'
-import { countWarned, testWarning, warnedTestsNote } from '../protocol/warnings.ts'
+import { countRuleWarned, countWarned, isWarned, proofNote, testWarning, type TestWarning } from '../protocol/warnings.ts'
 import { createChildEcho } from './child-output.ts'
 import {
   describeFileProblem,
@@ -232,10 +232,14 @@ function testLines(event: EventOfType<'test.finished'>, test: TestRecord | undef
   const setup = test?.setup === true ? ` ${style.dim('(setup)')}` : ''
   const label = variantLabel(test?.variant, context.targets)
   const variant = label === undefined ? '' : `  ${style.cyan(label)}`
-  // A test that passed with a warning never reads as a clean pass: its mark is a warning's, and the warning follows.
+  // An advisory AI check that did not pass is a warning, shown whatever the test's status, beside its rule's warning.
   const ruleWarning = testWarning(event)
-  const mark = ruleWarning === undefined ? marks[event.status] : style.yellow('!')
-  const warnedWord = ruleWarning === undefined ? '' : `  ${style.yellow('passed with a warning')}`
+  const advisory = (test?.events ?? []).flatMap((noted) => (noted.type === 'evaluation.finished' && noted.attemptId === event.attemptId && noted.evaluation.warning !== undefined ? [noted.evaluation.warning] : []))
+  // A test that passed with a warning of either kind never reads as a clean pass: its mark is a warning's, and the
+  // warnings follow, in one place.
+  const warned = event.status === 'passed' && (ruleWarning !== undefined || advisory.length > 0)
+  const mark = warned ? style.yellow('!') : marks[event.status]
+  const warnedWord = warned ? `  ${style.yellow('passed with a warning')}` : ''
   const after = event.status === 'not_run' ? 'not run' : event.status === 'skipped' ? 'skipped' : formatDuration(event.durationMs)
   const borrowed = test?.setupFor === undefined || event.status === 'not_run' ? [] : [describeBorrowedSetup(test.name, test.file, test.setupFor)]
   const states = (test?.events ?? []).flatMap((noted) => {
@@ -246,38 +250,38 @@ function testLines(event: EventOfType<'test.finished'>, test: TestRecord | undef
     return noted.type === 'lock.acquired' && noted.attemptId === event.attemptId ? waitNotes(describeLocks(noted), noted) : []
   })
   const notes = [...borrowed, ...states].map((note) => `      ${style.dim(note)}\n`)
-  // An advisory AI check that did not pass is a warning, shown whatever the test's status.
-  const warnings = (test?.events ?? []).flatMap((noted) => (noted.type === 'evaluation.finished' && noted.attemptId === event.attemptId && noted.evaluation.warning !== undefined ? [noted.evaluation.warning] : []))
-  const warned = warnings.map((warning) => `      ${style.yellow('!')} ${warning}\n`)
-  const ruleLines = ruleWarning === undefined ? '' : ruleWarningLines(ruleWarning, style)
-  return `    ${mark} ${name}${setup}${variant}  ${style.dim(after)}${warnedWord}\n${notes.join('')}${ruleLines}${warned.join('')}${evidenceLines(event.evidenceStatus, style)}`
+  // Lane D9: a test that used raw Playwright access says so under its line, whatever its status, with what it lost.
+  const raw = event.rawAccess === undefined ? '' : `      ${style.yellow('!')} ${style.yellow(rawAccessTitle)}  ${style.dim(describeRawAccess(event.rawAccess))}\n`
+  return `    ${mark} ${name}${setup}${variant}  ${style.dim(after)}${warnedWord}\n${notes.join('')}${warningsUnder(ruleWarning, advisory, style)}${raw}${evidenceLines(event.evidenceStatus, style)}`
 }
 
-// A rule's warning, one line each, under its test: the rule first, in bold, then why and what to do.
-function ruleWarningLines(warning: Failure, style: Style): string {
-  return messageLines(warning.message).map((line, index) => `      ${index === 0 ? style.bold(style.yellow(line)) : style.yellow(line)}\n`).join('')
+// A test's warnings, in one place under it: its rule's, one line each with the rule first in bold, then each advisory AI
+// check that did not pass, marked as such a warning always was.
+function warningsUnder(rule: TestWarning | undefined, advisory: readonly string[], style: Style): string {
+  const ruleLines = rule === undefined ? [] : messageLines(rule.message).map((line, index) => `      ${index === 0 ? style.bold(style.yellow(line)) : style.yellow(line)}\n`)
+  return [...ruleLines, ...advisory.map((warning) => `      ${style.yellow('!')} ${warning}\n`)].join('')
 }
 
-// Every test that passed with a warning, again in one block at the end, each with its warning, so nobody takes them for
-// clean passes.
 // Each target whose driver does not enforce every part of R7 and R8, once, with those parts, so a run that passed says
 // which rules its tests were not held to there.
 function notEnforcedBlock(result: RunResult, style: Style): string {
   return unenforcedTargets(result).map(({ target, parts }) => `\n  ${style.yellow('!')} Not enforced on ${target}\n${parts.map((part) => `        ${describeNotEnforced(part)}\n`).join('')}`).join('')
 }
 
+// Every test that passed with a warning, again in one block at the end, each with its warnings, so nobody takes them for
+// clean passes. The block says which of them Retest does not accept as proof: those with a rule's warning.
 function warningBlock(result: RunResult, targets: RunTargets, style: Style): string {
-  const tests = result.files.flatMap((file) => file.tests)
-  const warned = tests.flatMap((test) => {
-    const warning = testWarning(test)
-    if (warning === undefined) return []
+  const tests = result.files.flatMap((file) => file.tests).filter(isWarned)
+  if (tests.length === 0) return ''
+  const listed = tests.map((test) => {
     const label = variantLabel(test.variant, targets)
     const variant = label === undefined ? '' : `  ${style.cyan(label)}`
-    return [`    ${style.yellow('!')} ${testTitle(test.file, test.name, test.describePath)}${variant}  ${style.dim(formatLine(test.location))}\n${ruleWarningLines(warning, style)}`]
+    const advisory = (test.evaluations ?? []).flatMap((record) => (record.warning === undefined ? [] : [record.warning]))
+    return `    ${style.yellow('!')} ${testTitle(test.file, test.name, test.describePath)}${variant}  ${style.dim(formatLine(test.location))}\n${warningsUnder(test.warning, advisory, style)}`
   })
-  if (warned.length === 0) return ''
-  const count = warned.length === 1 ? '1 test passed with a warning.' : `${warned.length} tests passed with a warning.`
-  return `\n  ${style.bold(style.yellow('Warnings'))}  ${style.yellow(`${count} ${warnedTestsNote}`)}\n${warned.join('')}`
+  const count = tests.length === 1 ? '1 test passed with a warning.' : `${tests.length} tests passed with a warning.`
+  const note = proofNote({ ruleWarned: countRuleWarned(tests), warned: tests.length })
+  return `\n  ${style.bold(style.yellow('Warnings'))}  ${style.yellow(note === undefined ? count : `${count} ${note}`)}\n${listed.join('')}`
 }
 
 // Evidence that is not complete is said under its test, apart from the test's mark, with each thing it lacks; complete

@@ -25,6 +25,7 @@ Eight lanes fill the driver at once. Each lane changes its own file and nothing 
 | `guard.ts`, `guard-source.ts` | B6 secrets | The guard on input (R7) every lane that sends input calls: `guardedInput`, and the page source it runs. |
 | `runtime.ts` and `runtime-*.ts` | B7 browsers and state | The launch and the close (`startBrowser`, `PlaywrightBrowser`), contexts and their refusals (`runtimeRefusal`), navigation and its reports (`NavigationTracker`, `goto`, `history`), the page's loss (`PageLoss`), disposal (`disposePage`). `runtime-context.ts`: emulation, saved state and its capture (`contextOptionsFor`, `contextRefusal`, `captureState`). `runtime-page-text.ts`: the page's text for host checks (`readPage`). `runtime-output.ts`: the browser's own output in its log. |
 | `browsers-context.ts`, `browsers-state.ts` | D5 browsers and targets | A page's browser context settings by Playwright's names (`browsersContextOptions`) and a context the browser would not open for one of them (`browsersOpenFailure`), Playwright's devices by name (`playwrightDevice`, `nearDevices`), a new viewport size on an open page (`setViewportSize`), and IndexedDB in a saved state (`storedDatabases`, `playwrightDatabases`). The channel of a Chrome or Edge target is passed to the launch in `runtime.ts`. |
+| `finders-states.ts` | D2 checks | What a check reads of the one match, written into the look engine as Playwright 1.65.1's own rules: the value through a label (C-046), enabled and disabled by Playwright's role table (C-047), and the facts a check asks for (`LookFacts`): editable, empty, focused, the part in the viewport, an attribute, a CSS property and the id (C-049). |
 | `electron.ts`, `electron-*.ts` | B8 Electron | An Electron app on Playwright's Electron support (`launchElectron`), which the browser pool starts an Electron target with: the launch and what Retest adds to it (`electron-launch.ts`), each window as a page of this driver (`electron-page.ts`), and the windows record and the main process's windows (`electron-windows.ts`). |
 | `tree.ts` | D3 the door's look | The page as a short tree of roles and names, with no password field's value (`readTree`), which the session holder's look reads. |
 
@@ -83,7 +84,10 @@ action names matches exactly one, holds a key to an element a person could reach
 3. `call.handOver` (`call.ts`) hands the action to Playwright with `call.limits`: the time left as `timeout` and the
    command's `signal`. Playwright's own wait for the element runs inside that time (V5).
 4. From the hand-over the input counts as `unknown` (R4). A failure after it stays `unknown` unless
-   `inputAfterFailure` (`input-state.ts`) can prove nothing went; today it never can.
+   `inputAfterFailure` (`input-state.ts`) proves nothing went: probe A2's rule reads "not sent" from the action's call
+   log, when the log lacks the line of the action's input and every line in it is one Playwright logs before any
+   input. A line the rule does not know reads `unknown`. `driver-playwright-actions-input-signs` pins each sign on the
+   real library. A call to Playwright's keyboard or mouse keeps no call log, so it stays `unknown` once handed over.
 5. Navigations the action starts are told as the action's because its input runs inside
    `session.navigation.delivering`.
 
@@ -346,7 +350,7 @@ they reach Electron windows as those lanes build them.
 
 `electronApplication.evaluate`, `evaluateHandle`, `browserWindow` and `process`, and the app's native dialogs and
 menus: the runtime holds the `ElectronApplication`, and no member of the contract reaches it. Raw Playwright access stays
-refused for Electron this round. Retest itself reads, in the main process, its process id, its Electron and Chromium
+refused for Electron this round: the Electron declaration leaves `raw` out. Retest itself reads, in the main process, its process id, its Electron and Chromium
 releases and user agent, the number of its newest window and of a window, and whether a window is in the default
 session; and it lets the app go from its hold. Nothing it runs there acts on the app.
 
@@ -365,6 +369,30 @@ session; and it lets the app go from its hold. Nothing it runs there acts on the
 - `windows.json` records every window Playwright told of, with its opener, when it opened and closed, and the page of a
   test it became; `browser.started` records the Electron and Chromium releases and the user agent the main process
   gives, and the main process's id (on Windows not the shell's).
+
+## Raw Playwright access (lane D9)
+
+A test declared with `{ raw: true }` takes Playwright's own page with `page.raw()`, by the route probe A5 measured on all
+three engines and systems (D31). `raw.ts` holds the driver's part, and its head lists the probe's eight conditions and
+where each is held.
+
+- The runner launches one browser for each app of a raw test, through the browser pool's `ensureOwn`, with
+  `shareable: true` on the launch, and closes it with the test. Only such a browser has `shareRaw`; the shared browsers
+  of every other test have none, so a raw test's process never joins one.
+- `shareRaw` binds the browser (`browser.bind()` on Retest's own connection to its browser server). On Linux and macOS,
+  XDG_RUNTIME_DIR names a folder of Retest's own under /tmp, 700 and short, for the bind alone, one bind at a time.
+  Retest then removes the file bind writes into Playwright's folder of bound browsers, which names the endpoint and holds
+  the launch options, and connects a second client of its own to the endpoint before the test's process can. Retest's
+  own connection to its server is isolated, and hears no context another client opens; the second one does, and answers
+  a dialog in a context the test opened that nobody answered.
+- From the share on, the browser's pages are in raw mode (`RawState.shared`). A dialog that opens while no command of
+  Retest's runs is left to the test for a second (`rawDialogGraceMs`), written in the log as it opens; one the test
+  answers goes through, one nobody answers is dismissed and fails the test as an unwaited dialog (R8). A window with no
+  input of Retest's behind it is kept, and a file picker nothing of Retest's armed is left to the test. A dialog that
+  opens during a command of Retest's still fails that command.
+- The guard on input is installed with strays passing in such a browser's context (`installGuard(context, true)`): a key
+  or text no arming of Retest's is behind goes on, since it is the test's own typing. Armed input is guarded as ever.
+- The driver declares `raw` on Chromium, Firefox and WebKit on every system; its Electron declaration does not.
 
 ## Running it
 

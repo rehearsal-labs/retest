@@ -24,7 +24,7 @@ const listed = [
       properties: {
         file: { type: 'string', description: 'The test file, as a path from the folder of retest.config.ts, such as tests/checkout.retest.ts.' },
         line: { type: 'integer', minimum: 1, description: 'The line its test( starts on, to run that one test of the file.' },
-        failOnWarnings: { type: 'boolean', description: 'true makes a test that passed with a warning, such as one that checked nothing on the page, fail the run.' },
+        strict: { type: 'boolean', description: "true counts only clean proof: a test that passed with a rule's warning, such as one that checked nothing on the page, fails the run, and a test that asks for raw Playwright access does not run." },
         keep: { type: 'string', enum: ['on-failure'], description: 'on-failure keeps the screen of a failing test open as a session.' },
       },
       required: ['file'],

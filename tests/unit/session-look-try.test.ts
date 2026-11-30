@@ -200,6 +200,16 @@ describe('look and try on a screen a run kept', () => {
     assert.match(words.text, /\nA line that failed is never one to keep\.\nA try is not a pass\. Only run decides whether the test passes\.$/)
   })
 
+  test('a line that asks for raw Playwright access is refused by name, since a session never gets it', async (t) => {
+    const made = await kept(t)
+    const raw = await tried(made, 'await page.raw()')
+    assert.deepEqual([raw.status, raw.failure?.details?.['refused']], ['failed', 'raw-access'])
+    const words = answerText({ call: 'try', args: { line: 'await page.raw()' } }, { ok: true, answer: raw }, now)
+    assert.equal(words.exitCode, 1)
+    assert.match(words.text, /\nRefused: raw-access\n/)
+    assert.match(words.text.replace(/\s+/g, ' '), /A line of a session never gets raw Playwright access, so page\.raw\(\) is refused here\./)
+  })
+
   test('a line sees no variable of an earlier line, and makes no "no checks" failure of its own', async (t) => {
     const made = await kept(t)
     assert.equal((await tried(made, 'const saved = page.getByTestId("saved-task")')).status, 'passed')

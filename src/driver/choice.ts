@@ -40,6 +40,8 @@ export type PlaywrightLaunch = {
   readonly logFile: string
   readonly hiddenVariables?: readonly string[]
   readonly redact?: (text: string) => string
+  /** Lane D9: the browser is launched for one raw test alone, and can share itself with that test's process. */
+  readonly shareable?: true
 }
 
 /** Starts a browser on the Playwright driver within `timeoutMs`, throwing a `LaunchError` that names the problem. */

@@ -69,11 +69,11 @@ const options = {
   playwright: flag('Run Playwright test files: @playwright/test resolves to Retest,\nas far as its compatibility goes. With no files, every .spec file under this folder'),
   'allow-only': flag('Run the tests marked only even when CI is set, which otherwise refuses them'),
   'update-screenshots': flag('Write every screenshot baseline the run compares against\nfrom the picture it took, and pass those checks'),
-  'fail-on-warnings': flag('Fail the run with exit 2 when a test passed with a warning,\nsuch as a test that checked nothing on the page'),
+  strict: flag('Count only clean proof: exit 2 when a test passed with a rule\'s warning,\nand refuse a test that asks for raw Playwright access'),
   headed: flag('Show every browser window'),
   agent: flag('Print the short report for coding agents'),
   'no-agent': flag('Print the report for people, even when a coding agent is detected'),
-  keep: flag('Run one test, and keep its screen open as a session when it fails.\nPrints the short trace of a failure. Goes with --config, --target\nand --fail-on-warnings only'),
+  keep: flag('Run one test, and keep its screen open as a session when it fails.\nPrints the short trace of a failure. Goes with --config, --target\nand --strict only'),
 }
 
 export const runCommand: Command = {
@@ -93,7 +93,7 @@ export const runCommand: Command = {
   options,
   notes: [
     'Exit codes: 0 every test passed, 1 a test failed its checks, 2 the run could not check everything, 130 interrupted, 143 stopped by SIGTERM.',
-    'A test that passed with a warning, such as one that checked nothing on the page, still exits 0. Retest prints the warning and does not accept the test as proof. --fail-on-warnings, or failOnWarnings: true in the config, makes it exit 2.',
+    'A test that passed with a warning, such as one that checked nothing on the page, still exits 0. Retest prints the warning, and does not accept a test with a rule\'s warning as proof. --strict, or strict: true in the config, makes such a run exit 2 and refuses a test that asks for raw Playwright access. An advisory AI check\'s warning never stops a run.',
   ].join('\n'),
   async run(args, dependencies) {
     const parsed = parseArguments(options, args)
@@ -170,7 +170,7 @@ async function planRun(parsed: Parsed, dependencies: CliDependencies): Promise<R
     ...(playwright ? { playwright: true as const } : {}),
     ...(forbidOnly === undefined ? {} : { forbidOnly }),
     ...(parsed.flag('update-screenshots') ? { updateScreenshots: true as const } : {}),
-    ...(parsed.flag('fail-on-warnings') ? { failOnWarnings: true } : {}),
+    ...(parsed.flag('strict') ? { strict: true } : {}),
     signal: dependencies.signal,
   }
   return { options: runOptions, reporter, runFolder }
@@ -285,8 +285,8 @@ const connectClient: ConnectSession = async (clientOptions) => new (await import
 
 // What a run that keeps its screen goes with: it runs one test, in the session holder, as the holder prints it. Every
 // other option of `run` is refused by name, so an option added to `run` later is never dropped in silence.
-// Typed by `run`'s own options, so an option renamed there (D134: --fail-on-warnings becomes --strict) is named here too.
-const withKeep: readonly (keyof typeof options)[] = ['keep', 'config', 'target', 'fail-on-warnings']
+// Typed by `run`'s own options, so an option renamed there is named here too.
+const withKeep: readonly (keyof typeof options)[] = ['keep', 'config', 'target', 'strict']
 
 /**
  * Runs `retest run <file>[:line] --keep` through `connect`: the run call for its arguments, its answer printed, and the
@@ -334,7 +334,7 @@ function keptRunCall(parsed: Parsed, cwd: string, project: string): SessionCall 
       file: relativePosixPath(project, resolve(cwd, file)),
       ...(place === undefined ? {} : { line: place.line, ...(place.row === undefined ? {} : { row: place.row }) }),
       ...(targets.length === 0 ? {} : { targets }),
-      ...(parsed.flag('fail-on-warnings') ? { failOnWarnings: true } : {}),
+      ...(parsed.flag('strict') ? { strict: true } : {}),
       keep: 'on-failure',
     },
   }

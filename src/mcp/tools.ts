@@ -28,7 +28,7 @@ export type ReadTool = { readonly ok: true; readonly call: SessionCall } | { rea
 /** A tool: how `tools/list` shows it, and how its arguments become a call. */
 export type Tool = { readonly definition: ToolDefinition; read(args: unknown): ReadTool }
 
-type RunArgs = Pick<SessionRunArgs, 'file' | 'line' | 'failOnWarnings' | 'keep'>
+type RunArgs = Pick<SessionRunArgs, 'file' | 'line' | 'strict' | 'keep'>
 type LookArgs = { session?: string; in?: string; trace?: boolean }
 type TryArgs = { session?: string; line: string }
 
@@ -39,11 +39,11 @@ export const tools: readonly Tool[] = [
   tool<RunArgs>({
     name: 'run',
     description: 'Run one test and read its short trace. Use it on a red test with keep set to on-failure, so its screen stays open, and again after each fix of the app. Only run decides whether a test passed. Never change a check to get green.',
-    schema: s.object({ file: s.string(), line: s.optional(s.number({ integer: true, min: 1 })), failOnWarnings: s.optional(s.boolean()), keep: s.optional(s.enum(['on-failure'])) }),
+    schema: s.object({ file: s.string(), line: s.optional(s.number({ integer: true, min: 1 })), strict: s.optional(s.boolean()), keep: s.optional(s.enum(['on-failure'])) }),
     properties: {
       file: 'The test file, as a path from the folder of retest.config.ts, such as tests/checkout.retest.ts.',
       line: 'The line its test( starts on, to run that one test of the file.',
-      failOnWarnings: 'true makes a test that passed with a warning, such as one that checked nothing on the page, fail the run.',
+      strict: "true counts only clean proof: a test that passed with a rule's warning, such as one that checked nothing on the page, fails the run, and a test that asks for raw Playwright access does not run.",
       keep: 'on-failure keeps the screen of a failing test open as a session.',
     },
     call: (args) => ({ call: 'run', args }),

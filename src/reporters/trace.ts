@@ -171,7 +171,7 @@ export function shortTrace(run: TracedRun): ShortTrace | undefined {
   const call = failingCall(events, test.failure)
   const { listed: steps, tops } = stepsOf(events)
   const location = call?.location ?? test.failure?.location ?? test.location
-  const rule = status === 'warned' ? ruleOf(warning) : (ruleOf(test.failure) ?? ruleOf(call?.failure))
+  const rule = status === 'warned' ? (warning === undefined ? undefined : printable(warning.rule)) : (ruleOf(test.failure) ?? ruleOf(call?.failure))
   const diagnostics = readDiagnostics(run.runFolder, test.diagnostics ?? [])
   return {
     status,
@@ -192,7 +192,7 @@ export function shortTrace(run: TracedRun): ShortTrace | undefined {
 
 // A test's warning as one sentence the trace's warning line can hold: its rule, why, and what to do, read from its own
 // words ("Warning: R2 must-check", the reason, the advice).
-function warningSentence(warning: Failure): string {
+function warningSentence(warning: { readonly message: string }): string {
   const [head = '', ...rest] = warning.message.split('\n')
   const rule = head.replace(/^Warning:\s*/, '')
   return rest.length === 0 ? rule : `${rule}: ${rest.join(' ')}`
