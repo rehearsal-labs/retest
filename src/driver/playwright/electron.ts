@@ -61,6 +61,8 @@ const launchTimeoutMs = 30_000
 const giveBinary = process.platform === 'win32' ? "Give the Electron binary: electron.exe in Electron's own build." : 'Give the Electron binary, inside Electron.app on macOS: Electron.app/Contents/MacOS/Electron.'
 // Playwright keeps what the app printed while it started the app to itself, so the log begins after it.
 const outputStartNote = "Retest writes the app's own output from here on: what it printed while Playwright started it, Playwright keeps to itself"
+// How long the first window's document may take to load before the window becomes the test's page all the same.
+const firstLoadMs = 10_000
 
 /**
  * Launches an Electron app this run owns on the Playwright driver within `timeoutMs`, with the data folder the config
@@ -353,6 +355,7 @@ class PlaywrightElectronApp implements ElectronRuntime {
     const deadline = new Deadline(timeoutMs)
     if (options.storageState !== undefined) await this.#restore(options.storageState, deadline)
     const downloadsRefused = options.downloads === undefined ? undefined : await this.#downloadsRefusal(deadline)
+    await this.#firstLoaded(deadline)
     const answered = this.#early.handOver(this.#first)
     const quit = (closeMs: number): Promise<void> => this.close(closeMs)
     return new ElectronWindowPage(this.#opened(this.#first, options.downloads), { app: this.#shared, first: { quit, answered, downloadsRefused } })
@@ -448,6 +451,19 @@ class PlaywrightElectronApp implements ElectronRuntime {
     } catch (error) {
       const message = `Retest could not restore the saved sign-in state into the Electron app ${app}: ${playwrightErrorText(error)}. Set userDataDir to keep the app's data from one launch to the next.`
       throw new BrowserError({ class: 'unsupported', message, details: { app, target } }, { cause: error })
+    }
+  }
+
+  // Playwright gives the first window once its document has committed, which can be before the document's own scripts
+  // ran, so an alert it shows as it loads could open during the test's first command and fail it. Retest answers it as
+  // one shown at the app's start by waiting for the document's load first. A document still loading after `firstLoadMs`
+  // is handed over as it is, which the log says.
+  async #firstLoaded(deadline: Deadline): Promise<void> {
+    const timeout = Math.max(1, Math.min(firstLoadMs, deadline.remainingMs))
+    try {
+      await this.#first.waitForLoadState('load', { timeout })
+    } catch {
+      if (this.connected && !this.#first.isClosed()) this.#note(`the app's first window had not loaded its document within ${timeout} ms, and became the test's page as it was`)
     }
   }
 
