@@ -18,6 +18,7 @@ Each case reaches the part of Retest that holds its rule, so it fails if that pa
 | R6 | rules.test.ts | R6: toHaveURL() with a function is refused, since only the runner judges the page |
 | R7 | rules.test.ts | R7: force is refused by name, and the page hears no click |
 | R7 | runner-before-action.test.ts | R7: a key on a hidden element is refused, and the page hears no key |
+| R7 | runner-before-action.test.ts | R7: a key the driver is handed for a field that is not enabled, as one the page disabled after the look, is refused as it goes |
 | R8 | rules.test.ts | R8: an alert nobody waited for fails the click that opened it |
 | R8 | runner-before-action.test.ts | R8: a file picker the page opens on a timer after the last click fails the test |
 | R9 | rules.test.ts | R9: a name that is only part of an element's, in another case, finds nothing and clicks nothing |
@@ -178,7 +179,16 @@ To do: pass the value to check, not a function that decides.
 Clicks and keys come from the browser's own input, on an element a person could reach. On a touch screen a click is a
 tap.
 
-An element that is hidden, disabled, read-only, moving, covered or out of reach is refused, and so is `force`.
+R7 names what Retest itself refuses or stops:
+
+- `force`.
+- A key to an element that is hidden or disabled. Playwright's own press would send it.
+- Input to a field that does not keep the keyboard focus.
+- Input at an element another element covers. Retest's guard stops a press that lands on the cover.
+- A value set by script outside the two exceptions below.
+
+A click, a fill or another action whose element stays hidden, disabled, read-only or moving fails as `not_actionable`
+with its reason and no rule. Playwright's own wait holds it back the same way, as a person's browser would.
 
 ```
 Refused: R7 real-input

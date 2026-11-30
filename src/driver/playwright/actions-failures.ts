@@ -39,19 +39,23 @@ export function lastFailedCheck(lines: readonly string[]): Check | undefined {
   return undefined
 }
 
+/** What a failure says of its element beyond the check: which end of a drag it is, and whether its input is a key. */
+export type ReadyAbout = { readonly subject?: { readonly role: 'source' | 'target'; readonly named: string }; readonly key?: true }
+
 /**
  * The failure for an element that failed `check` until the time ran out, having been sent nothing. `covering` names the
- * element at its centre for a covered one. `subject` is said for the element when it is not the action's only one, as
- * a drag's source or target.
+ * element at its centre for a covered one. `about.subject` is said for the element when it is not the action's only one,
+ * as a drag's source or target; `about.key` says the input is a key, whose checks are Retest's own (R7).
  *
- * @example notReady("click getByTestId('save')", 'hit-target', '<div>', 500).message // "Could not click getByTestId('save') within 500 ms: another element, <div>, covers its centre."
+ * @example notReady("click getByTestId('save')", 'hit-target', '<div>', 500).message // "Refused: R7 real-input\nCould not click getByTestId('save') within 500 ms: another element, <div>, covers its centre.\n…"
  */
-export function notReady(action: string, check: Check, covering: string | null, waitedMs: number, subject?: { readonly role: 'source' | 'target'; readonly named: string }): Failure {
+export function notReady(action: string, check: Check, covering: string | null, waitedMs: number, about: ReadyAbout = {}): Failure {
+  const { subject, key } = about
   const reason = covering === null ? unreachedReasons[check] : `another element, ${covering}, covers ${subject === undefined ? 'its centre' : `the centre of ${subject.named}`}`
   const said = subject === undefined || covering !== null ? reason : `${subject.named}: ${reason}`
   const details = subject === undefined ? { check, covering, waitedMs } : { element: subject.role, check, covering, waitedMs }
-  // R7's form, in the words every web driver shares (lane C4).
-  return unreachedFailure({ action, check, said, covered: covering !== null, waitedMs, details })
+  // In the words every web driver shares, in R7's form where Retest itself refused the input (lane C4, D151).
+  return unreachedFailure({ action, check, said, covered: covering !== null, ...(key === true ? { key } : {}), waitedMs, details })
 }
 
 /**

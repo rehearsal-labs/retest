@@ -42,7 +42,7 @@ export async function dragTo(session: PageSession, command: Extract<BrowserComma
   if (!to.ok) return to
   const ends = await bothStill(session, { from, to }, command, call)
   if (!ends.ok) return ends
-  const clear = await awaitReady(session, to.locator, action, { enabled: false, editable: false, hit: true, focus: false }, call, { role: 'target', named: target })
+  const clear = await awaitReady(session, to.locator, action, { enabled: false, editable: false, hit: true, focus: false }, call, { subject: { role: 'target', named: target } })
   if (!clear.ok) return clear
   const watch = await startWatch(from.locator, call)
   // The guard on input is armed for the source's press and for the release, or the HTML drop, on the target: one that
@@ -70,7 +70,7 @@ export async function dragTo(session: PageSession, command: Extract<BrowserComma
     const failed = lastFailedCheck(callLog(error))
     if (failed !== undefined) {
       const covering = failed === 'hit-target' ? await coveringOf(from.locator) : null
-      return { ok: false, failure: notReady(action, failed, covering, call.deadline.budgetMs, { role: 'source', named: source }) }
+      return { ok: false, failure: notReady(action, failed, covering, call.deadline.budgetMs, { subject: { role: 'source', named: source } }) }
     }
   }
   // A page too busy to answer the watch could not say whether it began an HTML drag: Retest cancels the drag as one, and

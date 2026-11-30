@@ -349,7 +349,7 @@ function notFound({ phrase, element, observation, drag, waitedMs }: { readonly p
 
 // R7: a key goes only to an element a person could reach, in the words and form every web driver shares (lane C4).
 function keyUnreachable(phrase: ActionPhrase, check: 'visible' | 'enabled', waitedMs: number): Failure {
-  return unreachedFailure({ action: phrase.described, check, said: unreachedReasons[check], covered: false, waitedMs, details: { check, covering: null, waitedMs } })
+  return unreachedFailure({ action: phrase.described, check, said: unreachedReasons[check], covered: false, key: true, waitedMs, details: { check, covering: null, waitedMs } })
 }
 
 /**

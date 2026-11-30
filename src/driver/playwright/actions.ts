@@ -4,7 +4,7 @@ import type { Failure } from '../../protocol/failures.ts'
 import type { LocatorRecipe } from '../../protocol/locator.ts'
 import type { PageFacts } from '../../protocol/page-facts.ts'
 import type { Schema } from '../../protocol/schema.ts'
-import type { Check } from './actions-failures.ts'
+import type { Check, ReadyAbout } from './actions-failures.ts'
 import type { ActionRead, ReadinessAsk } from './actions-world.ts'
 import type { Call, CallLimits, InputReadingOf } from './call.ts'
 import type { BrowserContext, Locator } from './library.ts'
@@ -374,7 +374,7 @@ export async function thrownFailure(session: PageSession, call: Call, error: unk
     const failed = lastFailedCheck(callLog(error))
     if (failed !== undefined) {
       const covering = failed === 'hit-target' && located !== undefined ? await coveringOf(located) : null
-      return notReady(action, failed, covering, timeoutMs, subject)
+      return notReady(action, failed, covering, timeoutMs, subject === undefined ? {} : { subject })
     }
   }
   return failureFromPlaywright(error, { command: action, timeoutMs, inputSent: call.inputSent, lost, signal: call.signal })
@@ -390,9 +390,10 @@ type ReadinessAnswer = { readonly ok: true; readonly point: { readonly x: number
 
 /**
  * Reads until the element passes every check `ask` names, or the time runs out, and fails then with the check it last
- * failed. These are Retest's own checks, for what Playwright's wait does not check before this action.
+ * failed. These are Retest's own checks, for what Playwright's wait does not check before this action. `about` says
+ * which end of a drag the element is, and whether the input is a key (R7).
  */
-export async function awaitReady(session: PageSession, locator: Locator, action: string, ask: ReadinessAsk, call: Call, subject?: { readonly role: 'source' | 'target'; readonly named: string }): Promise<{ readonly ok: true; readonly point: { readonly x: number; readonly y: number } | null; readonly scale: number } | { readonly ok: false; readonly failure: Failure }> {
+export async function awaitReady(session: PageSession, locator: Locator, action: string, ask: ReadinessAsk, call: Call, about: ReadyAbout = {}): Promise<{ readonly ok: true; readonly point: { readonly x: number; readonly y: number } | null; readonly scale: number } | { readonly ok: false; readonly failure: Failure }> {
   let last: ReadinessAnswer | undefined
   for (let attempt = 0; ; attempt += 1) {
     const finalRead = call.deadline.reached
@@ -406,7 +407,7 @@ export async function awaitReady(session: PageSession, locator: Locator, action:
     if (finalRead) {
       const check = last === undefined || last.ok ? 'attached' : last.check
       const covering = last === undefined || last.ok ? null : last.covering
-      return { ok: false, failure: notReady(action, check, covering, call.deadline.budgetMs, subject) }
+      return { ok: false, failure: notReady(action, check, covering, call.deadline.budgetMs, about) }
     }
     await call.pause(Math.min(firstPauseMs * 2 ** attempt, longestPauseMs))
   }
