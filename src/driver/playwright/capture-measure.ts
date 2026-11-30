@@ -39,16 +39,29 @@ const engineSource = String.raw`(() => {
   const measure = (read, request) => {
     const elements = []
     const queries = []
+    const starts = []
     for (const slot of request.targets) {
       const found = [...(read.marks.get(slot) ?? [])]
+      starts.push({ from: elements.length, count: found.length })
       queries.push({ steps: [{ by: 'elements', from: elements.length, count: found.length }] })
       elements.push(...found)
+    }
+    // Lane D2: a look for toBeMisaligned measures each match on its own too, at most eachMost of each target, as one
+    // more query each, in the same read.
+    const each = []
+    for (const { from, count } of request.each ? starts : []) {
+      const own = []
+      for (let at = 0; at < Math.min(count, request.eachMost); at++) {
+        own.push(queries.length)
+        queries.push({ steps: [{ by: 'elements', from: from + at, count: 1 }] })
+      }
+      each.push(own)
     }
     const counts = {}
     for (const [slot, found] of read.marks) counts[slot] = found.size
     let answer
     try {
-      answer = { ...readLayout(request.words, request.limit, queries, ...elements), counts, viewport: viewport() }
+      answer = { ...readLayout(request.words, request.limit, queries, ...elements), counts, viewport: viewport(), ...(request.each ? { each } : {}) }
     } catch (error) {
       answer = { error: String(error && error.message ? error.message : error) }
     }
@@ -108,12 +121,25 @@ export type ReadViewport = { readonly scale: number; readonly left: number; read
 
 /**
  * What one read answered: the layout reading as Retest's layout function reads it, the page it read, the viewport, and
- * for each target with no match the first step that kept nothing.
+ * for each target with no match the first step that kept nothing. A read of each match gives, for each target, the
+ * places in the reading's targets of its matches, each measured alone (`each`).
  */
-export type MeasuredPage = { readonly reading: LayoutReading; readonly page: DocumentFacts; readonly viewport: ReadViewport; readonly emptySteps: readonly (EmptyStep | undefined)[] }
+export type MeasuredPage = {
+  readonly reading: LayoutReading
+  readonly page: DocumentFacts
+  readonly viewport: ReadViewport
+  readonly emptySteps: readonly (EmptyStep | undefined)[]
+  readonly each?: readonly (readonly number[])[]
+}
 
 const answerSchema = s.union([
-  s.object({ reading: layoutReadingSchema, page: documentFactsSchema, counts: s.record(s.number({ integer: true, min: 0 })), viewport: s.object({ scale: s.number({ min: 0 }), left: s.number(), top: s.number() }) }),
+  s.object({
+    reading: layoutReadingSchema,
+    page: documentFactsSchema,
+    counts: s.record(s.number({ integer: true, min: 0 })),
+    viewport: s.object({ scale: s.number({ min: 0 }), left: s.number(), top: s.number() }),
+    each: s.optional(s.array(s.array(s.number({ integer: true, min: 0 })))),
+  }),
   s.object({ error: s.string() }),
 ])
 
@@ -125,7 +151,7 @@ const answerSchema = s.union([
  *
  * @example await measurePage(page, [{ locator, steps }], { words: false, limit: 200 }, call)
  */
-export async function measurePage(page: Page, targets: readonly MeasuredTarget[], options: { readonly words: boolean; readonly limit: number }, call: Call): Promise<MeasuredPage> {
+export async function measurePage(page: Page, targets: readonly MeasuredTarget[], options: { readonly words: boolean; readonly limit: number; readonly eachMost?: number }, call: Call): Promise<MeasuredPage> {
   await call.within(registered())
   const id = randomUUID()
   const selector = (request: Record<string, unknown>): string => `${engineName}=${Buffer.from(JSON.stringify({ id, ...request })).toString('base64url')}`
@@ -140,14 +166,15 @@ export async function measurePage(page: Page, targets: readonly MeasuredTarget[]
       if (step.pick !== undefined) read = read.or(step.matched.locator(selector({ op: 'mark', slot: `t${index}s${place}matched` })))
     })
   })
-  const measured = read.locator(selector({ op: 'measure', targets: slots, words: options.words, limit: options.limit }))
+  const each = options.eachMost === undefined ? {} : { each: true, eachMost: options.eachMost }
+  const measured = read.locator(selector({ op: 'measure', targets: slots, words: options.words, limit: options.limit, ...each }))
   const text = await measured.textContent({ timeout: call.deadline.commandTimeoutMs })
   const answer = parse(answerSchema, text === null ? null : JSON.parse(text))
   if (!answer.ok) throw new Error(`Retest's layout look answered what Retest cannot read: ${answer.issues.map((issue) => `${issue.path} ${issue.message}`).join('; ')}`)
   if ('error' in answer.value) throw new Error(`Retest could not measure the page's layout: ${answer.value.error}`)
-  const { reading, page: facts, counts, viewport } = answer.value
+  const { reading, page: facts, counts, viewport, each: measuredEach } = answer.value
   const emptySteps = targets.map((target, index) => (reading.targets[index]?.count === 0 ? emptyStepOf(target.steps.length, index, counts) : undefined))
-  return { reading, page: facts, viewport, emptySteps }
+  return { reading, page: facts, viewport, emptySteps, ...(measuredEach === undefined ? {} : { each: measuredEach }) }
 }
 
 // The first step of a target that kept no element, and how many it matched before its pick; none when that is the last

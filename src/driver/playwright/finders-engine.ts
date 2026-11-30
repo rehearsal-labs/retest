@@ -77,12 +77,6 @@ export const lookEngineSource: string = String.raw`(() => {
     const box = element.getBoundingClientRect()
     return box.width > 0 && box.height > 0
   }
-  const checkableRoles = ['checkbox', 'switch', 'menuitemcheckbox', 'radio', 'menuitemradio']
-  const checkedOf = (element) => {
-    if (element instanceof HTMLInputElement && (element.type === 'checkbox' || element.type === 'radio')) return element.checked
-    const role = (element.getAttribute('role') ?? '').trim().split(/\s+/)[0]
-    return checkableRoles.includes(role) ? element.getAttribute('aria-checked') === 'true' : null
-  }
   // An element as a failure names it: its tag, and its id, class and test id when it has them.
   const describe = (element) => {
     let text = '<' + element.localName

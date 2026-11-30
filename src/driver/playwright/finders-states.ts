@@ -9,6 +9,11 @@
 // - `valueOf`: `toHaveValue` follows a `<label>` to its control, as Playwright's `to.have.value` does (C-046): an element
 //   that is not a field, a button, a link or a checkable control, and is inside a label with a control, reads that
 //   control. Only `<input>`, `<textarea>` and `<select>` have a value.
+// - `checkedOf`: checked as Playwright's `elementState('checked')` reads it: the element, or the button, checkbox or radio
+//   around it, or the control its label names, is a checkbox or radio `<input>`, read by its own state, or has a role
+//   that takes `aria-checked` (a checkbox, a switch, a radio, an option, a tree item and their menu kinds, implicit
+//   roles included), read as checked only when `aria-checked` is true, so mixed is not checked. Any other element has
+//   no checked state: null.
 // - `enabledOf`: disabled as Playwright's `elementState('disabled')` reads it (C-047): the element, or the button,
 //   checkbox or radio around it, or the control its label names, is a native control that is disabled, on its own, in
 //   a disabled `<optgroup>` or in a disabled `<fieldset>` outside its legend; or its role is one that takes
@@ -19,6 +24,10 @@
 //   read only: null, as Playwright refuses it.
 // - `emptyOf`: an `<input>` or `<textarea>` with no value, or any other element whose `textContent` is only spaces.
 // - `focusedOf`: the active element of its document or shadow root, in a document that has the focus.
+// - `imageOf`: for `toBeLoaded`, an `<img>`, or the `<img>` of a `<picture>`, by this world's own `complete`,
+//   `naturalWidth`, `naturalHeight`, `currentSrc` and `loading` getters and its box; a page that redefines them on its
+//   own world's prototype, or on the element there, changes nothing read here. Any other element is named, with whether
+//   it shows a CSS background image.
 // - `viewportRatioOf`: the part of the element's box the viewport shows, as an IntersectionObserver gives it to
 //   Playwright, worked out at once: its box cut by every element whose overflow it is inside of and that clips it, then
 //   by the frame's viewport. An element with no box shows none; one of no size shows all of itself when it is in view.
@@ -222,6 +231,13 @@ export const checkStatesSource: string = String.raw`
     const target = retarget(element)
     return ['INPUT', 'TEXTAREA', 'SELECT'].includes(tagOf(target)) ? target.value : null
   }
+  const checkedRoles = ['checkbox', 'menuitemcheckbox', 'option', 'radio', 'switch', 'menuitemradio', 'treeitem']
+  const checkedOf = (element) => {
+    const target = retarget(element)
+    if (tagOf(target) === 'INPUT' && ['checkbox', 'radio'].includes(target.type)) return target.checked
+    if (checkedRoles.includes(roleOf(target) || '')) return (target.getAttribute('aria-checked') || '').toLowerCase() === 'true'
+    return null
+  }
   const enabledOf = (element) => !ariaDisabled(retarget(element))
   const editableOf = (element) => {
     const target = retarget(element)
@@ -283,6 +299,19 @@ export const checkStatesSource: string = String.raw`
     if (element instanceof HTMLInputElement && element.type === 'password' && name.toLowerCase() === 'value') return { withheld: 'password' }
     return { attribute: element.getAttribute(name) }
   }
+  // How the one match's picture stands, read through this world's own image getters, which no script of the page reaches.
+  const imageOf = (element) => {
+    const target = tagOf(element) === 'PICTURE' ? element.querySelector('img') || element : element
+    if (target instanceof HTMLImageElement) {
+      const box = target.getBoundingClientRect()
+      return {
+        kind: 'image', complete: target.complete, naturalWidth: target.naturalWidth, naturalHeight: target.naturalHeight,
+        asked: target.currentSrc !== '', lazy: target.loading === 'lazy', width: box.width, height: box.height,
+      }
+    }
+    const what = target instanceof HTMLInputElement && target.type === 'image' ? 'input-image' : target instanceof SVGImageElement ? 'svg-image' : 'element'
+    return { kind: 'other', what, tag: target.localName, background: getComputedStyle(target).backgroundImage !== 'none' }
+  }
   // The facts a check asked for, of the one match, read now.
   const factsOf = (element, wanted) => {
     const facts = {}
@@ -293,6 +322,7 @@ export const checkStatesSource: string = String.raw`
     if (typeof wanted.attribute === 'string') Object.assign(facts, attributeOf(element, wanted.attribute))
     if (typeof wanted.css === 'string') facts.css = getComputedStyle(element).getPropertyValue(wanted.css)
     if (wanted.id) facts.id = element.id
+    if (wanted.image) facts.image = imageOf(element)
     return facts
   }
 `
