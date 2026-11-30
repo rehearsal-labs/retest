@@ -68,7 +68,8 @@ describe("a host check's reading", () => {
 
   test('selector holds no quote, bracket or chain mark, whatever the query', () => {
     const selector = pageReadingSelector([{ text: `"Saved" >> [x] (it's) ~*!`, ignoreCase: false }])
-    assert.match(selector, /^retest_page_reading=[A-Za-z0-9%._-]+$/)
+    // The engine's name is made per process (09ebd7a), so it ends in that process's own hex.
+    assert.match(selector, /^retest_page_reading_[0-9a-f]+=[A-Za-z0-9%._-]+$/)
   })
 
   test("answer is read only as the finder writes it, never in part", () => {
