@@ -154,6 +154,8 @@ test('a secret typed key by key goes through the checks of a fill, one character
   assert.ok(!elsewhere.message.includes('pin-7f3a'), 'the failure never holds the secret')
   // On another origin it is never typed.
   const away = failureOf(await run(page, { kind: 'fill', locator: field, value: 'pin-7f3a', secret: 'password', allowedOrigins: ['https://example.com'], sequentially: true }))
-  assert.equal(away.details?.['rule'], 'R1', JSON.stringify(away))
+  assert.equal(away.class, 'not_actionable', JSON.stringify(away))
+  assert.equal(away.details?.['origin'], origin, JSON.stringify(away))
+  assert.ok(!away.message.includes('pin-7f3a'), 'the failure never holds the secret')
   assert.equal((await observe(page, 'field')).value, 'pin-7f3a')
 })
