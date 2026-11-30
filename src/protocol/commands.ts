@@ -147,7 +147,11 @@ export type PageObservation = { url: string | null; title: string | null; cut?: 
  */
 export type CommandResult =
   | { ok: true; kind: NavigationKind; url: string; page?: PageFacts }
-  | { ok: true; kind: 'fill' | 'click' | 'tap' | 'hover' | 'press' | 'scroll' | 'swipe' | 'nativeKeyboard' | 'nativeAlert'; page?: PageFacts }
+  /**
+   * `input: 'script'` says the driver set a `fill`'s value by script, R7's named exception for a date, time, range or
+   * colour field, which the step's record then says; on any other action the runner refuses it as no real input.
+   */
+  | { ok: true; kind: 'fill' | 'click' | 'tap' | 'hover' | 'press' | 'scroll' | 'swipe' | 'nativeKeyboard' | 'nativeAlert'; input?: 'script'; page?: PageFacts }
   | { ok: true; kind: 'select'; changed: boolean; page?: PageFacts }
   | { ok: true; kind: 'check' | 'uncheck'; changed: boolean; via?: 'label'; page?: PageFacts }
   /** The page closed, so it names no page. */
@@ -293,7 +297,7 @@ const page = s.optional(pageFactsSchema)
 
 export const commandResultSchema: Schema<CommandResult> = s.union([
   s.object({ ok: s.literal(true), kind: s.enum(['goto', 'reload', 'goBack', 'goForward']), url: s.string(), page }),
-  s.object({ ok: s.literal(true), kind: s.enum(['fill', 'click', 'tap', 'hover', 'press', 'scroll', 'swipe', 'nativeKeyboard', 'nativeAlert']), page }),
+  s.object({ ok: s.literal(true), kind: s.enum(['fill', 'click', 'tap', 'hover', 'press', 'scroll', 'swipe', 'nativeKeyboard', 'nativeAlert']), input: s.optional(s.literal('script')), page }),
   s.object({ ok: s.literal(true), kind: s.literal('select'), changed: s.boolean(), page }),
   s.object({ ok: s.literal(true), kind: s.enum(['check', 'uncheck']), changed: s.boolean(), via: s.optional(s.literal('label')), page }),
   s.object({ ok: s.literal(true), kind: s.literal('close'), page }),

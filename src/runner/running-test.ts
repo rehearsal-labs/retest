@@ -591,6 +591,8 @@ export class RunningTest {
     // its own timeout, as its timer stops it, before the page's answer goes anywhere. The two clocks end together, and
     // the page's can answer first; the failure must not depend on which.
     if (entry.testBound && !result.ok && result.failure.class === 'timeout') await this.#testTimeUp()
+    // R7: only a fill may be set by script, and only as its named exception; any other action said so is no real input.
+    result = scriptedOutsideFill(command, result)
     // A picker nobody waited for is answered by what this test file can call.
     result = withPickerAdvice(result, this.#options.playwright === true ? playwrightPickerAdvice : testPickerAdvice)
     // A dialog the page answered while the command ran is named in the failure, its text hidden as page text is.
@@ -1425,6 +1427,7 @@ type ActionDetails = Pick<
 
 const listed = { multiple: true } as const
 const tapped = { touch: true } as const
+const scripted = { input: 'script' } as const
 
 /**
  * What an action's event says besides its kind, locator and page, each only when it says something: how much a
@@ -1437,7 +1440,8 @@ const tapped = { touch: true } as const
 function actionDetails(command: PageCommand, result: CommandResult, touch: boolean): ActionDetails {
   switch (command.kind) {
     case 'fill':
-      return typedValue(command.value)
+      // R7's named exception: a date, time, range or colour field the driver set by script, which the step says (D91).
+      return { ...typedValue(command.value), ...(result.ok && result.kind === 'fill' && result.input === 'script' ? scripted : {}) }
     case 'goto':
       return typeof command.url === 'string' ? {} : { secret: linkName(command.url.default === true ? undefined : command.url.link), inbox: command.url.inbox }
     case 'press':
@@ -1466,6 +1470,17 @@ function actionDetails(command: PageCommand, result: CommandResult, touch: boole
     default:
       return {}
   }
+}
+
+/**
+ * R7: a driver that answers it set an action other than a `fill` by script sent no real input, which R7 never allows, so
+ * the step fails as one whose outcome Retest cannot tell, naming the rule. A fill's script is R7's named exception for a
+ * date, time, range or colour field, and its step says so (`input: 'script'`).
+ */
+function scriptedOutsideFill(command: PageCommand, result: CommandResult): CommandResult {
+  if (!result.ok || command.kind === 'fill' || !('input' in result) || result.input !== 'script') return result
+  const message = `Retest's driver answered that it did ${describeCommand(command)} by script, and R7 lets a script set only a date, time, range or colour field. Retest cannot tell what reached the page.`
+  return { ok: false, failure: { ...failure('outcome_unknown', message), details: { rule: 'R7', input: 'script' } } }
 }
 
 function changedOf(result: CommandResult): { changed?: boolean } {
