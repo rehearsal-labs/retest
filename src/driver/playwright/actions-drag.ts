@@ -61,13 +61,7 @@ export async function dragTo(session: PageSession, command: Extract<BrowserComma
   // The guard hears a dragstart before the page's own listeners; the watch only after them, where the guard is not in place.
   const through: DragThrough = (sent.ok ? (sent.guard?.dragStarted ?? heard.dragStarted) : heard.dragStarted) ? 'drag-events' : 'mouse'
   if (sent.ok) return { ok: true, kind: 'dragTo', through, page: ends.page }
-  if ('failure' in sent) {
-    const failure = await dropStopped(sent.failure, { action, target, to })
-    // An HTML drag no drag event carried to the target is still held by the browser, so it is cancelled, as a drag whose
-    // time ran out is, and the page takes input again.
-    if (failure.details?.['check'] === 'drop' && session.lost() === undefined) await letGo(session, call, 'drag-events')
-    return { ok: false, failure }
-  }
+  if ('failure' in sent) return { ok: false, failure: await dropStopped(sent.failure, { action, target, to }) }
   const error = sent.error
   // Playwright's wait for the source found it failing a check until the time ran out: no press went, so nothing is let
   // go, and the failure names the check, as one before any input does. The hover's own move counts in its call log as

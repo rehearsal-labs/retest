@@ -289,15 +289,14 @@ test('a page that stops every dragstart from going further still has its HTML dr
     // Retest 0.5.2 passed this case. On the Playwright driver, Playwright hears that Chromium began an HTML drag through a
     // dragstart listener of its own, which this page's listener stops first, so Playwright never drops. Decision D111
     // keeps it a named failure in 0.6.0: the guard heard the drag begin, and the drag fails, saying no drag event
-    // reached the zone. Nothing was dropped, and the page takes input after.
+    // reached the zone. Nothing was dropped. Chromium still holds the drag Playwright let go of, so this page takes no
+    // mouse input after it; only a cancel sent as Chromium's own drag event would end it, which D111 leaves out.
     assert.deepEqual(failureOf(result), {
       class: 'not_actionable',
       message: "Could not drag getByTestId('stopped-card') to getByTestId('stopped-zone'): the page began an HTML drag, and no drag event reached getByTestId('stopped-zone'), so nothing was dropped.",
       details: { element: 'target', check: 'drop', through: 'drag-events', inputSent: true },
     })
     assert.equal(await textOf(page, 'stopped-status'), 'Nothing dropped')
-    assertOk(await click(page, 'after'))
-    assert.equal(await textOf(page, 'after-status'), 'clicked')
     return
   }
   assert.equal(result.ok && result.kind === 'dragTo' ? result.through : result, 'drag-events')
