@@ -5,6 +5,8 @@ import { childEventSchema, type ChildEvent } from './events.ts'
 import { failureSchema, sourceLocationSchema, type Failure, type SourceLocation } from './failures.ts'
 import { filesAnswerSchema, filesRequestSchema, type FilesAnswer, type FilesRequest } from './files.ts'
 import { inboxAnswerSchema, inboxRequestSchema, type InboxAnswer, type InboxRequest } from './inbox.ts'
+import { checkRecordSchema, type CheckRecord } from './locator-checks.ts'
+import { locatorRecipeSchema, type LocatorRecipe } from './locator.ts'
 import { popupAnswerSchema, popupRequestSchema, type PopupAnswer, type PopupRequest } from './popups.ts'
 import { routeReplySchema, routeRequestSchema, type RouteReply, type RouteRequest } from './routes.ts'
 import { s, type Schema } from './schema.ts'
@@ -42,6 +44,12 @@ export type RegisteredTest = {
 }
 
 /**
+ * How the parent answers a check: it passed, or it failed with the parent's own failure. `soft` marks a failure that is
+ * the check's own verdict in a test that asked for `expect.soft`, after which the test goes on.
+ */
+export type CheckAnswer = { ok: true } | { ok: false; failure: Failure; soft?: true }
+
+/**
  * A message from the parent to the child. `run.apps` names the apps the test's handles send commands to, in the
  * order the test declared them; a test that declared none has its default app, or `singleAppName`. `variant`
  * is the target of each app, when the run has a config.
@@ -51,6 +59,7 @@ export type ParentMessage =
   | { type: 'run'; testId: string; attemptId: string; timeouts: Timeouts; apps: string[]; variant?: Variant }
   | { type: 'command-result'; id: number; result: CommandResult }
   | { type: 'evaluation-result'; id: number; answer: EvaluationAnswer }
+  | { type: 'check-result'; id: number; answer: CheckAnswer }
   | { type: 'inbox-result'; id: number; answer: InboxAnswer }
   | { type: 'dialog-result'; id: number; answer: DialogAnswer }
   | { type: 'popup-result'; id: number; answer: PopupAnswer }
@@ -83,6 +92,12 @@ export type ChildMessage =
       callTimeoutMs?: number
     }
   | { type: 'event'; event: ChildEvent }
+  /**
+   * A check of an app's page: the matcher and its arguments, the element it was called on, absent for a check of the
+   * page, and its time. The parent looks, judges each look and looks again until the check passes or its time runs out,
+   * writes the assertion itself, and answers how it ended. `soft` is `expect.soft`'s.
+   */
+  | { type: 'check'; testId: string; attemptId: string; id: number; app: string; check: CheckRecord; locator?: LocatorRecipe; timeoutMs: number; soft?: true; location?: SourceLocation; stepId?: string }
   /** `test.evaluate`: the check the parent runs and judges itself, never the evidence or a verdict. */
   | { type: 'evaluate'; testId: string; attemptId: string; id: number; call: EvaluationCall; location?: SourceLocation; stepId?: string }
   /** A read of an inbox: the parent reads the mailbox itself, and answers with the message, its codes and links hidden. */
@@ -150,6 +165,7 @@ export const parentMessageSchema: Schema<ParentMessage> = s.discriminatedUnion('
   }),
   s.object({ type: s.literal('command-result'), id: count, result: commandResultSchema }),
   s.object({ type: s.literal('evaluation-result'), id: count, answer: evaluationAnswerSchema }),
+  s.object({ type: s.literal('check-result'), id: count, answer: s.union([s.object({ ok: s.literal(true) }), s.object({ ok: s.literal(false), failure: failureSchema, soft: s.optional(s.literal(true)) })]) }),
   s.object({ type: s.literal('inbox-result'), id: count, answer: inboxAnswerSchema }),
   s.object({ type: s.literal('dialog-result'), id: count, answer: dialogAnswerSchema }),
   s.object({ type: s.literal('popup-result'), id: count, answer: popupAnswerSchema }),
@@ -175,6 +191,19 @@ export const childMessageSchema: Schema<ChildMessage> = s.discriminatedUnion('ty
     callTimeoutMs: s.optional(s.number({ integer: true, min: 1 })),
   }),
   s.object({ type: s.literal('event'), event: childEventSchema }),
+  s.object({
+    type: s.literal('check'),
+    testId: s.string(),
+    attemptId: s.string(),
+    id: count,
+    app: s.string(),
+    check: checkRecordSchema,
+    locator: s.optional(locatorRecipeSchema),
+    timeoutMs: count,
+    soft: s.optional(s.literal(true)),
+    location: s.optional(sourceLocationSchema),
+    stepId: s.optional(s.string()),
+  }),
   s.object({ type: s.literal('evaluate'), testId: s.string(), attemptId: s.string(), id: count, call: evaluationCallSchema, location: s.optional(sourceLocationSchema), stepId: s.optional(s.string()) }),
   s.object({
     type: s.literal('inbox'),

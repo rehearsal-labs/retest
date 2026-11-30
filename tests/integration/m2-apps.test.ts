@@ -71,7 +71,8 @@ test('two apps in one test keep separate storage, get their own commands, and ea
 
   for (const event of [...eventsOf(run.events, 'action.completed'), ...eventsOf(run.events, 'assertion.passed'), ...eventsOf(run.events, 'navigation')]) {
     assert.ok(event.session === 'owner' || event.session === 'member', `${event.type} names its app: ${event.session}`)
-    assert.equal(event.origin, event.type === 'assertion.passed' ? 'child' : 'parent')
+    // Retest's own process makes every check of a page and writes it; only a value's pass is the test file's word.
+    assert.equal(event.origin, event.type === 'assertion.passed' && event.judgedBy === 'child' ? 'child' : 'parent')
   }
   const concurrent = testNamed(run, 'each app takes its own commands, and two apps may act at once')
   const actions = eventsOf(run.events, 'action.completed').filter((event) => event.testId === concurrent.testId)

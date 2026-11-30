@@ -143,7 +143,8 @@ process.stdout.write(JSON.stringify({ exitCode: result.exitCode, peak: peak.host
   for (const each of testsOf(run)) assert.deepEqual(each.execution?.sessions.map((session) => session.resource).filter((resource) => resource !== 'browser-context'), [], 'every Chrome session is a browser context')
 
   const report = await inspect(t, root, run)
-  assert.match(report, /b has a short budget {2}(\d+ ms|[\d.]+s)\n {6}holds lock inbox, after waiting [\d.]+s\n {6}held by tests\/a\.retest\.ts > a holds the inbox\n/)
+  // b checks only a value, so it passed with R2's warning, which follows the lock it held and who held it.
+  assert.match(report, /b has a short budget {2}(\d+ ms|[\d.]+s) {2}passed with a warning\n {6}holds lock inbox, after waiting [\d.]+s\n {6}held by tests\/a\.retest\.ts > a holds the inbox\n/)
 })
 
 test('a test whose reservation runs out of time ends setup_failed, naming what it waited for and who held it', async (t) => {

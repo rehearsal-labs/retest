@@ -14,10 +14,11 @@ import { pathToFileURL } from 'node:url'
 import { ELECTRON_FILES_MAIN, ELECTRON_FILES_PAGE } from '../../fixtures/task-app/files-page.ts'
 import { LaunchError } from '../../src/browser/contract.ts'
 import { inspectorFuseOff, launchElectron } from '../../src/driver/playwright/electron.ts'
+import { launchPlaywright } from '../../src/driver/playwright/index.ts'
 import { fuseFile, readInspectFuse } from '../../src/driver/playwright/electron-launch.ts'
 import { loadPlaywright } from '../../src/driver/playwright/library.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
-import { assertOk, byTestId, click, observeUntil } from './browser-harness.ts'
+import { assertOk, browserPath, byTestId, click, closeMs, observeUntil, setupMs } from './browser-harness.ts'
 import { repositoryRoot, scratchFolder } from './cli-harness.ts'
 
 // Lane B8: an Electron app on the Playwright driver, on a real Electron binary. What Retest adds to Playwright's launch
@@ -426,6 +427,91 @@ test("an Electron window's file picker is caught and its input takes the files, 
   await observeUntil(page, 'heard', (shown) => shown.text?.includes('hidden-upload change report.pdf 24') === true)
 })
 
+// A page that opens a window by itself: 300 ms after it loads when asked, or seven seconds after its button's click,
+// past the five seconds a click lets a window through. It shows each window it opened as open or closed.
+const opener = `<!doctype html><title>Opener</title>
+<button data-testid="later" onclick="setTimeout(() => track(window.open('/opened-late')), 7000)">Later</button>
+<p data-testid="state"></p>
+<script>
+  const windows = []
+  function track(opened) { windows.push(opened) }
+  setInterval(() => {
+    document.querySelector('[data-testid=state]').textContent = windows.map((opened) => (opened === null ? 'none' : opened.closed ? 'closed' : 'open')).join(' ')
+  }, 50)
+  if (location.search.includes('unasked')) setTimeout(() => track(window.open('/opened-unasked')), 300)
+</script>`
+const openedPage = '<!doctype html><title>Opened</title><p data-testid="here">Opened</p>'
+
+async function serveOpener(t: TestContext): Promise<string> {
+  const server = createServer((request, response) => {
+    const path = new URL(request.url ?? '/', 'http://127.0.0.1').pathname
+    const html = path === '/opener' ? opener : path.startsWith('/opened') ? openedPage : undefined
+    response.writeHead(html === undefined ? 404 : 200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }).end(html ?? '')
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => {
+    server.closeAllConnections()
+    server.close()
+  })
+  const address = server.address()
+  assert.ok(address !== null && typeof address === 'object')
+  return `http://127.0.0.1:${address.port}`
+}
+
+test("R8's window part is a browser's: a window the same page opens by itself is closed in Chromium, and kept and recorded in an Electron window", { timeout: 120_000 }, async (t) => {
+  const site = await serveOpener(t)
+  const folder = await scratchFolder(t, 'retest-b8-unasked-')
+  const browserLog = join(folder, 'browser.log')
+  const browser = await launchPlaywright({ engine: 'chromium', executablePath: browserPath(), headless: true, logFile: browserLog }, setupMs)
+  t.after(() => browser.close(closeMs))
+  const inChromium = await browser.newPage({ baseUrl: site }, setupMs)
+  assertOk(await inChromium.execute({ kind: 'goto', url: '/opener?unasked' }, defaultTimeouts.navigation))
+  await observeUntil(inChromium, 'state', (shown) => shown.text === 'closed')
+  assert.match(readFileSync(browserLog, 'utf8'), /opened-unasked without a click, a tap or a key press behind it; Retest closed it/)
+  await inChromium.dispose(closeMs)
+  if (unverified !== false) return t.skip(unverified)
+
+  const app = await launched(t, launchOptions(folder))
+  const inElectron = await app.newPage({}, defaultTimeouts.setup)
+  assertOk(await inElectron.execute({ kind: 'goto', url: `${site}/opener?unasked` }, defaultTimeouts.navigation))
+  await observeUntil(inElectron, 'state', (shown) => shown.text === 'open')
+  await new Promise((settle) => setTimeout(settle, 1000)) // a window Retest closed would read closed by now
+  await observeUntil(inElectron, 'state', (shown) => shown.text === 'open')
+  await inElectron.dispose(defaultTimeouts.cleanup)
+  const log = readFileSync(join(folder, 'electron.log'), 'utf8')
+  assert.equal(log.includes('Retest closed it'), false, 'the window was not closed as blocked')
+  assert.match(log, /the app opened window 2, from window 1; a test reaches it only through page\.popup\(\)/)
+  const record: unknown = JSON.parse(readFileSync(join(folder, 'windows.json'), 'utf8'))
+  assert.ok(typeof record === 'object' && record !== null && 'windows' in record && Array.isArray(record.windows))
+  assert.deepEqual(
+    record.windows.map((window: { window: number; reachable: boolean; opener?: number }) => [window.window, window.reachable, window.opener ?? null]),
+    [
+      [1, true, null],
+      [2, false, 1],
+    ],
+    'the window is recorded with its opener, and no test reached it',
+  )
+})
+
+test('a window an Electron window opens from a timer, with no input behind it, goes to the wait armed before the click that started the timer', { timeout: 120_000, skip: unverified }, async (t) => {
+  const site = await serveOpener(t)
+  const folder = await scratchFolder(t, 'retest-b8-later-')
+  const app = await launched(t, launchOptions(folder))
+  const page = await app.newPage({}, defaultTimeouts.setup)
+  assertOk(await page.execute({ kind: 'goto', url: `${site}/opener` }, defaultTimeouts.navigation))
+  assert.ok(page.armPopup !== undefined)
+  const arming = await page.armPopup({ timeoutMs: 12_000, setupMs: defaultTimeouts.setup }) // the window comes seven seconds after the click
+  assert.ok(arming.ok, JSON.stringify(arming))
+  assertOk(await click(page, 'later'))
+  const wait = await arming.opened
+  assert.ok(wait.ok, JSON.stringify(wait))
+  const first = await wait.popup.first(defaultTimeouts.action)
+  assert.equal(first?.url, `${site}/opened-late`)
+  await observeUntil(wait.popup.page, 'here', (shown) => shown.text === 'Opened')
+  await observeUntil(page, 'state', (shown) => shown.text === 'open')
+})
+
 test('goto opens an address in an Electron window, as on a browser page', { timeout: 120_000, skip: unverified }, async (t) => {
   const server = createServer((_request, response) => response.writeHead(200, { 'content-type': 'text/html' }).end('<!doctype html><title>Served</title><p data-testid="served">Served page</p>'))
   server.listen(0, '127.0.0.1')
@@ -440,4 +526,14 @@ test('goto opens an address in an Electron window, as on a browser page', { time
   assertOk(opened)
   assert.equal(page.url, `http://127.0.0.1:${address.port}/served`)
   await observeUntil(page, 'served', (shown) => shown.text === 'Served page')
+})
+
+test("a saved state with a cookie that gives no SameSite rule is refused by name, as a browser's context refuses it, and the first window is still there to give", { timeout: 120_000, skip: unverified }, async (t) => {
+  const folder = await scratchFolder(t, 'retest-b8-state-')
+  const app = await launched(t, launchOptions(folder))
+  const storageState = { cookies: [{ name: 'sid', value: 'saved', domain: '127.0.0.1', path: '/', expires: -1, httpOnly: true, secure: false }], origins: [] }
+  const said = 'Could not restore the saved state: the cookie "sid" gives no SameSite rule. Save the state again with Retest.'
+  await assert.rejects(app.newPage({ storageState }, defaultTimeouts.setup), (error: unknown) => error instanceof Error && error.message === said)
+  const page = await app.newPage({}, defaultTimeouts.setup)
+  assert.equal(page.url, firstPage)
 })
