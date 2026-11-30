@@ -206,9 +206,10 @@ export async function select(session: PageSession, command: Extract<BrowserComma
   if (!found.ok) return found
   const prepared = await awaitPlan(session, found.locator, command.choices, multiple, action, call)
   if (!prepared.ok) return prepared
-  // Lane D3: the values of the options chosen, which selectOption answers with (C-020).
+  // Lane D3: the values of the options chosen, which selectOption alone answers with (C-020); select() answers as before.
   const values = [...prepared.values]
-  if (prepared.ready === undefined) return { ok: true, kind: 'select', changed: false, values, page: found.page }
+  const told = command.method === 'selectOption' ? { values } : {}
+  if (prepared.ready === undefined) return { ok: true, kind: 'select', changed: false, ...told, page: found.page }
   const { plan, want } = prepared.ready
   // A select forgets the keys typed into it a second after the last one, so no earlier key joins this type-ahead.
   if (plan.quietMs > 0) await call.pause(plan.quietMs)
@@ -224,7 +225,7 @@ export async function select(session: PageSession, command: Extract<BrowserComma
   const left = (): boolean => leaving || session.navigation.opening() !== undefined
   try {
     for (const [index, planned] of plan.keys.entries()) {
-      if (index > 0 && left()) return keysLeft(found.page, action, { sent: index, of: plan.keys.length, held: reports.held(), want, values })
+      if (index > 0 && left()) return keysLeft(found.page, action, { sent: index, of: plan.keys.length, held: reports.held(), want, told })
       const key: Key = plannedKey(planned)
       const heard = reports.count()
       const target = { recipe: command.locator, locator: found.locator, action: 'press', reportChoice: reports.token } as const
@@ -237,14 +238,14 @@ export async function select(session: PageSession, command: Extract<BrowserComma
       // A key that could not go, or whose release landed in the next document, because the page set off for another
       // document, is that leaving. The select's own report after the key went says the key reached it.
       const reached = reports.count() > heard
-      if (failure !== undefined && (index > 0 || reached) && (await leavingSoon(left, call))) return keysLeft(found.page, action, { sent: reached ? index + 1 : index, of: plan.keys.length, held: reports.held(), want, values })
+      if (failure !== undefined && (index > 0 || reached) && (await leavingSoon(left, call))) return keysLeft(found.page, action, { sent: reached ? index + 1 : index, of: plan.keys.length, held: reports.held(), want, told })
       if (failure !== undefined) return { ok: false, failure: index === 0 ? failure : typedSome(failure, index, plan.keys.length) }
     }
-    if (left()) return keysLeft(found.page, action, { sent: plan.keys.length, of: plan.keys.length, held: reports.held(), want, values })
+    if (left()) return keysLeft(found.page, action, { sent: plan.keys.length, of: plan.keys.length, held: reports.held(), want, told })
     // Every Space toggles one option, and a typed choice changes the select once at least, each with a change event.
     const changes = Math.max(1, plan.keys.filter((planned) => planned.key === 'Space' || planned.key === ' ').length)
     const last = await awaitSelection(found.locator, command.choices, call, () => ({ arrived: reports.changes() >= changes, held: reports.changes() >= changes ? reports.held() : undefined }), want)
-    if (last === 'selected') return { ok: true, kind: 'select', changed: true, values, page: found.page }
+    if (last === 'selected') return { ok: true, kind: 'select', changed: true, ...told, page: found.page }
     const after = last === 'lost' ? 'then no single select it matched still held the options asked for' : `the select holds ${last.length === 0 ? 'nothing' : last.map((label) => JSON.stringify(label)).join(', ')}`
     return { ok: false, failure: { class: 'not_actionable', message: `Could not ${action}: Retest typed the keys that choose it, and ${after}. Retest does not type again.`, details: { check: 'selection', inputSent: true } } }
   } finally {
@@ -331,8 +332,8 @@ const changeSettleMs = 150
 
 // The page set off for another document after keys went. What the select held as the last of them arrived decides: a
 // select that held the options asked for chose them.
-function keysLeft(page: PageFacts, action: string, { sent, of, held, want, values }: { readonly sent: number; readonly of: number; readonly held: readonly string[] | undefined; readonly want: readonly string[]; readonly values: string[] }): CommandResult {
-  if (held !== undefined && sameLabels(held, want)) return { ok: true, kind: 'select', changed: true, values, page }
+function keysLeft(page: PageFacts, action: string, { sent, of, held, want, told }: { readonly sent: number; readonly of: number; readonly held: readonly string[] | undefined; readonly want: readonly string[]; readonly told: { readonly values?: string[] } }): CommandResult {
+  if (held !== undefined && sameLabels(held, want)) return { ok: true, kind: 'select', changed: true, ...told, page }
   const keys = sent === of ? 'the keys that choose it' : `${sent} of the ${of} keys that choose it`
   const heldSaid = held === undefined ? '' : `, and the select held ${held.length === 0 ? 'nothing' : held.map((label) => JSON.stringify(label)).join(', ')} as the last of them arrived`
   return {

@@ -427,7 +427,7 @@ test('fill refuses a line break for an input at once and leaves the input unchan
     // C-014: the Playwright driver puts a line break into a one-line field as the browser takes it, as Playwright's fill
     // does, and an input holds no line break. The case of driver-playwright-actions-fill.test.ts says what it keeps.
     assertOk(await fill(page, 'task-title', 'one\ntwo'))
-    assert.doesNotMatch((await observe(page, 'task-title')).value ?? '', /[\n\r]/)
+    assert.equal((await observe(page, 'task-title')).value, 'one two')
     return
   }
   for (const value of ['one\ntwo', 'one\rtwo']) {

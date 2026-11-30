@@ -993,7 +993,7 @@ A date, `time`, `datetime-local`, `month`, `week`, `range` or `color` field has 
 
 Retest then reads the field back. Playwright reports such a fill done whatever the field kept, so a value the field does not take, as `'tomorrow'` for a date or `'150'` for a range up to 100, fails `not_actionable` with `details.check: 'value'`, naming what the field holds: "Could not fill getByTestId('date'): Retest set it to 'tomorrow' by script, and it is empty. A date field takes a value such as 2026-12-01." A colour is compared in any case, since the field keeps `#ff8800` for `#FF8800`. A `secret()` is never set by script: its fill refuses a field that is not one a person types into.
 
-A line break in a one-line field goes in as the browser takes it, as Playwright's fill puts it in, and an `<input>` holds no line break. A `textarea` keeps it. A secret with a line break is still refused for a one-line field, since the field would keep another value than the secret.
+A line break in a one-line field goes in as the browser takes it, as Playwright's fill puts it in: Chrome, Firefox and WebKit each keep a space in its place, so `fill('one\ntwo')` leaves `one two`. A `textarea` keeps the line break. A secret with a line break is still refused for a one-line field, since the field would keep another value than the secret.
 
 #### Click options
 
