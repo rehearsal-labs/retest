@@ -27,13 +27,15 @@ export function webDriverChoice(environment: Readonly<Record<string, string | un
 }
 
 /**
- * How a browser starts on the Playwright driver: its engine; the program to start, or Playwright's own build of the
- * engine when there is none; whether it shows a window; where Retest's own lines about it go; the environment variables
- * its process must not see; and how a line is redacted before it is written.
+ * How a browser starts on the Playwright driver: its engine; the program to start, a channel of Chrome or Edge, or
+ * Playwright's own build of the engine when there is neither; whether it shows a window; where Retest's own lines about
+ * it go; the environment variables its process must not see; and how a line is redacted before it is written.
  */
 export type PlaywrightLaunch = {
   readonly engine: WebEngine
   readonly executablePath?: string
+  /** Lane D5: a Chromium channel by Playwright's name, such as `chrome-beta` or `msedge`, which Playwright finds where it installs. */
+  readonly channel?: string
   readonly headless: boolean
   readonly logFile: string
   readonly hiddenVariables?: readonly string[]

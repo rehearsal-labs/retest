@@ -12,6 +12,7 @@ import { CdpConnection } from '../../src/browser/cdp/connection.ts'
 import { ElectronDownloads } from '../../src/browser/electron-downloads.ts'
 import { Deadline } from '../../src/protocol/deadline.ts'
 import { AttemptFiles } from '../../src/runner/files.ts'
+import { retestElectronCapabilities } from '../../src/browser/capabilities.ts'
 
 // An Electron app's downloads against a connection whose answers the test scripts: what Retest tells Electron of the
 // default session, a first window outside it, what a test may wait for, and what is removed once the app has quit.
@@ -178,7 +179,7 @@ function attemptOn(t: TestContext, page: { electron?: true; downloadsRefused?: F
     ...(page.downloadsRefused === undefined ? { onDownload: (listener: (download: PageDownload) => void) => (listeners.push(listener), () => {}) } : { downloadsRefused: page.downloadsRefused }),
   }
   const downloads = { folder: join(runFolder, 'downloads'), reference: 'artifacts/a1/desk-1/downloads' }
-  const pages = new Map([['desk', { files, where: 'in an Electron app', sessionId: 'a1:desk', downloads, ...(page.electron === undefined ? {} : { electron: page.electron }) }]])
+  const pages = new Map([['desk', { capabilities: retestElectronCapabilities, files, where: 'in an Electron app', sessionId: 'a1:desk', downloads, ...(page.electron === undefined ? {} : { electron: page.electron }) }]])
   const attempt = new AttemptFiles({ pages, runFolder, testId: 'downloads', attemptId: 'a1', emit: () => {} })
   t.after(() => attempt.close())
   const begin = (end: DownloadEnd) => {

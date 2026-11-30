@@ -145,7 +145,7 @@ The first line names the package in full, since npx runs a package the project d
 - `retest.config.ts`, with the block that registers its types;
 - `tests/example.retest.ts`;
 - `tests/tsconfig.json`, which extends the project's own `tsconfig.json` when there is one and lets `tsc` pass what Retest loads and refuse what it does not; see [TypeScript and imports](#typescript-and-imports);
-- `.github/workflows/retest.yml`, only with `--ci github`;
+- `.github/workflows/retest.yml`, only with `--ci github`. It installs the browser the config runs on, with the system libraries it needs, through Playwright's installer: `npx playwright@1.65.1 install --with-deps chromium`, or `chrome`, `msedge`, `firefox` or `webkit`. When `init` leaves a config as it was, the step installs Playwright's builds of every engine;
 - `package.json`, which it creates for ES modules when there is none: the `test:e2e` and `typecheck:e2e` scripts, and `@rehearsal-labs/retest`, `typescript` and `@types/node` in `devDependencies`, each one only when neither `dependencies` nor `devDependencies` lists it;
 - `.retest/` in `.gitignore`.
 
@@ -155,7 +155,7 @@ Retest is added at the caret of the version that runs `init`, such as `^0.5.2`; 
 
 When it adds a package, `init` then runs the project's install with its package manager, which prints its own output: `npm install`, `pnpm install`, `yarn install` or `bun install`. The package manager is the one `packageManager` in `package.json` names, else the one whose lock file is in the folder, else the one that started `init`, such as `pnpm dlx`, else npm. If the install fails, `init` exits with code 2 and says which command to run yourself; the files it wrote stay. `--install` runs the install even when no package was added.
 
-It asks questions only at a terminal where no coding agent is detected. Each question has a flag: `--app name=url`, `--start "command"`, `--browser chromium|chrome|edge`, and `--install` or `--no-install` for the install, which is asked last and is yes unless you say no. `--yes` takes the default for every question without a flag, so it installs. Where `init` asks nothing and `--yes` is not given, a question without a flag gets no answer: the install does not run, and the next steps start with its command. The default browser is the first one installed where Retest looks: Chrome, then Edge, then Chromium from `RETEST_CHROMIUM`.
+It asks questions only at a terminal where no coding agent is detected. Each question has a flag: `--app name=url`, `--start "command"`, `--browser chromium|chrome|edge|firefox|webkit`, and `--install` or `--no-install` for the install, which is asked last and is yes unless you say no. `--yes` takes the default for every question without a flag, so it installs. Where `init` asks nothing and `--yes` is not given, a question without a flag gets no answer: the install does not run, and the next steps start with its command. The default browser is the first one installed where Retest looks: Chrome, then Edge, then Chromium from `RETEST_CHROMIUM`. Firefox and WebKit run on the Playwright driver; choosing one adds a note with the command that installs it.
 
 A project that does not say `"type": "module"` in `package.json` gets a note: add it, or Node guesses each test file's module format and warns that it did.
 
@@ -232,6 +232,7 @@ The type check helps TypeScript callers only. Retest checks the same things agai
 | `timeouts` | Budgets that replace the defaults. `--timeouts` replaces these in turn |
 | `evaluation` | The AI judges, the default judge, their time and limits; see [AI checks](#ai-checks) |
 | `diagnostics` | Console and network capture, its strict and required policies and its limits; see [Console and network diagnostics](#console-and-network-diagnostics) |
+| `failOnWarnings` | `true` makes a run exit 2 when a test passed with a warning. `--fail-on-warnings` does the same; see [Passes, failures and warnings](#passes-failures-and-warnings) |
 
 Names of apps, targets, secrets, inboxes, tags, states and locks hold letters, digits, `_` and `-`, and start with a letter. A tag cannot be `and`, `or` or `not`. `executablePath`, `appPath` and `start.cwd` are relative to the config's folder. `baseUrl` and `start.ready` are http or https addresses. A key set to `undefined` counts as absent. An unknown key is an error.
 
@@ -244,8 +245,11 @@ A target is a browser to run in:
 - `chromium({ headlessShell?, executablePath?, headless?, emulate? })` runs Chrome's headless shell when it runs headless, and Chrome for Testing when it runs shown or says `headlessShell: false`: the builds `retest install chromium` installs, or those `RETEST_HEADLESS_SHELL` and `RETEST_CHROMIUM` name. With `executablePath`, it runs the browser there.
 - `chrome({ channel?, headless?, emulate? })` runs Google Chrome. `channel` is `stable`, the default, or `beta`, `dev` or `canary`.
 - `edge({ channel?, headless?, emulate? })` runs Microsoft Edge the same way.
+- `firefox({ headless?, emulate? })` and `webkit({ headless?, emulate? })` run Firefox and WebKit, as described [below](#webkit).
 
-Each of them also takes `proxy`, described [below](#proxy).
+Each of them also takes `proxy`, described [below](#proxy), and, on the Playwright driver, the [browser context settings](#browser-context-settings).
+
+On the Playwright driver (`RETEST_DRIVER=playwright`), Chrome and Edge start through Playwright's channels, where each installs: `chrome`, `chrome-beta`, `chrome-dev` and `chrome-canary`, and `msedge`, `msedge-beta`, `msedge-dev` and `msedge-canary`. A channel that is not installed fails the test's setup and says how to install it: `npx playwright@1.65.1 install chrome-beta` for the stable and beta channels of either and Edge's dev channel, and Google's or Microsoft's own download for the rest. Edge's canary channel has no Linux build. Firefox and WebKit are Playwright's own builds, on every system: `npx playwright@1.65.1 install firefox webkit`. WebKit is the engine as Playwright builds it, not a browser of Apple's.
 
 [The next section](#chromes-headless-shell) says what the headless shell is and how it differs from Chrome.
 
@@ -617,7 +621,7 @@ How many times a test runs depends on the targets of its apps:
 
 Each run of a test is a variant, such as `desktop=chromium`. Its key is its `app=target` pairs, sorted and joined with commas. A result is unique by its test id and its variant key.
 
-`--base-url url` replaces the default app's base URL, and `--base-url app=url` a named app's. That is how CI points the tests at a preview deployment. `--browser` is milestone 1's mode, and is a usage error beside a config.
+`--base-url url` replaces the default app's base URL, and `--base-url app=url` a named app's. That is how CI points the tests at a preview deployment. `--browser` is milestone 1's mode, and is a usage error beside a config. It takes `chromium`, `firefox` or `webkit`, which runs a target of that engine as a config's would, or the path of a Chromium or Chrome, which runs that program. Write a program named `chromium` in the folder as `./chromium`.
 
 ### Emulation
 
@@ -626,11 +630,61 @@ Each run of a test is a variant, such as `desktop=chromium`. Its key is its `app
 - A name from the built-in table: `'Pixel 9'`, `'Galaxy S24'`, `'iPhone 17'` or `'iPad Pro 11'`. Each gives a viewport, a pixel ratio, `isMobile`, a touch screen and a user agent. An Android device's user agent names the running browser's own major version. The sizes come from published specifications and were not measured on the devices.
 - An object: `{ viewport: { width, height }, deviceScaleFactor, touch, isMobile?, userAgent? }`. `isMobile` defaults to false. Without `userAgent`, the browser keeps its own.
 
+On the Playwright driver, `emulate` takes the name of any of Playwright's devices, such as `'Pixel 7'` or `'iPhone 15 landscape'`, with Playwright's viewport, pixel ratio, touch screen, mobile layout, user agent and the screen size `window.screen` reads. The four names of Retest's own table are Playwright's devices there too, so three of them change size, as a person who knows Playwright expects:
+
+| Name | Retest's own drivers | Playwright driver |
+| --- | --- | --- |
+| `'Pixel 9'` | 412 by 923 at 2.625 | 360 by 732 at 3, screen 360 by 808 |
+| `'Galaxy S24'` | 360 by 780 at 3 | 360 by 780 at 3 |
+| `'iPhone 17'` | 402 by 874 at 3 | 402 by 681 at 3, screen 402 by 874 |
+| `'iPad Pro 11'` | 834 by 1210 at 2 | 834 by 1194 at 2 |
+
+The user agents are Playwright's too, written for the browser each device ships with. A name Playwright does not know is refused before anything runs, with the nearest name Playwright has. Retest's own drivers know only the four names of their table, and refuse any other before anything runs.
+
+A target with neither `viewport` nor `emulate` keeps the browser's own window on Retest's own drivers, such as 780 by 437 on Linux. On the Playwright driver it gets Playwright's default, 1280 by 720, on every engine, shown or not. A screenshot baseline taken without a viewport therefore changes once.
+
+`page.setViewportSize({ width, height })` changes the viewport of the open page, as Playwright's does, and is recorded as a step. Only the width and height change: a pixel ratio, a touch screen or a phone's layout stays as the page opened with, and a test that asks for one is refused, since only a new page takes it. Retest's own drivers refuse it by name and send nothing.
+
 `viewport: { width, height }` on a target sizes its pages and nothing else, as in `chromium({ viewport: { width: 1280, height: 720 } })`. It is the same as `emulate: { viewport: { width, height }, deviceScaleFactor: 1, touch: false }`: no touch screen, a pixel ratio of 1, and the browser's own user agent. A target takes `viewport` or `emulate`, not both; a config with both is refused before anything runs. A native app takes neither.
 
 An emulated target is marked "emulated" in every event, result and report, a target with a viewport included. A named device sends no user-agent client hints, so the page sees only the device's user agent.
 
 On a touch screen, `click()` is sent as a tap and recorded as a tap.
+
+### Browser context settings
+
+On the Playwright driver (`RETEST_DRIVER=playwright`), a browser target takes the settings of Playwright's browser contexts by their Playwright names. Each test's page gets a new context with them:
+
+```ts
+web: chrome({
+  baseUrl,
+  locale: 'de-DE',
+  timezoneId: 'Europe/Berlin',
+  geolocation: { latitude: 52.52, longitude: 13.4 },
+  permissions: ['geolocation'],
+  colorScheme: 'dark',
+  httpCredentials: { username: 'staging', password: { secret: 'stagingPassword' } },
+}),
+```
+
+- `locale` is a language tag, which `navigator.language`, `Intl` and the `Accept-Language` header use.
+- `timezoneId` is a time zone such as `Europe/Berlin`.
+- `geolocation: { latitude, longitude, accuracy? }` is the place the page reads. The page reads it only with the `geolocation` permission. On Firefox the page gets the place without asking, and `navigator.permissions`, asked before the page reads its place, still answers `prompt` for it.
+- `permissions` lists what the page is allowed, such as `geolocation` or `notifications`. A name the engine does not know fails the test's setup and names it.
+- `colorScheme` is `light`, `dark` or `no-preference`; `reducedMotion` is `reduce` or `no-preference`; `forcedColors` is `active` or `none`.
+- `screen: { width, height }` is the size `window.screen` reads.
+- `offline: true` starts the page with no network.
+- `serviceWorkers: 'block'` keeps service workers from registering. As Playwright does it, the page's registration answers with nothing, and Playwright writes a warning to the page's console, which the console record keeps.
+- `httpCredentials: { username, password, origin? }` answers a site that asks for a user name and password. `password` is always a secret, by its name in `secrets`, and `username` is text or a secret. The test's process never sees either value. They go to one origin and no other: `origin`, or the app's base URL's origin when it is left out. A secret goes there only when it may be typed there, so the origin is one of the test's apps' base URLs or one `secretOrigins` lists for the secret; any other fails the test's setup and says which origins it may go to.
+
+Retest's own drivers refuse each of these settings by name: the test's setup fails before anything starts, and the message says to run on the Playwright driver.
+
+Some of Playwright's options are refused by name in every config, with the reason:
+
+- `recordHar`, `recordVideo`, `tracesDir`, `tracing` and `trace`: each writes what a test typed, a secret among it, into a file Retest does not redact (R1). Retest keeps its own record of every step and request, and records video itself with `recording`.
+- `ignoreHTTPSErrors`: Retest never ignores certificate errors (R1).
+- `extraHTTPHeaders`: Playwright sends them to every site a page asks, and a secret may go only to the sites the config lets it go to (R1). Not built yet.
+- `clientCertificates`: Playwright answers with a client certificate through a proxy of its own that makes the browser accept every site's certificate, and Retest never ignores certificate errors (R1). Not built yet.
 
 ### Starting the app server
 
@@ -779,6 +833,7 @@ test('shows the account', { state: 'signed-in' }, async ({ page }) => {
 - A test with `state` gets a new context with the state restored before its body runs. A test without it starts signed out.
 - A setup that fails makes every test that needs it `not_run`, with the setup's failure as the reason.
 - A state no setup saves is a collection error. When you run only some files, Retest looks for a missing setup in the other `.retest.ts` files under the root, in path order, and runs only the setups the chosen tests need. The report says so, as in "ran setup signed-in from tests/sign-in.retest.ts for tests/roles.retest.ts".
+- On the Playwright driver the state keeps each origin's IndexedDB too, as Playwright reads it, so an app that keeps its sign-in there, as Firebase does, starts signed in. Retest's own drivers save cookies and `localStorage` alone.
 - The saved state is a file in `<run>/states/` while the run goes on. It holds session cookies, so Retest deletes it when the run ends, even after Ctrl+C. Only a run killed outright, with SIGKILL or with `taskkill /F` on Windows, leaves it behind. Events say a state was saved or restored, never what it holds.
 - The file is readable by this user only, on Windows as on macOS and Linux.
 - `sessionStorage` is not saved.
@@ -821,7 +876,7 @@ Where the name comes from:
 
 - `getByRole` and `getByLabel` use the accessibility tree Chrome computes. So the name comes from `aria-label`, `aria-labelledby`, `<label for>`, a wrapping `<label>`, `title`, a placeholder or the content, as Chrome decides. Retest does not compute names itself.
 - A file input is the one exception. `getByLabel` finds it only through a `<label>` for it or around it, its `aria-label`, or the elements its `aria-labelledby` names. Chrome's tree names an unlabelled file input after its own button, such as Choose File, which no page wrote.
-- Chrome gives a table row or a list item a name only from `aria-label` or `aria-labelledby`, not from its text, as Retest reads its tree. So `getByRole('row', { name: 'Ada 36' })` is expected to find no row of a plain table; no check asks for a row or a list item by name. Retest's checks find a row by its place, as in `getByRole('row').nth(1)`, and a cell by its name. Find the row by its place or by a test id.
+- Chrome gives a table row or a list item a name only from `aria-label` or `aria-labelledby`, not from its text, as Retest's own Chromium driver reads its tree. So there `getByRole('row', { name: 'Ada 36' })` is refused as `unsupported`; find the row by its place, as in `getByRole('row').nth(1)`, a cell by its name, or the row by a test id. On the Playwright driver a row is named from its cells, as Playwright names it, so `getByRole('row', { name: 'Ada 36' })` finds the row, whole and case-sensitive as every name.
 - They leave out elements Chrome leaves out of that tree: `aria-hidden`, `display: none`, `hidden`, `visibility: hidden` and `inert`.
 - `getByText` reads the text in the page. It skips `script`, `style`, `template` and `noscript`. It finds hidden elements too, and reports them as not visible.
 - `getByPlaceholder` reads the attribute as the page wrote it.
@@ -890,6 +945,12 @@ Frames:
 - `locator.scroll({ x, y })` turns the mouse wheel at the element's centre. `page.scroll({ x, y })` turns it at the centre of the viewport.
 - `locator.dragTo(target)` presses the mouse on the element, moves it to the centre of the element `target` finds, and releases it there, as [Drag and drop](#drag-and-drop) says.
 
+Before an action on the Playwright driver, Retest's own process looks once through the page's look, as a check does, and again until each element the action names matches exactly one. Several matches fail at once as `ambiguous`, and none fails `not_found` once the action's time is up; nothing is sent meanwhile. A key waits there until its element is visible and enabled, and fails with `details.rule: 'R7'` when its time runs out first. Only then does Playwright's own wait for the element run, inside what is left of the action's time. Retest's own drivers make the same look inside the page, with the same words.
+
+No action takes `force` (R7 real-input): `click({ force: true })` fails `usage` with `details.rule: 'R7'`, "click() has no force option: Retest acts only on an element a person could reach (R7 real-input). Wait for it with expect(), or close what covers it first." Nothing is sent. A `fill` a driver sets by script, R7's named exception for a date, time, range or colour field, says so in its step: `input: 'script'`. A driver that says it did any other action by script fails that step as `outcome_unknown`, with `details.rule: 'R7'`.
+
+What the guard on input did for an action goes on its step too, in `action.completed` or `action.failed`: `stoppedEvents`, how many input events it stopped before any listener of the page heard them, as a press a cover took and that was sent again until it landed; and `unguarded: true` when a document the input went to had no guard in place, as a page that rewrote itself with `document.open()`. Each is absent when it says nothing.
+
 A navigation that `reload`, `goBack` or `goForward` started is recorded with the cause `goto`, as a goto's is.
 
 Two reads tell a test about the page. `await page.url()` is the page's address as Retest records it: its origin and path, with no query or fragment. `await page.title()` is its title, cut to 300 code units and trimmed at its end, or empty for a page with none. While another document is on its way, `page.title()` waits for that document, and on Chrome so does `page.url()`, as checks do. To wait for an address or a title, use `toHaveURL` or `toHaveTitle`, below.
@@ -899,7 +960,7 @@ Retest checks the element just before it acts, and a guard in the page watches t
 - the press never reaches the element's document, as when a same-origin frame covers the element;
 - the page moves to a new document before the guard reports, and that document received no typing.
 
-On Chrome, a check never reads the page an action is leaving. From the moment the page asks for another document, as a link, a form's button or a script that sets `location` does, until that document is there or the browser gives the navigation up, a look reads nothing. The check keeps looking within its time and reads the new document once it is there. So `click(save)` then `expect(heading).toBeVisible()` judges the page the server answers with, an error page included. A check whose time runs out first fails `timeout`: "The page was still opening http://127.0.0.1:4173/save when the check's 5000 ms ran out, so the check read nothing." This holds for locator, page, layout and screenshot checks, for `page.url()` and `page.title()`, for host checks, and in a frame that is opening another document. A move within the document, such as a fragment or `history.pushState`, opens no document, and a navigation the browser gives up, as for a response with no content or a download, stops counting when it is given up.
+A check never reads the page an action is leaving, on every driver that tells Retest a document is on its way: Retest's own Chromium driver and the Playwright driver. From the moment the page asks for another document, as a link, a form's button or a script that sets `location` does, until that document is there or the browser gives the navigation up, the runner holds every look: a check's, the look before an action and a host check's. The check keeps looking within its time and reads the new document once it is there. So `click(save)` then `expect(heading).toBeVisible()` judges the page the server answers with, an error page included. A check whose time runs out first fails `timeout`: "The page was still opening http://127.0.0.1:4173/save when the check's 5000 ms ran out, so the check read nothing." This holds for locator, page, layout and screenshot checks, for `page.url()` and `page.title()`, for host checks, and in a frame that is opening another document. A move within the document, such as a fragment or `history.pushState`, opens no document, and a navigation the browser gives up, as for a response with no content or a download, stops counting when it is given up.
 
 Retest knows of a navigation only once the page asks for it. A click whose listener submits the form from a `setTimeout` has answered before then, so a check on the next line can still read the page the click leaves. A page that navigates later on a timer of its own is the same: check something that only the new page shows. Firefox and WebKit pages read the document they hold while another is on its way.
 
@@ -1024,7 +1085,7 @@ await download.saveAs('./out/tasks.csv') // a copy, for the test's own checks
 `page.fileChooser(action, { timeout? })` catches a file picker:
 
 - Every Chrome, Firefox and WebKit page catches each file picker it opens, so no picker is ever shown. Firefox closes each one as it opens, so on Firefox the page hears the input's `cancel` before the files arrive.
-- The wait starts before `action` runs and lasts the action budget, or a shorter `timeout`. Once `action` is done, it gives the picker that opened.
+- The wait starts before `action` runs and lasts its own `timeout`, or the page's default time, or else the action budget. Once `action` is done, it gives the picker that opened.
 - `chooser.multiple` says whether the picker's input takes several files. `chooser.setFiles(files)` takes what `setInputFiles` takes, and is an action of its own.
 - No picker in that time fails `timeout`. A picker that belongs to no input, as `showOpenFilePicker()` opens, fails `unsupported`. An action that fails gives `fileChooser` its own failure.
 - A page waits for one picker at a time.
@@ -1032,16 +1093,17 @@ await download.saveAs('./out/tasks.csv') // a copy, for the test's own checks
 - That failure says how to wait for a picker. In an agent session or a Playwright test file, it says files cannot be given there.
 - A picker an input in a frame of the page's own site opens is caught too. Retest reads that input from its own world, so the page's scripts cannot change what it reads.
 - A picker that opens after its action answered, as from a timer, fails the next action on that page. That action sends nothing.
+- A picker that opens after the test's last action fails the test once its body ends (R8 nothing-unasked). Retest asks each page once, as the body ends, what it opened that nobody waited for. The failure is `not_actionable`, placed at the last action, with `details.rule: 'R8'` and `details.picker: 'file'`: "The page opened a file picker after the test's last action, and nothing was waiting for one. Retest closed the picker." This holds on every web driver.
 
 `page.download(action, { timeout? })` waits for a download:
 
 - Each download in a Chrome, Firefox or WebKit session is saved in the session's folder, `artifacts/<attempt>/<app>/downloads/`, under the name the page suggested.
 - In that name, each run of characters other than letters, digits, `.`, `_` and `-` becomes one `-`. A name the folder already holds gets `-2`, `-3` and so on before its extension.
-- The wait starts before `action` runs and lasts the action budget, or a shorter `timeout`. Once `action` is done, it gives the download that began. No download in that time fails `timeout`.
+- The wait starts before `action` runs and lasts its own `timeout`, or the page's default time, or else the action budget. Once `action` is done, it gives the download that began. No download in that time fails `timeout`.
 - The download may begin in the page, in any of its frames, frames of other sites included, or in a page it opened, as a link with `target="_blank"` does, and that page's frames.
 - A download another page of the session begins is saved and recorded too, but `page.download` never takes it.
 - `download.suggestedFilename` is the name the browser suggested, with every secret replaced by its placeholder.
-- `download.path({ timeout? })` waits until the file is saved, for the navigation budget or a shorter `timeout`. It gives the file's absolute path.
+- `download.path({ timeout? })` waits until the file is saved, for its own `timeout`, or the page's default time, or else the navigation budget. It gives the file's absolute path.
 - `download.saveAs(path)` waits the same way, then copies the file to `path`, read against the calling file's folder. It makes the folders it needs. The run folder keeps its own copy.
 - A download the browser stops, as when the server breaks off, fails `path()` and `saveAs()` as `not_actionable`. On Chrome and WebKit the failure says how many bytes arrived; Chrome gives no reason of its own, and WebKit's reason follows in its own words. Firefox says neither how much arrived nor why, and the failure says so. Retest keeps no file for it.
 - A download no test waits for is saved and recorded all the same.
@@ -1074,7 +1136,7 @@ await terms.close()
 - A dialog holds the page, so the action is still waiting when `page.dialog()` resolves. Await `page.dialog()` first, then `dialog.accept()` or `dialog.dismiss()`. Each resolves once the dialog is answered and the action is over. When the action failed, it fails with the action's own failure.
 - `accept(text)` answers a prompt with the text. With no text, a prompt is answered with its default, as OK does. Text for any other dialog fails `usage`. `dismiss()` is Cancel, so a prompt gives `null`.
 - Answer each dialog once. A second answer fails `usage`.
-- The wait lasts the action budget, or a shorter `timeout`. No dialog in that time fails `timeout`: "No dialog opened within 500 ms." An action that fails first gives `page.dialog()` its own failure.
+- The wait lasts its own `timeout`, or the page's default time, or else the action budget. No dialog in that time fails `timeout`: "No dialog opened within 500 ms." An action that fails first gives `page.dialog()` its own failure.
 - While a dialog the test was given is open, any other command to that page fails at once as `not_actionable`, and sends nothing. An action whose time runs out on the open dialog fails `timeout`, and says why.
 - A test that returns with such a dialog still open fails `not_awaited`, naming the line of its `page.dialog()`. Retest dismisses the dialog before it takes the failure screenshot.
 - The text is page text: every value the run hides is replaced in it.
@@ -1095,7 +1157,7 @@ A dialog nothing waited for is answered by Retest at once, so the page stays usa
 
 - Retest arms the page before `action` runs. It takes the first page the page opens after that.
 - Chrome and WebKit hold the new page before its first document. Retest sets it up as it sets up every page, with the input guard, then lets it run. Firefox cannot hold a page; there, Retest's script, its events and the viewport are set up for every page of the opener's user context before the popup opens. So a sign-in popup that sends itself on at once is followed from its first page.
-- `page.popup()` resolves once the popup's first document has arrived and the action is over. The wait lasts the action budget, or a shorter `timeout`. No page in that time fails `timeout`. An action that fails first gives `page.popup()` its own failure.
+- `page.popup()` resolves once the popup's first document has arrived and the action is over. The wait lasts its own `timeout`, or the page's default time, or else the action budget. No page in that time fails `timeout`. An action that fails first gives `page.popup()` its own failure.
 - The popup is a page of its own: every command, read and check works on it, and so do its own dialogs and popups. It has the emulation of the page that opened it.
 - The page that opened it keeps its place, so an action on `page` still acts on `page`. Retest keeps every Chrome page focused as far as its own scripts can tell, so a window in front of it stops nothing. On Firefox each popup opens in a window of its own, so its opener stays shown.
 - A page opened while nothing waited is no popup of the test, and Retest still sets it up and keeps it. A dialog it shows is answered as above and told as its opener's: "A page this page opened showed an alert dialog that says "Welcome" while no action was running. Retest dismissed it." It closes with the page that opened it. A later wait takes only a page opened after it began. A `window.open` into a window it opened before reuses that window, which is no new popup.
@@ -1105,6 +1167,43 @@ A dialog nothing waited for is answered by Retest at once, so the page stays usa
 - When the test fails, each popup still open gets a failure screenshot of its own, named by its app. Retest closes every popup as the test ends, before the page that opened it.
 - A popup is not recorded, and its console and network are not captured: those cover the pages the test began with. Its diagnostics are `unavailable`, "popups are not captured". In a run that records its app, it has a recording that never began, whose gap says the same, so the attempt's evidence is partial, never complete.
 - A test that is stopped or ends stops its waits for a dialog or a popup. A popup that opens after that is closed, and is no page of the test.
+
+#### Waiting before the action: `page.waitForEvent()`
+
+On the Playwright driver (`RETEST_DRIVER=playwright`), a test can start waiting for a dialog, a popup, a file picker or a download before the action that opens it, as Playwright's `page.waitForEvent()` does:
+
+```ts
+// A dialog: start the click, take the dialog, answer it, then let the click end.
+const shown = page.waitForEvent('dialog')
+const deleting = page.getByRole('button', { name: 'Delete' }).click()
+const dialog = await shown
+await dialog.accept()
+await deleting
+
+// A popup, a file picker or a download: wait, act, then take it.
+const opened = page.waitForEvent('popup')
+await page.getByRole('link', { name: 'Terms' }).click()
+const terms = await opened
+
+const [help] = await Promise.all([page.waitForEvent('popup'), page.getByRole('button', { name: 'Open help' }).click()])
+const picking = page.waitForEvent('filechooser')
+await page.getByRole('button', { name: 'Upload' }).click()
+await (await picking).setFiles('./fixtures/report.pdf')
+const downloading = page.waitForEvent('download')
+await page.getByRole('link', { name: 'Export CSV' }).click()
+const download = await downloading
+```
+
+- It takes `'dialog'`, `'popup'`, `'filechooser'` or `'download'`, and gives what `page.dialog()`, `page.popup()`, `page.fileChooser()` and `page.download()` give. Any other of Playwright's page events fails `unsupported` by name: they come with raw Playwright access.
+- Retest arms the page the moment the wait is set up. The wait holds no app, so the action after it is no second command, and `Promise.all` with the action works.
+- The wait lasts the action budget, or a shorter `{ timeout }`, from the moment it is set up. No dialog, page, picker or download in that time fails `timeout`.
+- A dialog holds the page, so the click that opened it is still running when the wait gives the dialog. Start the click without awaiting it, answer the dialog, then await the click. `dialog.accept()` and `dialog.dismiss()` resolve once the action that was running is over too. Awaiting the click first waits for the dialog the test holds, and the click fails `timeout`, naming the dialog.
+- A wait the test never awaits fails `not_awaited`: "page.waitForEvent('dialog') on line 7 was never awaited. Add await before it."
+- It takes no predicate, as a function or as `{ predicate }`, and fails `usage` with rule R6 for one: the next one the page opens is handed over, and a check on the page decides the test.
+- A wait for one thing is no wait for another. A dialog or a file picker nothing waited for fails the action that opened it, as above (R8), whatever else the test waits for.
+- `page.on()`, `page.once()` and `page.off()` fail `unsupported` with rule R8: a listener in the test's process could answer a dialog or a file picker with no failure. They come with raw Playwright access.
+
+On Retest's own drivers, `page.waitForEvent()` fails `unsupported` by name, and says which wrapping form to write instead: "page.waitForEvent('dialog') runs on the Playwright driver, and this page runs on Retest's own driver. Wrap the action that opens it instead: page.dialog(() => button.click())."
 
 Each dialog that closed writes a `dialog` event: its kind in `dialog`, its text in `message`, cut to 300 code units, `answer` (`accepted` or `dismissed`), and `by`, `test` or `retest`. A prompt accepted with text adds `typed`, the count of its characters, never the text. Opening a popup writes `popup.opened`: `session` names the page that opened it, `popup` the popup's app, `popupSessionId` its session, and `url` and `title` its first page. A first page that sends the browser on before its title can be read has no title. `inspect --test` and the HTML report show both among the steps, and name the app of every row in a test that was given a popup, so a popup's steps read as its own.
 
@@ -1140,7 +1239,7 @@ On Firefox and WebKit, `dragTo` fails `unsupported`, naming the engine. An agent
 
 ### Matchers
 
-Locator matchers look again until they pass or the assertion budget runs out. They never repeat an action. Await them. The page tells Retest when its document changes, so a look follows a change as soon as 50 ms have passed since the previous look; without a change, looks come 50, 100 and 250 ms apart, then every 500 ms.
+Locator matchers look again until they pass or the assertion budget runs out. They never repeat an action. Await them. Retest's own process makes each check: the test file's process sends the matcher and its time, and Retest's process looks, judges each look, looks again and writes the result. The page tells Retest when its document changes, so a look follows a change as soon as 50 ms have passed since the previous look; without a change, looks come 50, 100 and 250 ms apart, then every 500 ms.
 
 - `toBeVisible()`: exactly one match, and it is visible.
 - `toBeHidden()`: nothing matches, or nothing that matches is visible.
@@ -1171,7 +1270,7 @@ The parent judges each passed page matcher on the look it names, as it judges a 
 - An element that cannot have the state passes neither way: `.not.toBeChecked()` on a paragraph fails, as `toBeChecked()` does.
 - Events and reports write a negated matcher as `not.toBeVisible`. Value matchers have no `.not`.
 
-Every locator and page matcher takes `{ timeout }` in milliseconds, as in `toBeVisible({ timeout: 2000 })`. It shortens the assertion budget for that call and never lengthens it: a longer one is cut to the budget. The event records the time the assertion had in `timeoutMs`.
+Every locator and page matcher takes `{ timeout }` in milliseconds, as in `toBeVisible({ timeout: 2000 })`. It sets that check's time, shorter or longer than the assertion budget, as Playwright's does, and never more than the test has left. `page.setDefaultTimeout()` leaves checks alone, as Playwright's leaves `expect` alone. The event records the time the assertion had in `timeoutMs`.
 
 Four layout matchers measure where the page draws an element. Each names a layout problem and passes while the page shows it, so `.not` passes once the problem is gone. A test that a layout bug stays fixed uses `.not`:
 
@@ -1238,7 +1337,7 @@ await expect(page).toHaveScreenshot('settings', { maxDiffPixelRatio: 0.001, thre
 - The picture and its baseline must be the same size. A baseline keeps the device scale factor it was taken at, and a picture taken at another fails, naming both. A baseline that records no scale, such as one another tool wrote, fails a picture that has one, and says to write it again with `--update-screenshots`.
 - A baseline Retest cannot read, such as one with a damaged byte, fails the check as `setup_failed`, naming the file and what is wrong with it.
 - An element's picture is its box, widened to whole CSS pixels. The element must be the one match, shown, and inside the viewport, since Retest never scrolls the page to take a picture. One that is missing, hidden or matched more than once fails as other locator matchers do.
-- `timeout` shortens the assertion budget for the call, as it does for other matchers. The matcher has no `.not`, which the type check and the run both refuse.
+- `timeout` sets the call's time, as it does for other matchers. The matcher has no `.not`, which the type check and the run both refuse.
 
 A check with no baseline fails at its first picture. Its failure names the file Retest looked for, and the run folder keeps the picture as the candidate. A first run never passes by writing its baseline. To write the baselines, run with `--update-screenshots`:
 
@@ -1345,7 +1444,7 @@ Screenshots and recordings are not redacted: a page that shows a code shows it i
 
 ### Rules every test follows
 
-Await every action and assertion. An app takes one command at a time. A test fails when it makes no assertion, when work it started is still running as it returns, or when an assertion it did not await failed.
+Await every action and assertion. An app takes one command at a time. A test fails when work it started is still running as it returns, or when an assertion it did not await failed. A test that checked nothing on the page passes with a warning; see [Passes, failures and warnings](#passes-failures-and-warnings).
 
 Each test file runs in a process of its own, and each test gets new browser contexts and pages. Files run at the same time, up to `--workers` of them, in a few browsers for each target; the tests of one file run one after another. Module state is shared by the tests of one process. The process is not a sandbox for hostile test code.
 
@@ -1356,6 +1455,38 @@ Because tests in one process share it, code one test leaves behind can fail anot
 A test that runs out of time ends its file's process, because its code may still be running there. The command it was waiting on is stopped in the page: input not yet sent is never sent, and input already sent is not taken back. The file's remaining tests do not run. The next file runs in a new process. Retest never reruns a test.
 
 If a browser is lost, the page reports what happened to its command: `session_lost` when the input was never sent, and `outcome_unknown` when it was. Later tests on that browser do not run. Tests on the run's other browsers still do.
+
+### Passes, failures and warnings
+
+A test ends in one of three ways.
+
+- A clean pass. Every check passed, and at least one of them looked at the page: a matcher on a locator or on the page, which Retest's own process judges on what it read, or a [host check](#host-checks).
+- A clean fail. A check did not pass, or the test broke a rule: work it did not await, two commands sent to one app at once, or a promise handed to `expect()`. A failure is final. A warning never softens it, and a failed test gets no warning on top.
+- A pass with a warning. The test passed, but it proved nothing about the page, so Retest does not accept it as proof. This is rule R2, must-check.
+
+There are two warnings. A test with no check at all gets the first:
+
+```
+Warning: R2 must-check
+There are no checks in this test.
+Add an expect() on the page for what the person should see at the end.
+```
+
+A test whose checks never looked at the page gets the second. Its checks are only values, such as `expect(1).toBe(1)` or `expect.poll()`, only [AI checks](#ai-checks), or both. A value lives in the test's own process, and an AI check is a model's answer, so neither is Retest's own look at the page.
+
+```
+Warning: R2 must-check
+Nothing in this test checked the page.
+Add an expect() on the page for what the person should see at the end.
+```
+
+Retest decides this from what its own process wrote down. It never takes the test file's word that a test passed, or how many checks it made.
+
+The human report prints the warning under the test, and again in one block at the end, and counts warned tests apart, as in `Tests  3 passed · 1 passed with a warning`. The agent report, `inspect` and the HTML report show it too. In `result.json` and in the `test.finished` event, the test keeps the status `passed`, and its `failure` holds the warning: the class `no_assertions`, the three lines as its message, and `details.rule` set to `R2`. A passed test's `failure` is always a warning, and `testWarning(test)` from `@rehearsal-labs/retest/protocol` reads it.
+
+A run with warnings and no failure passes, with exit code 0. To stop such a run, pass `--fail-on-warnings`, or set `failOnWarnings: true` in the config or in `runFiles`. The run then exits 2 with a failure of its own, `no_assertions` with `details.rule` set to `R2`, and every test keeps its status.
+
+An advisory AI check that did not pass prints a warning of its own under its test. It changes nothing else, and `--fail-on-warnings` does not count it.
 
 ### TypeScript and imports
 
@@ -1460,7 +1591,7 @@ Once a required check has not passed, a failure comes first, then an undecided c
 
 | The check ends | Required | Advisory |
 | --- | --- | --- |
-| pass | Counts as the test's assertion | Nothing more |
+| pass | Counts as an assertion, but not as a check of the page | Nothing more |
 | fail | The test fails with `evaluation_failed`, exit 1, and the check counts as an assertion | A warning |
 | inconclusive | The test is `inconclusive`, with `evaluation_inconclusive`, exit 2 | A warning |
 | error | The test is `error`, with `evaluation_error`, exit 2 | A warning |
@@ -1470,7 +1601,7 @@ Once a required check has not passed, a failure comes first, then an undecided c
 - Error: no judge, a judge that could not be set up, as when its package or credential is missing, no answer in time, a limit reached, evidence the judge does not take, or an answer that breaks the contract. An answer breaks it with a criterion missing, repeated or unknown, any key the contract lacks, such as a self-reported confidence, a cited id Retest never supplied, a pass or fail that cites nothing, or a justification over 2000 characters.
 - A required check that does not pass throws, as a failed `expect` does. Catching the error changes nothing: Retest's process recorded the verdict and fails the test whatever the test does with the promise.
 - An earlier failure stays the test's failure. A later passing check clears nothing.
-- A test whose only checks are advisory makes no assertion, so it fails `no_assertions`.
+- An AI check never looks at the page for the test. A test whose only checks are AI checks, advisory or required, passes with the warning that nothing checked the page; see [Passes, failures and warnings](#passes-failures-and-warnings).
 - A check still running when its test ends, or when the run stops, ends `cancelled`. Retest stops waiting at once, aborts the request's signal and never reads an answer that comes later. A check stopped before it is sent spends no call. Stopping cannot prove the provider stopped working on a request already sent.
 
 ### What the judge receives
@@ -1722,6 +1853,31 @@ In the diagnostics, a response a route gave, or a request it refused, is recorde
 
 On Firefox and WebKit, `page.route()` and `page.unroute()` fail `unsupported`, naming the engine. On an Electron app's page they are a type error, and its window refuses them by name. Routes were run on Chrome on macOS.
 
+### Routes on the Playwright driver
+
+On the Playwright driver (`RETEST_DRIVER=playwright`), routes follow Playwright's rules on Chromium, Firefox and WebKit, and a page's browser context takes routes too:
+
+```ts
+await page.route('/api/tasks', { contentType: 'application/json', body: '[]' }) // read against the app's base URL
+await page.route('**/api/{tasks,users}', { status: 404 })
+await page.route(new URLPattern({ pathname: '/api/tasks/:id' }), { status: 404 })
+await page.context().route('/terms', { contentType: 'text/html', body: '<h1>Terms</h1>' }) // answers popups too
+await page.unrouteAll()
+await page.context().unrouteAll()
+```
+
+- A glob follows Playwright's rules: `*` matches any run without a `/`, `**` any run, `**/` after a `/` nothing or whole path segments, `{a,b}` either word, and `\` makes the next character itself. A glob that starts with neither `*` nor a scheme is read against the app's base URL, so `/api/tasks` matches only that address and `?` marks its query. An empty glob matches every request. A glob with its braces out of order fails `usage`.
+- A `URLPattern` is matched by its parts, case and all. It crosses to the browser's process as its parts, so an `ignoreCase` given when it was made is not carried. `unroute()` takes away a route whose pattern has the same parts.
+- `status` is any whole number. A status the browser will not take fails the request in the route's place, as above.
+- `page.context().route()` answers every page of the app's browser context: the page, and every popup it and its popups open, the popup's first document included. A page's own routes answer only that page and its frames, never a popup, which has routes of its own. A request both match is answered by the page's route. Within each, a later route answers before an earlier one.
+- `page.unrouteAll()` and `page.context().unrouteAll()` take every route of the page or of the context away. With none, they pass. They take Playwright's `behavior`, which changes nothing: Retest's routes answer with data, so no handler of theirs is still running when they go.
+- A secret is never typed into a document a route served, of the page or of its context, a popup's first document included (R1). The fill fails `not_actionable`: "Could not fill getByLabel('Password') with {{password}}: the page shows a made-up response, and Retest never types {{password}} into one. Retest did not type it."
+- While any page of a context has a route of the context, Playwright answers none of the context's requests from the browser's cache, as it does for any context that routes.
+- Each change writes a `route` event, with `scope: 'context'` for a route of the context, and `operation: 'removeAll'` for `unrouteAll()`, which takes no pattern. The report writes `context.route('/terms') answers 200, text/html, 14 bytes` and `context.unrouteAll() removed 1 route`.
+- In the diagnostics, a hop a route of the context answered or refused adds `routeScope: 'context'` beside `mocked` and `route`, and the HTML report's network section writes "mocked by context.route('/terms')". A popup's own requests are not captured, as before.
+
+On Retest's own drivers, nothing of this changes: a glob is a whole address, `status` runs from 200 to 599, and a popup shares the routes of the page that opened it. `page.context().route()`, `unrouteAll()` and a `URLPattern` fail `unsupported` by name there: "context.route() runs on the Playwright driver, and this page runs on Retest's own driver. Use page.route() on each page instead." The checks a glob and a status get there now come from Retest's process that drives the browser, after the call is made, with the same class and words as before.
+
 ## Native diagnostics and screenshot checks
 
 The internal native collectors use an owned app's stdout and an explicitly declared network metadata file. They do not subscribe to the machine's logs. TaskPhone's stdout comes through the launch proxy's pipe in `simctl launch --console`; TaskDesk's stdout comes through the pipe its launcher opened. A line names its test, attempt, app, session, owned pid and source (`simctl-stdout` or `macos-stdout`). Text is redacted and bounded before persistence. Native lines retain `consoleType: 'stdout'` and `origin: 'native'`; they supply no JavaScript exception or console-error classification.
@@ -1799,7 +1955,8 @@ A test declared with `test.skip` counts as chosen but does not run. A run whose 
 - `--browsers <n>` sets how many browsers a target's tests are spread over, each worker keeping to one. The default is one browser for each worker that has a file to run. A target that runs a share of the run's tests, as each target of a matrix does, gets that share of the browsers, at least one, and never more than the files that use it. One browser serves all its pages from a single process, which two workers already saturate; the human report says how many a target has, as in `started web=chromium  Chrome 154 · 3 browsers`, each further browser is a `browser.started` event with its `instance`, and its log is `logs/browser-…-2.log` and so on.
 - `--allow-only` runs the tests marked only when `CI` is set, which otherwise refuses them.
 - `--update-screenshots` writes every [screenshot baseline](#screenshots) the run's checks compare against, from the picture each settled on, and passes those checks. The reports say how many baselines it wrote.
-- `--headed` shows every browser window. Nobody has run it yet.
+- `--fail-on-warnings` makes the run exit 2 when a test passed with a warning, such as a test that checked nothing on the page. Without it, such a run exits 0 and prints the warnings. See [Passes, failures and warnings](#passes-failures-and-warnings).
+- `--headed` shows every browser window. On the Playwright driver Retest's suite runs one shown test on each engine, on Linux, macOS and Windows. On Linux a shown browser needs a display: run Retest under `xvfb-run`, or set `DISPLAY` to one.
 - `--keep` runs one test, `file:line`, and keeps the screen of a test that fails open as a session, for a coding agent to look at and try lines on. It takes only `--config` and `--target` beside it. See [Coding agents](#coding-agents).
 - `--agent` and `--no-agent`. Retest prints the short agent report when `CLAUDECODE`, `CODEX_THREAD_ID`, `CODEX_SANDBOX`, `CURSOR_AGENT`, `GEMINI_CLI`, `AGENT` or `AI_AGENT` is set, unless you pick `--reporter` or `--no-agent`.
 
@@ -1811,7 +1968,7 @@ Every wait answers to one of these budgets. The defaults are collection 10000, s
 
 - `collection`: loading each test file.
 - `setup`: launching a browser, opening each test's pages, and starting an app server without its own `timeoutMs`.
-- `action`, `navigation` and `assertion`: one command each, and never more than the test has left. `goto` and every action take `{ timeout }` in milliseconds, as in `click({ timeout: 2000 })`, which shortens that call's budget and never lengthens it: a longer one is cut to the budget. The parent keeps that time, whatever the test file's process claims. The call's `action.completed` or `action.failed` records what it asked for in `callTimeoutMs`, and in `timeoutMs` the time it was given, which is shorter when the budget or the test's time left was. A failure card names the call as the limit only when its timeout was the one applied.
+- `action`, `navigation` and `assertion`: one command each, and never more than the test has left. `goto` and every action take `{ timeout }` in milliseconds, as in `click({ timeout: 2000 })`, which sets that call's time, shorter or longer than its budget, as Playwright's does. `page.setDefaultTimeout(ms)` sets the time of every later call on that page that gives none of its own: each action, each wait such as `page.dialog()`, and each navigation. `page.setDefaultNavigationTimeout(ms)` sets the time of `goto`, `reload`, `goBack` and `goForward` alone, ahead of `setDefaultTimeout`. A popup starts with neither. Each takes a whole number of milliseconds from 1; Playwright's `0`, no limit at all, is refused, since every call stays inside the test's time. The parent keeps that time, whatever the test file's process claims, and cuts it to what the test has left. The call's `action.completed` or `action.failed` records what it asked for in `callTimeoutMs`, its own timeout or the page's default, and in `timeoutMs` the time it was given, which is shorter when the test's time left was. A failure card names the call as the limit only when its timeout was the one applied.
 - `test`: one test.
 - `cleanup`: commands a test left running, the failure screenshots, closing each test's pages, and closing the browsers at the end. A test that ran out of its time while its Chromium page was still opening another document waits one second for that page's failure screenshot, not the cleanup budget. A picture that comes within the second is kept; when none comes, its `evidence.failed` event says so.
 
@@ -1854,11 +2011,11 @@ retest run --playwright tests/checkout.spec.ts --browser /usr/bin/chromium --bas
 - Imports resolve as in Retest's own test files: `./helper` finds `./helper.ts`, then `./helper.js`, `./helper.mts` and `./helper.mjs`, then the folder's `index.ts` or `index.js`; `./helper.js` loads `./helper.ts` when that file exists; and the `paths` of the nearest `tsconfig.json` apply, as under "TypeScript and imports".
 - What runs: `test`, `test.describe`, `test.beforeEach`, `test.afterEach` and `test.step`; the `page` fixture; `page.goto`, `reload`, `goBack`, `goForward` and `title`; `getByRole`, `getByLabel`, `getByText`, `getByTestId`, `getByPlaceholder` and `locator`, on a page and on a locator; a locator's `first`, `last` and `nth`; `page.keyboard.press`; a locator's `fill`, `click`, `hover`, `press`, `check`, `uncheck` and `selectOption`; `expect` with `toBeVisible`, `toBeHidden`, `toBeChecked`, `toBeEnabled`, `toBeDisabled`, `toHaveText`, `toContainText`, `toHaveCount`, `toHaveValue`, `toHaveURL` and `toHaveTitle`, each also after `.not`, and `toBe`, `toEqual`, `toContain` and `toMatch`; `expect.soft` and `expect.poll`.
 - `selectOption` takes one option, named by its label, `{ label: 'High' }`, or by its value, `{ value: 'high' }`, and chooses it with Retest's `select`. A bare string is refused by name, since Playwright matches it against each option's value and its label at once and Retest has to know which; so are a list, `{ index }`, `null` and an option named both ways.
-- `{ timeout }` on `goto`, `reload`, `goBack`, `goForward`, those actions and those locator and page matchers goes to Retest's own, which shortens the budget and never lengthens it.
+- `{ timeout }` on `goto`, `reload`, `goBack`, `goForward`, those actions and those locator and page matchers goes to Retest's own, which sets that call's time, shorter or longer than the budget, inside the test's time. So do `page.setDefaultTimeout()` and `page.setDefaultNavigationTimeout()`.
 - Everything else fails where it is used, as `unsupported`, naming the member: "page.getByAltText is not supported yet by Retest's Playwright compatibility." Nothing is skipped or dropped. Any other option is refused by name, such as `page.goto(url, { waitUntil })`, `locator.click({ force })`, `locator.fill(value, { noWaitAfter })`, `locator.press(key, { delay })`, `locator.selectOption(values, { force })`, `page.getByRole(role, { level })` or `expect().toHaveText(…, { ignoreCase })`, and so is `test.step`'s third argument. `.not` on a value, `toContainText` with a list, `page.url`, which Playwright reads at once where Retest has to ask the page, `getByRole('row', { name })`, `test.skip`, `test.only`, `test.use`, test details, a titled hook and a fixture other than `page` are each refused by name too. A test that meets one ends as an error at that line, and the run exits 2, or 1 when another test failed its checks.
 - Files are not supported yet. `setInputFiles` is refused by name, since Playwright reads a path against the folder it runs in and Retest against the test file's. Retest's own `fileChooser` and `download` are refused too. A file picker the page opens fails the action that opened it, and Retest closes the picker.
 - Playwright's `goto`, `reload`, `goBack` and `goForward` answer a response, and `selectOption` the values it chose. Retest's answer nothing, so under `--playwright` each answers a value that fails by name, as `unsupported`, the moment the test reads anything from it: "The response page.goto() returns is not supported yet by Retest's Playwright compatibility." Awaiting the call and leaving its answer alone is fine, and a call nothing awaited is still reported as not awaited.
-- The rules are Retest's. A test with no assertion fails, a locator that matches several elements is ambiguous, an action is sent once, and `toHaveText` compares whole text.
+- The rules are Retest's. A test that checked nothing on the page passes with a warning, a locator that matches several elements is ambiguous, an action is sent once, and `toHaveText` compares whole text.
 - Finders follow Playwright's rules where Retest can. `getByText`, `getByLabel`, `getByPlaceholder` and a role's `name` match any part of the text in any case, unless `exact: true`; both trim the text and read each run of spaces as one. `exact` beside a `RegExp`, or on a role with no name, is left out, as Playwright ignores it. `getByLabel` also finds any element that an `aria-label`, or the text an `aria-labelledby` points at, names. Reports write these locators as the file wrote them. Retest's own test files keep Retest's defaults.
 - Finders look inside open shadow roots, as Playwright's do. Under `--playwright` on Firefox or WebKit, a role or label lookup fails as `unsupported` when an open shadow root in its search could hold a match, as it does in Retest's own files.
 - A table row by name is refused. Names come from Chrome's accessibility tree, which gives a row no name from its cells, where Playwright names a row from them; `getByRole('row', { name })` would find no row that Playwright finds, so it fails at once by name, and the types of `@rehearsal-labs/retest/playwright` refuse it before the file runs. Take the row by position with `nth()`, or find a cell by name.
@@ -1868,7 +2025,7 @@ retest run --playwright tests/checkout.spec.ts --browser /usr/bin/chromium --bas
   - `toBeEnabled` and `toBeDisabled` take `aria-disabled` from the element or the nearest ancestor that has it, whatever the element's role. Playwright reads it only for an element whose role takes `aria-disabled`, such as a button, so a plain element inside an `aria-disabled` container is disabled to Retest and enabled to Playwright.
   - `selectOption` chooses with the keyboard, so the page hears the keys as well as `input` and `change`, where Playwright sets the choice from a script. It waits for the select to be visible, stable, enabled and not covered, where Playwright needs it visible and enabled. It refuses an option that several options name, where Playwright takes the first. It sends nothing when the select already holds the option, where Playwright sets it again and fires `input` and `change`. It works on the select itself, where Playwright also follows a `<label>` to its control. Both compare a label trimmed with each run of spaces read as one; Playwright also drops zero-width spaces and soft hyphens first.
   - Budgets are Retest's: a test has 60 seconds and an action 10, where Playwright gives a test 30 seconds and an action no limit of its own. Both give a check 5 seconds.
-  - A `{ timeout }` longer than Retest's budget is cut to it.
+  - A `{ timeout }`, or a page's default time, never runs past the test's own time, and a time of `0` is refused.
   - `goBack` and `goForward` with no entry that way fail instead of answering `null`.
 - `playwright.config.ts` is not read. The browser, the base URL, the workers and the budgets come from the command line, or from `retest.config.ts`.
 - The human report's first line says `playwright compatibility`, and `run.started.options.playwright` is true, so no reader takes the run for Playwright's own.
@@ -2212,7 +2369,7 @@ Native secret entry keeps pixels by default: secure fields rely on the platform'
 A program can run tests itself, with no command line. This guide calls such a program a host. A host runs Retest on its own machines, often for apps it did not write. The root export stays the authoring API, and a host uses two subpaths:
 
 - `@rehearsal-labs/retest/runner` exports `runFiles`, `runLine`, `collectFiles`, `validateConfig`, `resolveSecrets`, `readRunFolder`, `defaultTimeouts`, `mergeTimeouts`, `RunFolderError`, `RunFolderReadError` and `LaunchError`, and the types a caller needs: `RunOptions`, `StopReason`, `HostCheck`, `RunFolder`, `CollectOptions`, `CollectResult`, `LoadedConfig`, `ResolvedSecret`, `ResolvedSecrets`, `Reporter`, `ChildOutput`, `LaunchBrowser` and the browser contract a custom launcher implements, `PageNavigation` included. It also exports the session contract's types, which a driver implements. A `WebRuntime` names what it runs on in `identity`, and a `WebSession` answers `dispatch(command, timeoutMs, signal?, token?)` with the result `execute` gives and how far the command's input got: `not_sent`, `sent` or `unknown`. A launcher a host passes still returns an `OwnedBrowser`, and a run does not record how far an input got yet. `SessionBudget` counts browser sessions across runs, and `HostPreparation`, `PreparationAnswer`, `PreparationContext`, `CleanupContext`, `SessionOptions` and `Requirement` type the options below. `LoadedInbox`, `InboxSource`, `InboxReader`, `InboxMessage`, `InboxMessageLink` and `InboxContext` type an inbox a host reads for a run. `KeepPages`, `KeepingRunOptions`, `KeptRun`, `HeldPage`, `HeldRoute`, `HeldBrowser`, `LinePage`, `LineOptions`, `LineAnswer`, `LineStep`, `LineLook` and `Redactor` type a page a run keeps open and the lines run on it.
-- `@rehearsal-labs/retest/protocol` exports the event, result, command and failure types, their schemas, `parse`, `testId` and `testTitle`, `defaultTimeouts` and `mergeTimeouts`, `eventSchemaUrl` and `resultSchemaUrl`, the file URLs of the JSON Schema files, and `eventsFile`, `resultFile` and `logsFolder`, the names of a run folder's files, and `formatSessionId`, which writes a session's id. `PageFacts`, `NavigationCause`, `OptionChoiceRecord` and `EvidenceReference` are among its types, and so are `ExecutionRecord`, `PreparationRecord`, `CleanupRecord` and `Ending`, with their schemas.
+- `@rehearsal-labs/retest/protocol` exports the event, result, command and failure types, their schemas, `parse`, `testId` and `testTitle`, `defaultTimeouts` and `mergeTimeouts`, `eventSchemaUrl` and `resultSchemaUrl`, the file URLs of the JSON Schema files, and `eventsFile`, `resultFile` and `logsFolder`, the names of a run folder's files, `formatSessionId`, which writes a session's id, and `testWarning` and `mustCheckRule`, which read a test's warning and name its rule. `PageFacts`, `NavigationCause`, `OptionChoiceRecord` and `EvidenceReference` are among its types, and so are `ExecutionRecord`, `PreparationRecord`, `CleanupRecord` and `Ending`, with their schemas.
 
 The root export adds `OptionChoice`, `ScrollDelta` and `SecretContext` for code that passes options, distances or a secret's context on, and `InboxContext` and `InboxMessage` for code that reads a mailbox.
 
@@ -2513,14 +2670,18 @@ A test that reproduces a defect fails like any other, and exits 1. On Chrome, a 
 
 ### What a pass rests on
 
-Every time the parent answers the test file's process with what the page showed, it writes an `observation` event first. Each look has an id, `o1`, `o2` and so on, counted within the attempt. A look at the page itself, for `url()`, `title()`, `toHaveURL` and `toHaveTitle`, takes an id from the same count and writes no event, so the ids of the `observation` events can skip one. An assertion at a locator that looked 13 times writes 13 events. `observed` holds what the process received, redacted, so page text that holds a secret reads `{{name}}` there.
+Retest's own process, the parent, makes every check of the page. The test file's process sends one check: the matcher, its arguments, the element and the time. The parent looks, judges each look with the check's rule, looks again until the check passes or its time runs out, writes the assertion as its own, with the origin `parent`, and tells the test file's process only whether the check passed and, if not, its failure.
 
-A locator assertion names the look its verdict rested on, its last, in `observationId`, and sends back the session that served it. Ids start again at `o1` in every attempt, so the parent refuses an assertion whose session is not the one that served its look, as when a process names a look from an earlier attempt. The parent then judges each passed locator assertion again, on that look, with the same rule. It writes the matcher, the expected value, the comparison, the actual value and the page address from its own records, never from what the test file's process sent.
+Every time the parent looks at the page for a check, or answers the test file's process with what the page showed, it writes an `observation` event first. Each look has an id, `o1`, `o2` and so on, counted within the attempt. A look at the page itself, for `url()`, `title()`, `toHaveURL` and `toHaveTitle`, takes an id from the same count and writes no event, so the ids of the `observation` events can skip one. An assertion at a locator that looked 13 times writes 13 events. `observed` holds what the process received, redacted, so page text that holds a secret reads `{{name}}` there.
+
+A locator assertion names the look its verdict rested on, its last, in `observationId`, with the session that served it. A test file's process can still send an assertion it made on looks it asked for itself, as Retest's own did before 0.6.0. Ids start again at `o1` in every attempt, so the parent refuses such an assertion whose session is not the one that served its look, as when a process names a look from an earlier attempt. The parent judges each passed locator assertion again, on that look, with the same rule. It writes the matcher, the expected value, the comparison, the actual value and the page address from its own records, never from what the test file's process sent.
 
 `assertion.passed` says who judged it, in `judgedBy`:
 
 - `parent`: a locator assertion the parent judged on the look it names, or `toHaveURL` and `toHaveTitle`, judged on the look at the page the assertion names.
 - `child`: a value assertion, such as `toBe` or `expect.poll`. The values live only in the test file's process, so the pass is that process's own word. `inspect` marks such a pass "reported by the test file".
+
+Only a `parent` pass, or a passed host check, makes a pass a clean one. A test whose passes are all `child`, or that has none, passes with R2's warning, as [Passes, failures and warnings](#passes-failures-and-warnings) says. `assertionCount` is the parent's own count of the assertions it wrote and the test's AI checks it recorded, whatever count the test file's process sent.
 
 A locator assertion the parent passed on a look that found no element, such as `toBeHidden()` or `toHaveCount(0)`, also says `neverMatched: true` when no look the attempt had served by then found an element for that locator on that app. `result.json` counts these in `neverMatchedChecks`. Both are optional fields of schema version 1, so a reader built before this release refuses a run folder that has them.
 
@@ -2574,9 +2735,9 @@ The first two commands run from this repository. The app refuses every request w
 
 ## Exit codes
 
-- 0: every selected test passed and cleaned up. Tests declared with `test.skip` do not count against it, and a run narrowed by `test.only` says so beside its exit code.
+- 0: every selected test passed and cleaned up. Tests declared with `test.skip` do not count against it, and a run narrowed by `test.only` says so beside its exit code. A test that passed with a warning counts as passed, and the reports print the warning.
 - 1: tests ran and at least one failed its checks, a host check, a required AI check or a strict diagnostics policy included, even if others hit problems.
-- 2: nothing trustworthy came out, or a test could not be checked. This covers a required AI check that was inconclusive or could not run, a required diagnostics capture that was not complete, usage errors, an invalid config, a missing secret, missing files, collection and setup failures, a lost browser, tests that did not run, cleanup failures, results that could not be written, a selection that kept nothing or only skipped tests, a check a host required of a skipped test, and `test.only` when `CI` is set without `--allow-only`.
+- 2: nothing trustworthy came out, or a test could not be checked. This covers a required AI check that was inconclusive or could not run, a required diagnostics capture that was not complete, usage errors, an invalid config, a missing secret, missing files, collection and setup failures, a lost browser, tests that did not run, cleanup failures, results that could not be written, a selection that kept nothing or only skipped tests, a check a host required of a skipped test, `test.only` when `CI` is set without `--allow-only`, and a test that passed with a warning in a run with `--fail-on-warnings`.
 - 130: interrupted with Ctrl+C, or stopped by a program with a `Failure` as the reason.
 - 143: stopped by SIGTERM, as a CI runner does on cancel.
 

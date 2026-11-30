@@ -1,5 +1,6 @@
-import type { LoadedSecret, LoadedSecretSource, LoadedTarget } from '../config/loaded.ts'
+import type { LoadedContextSettings, LoadedSecret, LoadedSecretSource, LoadedTarget } from '../config/loaded.ts'
 import type { LoadedEvaluation, LoadedJudge } from '../config/read-evaluation.ts'
+import type { ContextRecord } from '../protocol/context-settings.ts'
 import type { HostEvaluationRecord } from '../protocol/evaluation.ts'
 import type {
   AppSettings,
@@ -409,6 +410,20 @@ function appSettings(target: LoadedTarget, headless: boolean): AppSettings {
     headless: headless ? target.headless : false,
     ...(emulate === undefined ? {} : typeof emulate === 'string' ? { device: emulate } : { emulation: { ...emulate, viewport: { ...emulate.viewport } } }),
     ...(proxy === undefined ? {} : { proxy: { server: withoutCredentials(proxy.server), bypass: [...proxy.bypass] } }),
+    // Lane D5: the context's settings as the config gives them, each secret by its name.
+    ...(target.context === undefined ? {} : { context: contextRecord(target.context) }),
+  }
+}
+
+// A copy the record owns, each secret by its name as the config gave it.
+function contextRecord(settings: LoadedContextSettings): ContextRecord {
+  const { geolocation, permissions, screen, httpCredentials, ...rest } = settings
+  return {
+    ...rest,
+    ...(geolocation === undefined ? {} : { geolocation: { ...geolocation } }),
+    ...(permissions === undefined ? {} : { permissions: [...permissions] }),
+    ...(screen === undefined ? {} : { screen: { ...screen } }),
+    ...(httpCredentials === undefined ? {} : { httpCredentials: { username: typeof httpCredentials.username === 'string' ? httpCredentials.username : { secret: httpCredentials.username.secret }, password: { secret: httpCredentials.password.secret }, ...(httpCredentials.origin === undefined ? {} : { origin: httpCredentials.origin }) } }),
   }
 }
 

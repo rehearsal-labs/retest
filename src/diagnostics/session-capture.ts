@@ -361,7 +361,7 @@ export class SessionCapture implements DiagnosticSink {
       ...(observation.serviceWorker === undefined ? {} : { serviceWorker: observation.serviceWorker }),
       ...(observation.protocol === undefined ? {} : { protocol: this.#short(observation.protocol, protocolLength) }),
       ...(redirectedTo === undefined ? {} : { redirectedTo }),
-      ...this.#mocked(observation.route),
+      ...this.#mocked(observation.route, observation.routeScope),
     }
     hop.state = 'responded'
     hop.status = observation.status
@@ -397,7 +397,7 @@ export class SessionCapture implements DiagnosticSink {
       reason: this.#short(observation.reason, reasonLength),
       ...(observation.canceled === true ? { canceled: true as const } : {}),
       ...(observation.blocked === undefined ? {} : { blocked: this.#short(observation.blocked, blockedLength) }),
-      ...this.#mocked(observation.route),
+      ...this.#mocked(observation.route, observation.routeScope),
       ...(observation.routeRefused === undefined ? {} : { routeRefused: this.#short(observation.routeRefused, reasonLength) }),
     }
   }
@@ -463,8 +463,9 @@ export class SessionCapture implements DiagnosticSink {
   }
 
   // A route's pattern is the test's own text, redacted and with any address in it cleaned as an address is.
-  #mocked(route: string | undefined): { mocked?: true; route?: string } {
-    return route === undefined ? {} : { mocked: true, route: truncateText(sanitizeText(this.#redactor.redact(route)), routeLength).text }
+  #mocked(route: string | undefined, scope: 'context' | undefined): { mocked?: true; route?: string; routeScope?: 'context' } {
+    if (route === undefined) return {}
+    return { mocked: true, route: truncateText(sanitizeText(this.#redactor.redact(route)), routeLength).text, ...(scope === undefined ? {} : { routeScope: scope }) }
   }
 
   #short(text: string, limit: number): string {

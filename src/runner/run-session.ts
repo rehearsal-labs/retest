@@ -1,11 +1,12 @@
 import type { NewPageOptions, OwnedBrowser, RuntimeIdentity, SessionIdentity } from '../browser/contract.ts'
 import type { ElectronRuntime } from '../browser/electron.ts'
-import type { LoadedTarget } from '../config/loaded.ts'
+import type { LoadedContextSettings, LoadedTarget } from '../config/loaded.ts'
 import type { RecordingSettings } from '../config/read-recording.ts'
 import type { DiagnosticsPolicy } from '../diagnostics/policy.ts'
 import type { AttemptEvaluations, AttemptHostCheck } from '../evaluation/attempt.ts'
 import type { AppPixelRules, PixelPolicyRecord, PixelRequest, SecretEntry } from '../media/policy.ts'
 import type { NativeSecretField } from '../native/input.ts'
+import type { ContextSettings } from '../protocol/context-settings.ts'
 import type { DiagnosticsSummary } from '../protocol/diagnostics.ts'
 import type { EvaluationRecord } from '../protocol/evaluation.ts'
 import type { EventBody, EventOrigin, LeasePart, TestStatus } from '../protocol/events.ts'
@@ -22,7 +23,7 @@ import type { ProcessExit } from '../shared/process-exit.ts'
 import type { ArtifactReference, RetentionMoment } from '../store/artifacts.ts'
 import type { RunStore } from '../store/run-store.ts'
 import type { FindExecutable, LaunchBrowser, LaunchElectron, ReadyTarget as WebReadyTarget } from './browser-pool.ts'
-import type { ChildOutput, RunOptions, Selection, StopReason } from './contract.ts'
+import type { ChildOutput, RunApps, RunOptions, Selection, StopReason } from './contract.ts'
 import type { HostChecks, TestHostCheck } from './host-checks.ts'
 import type { RunOutcome } from './outcome.ts'
 import type { CollectedTests, Plan, PlannedFile, PlannedTest } from './plan.ts'
@@ -47,6 +48,8 @@ import { isDeepStrictEqual } from 'node:util'
 import { AttemptDiagnostics } from '../diagnostics/attempt.ts'
 import { defaultRecordingSettings, recordsApp, resolveRecording } from '../config/read-recording.ts'
 import { defaultDiagnosticsPolicy, recordedPolicy, resolveDiagnostics, withDiagnosticsFailure } from '../diagnostics/policy.ts'
+import { countsAsAssertion } from '../evaluation/policy.ts'
+import { unenforcedRuleParts } from '../driver/capabilities.ts'
 import { notRunRecords, RunEvaluations, withEvaluationFailures } from '../evaluation/run-evaluations.ts'
 import { microsecondsSince } from '../media/capture.ts'
 import { defaultAppPixelRules, PixelCapturePolicy } from '../media/policy.ts'
@@ -82,6 +85,7 @@ import { lastRunOf, lastRunPath, writeLastRun } from './last-run.ts'
 import { FileLoad, loadTests, missingFileFailure } from './load-tests.ts'
 import { SharedLocks } from './locks.ts'
 import { inDeclarationOrder } from './result-order.ts'
+import { attemptWarning } from './must-check.ts'
 import { interruptionOf, runOutcome, stopReasonOf, testStatus } from './outcome.ts'
 import { collectedTest, planTests } from './plan.ts'
 import { declaredBackend, preparationsScopeProblem, preparationsShapeProblem, prepareAttempt, readPreparations, testPreparations } from './preparation.ts'
@@ -89,6 +93,7 @@ import { endedAfterFinishing, endedBeforeTest, fileProcessFailure, laterTestsRea
 import { AttemptFiles } from './files.ts'
 import { keepOptionProblem, PageKeeper } from './held-page.ts'
 import { AttemptInbox } from './inbox.ts'
+import { contextSettingsFor } from './context-settings.ts'
 import { Redactor } from './redactor.ts'
 import { runConfig } from './run-config.ts'
 import { runHostChecks } from './run-host-checks.ts'
@@ -174,6 +179,8 @@ type AttemptRecords = { execution?: ExecutionRecord; preparations?: PreparationR
 type Finished = Described & {
   startedAt: number
   failure: Failure | undefined
+  /** The warning of an attempt that passed and proved nothing, which its result carries in place of a failure. */
+  warning?: Failure
   assertionCount: number
   evidence: Evidence[]
   cleanupFailures: Failure[]
@@ -431,7 +438,7 @@ export class RunSession {
       hiddenVariables: this.#hiddenVariables,
       redact: (text) => this.#redactor.redact(text),
       redactStream: () => this.#redactor.stream(),
-      findExecutable: named ? findExecutable : async () => ({ ok: true, path: apps.browserPath }),
+      findExecutable: named ? findExecutable : singleExecutable(apps, findExecutable),
       logFile: (app, target, instance) => store.pathOf(instanceLogFile(named ? targetBrowserLogFile(variantKey({ [app]: target })) : browserLogFile, instance)),
       headless: options.headless,
       named,
@@ -535,7 +542,7 @@ export class RunSession {
     const recorded =
       apps.kind === 'config'
         ? { config: relativePosixPath(this.#rootDir, apps.config.file), ...recordedBaseUrls(apps.baseUrls) }
-        : { ...(apps.baseUrl === undefined ? {} : { baseUrl: withoutCredentials(apps.baseUrl) }), browserPath: apps.browserPath }
+        : { ...(apps.baseUrl === undefined ? {} : { baseUrl: withoutCredentials(apps.baseUrl) }), ...(apps.browserPath === undefined ? {} : { browserPath: apps.browserPath }), ...(apps.browserName === undefined ? {} : { browser: apps.browserName }) }
     const evaluations = this.#evaluations.recorded()
     const checks = {
       ...(this.#hostChecks === undefined ? {} : { hostChecks: recordedHostChecks(this.#hostChecks) }),
@@ -1322,9 +1329,16 @@ export class RunSession {
     const crashed = report.crashed === true ? { crashed: true } : {}
     const seen = [...observed, ...(diagnosed.failure === undefined ? [] : [diagnosed.failure]), ...(unsaved === undefined ? [] : [unsaved])]
     const laterTests = laterTestsReason(described.test.registered.name, report)
+    const evaluated = [...evaluations.records]
+    // Whether a pass proved anything is decided from the parent's own records alone: the body's checks it wrote, its host
+    // checks and its AI checks. A test that failed, or whose cleanup failed, gets no warning on top.
+    const checks = { body: report.checks, hostChecks: checked?.results ?? [], evaluations: evaluated }
+    const warning = problem === undefined && cleanupFailures.length === 0 ? attemptWarning(checks, described.test.registered.location) : undefined
+    // The test's own AI checks the parent recorded count as assertions, as they did in the test's process.
+    const assertionCount = report.assertionCount + evaluated.filter((record) => record.source === 'test' && countsAsAssertion(record.mode, record.verdict)).length
     return {
       kind: 'finished',
-      finished: { ...finished, failure: problem, assertionCount: report.assertionCount, evidence, cleanupFailures, ...hostChecks, evaluated: [...evaluations.records], ...crashed, seen, browserLost, diagnostics: diagnosed.summaries, ...recordings },
+      finished: { ...finished, failure: problem, ...(warning === undefined ? {} : { warning }), assertionCount, evidence, cleanupFailures, ...hostChecks, evaluated, ...crashed, seen, browserLost, diagnostics: diagnosed.summaries, ...recordings },
       ...(laterTests === undefined ? {} : { laterTests }),
       ...(report.modules === undefined ? {} : { paths: report.modules }),
       leftOpen,
@@ -1361,7 +1375,17 @@ export class RunSession {
     }
     const recordedSessions = [...prepared].map(([app, { runtime, browser }]) => {
       const resource = sessionResource(targetOf(planned.config, app, targets[app]))
-      return { app, sessionId: formatSessionId(attemptId, app), engine: runtime.kind === 'web' ? runtime.engine : runtime.kind, product: browser.product, version: browser.version, resource, ...(runtime.kind === 'web' ? {} : { native: runtime.execution }) }
+      const notEnforced = unenforcedRuleParts(browser.capabilities)
+      return {
+        app,
+        sessionId: formatSessionId(attemptId, app),
+        engine: runtime.kind === 'web' ? runtime.engine : runtime.kind,
+        product: browser.product,
+        version: browser.version,
+        resource,
+        ...(runtime.kind === 'web' ? {} : { native: runtime.execution }),
+        ...(notEnforced.length === 0 ? {} : { notEnforced }),
+      }
     })
     const startingState = test.apps.map((app) => {
       const state = test.states.get(app)
@@ -1424,7 +1448,7 @@ export class RunSession {
 
   async #openPages(context: PagesContext, described: Described, ready: ReadonlyMap<string, ReadyTarget>, config: RunConfig, diagnostics: AttemptDiagnostics): Promise<Opened<AppPage[]>> {
     const pages: AppPage[] = []
-    for (const [app, { browser, runtime, emulation, proxy }] of ready) {
+    for (const [app, { browser, runtime, emulation, proxy, context: loadedSettings }] of ready) {
       const state = this.#restoredState(described, app)
       if (state !== undefined && !state.ok) {
         await disposePages(context, pages)
@@ -1432,12 +1456,19 @@ export class RunSession {
       }
       const baseUrl = runtime.kind === 'web' ? config.apps.get(app)?.baseUrl : undefined
       const downloads = this.#downloadsOf(described, app, runtime)
+      // Lane D5: the context's other settings, each secret read here for this page alone (R1).
+      const settings = loadedSettings === undefined ? undefined : await this.#contextSettings(context, described, app, loadedSettings, config)
+      if (settings !== undefined && !settings.ok) {
+        await disposePages(context, pages)
+        return settings
+      }
       const options: NewPageOptions = {
         ...(baseUrl === undefined ? {} : { baseUrl }),
         ...(emulation === undefined ? {} : { emulation }),
         ...(state === undefined ? {} : { storageState: state.value.storage }),
         ...(proxy === undefined ? {} : { proxy }),
         ...(downloads === undefined ? {} : { downloads: downloads.folder }),
+        ...(settings === undefined ? {} : { context: settings.value }),
       }
       const { testId: id, attemptId } = described
       const session = { sessionId: formatSessionId(attemptId, app), owner: { runId: this.#runId, testId: id, attemptId, app }, runtime }
@@ -1461,6 +1492,23 @@ export class RunSession {
       if (state !== undefined) this.#emitFor(described, { type: 'state.restored', testId: described.testId, attemptId: described.attemptId, ...state.value.named, sessionId: session.sessionId })
     }
     return { ok: true, value: pages }
+  }
+
+  // Lane D5: a target's context settings with each secret read within the setup budget, for the origin it goes to, which
+  // the secret's own rule must allow as it must for a fill: the test's apps' base URLs and its secretOrigins.
+  async #contextSettings(context: PagesContext, described: Described, app: string, loaded: LoadedContextSettings, config: RunConfig): Promise<Opened<ContextSettings>> {
+    const stop = new AbortController()
+    void context.stopped.then(() => stop.abort(context.interruption() ?? failure('interrupted', 'The run was stopped.')))
+    const appOrigins = described.test.apps.flatMap((name) => originOf(config.apps.get(name)?.baseUrl) ?? [])
+    const call = { timeoutMs: context.timeouts.setup, signal: stop.signal }
+    const resolved = await contextSettingsFor(loaded, {
+      app,
+      target: described.targets[app] ?? app,
+      baseUrl: config.apps.get(app)?.baseUrl,
+      appOrigins,
+      secret: (name, destination) => this.#secrets.settingValue(name, destination, call),
+    })
+    return resolved.ok ? { ok: true, value: resolved.settings } : resolved
   }
 
   #restoredState({ test, targets }: Described, app: string): Opened<Restored> | undefined {
@@ -1610,7 +1658,7 @@ export class RunSession {
       : runtime.engine === 'firefox' ? 'on Firefox'
       : runtime.engine === 'webkit' ? 'on WebKit'
       : 'on this browser'
-    return { files: page.files, where, sessionId: session.sessionId, ...(downloads === undefined ? {} : { downloads }), ...(electron ? { electron: true as const } : {}) }
+    return { capabilities: page.capabilities, files: page.files, where, sessionId: session.sessionId, ...(downloads === undefined ? {} : { downloads }), ...(electron ? { electron: true as const } : {}) }
   }
 
   // An interrupted run waits for nothing more.
@@ -1627,12 +1675,15 @@ export class RunSession {
     return { kind: 'not_run', reason: endedBeforeTest(exit), cleanupFailures, leftOpen, ...recordings }
   }
 
+  // A passed attempt that proved nothing keeps its status and carries its warning where a failure would be, so a reader
+  // that knows nothing of warnings still reads a pass; its ending is a pass too.
   #finishTest(finished: Finished): TestResult {
     const { failure: problem, cleanupFailures } = finished
     const status = testStatus(problem, cleanupFailures)
     const durationMs = elapsedMs(finished.startedAt)
+    const shown = status === 'passed' ? finished.warning : problem
     const outcome = {
-      ...(problem === undefined ? {} : { failure: problem }),
+      ...(shown === undefined ? {} : { failure: shown }),
       ...(cleanupFailures.length === 0 ? {} : { cleanupFailures }),
     }
     const { testId: id, attemptId, assertionCount } = finished
@@ -2152,7 +2203,8 @@ export class RunSession {
 
   #result(facts: ResultFacts): RunResult {
     const lacking = facts.evidenceStatus === undefined ? undefined : evidenceFailure(facts.evidenceStatus)
-    const outcome = runOutcome({ stoppedBy: this.#stoppedBy, runFailures: this.#runFailures, hostFailures: this.#hostFailures, outputFailures: this.#events.failures, ...(lacking === undefined ? {} : { evidenceFailure: lacking }), files: facts.files })
+    const failOnWarnings = this.#options.failOnWarnings ?? (this.#options.apps.kind === 'config' && this.#options.apps.config.failOnWarnings === true)
+    const outcome = runOutcome({ stoppedBy: this.#stoppedBy, runFailures: this.#runFailures, hostFailures: this.#hostFailures, outputFailures: this.#events.failures, ...(lacking === undefined ? {} : { evidenceFailure: lacking }), ...(failOnWarnings ? { failOnWarnings } : {}), files: facts.files })
     return this.#redactor.redactFields(runResultSchema, withOutcome(facts, outcome))
   }
 }
@@ -2244,4 +2296,12 @@ function targetsName(targets: Variant, app: string): string { return targets[app
 // A session's record identity: the attempt that holds it, its app and its id.
 function recordIdentity({ testId, attemptId }: Pick<Described, 'testId' | 'attemptId'>, app: string, sessionId: string): RecordIdentity {
   return { testId, attemptId, app, sessionId }
+}
+
+// Milestone 1's mode runs the Chromium at its path as it is; an engine `--browser` names is found as a config's target
+// of that engine is.
+function singleExecutable(apps: RunApps, find: FindExecutable): FindExecutable {
+  if (apps.kind !== 'browser' || apps.browserPath === undefined) return find
+  const path = apps.browserPath
+  return async () => ({ ok: true, path })
 }

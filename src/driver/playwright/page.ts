@@ -1,3 +1,4 @@
+import type { DriverDeclaration } from '../capabilities.ts'
 import type { BrowserCommand, DispatchedCommand, ElementIdentity, FilesCapability, KeyedReading, PageNavigation, PageReading, RequestResult, SessionIdentity, SessionOwner, TextQuery, WebSession } from '../../browser/contract.ts'
 import type { DialogArming, DialogReply, UnwaitedDialog } from '../../browser/dialogs.ts'
 import type { PopupArming, PopupWaitOptions } from '../../browser/popups.ts'
@@ -8,7 +9,7 @@ import type { FrameSource } from '../../media/capture.ts'
 import type { CommandResult } from '../../protocol/commands.ts'
 import type { RecordIdentity } from '../../protocol/identity.ts'
 import type { LocatorRecipe } from '../../protocol/locator.ts'
-import type { RouteAnswerRecord, RoutePattern } from '../../protocol/routes.ts'
+import type { RouteAnswerRecord, RoutePattern, RouteScope } from '../../protocol/routes.ts'
 import type { StorageState } from '../../protocol/storage-state.ts'
 import type { ContextEvents } from './page-events.ts'
 import type { OpenedPage, PageOpener } from './runtime.ts'
@@ -27,14 +28,17 @@ import { dragTo } from './actions-drag.ts'
 import { setInputFiles } from './actions-files.ts'
 import { press, select } from './actions-keys.ts'
 import { scroll } from './actions-scroll.ts'
+import { browsersContextOptions, browsersOpenFailure, setViewportSize } from './browsers-context.ts'
 import { Call } from './call.ts'
+import { playwrightCapabilities } from './capabilities.ts'
 import { frameSource, observeLayout, screenshot, takePicture } from './capture.ts'
 import { connectionEnded, failureFromPlaywright } from './errors.ts'
 import { dispatchPinned } from './finders-identity.ts'
 import { observe, observePage, readElements } from './finders.ts'
 import { installGuard } from './guard.ts'
-import { addRoute, collectDiagnostics, followProxy, madeUpDocumentOf, networkContextOptions, networkRefusal, onRouteRefused, removeRoute, throughProxy } from './network.ts'
+import { addRoute, addRouteIn, collectDiagnostics, followProxy, madeUpDocumentOf, networkContextOptions, networkRefusal, onRouteRefused, removeRoute, removeRoutesIn, throughProxy } from './network.ts'
 import { contextEvents, eventContextOptions, PageEvents } from './page-events.ts'
+import { browserWindows } from './page-events-windows.ts'
 import { captureState, contextOptionsFor, disposePage, goto, history, NavigationTracker, PageLoss, readPage, runtimeRefusal } from './runtime.ts'
 import { fillSecret, isSecretFill } from './secrets.ts'
 import { readTree } from './tree.ts'
@@ -48,7 +52,9 @@ import { readTree } from './tree.ts'
 /** How the browser opens a page of this driver: each lane's refusals and context options, and this class. */
 export const pageOpener: PageOpener = {
   refusal: (options, where) => runtimeRefusal(options, where.engine) ?? networkRefusal(options, where),
-  contextOptions: (options) => ({ ...contextOptionsFor(options), ...eventContextOptions(options), ...networkContextOptions(options) }),
+  contextOptions: (options) => ({ ...contextOptionsFor(options), ...eventContextOptions(options), ...networkContextOptions(options), ...browsersContextOptions(options) }),
+  // Lane D5: a context the browser would not open for one of the page's settings says which.
+  openFailure: (error, options, engine) => browsersOpenFailure(error, options.context, engine),
   open: (opened) => new PlaywrightPage(opened),
 }
 
@@ -68,6 +74,10 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
   // Lane B6: the guard on input goes into the page's context before its first command, so it is in every document the
   // page opens, before that document's own scripts (guard.ts).
   readonly #guarded: Promise<void>
+  // Lane C2: the runner looks before every action and holds it to one match (src/runner/before-action.ts).
+  readonly runnerLooks = true as const
+  /** Lane D4: a wait set up before its action, as `page.waitForEvent()` sets it up, is armed the moment it arrives (C-032). */
+  readonly waitsForEvents = true
 
   /** `popupIn` is what a popup shares with the pages of its context; a page Retest opened starts its context's own. */
   constructor(opened: OpenedPage, popupIn?: ContextEvents) {
@@ -84,7 +94,7 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
       navigation,
       lost: () => loss.reason,
       onListenerError: opened.onListenerError,
-      madeUpDocument: madeUpDocumentOf(opened.page),
+      madeUpDocument: madeUpDocumentOf(opened),
     }
     followProxy(opened.context, opened.proxy)
     // Lane B3: a popup is set up as a page of its own, in its opener's context, the moment Playwright tells of it.
@@ -98,6 +108,8 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
       onBrowserLost: opened.onBrowserLost,
       context,
       openPopup: (popup) => this.popupPage({ ...opened, page: popup }, context),
+      // Lane B8: R8's window part asks the kind of target; a browser's page blocks a window no input opened.
+      unasked: opened.unaskedWindows ?? browserWindows,
     })
     this.#guarded = installGuard(opened.context)
     this.#guarded.catch(() => undefined)
@@ -106,6 +118,11 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
   /** Lane B8: the page a popup of this page becomes. A window of an Electron app makes a window of the same app. */
   popupPage(opened: OpenedPage, context: ContextEvents): WebSession {
     return new PlaywrightPage(opened, context)
+  }
+
+  /** What the Playwright driver declares on this page's engine. */
+  get capabilities(): DriverDeclaration {
+    return playwrightCapabilities(this.#session.engine)
   }
 
   get url(): string | undefined {
@@ -166,6 +183,11 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
     return captureState(this.#session, timeoutMs)
   }
 
+  /** Lane D5: the viewport's width and height, changed on the open page. */
+  setViewportSize(size: { readonly width: number; readonly height: number }, timeoutMs: number, signal?: AbortSignal): Promise<CommandResult> {
+    return setViewportSize(this.#session, size, timeoutMs, signal)
+  }
+
   takePicture(request: PictureRequest, timeoutMs: number, signal?: AbortSignal): Promise<TakenPicture> {
     return takePicture(this.#session, request, timeoutMs, signal)
   }
@@ -212,6 +234,16 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
   /** The page as a short tree of roles and names, for the door's look, with no password field's value (tree.ts). */
   readTree(request: TreeRequest, timeoutMs: number, signal?: AbortSignal): Promise<TreeReading> {
     return readTree(this.#session, request, timeoutMs, signal)
+  }
+
+  /** Lane D4: a route by Playwright's rules, of the page or of its browser context (C-041, C-042). */
+  addRouteIn(scope: RouteScope, pattern: RoutePattern, answer: RouteAnswerRecord, timeoutMs: number): Promise<RequestResult> {
+    return addRouteIn(this.#session, scope, pattern, answer, timeoutMs)
+  }
+
+  /** Lane D4: takes away the routes of the page or of its browser context added with `pattern`, or every one of them. */
+  removeRoutesIn(scope: RouteScope, pattern: RoutePattern | undefined, timeoutMs: number): Promise<RouteRemoval> {
+    return removeRoutesIn(this.#session, scope, pattern, timeoutMs)
   }
 
   /**

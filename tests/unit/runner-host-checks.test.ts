@@ -198,18 +198,25 @@ describe('looking again', () => {
     assert.ok((passed?.attempts ?? 0) > 1, `looked ${passed?.attempts} times`)
   })
 
+  // C-054: the runner holds a host check's look while the page says a document is on its way, so the document arrives
+  // with time, not with the next read.
   test('a look taken while the frame opens another document judges nothing, and the check waits for that document', async () => {
     const record = await runSupportFiles(['host-checks.retest.ts'], {
       hostChecks: { [saves]: [{ kind: 'address', origin, path: '/done', timeoutMs: 2000 }] },
       selection: onlySaves,
       fake: {
         onRead: (page, earlier) => {
-          page.navigating = earlier < 2
+          if (earlier > 0) return
+          page.navigating = true
+          setTimeout(() => {
+            page.navigating = false
+          }, 150)
         },
       },
     })
     assert.equal(record.result.exitCode, 0)
-    assert.equal(eventsOfType(record.events, 'host_check.passed')[0]?.attempts, 3)
+    const [passed] = eventsOfType(record.events, 'host_check.passed')
+    assert.equal(passed?.attempts, 2, 'the look taken while the document was on its way, and one once it had arrived')
   })
 
   test("a page that moves while a check looks has that navigation written, with no step, before the test finishes", async () => {

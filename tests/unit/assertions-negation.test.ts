@@ -236,14 +236,15 @@ describe('matchers in a test', () => {
     assert.match(verdict.failure?.message ?? '', /^getByLabel\('Agree'\) is unchecked\. Looked \d+ times in 120 ms\.$/)
   })
 
-  test('a timeout of its own shortens the assertion budget, and a longer one is cut to it', async () => {
+  // C-169: a check's own timeout sets its time, as Playwright's does, shorter or longer than the assertion budget.
+  test('a timeout of its own sets the assertion time of that check, shorter or longer than the budget', async () => {
     const run = inProcessRun(file, page(one('Draft')), { timeouts: { assertion: 400 } })
     await run.runPage(async ({ page: handle }) => {
       await expect.soft(handle.getByTestId('state')).toHaveText('Saved', { timeout: 100 })
-      await expect.soft(handle.getByTestId('state')).toHaveText('Saved', { timeout: 60_000 })
+      await expect.soft(handle.getByTestId('state')).toHaveText('Saved', { timeout: 700 })
     })
     const failed = run.events().flatMap((event) => (event.type === 'assertion.failed' ? [event.timeoutMs] : []))
-    assert.deepEqual(failed, [100, 400])
+    assert.deepEqual(failed, [100, 700])
   })
 
   test('page matchers look at the page and judge its address and title', async () => {

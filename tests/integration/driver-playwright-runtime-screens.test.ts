@@ -68,8 +68,8 @@ for (const engine of engines) {
       assert.ok(error instanceof BrowserError)
       assert.deepEqual(error.failure, {
         class: 'unsupported',
-        message: 'The Playwright driver cannot lay a page out as a phone does on Firefox, which Playwright does not support there. Give this Firefox target a screen with isMobile false, or run it on Chromium or WebKit.',
-        details: { capability: 'mobileLayout', driver: 'playwright', engine: 'firefox' },
+        message: 'Not supported: mobileLayout\nThe Playwright driver on Firefox cannot lay a page out as a phone does, which Playwright does not support on Firefox.\nGive this Firefox target a screen with isMobile false, or run it on Chromium or WebKit.',
+        details: { capability: 'mobileLayout', driver: 'playwright', drives: 'firefox', inputSent: false },
       })
       return true
     })

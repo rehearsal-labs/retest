@@ -1,5 +1,5 @@
 import type { Same } from './support/same.ts'
-import { expect, test, type Dialog, type DialogType, type ElectronPage, type Page } from '@rehearsal-labs/retest'
+import { expect, test, type Dialog, type DialogType, type Download, type ElectronPage, type FileChooser, type Page } from '@rehearsal-labs/retest'
 
 // page.dialog() gives a Dialog, whose kind is one of four; accept() takes a prompt's text and nothing else. page.popup()
 // gives a Page, with the same touch screen as the page that opened it. Each takes a function that returns the action's
@@ -26,7 +26,30 @@ test('a dialog and a popup', async ({ page }) => {
   expect([kind, text, answer]).toContain(kind)
 })
 
+// page.waitForEvent() is set up before its action and gives what the wrapping forms give: a Dialog, a Page, a FileChooser
+// or a Download. It waits for those four alone and takes no predicate. The page's listeners are refused by name.
+test('waits set up before their action', async ({ page }) => {
+  const shown = page.waitForEvent('dialog')
+  const deleting = page.getByRole('button', { name: 'Delete' }).click()
+  const dialog: Dialog = await shown
+  await dialog.accept()
+  await deleting
+  const opened: Page = await page.waitForEvent('popup', { timeout: 2000 })
+  const chooser: FileChooser = await page.waitForEvent('filechooser')
+  const download: Download = await page.waitForEvent('download')
+  await chooser.setFiles('./report.pdf')
+  await opened.close()
+  await page.waitForEvent('request') // type-error TS2769 No overload matches this call.
+  await page.waitForEvent('dialog', () => true) // type-error TS2769 No overload matches this call.
+  await page.waitForEvent('popup', { predicate: () => true }) // type-error TS2769 No overload matches this call.
+  page.on('dialog', () => undefined) // type-error TS2345 page.on() comes with raw Playwright access. Wait for one event with page.waitForEvent().
+  page.once('popup', () => undefined) // type-error TS2345 page.once() comes with raw Playwright access.
+  expect(download.suggestedFilename).toBe('tasks.csv')
+})
+
 export async function openedFromElectron(desktop: ElectronPage): Promise<void> {
+  const window: ElectronPage = await desktop.waitForEvent('popup')
+  await window.close()
   const dialog: Dialog = await desktop.dialog(() => desktop.getByRole('button', { name: 'Quit' }).click())
   await dialog.dismiss()
   const settings: ElectronPage = await desktop.popup(() => desktop.getByRole('button', { name: 'Settings' }).click(), { timeout: 2000 })

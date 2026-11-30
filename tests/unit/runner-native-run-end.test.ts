@@ -84,7 +84,7 @@ describe('the native page adapter', () => {
     const page = new NativePageAdapter(fake.interaction)
     const refused = await page.execute({ kind: 'nativeKeyboard', operation: 'dismissFirstRunCard' }, 2000)
     assert.deepEqual([refused.ok, refused.ok ? undefined : refused.failure.class], [false, 'unsupported'])
-    assert.match(refused.ok ? '' : refused.failure.message, /first-run keyboard card is an iOS screen/)
+    assert.match(refused.ok ? '' : refused.failure.message, /^Not supported: keyboard\nRetest's macOS app driver cannot dismiss the first-run keyboard card, an iOS screen a macOS app does not have\./)
     assert.deepEqual(fake.app.requests, [], 'nothing reached the executor')
   })
 })

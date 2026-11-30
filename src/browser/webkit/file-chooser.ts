@@ -9,6 +9,8 @@ import { BrowserError } from '../browser-error.ts'
 import { readProtocol } from '../cdp-results.ts'
 import { giveFiles, oneFileOnly } from '../file-chooser.ts'
 import { isGoneContext } from '../isolated-world.ts'
+import { retestWebKitCapabilities } from '../capabilities.ts'
+import { notSupported } from '../../driver/capabilities.ts'
 
 // The file picker on a WebKit page. Every page target is set up with `Page.setInterceptFileChooserDialog`, so WebKit
 // shows no picker at all and tells of each one in `Page.fileChooserOpened`, naming the input it opened for as an object
@@ -91,7 +93,7 @@ export class WebKitFileChoosers {
     }
     this.#arm = undefined
     if (element.objectId === undefined) {
-      arm.reject(new BrowserError({ class: 'unsupported', message: 'The page opened a file picker that WebKit names no <input type="file"> for, and Retest gives files only to an input.' }))
+      arm.reject(new BrowserError(notSupported(retestWebKitCapabilities, { capability: 'filePicker', cannot: 'give files to a file picker that WebKit names no <input type="file"> for, since it gives files only to an input', instead: 'Give the files to the file input with setInputFiles().' })))
       return
     }
     void this.#hand(arm, element.objectId, frameId)
@@ -130,6 +132,15 @@ export class WebKitFileChoosers {
     } finally {
       this.#bridge.release(pageObject)
     }
+  }
+
+  /**
+   * How many file pickers the page opened that nobody waited for since an action last took them, each closed
+   * unanswered, and takes them, so the next action does not fail for them too. The runner asks once as a test's body
+   * ends, for pickers opened after its last action (R8, finding 5 of the phase B review).
+   */
+  takeUnexpected(): number {
+    return this.#take()
   }
 
   #take(): number {

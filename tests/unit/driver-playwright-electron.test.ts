@@ -9,6 +9,8 @@ import { electronArguments, electronEnvironment, electronHold, fuseFile, inspect
 import { inspectorFuseOff, electronPageRefusal } from '../../src/driver/playwright/electron.ts'
 import { electronScope } from '../../src/driver/playwright/electron-page.ts'
 import { AppWindows, MainProcessWindows } from '../../src/driver/playwright/electron-windows.ts'
+import { openingCapabilities, undeclared } from '../../src/driver/capabilities.ts'
+import { playwrightElectronCapabilities } from '../../src/driver/playwright/capabilities.ts'
 
 // Lane B8: what Retest adds to Playwright's Electron launch, and the record of an app's windows, without an app.
 
@@ -57,16 +59,19 @@ describe("an Electron app's arguments on the Playwright driver", () => {
       '-r',
       hold,
       '--user-data-dir=/tmp/retest-profile-1-a',
+      '--password-store=basic',
       '--inspect-publish-uid=stderr',
       '/work/desktop',
       '--tasks=3',
     ])
   })
 
-  test("add Chromium's fake keychain on macOS only", () => {
+  test("add Chromium's fake keychain on macOS and its basic password store on Linux, and neither on Windows", () => {
     const start = { appPath: '/work/desktop', args: [], userDataDir: '/tmp/data', hold }
-    assert.ok(electronArguments(start, 'darwin').includes('--use-mock-keychain'))
-    assert.equal(electronArguments(start, 'win32').includes('--use-mock-keychain'), false)
+    const stores = (platform: NodeJS.Platform) => electronArguments(start, platform).filter((argument) => argument === '--use-mock-keychain' || argument.startsWith('--password-store'))
+    assert.deepEqual(stores('darwin'), ['--use-mock-keychain'])
+    assert.deepEqual(stores('linux'), ['--password-store=basic'])
+    assert.deepEqual(stores('win32'), [])
   })
 
   test('never turn the sandbox off', () => {
@@ -168,11 +173,13 @@ describe("Playwright's signal handlers around an Electron launch", () => {
 })
 
 describe("an Electron app's page options", () => {
-  test('a base URL, an emulated screen and a proxy are refused by name, and a saved state is not', () => {
+  test('a base URL is refused by name, an emulated screen and a proxy are not declared, and a saved state is', () => {
     assert.match(electronPageRefusal({ baseUrl: 'http://127.0.0.1:4173' }) ?? '', /^has no address of its own, so it takes no base URL/)
-    assert.match(electronPageRefusal({ proxy: { server: 'http://127.0.0.1:8080', bypass: [] } }) ?? '', /^sends its requests its own way/)
+    assert.equal(electronPageRefusal({ proxy: { server: 'http://127.0.0.1:8080', bypass: [] } }), undefined)
     assert.equal(electronPageRefusal({ storageState: { cookies: [], origins: [] } }), undefined)
     assert.equal(electronPageRefusal({ downloads: '/tmp/downloads' }), undefined)
+    const refused = undeclared(playwrightElectronCapabilities, openingCapabilities({ proxy: { server: 'http://127.0.0.1:8080', bypass: [] }, storageState: { cookies: [], origins: [] } }))
+    assert.equal(refused?.message, "Not supported: proxy\nThe Playwright driver on an Electron app cannot send a page through a proxy.\nLeave out the proxy for this target.")
   })
 })
 
@@ -251,6 +258,24 @@ describe("an Electron app's windows record", () => {
     assert.equal(windows.firstClosed, true)
     assert.equal(typeof windows.records[0]?.closedMs, 'number')
     assert.ok(lines.includes("the app closed its first window, which was the test's page"))
+  })
+
+  test('keeps no closing time for a window still open when the app quit, and says nothing of it', () => {
+    const lines: string[] = []
+    const windows = new AppWindows(performance.now(), (line) => lines.push(line))
+    const first = new StandInWindow()
+    const second = new StandInWindow()
+    windows.opened(first)
+    windows.opened(second)
+    second.close()
+    windows.ending()
+    first.close()
+    assert.equal(windows.firstClosed, false)
+    assert.deepEqual(windows.records.map(({ window, closedMs }) => [window, typeof closedMs]), [
+      [1, 'undefined'],
+      [2, 'number'],
+    ])
+    assert.equal(lines.includes("the app closed its first window, which was the test's page"), false)
   })
 })
 
