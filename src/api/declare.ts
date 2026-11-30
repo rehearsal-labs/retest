@@ -22,7 +22,7 @@ export type Mark = 'skip' | 'only' | undefined
 
 type Callable = (...args: unknown[]) => unknown
 type Call = { readonly name: string; readonly options: unknown; readonly fn: Callable; readonly location: SourceLocation }
-type Settings = { readonly declared: Declared; readonly timeout?: number }
+type Settings = { readonly declared: Declared; readonly timeout?: number; readonly raw?: true }
 type NewTest = Settings & {
   readonly name: string
   readonly location: SourceLocation
@@ -153,6 +153,7 @@ function addTest(collection: Collection, test: NewTest): void {
     ...(test.row === undefined ? {} : { row: test.row }),
     ...(test.mark === 'skip' || block.skipped ? { skip: true as const } : {}),
     ...(test.mark === 'only' ? { only: true as const } : {}),
+    ...(test.raw === undefined ? {} : { raw: test.raw }),
   }
   collection.add(registered, test.body, block)
 }

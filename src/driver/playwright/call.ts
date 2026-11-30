@@ -1,4 +1,5 @@
 import type { InputDispatch } from '../../browser/contract.ts'
+import type { GuardRecord } from './guard.ts'
 import type { InputAction } from './input-state.ts'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { Deadline, monotonicClock } from '../../protocol/deadline.ts'
@@ -29,6 +30,7 @@ export class Call {
   readonly commandToken: number | undefined
   readonly startedAt: number
   #input: InputDispatch = 'not_sent'
+  #guard: GuardRecord | undefined
 
   constructor(options: { readonly timeoutMs: number; readonly signal?: AbortSignal | undefined; readonly commandToken?: number | undefined }) {
     this.startedAt = monotonicClock()
@@ -40,6 +42,21 @@ export class Call {
   /** How far the command's input has got so far. */
   get input(): InputDispatch {
     return this.#input
+  }
+
+  /**
+   * What the guard on input did for the command's input, over every input it sent through the guard: the events it
+   * stopped, where the first would have gone, and whether it was in place in every document the input went to (D28).
+   * Undefined for a command that sent no input through the guard.
+   */
+  get guard(): GuardRecord | undefined {
+    return this.#guard
+  }
+
+  /** Adds what the guard did for one input of the command to `guard`. */
+  noteGuard(record: GuardRecord): void {
+    const before = this.#guard
+    this.#guard = before === undefined ? record : { stoppedEvents: before.stoppedEvents + record.stoppedEvents, landedOn: before.landedOn ?? record.landedOn, inPlace: before.inPlace && record.inPlace }
   }
 
   /** True once input may have reached the page: from the moment an action was handed to Playwright. */

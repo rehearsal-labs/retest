@@ -21,7 +21,7 @@ import { readSecrets } from './read-secrets.ts'
 
 export type ConfigResult = { ok: true; config: LoadedConfig } | { ok: false; failure: Failure }
 
-const configKeys = new Set(['apps', 'defaultApp', 'runs', 'secrets', 'secretOrigins', 'inboxes', 'testIds', 'tags', 'states', 'locks', 'timeouts', 'evaluation', 'diagnostics', 'recording', 'pixels', 'failOnWarnings'])
+const configKeys = new Set(['apps', 'defaultApp', 'runs', 'secrets', 'secretOrigins', 'inboxes', 'testIds', 'tags', 'states', 'locks', 'timeouts', 'evaluation', 'diagnostics', 'recording', 'pixels', 'strict'])
 const namesSchema = s.array(s.string())
 const runsSchema = s.array(s.record(s.string()))
 const testIdsSchema = s.union([s.record(s.string()), s.array(s.string())])
@@ -68,7 +68,7 @@ function readConfig(value: unknown, file: string, problems: Problems): LoadedCon
   const diagnostics = readDiagnostics(value['diagnostics'], problems)
   const pixels = readPixels(value['pixels'], problems, declaredApps)
   const recording = readRecording(value['recording'], problems, declaredApps, pixels ?? new Map())
-  const failOnWarnings = value['failOnWarnings'] === undefined ? undefined : problems.check(s.boolean(), value['failOnWarnings'], ['failOnWarnings'])
+  const strict = value['strict'] === undefined ? undefined : problems.check(s.boolean(), value['strict'], ['strict'])
   return {
     file,
     apps,
@@ -84,7 +84,7 @@ function readConfig(value: unknown, file: string, problems: Problems): LoadedCon
     ...(diagnostics === undefined ? {} : { diagnostics }),
     ...(recording === undefined ? {} : { recording }),
     ...(pixels === undefined || pixels.size === 0 ? {} : { pixels }),
-    ...(failOnWarnings === true ? { failOnWarnings } : {}),
+    ...(strict === true ? { strict } : {}),
   }
 }
 

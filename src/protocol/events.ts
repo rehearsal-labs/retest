@@ -65,6 +65,7 @@ import {
   type RecordingRecord,
   type RunEvidenceStatus,
 } from './recording.ts'
+import { rawAccessRecordSchema, type RawAccessRecord } from './raw-access.ts'
 import { routeAnswerSummarySchema, type RouteAnswerSummary } from './routes.ts'
 import { s, type Schema } from './schema.ts'
 import { attachmentSchema, screenshotRecordSchema, type Attachment, type ScreenshotRecord } from './screenshot.ts'
@@ -777,6 +778,8 @@ export type EventBody =
             hostChecksNotRun?: { check: HostCheckRecord; app: string }[]
             /** The attempt's evidence, apart from its status. Absent in a run that records nothing, and in runs recorded before it. */
             evidenceStatus?: EvidenceStatus
+            /** Lane D9: the test used raw Playwright access, and this is what it lost. Absent otherwise, and in runs recorded before it. */
+            rawAccess?: RawAccessRecord
           })
         | {
             type: 'run.finished'
@@ -1296,6 +1299,7 @@ export const retestEventSchema: Schema<RetestEvent> = s.discriminatedUnion('type
     bundle: s.optional(bundleRecordSchema),
     hostChecksNotRun: s.optional(s.array(s.object({ check: hostCheckRecordSchema, app: s.string() }))),
     evidenceStatus: s.optional(evidenceStatusSchema),
+    rawAccess: s.optional(rawAccessRecordSchema),
   }),
   s.object({
     ...envelope,
