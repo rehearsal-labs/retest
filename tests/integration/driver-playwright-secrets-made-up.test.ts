@@ -1,0 +1,138 @@
+import type { TestContext } from 'node:test'
+import type { WebEngine } from '../../src/browser/contract.ts'
+import type { FinishedRun } from './cli-harness.ts'
+import assert from 'node:assert/strict'
+import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { servePages } from './browser-harness.ts'
+import { configSource, runProject, testNamed, writeProject } from './cli-harness.ts'
+import { drivenByPlaywright } from './engines.ts'
+
+// R1 on the Playwright driver, decision D117: a secret is refused when any document that can read its field is made up,
+// or one Retest cannot tell from a made-up one, and still typed into a real page that runs a made-up script beside a
+// made-up frame of another site (D84). A real `retest run` per engine: each refused case fails by name, the accepted
+// one passes, and the value is in nothing the run wrote or printed.
+
+const engines: readonly WebEngine[] = ['chromium', 'firefox', 'webkit']
+const skip = drivenByPlaywright() ? undefined : 'These cases are the Playwright driver\'s; set RETEST_DRIVER=playwright to run them.'
+// Made up, with spaces so its encoded forms differ, and no run of ten characters that English or Retest's own words hold.
+const value = 'Pw7q Ry2k-M8zt 5Lw3'
+
+const field = '<label>Password <input type="password"></label>'
+const pages: Record<string, string> = {
+  '/with-widget': `<!doctype html><title>With a widget</title>${field}<iframe src="/widget"></iframe>`,
+  '/framed': '<!doctype html><title>Framed</title><p>Framed</p><iframe src="/form"></iframe>',
+  '/a': `<!doctype html><title>A</title><p>Server A</p>${field}`,
+  '/b': '<!doctype html><title>B</title><p>Server B</p>',
+  // The frame is on the same server under another name, so it is of another site.
+  '/scripted': `<!doctype html><title>Scripted</title><p data-testid="ran">Waiting</p>${field}<script>document.write('<iframe src="' + location.href.replace('127.0.0.1', 'localhost').replace('/scripted', '/cross') + '"></iframe>')</script><script src="/app.js"></script>`,
+}
+
+const tests = String.raw`import { expect, secret, test } from '@rehearsal-labs/retest'
+
+test('a popup a made-up page wrote', async ({ page }) => {
+  await page.route('**/opener', { contentType: 'text/html', body: '<!doctype html><button onclick="const w = open(\'about:blank\'); w.document.write(\'<label>Password <input type=password></label>\'); w.document.close()">Write</button>' })
+  await page.goto('/opener')
+  const popup = await page.popup(() => page.getByRole('button', { name: 'Write' }).click())
+  await expect(popup.getByLabel('Password')).toBeVisible()
+  await popup.getByLabel('Password').fill(secret('password'))
+})
+
+test("a made-up frame of the page's own site beside a real field", async ({ page }) => {
+  await page.route('**/widget', { contentType: 'text/html', body: '<!doctype html><p>Widget</p>' })
+  await page.goto('/with-widget')
+  await expect(page.frame(page.locator('iframe')).getByText('Widget')).toBeVisible()
+  await page.getByLabel('Password').fill(secret('password'))
+})
+
+test('a field inside a made-up frame', async ({ page }) => {
+  await page.route('**/form', { contentType: 'text/html', body: '<!doctype html><label>Password <input type=password></label>' })
+  await page.goto('/framed')
+  const form = page.frame(page.locator('iframe'))
+  await expect(form.getByLabel('Password')).toBeVisible()
+  await form.getByLabel('Password').fill(secret('password'))
+})
+
+test('a page a route served, gone back to after the route went', async ({ page }) => {
+  await page.route('**/a', { contentType: 'text/html', headers: { 'cache-control': 'max-age=600' }, body: '<!doctype html><p>Made up A</p><label>Password <input type=password></label>' })
+  await page.goto('/a')
+  await page.goto('/b')
+  await page.unroute('**/a')
+  await page.goBack()
+  await expect(page.getByLabel('Password')).toBeVisible()
+  await page.getByLabel('Password').fill(secret('password'))
+})
+
+test('a real page with a made-up script and a made-up frame of another site', async ({ page }) => {
+  await page.route('**/app.js', { contentType: 'text/javascript', body: "document.querySelector('[data-testid=ran]').textContent = 'Ran'" })
+  await page.route('**/cross', { contentType: 'text/html', body: '<!doctype html><p>Cross</p>' })
+  await page.goto('/scripted')
+  await expect(page.getByTestId('ran')).toHaveText('Ran')
+  await expect(page.frame(page.locator('iframe')).getByText('Cross')).toBeVisible()
+  await page.getByLabel('Password').fill(secret('password'))
+  await expect(page.getByLabel('Password')).toHaveValue('{{password}}')
+})
+`
+
+/** Each refused case, and the words its refusal must have. */
+const refused: Readonly<Record<string, RegExp>> = {
+  'a popup a made-up page wrote': /the page shows a made-up response/,
+  "a made-up frame of the page's own site beside a real field": /a frame of the page at http:\/\/127\.0\.0\.1:\d+\/widget, which can read the field, shows a made-up response/,
+  'a field inside a made-up frame': /the frame the field is in shows a made-up response/,
+  'a page a route served, gone back to after the route went': /a made-up response answered http:\/\/127\.0\.0\.1:\d+\/a earlier in this test/,
+}
+
+// Every form a value could be written in, and every run of ten characters of it.
+const wanted: readonly Buffer[] = [
+  value,
+  encodeURIComponent(value),
+  value.replaceAll(' ', '+'),
+  JSON.stringify(value).slice(1, -1),
+  Buffer.from(value).toString('base64'),
+  ...Array.from({ length: value.length - 9 }, (_, index) => value.slice(index, index + 10)),
+].map((form) => Buffer.from(form)).concat([Buffer.from(value, 'utf16le')])
+
+// The files under `folder` that hold the value in any form or part, as paths relative to it.
+function holding(folder: string): string[] {
+  return readdirSync(folder, { recursive: true, encoding: 'utf8' }).filter((path) => {
+    const file = join(folder, path)
+    return statSync(file).isFile() && wanted.some((form) => readFileSync(file).includes(form))
+  })
+}
+
+function targetOf(engine: WebEngine, baseUrl: string): string {
+  return engine === 'chromium' ? `chrome({ baseUrl: ${JSON.stringify(baseUrl)} })` : `{ browser: '${engine}', baseUrl: ${JSON.stringify(baseUrl)} }`
+}
+
+async function madeUpRun(t: TestContext, engine: WebEngine): Promise<FinishedRun> {
+  const site = await servePages(t, pages)
+  const root = await writeProject(t, {
+    'retest.config.ts': configSource(`{ apps: { web: ${targetOf(engine, site.url)} }, secrets: { password: env('RETEST_MADE_UP_PASSWORD') } }`),
+    'tests/made-up.retest.ts': tests,
+  })
+  return runProject(t, root, { reporter: 'human', args: ['--no-agent'], env: { RETEST_MADE_UP_PASSWORD: value } })
+}
+
+for (const engine of engines) {
+  test(`${engine}: a secret is refused where a made-up document can read its field, and typed into a real page a made-up script runs in`, { skip }, async (t) => {
+    const run = await madeUpRun(t, engine)
+    for (const [name, words] of Object.entries(refused)) {
+      await t.test(name, () => {
+        const result = testNamed(run, name)
+        assert.equal(result.status, 'failed', `${name}: ${result.failure?.message ?? 'no failure'}`)
+        assert.deepEqual(result.failure?.details, { rule: 'R1', madeUp: true, inputSent: false }, result.failure?.message)
+        assert.match(result.failure?.message ?? '', words)
+      })
+    }
+    await t.test('a real page with a made-up script and a made-up frame of another site takes the secret', () => {
+      const result = testNamed(run, 'a real page with a made-up script and a made-up frame of another site')
+      assert.equal(result.status, 'passed', result.failure?.message)
+    })
+    await t.test('the run folder and the terminal never hold the value', () => {
+      assert.deepEqual(holding(run.output), [], 'no file of the run folder holds the value in any form or part')
+      assert.equal(wanted.some((form) => Buffer.from(run.stdout).includes(form)), false, 'stdout holds no form of the value')
+      assert.equal(wanted.some((form) => Buffer.from(run.stderr).includes(form)), false, 'stderr holds no form of the value')
+    })
+  })
+}

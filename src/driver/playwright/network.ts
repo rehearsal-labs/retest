@@ -5,11 +5,13 @@ import type { CommandResult } from '../../protocol/commands.ts'
 import type { Failure } from '../../protocol/failures.ts'
 import type { RouteAnswerRecord, RoutePattern } from '../../protocol/routes.ts'
 import type { Browser, BrowserContext, BrowserContextOptions, Frame, Page } from './library.ts'
+import type { MadeUpReader } from './network-documents.ts'
 import type { PageSession } from './session.ts'
 import { BrowserError } from '../../browser/browser-error.ts'
 import { withoutCredentials } from '../../protocol/url.ts'
 import { Call } from './call.ts'
 import { connectionEnded, failureFromPlaywright } from './errors.ts'
+import { documentsOf } from './network-documents.ts'
 import { PlaywrightRecords } from './network-records.ts'
 import { PageRoutes } from './network-routes.ts'
 
@@ -138,11 +140,15 @@ export function onRouteRefused(session: PageSession, listener: (refusal: RouteRe
 }
 
 /**
- * Whether the document a frame of `page` shows now was served by a made-up response: the fact lane B6 reads, as
- * `PageSession.madeUpDocument`, before it types a secret (R1). False for a page that never had a route.
+ * The check lane B6 reads, as `PageSession.madeUpReader`, before it types a secret (R1, D117): the first document that
+ * can read a field in the frame `field` and that a made-up response served, or that Retest cannot tell from one
+ * (network-documents.ts). Undefined in a context that never had a route. The page is followed from this call on, so its
+ * documents are known from its creation once its context has a route.
  */
-export function madeUpDocumentOf(page: Page): (frame: Frame) => boolean {
-  return (frame) => pageRoutes.get(page)?.madeUpDocuments().some((document) => document.frame === frame) === true
+export function madeUpReaderOf(page: Page, onListenerError: (error: unknown) => void): (field: Frame | undefined) => Promise<MadeUpReader | undefined> {
+  const documents = documentsOf(page.context(), onListenerError)
+  documents.follow(page)
+  return (field) => documents.readerOf(page, field)
 }
 
 /**

@@ -5,7 +5,7 @@ import type { ConsoleMessage, JSHandle, Page, Request, Response } from './librar
 import type { RouteMark } from './network-routes.ts'
 import type { PageSession } from './session.ts'
 import { isGuardReport } from './guard.ts'
-import { frameOf } from './network-routes.ts'
+import { frameOf } from './network-documents.ts'
 
 // Lane B4, the console and network records on the Playwright driver, from the page's own events: `console`,
 // `pageerror`, `request`, `response`, `requestfinished` and `requestfailed`, and on Chromium the context's events of a

@@ -2,9 +2,11 @@ import type { RequestResult } from '../../browser/contract.ts'
 import type { RouteRefusal, RouteRemoval } from '../../browser/routes.ts'
 import type { AbortReason, RouteAnswerRecord, RoutePattern } from '../../protocol/routes.ts'
 import type { Frame, Page, Request, Route } from './library.ts'
+import type { ContextDocuments } from './network-documents.ts'
 import { Listeners } from '../../browser/listeners.ts'
 import { describeRoutePattern, routeMatches, samePattern } from '../../protocol/routes.ts'
 import { playwrightErrorText } from './errors.ts'
+import { documentsOf } from './network-documents.ts'
 
 // Lane B4, made-up responses on the Playwright driver: a page's routes, answered with Playwright's own `page.route`, on
 // Chromium, Firefox and WebKit. A route stays data: a status, headers, a content type and a body, or a refusal with one
@@ -22,8 +24,8 @@ import { playwrightErrorText } from './errors.ts'
 // with routes of its own (C-042): the page's routes answer the page and every frame in it, of its own site or another,
 // and nothing else.
 //
-// The routes also keep a fact lane B6 reads before it types a secret (R1): which documents the page shows now were
-// served by a made-up response.
+// The routes also tell the context's documents (network-documents.ts) which navigations a route answered, the fact a
+// secret fill reads before it types (R1).
 
 /** A route as the page holds it: what it matches and answers, and how the records name it. */
 type HeldRoute = { readonly pattern: RoutePattern; readonly answer: RouteAnswerRecord; readonly described: string }
@@ -35,17 +37,11 @@ type HeldRoute = { readonly pattern: RoutePattern; readonly answer: RouteAnswerR
 export type RouteMark = { readonly route: string; readonly status?: number; readonly refused?: string }
 
 /**
- * A document the page shows now that the test made up: its frame, its address, and the pattern of the route that served
- * it. A document with no address of its own, such as `about:blank` or one a frame's `srcdoc` wrote, is made up when the
+ * A document of the page that a route served: its frame, its address, and the pattern of the route that served it. A
+ * document with no address of its own, such as `about:blank` or one a frame's `srcdoc` wrote, is made up when the
  * document that wrote it is.
  */
 export type MadeUpDocument = { readonly frame: Frame; readonly url: string; readonly route: string }
-
-/** What a document a frame shows was given by the page's routes, once it committed. */
-type DocumentState = { readonly url: string; readonly madeUp?: { readonly route: string } }
-
-// Addresses with no answer from the network: their document is written by the document that opened it.
-const unaddressed = /^(?:about|blob|data|javascript):/i
 
 /**
  * The routes of one Playwright page. A change takes effect once Playwright holds the page's requests for it: the first
@@ -59,14 +55,16 @@ export class PageRoutes {
   #changing: Promise<unknown> = Promise.resolve()
   readonly #marks = new WeakMap<Request, RouteMark>()
   readonly #refusals: Listeners<RouteRefusal>
-  readonly #documents: PageDocuments
+  readonly #documents: ContextDocuments
   readonly #matcher = (url: URL): boolean => this.#match(url.href) !== undefined
   readonly #handler = (route: Route, request: Request): Promise<void> => this.#answer(route, request)
 
   constructor(page: Page, onListenerError: (error: unknown) => void) {
     this.#page = page
     this.#refusals = new Listeners(onListenerError)
-    this.#documents = new PageDocuments(page, (request) => this.#marks.get(request), onListenerError)
+    this.#documents = documentsOf(page.context(), onListenerError)
+    // The page's documents are followed from its first route on, or from the context's when that came earlier.
+    this.#documents.follow(page)
   }
 
   /**
@@ -78,8 +76,8 @@ export class PageRoutes {
     return this.#change(async () => {
       const route = { pattern, answer, described: describeRoutePattern(pattern) }
       if (!this.#holding) {
-        // Documents are followed from before the first route, so none served by a route goes unmarked.
-        this.#documents.follow()
+        // The context's documents are followed from before its first route, so none a route served goes unmarked.
+        this.#documents.routed()
         await bound(this.#page.route(this.#matcher, this.#handler))
         this.#holding = true
       }
@@ -112,9 +110,9 @@ export class PageRoutes {
     return this.#refusals.add(listener)
   }
 
-  /** The documents the page shows now that the test made up. */
+  /** The documents of the page's own frames a route served, as the page alone tells. */
   madeUpDocuments(): readonly MadeUpDocument[] {
-    return this.#documents.madeUp()
+    return this.#documents.servedIn(this.#page)
   }
 
   #change<T>(work: () => Promise<T>): Promise<T> {
@@ -135,6 +133,7 @@ export class PageRoutes {
     if (held === undefined) return void (await route.fallback().catch(ignore))
     const { answer } = held
     this.#marks.set(request, 'abort' in answer ? { route: held.described } : { route: held.described, status: answer.status ?? 200 })
+    if (!('abort' in answer)) this.#documents.served(request, held.described)
     try {
       if ('abort' in answer) await route.abort(answer.abort)
       else await route.fulfill(fulfilment(answer))
@@ -154,88 +153,6 @@ export class PageRoutes {
     this.#marks.set(request, { route: held.described, refused: reason })
     this.#refusals.emit({ pattern: held.described, url: request.url(), reason })
   }
-}
-
-/**
- * Which document each frame of a page shows was served by a made-up response, from the commit of each new document:
- * the response to the navigation that brought it, read from the page's own network events. A frame's document with no
- * address of its own carries the mark of the document before it in the frame, or of its parent's.
- */
-class PageDocuments {
-  readonly #page: Page
-  readonly #markOf: (request: Request) => RouteMark | undefined
-  readonly #onListenerError: (error: unknown) => void
-  readonly #shown = new WeakMap<Frame, DocumentState>()
-  // The last navigation answer each frame received and has not committed yet: its address and what a route did to it.
-  readonly #arriving = new WeakMap<Frame, { readonly url: string; readonly route: string | undefined }>()
-  #following = false
-
-  constructor(page: Page, markOf: (request: Request) => RouteMark | undefined, onListenerError: (error: unknown) => void) {
-    this.#page = page
-    this.#markOf = markOf
-    this.#onListenerError = onListenerError
-  }
-
-  /** Starts following the page's documents, once; a page that never has a route has none made up. */
-  follow(): void {
-    if (this.#following) return
-    this.#following = true
-    this.#page.on('response', (response) => this.#guard(() => this.#arrived(response.request())))
-    this.#page.on('framenavigated', (frame) => this.#guard(() => this.#committed(frame)))
-  }
-
-  madeUp(): readonly MadeUpDocument[] {
-    return this.#page.frames().flatMap((frame): MadeUpDocument[] => {
-      const madeUp = this.#shown.get(frame)?.madeUp
-      return madeUp === undefined ? [] : [{ frame, url: frame.url(), ...madeUp }]
-    })
-  }
-
-  #arrived(request: Request): void {
-    if (!request.isNavigationRequest()) return
-    const frame = frameOf(request)
-    if (frame === undefined) return
-    this.#arriving.set(frame, { url: request.url(), route: this.#markOf(request)?.route })
-  }
-
-  // A commit whose address is the answer that arrived brings that answer's document. A commit with no address of its own
-  // brings a document the one before it, or the parent's, wrote. Any other commit is a move within the document.
-  #committed(frame: Frame): void {
-    const url = frame.url()
-    const arriving = this.#arriving.get(frame)
-    if (arriving !== undefined && withoutFragment(arriving.url) === withoutFragment(url)) {
-      this.#arriving.delete(frame)
-      this.#shown.set(frame, arriving.route === undefined ? { url } : { url, madeUp: { route: arriving.route } })
-      return
-    }
-    if (!unaddressed.test(url)) return
-    const parent = frame.parentFrame()
-    const inherited = this.#shown.get(frame)?.madeUp ?? (parent === null ? undefined : this.#shown.get(parent)?.madeUp)
-    this.#shown.set(frame, inherited === undefined ? { url } : { url, madeUp: inherited })
-  }
-
-  #guard(work: () => void): void {
-    try {
-      work()
-    } catch (error) {
-      this.#onListenerError(error)
-    }
-  }
-}
-
-/** The frame that made a request, or undefined for a service worker's request or a navigation whose frame does not exist yet. */
-export function frameOf(request: Request): Frame | undefined {
-  if (request.serviceWorker() !== null) return undefined
-  try {
-    return request.frame()
-  } catch {
-    return undefined
-  }
-}
-
-function withoutFragment(url: string): string {
-  const hash = url.indexOf('#')
-  return hash === -1 ? url : url.slice(0, hash)
 }
 
 /**
