@@ -1,6 +1,8 @@
 import type { TestContext } from 'node:test'
 import type { EngineName, TestEngine } from './engines.ts'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { openApp } from './browser-harness.ts'
 import { configSource, eventsOf, filesHolding, runProject, testNamed, writeProject, type FinishedRun } from './cli-harness.ts'
@@ -143,6 +145,12 @@ for (const engine of engines) {
         { operation: 'removeAll', pattern: '', scope: 'context', removed: 1 },
       ],
     )
+    // The records mark the page's own document each route served, a route of the context as such.
+    const artifacts = (order.diagnostics ?? []).flatMap((summary) => (summary.path === undefined ? [] : [summary.path]))
+    const lines = artifacts.flatMap((path) => readFileSync(join(finished.output, path), 'utf8').trim().split('\n').map((line): unknown => JSON.parse(line)))
+    const marked = lines.flatMap((line) => (typeof line === 'object' && line !== null && 'type' in line && line.type === 'network.response' && 'mocked' in line ? [{ route: 'route' in line ? line.route : undefined, scope: 'routeScope' in line ? line.routeScope : undefined }] : []))
+    assert.deepEqual(marked, [{ route: "'/popups'", scope: undefined }, { route: "'/popups'", scope: 'context' }], JSON.stringify(marked))
+
     const patterns = testNamed(finished, names.patterns)
     const written = eventsOf(finished.events, 'route').filter((event) => event.testId === patterns.testId).map((event) => event.pattern)
     assert.deepEqual(written, ["new URLPattern({ pathname: '/popups/terms' })", "'**/popups/{help,size}'"])
