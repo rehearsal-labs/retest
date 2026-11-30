@@ -1,0 +1,105 @@
+import type { InputAction } from '../../src/driver/playwright/input-state.ts'
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { lastFailedCheck } from '../../src/driver/playwright/actions-failures.ts'
+import { callLog, inputAfterFailure, readInputState } from '../../src/driver/playwright/input-state.ts'
+
+// How far an action's input got, read from the call log Playwright 1.65.1 attaches to its errors, by the rule probe A2
+// measured (R4). The logs below are Playwright's own, word for word, from the probe's runs; the integration test
+// driver-playwright-actions-input-signs.test.ts provokes each on the real library and fails when a release changes one.
+
+// An error as Playwright throws it: its first line, then the call log in the message and as `log`.
+function playwrightError(first: string, log: readonly string[], name = 'Error'): Error {
+  const error = new Error(`${first}\nCall log:\n${log.join('\n')}`)
+  error.name = name
+  return Object.assign(error, { log: [...log] })
+}
+
+const resolved = ['  - waiting for locator(\'#target\')', '    - locator resolved to <button id="target" class="spot">Press me</button>']
+
+test('a covered click cut by its time before any input was not sent', () => {
+  const error = playwrightError(
+    'locator.click: Timeout 2000ms exceeded.',
+    [...resolved, '  - attempting click action', '    2 × waiting for element to be visible, enabled and stable', '      - element is visible, enabled and stable', '      - scrolling into view if needed', '      - done scrolling', '      - <div class="overlay" id="overlay-target"></div> intercepts pointer events', '    - retrying click action', '    - waiting 20ms'],
+    'TimeoutError',
+  )
+  assert.equal(inputAfterFailure(error, 'click'), 'not_sent')
+  assert.equal(lastFailedCheck(callLog(error)), 'hit-target')
+})
+
+test('a click cut between its press and its release, a crash during it, and a stop after it are unknown', () => {
+  const performing = [...resolved, '  - attempting click action', '    - waiting for element to be visible, enabled and stable', '    - element is visible, enabled and stable', '    - scrolling into view if needed', '    - done scrolling', '    - performing click action']
+  assert.equal(inputAfterFailure(playwrightError('locator.click: Timeout 3000ms exceeded.', performing, 'TimeoutError'), 'click'), 'unknown')
+  assert.equal(inputAfterFailure(playwrightError('locator.click: Target crashed ', performing), 'click'), 'unknown')
+  assert.equal(inputAfterFailure(playwrightError('locator.click: the runner stopped the action', [...performing, '  - operation was aborted: the runner stopped the action'], 'AbortError'), 'click'), 'unknown')
+})
+
+test("a pointer action whose log says it finished was sent, and one that never reached its input wasn't", () => {
+  const done = [...resolved, '  - attempting click action', '    - performing click action', '    - click action done', '    - waiting for scheduled navigations to finish']
+  assert.equal(readInputState('click', playwrightError('locator.click: Target page, context or browser has been closed', done)).state, 'sent')
+  const hidden = [...resolved, '  - attempting hover action', '    2 × waiting for element to be visible and stable', '      - element is not visible', '    - retrying hover action']
+  assert.equal(readInputState('hover', playwrightError('locator.hover: Target crashed ', hidden)).state, 'not_sent')
+  assert.equal(lastFailedCheck(callLog(playwrightError('locator.hover: Timeout 50ms exceeded.', hidden))), 'visible')
+})
+
+test('a drag that pressed at the source and timed out over a covered target was sent: the button is down', () => {
+  const log = [
+    "  - waiting for locator('#source')",
+    '    - locator resolved to <div id="source" class="spot">drag</div>',
+    '  - attempting move and down action',
+    '    - performing move and down action',
+    '    - move and down action done',
+    "  - waiting for locator('#dest')",
+    '    - locator resolved to <div id="dest" class="spot">drop</div>',
+    '  - attempting move and up action',
+    '    - <div class="overlay" id="overlay-dest"></div> intercepts pointer events',
+    '    - retrying move and up action',
+  ]
+  assert.equal(inputAfterFailure(playwrightError('locator.dragTo: Timeout 2000ms exceeded.', log, 'TimeoutError'), 'dragTo'), 'sent')
+  // Once the release began, the drop may or may not have gone.
+  const releasing = [...log.slice(0, 8), '    - performing move and up action']
+  assert.equal(inputAfterFailure(playwrightError('locator.dragTo: Timeout 2000ms exceeded.', releasing, 'TimeoutError'), 'dragTo'), 'unknown')
+})
+
+test('fill: a failed last check sent nothing, and a check passed or cut short may have typed', () => {
+  const checking = ["  - waiting for locator('#text')", '    - locator resolved to <input value="" id="text" type="text" class="spot"/>', '    - fill("hello")', '  - attempting fill action', '    - waiting for element to be visible, enabled and editable']
+  assert.equal(inputAfterFailure(playwrightError('locator.fill: Timeout 1500ms exceeded.', [...checking, '      - element is not editable'], 'TimeoutError'), 'fill'), 'not_sent')
+  assert.equal(inputAfterFailure(playwrightError('locator.fill: Target crashed ', checking), 'fill'), 'unknown')
+  assert.equal(inputAfterFailure(playwrightError('locator.fill: stopped', [...checking, '  - operation was aborted: stopped'], 'AbortError'), 'fill'), 'unknown')
+  assert.equal(inputAfterFailure(playwrightError('locator.fill: Timeout 1500ms exceeded.', checking.slice(0, 1), 'TimeoutError'), 'fill'), 'not_sent')
+  assert.equal(lastFailedCheck(callLog(playwrightError('locator.fill: Timeout 1500ms exceeded.', [...checking, '      - element is not editable']))), 'editable')
+})
+
+test('press and setInputFiles may have acted once they found their element, and an error raised before input sent nothing', () => {
+  assert.equal(inputAfterFailure(playwrightError('locator.press: Timeout 3000ms exceeded.', ["  - waiting for locator('#text')", '    - locator resolved to <input/>', '  - elementHandle.press("a")'], 'TimeoutError'), 'press'), 'unknown')
+  assert.equal(inputAfterFailure(playwrightError('locator.press: Timeout 1500ms exceeded.', ["  - waiting for locator('#nothing')"], 'TimeoutError'), 'press'), 'not_sent')
+  assert.equal(inputAfterFailure(playwrightError('locator.setInputFiles: Timeout 1500ms exceeded.', ["  - waiting for locator('#nothing')"], 'TimeoutError'), 'setInputFiles'), 'not_sent')
+  assert.equal(inputAfterFailure(playwrightError('locator.setInputFiles: Error: Node is not an HTMLInputElement', resolved), 'setInputFiles'), 'not_sent')
+  assert.equal(inputAfterFailure(playwrightError('locator.setInputFiles: Timeout 1500ms exceeded.', resolved, 'TimeoutError'), 'setInputFiles'), 'unknown')
+})
+
+test('a failure with no call log never ran in Playwright, and one of no named action counts as unknown', () => {
+  const actions: readonly InputAction[] = ['click', 'dblclick', 'hover', 'tap', 'check', 'dragTo', 'press', 'fill', 'setInputFiles']
+  for (const action of actions) assert.equal(inputAfterFailure(new Error('locator.click: Target closed'), action), 'not_sent', action)
+  assert.equal(inputAfterFailure(new Error('keyboard.press: Target crashed')), 'unknown')
+})
+
+test('the call log is read from the message when the error carries no log field, colour codes and compression marks removed', () => {
+  const error = new Error('locator.click: Timeout 50ms exceeded.\nCall log:\n\u001b[2m  - attempting click action\u001b[22m\n\u001b[2m    3 × waiting for element to be visible, enabled and stable\u001b[22m\n')
+  assert.deepEqual(callLog(error), ['attempting click action', 'waiting for element to be visible, enabled and stable'])
+})
+
+test('each check Playwright names in its log is the check Retest names, the last one counting', () => {
+  const cases: readonly [string, string][] = [
+    ['element is not visible', 'visible'],
+    ['element is not enabled', 'enabled'],
+    ['element is not editable', 'editable'],
+    ['element is not stable', 'stable'],
+    ['<span class="cover"></span> intercepts pointer events', 'hit-target'],
+    ['element is outside of the viewport', 'in-view'],
+    ['element was detached from the DOM, retrying', 'attached'],
+  ]
+  for (const [line, check] of cases) assert.equal(lastFailedCheck(['attempting click action', line]), check, line)
+  assert.equal(lastFailedCheck(['element is not visible', 'element is not stable']), 'stable')
+  assert.equal(lastFailedCheck(['attempting click action', 'performing click action']), undefined)
+})

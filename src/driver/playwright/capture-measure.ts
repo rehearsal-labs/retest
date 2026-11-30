@@ -81,7 +81,9 @@ const engineSource = String.raw`(() => {
 
 let registering: Promise<void> | undefined
 
-// Registers the finder once per process. Playwright hands a finder to every context, those already open included.
+// Registers the finder once per process. Playwright gives a document the finders registered when its own world in that
+// document is made, so one registered later is missing from every document a query reached before, as a document an
+// action's guard read right after a click.
 function registered(): Promise<void> {
   registering ??= loadPlaywright()
     .then((library) => library.selectors.register(engineName, { content: engineSource }, { contentScript: true }))
@@ -90,6 +92,11 @@ function registered(): Promise<void> {
       throw error
     })
   return registering
+}
+
+/** Registers the layout measure's finder before any browser starts, so every document of every page has it. */
+export function registerMeasureEngine(): Promise<void> {
+  return registered()
 }
 
 /** One located recipe a read measures: its whole locator, and each of its steps, to say which step kept nothing. */
