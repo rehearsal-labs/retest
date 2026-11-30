@@ -2,13 +2,14 @@ import type { WebEngine } from '../../src/browser/contract.ts'
 import type { OwnedProcessIdentity } from '../../src/shared/process-ownership.ts'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { connect } from 'node:net'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { playwrightExecutable } from '../../src/driver/playwright/index.ts'
+import { groupAlive } from '../../src/driver/playwright/runtime.ts'
 import { OwnedProcessGroup } from '../../src/shared/process-ownership.ts'
 import { jobSystem } from '../../src/shared/process-supervisor.ts'
 import { heldLaunches, launchesHeldByJob } from '../../src/shared/process-system.ts'
@@ -98,6 +99,56 @@ for (const engine of engines) {
     assert.deepEqual(readdirSync(tmp).filter((name) => name.startsWith('retest-browser-') || name.startsWith('playwright')), [], `the next launch removed the killed run's browser folder, and its own went at its close`)
     const others = readdirSync(tmp)
     if (others.length > 0) t.diagnostic(`${engine}: also left in the temporary folder: ${others.join(', ')}`)
+  })
+}
+
+// Lane B10 (D118, D136): a raw test's browser is launched into a folder of Retest's own as every browser is, and the
+// socket it is shared through lies in one under /tmp. A run killed outright while the raw test holds its page leaves
+// both, and the next launch removes them.
+const rawFile = 'tests/raw.retest.ts'
+const rawWaiting = `import { test } from '@rehearsal-labs/retest'; test('holds the page', { raw: true }, async ({ page }) => { await page.goto('/'); const own = await page.raw(); await own.evaluate(() => document.title); await new Promise((resolve) => setTimeout(resolve, 30000)) })` // a raw test that waits, to be killed
+
+// The folders of Retest's own under /tmp that hold a shared browser's socket.
+function socketRoots(): string[] {
+  if (process.platform === 'win32') return []
+  return readdirSync('/tmp').filter((name) => /^retest-browser-\d+-.{6}$/.test(name)).map((name) => join('/tmp', name)).filter((root) => {
+    try {
+      return readdirSync(root).some((name) => name.startsWith('rr-'))
+    } catch {
+      return false // another run's folder, gone or not this user's
+    }
+  })
+}
+
+for (const engine of engines) {
+  test(`${engine}: a run killed outright while a raw test holds its page leaves nothing of its browser once the next launch has run`, { skip, timeout: 180_000 }, async (t) => {
+    const app = await servePages(t, { '/': signedInPage })
+    const target = engine === 'chromium' ? `chromium({ executablePath: ${JSON.stringify(browserPath())}, baseUrl: ${JSON.stringify(app.url)} })` : `{ browser: '${engine}', baseUrl: ${JSON.stringify(app.url)} }`
+    const root = await writeProject(t, { 'retest.config.ts': configSource(`{ apps: { web: ${target} } }`), [rawFile]: rawWaiting, [nextFile]: nextTest })
+    const socketsBefore = new Set(socketRoots())
+    if (launchesHeldByJob) heldLaunches()?.prepare()
+    const started = await startRun(t, { cwd: root, browser: false, files: [rawFile], timeouts: budgets({ test: 60_000 }) })
+    const browser = await started.retest.waitForEvent('browser.started')
+    await started.retest.waitForEvent('action.completed', (event) => event.command === 'goto')
+    await delay(1500) // the test's process joins its browser once its goto is done, and holds the page a moment later
+    started.retest.killOutright()
+    assert.deepEqual((await readFinishedRun(started)).exit, killedExit)
+    const asked = performance.now()
+    while (groupAlive(browser.pid) && performance.now() - asked < 15_000) await delay(100) // a process ends on its own time
+    assert.equal(groupAlive(browser.pid), false, `${engine}: the raw browser was still there 15 s after the run was killed`)
+    const { tmp } = started.retest
+    const launchLeft = readdirSync(tmp).filter((name) => name.startsWith('retest-browser-'))
+    assert.ok(launchLeft.some((name) => readdirSync(join(tmp, name)).some((inside) => inside.startsWith(`playwright_${engine}dev_profile-`))), `the raw browser's profile lies in its launch folder: ${readdirSync(tmp).join(', ')}`)
+    const socketLeft = socketRoots().filter((folder) => !socketsBefore.has(folder))
+    t.after(() => {
+      for (const folder of socketLeft) rmSync(folder, { recursive: true, force: true })
+    })
+    if (process.platform !== 'win32') assert.equal(socketLeft.length, 1, 'the shared socket lies in one folder of Retest\'s own under /tmp')
+    if (launchesHeldByJob) heldLaunches()?.prepare()
+    const next = await readFinishedRun(await startRun(t, { cwd: root, browser: false, files: [nextFile], timeouts: budgets({ test: 60_000 }), tmp }))
+    assert.equal(next.exit.code, 0, next.stderr)
+    assert.deepEqual(readdirSync(tmp).filter((name) => name.startsWith('retest-browser-') || name.startsWith('playwright')), [], "the next launch removed the killed raw browser's launch folder")
+    assert.deepEqual(socketLeft.filter((folder) => existsSync(folder)), [], "the next launch removed the folder the killed raw browser's socket lay in")
   })
 }
 

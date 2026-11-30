@@ -166,10 +166,21 @@ protocol message, typed text included.
 
 Playwright makes the browser's profile and its artifacts folder, where downloads land first, in the system's temporary
 folder, read through `os.tmpdir()` as it launches, and only its own close removes them. Retest gives each launch a folder
-of its own, `retest-browser-<pid>-…` with a file that names this process, and points the temporary folder there while
-Playwright makes them (`runtime-folders.ts`, decision D118). The close removes it once the browser has ended. A run
-killed outright leaves it, and the next launch on the machine removes every such folder whose process is gone; never one
-whose process lives, one another user owns, or one without the file.
+of its own, `retest-browser-<pid>-…` with a file that names this process, and points the `os` module's `tmpdir` there
+while Playwright makes them (`runtime-folders.ts`, decisions D118 and D136). Playwright refuses a profile folder among a
+launch's arguments, so this is the one route it leaves, and it rests on how Playwright 1.65.1 launches: a launch whose
+folder stays empty writes a line saying so in the browser's log. A browser shared for raw access puts its socket's folder,
+`rr-…`, in such a folder under /tmp, where the socket's path stays short. The close removes them once the browser has
+ended. A run killed outright leaves them, and the next launch on the machine removes every such folder whose process is
+gone, from the temporary folder and from /tmp; never one whose process lives, one another user owns, a link, or one
+without the file.
+
+What a run killed outright can still leave in the temporary folder, which no launch removes:
+
+- Chrome's own `com.google.Chrome.*` file, which Chrome makes there itself and removes as it closes.
+- The profile and artifacts folders of a launch Playwright tried again on Linux after glibc's "Inconsistency detected
+  by ld.so": the second try makes them after Retest has pointed `tmpdir` back, in the system's temporary folder. Covering
+  it would hold every other launch of the process until each browser has started.
 
 ### Firefox's own records (R1)
 
