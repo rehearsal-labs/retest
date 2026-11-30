@@ -34,7 +34,7 @@ git init -q && git add -A && git commit -qm "Lamp shop"
 - `npx retest init --yes` puts the skill in `.claude/skills/retest` for Claude Code and in `.agents/skills/retest` for Codex. It leaves `retest.config.ts` as it is.
 - `HAND-TEST.md` is removed from the copy, so the agent does not read this sheet.
 - The shop runs in Google Chrome. If Chrome is not installed, `npx playwright install chrome` installs it, through Playwright, which came with Retest.
-- The door runs on Playwright while this switch is still in place. Set it in the terminal you start the agent from:
+- Retest's Playwright driver is still behind a switch. Set it in the terminal you start the agent from:
 
 ```sh
 export RETEST_DRIVER=playwright
