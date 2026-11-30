@@ -64,7 +64,10 @@ name, is left off the page class until its lane builds it: `frameSource` and `ca
 3. `call.handOver` (`call.ts`) hands the action to Playwright with `call.limits`: the time left as `timeout` and the
    command's `signal`. Playwright's own wait for the element runs inside that time (V5).
 4. From the hand-over the input counts as `unknown` (R4). A failure after it stays `unknown` unless
-   `inputAfterFailure` (`input-state.ts`) can prove nothing went; today it never can.
+   `inputAfterFailure` (`input-state.ts`) proves nothing went: probe A2's rule reads "not sent" from the action's call
+   log, when the log lacks the line of the action's input and every line in it is one Playwright logs before any
+   input. A line the rule does not know reads `unknown`. `driver-playwright-actions-input-signs` pins each sign on the
+   real library. A call to Playwright's keyboard or mouse keeps no call log, so it stays `unknown` once handed over.
 5. Navigations the action starts are told as the action's because its input runs inside
    `session.navigation.delivering`.
 

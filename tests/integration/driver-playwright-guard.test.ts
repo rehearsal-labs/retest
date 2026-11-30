@@ -10,6 +10,7 @@ import { after, test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { Call } from '../../src/driver/playwright/call.ts'
 import { guardedInput, installGuard } from '../../src/driver/playwright/guard.ts'
+import { guardInitSource } from '../../src/driver/playwright/guard-source.ts'
 import { loadPlaywright } from '../../src/driver/playwright/library.ts'
 import { browserEnvironment, NavigationTracker } from '../../src/driver/playwright/runtime.ts'
 import { fillSecret } from '../../src/driver/playwright/secrets.ts'
@@ -248,6 +249,40 @@ for (const engine of engines) {
 
   // Measured in run 46287806743, before the check just before the text: on Chromium the frame of another site took the
   // text with no event the guard could cancel first, only its input event; on WebKit no document received it.
+  test(`${engine}: a disarm or a verdict that names another arming leaves the guard's own arming as it is, and one that names it ends it (review of phase B, finding 12)`, async (t) => {
+    // The guard's page half with names this test knows, so the page can send it commands as Retest's finder does.
+    const names = { request: 'retest-test-request', reply: 'retest-test-reply', report: 'retest-test-report' }
+    const context = await (await browserOf(engine)).newContext()
+    t.after(() => context.close())
+    await context.addInitScript(guardInitSource(names))
+    const page = await context.newPage()
+    const site = await serve(t, { '/': '<!doctype html><meta charset="utf-8"><button id="b">Press</button>' })
+    await page.goto(`${site.url}/`)
+    const ask = async (command: Record<string, unknown>): Promise<Record<string, unknown>> => {
+      const answer: unknown = await page.evaluate(`(() => {
+        let answer = null
+        addEventListener(${JSON.stringify(names.reply)}, (event) => { answer = event.detail }, { once: true })
+        document.getElementById('b').dispatchEvent(new CustomEvent(${JSON.stringify(names.request)}, { detail: ${JSON.stringify(JSON.stringify(command))}, composed: true }))
+        return answer
+      })()`)
+      assert.equal(typeof answer, 'string')
+      const parsed: unknown = JSON.parse(String(answer))
+      assert.ok(typeof parsed === 'object' && parsed !== null)
+      return Object.fromEntries(Object.entries(parsed))
+    }
+    const arm = { op: 'arm', action: 'click', whole: false, focus: false, origins: null, secret: false, multiline: false, report: null, cancel: false }
+    const first = await ask(arm)
+    assert.equal(first['status'], 'armed', JSON.stringify(first))
+    assert.equal(typeof first['arming'], 'string')
+    assert.equal((await ask({ op: 'disarm', arming: 'an-arming-that-ended' }))['status'], 'disarmed')
+    assert.equal((await ask({ op: 'verdict', documentId: first['documentId'], arming: 'an-arming-that-ended' }))['status'], 'none', 'a verdict for another arming reads nothing of this one')
+    assert.equal((await ask({ op: 'verdict', documentId: first['documentId'], arming: first['arming'] }))['status'], 'seen', 'the arming lived through a disarm that named another')
+    const second = await ask(arm)
+    assert.notEqual(second['arming'], first['arming'], 'each arming has an id of its own')
+    await ask({ op: 'disarm', arming: second['arming'] })
+    assert.equal((await ask({ op: 'verdict', documentId: second['documentId'], arming: second['arming'] }))['status'], 'none', 'a disarm that named it ended it')
+  })
+
   test(`${engine}: a secret is not typed when the page moves the focus into a frame of another site after the field took it`, async (t) => {
     const site = await serve(t, {
       '/frame': `<!doctype html><meta charset="utf-8">${heard}<input id="inside"><script>document.getElementById('inside').focus()</script>`,

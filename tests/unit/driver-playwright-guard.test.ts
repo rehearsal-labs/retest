@@ -227,3 +227,31 @@ describe("what the guard did for a command (review of phase B, finding 3)", () =
     assert.equal(guardRecordOf(keepGuardRecord({ ok: true, kind: 'fill' }, undefined)), undefined)
   })
 })
+
+describe('a pointer action (review of phase B, findings 7 and 10)', () => {
+  test('during which the guard held back a navigation the page set off says so, and does not try again', () => {
+    const judged = judge(seen({ pressesStopped: 1, stopped: 3, intercepted: cover, leaving: 'http://127.0.0.1:5000' }), arming('click'), undefined)
+    assert.deepEqual(judged, {
+      kind: 'failed',
+      failure: {
+        class: 'not_actionable',
+        message: "Could not click getByTestId('save'): while Retest held back input another element took, the page set off for http://127.0.0.1:5000, and Retest cancelled that navigation, so the page stayed where it was.",
+        details: { check: 'navigation', cancelled: 'http://127.0.0.1:5000' },
+      },
+    })
+    const hovered = judge(seen({ movesStopped: 1, stopped: 1, intercepted: cover, leaving: 'http://127.0.0.1:5000' }), arming('hover'), undefined)
+    assert.equal(hovered.kind === 'failed' && hovered.failure.details?.['check'], 'navigation')
+  })
+
+  test('of several presses whose first reached and a later one another element took did not reach whole', () => {
+    const judged = judge(seen({ pressesReached: 1, pressesStopped: 1, stopped: 3, intercepted: cover }), arming('click'), undefined)
+    assert.deepEqual(judged, {
+      kind: 'failed',
+      failure: {
+        class: 'not_actionable',
+        message: `Could not click getByTestId('save'): it took a press, but another element, <div id="cover">, took a later one. Retest stopped that press before the page received it.`,
+        details: { check: 'hit-target', interceptedBy: '<div id="cover">', event: 'pointerdown', stoppedEvents: 3 },
+      },
+    })
+  })
+})

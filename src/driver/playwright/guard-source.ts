@@ -600,6 +600,7 @@ const guardSource = String.raw`function createGuard(P, reportName) {
       erasedAtArm: state.erased,
       report: typeof field(request, 'report') === 'string' ? field(request, 'report') : null,
       cancel: field(request, 'cancel') === true,
+      id: idOf() + idOf(),
       reportedEvent: null,
     }
     state.armed = armed
@@ -624,6 +625,7 @@ const guardSource = String.raw`function createGuard(P, reportName) {
     return make([
       ['status', 'armed'],
       ['documentId', documentId],
+      ['arming', armed.id],
       ['origin', origin],
       ['facts', facts()],
       ['erased', state.erased],
@@ -634,7 +636,8 @@ const guardSource = String.raw`function createGuard(P, reportName) {
     keepListening()
     if (field(request, 'documentId') !== documentId) return make([['status', 'replaced'], ['documentId', documentId], ['strays', strayAnswer()]])
     const armed = state.armed
-    if (armed === null) return make([['status', 'none'], ['documentId', documentId], ['strays', strayAnswer()]])
+    const asked = field(request, 'arming')
+    if (armed === null || (typeof asked === 'string' && armed.id !== asked)) return make([['status', 'none'], ['documentId', documentId], ['strays', strayAnswer()]])
     settle()
     return make([
       ['status', 'seen'],
@@ -694,7 +697,10 @@ const guardSource = String.raw`function createGuard(P, reportName) {
     else if (op === 'verdict') result = verdict(request)
     else if (op === 'stray') result = make([['status', 'stray'], ['documentId', documentId], ['strays', strayAnswer()]])
     else if (op === 'disarm') {
-      settle()
+      // A disarm that names an arming ends that one only, so one sent in the background for a command that ended
+      // cannot end the next command's arming (review of phase B, finding 12). The finder's own disarm names none.
+      const asked = field(request, 'arming')
+      if (typeof asked !== 'string' || (state.armed !== null && state.armed.id === asked)) settle()
       result = make([['status', 'disarmed']])
     } else result = make([['status', 'unknown']])
     return P.stringify(result)

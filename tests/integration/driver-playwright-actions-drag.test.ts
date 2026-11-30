@@ -69,3 +69,22 @@ test('a drag whose time runs out over a zone that takes drops drops nothing ther
   assert.equal(await textOf(page, 'middle-status'), 'empty', 'the zone the drag was over when its time ran out took no drop')
   assert.equal(await textOf(page, 'far-status'), 'empty', 'nor did the target')
 })
+
+test('a drag onto a target in another document is refused by name before anything is sent, since the guard cannot judge its drop (review of phase B, finding 9)', { skip }, async (t) => {
+  const zone = '<!doctype html><meta charset="utf-8"><div data-testid="zone" style="width: 140px; height: 80px; background: #eee">Zone</div><p data-testid="zone-status">empty</p><script>const zone = document.querySelector("[data-testid=zone]"); zone.addEventListener("dragover", (event) => event.preventDefault()); zone.addEventListener("drop", (event) => { event.preventDefault(); document.querySelector("[data-testid=zone-status]").textContent = "dropped" }); zone.addEventListener("mouseup", () => { document.querySelector("[data-testid=zone-status]").textContent = "released" })</script>'
+  const site = await servePages(t, {
+    '/': `<!doctype html><meta charset="utf-8"><body><div data-testid="card" draggable="true" style="width: 80px; height: 40px; background: #cde">Card</div><iframe title="Zone" src="/zone" style="width: 300px; height: 200px"></iframe><p data-testid="presses">0</p><script>addEventListener('pointerdown', () => { const presses = document.querySelector('[data-testid="presses"]'); presses.textContent = String(Number(presses.textContent) + 1) }, true)</script></body>`,
+    '/zone': zone,
+  })
+  const page = await openPage(t, browser(), site.url)
+  assertOk(await goto(page, '/'))
+  const frame = [{ by: 'css' as const, selector: 'iframe[title="Zone"]' }]
+  await observeUntil(page, { by: 'testId', value: 'zone', frame }, (seen) => seen.count === 1)
+  assert.deepEqual(failureOf(await page.execute({ kind: 'dragTo', locator: byTestId('card'), target: { by: 'testId', value: 'zone', frame } }, 5000)), {
+    class: 'unsupported',
+    message: `Could not drag getByTestId('card') to frame(locator('iframe[title="Zone"]')).getByTestId('zone'): the guard on input could not be told of frame(locator('iframe[title="Zone"]')).getByTestId('zone') in the source's document, as for a target in another document, so it could not judge the drop. Retest did not drag.`,
+    details: { element: 'target', check: 'aim', inputSent: false },
+  })
+  assert.equal(await textOf(page, 'presses'), '0', 'nothing was pressed')
+  assert.equal((await observe(page, { by: 'testId', value: 'zone-status', frame })).text, 'empty')
+})

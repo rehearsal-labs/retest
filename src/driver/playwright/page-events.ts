@@ -180,7 +180,7 @@ export class PageEvents {
     try {
       result = await this.#choosers.around(acting, described, async () => {
         const ran = await run()
-        if (gesture !== undefined && ran.ok && call.inputSent) await this.#heardOut()
+        if (gesture !== undefined && ran.ok && call.inputSent) await this.#heardOut(call)
         return ran
       })
     } finally {
@@ -253,10 +253,13 @@ export class PageEvents {
   // Playwright tells of a file picker after a step of its own in the page, so a click that opened one can answer
   // first. Two reads of the page's title in Playwright's own world, one after the other, come back only after the
   // browser's word of such a picker has been told. A dialog open on the page would hold those reads, and none is read.
-  async #heardOut(): Promise<void> {
+  async #heardOut(call: Call): Promise<void> {
     for (let read = 0; read < 2; read += 1) {
       if (this.#dialogs.open !== undefined || this.#session.lost() !== undefined) return
-      await boundedRead(this.#session.page.title(), heardOutReadMs)
+      // Within what is left of the command's time, never past it (review of phase B, finding 8).
+      const left = call.deadline.remainingMs
+      if (left <= 0) return
+      await boundedRead(this.#session.page.title(), Math.min(heardOutReadMs, left))
     }
   }
 

@@ -194,6 +194,9 @@ function cutShort(action: string, letGone: boolean, through: DragThrough | undef
 // the page never heard, because the target was covered, gone or moved away when Retest was to drop. Any other refusal is
 // the guard's.
 async function dropStopped(failure: Failure, { action, target, to }: { readonly action: string; readonly target: string; readonly to: Extract<Located, { ok: true }> }): Promise<Failure> {
+  if (failure.details?.['check'] === 'aim') {
+    return { class: 'unsupported', message: `Could not ${action}: the guard on input could not be told of ${target} in the source's document, as for a target in another document, so it could not judge the drop. Retest did not drag.`, details: { element: 'target', check: 'aim', inputSent: false } }
+  }
   if (failure.details?.['missed'] === true) return dropMissed({ action, target, to })
   const event = failure.details?.['event']
   const by = failure.details?.['interceptedBy']
