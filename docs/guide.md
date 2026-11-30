@@ -1635,6 +1635,14 @@ test('reads the total from the cart', { raw: true }, async ({ page }) => {
 
 Every refusal of something Retest leaves out and raw access has ends with the same sentence, such as "Raw Playwright access has page.on(): give the test { raw: true } and call page.raw()."
 
+Playwright's members that Retest leaves out of its own objects fail `unsupported` by name where a test uses them, with what to use instead when Retest has something, and that sentence. None is in Retest's types, so a type check refuses each first:
+
+- The page: `evaluate()`, `evaluateHandle()`, `waitForFunction()`, `addInitScript()`, `addScriptTag()`, `exposeFunction()`, `exposeBinding()`, `waitForRequest()`, `waitForResponse()`, `routeWebSocket()`, `routeFromHAR()`, `setContent()`, `request`, `setExtraHTTPHeaders()`, `mouse`, `touchscreen`, `addLocatorHandler()`, `removeLocatorHandler()`, `bringToFront()`, `dragAndDrop()`, `clock`, `pdf()`, `screenshot()`, `opener()`, `content()`, `emulateMedia()`, `frames()`, `mainFrame()` and `workers()`.
+- A locator: `evaluate()`, `evaluateAll()`, `evaluateHandle()`, `elementHandle()`, `elementHandles()`, `highlight()`, `screenshot()` and `type()`.
+- `page.context()`: `pages()`, `request`, `cookies()`, `addCookies()`, `clearCookies()`, `setExtraHTTPHeaders()`, `grantPermissions()`, `clearPermissions()`, `routeFromHAR()`, `routeWebSocket()`, `addInitScript()`, `exposeFunction()` and `exposeBinding()`.
+
+`test.beforeAll()`, `afterAll()`, `extend()`, `use()`, `fixme()`, `fail()`, `slow()`, `info()`, `test.describe.configure()` and `test.step.skip()` fail the same way and say what to write instead. Raw access gives Playwright's page, not its test runner, so their refusals do not mention it.
+
 ### TypeScript and imports
 
 Retest loads test files and the config with the TypeScript transformer Node ships, through Node's `module.stripTypeScriptTypes`. It removes types and turns TypeScript-only syntax into JavaScript. It does not check types: run `tsc` for that, as `npm run typecheck:e2e` does after `init`. Node calls the function experimental and says it might change at any time; its documentation lists it as a release candidate. Retest has run it on Node 24.12.0 only, and `engines` asks for 24.12 or later on that one version's evidence.

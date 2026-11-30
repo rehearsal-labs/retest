@@ -6,6 +6,7 @@ import { failure } from '../protocol/failures.ts'
 import { requireScope } from './context.ts'
 import { declareDescribe, declareHook, declareRows, declareSetup, declareTest } from './declare.ts'
 import { evaluate } from './evaluate.ts'
+import { refuseLeftOut } from './left-out.ts'
 
 type Body<Context> = (context: Context) => void | Promise<void>
 type RowBody<Context, Row> = (context: Context, row: Row) => void | Promise<void>
@@ -212,3 +213,8 @@ function step<T>(name: string, body: () => T | Promise<T>): Promise<T> {
 }
 
 export const test: Test = Object.assign(declare, { skip, only, describe, beforeEach, afterEach, for: forRows, setup, step, evaluate })
+
+// Playwright Test's members Retest leaves out fail by name where they are used, and stay out of the types (left-out.ts).
+refuseLeftOut(test, 'test')
+refuseLeftOut(describe, 'test.describe')
+refuseLeftOut(step, 'test.step')
