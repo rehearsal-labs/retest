@@ -733,8 +733,13 @@ export class RunningTest {
   // test ends as Retest's own failure, never as the app's (src/driver/answers.ts). A look keeps its answer as it is.
   async #answered(command: PageCommand, page: OwnedPage, signal: AbortSignal, asking: Promise<CommandResult>, lookedFirst = false): Promise<CommandResult> {
     const result = await asking
-    if (isLook(command) || answerOf(command, result, { stopped: signal.aborted, lookedFirst }).answer !== 'fault') return result
-    return { ok: false, failure: driverFault(describeCommand(command), result, page.capabilities) }
+    if (isLook(command)) return result
+    const read = answerOf(command, result, { stopped: signal.aborted, lookedFirst })
+    if (read.answer === 'fault') return { ok: false, failure: driverFault(describeCommand(command), result, page.capabilities) }
+    // R4 (SURFACE part 5): a driver's own time that ran out once input was sent, or may have been, leaves the action's
+    // outcome unknown, which is never the app's failure. Only one that sent nothing fails the step as a timeout.
+    if (read.answer === 'timeout' && read.input !== 'not_sent' && !result.ok) return { ok: false, failure: { ...result.failure, class: 'outcome_unknown' } }
+    return result
   }
 
   // A screenshot look's picture stays in this process: the page takes it, it is kept until the look is served, and the

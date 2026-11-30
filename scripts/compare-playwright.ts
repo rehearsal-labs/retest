@@ -1,4 +1,5 @@
-import type { CompatibilityCase, DeclaredOutcome } from '../fixtures/playwright-compat/cases.ts'
+import type { CompatibilityCase, DeclaredOutcome, Support } from '../fixtures/playwright-compat/cases.ts'
+import type { DeclaringDriver } from '../tests/integration/engine-expectations.ts'
 import type { RecordedStep, RecordedTest } from '../fixtures/playwright-compat/operations-reporter.ts'
 import type { RetestEvent } from '../src/protocol/events.ts'
 import type { RunResult, TestResult } from '../src/protocol/result.ts'
@@ -9,7 +10,7 @@ import { tmpdir } from 'node:os'
 import { join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual, parseArgs } from 'node:util'
-import { compatibilityCases, corpusSources, unavailableCases } from '../fixtures/playwright-compat/cases.ts'
+import { compatibilityCases, corpusSources, supportOn, unavailableCases } from '../fixtures/playwright-compat/cases.ts'
 import { startTaskApp } from '../fixtures/task-app/server.ts'
 import { WORKFLOW_PASSWORD } from '../fixtures/task-app/workflow-sign-in-page.ts'
 import { retestEventSchema } from '../src/protocol/events.ts'
@@ -121,7 +122,8 @@ export type RunFacts = {
 
 export type Comparison = {
   readonly playwright: { readonly version: string; readonly packages: readonly InstalledPackage[]; readonly run: RunFacts }
-  readonly retest: { readonly version: string; readonly commit: string; readonly changed: boolean; readonly run: RunFacts }
+  /** `driver`: the driver Retest's run went on, `playwright` with RETEST_DRIVER=playwright, absent for Retest's own (lane D3). */
+  readonly retest: { readonly version: string; readonly commit: string; readonly changed: boolean; readonly driver?: DeclaringDriver; readonly run: RunFacts }
   readonly browser: { readonly product: string; readonly version: string; readonly executablePath: string }
   readonly node: string
   readonly files: readonly { readonly file: string; readonly sha256: string }[]
@@ -218,7 +220,7 @@ export async function comparePlaywright(options: CompareOptions): Promise<Compar
   })
   return {
     playwright: { version: pinnedPlaywright.version, packages: installed, run: { ...playwrightRun, ...playwrightCounts(recorded), logFolder: playwrightLogs } },
-    retest: { ...retestIdentity(result), run: { ...retestRun, ...retestCounts(result), logFolder: retestLogs } },
+    retest: { ...retestIdentity(result), ...(retestDriver() === undefined ? {} : { driver: 'playwright' as const }), run: { ...retestRun, ...retestCounts(result), logFolder: retestLogs } },
     browser: result.browser === null ? { product: 'unknown', version: 'unknown', executablePath: options.browser } : result.browser,
     node: process.version,
     files,
@@ -232,7 +234,20 @@ export async function comparePlaywright(options: CompareOptions): Promise<Compar
  * what each case declares.
  */
 export function comparisonHolds(comparison: Comparison): boolean {
-  return runProblems(comparison).length === 0 && comparison.verdicts.every((verdict) => verdict.playwrightAsDeclared && verdict.equivalent === verdict.testCase.support.supported)
+  return runProblems(comparison).length === 0 && comparison.verdicts.every((verdict) => verdict.playwrightAsDeclared && verdict.equivalent === claimOf(comparison, verdict).supported)
+}
+
+/**
+ * The driver Retest's run goes on: the Playwright driver with RETEST_DRIVER=playwright, Retest's own otherwise (lane D3).
+ * The run inherits this process's environment.
+ */
+export function retestDriver(): DeclaringDriver | undefined {
+  return process.env['RETEST_DRIVER'] === 'playwright' ? 'playwright' : undefined
+}
+
+/** What Retest claims for a verdict's case on the driver the comparison's Retest run went on. */
+export function claimOf(comparison: Pick<Comparison, 'retest'>, verdict: CaseVerdict): Support {
+  return supportOn(verdict.testCase, comparison.retest.driver)
 }
 
 /**
@@ -899,8 +914,9 @@ export function renderTable(comparison: Comparison): string {
   const { verdicts } = comparison
   const passing = verdicts.filter((verdict) => verdict.testCase.outcome.status === 'passed')
   const failing = verdicts.filter((verdict) => verdict.testCase.outcome.status === 'failed')
-  const claimed = verdicts.filter((verdict) => verdict.testCase.support.supported)
-  const gaps = verdicts.filter((verdict) => !verdict.testCase.support.supported)
+  const claimOn = (verdict: CaseVerdict): Support => claimOf(comparison, verdict)
+  const claimed = verdicts.filter((verdict) => claimOn(verdict).supported)
+  const gaps = verdicts.filter((verdict) => !claimOn(verdict).supported)
   const count = (list: readonly CaseVerdict[], test: (verdict: CaseVerdict) => boolean): string => `${list.filter(test).length} of ${list.length}`
   const total = verdicts.length + unavailableCases.length
   const starter = verdicts.filter((verdict) => verdict.testCase.file === corpusSources.starter.corpusFile).length
@@ -920,7 +936,7 @@ export function renderTable(comparison: Comparison): string {
     '| | |',
     '| --- | --- |',
     `| Playwright | ${packages}, packed from the registry into a folder outside the repository (${pinnedPlaywright.license}) |`,
-    `| Retest | ${retest} |`,
+    `| Retest | ${retest}, on ${comparison.retest.driver === 'playwright' ? 'the Playwright driver (`RETEST_DRIVER=playwright`)' : "Retest's own drivers"} |`,
     `| Browser | ${comparison.browser.product} ${comparison.browser.version}, the same executable for both runners, headless |`,
     `| Node.js | ${comparison.node} |`,
     '| App | `fixtures/task-app`, a fresh one for each runner |',
@@ -929,7 +945,7 @@ export function renderTable(comparison: Comparison): string {
     '',
     '## Summary',
     '',
-    `- The fixed list holds ${total} cases: ${starter} from the starter, ${total - starter - variants} workflow cases, and ${variants} of those written again in the form a Playwright test most often takes, which Retest refuses. The corpus holds ${verdicts.length}; ${unavailableCases.length} are not in it, and each is a declared gap.`,
+    `- The fixed list holds ${total} cases: ${starter} from the starter, ${total - starter - variants} workflow cases, and ${variants} of those written again in the form a Playwright test most often takes. The corpus holds ${verdicts.length}; ${unavailableCases.length} are not in it, and each is a declared gap.`,
     `- Collected: Playwright ${comparison.playwright.run.collected}, Retest ${comparison.retest.run.collected}.`,
     `- Playwright did what the case declares: ${count(verdicts, (verdict) => verdict.playwrightAsDeclared)}.`,
     `- Retest did what the case declares: ${count(verdicts, (verdict) => verdict.retestAsDeclared)}.`,
@@ -945,8 +961,9 @@ export function renderTable(comparison: Comparison): string {
     '',
     '| Case | Test | Declared | Playwright | Retest | Same file and operations | Failed at the intended check | Equivalent |',
     '| --- | --- | --- | --- | --- | --- | --- | --- |',
-    ...verdicts.map(caseRow),
+    ...verdicts.map((verdict) => caseRow(verdict, claimOn(verdict))),
     '',
+    ...driverNotes(comparison),
     '## Not in the corpus',
     '',
     '| Case | Test | Why |',
@@ -954,11 +971,12 @@ export function renderTable(comparison: Comparison): string {
     ...unavailableCases.map((unavailable) => `| ${unavailable.id} | ${cell(unavailable.name)} | ${cell(unavailable.reason)} |`),
     '',
   ]
-  const notes = verdicts.filter((verdict) => !verdict.equivalent || !verdict.testCase.support.supported)
+  const notes = verdicts.filter((verdict) => !verdict.equivalent || !claimOn(verdict).supported)
   if (notes.length > 0) {
     lines.push('## Differences', '')
     for (const verdict of notes) {
-      const gap = verdict.testCase.support.supported ? '' : ` Declared gap: ${verdict.testCase.support.gap}`
+      const claim = claimOn(verdict)
+      const gap = claim.supported ? '' : ` Declared gap: ${claim.gap}`
       lines.push(`- ${verdict.testCase.id}, ${verdict.testCase.name}.${gap} ${verdict.problems.join(' ')}`.trimEnd())
     }
     lines.push('')
@@ -976,12 +994,30 @@ export function renderTable(comparison: Comparison): string {
   return `${lines.join('\n')}`
 }
 
-function caseRow(verdict: CaseVerdict): string {
+// Under the case list: the cases whose claim on the other driver differs, and what it is there (lane D3).
+function driverNotes(comparison: Comparison): string[] {
+  const other: DeclaringDriver | undefined = comparison.retest.driver === 'playwright' ? undefined : 'playwright'
+  const differing = comparison.verdicts.filter((verdict) => supportOn(verdict.testCase, other).supported !== claimOf(comparison, verdict).supported)
+  if (differing.length === 0) return []
+  const ids = differing.map((verdict) => verdict.testCase.id)
+  const listed = ids.length === 1 ? (ids[0] ?? '') : `${ids.slice(0, -1).join(', ')} and ${ids.at(-1) ?? ''}`
+  const [first] = differing
+  const there = first === undefined ? supported() : supportOn(first.testCase, other)
+  const said = there.supported ? 'are declared supported' : `are declared gaps: ${there.gap}`
+  const drivers = other === 'playwright' ? 'On the Playwright driver' : "On Retest's own drivers, which go in this release,"
+  return [`${drivers} ${listed} ${said}`, '']
+}
+
+function supported(): Support {
+  return { supported: true }
+}
+
+function caseRow(verdict: CaseVerdict, claim: Support): string {
   const declared = verdict.testCase.outcome.status === 'passed' ? 'passes' : `fails at line ${verdict.intendedLine ?? '?'} in "${verdict.testCase.outcome.step}"`
   const playwright = verdict.playwright === undefined ? 'did not run' : describeObserved(verdict.playwright)
   const retest = verdict.retest === undefined ? 'did not run' : describeObserved(verdict.retest)
   const same = verdict.retained.same ? 'yes' : 'no'
-  const equivalent = verdict.equivalent ? 'yes' : verdict.testCase.support.supported ? 'no' : 'no, declared gap'
+  const equivalent = verdict.equivalent ? 'yes' : claim.supported ? 'no' : 'no, declared gap'
   return `| ${verdict.testCase.id} | ${cell(verdict.testCase.name)} | ${cell(declared)} | ${cell(playwright)} | ${cell(retest)} | ${same} | ${atIntendedCheck(verdict)} | ${equivalent} |`
 }
 
@@ -1013,7 +1049,7 @@ async function main(): Promise<number> {
     process.stdout.write(`wrote ${relative(repositoryRoot, tablePath)}\n`)
   }
   for (const verdict of comparison.verdicts) {
-    const mark = verdict.equivalent ? 'same' : verdict.testCase.support.supported ? 'DIFFERS' : 'gap'
+    const mark = verdict.equivalent ? 'same' : claimOf(comparison, verdict).supported ? 'DIFFERS' : 'gap'
     process.stdout.write(`${mark.padEnd(8)}${verdict.testCase.id.padEnd(11)}${verdict.problems.join(' ')}\n`)
   }
   for (const problem of runProblems(comparison)) process.stdout.write(`run     ${problem}\n`)

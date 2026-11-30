@@ -15,8 +15,6 @@ const hints: Readonly<Record<string, string>> = {
   'page.waitForURL': 'Check the address with expect(page).toHaveURL(), which looks again until it passes.',
   'page.url': 'Playwright reads it at once, and Retest has to ask the page. Check it with expect(page).toHaveURL().',
   'locator.type': 'Use fill().',
-  'locator.selectOption(text)':
-    "Playwright matches the text against each option's value and its label at once, and Retest has to know which. Name the option with { label } or { value }.",
   'page.getByRole(row, { name })': rowNameHint,
   'locator.setInputFiles': "Retest reads a path against the test file's folder, and Playwright against the folder it runs in, so a Playwright test file gives no file input files yet.",
   'locator.getByRole(row, { name })': rowNameHint,
@@ -86,11 +84,17 @@ const optionsOf: Readonly<Record<string, Readonly<Record<string, OptionsAt>>>> =
   },
 }
 
-/** A member Playwright names otherwise: Retest's name for it, and Playwright's arguments read in Retest's terms. */
-type Renamed = { readonly to: string; readonly translate: (args: readonly unknown[]) => unknown[] }
+/**
+ * A member Playwright names otherwise for some of its arguments: Retest's name for it, the arguments it takes there
+ * (`applies`), and Playwright's arguments read in Retest's terms. Any other call goes to Retest's member of the same name.
+ */
+type Renamed = { readonly to: string; readonly applies: (args: readonly unknown[]) => boolean; readonly translate: (args: readonly unknown[]) => unknown[] }
 
+// Lane D3: Retest's own selectOption takes Playwright's forms and answers the values it chose, on the Playwright driver.
+// One option named by its label or its value alone still goes to select(), which every driver takes, so a test that
+// names an option so runs on Retest's own drivers too until they go in this release.
 const renamed: Readonly<Record<string, Renamed>> = {
-  'locator.selectOption': { to: 'select', translate: ([values, ...rest]) => [selectChoice(values), ...rest] },
+  'locator.selectOption': { to: 'select', applies: ([values]) => plainChoice(values) !== undefined, translate: ([values, ...rest]) => [plainChoice(values), ...rest] },
 }
 
 // What a Playwright call answers where Retest's answers nothing, named as a test would read it.
@@ -154,14 +158,15 @@ export function guard<T extends object>(target: T, label: string): T {
       if (typeof property === 'symbol' || passedThrough.has(property)) return Reflect.get(target, property, target)
       const member = `${label}.${property}`
       const alias = renamed[member]
-      const name = alias?.to ?? property
-      if (!(name in target) || refused.has(member)) throw notYet(member)
-      const value: unknown = Reflect.get(target, name, target)
+      if (!(property in target || (alias !== undefined && alias.to in target)) || refused.has(member)) throw notYet(member)
+      const value: unknown = Reflect.get(target, property in target ? property : (alias?.to ?? property), target)
       if (typeof value !== 'function') return guardResult(value)
       return (...args: unknown[]): unknown => {
         const given = playwrightArguments(label, property, value.length, args)
-        const passed = alias === undefined ? given : alias.translate(given)
-        return answering(member, guardResult(Reflect.apply(value, target, passed.map(unguardedArgument))))
+        if (alias === undefined || !alias.applies(given)) return guardResult(Reflect.apply(value, target, given.map(unguardedArgument)))
+        const renamedValue: unknown = Reflect.get(target, alias.to, target)
+        if (typeof renamedValue !== 'function') throw notYet(member)
+        return answering(member, guardResult(Reflect.apply(renamedValue, target, alias.translate(given).map(unguardedArgument))))
       }
     },
     has: (_shell, property) => property in target || (typeof property === 'string' && renamed[`${label}.${property}`] !== undefined),
@@ -171,23 +176,19 @@ export function guard<T extends object>(target: T, label: string): T {
 }
 
 /**
- * The option a `selectOption` call names, as Retest's `select` takes it: `{ label }` as the label itself and
- * `{ value }` as it is. A bare string is refused, since Playwright matches it against each option's value and its
- * label at once; so are a list, `{ index }`, `null` and an option named two ways, which Retest has no answer for.
- * Anything else goes to Retest's own check, which says what `select` takes.
+ * One option named by its label or its value alone, as Retest's `select` takes it: `{ label }` as the label itself
+ * and `{ value }` as it is; undefined for any other form, which Retest's own `selectOption` takes.
+ *
+ * @example plainChoice({ label: 'High' }) // 'High'
  */
-function selectChoice(values: unknown): unknown {
-  if (typeof values === 'string') throw notYet('locator.selectOption(text)')
-  if (Array.isArray(values)) throw notYet('locator.selectOption([…])')
-  if (values === null) throw notYet('locator.selectOption(null)')
-  if (!isPlainObject(values)) return values
+function plainChoice(values: unknown): unknown {
+  if (!isPlainObject(values)) return undefined
   const keys = Object.entries(values).flatMap(([key, value]) => (value === undefined ? [] : [key]))
   const [only] = keys
   const named = only === undefined ? undefined : values[only]
-  if (keys.length === 1 && only === 'label' && typeof named === 'string') return named
-  if (keys.length === 1 && only === 'value' && typeof named === 'string') return { value: named }
-  if (keys.length === 0) return values
-  throw notYet(`locator.selectOption({ ${keys.join(', ')} })`)
+  if (keys.length !== 1 || typeof named !== 'string') return undefined
+  if (only === 'label') return named
+  return only === 'value' ? { value: named } : undefined
 }
 
 /**
