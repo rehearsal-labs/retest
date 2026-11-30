@@ -55,6 +55,8 @@ export async function lookBeforeAction({ page, command, deadline, signal, touch 
     const observations: Observation[] = []
     for (const { recipe } of held) {
       const answer = await page.execute({ kind: 'observe', locator: recipe }, deadline.commandTimeoutMs, signal)
+      // A look the time cut short, after looks that saw something, keeps what they saw, as the drivers' own looks did.
+      if (!answer.ok && waiting !== undefined && (finalLook || deadline.reached) && answer.failure.class === 'timeout') return { ok: false, failure: waiting }
       if (!answer.ok) return { ok: false, failure: asActionFailure(answer.failure, recipe, phrase) }
       if (answer.kind !== 'observe') return { ok: false, failure: { class: 'outcome_unknown', message: `Retest looked for ${describeLocator(recipe)} before it went to ${phrase.described}, and the driver answered with ${answer.kind}.` } }
       observations.push(answer.observation)

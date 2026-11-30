@@ -93,6 +93,21 @@ describe('the look before an action', () => {
     assert.deepEqual(looked.ok ? undefined : looked.failure.details, { dialog: 'confirm', inputSent: false })
   })
 
+  test('a last look the time cuts short keeps what the looks before it saw', async () => {
+    const late: CommandResult = { ok: false, failure: { class: 'timeout', message: "The page did not answer within 1 ms while Retest tried to read getByTestId('field').", details: { inputSent: false } } }
+    let looks = 0
+    const page = fakePage(() => {
+      looks += 1
+      return seen(1, { visible: false })
+    })
+    const startedAt = performance.now()
+    const slow: LookingPage = { ...page, execute: async (command, timeoutMs, signal) => (performance.now() - startedAt >= 100 ? late : page.execute(command, timeoutMs, signal)) }
+    const looked = await look(slow, { kind: 'press', locator: field, key: 'Enter' }, 120)
+    assert.ok(looks > 0)
+    assert.equal(looked.ok ? undefined : looked.failure.class, 'not_actionable')
+    assert.equal(looked.ok ? undefined : looked.failure.details?.['rule'], 'R7')
+  })
+
   test("gives a look's own failure back as it is, and sends nothing after it", async () => {
     const refused: CommandResult = { ok: false, failure: { class: 'usage', message: 'The page cannot read this CSS selector.' } }
     const page = fakePage([refused])
