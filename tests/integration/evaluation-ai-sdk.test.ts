@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { TLSSocket } from 'node:tls'
 import { openApp } from './browser-harness.ts'
-import { budgets, filesHolding, installedRetest, installPacked, packRetest, resultOf, runNpm, runProgram, runRetest, testNamed, textHolds } from './cli-harness.ts'
+import { budgets, filesHolding, installedRetest, installPacked, linkDriverPackage, packRetest, resultOf, runNpm, runProgram, runRetest, testNamed, textHolds } from './cli-harness.ts'
 
 // The optional AI SDK adapter, from the packed package, in projects outside this checkout. Without the SDK installed,
 // a judge that names the adapter fails its setup by the package's name. With ai, @ai-sdk/anthropic, @ai-sdk/openai and
@@ -191,7 +191,9 @@ describe('the AI SDK adapter from the packed package', () => {
       const env = { ...process.env, npm_config_cache: sdkCache, npm_config_update_notifier: 'false' }
       const packages = Object.entries(pins).map(([name, version]) => `${name}@${version}`)
       const installed = await runNpm(['install', '--prefer-offline', '--no-audit', '--no-fund', ...packages], folder, env)
-      return installed.code === 0 ? { folder } : { problem: installed.stderr.trim().split('\n').at(-1) ?? `npm exited with ${installed.code}` }
+      if (installed.code !== 0) return { problem: installed.stderr.trim().split('\n').at(-1) ?? `npm exited with ${installed.code}` }
+      await linkDriverPackage(folder)
+      return { folder }
     })()
     // Each caller gets a promise of its own. The test runner names the test an error came from by its async context, and
     // awaiting the promise the first caller made carries that test's context on: an error later in another test would

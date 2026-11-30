@@ -1151,7 +1151,18 @@ export function installedRetest(project: string, platform: NodeJS.Platform = pro
 export async function installPacked(project: string, packed: Packed): Promise<void> {
   const install = ['install', '--offline', '--no-audit', '--no-fund', packed.tarball]
   assertSucceeded(await runNpm(install, project, packed.npmEnv), 'npm install --offline')
-  if (drivenByPlaywright()) await linkPackage(project, 'playwright', join(repositoryRoot, 'node_modules/playwright'))
+  await linkDriverPackage(project)
+}
+
+/**
+ * On the Playwright driver, puts this checkout's `playwright` in a project's `node_modules`, as `npm install playwright`
+ * would; elsewhere does nothing. A later `npm install` in the project removes it as a package nothing asked for, so a
+ * test that installs more calls this again.
+ */
+export async function linkDriverPackage(project: string): Promise<void> {
+  if (!drivenByPlaywright()) return
+  await rm(join(project, 'node_modules', 'playwright'), { recursive: true, force: true })
+  await linkPackage(project, 'playwright', join(repositoryRoot, 'node_modules/playwright'))
 }
 
 /**

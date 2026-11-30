@@ -10,6 +10,7 @@ import { appendFileSync } from 'node:fs'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { BrowserError } from '../../browser/browser-error.ts'
 import { closeGraceMs, LaunchError, webRuntimeIdentity } from '../../browser/contract.ts'
+import { checkExecutable } from '../../browser/executable.ts'
 import { Listeners } from '../../browser/listeners.ts'
 import { originAndPath } from '../../browser/page-url.ts'
 import { Deadline } from '../../protocol/deadline.ts'
@@ -86,6 +87,16 @@ export async function startBrowser(options: PlaywrightLaunch, timeoutMs: number,
   const budget = new Deadline(timeoutMs)
   const note = logNote(options.logFile, options.redact)
   const named = engineNames[options.engine]
+  // A Chromium program the test names is checked before Playwright starts it, as Retest's own launcher checks it, so a
+  // path with no browser says so in Retest's words.
+  if (options.engine === 'chromium' && options.executablePath !== undefined) {
+    try {
+      await checkExecutable(options.executablePath)
+    } catch (error) {
+      note(errorMessage(error))
+      throw error
+    }
+  }
   const library = await loadPlaywright()
   const type: BrowserType = library[options.engine]
   let server: BrowserServer
@@ -108,7 +119,7 @@ export async function startBrowser(options: PlaywrightLaunch, timeoutMs: number,
       ...(options.engine === 'firefox' ? { firefoxUserPrefs: { ...firefoxPreferences } } : {}),
     })
   } catch (error) {
-    const message = launchFailure(named, error, timeoutMs)
+    const message = launchFailure(named, error, timeoutMs, options.executablePath)
     note(message)
     throw new LaunchError(message, { cause: error })
   }
@@ -356,8 +367,17 @@ async function readBrowser(browser: Browser, engine: WebEngine, budget: Deadline
   }
 }
 
-function launchFailure(named: string, error: unknown, timeoutMs: number): string {
+// The line Playwright's launch log keeps for a program that ended before it answered as a browser, in the words of
+// release 1.65.1: `<process did exit: exitCode=9, signal=null>`.
+const processExit = /<process did exit: exitCode=(-?\d+|null), signal=(\w+|null)>/
+
+function launchFailure(named: string, error: unknown, timeoutMs: number, executablePath?: string): string {
   if (isTimeout(error)) return `${named} did not start on the Playwright driver within ${timeoutMs} ms.`
+  const exited = executablePath === undefined ? null : processExit.exec(error instanceof Error ? error.message : String(error))
+  if (exited !== null) {
+    const how = exited[1] === 'null' ? `on the signal ${exited[2] ?? 'it was sent'}` : `with code ${exited[1] ?? 'none'}`
+    return `${named} did not start on the Playwright driver: ${executablePath} exited ${how} before it answered as a browser. Pass the path to a ${named} executable.`
+  }
   const said = playwrightErrorText(error)
   const install = /Executable doesn't exist/.test(said) ? ` Install Playwright's ${named} with npx playwright install ${named.toLowerCase()}.` : ''
   return `${named} did not start on the Playwright driver: ${said}${said.endsWith('.') ? '' : '.'}${install}`

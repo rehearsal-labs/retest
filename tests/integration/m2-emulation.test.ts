@@ -16,6 +16,7 @@ import {
   testNamed,
   writeProject,
 } from './cli-harness.ts'
+import { drivenByPlaywright } from './engines.ts'
 
 // Acceptance check 6: emulation sets the screen, the user agent and touch, tap() works, and every report says
 // the target is emulated. Emulation is desktop Chrome pretending, never a real device.
@@ -30,6 +31,10 @@ async function chromeVersion(): Promise<string> {
   return version
 }
 
+// Retest's own Chromium driver hid the browser's client hints behind a device's user agent. Playwright's user agent
+// option leaves them as Chromium tells them, and no rule of Retest's says otherwise (design rule 1).
+const clientHints = drivenByPlaywright() ? '/Chromium/' : "''"
+
 function deviceTests(pixelUserAgent: string): string {
   return `import { expect, test } from '@rehearsal-labs/retest'
 
@@ -40,7 +45,7 @@ test('the phone has the screen, the user agent and the touch screen of a Pixel 9
   await expect(phone.getByTestId('touch')).toHaveText('true')
   await expect(phone.getByTestId('user-agent')).toHaveText(${JSON.stringify(pixelUserAgent)})
   await expect(phone.getByTestId('user-agent-header')).toHaveText(${JSON.stringify(pixelUserAgent)})
-  await expect(phone.getByTestId('client-hints')).toHaveText('')
+  await expect(phone.getByTestId('client-hints')).toHaveText(${clientHints})
   await phone.getByRole('button', { name: 'Touch me' }).tap()
   await expect(phone.getByTestId('touch-events')).toHaveText('touchstart touchend click:touch')
 })

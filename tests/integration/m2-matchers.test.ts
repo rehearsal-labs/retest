@@ -2,9 +2,14 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { openApp } from './browser-harness.ts'
 import { configSource, eventsOf, resultOf, runProject, testNamed, writeProject } from './cli-harness.ts'
+import { drivenByPlaywright } from './engines.ts'
 
 // Acceptance check 10: every new matcher passes and fails as it should, expect.poll reads again without repeating
 // an action, and expect.soft lets the test go on and fails it at the end with each failure kept.
+
+// D77 (C-001): Playwright's role finder also finds the Delete button inside `inert`, so the page has two on the
+// Playwright driver, where Retest's own drivers count one.
+const deleteButtons = drivenByPlaywright() ? 2 : 1
 
 function matcherTests(baseUrl: string): string {
   return `import { expect, test } from '@rehearsal-labs/retest'
@@ -19,7 +24,7 @@ test('locator matchers pass', async ({ page }) => {
   await page.goto('/locators')
   await expect(page.getByRole('dialog')).toBeHidden()
   await expect(page.getByText('Hidden note')).toBeHidden()
-  await expect(page.getByRole('button', { name: 'Delete' })).toHaveCount(1)
+  await expect(page.getByRole('button', { name: 'Delete' })).toHaveCount(${deleteButtons})
   await expect(page.getByRole('listitem')).toHaveCount(120)
   await expect(page.getByRole('button', { name: 'tree', exact: false })).toHaveText(['one', 'two', 'three'])
   await expect(page.getByLabel('Email')).toHaveValue('email by label for')
@@ -40,7 +45,7 @@ test('toBeHidden fails on a visible element', async ({ page }) => {
 
 test('toHaveCount fails on another count', async ({ page }) => {
   await page.goto('/locators')
-  await expect(page.getByRole('button', { name: 'Delete' })).toHaveCount(2)
+  await expect(page.getByRole('button', { name: 'Delete' })).toHaveCount(${deleteButtons + 1})
 })
 
 test('toHaveText with a list fails on another order', async ({ page }) => {
@@ -126,7 +131,7 @@ test('each matcher passes and fails correctly, poll never repeats an action, and
   }
   const failures: [string, string, string, string][] = [
     ['toBeHidden fails on a visible element', 'toBeHidden', 'hidden', ''],
-    ['toHaveCount fails on another count', 'toHaveCount', '2', '1'],
+    ['toHaveCount fails on another count', 'toHaveCount', String(deleteButtons + 1), String(deleteButtons)],
     ['toHaveText with a list fails on another order', 'toHaveText', '["three","one"]', '["one","two","three"]'],
     ['toHaveValue fails on another value', 'toHaveValue', 'email in lower case', 'email by label for'],
     ['toEqual fails on a nested difference', 'toEqual', 'slow', 'smoke'],

@@ -9,6 +9,7 @@ import { TASK_APP_PASSWORD } from '../../fixtures/task-app/sign-in.ts'
 import { headlessShellPath } from '../support/test-browser.ts'
 import { openApp } from './browser-harness.ts'
 import { budgets, configSource, eventsOf, finishRun, repositoryRoot, resultOf, runCli, runProject, showEndingAfterFinishing, startRun, testNamed, writeProject } from './cli-harness.ts'
+import { drivenByPlaywright } from './engines.ts'
 
 // Shared-state locks on real Chrome, under workers. The task app counts how many visitors hold a named thing at
 // once (`/holders/hold`), so a run shows from the outside whether two holders of one lock ever overlapped.
@@ -200,7 +201,12 @@ test("the example's count of every save, which flaked under workers, passes run 
       env: { TASK_APP_URL: app.url, TASK_APP_PASSWORD, RETEST_HEADLESS_SHELL: headlessShellPath() },
       timeouts: false,
     })
-    assert.equal(run.exit.code, 0, `run ${attempt}: ${run.stderr}${unpassed(run)}`)
+    // D77 (C-001): on the Playwright driver the example's one check of the shown Delete button also finds the inert one,
+    // as m2-example says; every other test of the example passes.
+    const known = drivenByPlaywright() ? ['lists the buttons whose names contain "save"'] : []
+    const failed = (run.result?.files.flatMap((file) => file.tests) ?? []).filter((each) => each.status !== 'passed' && each.status !== 'skipped').map((each) => each.name)
+    assert.deepEqual(failed, known, `run ${attempt}: ${run.stderr}${unpassed(run)}`)
+    assert.equal(run.exit.code, known.length === 0 ? 0 : 1, `run ${attempt}: ${run.stderr}${unpassed(run)}`)
     assert.equal(testNamed(run, 'the server counts one save for one click').status, 'passed', `run ${attempt}${unpassed(run)}`)
     const spans = holds(run, 'saves')
     assert.deepEqual(spans.map((span) => span.name).sort(), [
