@@ -28,7 +28,7 @@ export interface TestOptions<Names extends AppName = never, Inherited extends Ap
   /**
    * Raw Playwright access: `page.raw()` gives Playwright's own page. The test gets a browser of its own, is typed no
    * secret, and its result says that raw access was used. It runs on the Playwright driver only, never in an Electron
-   * app, and a run that fails on warnings refuses it before it starts.
+   * app, and a strict run refuses it before it starts.
    */
   readonly raw?: true | undefined
 }
