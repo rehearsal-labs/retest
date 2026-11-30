@@ -138,7 +138,8 @@ describe('package smoke test', () => {
     assert.deepEqual(readdirSync(join(consumer, 'node_modules/@rehearsal-labs')), ['retest'])
     // Retest's one dependency is playwright, at the release the driver is built against, and playwright's own is
     // playwright-core (D146); neither downloads a browser as it installs.
-    const installed = readdirSync(join(consumer, 'node_modules')).filter((name) => !name.startsWith('.'))
+    // The harness links Node's types in beside them for the type check (linkNodeTypes); npm installed none of them.
+    const installed = readdirSync(join(consumer, 'node_modules')).filter((name) => !name.startsWith('.') && name !== '@types')
     assert.deepEqual(installed, ['@rehearsal-labs', 'playwright', 'playwright-core'])
     const manifest: unknown = JSON.parse(await readFile(join(consumer, 'node_modules', packageName, 'package.json'), 'utf8'))
     assert.ok(typeof manifest === 'object' && manifest !== null)
