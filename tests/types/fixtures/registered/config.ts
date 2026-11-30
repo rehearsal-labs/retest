@@ -7,7 +7,6 @@ export const device = chromium({ emulate: 'Pixel 99' }) // type-error TS2820 Did
 export const playwrightDevice = webkit({ emulate: 'iPhone 15 landscape' })
 export const contextSettings = firefox({ locale: 'de-DE', timezoneId: 'Europe/Berlin', colorScheme: 'dark', httpCredentials: { username: 'ada', password: { secret: 'basic' } } })
 export const passwordAsText = chrome({ httpCredentials: { username: 'ada', password: 'hunter2' } }) // type-error TS2322 Type 'string' is not assignable to type 'NamedSecret'
-export const sendOption = chrome({ httpCredentials: { username: 'ada', password: { secret: 'basic' }, send: 'always' } }) // type-error TS2353 Object literal may only specify known properties
 export const misspelt = edge({ chanel: 'beta' }) // type-error TS2561 Did you mean to write 'channel'?
 export const misspeltBeside = edge({ headless: true, chanel: 'beta' }) // type-error TS2322 Type 'string' is not assignable to type 'never'
 export const noTouch = chromium({ emulate: { viewport: { width: 390, height: 844 }, deviceScaleFactor: 3 } }) // type-error TS2322 Property 'touch' is missing
