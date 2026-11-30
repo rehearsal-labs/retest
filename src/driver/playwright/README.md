@@ -200,6 +200,10 @@ What a run killed outright can still leave in the temporary folder, which no lau
 - The profile and artifacts folders of a launch Playwright tried again on Linux after glibc's "Inconsistency detected
   by ld.so": the second try makes them after Retest has pointed `tmpdir` back, in the system's temporary folder. Covering
   it would hold every other launch of the process until each browser has started.
+- The socket of a browser shared for raw access (lane D9): an empty socket file, named after its browser, in
+  Playwright's folder for sockets, `pw-<hash of the user>/browser` in the temporary folder, or under XDG_RUNTIME_DIR
+  when that is set. Only this user can open that folder, nothing listens on the socket once its browser is gone, and
+  Playwright names each socket after its own browser, so a later share never meets it.
 
 ### Firefox's own records (R1)
 
