@@ -772,7 +772,7 @@ export function writtenXPath(expression: string): string {
   return xpathStart.test(trimmed) || trimmed.startsWith('..') ? expression : `xpath=${expression}`
 }
 
-const requote: Record<string, string> = { '\\"': '"', "'": "\\'", ' ': '\\u2028', ' ': '\\u2029' }
+const requote: Record<string, string> = { '\\"': '"', "'": "\\'", '\u2028': '\\u2028', '\u2029': '\\u2029' }
 
 /**
  * Writes text as a single-quoted JavaScript string, as a test would write it.
@@ -783,6 +783,6 @@ export function stringLiteral(text: string): string {
   // JSON escapes what a JavaScript string needs, except the quote swap and two characters that end a line.
   const escaped = JSON.stringify(text)
     .slice(1, -1)
-    .replace(/\\"|['  ]/g, (match) => requote[match] ?? match)
+    .replace(/\\"|['\u2028\u2029]/g, (match) => requote[match] ?? match)
   return `'${escaped}'`
 }
