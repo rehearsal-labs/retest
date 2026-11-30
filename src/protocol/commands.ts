@@ -8,7 +8,7 @@ import { describeLocator, emptyStepSchema, locatorRecipeSchema, stringLiteral, t
 import { describeOptionChoice, describeOptionChoices, optionChoiceRecordSchema, type OptionChoiceRecord } from './option-choices.ts'
 import { pageFactsSchema, type PageFacts } from './page-facts.ts'
 import { s, type Schema } from './schema.ts'
-import { screenshotLookSchema, type ScreenshotLook } from './screenshot.ts'
+import { pictureOptionsShape, screenshotLookSchema, type PictureOptions, type ScreenshotLook } from './screenshot.ts'
 import { describeScrollDelta } from './scroll-delta.ts'
 import { secretRefSchema, type SecretRef } from './secret.ts'
 import { shorten } from './text.ts'
@@ -77,7 +77,7 @@ export type PageCommand =
    * it stands against the baseline `name`, counting pixels further apart than `threshold`. `previous` names the look
    * before it in the same check, whose picture this one must match to have settled.
    */
-  | { kind: 'observeScreenshot'; locator?: LocatorRecipe; name: string; threshold?: number; previous?: string; check?: true }
+  | ({ kind: 'observeScreenshot'; locator?: LocatorRecipe; name: string; threshold?: number; previous?: string; check?: true } & PictureOptions)
 
 /** What an `observe` waits for first: a change after the page's `changes` count, or `waitMs`, whichever comes first. */
 export type ObserveAfter = { changes: number; waitMs: number }
@@ -252,6 +252,7 @@ export const pageCommandSchema: Schema<PageCommand> = s.discriminatedUnion('kind
     threshold: s.optional(s.number({ min: 0 })),
     previous: s.optional(s.string()),
     check: s.optional(s.literal(true)),
+    ...pictureOptionsShape,
   }),
 ])
 
@@ -426,12 +427,13 @@ function describeFillValue(value: FillValue): string {
 
 /**
  * Every locator a command names: the one an action or a look acts on, the other element a layout look measures, the
- * element a drag drops on, and the element of each frame either is inside, before it.
+ * element a drag drops on, each element a picture masks, and the element of each frame any is inside, before it.
  *
  * @example commandLocators({ kind: 'observeLayout', locator: save, other: help }) // [save, help]
  */
 export function commandLocators(command: PageCommand): LocatorRecipe[] {
   const own = 'locator' in command && command.locator !== undefined ? [command.locator] : []
-  const named = command.kind === 'observeLayout' && command.other !== undefined ? [...own, command.other] : command.kind === 'dragTo' ? [...own, command.target] : own
+  const masked = command.kind === 'observeScreenshot' ? (command.mask ?? []) : []
+  const named = command.kind === 'observeLayout' && command.other !== undefined ? [...own, command.other] : command.kind === 'dragTo' ? [...own, command.target] : [...own, ...masked]
   return named.flatMap((locator) => [...(locator.frame ?? []), locator])
 }

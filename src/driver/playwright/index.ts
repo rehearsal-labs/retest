@@ -5,6 +5,7 @@ import { loadPlaywright } from './library.ts'
 import { pageOpener } from './page.ts'
 import { registerFilesFinder } from './page-events-files.ts'
 import { registerFieldFinder } from './pictures-fields.ts'
+import { registerMaskFinder } from './pictures-mask.ts'
 import { startBrowser } from './runtime.ts'
 
 // The Playwright driver as the runner, the agent host and the tests start it. Nothing else of the folder is imported
@@ -27,6 +28,7 @@ export async function launchPlaywright(options: PlaywrightLaunch, timeoutMs: num
   // Lane B5's layout measure, and lane D7's read of the field a secret is typed into, for the same reason.
   await registerMeasureEngine()
   await registerFieldFinder()
+  await registerMaskFinder()
   return startBrowser(options, timeoutMs, pageOpener)
 }
 

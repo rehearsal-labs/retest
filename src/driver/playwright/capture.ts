@@ -7,6 +7,7 @@ import type { RecordIdentity } from '../../protocol/identity.ts'
 import type { LayoutBox, LayoutLook } from '../../protocol/layout.ts'
 import type { LocatorRecipe } from '../../protocol/locator.ts'
 import type { PageFacts } from '../../protocol/page-facts.ts'
+import type { ScreenshotTarget } from '../../protocol/screenshot.ts'
 import type { MeasuredPage, MeasuredTarget } from './capture-measure.ts'
 import type { PageSession } from './session.ts'
 import { pageFactsOf } from '../../browser/document-facts.ts'
@@ -16,26 +17,40 @@ import { measureLayout } from '../../browser/layout.ts'
 import { errorMessage } from '../../protocol/failures.ts'
 import { layoutLimits } from '../../protocol/layout.ts'
 import { describeLocator } from '../../protocol/locator.ts'
+import { defaultMaskColor } from '../../protocol/screenshot.ts'
 import { Call } from './call.ts'
 import { measurePage } from './capture-measure.ts'
 import { pageFrameSource } from './capture-frames.ts'
+import { maskBoxes, paintMasks } from './pictures-mask.ts'
 import { connectionEnded, failureFromPlaywright, isBetweenDocuments } from './errors.ts'
 import { noteChanges, waitAfter } from './finders-changes.ts'
 import { changesPart, readAnswer } from './finders-engine.ts'
 import { locate } from './locators.ts'
 
 // Lane B5, pictures and layout: the screenshot, the picture a screenshot check compares, the layout measure, and frame
-// sources for the recorder and for live frames. Pictures are Playwright's own, on Chromium, Firefox and WebKit, at the
-// device scale, with no style put in the page for them: no caret hidden and no animation stopped, so a picture is what
-// the old Chromium driver took and stored baselines still compare. The layout measure and the clip of an element's
-// picture are read in Playwright's utility world, where the page's own scripts cannot change them (capture-measure.ts).
+// sources for the recorder and for live frames. Pictures are Playwright's own, on Chromium, Firefox and WebKit. A
+// screenshot is taken as the page shows it, at the device scale. The picture a screenshot check compares is taken as
+// Playwright's `toHaveScreenshot` takes it (lane D7, C-060): animations stopped, the text caret hidden, at CSS scale,
+// unless the check asks otherwise; an element is scrolled into view first (C-059), and masks are painted over it in
+// Retest's own process (C-061, pictures-mask.ts). The layout measure, the clip of an element's picture and the boxes of
+// its masks are read in Playwright's utility world, where the page's own scripts cannot change them (capture-measure.ts).
 // Nothing here takes a picture on its own: the runner asks for each one through the pixel policy, and no trace, video
 // or action decoration of Playwright's own is ever started.
 
 const retryPauseMs = 20
 
-/** How every picture of this driver is taken: as the page shows it, nothing hidden or stopped for the picture. */
+/** How a screenshot of this driver is taken: as the page shows it, nothing hidden or stopped for the picture. */
 const asShown = { caret: 'initial', animations: 'allow', scale: 'device' } as const
+
+/**
+ * How the picture a screenshot check compares is taken: as the check's options say, and as Playwright's
+ * `toHaveScreenshot` takes it where they say nothing (C-060).
+ *
+ * @example comparedAs({ scale: 'device' }) // { animations: 'disabled', caret: 'hide', scale: 'device' }
+ */
+export function comparedAs(request: PictureRequest): { animations: 'disabled' | 'allow'; caret: 'hide' | 'initial'; scale: 'css' | 'device' } {
+  return { animations: request.animations ?? 'disabled', caret: request.caret ?? 'hide', scale: request.scale ?? 'css' }
+}
 
 /**
  * A PNG of the page's viewport within `timeoutMs`, at the page's device scale. Sends no input. A page that cannot be
@@ -62,9 +77,12 @@ export async function screenshot(session: PageSession, timeoutMs: number): Promi
 
 /**
  * The picture a screenshot check compares, on every engine: the viewport, or the one shown element `request.locator`
- * finds, clipped to its box widened to whole CSS pixels, at the page's own scale. An element must be the one match,
- * shown, and inside the viewport, since a picture of it never scrolls the page; otherwise no picture is taken and
- * `target` says why. The element and the device scale factor are read in Playwright's utility world. Sends no input.
+ * finds, clipped to its box widened to whole CSS pixels, taken as `comparedAs` says, with `request.mask`'s elements
+ * painted over in `request.maskColor`. An element that runs past the viewport is scrolled into view first, as
+ * Playwright's `locator.screenshot` scrolls it, and the picture says so (`scrolled`); one larger than the viewport, or
+ * not the one shown match, gets no picture, and `target` says why. The element, the masks and the device scale factor
+ * are read in Playwright's utility world. Sends no input. The picture's scale is 1 at CSS scale, and the device's at
+ * the device's.
  */
 export async function takePicture(session: PageSession, request: PictureRequest, timeoutMs: number, signal?: AbortSignal): Promise<TakenPicture> {
   const { locator } = request
@@ -77,30 +95,41 @@ export async function takePicture(session: PageSession, request: PictureRequest,
   }
   const lost = session.lost()
   if (lost !== undefined) return { ok: false, failure: connectionEnded(described, false, lost) }
+  const taken = comparedAs(request)
+  const color = request.maskColor ?? defaultMaskColor
   try {
     if (locator === undefined) {
       const read = await readSettled(session, [], false, call)
       if (!read.ok) return read
-      const png = await session.page.screenshot({ type: 'png', ...asShown, timeout: call.deadline.commandTimeoutMs })
-      return { ok: true, png, scale: read.measured.viewport.scale }
+      const masks = await maskBoxes(session, request.mask, call)
+      if (!masks.ok) return masks
+      const png = await session.page.screenshot({ type: 'png', ...taken, timeout: call.deadline.commandTimeoutMs })
+      const viewport = { left: 0, top: 0, right: read.look.viewport.width, bottom: read.look.viewport.height }
+      return { ok: true, png: paintMasks(png, masks.boxes, viewport, color), scale: pictureScale(taken, read.measured.viewport.scale) }
     }
     const located = locate(session.page, locator)
     if (!located.ok) return located
-    const read = await readSettled(session, [located], false, call)
-    if (!read.ok) return read
-    const { look, measured, page } = read
-    const [found] = look.targets
-    const empty = measured.emptySteps[0]
-    const counted = found === undefined ? { count: 0 } : { count: found.count, ...(empty === undefined ? {} : { emptyStep: empty }) }
-    const element = found?.element
-    if (counted.count !== 1 || element === undefined) return { ok: true, target: counted, page }
-    if (!element.shown) return { ok: true, target: { count: 1, refused: 'hidden' }, page }
-    const clip = enclosing(element.box)
-    if (clip.left < 0 || clip.top < 0 || clip.right > look.edge || clip.bottom > look.viewport.height) return { ok: true, target: { count: 1, refused: 'outside' }, page }
+    const first = await elementOf(session, located, call)
+    if (!first.ok || 'target' in first) return first
+    // C-059: an element that runs past the viewport is scrolled into view, as Playwright's locator.screenshot does.
+    let element = first
+    let scrolled = false
+    if (first.outside) {
+      if (first.larger) return { ok: true, target: { count: 1, refused: 'larger' }, page: first.page }
+      await located.locator.scrollIntoViewIfNeeded({ timeout: call.deadline.commandTimeoutMs })
+      scrolled = true
+      const again = await elementOf(session, located, call)
+      if (!again.ok || 'target' in again) return again
+      if (again.outside) return { ok: true, target: { count: 1, refused: again.larger ? 'larger' : 'outside' }, page: again.page }
+      element = again
+    }
+    const { clip, page, scale } = element
+    const masks = await maskBoxes(session, request.mask, call)
+    if (!masks.ok) return masks
     // Playwright's clip of a page's picture is measured from the viewport's top left corner, as the box is.
     const box = { x: clip.left, y: clip.top, width: clip.right - clip.left, height: clip.bottom - clip.top }
-    const png = await session.page.screenshot({ type: 'png', ...asShown, clip: box, timeout: call.deadline.commandTimeoutMs })
-    return { ok: true, png, scale: measured.viewport.scale, clip, page }
+    const png = await session.page.screenshot({ type: 'png', ...taken, clip: box, timeout: call.deadline.commandTimeoutMs })
+    return { ok: true, png: paintMasks(png, masks.boxes, clip, color), scale: pictureScale(taken, scale), clip, page, ...(scrolled ? { scrolled: true } : {}) }
   } catch (error) {
     return { ok: false, failure: failureFromPlaywright(error, { command: described, timeoutMs, inputSent: false, lost: session.lost(), signal: call.signal }) }
   }
@@ -172,6 +201,33 @@ async function readSettled(session: PageSession, targets: readonly MeasuredTarge
       await call.pause(retryPauseMs)
     }
   }
+}
+
+// A picture's pixels for each CSS pixel: one at CSS scale, the device's at the device's.
+function pictureScale(taken: { scale: 'css' | 'device' }, device: number): number {
+  return taken.scale === 'css' ? 1 : device
+}
+
+type Placed = { readonly ok: true; readonly clip: LayoutBox; readonly outside: boolean; readonly larger: boolean; readonly page: PageFacts; readonly scale: number }
+
+type Unplaced = { readonly ok: true; readonly target: ScreenshotTarget; readonly page: PageFacts } | { readonly ok: false; readonly failure: Failure }
+
+// The one shown element a locator finds, its clip, and whether it runs past the viewport or is larger than it; or the
+// look's answer when there is no such element: none, several, or one not shown.
+async function elementOf(session: PageSession, located: MeasuredTarget, call: Call): Promise<Placed | Unplaced> {
+  const read = await readSettled(session, [located], false, call)
+  if (!read.ok) return read
+  const { look, measured, page } = read
+  const [found] = look.targets
+  const empty = measured.emptySteps[0]
+  const counted = found === undefined ? { count: 0 } : { count: found.count, ...(empty === undefined ? {} : { emptyStep: empty }) }
+  const element = found?.element
+  if (counted.count !== 1 || element === undefined) return { ok: true, target: counted, page }
+  if (!element.shown) return { ok: true, target: { count: 1, refused: 'hidden' }, page }
+  const clip = enclosing(element.box)
+  const outside = clip.left < 0 || clip.top < 0 || clip.right > look.edge || clip.bottom > look.viewport.height
+  const larger = clip.right - clip.left > look.edge || clip.bottom - clip.top > look.viewport.height
+  return { ok: true, clip, outside, larger, page, scale: measured.viewport.scale }
 }
 
 // The smallest box of whole pixels around a box, a thousandth of a pixel of rounding forgiven each way.

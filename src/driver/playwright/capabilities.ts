@@ -22,7 +22,7 @@ const everyEngine: readonly Capability[] = [
   'routes', 'consoleRecords', 'networkRecords',
   'emulation', 'touch', 'savedState',
   'secretFill', 'secretFieldMask', 'keyGuard',
-  'elementPicture', 'liveFrames', 'layout', 'elementIdentity',
+  'elementPicture', 'maskedPicture', 'stillPicture', 'cssScalePicture', 'liveFrames', 'layout', 'elementIdentity',
 ]
 
 // Each engine and system's declaration, made once.

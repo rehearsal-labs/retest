@@ -50,7 +50,7 @@ import { rawNotDeclared, rawTestSecret } from '../protocol/raw-access.ts'
 import { describeLocator, locatorProblem, locatorSteps } from '../protocol/locator.ts'
 import { observedRecord } from '../protocol/observation-record.ts'
 import { selectCommandProblem } from '../protocol/option-choices.ts'
-import { screenshotRequestProblem } from '../protocol/screenshot.ts'
+import { pictureOptionsOf, screenshotRequestProblem } from '../protocol/screenshot.ts'
 import { scrollProblem } from '../protocol/scroll-delta.ts'
 import { describeExit } from '../shared/process-exit.ts'
 import { awaitDocument, inWholeTime, lookBeforeAction } from './before-action.ts'
@@ -870,7 +870,7 @@ export class RunningTest {
     const sessionId = formatSessionId(this.#options.attemptId, app)
     const page = commandPage(entry, result, this.#documents.get(app))
     const { locator, name, threshold } = command
-    const request = { ...(locator === undefined ? {} : { locator }), name, ...(threshold === undefined ? {} : { threshold }) }
+    const request = { ...(locator === undefined ? {} : { locator }), name, ...(threshold === undefined ? {} : { threshold }), ...pictureOptionsOf(command) }
     const observationId = this.#observations.serve({ app, sessionId, picture: request, screenshot: result.observation, ...page })
     const picture = this.#pictures.get(id)
     this.#pictures.delete(id)

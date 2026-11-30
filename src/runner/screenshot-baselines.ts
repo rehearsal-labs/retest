@@ -5,7 +5,6 @@ import type { EventBody } from '../protocol/events.ts'
 import type { Failure, SourceLocation } from '../protocol/failures.ts'
 import type { CaptureSourceName, RecordIdentity } from '../protocol/identity.ts'
 import type { LayoutBox } from '../protocol/layout.ts'
-import type { LocatorRecipe } from '../protocol/locator.ts'
 import type { PageFacts } from '../protocol/page-facts.ts'
 import type { Attachment, BaselineComparison, ScreenshotCheckRecord, ScreenshotLook } from '../protocol/screenshot.ts'
 import type { PngPicture, RgbaImage } from '../shared/png.ts'
@@ -18,7 +17,7 @@ import { notSupported, undeclared } from '../driver/capabilities.ts'
 import { monotonicClock } from '../protocol/deadline.ts'
 import { formatSessionId } from '../protocol/evidence.ts'
 import { errorMessage, failure } from '../protocol/failures.ts'
-import { baselineFile, baselineHoldMs, defaultScreenshotThreshold, screenshotCheck, screenshotRequestProblem, settleGapMs } from '../protocol/screenshot.ts'
+import { baselineFile, baselineHoldMs, defaultScreenshotThreshold, pictureOptionsOf, screenshotCheck, screenshotRequestProblem, settleGapMs } from '../protocol/screenshot.ts'
 import { refusedNow, settleWaitMs } from '../media/policy.ts'
 import { comparePixels, differencePicture, samePixels } from '../shared/image-diff.ts'
 import { readPng, writePng } from '../shared/png.ts'
@@ -205,11 +204,12 @@ export class AttemptScreenshots implements ScreenshotAccess {
     const before = this.#withheld(identity, source)
     if (before !== undefined) return { ok: false, refused: true, failure: before }
     const askedAt = monotonicClock()
-    const taken = await takeFrom(page, command.locator, timeoutMs, signal)
+    const taken = await takeFrom(page, command, timeoutMs, signal)
     if (!taken.ok) return taken
     const baseline = this.#baselines.path(this.#testFile, command.name, engine)
     const looked = taken.page === undefined ? {} : { page: taken.page }
     if (!('png' in taken)) return { ok: true, look: { baseline, target: taken.target, settled: false }, ...looked }
+    const scrolled = taken.scrolled === true ? { scrolled: true as const } : {}
     // A picture asked for before a secret's stretch began and back after it may show the secret, so it is asked about
     // again, once a field a secret is in has been read since it was taken (C-063).
     const after = askedUs === undefined ? undefined : await this.#settledDecision(identity, source, { earliestUs: askedUs, arrivedUs: this.#context.pixels?.clock() ?? askedUs }, timeoutMs)
@@ -220,14 +220,14 @@ export class AttemptScreenshots implements ScreenshotAccess {
       decoded = readPng(taken.png)
     } catch (error) {
       // The check cannot be made on a picture that cannot be read, so the look says so and ends the check.
-      return { ok: true, look: { baseline, ...elementTarget, settled: false, unreadable: `The browser's picture of ${app} is not a PNG Retest reads: ${errorMessage(error)}` }, ...looked }
+      return { ok: true, look: { baseline, ...elementTarget, ...scrolled, settled: false, unreadable: `The browser's picture of ${app} is not a PNG Retest reads: ${errorMessage(error)}` }, ...looked }
     }
     const picture: KeptPicture = { png: taken.png, ...(taken.scale === undefined ? {} : { scale: taken.scale }), ...(taken.clip === undefined ? {} : { clip: taken.clip }), decoded, askedAt, sameSince: askedAt }
     const size = { width: decoded.width, height: decoded.height, ...(picture.scale === undefined ? {} : { scale: picture.scale }) }
     const chain = this.#settled(keyOf(app, command), command.previous, picture)
     const comparison = this.#compare({ baseline, decoded, scale: picture.scale, settled: chain.settled, threshold: command.threshold ?? defaultScreenshotThreshold })
     const shown = { ...(chain.first ? { first: true as const } : {}), ...(chain.steady === undefined ? {} : { steady: chain.steady }), ...(comparison === undefined ? {} : { comparison }) }
-    return { ok: true, look: { baseline, ...elementTarget, picture: size, settled: chain.settled, ...shown }, picture, ...looked }
+    return { ok: true, look: { baseline, ...elementTarget, picture: size, ...scrolled, settled: chain.settled, ...shown }, picture, ...looked }
   }
 
   keep({ observationId, app, command, look, picture }: ServedPicture): void {
@@ -364,10 +364,12 @@ function samePicture(before: KeptPicture, picture: KeptPicture): boolean {
   return before.decoded !== undefined && picture.decoded !== undefined && samePixels(before.decoded, picture.decoded)
 }
 
-// A picture through the page's own comparison capture, or, for the viewport of a page without one, its screenshot,
-// whose scale the page does not say.
-async function takeFrom(page: OwnedPage, locator: LocatorRecipe | undefined, timeoutMs: number, signal: AbortSignal): Promise<TakenPicture> {
-  if (page.takePicture !== undefined) return page.takePicture(locator === undefined ? {} : { locator }, timeoutMs, signal)
+// A picture through the page's own comparison capture, taken as the command's options say, or, for the viewport of a
+// page without one, its screenshot, whose scale the page does not say. Options a page's driver did not declare never
+// reach it: the runner refuses them first (commandCapabilities).
+async function takeFrom(page: OwnedPage, command: PictureCommand, timeoutMs: number, signal: AbortSignal): Promise<TakenPicture> {
+  const { locator } = command
+  if (page.takePicture !== undefined) return page.takePicture({ ...(locator === undefined ? {} : { locator }), ...pictureOptionsOf(command) }, timeoutMs, signal)
   try {
     return { ok: true, png: await page.screenshot(timeoutMs) }
   } catch (error) {
@@ -377,7 +379,7 @@ async function takeFrom(page: OwnedPage, locator: LocatorRecipe | undefined, tim
 }
 
 function keyOf(app: string, command: PictureCommand): string {
-  return JSON.stringify([app, command.locator ?? null, command.name, command.threshold ?? null])
+  return JSON.stringify([app, command.locator ?? null, command.name, command.threshold ?? null, pictureOptionsOf(command)])
 }
 
 function readBaseline(file: string, path: string): ReadBaseline {
