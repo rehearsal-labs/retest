@@ -1045,7 +1045,7 @@ test('the wheel turned on the terms scrolls them to their end, which enables Acc
 })
 
 // Opens the scroll page with `options` and scrolls the terms by 60 CSS pixels: says they moved by them, or gives the
-// failure of a page that could not open with those options.
+// failure of a page that could not open with those options, or of a scroll the driver refused by name there.
 async function scrollSixty(t: TestContext, options: Parameters<typeof openPage>[3]): Promise<DeclaredValue> {
   let opened: Awaited<ReturnType<typeof scrollPage>>
   try {
@@ -1054,7 +1054,10 @@ async function scrollSixty(t: TestContext, options: Parameters<typeof openPage>[
     if (error instanceof BrowserError) return { refused: error.failure }
     throw error
   }
-  assertOk(await scroll(opened.page, 'terms', { y: 60 }))
+  const scrolled = await scroll(opened.page, 'terms', { y: 60 })
+  // A wheel the driver refuses by name on such a page sent no wheel, and says so.
+  if (!scrolled.ok && scrolled.failure.class === 'unsupported') return { refused: scrolled.failure }
+  assertOk(scrolled)
   await observeUntil(opened.page, 'terms-scrolled', (seen) => Math.abs(Number(seen.text) - 60) <= 2)
   return 'moved by 60'
 }

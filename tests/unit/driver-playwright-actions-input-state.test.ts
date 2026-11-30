@@ -1,7 +1,7 @@
 import type { InputAction } from '../../src/driver/playwright/input-state.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { lastFailedCheck } from '../../src/driver/playwright/actions-failures.ts'
+import { lastFailedCheck, mobileWheel } from '../../src/driver/playwright/actions-failures.ts'
 import { callLog, inputAfterFailure, readInputState } from '../../src/driver/playwright/input-state.ts'
 
 // How far an action's input got, read from the call log Playwright 1.65.1 attaches to its errors, by the rule probe A2
@@ -102,4 +102,11 @@ test('each check Playwright names in its log is the check Retest names, the last
   for (const [line, check] of cases) assert.equal(lastFailedCheck(['attempting click action', line]), check, line)
   assert.equal(lastFailedCheck(['element is not visible', 'element is not stable']), 'stable')
   assert.equal(lastFailedCheck(['attempting click action', 'performing click action']), undefined)
+})
+
+test("Playwright's WebKit refusing the wheel on a page laid out as a phone is refused by name, in the words of release 1.65.1", () => {
+  const refused = mobileWheel('Mouse wheel is not supported in mobile WebKit', "scroll getByTestId('terms')", true)
+  assert.deepEqual(refused?.details, { capability: 'mobileWheel', driver: 'playwright', engine: 'webkit', inputSent: true })
+  assert.equal(refused?.class, 'unsupported')
+  assert.equal(mobileWheel('Target page, context or browser has been closed', "scroll getByTestId('terms')", true), undefined)
 })

@@ -33,6 +33,25 @@ const checkLines: readonly (readonly [RegExp, Check])[] = [
   [/^element was detached from the DOM, retrying$/, 'attached'],
 ]
 
+// Playwright's WebKit refuses the mouse wheel on a page that emulates a phone's layout, before any input, in the words
+// of release 1.65.1.
+const mobileWheelRefusal = /^Mouse wheel is not supported in mobile WebKit$/
+
+/**
+ * The failure for a wheel Playwright's WebKit refused on a page laid out as a phone, which sent nothing of the wheel, or
+ * undefined for any other error's first line.
+ *
+ * @example mobileWheel('Mouse wheel is not supported in mobile WebKit', "scroll getByTestId('terms')", true)?.class // 'unsupported'
+ */
+export function mobileWheel(said: string, action: string, inputSent: boolean): Failure | undefined {
+  if (!mobileWheelRefusal.test(said)) return undefined
+  return {
+    class: 'unsupported',
+    message: `Could not ${action}: the Playwright driver cannot turn the mouse wheel on WebKit on a page laid out as a phone, which Playwright does not support there. Give this WebKit target a screen with isMobile false, or run it on Chromium.`,
+    details: { capability: 'mobileWheel', driver: 'playwright', engine: 'webkit', inputSent },
+  }
+}
+
 /**
  * The check Playwright's wait last found the element failing, from its call log as plain lines, or undefined when the
  * log names none.

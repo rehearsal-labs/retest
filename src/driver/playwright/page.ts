@@ -6,6 +6,7 @@ import type { PictureRequest, TakenPicture } from '../../browser/screenshot.ts'
 import type { DiagnosticCollection, DiagnosticSink } from '../../diagnostics/observations.ts'
 import type { FrameSource } from '../../media/capture.ts'
 import type { CommandResult } from '../../protocol/commands.ts'
+import type { Failure } from '../../protocol/failures.ts'
 import type { RecordIdentity } from '../../protocol/identity.ts'
 import type { LocatorRecipe } from '../../protocol/locator.ts'
 import type { RouteAnswerRecord, RoutePattern } from '../../protocol/routes.ts'
@@ -126,14 +127,25 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
    */
   async dispatch(command: BrowserCommand, timeoutMs: number, signal?: AbortSignal, commandToken?: number): Promise<DispatchedCommand> {
     const described = describeCommand(command, this.#session.baseUrl)
+    // A navigation whose beforeunload the test dismissed will not happen: Playwright's Firefox and WebKit wait it out to
+    // its time, so it is stopped then, and the page's events say the page stayed (lane B3's `around`).
+    const kept = new AbortController()
+    const leaving = command.kind === 'goto' || command.kind === 'reload' || command.kind === 'goBack' || command.kind === 'goForward'
+    const stayed: Failure = { class: 'not_actionable', message: 'The test dismissed the beforeunload dialog, so the page stayed where it was.' }
+    const stopHearing = leaving ? this.#events.onPageKept(() => kept.abort(stayed)) : undefined
     let call: Call
     try {
-      call = new Call({ timeoutMs, signal, commandToken })
+      call = new Call({ timeoutMs, signal: !leaving ? signal : signal === undefined ? kept.signal : AbortSignal.any([signal, kept.signal]), commandToken })
     } catch (error) {
+      stopHearing?.()
       return { result: { ok: false, failure: { class: 'usage', message: `Could not ${described}: ${errorMessage(error)}` } }, input: 'not_sent' }
     }
-    const result = await this.#events.around({ command, described, call }, () => this.#execute(command, call, described))
-    return { result, input: call.input }
+    try {
+      const result = await this.#events.around({ command, described, call }, () => this.#execute(command, call, described))
+      return { result, input: call.input }
+    } finally {
+      stopHearing?.()
+    }
   }
 
   /** Element identity's keyed read (lane B1, finders.ts). */

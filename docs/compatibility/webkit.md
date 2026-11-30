@@ -30,6 +30,8 @@ Conformance F8.1a asserts `error`, class `unsupported`, at `toBeVisible` on the 
 
 17. **On the Playwright driver, a request the page starts as it leaves is cancelled.** In the shared fixture, an input handler sends a `fetch` without awaiting it and then sets `location.href`. Playwright's WebKit cancels that request as the page leaves, as Firefox does (Firefox item 9), so the server receives none, where Chrome's request arrives. The text reached the page once, and the next document arrives, as on Chrome. Case: `browser-secrets`, "the text reached one request". Await delivery before navigating when the request is required.
 
+18. **On the Playwright driver, a page laid out as a phone takes no mouse wheel.** Playwright's WebKit refuses the wheel on a page that emulates a screen with `isMobile`, before any wheel goes, so a `scroll` there is refused as `unsupported` with `details.capability: 'mobileWheel'`: "Could not scroll getByTestId('terms'): the Playwright driver cannot turn the mouse wheel on WebKit on a page laid out as a phone, which Playwright does not support there. Give this WebKit target a screen with isMobile false, or run it on Chromium." The mouse moved onto the element first, so `inputSent` is true. Cases: `browser-actions`, "a scroll delta is in CSS pixels, also on a phone page…"; `browser-frames`, "a scroll in a frame on a phone page…". Scroll with keys there, or test the wheel on a phone layout on Chromium.
+
 ## Windows
 
 WebKit does not run on Windows in this release, and Retest refuses it there by name rather than trying.

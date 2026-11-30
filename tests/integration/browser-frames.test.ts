@@ -6,6 +6,7 @@ import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { BrowserError } from '../../src/browser/browser-error.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import {
   assertOk,
@@ -29,7 +30,7 @@ import {
   sharedBrowser,
   timed,
 } from './browser-harness.ts'
-import { drivenByPlaywright, protocolOnly } from './engines.ts'
+import { drivenByPlaywright, engineUnderTest, protocolOnly } from './engines.ts'
 
 // Locators inside frames against the frames fixture: an order form in a frame of the page's own origin, a notes frame
 // inside it, a payment form in a frame of another site, which Chrome runs in a process of its own, a receipt frame a
@@ -280,7 +281,9 @@ async function pickInFrame(t: TestContext, page: OwnedPage, button: LocatorRecip
   const unwaited = failureOf(await click(page, button))
   assert.equal(unwaited.class, 'not_actionable')
   assert.match(unwaited.message, /^The page opened a file picker as Retest went to click frame\(.+\)\.getByRole\('button', \{ name: '.+' \}\), and nothing was waiting for one\. Retest closed the picker\.$/)
-  await observeUntil(page, status, (seen) => seen.text === 'Picker closed')
+  // Playwright's Chromium and WebKit tell the page nothing of a picker closed unanswered, where Retest's own Chromium
+  // driver and Playwright's Firefox fire cancel (lane B3's measure, as browser-files holds it).
+  if (!drivenByPlaywright() || engineUnderTest().name === 'firefox') await observeUntil(page, status, (seen) => seen.text === 'Picker closed')
   const arm = files.armFileChooser()
   assertOk(await click(page, button))
   const caught = await within(arm.opened, defaultTimeouts.action, 'the frame opened no file picker')
@@ -306,8 +309,20 @@ test('a scroll in a frame on a phone page zoomed out to fit moves by the CSS pix
   const app = await openApp(t)
   const other = await openApp(t)
   const phone = { emulation: { viewport: { width: 412, height: 915 }, deviceScaleFactor: 2.625, touch: true, isMobile: true } }
+  // On the Playwright driver, Firefox refuses a phone's layout as the page opens, and WebKit turns no wheel on one
+  // (docs/compatibility/firefox.md item 18, webkit.md item 18); each is refused by name.
+  const engine = engineUnderTest().name
+  if (drivenByPlaywright() && engine === 'firefox') {
+    await assert.rejects(openPage(t, browser(), app.url, phone), (error: unknown) => error instanceof BrowserError && error.failure.details?.['capability'] === 'mobileLayout')
+    return
+  }
   const page = await openPage(t, browser(), app.url, phone)
   assertOk(await goto(page, `/frames?payment=${encodeURIComponent(other.url.replace('127.0.0.1', 'localhost'))}`))
-  assertOk(await scroll(page, inFrame(order, byTestId('list')), { y: 60 }))
+  const scrolled = await scroll(page, inFrame(order, byTestId('list')), { y: 60 })
+  if (drivenByPlaywright() && engine === 'webkit') {
+    assert.equal(failureOf(scrolled).details?.['capability'], 'mobileWheel', JSON.stringify(scrolled))
+    return
+  }
+  assertOk(scrolled)
   await observeUntil(page, inFrame(order, byTestId('list-top')), (seen) => Math.abs(Number(seen.text) - 60) <= 2)
 })

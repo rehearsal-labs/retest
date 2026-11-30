@@ -7,6 +7,8 @@ import type { ConformanceDifference, SuiteDifference } from './engine-expectatio
 
 const firefoxPhone = 'Firefox cannot emulate a touch screen, a mobile layout through WebDriver BiDi in the release Retest drives. A Firefox target takes a viewport, and no device.'
 const webKitPhone = "Retest's WebKit driver cannot emulate a mobile layout or a touch screen. Give this WebKit target a viewport, or a screen with isMobile and touch false."
+const firefoxMobileLayout = 'The Playwright driver cannot lay a page out as a phone does on Firefox, which Playwright does not support there. Give this Firefox target a screen with isMobile false, or run it on Chromium or WebKit.'
+const webKitMobileWheel = "Could not scroll getByTestId('terms'): the Playwright driver cannot turn the mouse wheel on WebKit on a page laid out as a phone, which Playwright does not support there. Give this WebKit target a screen with isMobile false, or run it on Chromium."
 const firefoxToggle = 'Firefox cannot verify the native option holding keyboard focus before toggling it. A move can leave that focus unchanged, so Retest refuses multiple-select keyboard input before an unrequested option could be selected. Retest sent no input.'
 const titleWithEscape = '\u009bBell tab \u001b[2J'
 
@@ -141,6 +143,24 @@ export const suiteDifferences: readonly SuiteDifference[] = [
     reason: "Retest's WebKit driver has no mobile layout and no touch screen, so a page asked to emulate a phone is refused as it opens.",
     documented: { item: 6, title: 'No phone or touch screen.' },
     observed: { plain: 'moved by 60', phone: { refused: { class: 'unsupported', message: webKitPhone } } },
+  },
+  {
+    engine: 'firefox',
+    driver: 'playwright',
+    suite: 'browser-actions',
+    case: ['a scroll delta is in CSS pixels, also on a phone page zoomed out to fit, where the wheel still scrolls'],
+    reason: "Playwright's Firefox has no mobile layout, so the Playwright driver refuses a page asked to lay out as a phone as it opens.",
+    documented: { item: 18, title: "On the Playwright driver, a phone's layout is refused." },
+    observed: { plain: 'moved by 60', phone: { refused: { class: 'unsupported', message: firefoxMobileLayout, details: { capability: 'mobileLayout', driver: 'playwright', engine: 'firefox' } } } },
+  },
+  {
+    engine: 'webkit',
+    driver: 'playwright',
+    suite: 'browser-actions',
+    case: ['a scroll delta is in CSS pixels, also on a phone page zoomed out to fit, where the wheel still scrolls'],
+    reason: "Playwright's WebKit turns no mouse wheel on a page laid out as a phone, so the Playwright driver refuses the scroll there by name.",
+    documented: { item: 18, title: 'On the Playwright driver, a page laid out as a phone takes no mouse wheel.' },
+    observed: { plain: 'moved by 60', phone: { refused: { class: 'unsupported', message: webKitMobileWheel, details: { capability: 'mobileWheel', driver: 'playwright', engine: 'webkit', inputSent: true } } } },
   },
   {
     engine: 'firefox',

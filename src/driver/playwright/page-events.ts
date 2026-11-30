@@ -201,6 +201,11 @@ export class PageEvents {
     return this.#dialogs.held?.type
   }
 
+  /** Hears each `beforeunload` dialog the test dismisses, which keeps the page where it was. Returns a stop. */
+  onPageKept(listener: () => void): () => void {
+    return this.#dialogs.onPageKept(listener)
+  }
+
   armDialog(timeoutMs: number, signal?: AbortSignal): DialogArming {
     return this.#dialogs.arm(timeoutMs, signal)
   }
