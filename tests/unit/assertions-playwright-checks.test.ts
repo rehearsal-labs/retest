@@ -242,6 +242,12 @@ describe('C-048, C-049: the matchers send what Retest judges, and refuse what st
       'unsupported',
       `toHaveValues is not in Retest. Check the first chosen value with toHaveValue(), or read them all with page.evaluate() and check them with toEqual(), a check that does not count as a check of the page (R2). ${evaluateRaw}`,
     ],
+    [
+      'toContainClass',
+      (x) => callLoosely(x, 'toContainClass', ['selected']),
+      'unsupported',
+      'toContainClass is not in Retest. Use toHaveClass(/(^|\\s)selected(\\s|$)/), which finds one whole class among the others in the class attribute.',
+    ],
     ['toHaveRole', (x) => callLoosely(x, 'toHaveRole', ['heading']), 'unsupported', 'toHaveRole is not in Retest. Find the element by its role with getByRole() and check it with toBeVisible().'],
     ['useInnerText', (x) => callLoosely(x, 'toHaveText', ['a', { useInnerText: true }]), 'unsupported', `toHaveText(…, { useInnerText }) is not in Retest, which reads the element's text nodes. Leave it out, or read innerText with page.evaluate() and check it with toBe(), a check that does not count as a check of the page (R2). ${evaluateRaw}`],
     ['indeterminate', (x) => callLoosely(x, 'toBeChecked', [{ indeterminate: true }]), 'unsupported', "toBeChecked({ indeterminate }) is not in Retest. Check aria-checked with toHaveAttribute('aria-checked', 'mixed')."],

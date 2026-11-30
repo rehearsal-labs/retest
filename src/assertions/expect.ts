@@ -79,7 +79,7 @@ const misplaced = {
   screenshotNative: 'toHaveScreenshot compares web pages. Retest compares no picture of a native app yet.',
   twice: '.not is written once.',
   webOnly: "This matcher reads a state of a web page's element. A native app's elements have none Retest reads.",
-  toContainClass: 'toContainClass is not in Retest. Use toHaveClass(/\\bselected\\b/), which finds one class in the class attribute.',
+  toContainClass: 'toContainClass is not in Retest. Use toHaveClass(/(^|\\s)selected(\\s|$)/), which finds one whole class among the others in the class attribute.',
   toHaveJSProperty: "toHaveJSProperty is not in Retest, since a page's scripts can set any property. Check an attribute with toHaveAttribute(), or read the property with page.evaluate() and check it with toBe(), a check that does not count as a check of the page (R2). Raw Playwright access has page.evaluate(): give the test { raw: true } and call page.raw().",
   toHaveRole: 'toHaveRole is not in Retest. Find the element by its role with getByRole() and check it with toBeVisible().',
   toHaveAccessibleName: 'toHaveAccessibleName is not in Retest. Find the element by its name with getByRole(role, { name }) and check it with toBeVisible().',
