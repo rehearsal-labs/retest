@@ -8,7 +8,7 @@ import { describeLocator, emptyStepSchema, locatorRecipeSchema, stringLiteral, t
 import { describeOptionChoice, describeOptionChoices, optionChoiceRecordSchema, type OptionChoiceRecord } from './option-choices.ts'
 import { pageFactsSchema, type PageFacts } from './page-facts.ts'
 import { s, type Schema } from './schema.ts'
-import { pictureOptionsShape, screenshotLookSchema, type PictureOptions, type ScreenshotLook } from './screenshot.ts'
+import { screenshotLookSchema, type PictureOptions, type ScreenshotLook } from './screenshot.ts'
 import { describeScrollDelta } from './scroll-delta.ts'
 import { secretRefSchema, type SecretRef } from './secret.ts'
 import { shorten } from './text.ts'
@@ -255,7 +255,12 @@ export const pageCommandSchema: Schema<PageCommand> = s.discriminatedUnion('kind
     threshold: s.optional(s.number({ min: 0 })),
     previous: s.optional(s.string()),
     check: s.optional(s.literal(true)),
-    ...pictureOptionsShape,
+    // Lane D7: how the picture is taken, as `PictureOptions` names it.
+    mask: s.optional(s.array(locatorRecipeSchema)),
+    maskColor: s.optional(s.string()),
+    animations: s.optional(s.enum(['disabled', 'allow'])),
+    caret: s.optional(s.enum(['hide', 'initial'])),
+    scale: s.optional(s.enum(['css', 'device'])),
   }),
 ])
 

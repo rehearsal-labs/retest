@@ -49,8 +49,8 @@ export const maskLimit = 32
 /** The colour a mask is painted in when the test names none: Playwright's. */
 export const defaultMaskColor = '#ff00ff'
 
-/** The picture options' keys as a schema reads them, for the record and for `observeScreenshot`. */
-export const pictureOptionsShape = {
+// The picture options' keys as a schema reads them, for the record. `observeScreenshot`'s schema names the same keys.
+const pictureOptionsShape = {
   mask: s.optional(s.array(locatorRecipeSchema)),
   maskColor: s.optional(s.string()),
   animations: s.optional(s.enum(['disabled', 'allow'])),

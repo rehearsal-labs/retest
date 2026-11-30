@@ -91,6 +91,12 @@ const misplaced = {
   useInnerText: "useInnerText is not in Retest, which reads the element's text nodes. Leave it out, or read innerText with page.evaluate() and check it with toBe(), a check that does not count as a check of the page (R2). Raw Playwright access has page.evaluate(): give the test { raw: true } and call page.raw().",
   indeterminate: "toBeChecked({ indeterminate }) is not in Retest. Check aria-checked with toHaveAttribute('aria-checked', 'mixed').",
   pseudo: "toHaveCSS(…, { pseudo }) is not in Retest, which reads the element's own style. Read the pseudo-element's style with page.evaluate() and check it with toBe(), a check that does not count as a check of the page (R2). Raw Playwright access has page.evaluate(): give the test { raw: true } and call page.raw().",
+  // Lane D7, C-061: Playwright's rarer screenshot options, in the words readScreenshotCall refuses them with.
+  screenshotFullPage: 'toHaveScreenshot({ fullPage }) is not in Retest. Raw Playwright access has page.screenshot({ fullPage }): give the test { raw: true } and call page.raw().',
+  screenshotClip: 'toHaveScreenshot({ clip }) is not in Retest. Raw Playwright access has page.screenshot({ clip }): give the test { raw: true } and call page.raw().',
+  screenshotOmitBackground: 'toHaveScreenshot({ omitBackground }) is not in Retest. Raw Playwright access has page.screenshot({ omitBackground }): give the test { raw: true } and call page.raw().',
+  screenshotStylePath: 'toHaveScreenshot({ stylePath }) is not in Retest. Raw Playwright access has page.screenshot({ style }): give the test { raw: true } and call page.raw().',
+  screenshotSignal: 'toHaveScreenshot({ signal }) is not in Retest. Raw Playwright access has page.screenshot({ signal }): give the test { raw: true } and call page.raw().',
 } as const
 
 type Misplaced = typeof misplaced
@@ -120,7 +126,7 @@ export const asymmetricMatchers: readonly (keyof Asymmetric)[] = Object.freeze(O
 export type AssertionOptions = { readonly timeout?: number | undefined }
 
 /** An option of Playwright's that Retest leaves out: the type check gives the sentence the run gives. */
-type NotInRetest<Option extends 'useInnerText' | 'indeterminate' | 'pseudo'> = RetestTypeError<Misplaced[Option]>
+type NotInRetest<Option extends 'useInnerText' | 'indeterminate' | 'pseudo' | 'screenshotFullPage' | 'screenshotClip' | 'screenshotOmitBackground' | 'screenshotStylePath' | 'screenshotSignal'> = RetestTypeError<Misplaced[Option]>
 
 /**
  * A text matcher's options: `ignoreCase: true` compares in any case, and `false` takes the `i` flag off a `RegExp`.
@@ -177,11 +183,11 @@ export type ScreenshotOptions = {
   readonly animations?: 'disabled' | 'allow' | undefined
   readonly caret?: 'hide' | 'initial' | undefined
   readonly scale?: 'css' | 'device' | undefined
-  readonly fullPage?: NotInRetest<'toHaveScreenshot({ fullPage })'>
-  readonly clip?: NotInRetest<'toHaveScreenshot({ clip })'>
-  readonly omitBackground?: NotInRetest<'toHaveScreenshot({ omitBackground })'>
-  readonly stylePath?: NotInRetest<'toHaveScreenshot({ stylePath })'>
-  readonly signal?: NotInRetest<'toHaveScreenshot({ signal })'>
+  readonly fullPage?: NotInRetest<'screenshotFullPage'>
+  readonly clip?: NotInRetest<'screenshotClip'>
+  readonly omitBackground?: NotInRetest<'screenshotOmitBackground'>
+  readonly stylePath?: NotInRetest<'screenshotStylePath'>
+  readonly signal?: NotInRetest<'screenshotSignal'>
 }
 
 /**
