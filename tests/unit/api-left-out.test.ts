@@ -32,7 +32,8 @@ function thrownBy(work: () => unknown): RetestError {
   return assert.fail('nothing was thrown')
 }
 
-const owners: readonly LeftOutOwner[] = ['page', 'locator', 'context']
+// The objects a test reaches inside a run, whose refusals carry the raw access sentence.
+const owners: readonly Extract<LeftOutOwner, 'page' | 'locator' | 'context'>[] = ['page', 'locator', 'context']
 
 describe('a member Retest leaves out', () => {
   for (const owner of owners) {
