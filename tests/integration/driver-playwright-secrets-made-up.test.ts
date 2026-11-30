@@ -105,12 +105,13 @@ test('a made-up page opened beside the field\'s page, which can reach it by name
   await signIn.getByLabel('Password').fill(secret('password'))
 })
 
-test('a made-up page the field\'s page opened, closed before the secret', async ({ page }) => {
+test('a made-up page the field\'s page opened, gone from its window before the secret', async ({ page }) => {
   await page.context().route('**/helper', { contentType: 'text/html', body: '<!doctype html><title>Helper</title><p>Helper</p>' })
   await page.goto('/with-helper')
   const helper = await page.popup(() => page.getByRole('button', { name: 'Help' }).click())
   await expect(helper.getByText('Helper')).toBeVisible()
-  await helper.close()
+  await helper.goto('/b')
+  await expect(helper.getByText('Server B')).toBeVisible()
   await page.getByLabel('Password').fill(secret('password'))
   await expect(page.getByLabel('Password')).toHaveValue('{{password}}')
 })
@@ -196,8 +197,8 @@ for (const engine of engines) {
       }
       t.diagnostic(`${engine}: the popup a made-up page wrote: ${message}`)
     })
-    await t.test("a made-up page the field's page opened takes nothing once it is closed", () => {
-      const result = testNamed(run, "a made-up page the field's page opened, closed before the secret")
+    await t.test("a made-up page the field's page opened takes nothing once its window shows a real page", () => {
+      const result = testNamed(run, "a made-up page the field's page opened, gone from its window before the secret")
       assert.equal(result.status, 'passed', result.failure?.message)
     })
     await t.test('a real page with a made-up script and a made-up frame of another site takes the secret', () => {
