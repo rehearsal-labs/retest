@@ -11,7 +11,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { mkdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
@@ -619,11 +619,22 @@ export async function assertReleased(retest: RetestProcess, events: readonly Ret
 
 /** The browser profiles a run of Retest made in a folder: its own, and on the Playwright driver Playwright's. */
 export function profilesIn(folder: string): string[] {
-  return readdirSync(folder).filter((name) => name.startsWith(profilePrefix) || (drivenByPlaywright() && playwrightProfile.test(name)))
+  return readdirSync(folder).filter((name) => name.startsWith(profilePrefix) || (drivenByPlaywright() && holdsPlaywrightProfile(join(folder, name))))
 }
 
-// The profile folder Playwright makes for each browser it starts, which is the browser's profile on the Playwright driver.
+// On the Playwright driver a browser's profile is the folder Playwright makes for it, inside the folder of its launch,
+// which is Retest's own (lane B10, D118); the launch's folder stands for the profile.
+const launchFolder = /^retest-browser-\d+-[A-Za-z0-9]{6}$/
 const playwrightProfile = /^playwright_(?:chromium|firefox|webkit)dev_profile-/
+
+function holdsPlaywrightProfile(path: string): boolean {
+  if (!launchFolder.test(basename(path))) return false
+  try {
+    return readdirSync(path).some((name) => playwrightProfile.test(name))
+  } catch {
+    return false
+  }
+}
 
 /** Everything in a folder that Retest names as its own: browser profiles, and any other `retest-` folder or file. */
 export function retestEntriesIn(folder: string): string[] {

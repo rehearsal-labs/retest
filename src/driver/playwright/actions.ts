@@ -286,10 +286,25 @@ type PointerInput = {
 export async function pointerInput(session: PageSession, call: Call, { action, locator, recipe, described }: PointerInput): Promise<Failure | undefined> {
   const own = `${action} ${describeLocator(recipe)}`
   const named = described ?? own
+  const zoomed = action === 'tap' && session.engine === 'webkit' ? await zoomedTap(session, call, named) : undefined
+  if (zoomed !== undefined) return zoomed
   const renamed: readonly (readonly [string, string])[] = named === own ? [] : [[own, named]]
   const sent = await deliver(session, call, { recipe, locator, action }, action, (limits) => (action === 'click' ? locator.click(limits) : action === 'tap' ? locator.tap(limits) : locator.hover(limits)))
   const failure = await sentFailure(session, call, sent, { action: named, located: locator, renamed })
   return failure === undefined ? undefined : coverOverFrame(session, recipe, named, failure)
+}
+
+// Playwright's WebKit touches the screen at the element's place on the page as if it were not zoomed, so on a page zoomed
+// out to fit a phone's screen, as one with no viewport tag is, the touch lands elsewhere and its wait runs out (measured
+// on 1.65.1). Such a tap is refused before any input; a page at its own size takes it.
+async function zoomedTap(session: PageSession, call: Call, action: string): Promise<Failure | undefined> {
+  const view = await readPageView(session, call).catch(() => undefined)
+  if (view === undefined || Math.abs(view.scale - 1) < 0.01) return undefined
+  return notSupported(playwrightCapabilities(session.engine), {
+    capability: 'tap',
+    cannot: `${action} on a page zoomed to ${Math.round(view.scale * 100)}%, where Playwright's WebKit touches the screen at the element's place on the page unzoomed`,
+    instead: 'Give the page a viewport tag with width=device-width, give this WebKit target a screen with isMobile false, or run it on Chromium.',
+  })
 }
 
 // A cover the page puts over a frame is no element of the frame's own document, where Playwright's wait and the read

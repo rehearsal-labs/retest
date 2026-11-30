@@ -31,7 +31,7 @@ import { closedReason, connectionEnded, failureFromPlaywright, isTimeout, naviga
 import { loadPlaywright, playwrightVersion, quietPlaywright } from './library.ts'
 import { contextRefusal } from './runtime-context.ts'
 import { firefoxPreferences, firstSaveWaitMs, firstSessionSave } from './runtime-firefox.ts'
-import { holdsProfile, launchingInto, makeLaunchFolder, removeLaunchFolder, sweepLaunchFolders } from './runtime-folders.ts'
+import { holdsProfile, launchingInto, makeLaunchFolder, removeAtExit, removeLaunchFolder, sweepLaunchFolders } from './runtime-folders.ts'
 import { giveFixedFont, needsFixedFont } from './runtime-fonts.ts'
 import { rawDialogGraceMs, RawShare, sweepSocketFolders } from './raw.ts'
 import { keepBrowserOutput } from './runtime-output.ts'
@@ -147,6 +147,8 @@ export async function startBrowser(options: PlaywrightLaunch, timeoutMs: number,
       ...(options.engine === 'firefox' ? { firefoxUserPrefs: { ...firefoxPreferences } } : {}),
     }
     server = await launchingInto(folder, () => type.launchServer(launch))
+    // A program that exits without Retest's close, which removes the folder, still leaves none of it.
+    removeAtExit(folder)
   } catch (error) {
     const message = launchFailure(named, error, timeoutMs, options)
     note(message)

@@ -27,6 +27,7 @@ import {
   scenario,
   startRun,
 } from './cli-harness.ts'
+import { drivenByPlaywright } from './engines.ts'
 
 test('reporter integrity: test output and page logs never reach the JSONL stream, and the run folder keeps them', async (t) => {
   const app = await openApp(t, { mode: 'noisy' })
@@ -125,9 +126,14 @@ test('report interruption: the profile a killed run left is retained when the ne
   await waitForGroupEnd(started.retest.pid, 5000)
   for (const browser of eventsOf(next.events, 'browser.started')) await waitForGroupEnd(browser.pid, 5000)
   assert.equal(next.exit.code, 0)
-  assert.deepEqual(profilesIn(killed.tmp), retained)
-  // On the Playwright driver the profile is Playwright's folder, not one of Retest's own.
-  assert.deepEqual(retestEntriesIn(killed.tmp), retained.filter((name) => name.startsWith('retest-')), 'the next run leaves exactly the prior killed profile and no new Retest folder')
+  if (drivenByPlaywright()) {
+    // On the Playwright driver the next launch removes the folder of a launch whose process is gone, with the profile in
+    // it (lane B10, D118), and the next run leaves none of its own.
+    assert.deepEqual(retestEntriesIn(killed.tmp), [], 'the next run removed the killed run\'s folder and leaves no Retest folder')
+  } else {
+    assert.deepEqual(profilesIn(killed.tmp), retained)
+    assert.deepEqual(retestEntriesIn(killed.tmp), retained.filter((name) => name.startsWith('retest-')), 'the next run leaves exactly the prior killed profile and no new Retest folder')
+  }
   assert.deepEqual(await processesUsing(killed.tmp), [], 'no process of either run uses the retained temporary folder')
   assert.deepEqual(statesLeftIn(next.output), [], 'the next run leaves no saved sign-in state')
 })

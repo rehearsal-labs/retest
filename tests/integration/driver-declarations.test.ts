@@ -74,9 +74,9 @@ const probes: Readonly<Partial<Record<NamedCapability, (context: Context) => Pro
     assert.equal((await observe(page, 'status')).text, 'clicked')
   },
   tap: async (context) => {
-    // A phone's screen where the driver lays a page out as a phone does, and a touch screen alone where it does not.
-    const phone = expectedDeclaration().capabilities.has('mobileLayout')
-    const touched = await opens(context, { emulation: { ...touchScreen, isMobile: phone } })
+    // A tap needs a touch screen, which the driver declares on every engine; a phone's layout is its own capability, and
+    // on WebKit a page it zooms out to fit takes no tap (webkit.md item 19).
+    const touched = await opens(context, { emulation: touchScreen })
     await ok(run(touched, { kind: 'goto', url: '/' }), 'goto')
     await ok(run(touched, { kind: 'tap', locator: byTestId('button') }), 'tap')
   },
