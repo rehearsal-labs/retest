@@ -8,7 +8,7 @@ import { createServer } from 'node:net'
 import { errorMessage } from '../protocol/failures.ts'
 import { exchange } from './exchange.ts'
 import { takeLock, writeEnding, writeRecord } from './holder-files.ts'
-import { preparePlace, thisSystem } from './place.ts'
+import { currentAddress, listeningAddress, preparePlace, thisSystem } from './place.ts'
 import { longestMessage, readRequest, refusal, writeReply } from './wire.ts'
 
 // The holder's socket. One project has one holder: a starting holder takes the project's lock, asks whoever listens at
@@ -37,14 +37,16 @@ export async function serveHolder(holder: SessionHolder, place: HolderPlace, sys
   if (!lock.ok) return { ok: false, kind: 'failed', message: lock.message }
   try {
     const context = { id: `hello-${randomUUID()}`, retest: holder.facts().retest, config: place.project }
-    const other = await exchange(place.address, context, { call: 'hello', args: {} }, { connectWithinMs: helloWithinMs, answerWithinMs: helloWithinMs })
-    if (other.kind === 'answered' && other.reply.ok) return { ok: false, kind: 'lost' }
+    const current = currentAddress(place, system)
+    const other = current === undefined ? undefined : await exchange(current, context, { call: 'hello', args: {} }, { connectWithinMs: helloWithinMs, answerWithinMs: helloWithinMs })
+    if (other?.kind === 'answered' && other.reply.ok) return { ok: false, kind: 'lost' }
     // Nothing answers: a socket left there is a dead holder's. A named pipe goes with the process that made it.
     if (system.platform !== 'win32') rmSync(place.address, { force: true })
+    const address = listeningAddress(place, system)
     const server = createServer((socket) => serveConnection(holder, socket))
-    const listening = await listen(server, place.address)
-    if (listening !== undefined) return { ok: false, kind: 'failed', message: `The session holder could not listen at ${place.address}: ${listening}` }
-    writeRecord(place, holder.facts())
+    const listening = await listen(server, address)
+    if (listening !== undefined) return { ok: false, kind: 'failed', message: `The session holder could not listen at ${address}: ${listening}` }
+    writeRecord(place, holder.facts(), address)
     rmSync(place.ended, { force: true })
     return { ok: true, closed: closeWhenEnding(holder, server, place) }
   } finally {

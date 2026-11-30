@@ -15,7 +15,7 @@ import { retestVersion } from '../version.ts'
 import { noHolderFailure } from './endings.ts'
 import { exchange } from './exchange.ts'
 import { isAlive, readLastHolder } from './holder-files.ts'
-import { configOf, holderPlace } from './place.ts'
+import { checkPlace, configOf, currentAddress, holderPlace } from './place.ts'
 import { traceOfFolder } from './run-call.ts'
 import { endAnswerSchema, refusal, refusedAs, startingCalls, startVariable } from './wire.ts'
 
@@ -97,6 +97,9 @@ export class SessionClient {
       return { ok: false, failure: refusal('usage', `Retest could not read the config ${this.#options.config}: ${errorMessage(error)}`, 'bad-request') }
     }
     const place = this.#options.place ?? holderPlace(found.project)
+    // Another user who made the holders' folder first could answer every call, or write the files a client reads.
+    const unsafe = checkPlace(place)
+    if (unsafe !== undefined) return { ok: false, failure: unsafe }
     if (call.call === 'run') return this.#runInOwnHolder(place, found.config, call, signal)
     const first = await this.#exchange(place, found.config, call, signal)
     if (first.kind === 'stopped') return stopped()
@@ -152,6 +155,8 @@ export class SessionClient {
       return { ok: false, failure: refusal('usage', `Retest could not read the config ${this.#options.config}: ${errorMessage(error)}`, 'bad-request') }
     }
     const place = this.#options.place ?? holderPlace(found.project)
+    // A folder that is not this user's holds no holder of this user's, so there is nothing to end there.
+    if (checkPlace(place) !== undefined) return { ok: true }
     const ended = await this.#endHolder(place, found.config, this.#options.signal, { why: 'run' })
     return ended.ok ? { ok: true } : ended
   }
@@ -191,9 +196,12 @@ export class SessionClient {
   }
 
   #exchange(place: HolderPlace, config: string, call: SessionCall, signal: AbortSignal | undefined): Promise<Exchanged> {
+    // On Windows the holder's pipe is named in its record; with none, no holder runs.
+    const address = currentAddress(place)
+    if (address === undefined) return Promise.resolve({ kind: 'absent', code: undefined })
     const context: CallContext = { id: `c-${randomUUID()}`, retest: retestVersion, config, ...(this.#starter === undefined ? {} : { starter: this.#starter }) }
     const answerWithinMs = this.#options.answerWithinMs ?? defaultAnswerWithinMs
-    return exchange(place.address, context, call, { connectWithinMs, answerWithinMs, ...(signal === undefined ? {} : { signal }) })
+    return exchange(address, context, call, { connectWithinMs, answerWithinMs, ...(signal === undefined ? {} : { signal }) })
   }
 
   async #start(place: HolderPlace): Promise<HolderStartMessage> {
