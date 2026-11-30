@@ -7,7 +7,7 @@ import type { Frame, Locator, Page, Request } from './library.ts'
 import type { FinderScope, LocatedStep } from './locators.ts'
 import type { PageSession } from './session.ts'
 import { pageFactsOf } from '../../browser/document-facts.ts'
-import { describeFrames, describeStep, everyStep, frameLocator, stringLiteral } from '../../protocol/locator.ts'
+import { describeFrames, describeStep, everyStep, frameLocator, stringLiteral, writtenXPath } from '../../protocol/locator.ts'
 import { Refusal } from './errors.ts'
 import { answerPart, collectPart, newRequest, readAnswer } from './finders-engine.ts'
 import { buildSteps } from './locators.ts'
@@ -60,7 +60,7 @@ export async function enterFrames(page: Page, recipe: LocatorRecipe, call: Call)
   // The address of each frame's document on the way, as the look of the frame inside it read it.
   const documents: string[] = []
   for (const [place, frame] of path.entries()) {
-    const built = buildSteps(scope, frameLocator(frame, recipe))
+    const built = buildSteps(scope, frameLocator(frame, recipe), page)
     const answer = await lookOnce(scope, [{ kept: built.locator, steps: built.steps }], { frameCheck: true }, call)
     if (place === 0) shownPage = pageOfAnswer(answer)
     else documents.push(answer.page.href)
@@ -182,22 +182,25 @@ function notAFrame(frame: string, place: number, element: string): Refusal {
 
 // The words Playwright 1.65.1 and the three engines use for a selector they cannot read: Playwright's own parser, or the
 // browser's when Playwright hands it a part, as Chromium's and Firefox's "is not a valid selector" and WebKit's
-// SyntaxError, "The string did not match the expected pattern".
-const unreadableWords = /SyntaxError|is not a valid selector|while parsing css selector|Error while parsing selector|Unexpected token/
+// SyntaxError, "The string did not match the expected pattern". An XPath the browser cannot read is a SyntaxError on
+// all three, and Chromium says it "is not a valid XPath expression".
+const unreadableWords = /SyntaxError|is not a valid selector|is not a valid XPath expression|while parsing css selector|Error while parsing selector|Unexpected token/
+
+type SelectorStep = Extract<LocatorStep, { by: 'css' | 'xpath' }>
 
 /**
- * The refusal of a look whose CSS the page cannot read, naming the first CSS step it cannot, or undefined when `error`
- * is about something else. Each CSS step of the recipes is tried alone, in the page, to find the one; the selector is
- * the test's own, so it is quoted.
+ * The refusal of a look whose CSS or XPath the page cannot read, naming the first such step it cannot, or undefined when
+ * `error` is about something else. Each CSS and XPath step of the recipes, those of the locators they hold included, is
+ * tried alone, in the page, to find the one; the selector is the test's own, so it is quoted.
  */
 export async function unreadableSelector(page: Page, recipes: readonly LocatorRecipe[], error: unknown, call: Call): Promise<Refusal | undefined> {
   if (!unreadableWords.test(firstLine(error))) return undefined
-  const steps = recipes.flatMap((recipe) => everyStep(recipe).flatMap((step) => (step.by === 'css' ? [{ step, recipe }] : [])))
+  const steps = recipes.flatMap((recipe) => everyStep(recipe).flatMap((step) => (step.by === 'css' || step.by === 'xpath' ? [{ step, recipe }] : [])))
   const [first] = steps
   if (first === undefined) return undefined
   for (const candidate of steps) {
     try {
-      await call.within(page.locator(candidate.step.selector).count())
+      await call.within(page.locator(selectorOf(candidate.step)).count())
     } catch (tried) {
       if (unreadableWords.test(firstLine(tried))) return unreadable(candidate.step, candidate.recipe)
     }
@@ -205,11 +208,18 @@ export async function unreadableSelector(page: Page, recipes: readonly LocatorRe
   return unreadable(first.step, first.recipe)
 }
 
-function unreadable(step: Extract<LocatorStep, { by: 'css' }>, recipe: LocatorRecipe): Refusal {
+function selectorOf(step: SelectorStep): string {
+  return step.by === 'xpath' ? `xpath=${step.selector}` : step.selector
+}
+
+function unreadable(step: SelectorStep, recipe: LocatorRecipe): Refusal {
   const selector = describeStep(step, recipe.dialect)
-  return new Refusal('A CSS selector the page cannot read', ({ command }): Failure => ({
+  const kind = step.by === 'xpath' ? 'XPath' : 'CSS selector'
+  const written = step.by === 'xpath' ? writtenXPath(step.selector) : step.selector
+  const valid = step.by === 'xpath' ? 'is not a valid XPath expression' : 'is not a valid selector'
+  return new Refusal(`A ${kind} the page cannot read`, ({ command }): Failure => ({
     class: 'usage',
-    message: `Could not ${command}: the page cannot read the CSS selector in ${selector}. ${stringLiteral(step.selector)} is not a valid selector.`,
+    message: `Could not ${command}: the page cannot read the ${kind} in ${selector}. ${stringLiteral(written)} ${valid}.`,
     details: { selector },
   }))
 }

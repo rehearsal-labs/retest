@@ -2,7 +2,7 @@ import type { WorldArgument, WorldArguments, WorldScope } from './isolated-world
 import type { Deadline } from '../protocol/deadline.ts'
 import type { LocatorPick, LocatorRecipe, LocatorStep, TextMatch } from '../protocol/locator.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { locatorSteps } from '../protocol/locator.ts'
+import { describeStep, locatorSteps } from '../protocol/locator.ts'
 import { chromeRolesFor, elementsByRole, labelledRoles, type RoleQuery } from './accessibility.ts'
 import { shadowCandidates, type ShadowCandidates } from './shadow-candidates.ts'
 
@@ -124,8 +124,12 @@ function pageStep(step: Exclude<LocatorStep, RoleStep>): PageStep {
       return { by: 'testId', value: step.value, pick }
     case 'css':
       return { by: 'css', selector: step.selector, pick }
-    default:
+    case 'text':
+    case 'placeholder':
       return { by: step.by, text: step.text, exact: step.exact ?? true, pick }
+    default:
+      // The runner and agent sessions refuse each newer form by name before it reaches these drivers (locatorFormUndeclared).
+      throw new Error(`Retest's own drivers do not find by ${describeStep(step)}.`)
   }
 }
 
