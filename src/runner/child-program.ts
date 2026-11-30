@@ -64,6 +64,10 @@ function receive(message: ParentMessage): void {
       return current?.resolveFiles(message.id, message.answer)
     case 'route-result':
       return current?.resolveRoute(message.id, message.answer)
+    case 'read-result':
+      return current?.resolveRead(message.id, message.answer)
+    case 'page-address':
+      return current?.notePageAddress(message.app, message.url)
     case 'abort':
       return current?.abort()
     case 'close':
@@ -102,7 +106,7 @@ function explained(problem: Failure): Failure {
   return explanation === undefined ? problem : { ...problem, message: withSentence(problem.message, explanation) }
 }
 
-async function run({ testId, attemptId, timeouts, apps }: RunMessage): Promise<void> {
+async function run({ testId, attemptId, timeouts, apps, addresses }: RunMessage): Promise<void> {
   const found = findTest(testId)
   if (found === undefined) {
     const unknown = failure('test_error', `This file has no test with the id ${JSON.stringify(testId)}.`)
@@ -118,6 +122,7 @@ async function run({ testId, attemptId, timeouts, apps }: RunMessage): Promise<v
     apps,
     send,
     nextCommandId: () => ++lastCommandId,
+    ...(addresses === undefined ? {} : { addresses }),
   })
   current = testRun
   const verdict = await testRun.execute(found.test)

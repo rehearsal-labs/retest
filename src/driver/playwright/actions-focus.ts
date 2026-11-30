@@ -1,0 +1,54 @@
+import type { AddedCommand } from '../../browser/contract.ts'
+import type { CommandResult } from '../../protocol/commands.ts'
+import type { Failure } from '../../protocol/failures.ts'
+import type { Call } from './call.ts'
+import type { PageSession } from './session.ts'
+import { describeLocator } from '../../protocol/locator.ts'
+import { awaitReady, findOne, thrownFailure } from './actions.ts'
+
+// Lane D6 (C-070, C-070b): the keyboard focus moved onto an element and taken off it, and an element scrolled into view.
+//
+// R7, real-input: the focus goes only where a person could put it. Before it moves, the element must be visible,
+// enabled and not covered at its centre, read in Playwright's own world (actions-world.ts) until the time runs out, as a
+// key's element is; then one more read there checks all of it again and moves the focus in the same task, so no script
+// of the page runs between the check and the focus, and reads that the element kept it. A hidden or disabled element
+// fails `not_actionable` once the time is up, and so does an element that cannot take the focus, where Playwright's
+// `focus()` passes and nothing moved. Nothing here clicks or types, so the guard on input takes no part.
+//
+// `blur()` takes the focus off the element in Playwright's own world, as Playwright's does: it gives the focus to no
+// other element. `scrollIntoViewIfNeeded()` is Playwright's own, which waits for the element and scrolls through the
+// browser, inside the time the runner gives.
+
+/** The commands of this file, as `executeAdded` hands them over. */
+export type FocusCommand = Extract<AddedCommand, { kind: 'focus' | 'blur' | 'scrollIntoView' }>
+
+/** Runs `focus`, `blur` or `scrollIntoView` on the one element the command's locator finds, within the call's time. */
+export async function focusCommand(session: PageSession, command: FocusCommand, call: Call): Promise<CommandResult> {
+  const verb = command.kind === 'scrollIntoView' ? 'scroll into view' : command.kind
+  const action = `${verb} ${describeLocator(command.locator)}`
+  const found = await findOne(session, command.locator, verb, call)
+  if (!found.ok) return found
+  if (command.kind === 'focus') {
+    const reachable = await awaitReady(session, found.locator, action, { enabled: true, editable: false, hit: true, focus: false }, call)
+    if (!reachable.ok) return { ok: false, failure: underR7(reachable.failure) }
+  }
+  try {
+    const failure = await call.handOver(async (limits) => {
+      if (command.kind === 'focus') {
+        const moved = await awaitReady(session, found.locator, action, { enabled: true, editable: false, hit: true, focus: true }, call)
+        return moved.ok ? undefined : underR7(moved.failure)
+      }
+      if (command.kind === 'blur') await found.locator.blur(limits)
+      else await found.locator.scrollIntoViewIfNeeded(limits)
+      return undefined
+    })
+    return failure === undefined ? { ok: true, kind: command.kind, page: found.page } : { ok: false, failure }
+  } catch (error) {
+    return { ok: false, failure: await thrownFailure(session, call, error, action, found.locator) }
+  }
+}
+
+// A focus refused for an element a person could not reach names R7 in its details, as a key's refusal does.
+function underR7(failure: Failure): Failure {
+  return { ...failure, details: { ...failure.details, rule: 'R7' } }
+}

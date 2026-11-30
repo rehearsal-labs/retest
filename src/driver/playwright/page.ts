@@ -1,5 +1,5 @@
 import type { DriverDeclaration } from '../capabilities.ts'
-import type { BrowserCommand, DispatchedCommand, ElementIdentity, FilesCapability, KeyedReading, PageNavigation, PageReading, RequestResult, SessionIdentity, SessionOwner, TextQuery, WebSession } from '../../browser/contract.ts'
+import type { AddedCommand, BrowserCommand, DispatchedCommand, ElementIdentity, ResolvedFill, FilesCapability, KeyedReading, PageNavigation, PageReading, RequestResult, SessionIdentity, SessionOwner, TextQuery, WebSession } from '../../browser/contract.ts'
 import type { DialogArming, DialogReply, UnwaitedDialog } from '../../browser/dialogs.ts'
 import type { PopupArming, PopupWaitOptions } from '../../browser/popups.ts'
 import type { RouteRefusal, RouteRemoval } from '../../browser/routes.ts'
@@ -24,6 +24,7 @@ import { secretPlaceholder } from '../../protocol/secret.ts'
 import { shorten } from '../../protocol/text.ts'
 import { check, click, fill, hover, tap } from './actions.ts'
 import { dragTo } from './actions-drag.ts'
+import { focusCommand } from './actions-focus.ts'
 import { setInputFiles } from './actions-files.ts'
 import { press, select } from './actions-keys.ts'
 import { scroll } from './actions-scroll.ts'
@@ -34,11 +35,13 @@ import { frameSource, observeLayout, screenshot, takePicture } from './capture.t
 import { connectionEnded, failureFromPlaywright } from './errors.ts'
 import { dispatchPinned } from './finders-identity.ts'
 import { observe, observePage, readElements } from './finders.ts'
+import { markSecretField } from './finders-reads.ts'
 import { installGuard } from './guard.ts'
 import { addRoute, addRouteIn, collectDiagnostics, followProxy, madeUpDocumentOf, networkContextOptions, networkRefusal, onRouteRefused, removeRoute, removeRoutesIn, throughProxy } from './network.ts'
 import { contextEvents, eventContextOptions, PageEvents } from './page-events.ts'
 import { browserWindows } from './page-events-windows.ts'
 import { captureState, contextOptionsFor, disposePage, goto, history, NavigationTracker, PageLoss, readPage, runtimeRefusal } from './runtime.ts'
+import { waitForLoadState } from './runtime-load-states.ts'
 import { fillSecret, isSecretFill } from './secrets.ts'
 
 // The thin page class: one page of the Playwright driver, as the runner holds it, composed of the lanes. It routes
@@ -127,6 +130,11 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
     return this.#navigation.url
   }
 
+  /** Lane D6: the main frame's whole address, as Playwright's `page.url()` gives it, which the test's `page.url()` reads (C-066). */
+  get address(): string {
+    return this.#session.page.url()
+  }
+
   get files(): FilesCapability {
     return this.#events.files
   }
@@ -147,8 +155,25 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
     } catch (error) {
       return { result: { ok: false, failure: { class: 'usage', message: `Could not ${described}: ${errorMessage(error)}` } }, input: 'not_sent' }
     }
-    const result = await this.#events.around({ command, described, call }, () => this.#execute(command, call, described))
+    const result = await this.#events.around({ command, described, call }, () => this.#execute(() => this.#run(command, call), call, described))
     return { result, input: call.input }
+  }
+
+  /**
+   * Lane D6: a command added in step 2, run as every command is, within `timeoutMs`: `focus`, `blur` and
+   * `scrollIntoView` (actions-focus.ts), and the wait for a load state (runtime-load-states.ts).
+   */
+  async executeAdded(command: AddedCommand, timeoutMs: number, signal?: AbortSignal, commandToken?: number): Promise<CommandResult> {
+    const described = describeAdded(command)
+    let call: Call
+    try {
+      call = new Call({ timeoutMs, signal, commandToken })
+    } catch (error) {
+      return { ok: false, failure: { class: 'usage', message: `Could not ${described}: ${errorMessage(error)}` } }
+    }
+    const session = this.#session
+    const run = (): Promise<CommandResult> => (command.kind === 'observeLoadState' ? waitForLoadState(session, command, call) : focusCommand(session, command, call))
+    return this.#events.around({ command: wrappedAs(command), described, call }, () => this.#execute(run, call, described))
   }
 
   /** Element identity's keyed read (lane B1, finders.ts). */
@@ -264,6 +289,13 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
     return this.#disposing
   }
 
+  // Lane D6: the field a secret went into is noted in its document's look engine, so no read gives it to the test (R1).
+  async #fillSecret(command: ResolvedFill, call: Call): Promise<CommandResult> {
+    const result = await fillSecret(this.#session, command, call)
+    if (result.ok) await markSecretField(this.#session, command)
+    return result
+  }
+
   async #dispose(timeoutMs: number): Promise<void> {
     this.#loss.closing()
     const deadline = new Deadline(timeoutMs)
@@ -277,7 +309,7 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
     }
   }
 
-  async #execute(command: BrowserCommand, call: Call, described: string): Promise<CommandResult> {
+  async #execute(run: () => Promise<CommandResult> | CommandResult, call: Call, described: string): Promise<CommandResult> {
     const timeoutMs = call.deadline.budgetMs
     try {
       await call.within(this.#guarded)
@@ -285,7 +317,7 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
       call.signal?.throwIfAborted()
       const lost = this.#loss.reason
       if (lost !== undefined) return { ok: false, failure: connectionEnded(described, false, lost) }
-      const result = await this.#run(command, call)
+      const result = await run()
       if (!result.ok && result.failure.class === 'timeout') await call.outlast()
       return result
     } catch (error) {
@@ -299,11 +331,11 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
     const session = this.#session
     switch (command.kind) {
       case 'goto':
-        return goto(session, command.url, call).then((result) => throughProxy(session, result))
+        return goto(session, command, call).then((result) => throughProxy(session, result))
       case 'reload':
       case 'goBack':
       case 'goForward':
-        return history(session, command.kind, call)
+        return history(session, command, call)
       case 'observe':
         return observe(session, command, call)
       case 'observePage':
@@ -313,7 +345,7 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
       case 'click':
         return click(session, command, call)
       case 'fill':
-        return isSecretFill(command) ? fillSecret(session, command, call) : fill(session, command, call)
+        return isSecretFill(command) ? this.#fillSecret(command, call) : fill(session, command, call)
       case 'tap':
         return tap(session, command, call)
       case 'hover':
@@ -337,6 +369,30 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
         return this.#events.closePage(call)
     }
   }
+}
+
+/**
+ * Lane D6: an added command as failures name it: "focus getByTestId('title')", "wait for the page's load state".
+ *
+ * @example describeAdded({ kind: 'blur', locator: { by: 'testId', value: 'title' } }) // "blur getByTestId('title')"
+ */
+export function describeAdded(command: AddedCommand): string {
+  switch (command.kind) {
+    case 'focus':
+    case 'blur':
+      return `${command.kind} ${describeLocator(command.locator)}`
+    case 'scrollIntoView':
+      return `scroll ${describeLocator(command.locator)} into view`
+    case 'observeLoadState':
+      return `wait for the page's ${JSON.stringify(command.state)} state`
+  }
+}
+
+// The page's events read only whether a command acts and whether its input is a gesture: moving the focus or scrolling
+// an element into view acts as a hover does, with no gesture, and a wait for a load state only looks, as a look at the
+// page does.
+function wrappedAs(command: AddedCommand): BrowserCommand {
+  return command.kind === 'observeLoadState' ? { kind: 'observePage' } : { kind: 'hover', locator: command.locator }
 }
 
 /**

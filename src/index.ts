@@ -47,6 +47,9 @@ export type {
   UnrouteAllOptions,
   WaitedEvent,
 } from './api/page.ts'
+export type { GotoOptions, HistoryOptions, ReadOptions, WaitForOptions, WaitForURLOptions } from './api/reads.ts'
+export type { ElementBox } from './protocol/look-facts.ts'
+export type { ElementState, LoadState, PageLoadState } from './protocol/reads.ts'
 export { secret } from './api/secret.ts'
 export type { Secret } from './api/secret.ts'
 export { test } from './api/test.ts'

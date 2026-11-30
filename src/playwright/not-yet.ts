@@ -11,9 +11,6 @@ const rowNameHint =
 
 // What to use where Playwright has a member Retest leaves out on purpose, or has under another name.
 const hints: Readonly<Record<string, string>> = {
-  'page.waitForTimeout': 'Wait for what the page shows instead, with an assertion such as toBeVisible().',
-  'page.waitForURL': 'Check the address with expect(page).toHaveURL(), which looks again until it passes.',
-  'page.url': 'Playwright reads it at once, and Retest has to ask the page. Check it with expect(page).toHaveURL().',
   'locator.filter': 'Find inside a locator with getByRole, getByText or locator(), or keep one match with first(), last() or nth().',
   'locator.type': 'Use fill().',
   'locator.pressSequentially': 'Use fill().',
@@ -31,7 +28,7 @@ const hints: Readonly<Record<string, string>> = {
 // paths, refused rather than mistaken for it; Retest's own waits for a file picker or a download, which Playwright has
 // as events; the page's listeners, which Retest refuses by name; and the page's context, which Retest's own API has only
 // for its routes.
-const refused: ReadonlySet<string> = new Set(['page.url', 'locator.setInputFiles', 'page.fileChooser', 'page.download', 'page.on', 'page.once', 'page.off', 'page.context'])
+const refused: ReadonlySet<string> = new Set(['locator.setInputFiles', 'page.fileChooser', 'page.download', 'page.on', 'page.once', 'page.off', 'page.context'])
 
 /** Where a member takes Playwright's options, which of them Retest takes, and how messages write the call. */
 type OptionsAt = { readonly index: number; readonly keys: readonly string[]; readonly call: string }
@@ -49,10 +46,10 @@ const finders: Readonly<Record<string, OptionsAt>> = {
 const optionsOf: Readonly<Record<string, Readonly<Record<string, OptionsAt>>>> = {
   page: {
     ...finders,
-    goto: { index: 1, keys: timeout, call: 'goto(url, options)' },
-    reload: { index: 0, keys: timeout, call: 'reload(options)' },
-    goBack: { index: 0, keys: timeout, call: 'goBack(options)' },
-    goForward: { index: 0, keys: timeout, call: 'goForward(options)' },
+    goto: { index: 1, keys: [...timeout, 'waitUntil', 'referer'], call: 'goto(url, options)' },
+    reload: { index: 0, keys: [...timeout, 'waitUntil'], call: 'reload(options)' },
+    goBack: { index: 0, keys: [...timeout, 'waitUntil'], call: 'goBack(options)' },
+    goForward: { index: 0, keys: [...timeout, 'waitUntil'], call: 'goForward(options)' },
     title: { index: 0, keys: [], call: 'title(options)' },
   },
   locator: {

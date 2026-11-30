@@ -1,8 +1,9 @@
-import type { NewPageOptions, PageNavigation, PageReading, ProxyOptions, TextQuery, WebEngine, WebRuntime, WebRuntimeIdentity, WebSession } from '../../browser/contract.ts'
+import type { NewPageOptions, PageNavigation, PageReading, ProxyOptions, ResolvedGoto, TextQuery, WebEngine, WebRuntime, WebRuntimeIdentity, WebSession } from '../../browser/contract.ts'
 import type { DriverDeclaration } from '../capabilities.ts'
 import type { CommandResult } from '../../protocol/commands.ts'
 import type { Failure } from '../../protocol/failures.ts'
 import type { NavigationCause, PageFacts } from '../../protocol/page-facts.ts'
+import type { LoadState } from '../../protocol/reads.ts'
 import type { PlaywrightLaunch } from '../choice.ts'
 import type { Browser, BrowserContext, BrowserContextOptions, BrowserServer, BrowserType, Frame, Page, Request, Response } from './library.ts'
 import type { ContextEvents } from './page-events.ts'
@@ -472,7 +473,7 @@ type Working = { readonly commandToken: number | undefined; claimed: boolean; re
 
 // A navigation request of the main frame: what started it, the goto, reload or move through history it is the
 // navigation of, whether an answer came, whether the browser finished or gave it up, and whether its document committed.
-type PendingRequest = { readonly url: string; readonly start: NavigationStart; readonly work: Working | undefined; answered: boolean; ended: boolean; committed: boolean }
+type PendingRequest = { readonly url: string; readonly start: NavigationStart; readonly work: Working | undefined; answered: boolean; ended: boolean; committed: boolean; status?: number }
 
 // The title of the latest new document, until it settles.
 type PendingTitle = { readonly commit: number; settled: boolean; readonly settle: (title: string | undefined) => void; readonly timer: NodeJS.Timeout }
@@ -515,7 +516,10 @@ export class NavigationTracker implements NavigationState {
     }
     const answered = (response: Response): void => {
       const pending = this.#requests.get(response.request())
-      if (pending !== undefined) pending.answered = true
+      if (pending === undefined) return
+      pending.answered = true
+      // Lane D6: the status of the answer the document comes from, which its navigation's event records (C-065).
+      pending.status = response.status()
     }
     const navigated = (frame: Frame): void => this.#committed(frame)
     const loaded = (): void => void this.#readTitleWhenSettled(this.#title)
@@ -624,11 +628,12 @@ export class NavigationTracker implements NavigationState {
       this.#forgetUpTo(request)
       this.#title?.settle(undefined)
       const start = request?.start ?? this.#unannounced()
-      this.#navigations.emit({ url: originAndPath(url), title: this.#newTitle(), document: 'new', ...start })
+      const status = request?.status === undefined ? {} : { status: request.status }
+      this.#navigations.emit({ url: originAndPath(url), title: this.#newTitle(), document: 'new', ...start, address: url.href, ...status })
       return
     }
     if (originAndPath(previous) === originAndPath(url)) return
-    this.#navigations.emit({ url: originAndPath(url), title: this.#currentTitle(), document: 'same', ...this.#withinDocument() })
+    this.#navigations.emit({ url: originAndPath(url), title: this.#currentTitle(), document: 'same', ...this.#withinDocument(), address: url.href })
   }
 
   // The navigation request whose address the frame committed, the latest first; an error page or a blank one that the
@@ -703,16 +708,18 @@ export class NavigationTracker implements NavigationState {
 
 /**
  * `goto`: opens an address in the main frame and waits for the `load` event of the document it brings, or of a
- * document that replaced it before it loaded, as a client-side redirect does. A move to a fragment of the current
- * document is complete once the browser reports it. An address the browser gets an answer for and opens no document
- * for, as an answer with no content or a download, fails at once, naming it and the page that stayed.
+ * document that replaced it before it loaded, as a client-side redirect does, or for the load state the test named
+ * (C-065), and sends the `Referer` the test gave. A move to a fragment of the current document is complete once the
+ * browser reports it. An address the browser gets an answer for and opens no document for, as an answer with no
+ * content or a download, fails at once, naming it and the page that stayed.
  */
-export async function goto(session: PageSession, url: string, call: Call): Promise<CommandResult> {
-  const target = resolveTarget(url, session.baseUrl)
+export async function goto(session: PageSession, command: ResolvedGoto, call: Call): Promise<CommandResult> {
+  const target = resolveTarget(command.url, session.baseUrl)
   if (!target.ok) return target
   const shown = originAndPath(target.url)
+  const options = { waitUntil: command.waitUntil ?? 'load', ...(command.referer === undefined ? {} : { referer: command.referer }) }
   try {
-    await session.navigation.opened(call.commandToken, () => call.handOver((limits) => session.page.goto(target.url.href, { ...limits, waitUntil: 'load' })))
+    await session.navigation.opened(call.commandToken, () => call.handOver((limits) => session.page.goto(target.url.href, { ...limits, ...options })))
   } catch (error) {
     return { ok: false, failure: await navigationFailure(session, error, 'open', shown, call) }
   }
@@ -722,15 +729,18 @@ export async function goto(session: PageSession, url: string, call: Call): Promi
 
 /**
  * `reload`, `goBack` and `goForward`: the test's own navigations, as a goto is, each waiting for the `load` event of the
- * document it opens. A move through history with no entry that way fails and sends nothing. A navigation the browser
- * gives up without opening a document, as for an answer with no content or a download, fails at once, naming the
- * address it asked for and the page that stayed.
+ * document it opens, or for the load state the test named (C-065). A move through history with no entry that way goes
+ * nowhere and passes, as Playwright's does, and its answer says it stayed. A navigation the browser gives up without
+ * opening a document, as for an answer with no content or a download, fails at once, naming the address it asked for and
+ * the page that stayed.
  */
-export async function history(session: PageSession, kind: 'reload' | 'goBack' | 'goForward', call: Call): Promise<CommandResult> {
+export async function history(session: PageSession, command: { readonly kind: 'reload' | 'goBack' | 'goForward'; readonly waitUntil?: LoadState }, call: Call): Promise<CommandResult> {
+  const { kind } = command
   const before = session.page.url()
   const shown = session.navigation.url ?? 'the page'
   const verb = kind === 'reload' ? 'reload' : kind === 'goBack' ? 'go back to' : 'go forward to'
-  const options = (limits: { readonly timeout: number; readonly signal?: AbortSignal }) => ({ ...limits, waitUntil: 'load' as const })
+  const waitUntil = command.waitUntil ?? 'load'
+  const options = (limits: { readonly timeout: number; readonly signal?: AbortSignal }) => ({ ...limits, waitUntil })
   let moved = true
   try {
     await session.navigation.opened(call.commandToken, () =>
@@ -744,11 +754,9 @@ export async function history(session: PageSession, kind: 'reload' | 'goBack' | 
   } catch (error) {
     return { ok: false, failure: await navigationFailure(session, error, verb, shown, call) }
   }
-  if (!moved) {
-    const where = kind === 'goBack' ? 'back: the page has no earlier' : 'forward: the page has no later'
-    return { ok: false, failure: { class: 'not_actionable', message: `Could not go ${where} entry in its history, so Retest sent nothing.` } }
-  }
   const current = session.navigation.url ?? shown
+  // Lane D6: no entry that way is no failure, as in Playwright, whose goBack() and goForward() answer null (C-065).
+  if (!moved) return { ok: true, kind, url: current, page: await loadedPage(session, current), stayed: true }
   return { ok: true, kind, url: current, page: await loadedPage(session, current) }
 }
 

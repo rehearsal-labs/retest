@@ -1,4 +1,5 @@
 import type { PageObservation } from '../protocol/commands.ts'
+import type { ElementBox } from '../protocol/look-facts.ts'
 import type { SourceLocation } from '../protocol/failures.ts'
 import type { FrameRecipe, LocatorDialect, LocatorRecipe } from '../protocol/locator.ts'
 import type { AppDialog } from './dialog.ts'
@@ -11,12 +12,13 @@ import { failure, withLocation } from '../protocol/failures.ts'
 import { parseKey } from '../protocol/keys.ts'
 import { pageAddress } from '../protocol/locator-checks.ts'
 import { framePathOf, sameFramePath } from '../protocol/locator.ts'
-import { recordedTitle } from '../protocol/page-facts.ts'
+import { recordedTitle, titleReadLimit } from '../protocol/page-facts.ts'
 import { maxTimeout } from '../protocol/timeouts.ts'
 import { isPlainObject } from '../protocol/schema.ts'
 import { listWords } from '../shared/list-words.ts'
 import { readScrollArgument, readSelectArgument } from './action-arguments.ts'
 import { readOpening, waitForDialog } from './dialog.ts'
+import { asBox, asCount, asText, asTextOrNone, asTexts, asYesNo, leftOut, navigationOptions, readElement, waitForElement, waitForLoadState, waitForTimeout, waitForURL } from './reads.ts'
 import { readDragOptions } from './drag.ts'
 import { download, fileChooser, setInputFiles } from './files.ts'
 import { formatValue } from './format-value.ts'
@@ -73,12 +75,14 @@ export class AppPage implements Page<true> {
   }
 
 
+  // `waitUntil` and `referer` go with the command (C-065); the rest is the action's own options.
   goto(url: string | InboxLink, options?: unknown): Promise<void> {
     const location = this.#run.location()
+    const { command, call } = navigationOptions(this.#run, 'goto', options)
     const link = inboxLinkReference(url)
-    if (link !== undefined) return this.#run.action(this.#app, { kind: 'goto', url: link }, location, options)
+    if (link !== undefined) return this.#run.action(this.#app, { kind: 'goto', url: link, ...command }, location, call)
     if (typeof url !== 'string') throw misuse(`goto() takes a URL string, received ${formatValue(url)}.`, this.#run)
-    return this.#run.action(this.#app, { kind: 'goto', url }, location, options)
+    return this.#run.action(this.#app, { kind: 'goto', url, ...command }, location, call)
   }
 
   getByTestId(id: string): AppLocator {
@@ -106,15 +110,57 @@ export class AppPage implements Page<true> {
   }
 
   reload(options?: unknown): Promise<void> {
-    return this.#run.action(this.#app, { kind: 'reload' }, this.#run.location(), options)
+    return this.#history('reload', options)
   }
 
   goBack(options?: unknown): Promise<void> {
-    return this.#run.action(this.#app, { kind: 'goBack' }, this.#run.location(), options)
+    return this.#history('goBack', options)
   }
 
   goForward(options?: unknown): Promise<void> {
-    return this.#run.action(this.#app, { kind: 'goForward' }, this.#run.location(), options)
+    return this.#history('goForward', options)
+  }
+
+  #history(kind: 'reload' | 'goBack' | 'goForward', options: unknown): Promise<void> {
+    const location = this.#run.location()
+    const { command, call } = navigationOptions(this.#run, kind, options)
+    return this.#run.action(this.#app, { kind, ...(command.waitUntil === undefined ? {} : { waitUntil: command.waitUntil }) }, location, call)
+  }
+
+  waitForURL(url: unknown, options?: unknown): Promise<void> {
+    return waitForURL({ run: this.#run, app: this.#app }, url, options)
+  }
+
+  waitForLoadState(state?: unknown, options?: unknown): Promise<void> {
+    return waitForLoadState({ run: this.#run, app: this.#app }, state, options)
+  }
+
+  waitForTimeout(timeout: unknown): Promise<void> {
+    return waitForTimeout({ run: this.#run, app: this.#app }, timeout)
+  }
+
+  content(): never {
+    throw leftOut(this.#run, 'page.content()', "It hands the test the page's whole HTML, where what was typed into a field can hide. Check what the page shows with expect() instead.")
+  }
+
+  emulateMedia(): never {
+    throw leftOut(this.#run, 'page.emulateMedia()', 'Set colorScheme, reducedMotion or forcedColors on the target instead.')
+  }
+
+  frames(): never {
+    throw leftOut(this.#run, 'page.frames()', 'Reach a frame through its element with page.frame(locator) instead.')
+  }
+
+  mainFrame(): never {
+    throw leftOut(this.#run, 'page.mainFrame()', "The page itself is the main frame's: find on it with its own finders instead.")
+  }
+
+  workers(): never {
+    throw leftOut(this.#run, 'page.workers()', "Retest hands a test none of the page's workers. Check what the page shows with expect() instead.")
+  }
+
+  viewportSize(): never {
+    throw leftOut(this.#run, 'page.viewportSize()', "Set the viewport on the target, and change it with page.setViewportSize(); check the page's layout with expect() instead.")
   }
 
   setDefaultTimeout(timeout: number): void {
@@ -132,14 +178,19 @@ export class AppPage implements Page<true> {
     throw misuse(`page.${method}() takes a whole number of milliseconds from 1 to ${maxTimeout}, received ${formatValue(timeout)}. Every call stays inside the test's time.`, this.#run)
   }
 
-  // A look reads the page's whole address and title; the reads give them as Retest records a page.
-  url(): Promise<string> {
+  // C-066: the whole address, at once, as Playwright's page.url() gives it, from what the runner last said the page
+  // committed, with every value Retest knows as a secret hidden. Retest's own drivers, deleted at the end of step 2, tell
+  // no whole address: there it is read with a look, as 0.5.2 read it, which the test awaits.
+  url(): string {
+    const told = this.#run.address(this.#app)
+    if (told !== undefined) return told
     const location = this.#run.location()
-    return this.#run.read(this.#app, 'page.url()', location, async () => {
+    const looked = this.#run.read(this.#app, 'page.url()', location, async () => {
       const { url } = await this.#look(location, this.#readBudget())
       const parsed = url === null ? null : URL.parse(url)
       return parsed === null ? '' : pageAddress(parsed)
     })
+    return awaitedOnOwnDrivers(looked)
   }
 
   // The frame's element is found from this page, so its locator must be one of this page's own.
@@ -147,9 +198,12 @@ export class AppPage implements Page<true> {
     return openFrame({ run: this.#run, app: this.#app, path: undefined, dialect: this.#dialect }, locator)
   }
 
+  // C-067: on a page whose driver tells its whole address, the Playwright driver's, the whole title; on Retest's own
+  // drivers, the title as their records cut it.
   title(): Promise<string> {
     const location = this.#run.location()
-    return this.#run.read(this.#app, 'page.title()', location, () => this.#title(location))
+    const whole = this.#run.address(this.#app) !== undefined
+    return this.#run.read(this.#app, 'page.title()', location, () => this.#title(location, whole))
   }
 
   scroll(delta: unknown, options?: unknown): Promise<void> {
@@ -248,12 +302,17 @@ export class AppPage implements Page<true> {
     return result.observation
   }
 
-  async #title(location: SourceLocation | undefined): Promise<string> {
+  async #title(location: SourceLocation | undefined, whole: boolean): Promise<string> {
     const { now, sleep } = this.#run.time
     const deadline = new Deadline(this.#readBudget(), { startedAt: now(), clock: now })
     for (;;) {
-      const { title } = await this.#look(location, deadline.commandTimeoutMs)
-      if (title !== null) return recordedTitle(title)
+      const { title, cut } = await this.#look(location, deadline.commandTimeoutMs)
+      if (title !== null && !whole) return recordedTitle(title)
+      if (title !== null && cut?.includes('title') === true) {
+        const message = `page.title() reads a title of up to ${titleReadLimit} code units, and this page's title is longer. Check its start with expect(page).toHaveTitle(/^…/) instead.`
+        throw this.#run.fail({ class: 'unsupported', message, ...(location === undefined ? {} : { location }) })
+      }
+      if (title !== null) return title
       if (deadline.expired) {
         const message = `page.title() could not read the title within ${deadline.budgetMs} ms: the page was still opening another document.`
         throw this.#run.fail({ class: 'timeout', message, ...(location === undefined ? {} : { location }) })
@@ -457,6 +516,91 @@ export class AppLocator implements Locator<true> {
     return setInputFiles(this.#target, files, options)
   }
 
+  // C-069: each read is a look the runner serves and records, and gives the value alone, redacted as page text is.
+  textContent(options?: unknown): Promise<string> {
+    return readElement(this.#target, { method: 'textContent' }, options, asText)
+  }
+
+  innerText(options?: unknown): Promise<string> {
+    return readElement(this.#target, { method: 'innerText' }, options, asText)
+  }
+
+  inputValue(options?: unknown): Promise<string> {
+    return readElement(this.#target, { method: 'inputValue' }, options, asText)
+  }
+
+  getAttribute(name: unknown, options?: unknown): Promise<string | null> {
+    if (typeof name !== 'string') throw misuse(`getAttribute() takes the name of an attribute, such as getAttribute('href'), received ${formatValue(name)}.`, this.#target.run)
+    return readElement(this.#target, { method: 'getAttribute', name }, options, asTextOrNone)
+  }
+
+  count(): Promise<number> {
+    return readElement(this.#target, { method: 'count' }, undefined, asCount)
+  }
+
+  isVisible(options?: unknown): Promise<boolean> {
+    return readElement(this.#target, { method: 'isVisible' }, options, asYesNo)
+  }
+
+  isEnabled(options?: unknown): Promise<boolean> {
+    return readElement(this.#target, { method: 'isEnabled' }, options, asYesNo)
+  }
+
+  isChecked(options?: unknown): Promise<boolean> {
+    return readElement(this.#target, { method: 'isChecked' }, options, asYesNo)
+  }
+
+  boundingBox(options?: unknown): Promise<ElementBox | null> {
+    return readElement(this.#target, { method: 'boundingBox' }, options, asBox)
+  }
+
+  allTextContents(): Promise<string[]> {
+    return readElement(this.#target, { method: 'allTextContents' }, undefined, asTexts)
+  }
+
+  // As Playwright's: a locator for each element matched now, by its place, each found again when it is used.
+  all(): Promise<AppLocator[]> {
+    return readElement(this.#target, { method: 'count' }, undefined, (value) => Array.from({ length: asCount(value) }, (_, index) => this.nth(index)))
+  }
+
+  waitFor(options?: unknown): Promise<void> {
+    return waitForElement(this.#target, options)
+  }
+
+  // C-070: clear() is fill(''), through the same guard.
+  clear(options?: unknown): Promise<void> {
+    const { run, app, recipe } = this.#target
+    return run.action(app, { kind: 'clear', locator: recipe }, run.location(), options)
+  }
+
+  // C-070b, R7: focus() only on an element a person could reach; blur() takes the focus off the element.
+  focus(options?: unknown): Promise<void> {
+    const { run, app, recipe } = this.#target
+    return run.action(app, { kind: 'focus', locator: recipe }, run.location(), options)
+  }
+
+  blur(options?: unknown): Promise<void> {
+    const { run, app, recipe } = this.#target
+    return run.action(app, { kind: 'blur', locator: recipe }, run.location(), options)
+  }
+
+  scrollIntoViewIfNeeded(options?: unknown): Promise<void> {
+    const { run, app, recipe } = this.#target
+    return run.action(app, { kind: 'scrollIntoView', locator: recipe }, run.location(), options)
+  }
+
+  ariaSnapshot(): never {
+    throw leftOut(this.#target.run, 'locator.ariaSnapshot()', 'Check what a person sees with expect(), such as toHaveText() or toBeVisible(), instead.')
+  }
+
+  highlight(): never {
+    throw leftOut(this.#target.run, 'locator.highlight()', 'Retest draws nothing on the page it tests.')
+  }
+
+  selectText(): never {
+    throw leftOut(this.#target.run, 'locator.selectText()', 'It selects the text by script. Press the keys that select all on the field instead.')
+  }
+
   tap(options?: unknown): Promise<void> {
     const { run, app, recipe } = this.#target
     return run.action(app, { kind: 'tap', locator: recipe }, run.location(), options)
@@ -650,4 +794,10 @@ function readViewportSize(size: unknown, run: TestRun): { width: number; height:
 
 function isPixels(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1
+}
+
+// On Retest's own drivers, which tell no whole address and are deleted at the end of step 2, `page.url()` reads the page
+// with a look as 0.5.2 did, and every test written for them awaits it. Only there is its answer a promise of the string.
+function awaitedOnOwnDrivers(reading: Promise<string>): string {
+  return reading as unknown as string
 }

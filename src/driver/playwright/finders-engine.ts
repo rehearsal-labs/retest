@@ -1,7 +1,10 @@
+import type { LookFacts, ObservedFacts } from '../../protocol/look-facts.ts'
 import type { Schema } from '../../protocol/schema.ts'
 import { observedItemLimit } from '../../protocol/commands.ts'
+import { observedFactsSchema } from '../../protocol/look-facts.ts'
 import { titleReadLimit } from '../../protocol/page-facts.ts'
 import { parse, s } from '../../protocol/schema.ts'
+import { readFactsSource } from './finders-reads-source.ts'
 
 // The look engine: one Playwright selector engine, registered with `contentScript`, so Playwright runs it in its own
 // world in each document, the world no script of the page can reach on Chromium, Firefox or WebKit (probe A1). Every
@@ -27,6 +30,7 @@ export const lookEngineName = 'retest-look'
  * are written into it; nothing a test or a page gives ever is.
  */
 export const lookEngineSource: string = String.raw`(() => {
+  ${readFactsSource}
   const limit = ${observedItemLimit}
   const titleLimit = ${titleReadLimit}
   const skipped = ['script', 'style', 'template', 'noscript']
@@ -102,16 +106,20 @@ export const lookEngineSource: string = String.raw`(() => {
     return text.slice(0, code >= 0xd800 && code <= 0xdbff ? titleLimit - 1 : titleLimit)
   }
   const isField = (element) => element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement || element instanceof HTMLSelectElement
-  // One group's matches as a look reads them: the first of them listed, and the one match's state when there is one.
-  const readOf = (found, flags) => {
+  // One group's matches as a look reads them: the first of them listed, and the one match's state when there is one, with
+  // the facts a read asked for in 'wanted' besides (finders-reads.ts).
+  const readOf = (found, flags, wanted) => {
     const hidden = flags.includes('h')
     const shown = (element) => !hidden && isVisible(element)
     const items = found.slice(0, limit).map((element) => ({ text: textOf(element), visible: shown(element) }))
     const read = { count: found.length, items, single: null }
     if (flags.includes('k')) read.keys = found.slice(0, limit).map(keyOf)
+    if (wanted.texts) read.facts = textsOf(found)
     if (found.length !== 1) return read
     const element = found[0]
     read.single = { visible: shown(element), text: textOf(element), value: isField(element) ? element.value : null, checked: checkedOf(element), enabled: !isDisabled(element) }
+    const facts = readFactsOf(element, wanted)
+    if (Object.keys(facts).length > 0) read.single.facts = facts
     if (flags.includes('f')) read.frame = { isFrame: element instanceof HTMLIFrameElement || element instanceof HTMLFrameElement, element: describe(element), visible: isVisible(element) }
     return read
   }
@@ -130,7 +138,7 @@ export const lookEngineSource: string = String.raw`(() => {
   return {
     queryAll(root, body) {
       watch()
-      const [kind, request, part, flags] = body.split(':')
+      const [kind, request, part, flags, asked] = body.split(':')
       if (kind === 'c') {
         let groups = pending.get(request)
         if (groups === undefined) {
@@ -146,10 +154,15 @@ export const lookEngineSource: string = String.raw`(() => {
         const groups = pending.get(request) ?? new Map()
         pending.delete(request)
         const reads = []
-        for (let index = 0; index < Number(part); index += 1) reads.push(readOf(groups.get(String(index)) ?? [], flags ?? ''))
+        const wanted = asked ? JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(asked.replace(/-/g, '+').replace(/_/g, '/')), (code) => code.charCodeAt(0)))) : {}
+        for (let index = 0; index < Number(part); index += 1) reads.push(readOf(groups.get(String(index)) ?? [], flags ?? '', wanted))
         return [answerElement({ reads, page: facts() })]
       }
       if (kind === 'p') return keys.get(root) === request ? [root] : []
+      if (kind === 'm') {
+        secretFields.add(root)
+        return []
+      }
       if (kind === 'n') return [answerElement({ reads: [], page: facts() })]
       throw new Error('Retest asked its look engine for something it does not know')
     },
@@ -159,12 +172,13 @@ export const lookEngineSource: string = String.raw`(() => {
 /** The facts of a frame's element a look checks: whether it holds a frame, the element as a failure names it, and whether it is shown. */
 export type FrameFacts = { isFrame: boolean; element: string; visible: boolean }
 
-/** The one match's state, as a look reads it. */
-export type SingleFacts = { visible: boolean; text: string; value: string | null; checked: boolean | null; enabled: boolean }
+/** The one match's state, as a look reads it, and the facts a read asked for of it. */
+export type SingleFacts = { visible: boolean; text: string; value: string | null; checked: boolean | null; enabled: boolean; facts?: ObservedFacts }
 
 /**
  * One group's matches as the engine read them: how many, the first of them listed, the one match's state, each listed
- * element's key when the look keys them, and a frame's element's facts when the look checks a frame.
+ * element's key when the look keys them, a frame's element's facts when the look checks a frame, and every match's text
+ * when a read asked for it.
  */
 export type EngineRead = {
   count: number
@@ -172,6 +186,7 @@ export type EngineRead = {
   single: SingleFacts | null
   keys?: string[]
   frame?: FrameFacts
+  facts?: ObservedFacts
 }
 
 /** The document an answer ran in, as it stood: its address and title, each cut at Retest's limit, their whole lengths, and its change count. */
@@ -192,10 +207,12 @@ const readSchema: Schema<EngineRead> = s.object({
       value: s.nullable(s.string()),
       checked: s.nullable(s.boolean()),
       enabled: s.boolean(),
+      facts: s.optional(observedFactsSchema),
     }),
   ),
   keys: s.optional(s.array(s.string())),
   frame: s.optional(frameFactsSchema),
+  facts: s.optional(observedFactsSchema),
 })
 
 const answerSchema: Schema<EngineAnswer> = s.object({
@@ -210,8 +227,11 @@ const answerSchema: Schema<EngineAnswer> = s.object({
   }),
 })
 
-/** What an answer reads besides each group: whether a look keys its elements, sees a hidden frame, or checks a frame. */
-export type AnswerFlags = { readonly keyed?: boolean; readonly frameHidden?: boolean; readonly frameCheck?: boolean }
+/**
+ * What an answer reads besides each group: whether a look keys its elements, sees a hidden frame, or checks a frame,
+ * and the facts a read asked for (lane D6).
+ */
+export type AnswerFlags = { readonly keyed?: boolean; readonly frameHidden?: boolean; readonly frameCheck?: boolean; readonly facts?: LookFacts | undefined }
 
 let requests = 0
 
@@ -237,7 +257,9 @@ export function collectPart(request: string, group: number): string {
  */
 export function answerPart(request: string, groups: number, flags: AnswerFlags = {}): string {
   const letters = `${flags.keyed === true ? 'k' : ''}${flags.frameHidden === true ? 'h' : ''}${flags.frameCheck === true ? 'f' : ''}`
-  return `${lookEngineName}=a:${request}:${groups}:${letters}`
+  // The facts a read asked for cross as base64url, which holds no character a selector reads.
+  const facts = flags.facts === undefined ? '' : `:${Buffer.from(JSON.stringify(flags.facts)).toString('base64url')}`
+  return `${lookEngineName}=a:${request}:${groups}:${letters}${facts}`
 }
 
 /**

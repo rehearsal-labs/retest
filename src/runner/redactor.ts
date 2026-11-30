@@ -1,6 +1,7 @@
 import type { CommandResult, Observation, PageObservation } from '../protocol/commands.ts'
 import type { Failure, FailureDetail } from '../protocol/failures.ts'
 import type { LocatorCheckRecord } from '../protocol/locator-checks.ts'
+import type { ObservedFacts } from '../protocol/look-facts.ts'
 import type { PageFacts } from '../protocol/page-facts.ts'
 import type { Schema } from '../protocol/schema.ts'
 import { isNavigationKind } from '../protocol/commands.ts'
@@ -22,7 +23,7 @@ type Known = { value: string; placeholder: string }
 // a test asked an inbox for, are free text. Page titles are free text too, under `titleKeys`. Identifiers Retest makes
 // itself (ids, names, test ids, variants, file paths) are never rewritten. A config's lock names are written by a
 // person too, and travel with every attempt that holds them.
-const freeText: ReadonlySet<string> = new Set(['message', 'details', 'expected', 'actual', 'observed', 'url', 'pageUrl', 'ready', 'baseUrl', 'baseUrls', 'locks', 'subject', 'wanted'])
+const freeText: ReadonlySet<string> = new Set(['message', 'details', 'expected', 'actual', 'observed', 'url', 'pageUrl', 'ready', 'baseUrl', 'baseUrls', 'locks', 'subject', 'wanted', 'referer'])
 
 // A host writes a check's text, name and path itself, and holds the run's secrets, so each is free text wherever
 // a check is recorded. The page is still asked for the text, and the path still matched, as written. A locator's
@@ -167,14 +168,29 @@ export class Redactor {
     return mapLocatorCheckText(check, (text) => this.redact(text))
   }
 
-  /** An observation with the page text in it redacted, as the test process receives one. */
+  /** An observation with the page text in it redacted, as the test process receives one, the facts a read read included. */
   redactObservation(observation: Observation): Observation {
-    const { text, value, items } = observation
+    const { text, value, items, facts } = observation
     return {
       ...observation,
       text: text === null ? null : this.redact(text),
       value: value === null ? null : this.redact(value),
       items: items.map((item) => ({ ...item, text: this.redact(item.text) })),
+      ...(facts === undefined ? {} : { facts: this.#redactFacts(facts) }),
+    }
+  }
+
+  // An attribute, an element's text and a field's value can hold what was typed, as any text of the page can (lane D6).
+  #redactFacts(facts: ObservedFacts): ObservedFacts {
+    const redactOrNone = (text: string | null): string | null => (text === null ? null : this.redact(text))
+    const { attribute, textContent, innerText, inputValue, texts } = facts
+    return {
+      ...facts,
+      ...(attribute === undefined ? {} : { attribute: redactOrNone(attribute) }),
+      ...(textContent === undefined ? {} : { textContent: this.redact(textContent) }),
+      ...(innerText === undefined ? {} : { innerText: redactOrNone(innerText) }),
+      ...(inputValue === undefined ? {} : { inputValue: redactOrNone(inputValue) }),
+      ...(texts === undefined ? {} : { texts: texts.map((each) => this.redact(each)) }),
     }
   }
 

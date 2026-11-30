@@ -5,8 +5,8 @@ import { declareDriver } from '../capabilities.ts'
 // What the Playwright driver declares, as measured in its code (SURFACE.md part 5, "The drivers after step 2"). A
 // capability is declared only where a command of Retest's reaches it today and the driver answers it on that engine:
 // the actions Retest's test API has no command for yet (a double click, a click at a point, holding keys, typing key by
-// key, moving the focus) wait for the lane that adds the command, and so do the clock, a PDF and a picture of the whole
-// page. Where an engine lacks a capability Playwright offers on the others, the engine's declaration leaves it out, so
+// key) wait for the lane that adds the command, and so do the clock, a PDF and a picture of the whole page. Lane D6 adds
+// moving the focus, a navigation's load states and Referer, and the reads of an element. Where an engine lacks a capability Playwright offers on the others, the engine's declaration leaves it out, so
 // the runner refuses it by name before the driver is asked: Playwright takes `isMobile` on Firefox and does nothing with
 // it; Playwright's Firefox and WebKit report `navigator.maxTouchPoints` 0 on a page with a touch screen, measured on
 // 30 November 2026, so the driver, which taps only on a page that reports touch points, taps on Chromium alone; and
@@ -16,13 +16,13 @@ const engineNames: Readonly<Record<WebEngine, string>> = { chromium: 'Chromium',
 
 // What the driver does on every engine.
 const everyEngine: readonly Capability[] = [
-  'click', 'hover', 'fill', 'press', 'selectOption', 'check', 'scroll', 'dragTo', 'setInputFiles',
-  'navigate', 'address', 'title',
+  'click', 'hover', 'fill', 'press', 'selectOption', 'check', 'scroll', 'dragTo', 'setInputFiles', 'focus',
+  'navigate', 'address', 'title', 'loadStates', 'referer',
   'dialogs', 'filePicker', 'downloads', 'windows', 'popupBlocker', 'frames', 'shadowRoots',
   'routes', 'consoleRecords', 'networkRecords',
   'emulation', 'touch', 'savedState',
   'secretFill', 'keyGuard',
-  'elementPicture', 'liveFrames', 'layout', 'elementIdentity',
+  'elementPicture', 'liveFrames', 'layout', 'elementIdentity', 'elementReads',
 ]
 
 // Each engine and system's declaration, made once.
