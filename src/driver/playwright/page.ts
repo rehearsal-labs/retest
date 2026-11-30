@@ -51,6 +51,8 @@ const ownerParts = ['runId', 'testId', 'attemptId', 'app'] as const
 
 /** One page in a browser context of its own, on the Playwright driver. */
 export class PlaywrightPage implements WebSession, ElementIdentity {
+  // Lane D1: every form a locator recipe takes is found by Playwright's own finders (finders.ts).
+  readonly findsEveryLocatorForm: true = true
   readonly #session: PageSession
   readonly #navigation: NavigationTracker
   readonly #loss: PageLoss

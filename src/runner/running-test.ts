@@ -9,13 +9,13 @@ import type { ActionKind, CommandResult, FillValue, PageCommand } from '../proto
 import type { ChildEvent, EventBody, EventOrigin } from '../protocol/events.ts'
 import type { Failure, FailureClass, SourceLocation } from '../protocol/failures.ts'
 import type { CheckRecord } from '../protocol/locator-checks.ts'
-import type { LocatorRecipe, TextMatch } from '../protocol/locator.ts'
 import type { InboxCodeRef, InboxLinkRef, InboxRequest } from '../protocol/inbox.ts'
 import type { FilesAnswer } from '../protocol/files.ts'
 import type { ChildMessage, ParentMessage } from '../protocol/messages.ts'
 import type { SecretRef } from '../protocol/secret.ts'
 import type { Timeouts } from '../protocol/timeouts.ts'
 import type { Variant } from '../protocol/variant.ts'
+import type { LocatorRecipe } from '../protocol/locator.ts'
 import type { ProcessExit } from '../shared/process-exit.ts'
 import type { PageFields } from './observations.ts'
 import type { NavigationStamp, NotedNavigation, PageDocument } from './page-navigations.ts'
@@ -38,7 +38,7 @@ import { noFramesInApp } from '../browser/frames.ts'
 import { parseKey } from '../protocol/keys.ts'
 import { codePlaceholderName, linkName } from '../protocol/inbox.ts'
 import { formatLine } from '../protocol/location.ts'
-import { locatorProblem, locatorSteps } from '../protocol/locator.ts'
+import { locatorProblem, locatorSteps, locatorTexts, newerFinderRefused } from '../protocol/locator.ts'
 import { observedRecord } from '../protocol/observation-record.ts'
 import { selectCommandProblem } from '../protocol/option-choices.ts'
 import { screenshotRequestProblem } from '../protocol/screenshot.ts'
@@ -601,7 +601,7 @@ export class RunningTest {
   // its own unredacted text.
   async #run({ message, page, stop, commandToken }: InFlight, timeoutMs: number): Promise<CommandResult> {
     const { command } = message
-    const problem = this.#popups.refusal(message.app, command) ?? commandProblem(command) ?? secretLocatorProblem(command, this.#options.redactor) ?? (page instanceof NativePageAdapter ? noFramesInApp(commandLocators(command)) : namedRowProblem(command))
+    const problem = this.#popups.refusal(message.app, command) ?? commandProblem(command) ?? secretLocatorProblem(command, this.#options.redactor) ?? (page instanceof NativePageAdapter ? noFramesInApp(commandLocators(command)) : (namedRowProblem(command) ?? newerFinderProblem(page, command)))
     if (problem !== undefined) {
       // A look the parent refuses is refused every time, so no check on it can pass: the refusal is the parent's own
       // failure, as an action's is through its event.
@@ -1223,7 +1223,7 @@ function commandProblem(command: PageCommand): Failure | undefined {
  */
 function secretLocatorProblem(command: PageCommand, redactor: Redactor | undefined): Failure | undefined {
   if (redactor === undefined) return undefined
-  const held = commandLocators(command).flatMap(matchedTexts).find((matched) => redactor.holdsValue(matched.text, matched.exact))
+  const held = commandLocators(command).flatMap(locatorTexts).find((matched) => redactor.holdsValue(matched.text, matched.exact))
   if (held === undefined) return undefined
   const message = `Retest did not send this command to the page: its locator's ${held.named} holds the value of a secret. Find the element by its test id, or by text that holds no secret.`
   return failure('usage', message)
@@ -1242,27 +1242,13 @@ function namedRowProblem(command: PageCommand): Failure | undefined {
   return failure('unsupported', message)
 }
 
-type MatchedText = { text: string; exact: boolean; named: 'text' | 'name' | 'pattern' | 'selector' }
-
-// What each step of a locator matches against the page, and how: a text, label or placeholder's text, a role's name,
-// a pattern's source, which may ignore case, and a CSS selector, which matches attributes as written.
-function matchedTexts(locator: LocatorRecipe): MatchedText[] {
-  return locatorSteps(locator).flatMap((step): MatchedText[] => {
-    switch (step.by) {
-      case 'testId':
-        return []
-      case 'css':
-        return [{ text: step.selector, exact: true, named: 'selector' }]
-      case 'role':
-        return step.name === undefined ? [] : [textOf(step.name, step.exact, 'name')]
-      default:
-        return [textOf(step.text, step.exact, 'text')]
-    }
-  })
-}
-
-function textOf(text: TextMatch, exact: boolean | undefined, named: 'text' | 'name'): MatchedText {
-  return typeof text === 'string' ? { text, exact: exact !== false, named } : { text: text.pattern, exact: false, named: 'pattern' }
+/**
+ * A web command whose locators use a form only a page that finds every locator form finds with, such as `filter()` or
+ * XPath, sent to a page whose driver does not declare it, as Retest's own drivers do not: refused by name before the
+ * page is asked, for every action and every look, so nothing is sent and no check on it can pass.
+ */
+function newerFinderProblem(page: OwnedPage, command: PageCommand): Failure | undefined {
+  return page.findsEveryLocatorForm === true ? undefined : newerFinderRefused(commandLocators(command))
 }
 
 type ActionDetails = Pick<

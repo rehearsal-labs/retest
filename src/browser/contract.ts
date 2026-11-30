@@ -326,6 +326,13 @@ export interface OwnedBrowser {
 export interface OwnedPage extends NavigationCapability, StorageStateCapability {
   identify?(session: SessionIdentity): void
   /**
+   * Every locator form, a capability of the Playwright driver's pages: XPath, `filter()`, `and()`, `or()`, a choice made
+   * after another, `getByAltText`, `getByTitle`, and the description and states `getByRole` takes, besides the forms
+   * every web page finds. A page without it is never sent a locator that uses one: the runner refuses the command by
+   * name first (`newerFinderRefused`).
+   */
+  readonly findsEveryLocatorForm?: true
+  /**
    * Runs a command within `timeoutMs`, and answers as `Session.dispatch` does, without saying how far the input got.
    * Never throws for a page or application problem; the result carries the failure instead. Aborting `signal` stops
    * the command: input not yet sent is never sent, and input already sent is not taken back. The failure then takes

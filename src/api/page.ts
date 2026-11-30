@@ -10,13 +10,48 @@ import type { KeyArgument } from './key-argument.ts'
 import type { Secret } from './secret.ts'
 
 /**
- * How `getByRole` reads the accessible name: whole and case-sensitive, or with `exact: false` a case-insensitive
- * part. A `RegExp` name is searched for in the name with its own flags, and takes no `exact`.
+ * What `getByRole` asks of an element besides its role. The accessible name and description match whole and
+ * case-sensitive, or with `exact: false` a case-insensitive part; a `RegExp` is searched for with its own flags, and
+ * `exact` beside it is left out. The states match what the element's ARIA attributes or native state say: `checked`,
+ * `disabled`, `expanded`, `pressed` and `selected` true or false, and `level` the heading, list item, row or tree item
+ * level. `includeHidden` finds elements the accessibility tree leaves out too. Every option but `name` and `exact`
+ * needs the Playwright driver.
  */
-export type RoleOptions = { readonly name?: string | RegExp | undefined; readonly exact?: boolean | undefined }
+export type RoleOptions = {
+  readonly name?: string | RegExp | undefined
+  readonly description?: string | RegExp | undefined
+  readonly exact?: boolean | undefined
+  readonly checked?: boolean | undefined
+  readonly disabled?: boolean | undefined
+  readonly expanded?: boolean | undefined
+  readonly includeHidden?: boolean | undefined
+  readonly level?: number | undefined
+  readonly pressed?: boolean | undefined
+  readonly selected?: boolean | undefined
+}
+
+/**
+ * How a native app's `getByRole` reads the accessible name: whole and case-sensitive, or with `exact: false` a
+ * case-insensitive part. A `RegExp` name is searched for in the name with its own flags, and takes no `exact`.
+ */
+export type NativeRoleOptions = { readonly name?: string | RegExp | undefined; readonly exact?: boolean | undefined }
 
 /** `exact: false` matches a case-insensitive part of the text instead of the whole text. A `RegExp` takes no `exact`. */
 export type TextOptions = { readonly exact?: boolean | undefined }
+
+/**
+ * What `filter()` and `locator(selector, options)` keep of their matches. `has` keeps those that hold an element its
+ * locator finds inside them, and `hasNot` those that hold none; each takes a locator of the same page and frame, whose
+ * steps look inside each match, and which holds no `has`, `hasNot`, `and()` or `or()` of its own. `hasText` keeps those
+ * whose whole text is this text, case and all, and `hasNotText` those whose whole text is not; a `RegExp` is searched
+ * for in the text instead. Needs the Playwright driver.
+ */
+export type LocatorOptions<Touch extends boolean = boolean> = {
+  readonly has?: Locator<Touch> | undefined
+  readonly hasNot?: Locator<Touch> | undefined
+  readonly hasText?: string | RegExp | undefined
+  readonly hasNotText?: string | RegExp | undefined
+}
 
 /**
  * The ways a page and a locator find elements. On a locator, each finds elements inside those the locator keeps,
@@ -54,12 +89,35 @@ export interface Finders<Touch extends boolean = boolean> {
    */
   getByPlaceholder(text: string | RegExp, options?: TextOptions): Locator<Touch>
   /**
-   * Finds the elements a CSS selector matches, as `querySelectorAll` matches it. XPath and Playwright's selector
-   * engines are refused.
+   * Finds the element whose `alt` text is this text, or matches this `RegExp`, such as an image. Needs the Playwright
+   * driver.
+   *
+   * @example await expect(page.getByAltText('Company logo')).toBeVisible()
+   */
+  getByAltText(text: string | RegExp, options?: TextOptions): Locator<Touch>
+  /**
+   * Finds the element whose `title` attribute is this text, or matches this `RegExp`. Needs the Playwright driver.
+   *
+   * @example await expect(page.getByTitle('Close panel')).toBeVisible()
+   */
+  getByTitle(text: string | RegExp, options?: TextOptions): Locator<Touch>
+  /**
+   * Finds the elements a CSS selector matches, as `querySelectorAll` matches it, or an XPath expression that starts
+   * with `//`, `..` or `xpath=`, which needs the Playwright driver and does not look into shadow roots. `options` keep
+   * some of the matches, as `filter()` does. Playwright's selector engines, such as `text=`, `>>` and its text
+   * pseudo-classes, such as `:has-text()`, are refused.
    *
    * @example await page.locator('.task-list li').first().click()
+   * @example await expect(page.locator('//ul[@aria-label="Tasks"]/li')).toHaveCount(3)
    */
-  locator(selector: string): Locator<Touch>
+  locator(selector: string, options?: LocatorOptions<Touch>): Locator<Touch>
+  /**
+   * The frame shown by the `<iframe>` or `<frame>` element the selector finds here, as `frame(locator(selector))` gives
+   * it.
+   *
+   * @example await page.frameLocator('iframe[title="Card"]').getByLabel('Card number').fill('4242 4242 4242 4242')
+   */
+  frameLocator(selector: string): Frame<Touch>
 }
 
 /**
@@ -345,11 +403,13 @@ export interface Keyboard {
 /**
  * A way to find elements on an app's page. It holds a recipe, not an element: it is found again for every
  * action and every look. An action needs exactly one match; none waits until the action's time runs out,
- * and more than one fails at once.
+ * and more than one fails at once. `first()`, `last()` and `nth()` are how a test chooses one, and the step's record
+ * keeps the choice.
  */
 export interface Locator<Touch extends boolean = boolean> extends Finders<Touch> {
   /**
-   * Keeps the first match. Only an action that needs one element cares; a matcher that counts sees one.
+   * Keeps the first match. Only an action that needs one element cares; a matcher that counts sees one. On a locator
+   * that has chosen one already, it chooses from what that kept, which needs the Playwright driver.
    *
    * @example await page.getByRole('listitem').first().click()
    */
@@ -366,6 +426,29 @@ export interface Locator<Touch extends boolean = boolean> extends Finders<Touch>
    * @example await page.getByRole('listitem').nth(1).click()
    */
   nth(index: number): Locator<Touch>
+  /**
+   * Keeps the matches that hold an element `has` finds, hold none `hasNot` finds, or whose text is `hasText` and is not
+   * `hasNotText`. Text matches whole and case-sensitive, as every finder's does; a `RegExp` is searched for instead.
+   * Needs the Playwright driver.
+   *
+   * @example await expect(page.getByRole('listitem').filter({ hasText: 'Buy milk' })).toHaveCount(1)
+   * @example await page.getByRole('listitem').filter({ has: page.getByRole('button', { name: 'Delete' }) }).first().click()
+   */
+  filter(options: LocatorOptions<Touch>): Locator<Touch>
+  /**
+   * Keeps the matches `locator` finds too: an element that both find. `locator` is of the same page and frame. Needs the
+   * Playwright driver.
+   *
+   * @example await page.getByRole('button').and(page.getByTitle('Subscribe')).click()
+   */
+  and(locator: Locator<Touch>): Locator<Touch>
+  /**
+   * Finds this locator's matches and those `locator` finds, in the order the page shows them. `locator` is of the same
+   * page and frame. Needs the Playwright driver.
+   *
+   * @example await expect(page.getByRole('button', { name: 'New' }).or(page.getByText('Nothing to add'))).toBeVisible()
+   */
+  or(locator: Locator<Touch>): Locator<Touch>
   /**
    * Replaces the field's value by typing, as a person would. A secret, or a code from an inbox's message, is typed by
    * the process that runs Retest.
@@ -469,7 +552,7 @@ export type SwipeDirection = 'up' | 'down' | 'left' | 'right'
 /** Finders scoped to the owned native tree; identifiers are accessibility identifiers. */
 export interface NativeFinders<Platform extends NativePlatform> {
   getByTestId(id: TestIdValue): NativeLocator<Platform>
-  getByRole(role: AriaRole, options?: RoleOptions): NativeLocator<Platform>
+  getByRole(role: AriaRole, options?: NativeRoleOptions): NativeLocator<Platform>
   getByLabel(text: string | RegExp, options?: TextOptions): NativeLocator<Platform>
   getByText(text: string | RegExp, options?: TextOptions): NativeLocator<Platform>
   /**

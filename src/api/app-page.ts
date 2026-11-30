@@ -3,14 +3,14 @@ import type { SourceLocation } from '../protocol/failures.ts'
 import type { FrameRecipe, LocatorDialect, LocatorRecipe } from '../protocol/locator.ts'
 import type { AppDialog } from './dialog.ts'
 import type { InboxLink } from './inbox.ts'
-import type { BuiltRecipe } from './locator-recipes.ts'
+import type { BuiltRecipe, HeldLocator } from './locator-recipes.ts'
 import type { Alert, Download, FileChooser, Frame, Locator, NativeKeyboard, NativeLocatorStep, Page, SwipeDirection } from './page.ts'
 import type { TestRun } from './test-run.ts'
 import { Deadline } from '../protocol/deadline.ts'
 import { withLocation } from '../protocol/failures.ts'
 import { parseKey } from '../protocol/keys.ts'
 import { pageAddress } from '../protocol/locator-checks.ts'
-import { framePathOf, sameFramePath } from '../protocol/locator.ts'
+import { framePathOf, innerStepsOf, sameFramePath } from '../protocol/locator.ts'
 import { recordedTitle } from '../protocol/page-facts.ts'
 import { isPlainObject } from '../protocol/schema.ts'
 import { listWords } from '../shared/list-words.ts'
@@ -20,7 +20,7 @@ import { readDragOptions } from './drag.ts'
 import { download, fileChooser, setInputFiles } from './files.ts'
 import { formatValue } from './format-value.ts'
 import { inboxCodeReference, inboxLinkReference } from './inbox.ts'
-import { cssRecipe, pickedRecipe, roleRecipe, scopedRecipe, testIdRecipe, textRecipe } from './locator-recipes.ts'
+import { filterStep, pickedRecipe, roleRecipe, scopedRecipe, selectorRecipe, testIdRecipe, textRecipe, withStep } from './locator-recipes.ts'
 import { misuse } from './misuse.ts'
 import { route, unroute } from './route.ts'
 import { Secret } from './secret.ts'
@@ -99,8 +99,20 @@ export class AppPage implements Page<true> {
     return this.#locator(textRecipe('placeholder', text, options))
   }
 
-  locator(selector: string | NativeLocatorStep): AppLocator {
-    return this.#locator(selectorRecipe(selector))
+  getByAltText(text: string | RegExp, options?: unknown): AppLocator {
+    return this.#locator(textRecipe('altText', text, options))
+  }
+
+  getByTitle(text: string | RegExp, options?: unknown): AppLocator {
+    return this.#locator(textRecipe('title', text, options))
+  }
+
+  locator(selector: string | NativeLocatorStep, options?: unknown): AppLocator {
+    return withOptions(this.#locator(locatorArgumentRecipe(selector)), options)
+  }
+
+  frameLocator(selector: string): AppFrame {
+    return this.frame(this.#locator(selectorRecipe(selector)))
   }
 
   reload(options?: unknown): Promise<void> {
@@ -242,12 +254,24 @@ export class AppFrame implements Frame<true> {
     return this.#locator(textRecipe('placeholder', text, options))
   }
 
-  locator(selector: string): AppLocator {
-    return this.#locator(cssRecipe(selector))
+  getByAltText(text: string | RegExp, options?: unknown): AppLocator {
+    return this.#locator(textRecipe('altText', text, options))
+  }
+
+  getByTitle(text: string | RegExp, options?: unknown): AppLocator {
+    return this.#locator(textRecipe('title', text, options))
+  }
+
+  locator(selector: string, options?: unknown): AppLocator {
+    return withOptions(this.#locator(selectorRecipe(selector)), options)
   }
 
   frame(locator: unknown): AppFrame {
     return openFrame(this.#owner, locator)
+  }
+
+  frameLocator(selector: string): AppFrame {
+    return openFrame(this.#owner, this.#locator(selectorRecipe(selector)))
   }
 
   #locator(built: BuiltRecipe): AppLocator {
@@ -310,8 +334,34 @@ export class AppLocator implements Locator<true> {
     return this.#inside(textRecipe('placeholder', text, options))
   }
 
-  locator(selector: string | NativeLocatorStep): AppLocator {
-    return this.#inside(selectorRecipe(selector))
+  getByAltText(text: string | RegExp, options?: unknown): AppLocator {
+    return this.#inside(textRecipe('altText', text, options))
+  }
+
+  getByTitle(text: string | RegExp, options?: unknown): AppLocator {
+    return this.#inside(textRecipe('title', text, options))
+  }
+
+  locator(selector: string | NativeLocatorStep, options?: unknown): AppLocator {
+    return withOptions(this.#inside(locatorArgumentRecipe(selector)), options)
+  }
+
+  // The frame's element is found inside this locator's elements, in the frame this locator is in.
+  frameLocator(selector: string): AppFrame {
+    const { run, app, recipe } = this.#target
+    return openFrame({ run, app, path: recipe.frame, dialect: recipe.dialect }, this.#inside(selectorRecipe(selector)))
+  }
+
+  filter(options: unknown): AppLocator {
+    return filtered(this.#target, 'filter', options)
+  }
+
+  and(locator: unknown): AppLocator {
+    return this.#joined('and', locator)
+  }
+
+  or(locator: unknown): AppLocator {
+    return this.#joined('or', locator)
   }
 
   first(): AppLocator {
@@ -386,6 +436,13 @@ export class AppLocator implements Locator<true> {
   #choose(built: BuiltRecipe): AppLocator {
     if ('problem' in built) throw misuse(built.problem, this.#target.run)
     return new AppLocator({ ...this.#target, recipe: built.recipe })
+  }
+
+  // The other locator's steps follow this one's as a step of their own, read in the document this locator finds in.
+  #joined(by: 'and' | 'or', value: unknown): AppLocator {
+    const held = heldLocator(this.#target, value, `${by}()`)
+    if ('problem' in held) throw misuse(held.problem, this.#target.run)
+    return new AppLocator({ ...this.#target, recipe: withStep(this.#target.recipe, { by, locator: held.steps }) })
   }
 }
 
@@ -469,6 +526,36 @@ export function withPlaywrightRules(value: object): object {
   return value instanceof AppPage ? (pageByPlaywrightRules?.(value) ?? value) : value
 }
 
+// `locator(selector, options)` keeps of its matches what `filter(options)` keeps; no options keep them all.
+function withOptions(located: AppLocator, options: unknown): AppLocator {
+  const target = locatorTarget(located)
+  if (options === undefined || target === undefined) return located
+  return filtered(target, 'locator', options)
+}
+
+// A filter with nothing to keep by keeps every match, so it adds no step.
+function filtered(target: LocatorTarget, member: 'filter' | 'locator', options: unknown): AppLocator {
+  const built = filterStep(member, options, (value, option) => heldLocator(target, value, `${member}({ ${option} })`))
+  if ('problem' in built) throw misuse(built.problem, target.run)
+  if (built.step === undefined) return new AppLocator(target)
+  return new AppLocator({ ...target, recipe: withStep(target.recipe, built.step) })
+}
+
+// A locator given to another, by `has`, `hasNot`, `and()` or `or()`: of the same test, app and frame, as Playwright
+// asks, and holding no locator of its own, since a recipe nests locators one level deep.
+function heldLocator(owner: LocatorTarget, value: unknown, member: string): HeldLocator {
+  const held = locatorTarget(value)
+  const { run, app, recipe } = owner
+  if (held === undefined) return { problem: `${member} takes a locator, such as page.getByRole('button'), received ${formatValue(value)}.` }
+  if (held.run !== run || held.app !== app) return { problem: `${member} takes a locator of the same page, and this one is of ${held.run === run ? `the app ${JSON.stringify(held.app)}` : 'another test'}.` }
+  if (!sameFramePath(held.recipe.frame, recipe.frame)) return { problem: `${member} takes a locator of the same frame as the locator it is called on.` }
+  const steps = innerStepsOf(held.recipe)
+  if (steps === undefined) {
+    return { problem: `${member} takes a locator that holds no has, hasNot, and() or or() of its own: Retest nests locators one level deep. Raw Playwright access nests them further.` }
+  }
+  return { steps }
+}
+
 // A frame is opened by the locator of its element, made on the page or frame `frame()` is called on, of the same app.
 function openFrame(owner: FrameOwner, value: unknown): AppFrame {
   const target = locatorTarget(value)
@@ -505,10 +592,11 @@ function isSwipeDirection(value: unknown): value is SwipeDirection {
   return swipeDirections.has(value)
 }
 
-// A string is a CSS selector. An object is a native step written as data, read by the rules of the finder it names and
-// of the pick it carries, so it finds what that finder finds. Anything else goes to the CSS reader, which refuses it.
-function selectorRecipe(selector: unknown): BuiltRecipe {
-  if (typeof selector === 'string' || !isPlainObject(selector)) return cssRecipe(selector)
+// A string is a CSS or XPath selector. An object is a native step written as data, read by the rules of the finder it
+// names and of the pick it carries, so it finds what that finder finds. Anything else goes to the selector reader, which
+// refuses it.
+function locatorArgumentRecipe(selector: unknown): BuiltRecipe {
+  if (typeof selector === 'string' || !isPlainObject(selector)) return selectorRecipe(selector)
   const { pick, ...step } = selector
   const built = stepRecipe(step, selector)
   if ('problem' in built || pick === undefined) return built

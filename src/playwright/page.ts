@@ -56,11 +56,35 @@ export interface Finders {
    */
   getByPlaceholder(text: string | RegExp, options?: TextOptions): Locator
   /**
-   * Finds the elements a CSS selector matches. XPath and Playwright's selector engines are refused.
+   * Finds the elements whose `alt` text holds this text, or matches this `RegExp`.
+   *
+   * @example await expect(page.getByAltText('Company logo')).toBeVisible()
+   */
+  getByAltText(text: string | RegExp, options?: TextOptions): Locator
+  /**
+   * Finds the elements whose `title` attribute holds this text, or matches this `RegExp`.
+   *
+   * @example await expect(page.getByTitle('Close panel')).toBeVisible()
+   */
+  getByTitle(text: string | RegExp, options?: TextOptions): Locator
+  /**
+   * Finds the elements a CSS selector or an XPath expression matches, keeping those `options` keep, as `filter()` does.
+   * Playwright's selector engines, such as `text=`, and `>>` are refused.
    *
    * @example await page.locator('.task-list li').first().click()
    */
-  locator(selector: string): Locator
+  locator(selector: string, options?: FilterOptions): Locator
+}
+
+/**
+ * What `filter()` keeps of a locator's matches: those holding an element `has` finds, those holding none `hasNot`
+ * finds, and those whose text holds `hasText` and not `hasNotText`, in any case, as Playwright's do.
+ */
+export type FilterOptions = {
+  readonly has?: Locator | undefined
+  readonly hasNot?: Locator | undefined
+  readonly hasText?: string | RegExp | undefined
+  readonly hasNotText?: string | RegExp | undefined
 }
 
 /** A locator as a Playwright test file uses it. Every member here runs on Retest; any other fails by name. */
@@ -71,6 +95,12 @@ export interface Locator extends Finders {
   last(): Locator
   /** Keeps the match at `index`, counted from 0, and from the end when negative. */
   nth(index: number): Locator
+  /** Keeps the matches `options` keep. */
+  filter(options: FilterOptions): Locator
+  /** Keeps the matches `locator` finds too. */
+  and(locator: Locator): Locator
+  /** Adds the matches `locator` finds, in the order the page shows them. */
+  or(locator: Locator): Locator
   /** Replaces the field's value by typing it. */
   fill(value: string, options?: CallOptions): Promise<void>
   /** Clicks the element's centre once it is visible, stable, enabled and not covered. */

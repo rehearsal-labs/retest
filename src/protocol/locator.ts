@@ -13,18 +13,85 @@ export type TextMatch = string | TextPattern
 export type LocatorPick = 'first' | 'last' | number
 
 /**
- * One step of a recipe: how to find elements, and which of them to keep. `name` and `text` match with whitespace
- * normalised: `exact`, the default, is a case-sensitive match on the whole string, and `exact: false` a
- * case-insensitive substring match. A pattern is searched for in the normalised text with its own flags, and takes
- * no `exact`. `css` is a CSS selector, matched as `querySelectorAll` matches it.
+ * The states `getByRole` asks of an element besides its role and name, as Playwright's role finder reads them from ARIA
+ * attributes and native state: ticked, disabled, expanded, pressed or selected, and its level. `includeHidden` finds
+ * elements the accessibility tree leaves out too.
  */
-export type LocatorStep =
+export type RoleStates = {
+  checked?: boolean
+  disabled?: boolean
+  expanded?: boolean
+  includeHidden?: boolean
+  level?: number
+  pressed?: boolean
+  selected?: boolean
+}
+
+/** The keys of `RoleStates`, in the order a recipe is written with them. */
+export const roleStateKeys: readonly (keyof RoleStates)[] = ['checked', 'disabled', 'expanded', 'includeHidden', 'level', 'pressed', 'selected']
+
+/**
+ * A step that finds elements: by test id, role, label, text, placeholder, alt text or title, or by a CSS or XPath
+ * selector; and which of them it keeps. `name`, `description` and `text` match with whitespace normalised: `exact`,
+ * the default, is a case-sensitive match on the whole string, and `exact: false` a case-insensitive substring match. A
+ * pattern is searched for in the text with its own flags, and takes no `exact`. `css` is a CSS selector, matched as
+ * `querySelectorAll` matches it; `xpath` an XPath expression, read from the elements the step before kept, as
+ * Playwright reads it.
+ */
+export type FinderStep =
   | { by: 'testId'; value: string; pick?: LocatorPick }
-  | { by: 'role'; role: AriaRole; name?: TextMatch; exact?: boolean; pick?: LocatorPick }
+  | {
+      by: 'role'
+      role: AriaRole
+      name?: TextMatch
+      description?: TextMatch
+      exact?: boolean
+      checked?: boolean
+      disabled?: boolean
+      expanded?: boolean
+      includeHidden?: boolean
+      level?: number
+      pressed?: boolean
+      selected?: boolean
+      pick?: LocatorPick
+    }
   | { by: 'label'; text: TextMatch; exact?: boolean; pick?: LocatorPick }
   | { by: 'text'; text: TextMatch; exact?: boolean; pick?: LocatorPick }
   | { by: 'placeholder'; text: TextMatch; exact?: boolean; pick?: LocatorPick }
+  | { by: 'altText'; text: TextMatch; exact?: boolean; pick?: LocatorPick }
+  | { by: 'title'; text: TextMatch; exact?: boolean; pick?: LocatorPick }
   | { by: 'css'; selector: string; pick?: LocatorPick }
+  | { by: 'xpath'; selector: string; pick?: LocatorPick }
+
+/** A choice of one match made again, after the step before already kept one: `first().nth(1)` is a pick step after `first()`. */
+export type PickStep = { by: 'pick'; pick: LocatorPick }
+
+/**
+ * A filter on the matches of the step before that reads only their text: `hasText` keeps those whose text matches,
+ * `hasNotText` those whose text does not. A string matches the whole text, case and all (R9); a pattern is searched for.
+ */
+export type TextFilterStep = { by: 'filter'; hasText?: TextMatch; hasNotText?: TextMatch; pick?: LocatorPick }
+
+/**
+ * A step of a locator given to another, inside `has`, `hasNot`, `and()` or `or()`: any step but one that holds a locator
+ * of its own, so a recipe nests locators one level deep.
+ */
+export type InnerStep = FinderStep | PickStep | TextFilterStep
+
+/**
+ * One step of a recipe. A finder finds elements inside those the step before kept, never those elements themselves; the
+ * first step of a recipe is always one. The other steps work on the matches of the step before: a pick step keeps one of
+ * them; a filter keeps those that hold an element `has` finds inside them, those that hold none `hasNot` finds, and those
+ * whose text `hasText` and `hasNotText` read as they say; `and` keeps those its locator finds too; `or` adds what its
+ * locator finds, in document order. The locator of `has`, `hasNot`, `and` and `or` is its steps: those of `has` and
+ * `hasNot` look inside each match, and those of `and` and `or` in the document the recipe finds in.
+ */
+export type LocatorStep =
+  | FinderStep
+  | PickStep
+  | { by: 'filter'; has?: InnerStep[]; hasNot?: InnerStep[]; hasText?: TextMatch; hasNotText?: TextMatch; pick?: LocatorPick }
+  | { by: 'and'; locator: InnerStep[]; pick?: LocatorPick }
+  | { by: 'or'; locator: InnerStep[]; pick?: LocatorPick }
 
 /** Whose rules a recipe finds by where Retest's own differ: Playwright's, for a test file Retest runs under `--playwright`. */
 export type LocatorDialect = 'playwright'
@@ -36,28 +103,67 @@ export type LocatorDialect = 'playwright'
 export type FrameRecipe = LocatorStep & { within?: LocatorStep[] }
 
 /**
- * How to find an element again: its last step, and in `within` the steps it is scoped to, outermost first. Each step
- * after the first finds elements inside those the step before it kept, never those elements themselves. A recipe
- * without `within` or `pick` is the flat recipe Retest has always written. With `dialect: 'playwright'`, `getByLabel`
- * also finds any element whose `aria-label` or `aria-labelledby` names it, as Playwright's does. `frame` names the
- * frames the element is inside, outermost first, each by the element that holds it in the document before; a recipe
- * without it finds in the page's own document. Every step looks through open shadow roots.
+ * How to find an element again: its last step, and in `within` the steps before it, first to last. A recipe without
+ * `within` or `pick` is the flat recipe Retest has always written. With `dialect: 'playwright'`, `getByLabel` also finds
+ * any element whose `aria-label` or `aria-labelledby` names it, as Playwright's does. `frame` names the frames the
+ * element is inside, outermost first, each by the element that holds it in the document before; a recipe without it
+ * finds in the page's own document. Every finder but XPath looks through open shadow roots.
  */
 export type LocatorRecipe = LocatorStep & { within?: LocatorStep[]; dialect?: LocatorDialect; frame?: FrameRecipe[] }
 
 const exact = s.optional(s.boolean())
-const pick = s.optional(s.union([s.literal('first'), s.literal('last'), s.number({ integer: true })]))
+const flag = s.optional(s.boolean())
+const pickValue = s.union([s.literal('first'), s.literal('last'), s.number({ integer: true })])
+const pick = s.optional(pickValue)
 
 export const textPatternSchema: Schema<TextPattern> = s.object({ pattern: s.string(), flags: s.string() })
 
 const textMatch = s.union([s.string(), textPatternSchema])
 
 const testIdStep = { by: s.literal('testId'), value: s.string(), pick }
-const roleStep = { by: s.literal('role'), role: s.enum(ariaRoles), name: s.optional(textMatch), exact, pick }
+const roleStep = {
+  by: s.literal('role'),
+  role: s.enum(ariaRoles),
+  name: s.optional(textMatch),
+  description: s.optional(textMatch),
+  exact,
+  checked: flag,
+  disabled: flag,
+  expanded: flag,
+  includeHidden: flag,
+  level: s.optional(s.number({ integer: true, min: 1 })),
+  pressed: flag,
+  selected: flag,
+  pick,
+}
 const labelStep = { by: s.literal('label'), text: textMatch, exact, pick }
 const textStep = { by: s.literal('text'), text: textMatch, exact, pick }
 const placeholderStep = { by: s.literal('placeholder'), text: textMatch, exact, pick }
+const altTextStep = { by: s.literal('altText'), text: textMatch, exact, pick }
+const titleStep = { by: s.literal('title'), text: textMatch, exact, pick }
 const cssStep = { by: s.literal('css'), selector: s.string(), pick }
+const xpathStep = { by: s.literal('xpath'), selector: s.string(), pick }
+const pickStep = { by: s.literal('pick'), pick: pickValue }
+const textFilterStep = { by: s.literal('filter'), hasText: s.optional(textMatch), hasNotText: s.optional(textMatch), pick }
+
+export const innerStepSchema: Schema<InnerStep> = s.discriminatedUnion('by', [
+  s.object(testIdStep),
+  s.object(roleStep),
+  s.object(labelStep),
+  s.object(textStep),
+  s.object(placeholderStep),
+  s.object(altTextStep),
+  s.object(titleStep),
+  s.object(cssStep),
+  s.object(xpathStep),
+  s.object(pickStep),
+  s.object(textFilterStep),
+])
+
+const inner = s.array(innerStepSchema)
+const filterStep = { by: s.literal('filter'), has: s.optional(inner), hasNot: s.optional(inner), hasText: s.optional(textMatch), hasNotText: s.optional(textMatch), pick }
+const andStep = { by: s.literal('and'), locator: inner, pick }
+const orStep = { by: s.literal('or'), locator: inner, pick }
 
 export const locatorStepSchema: Schema<LocatorStep> = s.discriminatedUnion('by', [
   s.object(testIdStep),
@@ -65,7 +171,14 @@ export const locatorStepSchema: Schema<LocatorStep> = s.discriminatedUnion('by',
   s.object(labelStep),
   s.object(textStep),
   s.object(placeholderStep),
+  s.object(altTextStep),
+  s.object(titleStep),
   s.object(cssStep),
+  s.object(xpathStep),
+  s.object(pickStep),
+  s.object(filterStep),
+  s.object(andStep),
+  s.object(orStep),
 ])
 
 const within = s.optional(s.array(locatorStepSchema))
@@ -77,7 +190,14 @@ export const frameRecipeSchema: Schema<FrameRecipe> = s.discriminatedUnion('by',
   s.object({ ...labelStep, within }),
   s.object({ ...textStep, within }),
   s.object({ ...placeholderStep, within }),
+  s.object({ ...altTextStep, within }),
+  s.object({ ...titleStep, within }),
   s.object({ ...cssStep, within }),
+  s.object({ ...xpathStep, within }),
+  s.object({ ...pickStep, within }),
+  s.object({ ...filterStep, within }),
+  s.object({ ...andStep, within }),
+  s.object({ ...orStep, within }),
 ])
 
 const frame = s.optional(s.array(frameRecipeSchema))
@@ -88,11 +208,18 @@ export const locatorRecipeSchema: Schema<LocatorRecipe> = s.discriminatedUnion('
   s.object({ ...labelStep, within, dialect, frame }),
   s.object({ ...textStep, within, dialect, frame }),
   s.object({ ...placeholderStep, within, dialect, frame }),
+  s.object({ ...altTextStep, within, dialect, frame }),
+  s.object({ ...titleStep, within, dialect, frame }),
   s.object({ ...cssStep, within, dialect, frame }),
+  s.object({ ...xpathStep, within, dialect, frame }),
+  s.object({ ...pickStep, within, dialect, frame }),
+  s.object({ ...filterStep, within, dialect, frame }),
+  s.object({ ...andStep, within, dialect, frame }),
+  s.object({ ...orStep, within, dialect, frame }),
 ])
 
 /**
- * The steps of a recipe in the order the page resolves them, outermost first, each without `within`.
+ * The steps of a recipe in the order the page resolves them, first to last, each without `within`.
  *
  * @example locatorSteps({ by: 'text', text: 'Save', within: [{ by: 'testId', value: 'dialog' }] }).length // 2
  */
@@ -102,13 +229,54 @@ export function locatorSteps(recipe: LocatorRecipe): LocatorStep[] {
 }
 
 /**
- * Every step a recipe matches against a page, those of the frames it is in first, then its own: what a guard that reads
- * a recipe's text, such as the refusal of a secret's value, must read whole.
+ * The locators a step holds, each as its steps: the locators of `has` and `hasNot` of a filter, and the locator of
+ * `and` or `or`. None for any other step.
+ *
+ * @example heldLocators({ by: 'and', locator: [{ by: 'title', text: 'Subscribe' }] }).length // 1
+ */
+export function heldLocators(step: LocatorStep): InnerStep[][] {
+  switch (step.by) {
+    case 'filter':
+      return [...(step.has === undefined ? [] : [step.has]), ...(step.hasNot === undefined ? [] : [step.hasNot])]
+    case 'and':
+    case 'or':
+      return [step.locator]
+    default:
+      return []
+  }
+}
+
+/**
+ * Every step a recipe matches against a page: those of the frames it is in first, then its own, each followed by the
+ * steps of the locators it holds. What a guard that reads a recipe's text, such as the refusal of a secret's value, must
+ * read whole.
  *
  * @example everyStep({ by: 'text', text: 'Paid', frame: [{ by: 'css', selector: '#pay' }] }).length // 2
  */
 export function everyStep(recipe: LocatorRecipe): LocatorStep[] {
-  return [...(recipe.frame ?? []).flatMap(locatorSteps), ...locatorSteps(recipe)]
+  const own = [...(recipe.frame ?? []).flatMap(locatorSteps), ...locatorSteps(recipe)]
+  return own.flatMap((step) => [step, ...heldLocators(step).flat()])
+}
+
+/**
+ * A recipe's steps as the steps of a locator held inside another, by `has`, `hasNot`, `and()` or `or()`, or undefined
+ * when one of them holds a locator of its own, since a recipe nests locators one level deep.
+ *
+ * @example innerStepsOf({ by: 'role', role: 'button' }) // [{ by: 'role', role: 'button' }]
+ */
+export function innerStepsOf(recipe: LocatorRecipe): InnerStep[] | undefined {
+  const steps: InnerStep[] = []
+  for (const step of locatorSteps(recipe)) {
+    if (step.by === 'and' || step.by === 'or') return undefined
+    if (step.by === 'filter') {
+      if (step.has !== undefined || step.hasNot !== undefined) return undefined
+      const { has: _has, hasNot: _hasNot, ...text } = step
+      steps.push(text)
+      continue
+    }
+    steps.push(step)
+  }
+  return steps
 }
 
 /**
@@ -146,6 +314,7 @@ export function sameFramePath(first: readonly FrameRecipe[] | undefined, second:
  * @example describeLocator({ by: 'role', role: 'button', name: 'Save' }) // "getByRole('button', { name: 'Save' })"
  * @example describeLocator({ by: 'role', role: 'listitem', pick: 'last', within: [{ by: 'testId', value: 'tasks' }] }) // "getByTestId('tasks').getByRole('listitem').last()"
  * @example describeLocator({ by: 'label', text: 'Card number', frame: [{ by: 'css', selector: 'iframe#pay' }] }) // "frame(locator('iframe#pay')).getByLabel('Card number')"
+ * @example describeLocator({ by: 'filter', hasText: 'Milk', within: [{ by: 'role', role: 'listitem' }] }) // "getByRole('listitem').filter({ hasText: 'Milk' })"
  */
 export function describeLocator(recipe: LocatorRecipe): string {
   return `${describeFrames(recipe.frame ?? [], recipe.dialect)}${describeSteps(locatorSteps(recipe), recipe.dialect)}`
@@ -169,25 +338,30 @@ function describeSteps(steps: readonly LocatorStep[], dialect: LocatorDialect | 
  * Writes one step as the call that makes it, with the pick that follows it.
  *
  * @example describeStep({ by: 'css', selector: '.task', pick: 2 }) // "locator('.task').nth(2)"
+ * @example describeStep({ by: 'pick', pick: 1 }) // 'nth(1)'
  */
 export function describeStep(step: LocatorStep, dialect?: LocatorDialect): string {
+  if (step.by === 'pick') return describePick(step.pick).slice(1)
   return `${describeFinder(step, dialect)}${describePick(step.pick)}`
 }
 
-function describeFinder(step: LocatorStep, dialect: LocatorDialect | undefined): string {
+function describeFinder(step: Exclude<LocatorStep, PickStep>, dialect: LocatorDialect | undefined): string {
   switch (step.by) {
     case 'testId':
       return `getByTestId(${stringLiteral(step.value)})`
     case 'role':
-      return `getByRole(${stringLiteral(step.role)}${describeOptions(step.name, step.exact, dialect)})`
-    case 'label':
-      return `getByLabel(${describeTextMatch(step.text)}${describeOptions(undefined, step.exact, dialect)})`
-    case 'text':
-      return `getByText(${describeTextMatch(step.text)}${describeOptions(undefined, step.exact, dialect)})`
-    case 'placeholder':
-      return `getByPlaceholder(${describeTextMatch(step.text)}${describeOptions(undefined, step.exact, dialect)})`
+      return `getByRole(${stringLiteral(step.role)}${describeRoleOptions(step, dialect)})`
     case 'css':
       return `locator(${stringLiteral(step.selector)})`
+    case 'xpath':
+      return `locator(${stringLiteral(writtenXPath(step.selector))})`
+    case 'filter':
+      return `filter(${describeFilter(step, dialect)})`
+    case 'and':
+    case 'or':
+      return `${step.by}(${describeSteps(step.locator, dialect)})`
+    default:
+      return `${finderName(step.by)}(${describeTextMatch(step.text)}${describeOptions([], step.exact, dialect)})`
   }
 }
 
@@ -196,10 +370,45 @@ function describePick(choice: LocatorPick | undefined): string {
   return typeof choice === 'number' ? `.nth(${choice})` : `.${choice}()`
 }
 
-function describeOptions(name: TextMatch | undefined, exact: boolean | undefined, dialect: LocatorDialect | undefined): string {
+// A role's options in the order a test writes them: the name and description, `exact`, then each state it asks for.
+function describeRoleOptions(step: Extract<LocatorStep, { by: 'role' }>, dialect: LocatorDialect | undefined): string {
+  const texts = [
+    ...(step.name === undefined ? [] : [`name: ${describeTextMatch(step.name)}`]),
+    ...(step.description === undefined ? [] : [`description: ${describeTextMatch(step.description)}`]),
+  ]
+  const states = roleStateKeys.flatMap((key) => (step[key] === undefined ? [] : [`${key}: ${String(step[key])}`]))
+  return describeOptions(texts, step.exact, dialect, states)
+}
+
+function describeOptions(texts: readonly string[], exact: boolean | undefined, dialect: LocatorDialect | undefined, after: readonly string[] = []): string {
   const written = dialect === 'playwright' ? exact === true : exact === false
-  const options = [...(name === undefined ? [] : [`name: ${describeTextMatch(name)}`]), ...(written ? [`exact: ${String(exact)}`] : [])]
+  const options = [...texts, ...(written ? [`exact: ${String(exact)}`] : []), ...after]
   return options.length === 0 ? '' : `, { ${options.join(', ')} }`
+}
+
+function describeFilter(step: Extract<LocatorStep, { by: 'filter' }>, dialect: LocatorDialect | undefined): string {
+  const options = [
+    ...(step.has === undefined ? [] : [`has: ${describeSteps(step.has, dialect)}`]),
+    ...(step.hasNot === undefined ? [] : [`hasNot: ${describeSteps(step.hasNot, dialect)}`]),
+    ...(step.hasText === undefined ? [] : [`hasText: ${describeTextMatch(step.hasText)}`]),
+    ...(step.hasNotText === undefined ? [] : [`hasNotText: ${describeTextMatch(step.hasNotText)}`]),
+  ]
+  return options.length === 0 ? '' : `{ ${options.join(', ')} }`
+}
+
+function finderName(by: 'label' | 'text' | 'placeholder' | 'altText' | 'title'): string {
+  switch (by) {
+    case 'label':
+      return 'getByLabel'
+    case 'text':
+      return 'getByText'
+    case 'placeholder':
+      return 'getByPlaceholder'
+    case 'altText':
+      return 'getByAltText'
+    case 'title':
+      return 'getByTitle'
+  }
 }
 
 /**
@@ -264,6 +473,7 @@ export const emptyStepSchema: Schema<EmptyStep> = s.object({
  *
  * @example describeEmptyStep({ by: 'role', role: 'button', within: [{ by: 'testId', value: 'tasks' }] }, { step: 0, matched: 0 }) // "getByTestId('tasks') matched no element."
  * @example describeEmptyStep({ by: 'text', text: 'Paid', frame: [{ by: 'css', selector: '#pay' }] }, { frame: 0, step: 0, matched: 0 }) // "frame(locator('#pay')) found no frame."
+ * @example describeEmptyStep({ by: 'pick', pick: 1, within: [{ by: 'css', selector: 'li', pick: 'first' }] }, { step: 1, matched: 1 }) // "locator('li').first() matched 1 element, and nth(1) keeps none of them."
  */
 export function describeEmptyStep(recipe: LocatorRecipe, empty: EmptyStep): string | undefined {
   if (empty.frame !== undefined) return describeMissingFrame(recipe, empty.frame, empty)
@@ -284,33 +494,150 @@ function describeMissingFrame(recipe: LocatorRecipe, place: number, empty: Empty
   return `${named} ${describeKeptNothing(steps, empty, recipe.dialect)}`
 }
 
+// A pick step chooses from what the steps before it kept, so the steps before it are what matched.
 function describeKeptNothing(steps: readonly LocatorStep[], empty: EmptyStep, dialect: LocatorDialect | undefined): string {
   const step = steps[empty.step]
   if (step === undefined) throw new Error(`A locator has no step ${empty.step}`)
-  const before = steps.slice(0, empty.step).map((each) => `${describeStep(each, dialect)}.`)
-  const where = `${before.join('')}${describeFinder(step, dialect)}`
+  const before = describeSteps(steps.slice(0, empty.step), dialect)
+  const finder = step.by === 'pick' ? '' : describeFinder(step, dialect)
+  const where = finder === '' ? before : before === '' ? finder : `${before}.${finder}`
   if (empty.matched === 0) return `${where} matched no element.`
   const elements = empty.matched === 1 ? '1 element' : `${empty.matched} elements`
   return `${where} matched ${elements}, and ${describePick(step.pick).slice(1)} keeps none of them.`
 }
 
-// Playwright's selector syntax that is not CSS: XPath, and engines such as `text=` or `internal:role=`, and `>>`.
-const xpathStart = /^\s*(?:\.\.|\/\/|\(\s*\/\/)/
-const enginePrefix = /^\s*(?:[a-z][\w-]*\s*=|internal:)/i
-const enginesChained = /\s>>\s/
+/**
+ * The member of the test API a recipe uses that only a driver which declares every locator form finds with, the first
+ * one in its frames, its steps and the locators they hold, in words a sentence can start with; undefined for a recipe
+ * Retest's own drivers find. The Playwright driver finds them all.
+ *
+ * @example newerFinder({ by: 'altText', text: 'Logo' }) // 'getByAltText()'
+ * @example newerFinder({ by: 'role', role: 'button', name: 'Save' }) // undefined
+ */
+export function newerFinder(recipe: LocatorRecipe): string | undefined {
+  for (const step of everyStep(recipe)) {
+    const member = newerMember(step)
+    if (member !== undefined) return member
+  }
+  return undefined
+}
+
+function newerMember(step: LocatorStep): string | undefined {
+  switch (step.by) {
+    case 'xpath':
+      return 'XPath'
+    case 'altText':
+      return 'getByAltText()'
+    case 'title':
+      return 'getByTitle()'
+    case 'filter':
+      return 'filter()'
+    case 'and':
+      return 'and()'
+    case 'or':
+      return 'or()'
+    case 'pick':
+      return `${describeStep(step)} after another choice`
+    case 'role': {
+      const option = step.description === undefined ? roleStateKeys.find((key) => step[key] !== undefined) : 'description'
+      return option === undefined ? undefined : `getByRole() with ${option}`
+    }
+    default:
+      return undefined
+  }
+}
+
+/**
+ * The refusal of a command whose locators use a form only a driver which declares every locator form finds with, from a
+ * page whose driver does not, named by the member that needs it; undefined when none does. Nothing is sent.
+ *
+ * @example newerFinderRefused([{ by: 'altText', text: 'Logo' }])?.class // 'unsupported'
+ */
+export function newerFinderRefused(locators: readonly LocatorRecipe[]): Failure | undefined {
+  for (const locator of locators) {
+    const member = newerFinder(locator)
+    if (member === undefined) continue
+    return {
+      class: 'unsupported',
+      message: `${member} needs the Playwright driver, and Retest's own drivers do not have it, so Retest sent nothing for ${describeLocator(locator)}. Run the test with RETEST_DRIVER=playwright.`,
+      details: { inputSent: false, finder: member },
+    }
+  }
+  return undefined
+}
+
+/**
+ * One text a locator matches against the page, and how: a name, a description, a text, a pattern's source, which may
+ * ignore case, or a CSS or XPath selector, which matches attributes and text as written.
+ */
+export type LocatorText = { readonly text: string; readonly exact: boolean; readonly named: 'text' | 'name' | 'description' | 'pattern' | 'selector' }
+
+/**
+ * Every text a recipe matches against the page, in its frames, its steps and the locators they hold: what a guard that
+ * keeps a secret's value from reaching the page as a locator reads. A string a step matches whole is exact, and one it
+ * matches as any part is not.
+ *
+ * @example locatorTexts({ by: 'filter', hasText: 'Paid', within: [{ by: 'role', role: 'row' }] }) // [{ text: 'Paid', exact: true, named: 'text' }]
+ */
+export function locatorTexts(recipe: LocatorRecipe): LocatorText[] {
+  return everyStep(recipe).flatMap(stepTexts)
+}
+
+function stepTexts(step: LocatorStep): LocatorText[] {
+  switch (step.by) {
+    case 'testId':
+    case 'pick':
+    case 'and':
+    case 'or':
+      return []
+    case 'css':
+    case 'xpath':
+      return [{ text: step.selector, exact: true, named: 'selector' }]
+    case 'role':
+      return [
+        ...(step.name === undefined ? [] : [textOf(step.name, step.exact, 'name')]),
+        ...(step.description === undefined ? [] : [textOf(step.description, step.exact, 'description')]),
+      ]
+    case 'filter':
+      return [
+        ...(step.hasText === undefined ? [] : [textOf(step.hasText, undefined, 'text')]),
+        ...(step.hasNotText === undefined ? [] : [textOf(step.hasNotText, undefined, 'text')]),
+      ]
+    default:
+      return [textOf(step.text, step.exact, 'text')]
+  }
+}
+
+function textOf(text: TextMatch, exactness: boolean | undefined, named: 'text' | 'name' | 'description'): LocatorText {
+  return typeof text === 'string' ? { text, exact: exactness !== false, named } : { text: text.pattern, exact: false, named: 'pattern' }
+}
 
 /**
  * What the test process and the parent both refuse, as `usage`, in a recipe before it reaches the page, in its own
- * steps and in those of its frames: a pattern that is not a regular expression, `exact` beside a pattern, a CSS
- * selector that is empty or written in another syntax, such as XPath, and an index that is not a safe integer. Whether
- * CSS is valid is for the page to tell.
+ * steps, in those of its frames and in the locators they hold: a recipe or held locator that does not start with a
+ * finder, a held locator with no steps, a pattern that is not a regular expression, `exact` beside nothing but
+ * patterns, a selector that is empty or written in a syntax Retest does not take, and an index that is not a safe
+ * integer. Whether CSS or XPath is valid is for the page to tell.
  *
- * @example locatorProblem({ by: 'css', selector: '//button' })?.class // 'usage'
+ * @example locatorProblem({ by: 'css', selector: 'text=Save' })?.class // 'usage'
  */
 export function locatorProblem(recipe: LocatorRecipe): Failure | undefined {
-  for (const step of everyStep(recipe)) {
-    const problem = stepProblem(step)
+  for (const steps of [...(recipe.frame ?? []).map(locatorSteps), locatorSteps(recipe)]) {
+    const problem = stepsProblem(steps)
     if (problem !== undefined) return { class: 'usage', message: problem }
+  }
+  return undefined
+}
+
+function stepsProblem(steps: readonly LocatorStep[]): string | undefined {
+  const [first] = steps
+  if (first === undefined) return 'A locator needs at least one step, and this one has none.'
+  if (first.by === 'pick' || first.by === 'filter' || first.by === 'and' || first.by === 'or') {
+    return `A locator starts with a finder, such as getByRole() or locator(), and this one starts with ${describeStep(first)}.`
+  }
+  for (const step of steps) {
+    const problem = stepProblem(step) ?? heldLocators(step).map(stepsProblem).find((held) => held !== undefined)
+    if (problem !== undefined) return problem
   }
   return undefined
 }
@@ -321,18 +648,34 @@ function stepProblem(step: LocatorStep): string | undefined {
   }
   switch (step.by) {
     case 'testId':
+    case 'pick':
+    case 'and':
+    case 'or':
       return undefined
     case 'css':
-      return selectorProblem(step.selector)
+      return cssSelectorProblem(step.selector)
+    case 'xpath':
+      return xpathProblem(step.selector)
     case 'role':
-      return step.name === undefined ? undefined : textMatchProblem('getByRole', step.name, step.exact)
+      return roleProblem(step)
+    case 'filter':
+      return [step.hasText, step.hasNotText].flatMap((text) => (text === undefined ? [] : [textMatchProblem('filter', text, undefined)])).find((problem) => problem !== undefined)
     default:
       return textMatchProblem(finderName(step.by), step.text, step.exact)
   }
 }
 
-function finderName(by: 'label' | 'text' | 'placeholder'): string {
-  return by === 'label' ? 'getByLabel' : by === 'text' ? 'getByText' : 'getByPlaceholder'
+// `exact` reads a role's name and description, and is refused only beside patterns alone.
+function roleProblem(step: Extract<LocatorStep, { by: 'role' }>): string | undefined {
+  const texts = [step.name, step.description].flatMap((text) => (text === undefined ? [] : [text]))
+  for (const text of texts) {
+    if (typeof text === 'string') continue
+    const problem = patternProblem(text)
+    if (problem !== undefined) return `getByRole() received a RegExp the page cannot read: ${problem}.`
+  }
+  const patternsAlone = texts.length > 0 && texts.every((text) => typeof text !== 'string')
+  if (step.exact !== undefined && patternsAlone) return 'getByRole() takes exact only with text. A RegExp says itself how it matches, so leave exact out.'
+  return undefined
 }
 
 function textMatchProblem(call: string, text: TextMatch, exactness: boolean | undefined): string | undefined {
@@ -343,19 +686,93 @@ function textMatchProblem(call: string, text: TextMatch, exactness: boolean | un
   return undefined
 }
 
+// Playwright's XPath, as its selector parser tells it from CSS: `//` after any opening parentheses, or `..`.
+const xpathStart = /^\(*\/\//
+const xpathPrefix = /^\s*xpath\s*=/i
+const enginePrefix = /^\s*(?:[a-z][\w-]*\s*=|internal:)/i
+// Playwright's own text pseudo-classes in CSS, which match any part of the text in any case.
+const textPseudoClass = /:(?:has-text|text|text-is|text-matches)\(/i
+
 /**
- * Why `locator()` refuses a selector before the page sees it: one that is empty, or written as XPath or with one of
- * Playwright's selector engines. Anything else goes to the page, which says whether it is valid CSS.
+ * How `locator(selector)` reads a selector: CSS, or XPath when it starts with `//`, `..` or `xpath=`, as Playwright reads
+ * it; or why it is refused before the page sees it. Playwright's selector engines, such as `text=` and `role=`, `>>`
+ * between selectors, its text pseudo-classes such as `:has-text()`, and a selector in quotes, which is its text engine,
+ * stay out of Retest, so each is refused by name.
  *
- * @example selectorProblem('text=Save') // "locator() takes a CSS selector, received \"text=Save\". …"
+ * @example readSelector('//li') // { by: 'xpath', selector: '//li' }
+ * @example readSelector('xpath=/html/body') // { by: 'xpath', selector: '/html/body' }
  */
-export function selectorProblem(selector: string): string | undefined {
-  if (selector.trim() === '') return 'locator() takes a CSS selector, received an empty one.'
-  if (!xpathStart.test(selector) && !enginePrefix.test(selector) && !enginesChained.test(selector)) return undefined
-  return `locator() takes a CSS selector, received ${quoteText(selector)}. XPath and Playwright's selector engines, such as text= or >>, are not supported.`
+export function readSelector(selector: string): { readonly by: 'css' | 'xpath'; readonly selector: string } | { readonly problem: string } {
+  if (selector.trim() === '') return { problem: 'locator() takes a CSS or XPath selector, received an empty one.' }
+  if (xpathPrefix.test(selector)) {
+    const expression = selector.replace(xpathPrefix, '')
+    const problem = xpathProblem(expression)
+    return problem === undefined ? { by: 'xpath', selector: expression } : { problem }
+  }
+  const trimmed = selector.trim()
+  if (xpathStart.test(trimmed) || trimmed.startsWith('..')) {
+    const problem = xpathProblem(selector)
+    return problem === undefined ? { by: 'xpath', selector } : { problem }
+  }
+  const problem = cssSelectorProblem(selector)
+  return problem === undefined ? { by: 'css', selector } : { problem }
 }
 
-const requote: Record<string, string> = { '\\"': '"', "'": "\\'", '\u2028': '\\u2028', '\u2029': '\\u2029' }
+/**
+ * Why a CSS step's selector is refused before the page sees it, or undefined when it goes to the page, which says
+ * whether it is valid CSS.
+ *
+ * @example cssSelectorProblem('#list >> li') // "locator() takes a CSS or XPath selector, received \"#list >> li\". …"
+ */
+export function cssSelectorProblem(selector: string): string | undefined {
+  if (selector.trim() === '') return 'locator() takes a CSS or XPath selector, received an empty one.'
+  const trimmed = selector.trim()
+  if (xpathStart.test(trimmed) || trimmed.startsWith('..') || xpathPrefix.test(selector)) {
+    return `A CSS step holds ${quoteText(selector)}, which is XPath. locator() makes an XPath step of a selector that starts with //, .. or xpath=.`
+  }
+  return selectorSyntaxProblem(selector)
+}
+
+function xpathProblem(expression: string): string | undefined {
+  if (expression.trim() === '') return 'locator() takes an XPath expression after xpath=, received none.'
+  return selectorSyntaxProblem(expression)
+}
+
+// What Playwright reads in a selector string beyond CSS and XPath, each refused by name: they stay out of Retest, and
+// raw Playwright access has them.
+function selectorSyntaxProblem(selector: string): string | undefined {
+  const received = `locator() takes a CSS or XPath selector, received ${quoteText(selector)}.`
+  const trimmed = selector.trim()
+  const quoted = trimmed.length > 1 && (trimmed.startsWith('"') || trimmed.startsWith("'")) && trimmed.endsWith(trimmed.charAt(0))
+  if (quoted) return `${received} A selector in quotes is Playwright's text engine, which Retest does not take: use getByText() instead. Raw Playwright access has it.`
+  if (enginePrefix.test(selector)) {
+    return `${received} Retest does not take Playwright's selector engines, such as text= or role=: use getByText() or getByRole() instead. Raw Playwright access has them.`
+  }
+  const bare = outsideQuotes(selector)
+  if (bare.includes('>>')) return `${received} Retest does not chain selectors with >>: chain locators instead, as in locator('#list').locator('li'). Raw Playwright access has >>.`
+  if (textPseudoClass.test(bare)) {
+    return `${received} Retest does not take Playwright's text pseudo-classes, such as :has-text(): use filter({ hasText }) or getByText() instead. Raw Playwright access has them.`
+  }
+  return undefined
+}
+
+// The selector with every quoted string blanked out, so what a string holds is never read as syntax.
+function outsideQuotes(selector: string): string {
+  return selector.replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g, (quoted) => ' '.repeat(quoted.length))
+}
+
+/**
+ * How an XPath step writes its expression in `locator()`: as it is when Playwright reads it as XPath by itself, and
+ * after `xpath=` otherwise.
+ *
+ * @example writtenXPath('/html/body') // 'xpath=/html/body'
+ */
+export function writtenXPath(expression: string): string {
+  const trimmed = expression.trim()
+  return xpathStart.test(trimmed) || trimmed.startsWith('..') ? expression : `xpath=${expression}`
+}
+
+const requote: Record<string, string> = { '\\"': '"', "'": "\\'", ' ': '\\u2028', ' ': '\\u2029' }
 
 /**
  * Writes text as a single-quoted JavaScript string, as a test would write it.
@@ -366,6 +783,6 @@ export function stringLiteral(text: string): string {
   // JSON escapes what a JavaScript string needs, except the quote swap and two characters that end a line.
   const escaped = JSON.stringify(text)
     .slice(1, -1)
-    .replace(/\\"|['\u2028\u2029]/g, (match) => requote[match] ?? match)
+    .replace(/\\"|['  ]/g, (match) => requote[match] ?? match)
   return `'${escaped}'`
 }

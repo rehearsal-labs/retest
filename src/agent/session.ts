@@ -6,7 +6,7 @@ import type { DialogAnswered, DialogType } from '../protocol/dialogs.ts'
 import type { Failure } from '../protocol/failures.ts'
 import type { HostCheck, HostCheckRecord } from '../protocol/host-check.ts'
 import type { RecordIdentity } from '../protocol/identity.ts'
-import type { LocatorRecipe, LocatorStep, TextMatch } from '../protocol/locator.ts'
+import type { LocatorRecipe } from '../protocol/locator.ts'
 import type { OptionChoiceRecord } from '../protocol/option-choices.ts'
 import type { PageFacts } from '../protocol/page-facts.ts'
 import type { SecretRef } from '../protocol/secret.ts'
@@ -21,11 +21,11 @@ import type { ElementIdentity, KeyedRead } from './identity.ts'
 import type { ElementRef, ServedLook } from './looks.ts'
 import { withPickerAdvice } from '../browser/file-chooser.ts'
 import { Deadline, smallestBudget } from '../protocol/deadline.ts'
-import { describeCommand, pageCommandSchema } from '../protocol/commands.ts'
+import { commandLocators, describeCommand, pageCommandSchema } from '../protocol/commands.ts'
 import { unwaitedDialogMessage, withDialogWords } from '../protocol/dialogs.ts'
 import { errorMessage, failure, failureSchema } from '../protocol/failures.ts'
 import { parseKey } from '../protocol/keys.ts'
-import { describeLocator, everyStep, locatorProblem } from '../protocol/locator.ts'
+import { describeLocator, locatorProblem, locatorTexts, newerFinderRefused } from '../protocol/locator.ts'
 import { selectCommandProblem } from '../protocol/option-choices.ts'
 import { isPlainObject, parse } from '../protocol/schema.ts'
 import { scrollProblem } from '../protocol/scroll-delta.ts'
@@ -385,7 +385,7 @@ export class AgentSession {
         pageCommand = withLocator(read.command, target.locator)
         pin = target.key
       }
-      const problem = commandProblem(pageCommand) ?? ('locator' in pageCommand && pageCommand.locator !== undefined ? this.#secretLocatorProblem(pageCommand.locator) : undefined)
+      const problem = commandProblem(pageCommand) ?? ('locator' in pageCommand && pageCommand.locator !== undefined ? this.#secretLocatorProblem(pageCommand.locator) : undefined) ?? this.#newerFinderProblem(commandLocators(pageCommand))
       if (problem !== undefined) return notSent(problem)
       const located = 'locator' in pageCommand && pageCommand.locator !== undefined ? { locator: pageCommand.locator } : {}
       const browserCommand = await this.#browserCommand(pageCommand, deadline, signal)
@@ -407,7 +407,7 @@ export class AgentSession {
    */
   recipe(ref: ElementRef, locator: LocatorRecipe, options: CallOptions = {}): Promise<AgentRecipe> {
     return this.#inLane<AgentRecipe>('look', (problem) => ({ ok: false, failure: problem }), async (signal) => {
-      const problem = durableRecipeProblem(locator) ?? this.#secretLocatorProblem(locator)
+      const problem = durableRecipeProblem(locator) ?? this.#secretLocatorProblem(locator) ?? this.#newerFinderProblem([locator])
       if (problem !== undefined) return { ok: false, failure: problem }
       const deadline = new Deadline(this.#budget(this.#host.timeouts.action, options))
       const resolved = this.#looks.resolve(ref)
@@ -752,12 +752,17 @@ export class AgentSession {
   }
 
   #locatorProblem(locator: LocatorRecipe): Failure | undefined {
-    return locatorProblem(locator) ?? this.#secretLocatorProblem(locator)
+    return locatorProblem(locator) ?? this.#secretLocatorProblem(locator) ?? this.#newerFinderProblem([locator])
+  }
+
+  // A locator form Retest's own drivers do not find never reaches their page; the runner refuses it the same way.
+  #newerFinderProblem(locators: readonly LocatorRecipe[]): Failure | undefined {
+    return this.#page.findsEveryLocatorForm === true ? undefined : newerFinderRefused(locators)
   }
 
   // A locator holding a whole value the host has read could find where a page shows it, so it never reaches the page.
   #secretLocatorProblem(locator: LocatorRecipe): Failure | undefined {
-    const held = matchedTexts(locator).find((matched) => this.#host.redactor.holdsValue(matched.text, matched.exact))
+    const held = locatorTexts(locator).find((matched) => this.#host.redactor.holdsValue(matched.text, matched.exact))
     if (held === undefined) return undefined
     return failure('usage', `Retest did not send this to the page: the locator's ${held.named} holds the value of a secret. Find the element by its test id, or by text that holds no secret.`)
   }
@@ -870,29 +875,6 @@ function commandProblem(command: PageCommand): Failure | undefined {
   if (command.kind === 'select') return selectCommandProblem(command)
   if (command.kind === 'scroll') return scrollProblem(command)
   return undefined
-}
-
-type MatchedText = { text: string; exact: boolean; named: 'text' | 'name' | 'pattern' | 'selector' }
-
-// What each step of a locator matches against the page, the steps of its frames included, as the runner reads it for
-// the same guard.
-function matchedTexts(locator: LocatorRecipe): MatchedText[] {
-  return everyStep(locator).flatMap((step: LocatorStep): MatchedText[] => {
-    switch (step.by) {
-      case 'testId':
-        return []
-      case 'css':
-        return [{ text: step.selector, exact: true, named: 'selector' }]
-      case 'role':
-        return step.name === undefined ? [] : [textOf(step.name, step.exact, 'name')]
-      default:
-        return [textOf(step.text, step.exact, 'text')]
-    }
-  })
-}
-
-function textOf(text: TextMatch, exact: boolean | undefined, named: 'text' | 'name'): MatchedText {
-  return typeof text === 'string' ? { text, exact: exact !== false, named } : { text: text.pattern, exact: false, named: 'pattern' }
 }
 
 function notSent(problem: Failure): AgentAction {
