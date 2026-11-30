@@ -4,8 +4,8 @@ import type { RoutePattern, UrlPatternParts } from '../../protocol/routes.ts'
 // writes them in `packages/isomorphic/urlMatch.ts` (`urlMatches`, `resolveGlobBase`, `globToRegexPattern`), so a test
 // written for Playwright matches the same requests here. Retest keeps its own table of routes, the latest first and a
 // page's before its context's, and asks these rules for each request, rather than handing each pattern to Playwright,
-// so its records can name the route that answered. The unit tests in `tests/unit/driver-playwright-patterns.test.ts`
-// hold the rules, and must change with them when Playwright's do.
+// so its records can name the route that answered. `tests/unit/driver-playwright-patterns.test.ts` holds these rules to
+// Playwright's own `urlMatches`, case by case, so a release of Playwright that changes them fails it.
 //
 // - A glob: `*` matches any run without a `/`, `**` any run, `**/` after a `/` nothing or whole path segments, `{a,b}`
 //   either word, `\` the next character itself, and every other character itself, `?` included. A glob that starts with
@@ -19,7 +19,7 @@ const escapedCharacters: ReadonlySet<string> = new Set(['$', '^', '+', '.', '*',
  * The regular expression source of a glob by Playwright's rules, or the problem Playwright raises for it: a `{` inside
  * another, or one without its `}`, or a `}` without its `{`.
  *
- * @example playwrightGlobSource('**' + '/api/{tasks,users}') // { ok: true, source: '^((.+/)|)api/(tasks|users)$' }
+ * @example playwrightGlobSource('**' + '/api/{tasks,users}') // { ok: true, source: '^(.*/)api/(tasks|users)$' }
  */
 export function playwrightGlobSource(glob: string): { readonly ok: true; readonly source: string } | { readonly ok: false; readonly problem: string } {
   const tokens = ['^']
