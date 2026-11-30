@@ -246,11 +246,11 @@ export interface Page<Touch extends boolean = boolean> extends Finders<Touch> {
    * Refused: a listener in the test's process could answer a dialog or a file picker with no failure (R8). It comes with
    * raw Playwright access. Wait for one event with `page.waitForEvent()`.
    */
-  on(event: RetestTypeError<'page.on() comes with raw Playwright access. Wait for one event with page.waitForEvent().'>, ...rest: readonly unknown[]): never
+  on(event: RetestTypeError<'page.on() comes with raw Playwright access. Wait for one event with page.waitForEvent().'>, ...rest: readonly unknown[]): void
   /** Refused, as `page.on()` is. */
-  once(event: RetestTypeError<'page.once() comes with raw Playwright access. Wait for one event with page.waitForEvent().'>, ...rest: readonly unknown[]): never
+  once(event: RetestTypeError<'page.once() comes with raw Playwright access. Wait for one event with page.waitForEvent().'>, ...rest: readonly unknown[]): void
   /** Refused, as `page.on()` is. */
-  off(event: RetestTypeError<'page.off() comes with raw Playwright access. Wait for one event with page.waitForEvent().'>, ...rest: readonly unknown[]): never
+  off(event: RetestTypeError<'page.off() comes with raw Playwright access. Wait for one event with page.waitForEvent().'>, ...rest: readonly unknown[]): void
 }
 
 /**
