@@ -115,6 +115,14 @@ test("the options and the matchers of Playwright's checks", async ({ page }) => 
   await expect(page).toHaveURL((url: URL) => url.pathname === '/tasks') // type-error TS2769 No overload matches this call.
   await expect(page).toHaveURL(new URLPattern({ pathname: '/tasks' }), { ignoreCase: true }) // type-error TS2769 No overload matches this call.
   await expect(field).toBeFocused({ ratio: 1 }) // type-error TS2353 'ratio' does not exist in type 'AssertionOptions'
+  await expect(page.getByRole('img', { name: 'Logo' })).toBeLoaded()
+  await expect(page.getByRole('img', { name: 'Logo' })).not.toBeLoaded({ timeout: 1000 })
+  await expect(page.getByTestId('card-title')).not.toBeMisaligned('top')
+  await expect(page.getByText('Alpha')).toBeMisaligned('middle', { with: [page.getByText('Gamma')], timeout: 1000 })
+  await expect(page.getByText('Alpha')).toBeMisaligned('diagonal') // type-error TS2345 Argument of type '"diagonal"' is not assignable to parameter of type
+  await expect(page.getByText('Alpha')).toBeMisaligned('top', { with: 'Gamma' }) // type-error TS2322 Type 'string' is not assignable to type
+  await expect(page).toBeLoaded() // type-error TS2339 Property 'toBeLoaded' does not exist on type 'PageAssertions'
+  expect(3).toBeLoaded() // type-error TS2349 This matcher is for locators. Use toBe on a value.
 })
 
 test("the value matchers of Playwright's checks", async () => {
