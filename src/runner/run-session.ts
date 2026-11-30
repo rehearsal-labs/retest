@@ -711,7 +711,8 @@ export class RunSession {
   // Each worker takes the next visit as it starts, so the first visits go to the workers in order, and each target of a
   // visit warms the browser its worker will be given.
   #warmFirstVisits(config: RunConfig, first: readonly Visit[]): void {
-    const asks = first.flatMap((visit, worker) => visit.attempts.flatMap((attempt) => Object.entries(attempt.targets).map(([app, target]) => ({ app, target, worker }))))
+    // Lane D9: a test with raw access gets a browser of its own as it starts, so it warms none of the shared ones.
+    const asks = first.flatMap((visit, worker) => visit.attempts.filter((attempt) => attempt.test.registered.raw !== true).flatMap((attempt) => Object.entries(attempt.targets).map(([app, target]) => ({ app, target, worker }))))
     const warmed = new Set<string>()
     for (const ask of asks) {
       const id = JSON.stringify([ask.app, ask.target, ask.worker])
@@ -729,7 +730,8 @@ export class RunSession {
     const uses = new Map<string, { app: string; target: string; attempts: number; visits: number }>()
     for (const visit of tests) {
       const seen = new Set<string>()
-      for (const attempt of visit.attempts) {
+      // Lane D9: a test with raw access uses no shared browser.
+      for (const attempt of visit.attempts.filter((each) => each.test.registered.raw !== true)) {
         for (const [app, target] of Object.entries(attempt.targets)) {
           const id = JSON.stringify([app, target])
           const use = uses.get(id) ?? { app, target, attempts: 0, visits: 0 }

@@ -1,0 +1,172 @@
+import type { WebEngine } from '../../src/browser/contract.ts'
+import type { TestContext } from 'node:test'
+import assert from 'node:assert/strict'
+import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
+import { groupAlive } from '../../src/driver/playwright/runtime.ts'
+import { rawAccessUsed } from '../../src/protocol/raw-access.ts'
+import { servePages } from './browser-harness.ts'
+import { budgets, configSource, eventsOf, filesHolding, killedExit, readFinishedRun, runProject, startRun, testNamed, writeProject } from './cli-harness.ts'
+import { drivenByPlaywright } from './engines.ts'
+import { browserPath } from '../support/test-browser.ts'
+
+// Lane D9: raw Playwright access through a real `retest run`, on Chromium, Firefox and WebKit, by probe A5's route. A test
+// with { raw: true } takes Playwright's own page with page.raw(), in a browser launched for it alone, and evaluates a
+// script there; its result says raw access was used. Retest still hears the page's dialogs: one the test answers itself
+// is let through, one nobody answers fails the test as any dialog nothing waited for does. secret() in it is refused and
+// the value reaches no file of the run, while a test without raw access in the same run types the secret in the shared
+// browser. A run that fails on warnings refuses a raw test before any browser starts, and a run killed outright leaves
+// no raw browser behind.
+
+const engines: readonly WebEngine[] = ['chromium', 'firefox', 'webkit']
+const skip = drivenByPlaywright() ? false : 'These cases are of the Playwright driver; set RETEST_DRIVER=playwright.'
+const password = 'Raw-Canary 93f1-Qx7w'
+
+const shop = `<!doctype html><meta charset="utf-8"><title>Shop</title>
+<h1>Shop</h1>
+<label>Password <input type="password" id="password" oninput="document.getElementById('typed').textContent = this.value === '' ? '' : 'typed'"></label>
+<p data-testid="typed"></p>
+<button id="ask" onclick="document.getElementById('answer').textContent = confirm('Pay now?') ? 'yes' : 'no'">Ask</button>
+<button id="alert" onclick="alert('Card declined'); document.getElementById('answer').textContent = 'alerted'">Alert</button>
+<p data-testid="answer"></p>`
+
+function target(engine: WebEngine, url: string): string {
+  return engine === 'chromium' ? `chromium({ executablePath: ${JSON.stringify(browserPath())}, baseUrl: ${JSON.stringify(url)} })` : `{ browser: '${engine}', baseUrl: ${JSON.stringify(url)} }`
+}
+
+async function project(t: TestContext, engine: WebEngine, tests: string): Promise<{ root: string; url: string }> {
+  const site = await servePages(t, { '/': shop })
+  const root = await writeProject(t, {
+    'retest.config.ts': configSource(`{ apps: { web: ${target(engine, site.url)} }, secrets: { password: env('RETEST_RAW_PASSWORD') } }`),
+    'tests/raw.retest.ts': tests,
+  })
+  return { root, url: site.url }
+}
+
+// Every line of the browsers' logs, so a case can read what Retest noted of a shared browser.
+function logLines(output: string): string[] {
+  const folder = join(output, 'logs')
+  return readdirSync(folder, { recursive: true, encoding: 'utf8' })
+    .filter((path) => statSync(join(folder, path)).isFile())
+    .flatMap((path) => readFileSync(join(folder, path), 'utf8').split('\n'))
+}
+
+const tests = `import { expect, secret, test } from '@rehearsal-labs/retest'
+
+test('reads the page through raw access', { raw: true }, async ({ page }) => {
+  await page.goto('/')
+  const playwrightPage = await page.raw()
+  expect(new URL(playwrightPage.url()).pathname).toBe('/')
+  const heading = await playwrightPage.evaluate(() => document.querySelector('h1')?.textContent)
+  expect(heading).toBe('Shop')
+  await expect(page.getByRole('heading', { name: 'Shop' })).toBeVisible()
+})
+
+test('answers a confirm itself', { raw: true }, async ({ page }) => {
+  await page.goto('/')
+  const playwrightPage = await page.raw()
+  playwrightPage.once('dialog', (dialog) => void dialog.accept())
+  await playwrightPage.click('#ask')
+  await expect(page.getByTestId('answer')).toHaveText('yes')
+})
+
+test('leaves an alert to nobody', { raw: true }, async ({ page }) => {
+  await page.goto('/')
+  const playwrightPage = await page.raw()
+  await playwrightPage.click('#alert')
+  await expect(page.getByTestId('answer')).toHaveText('alerted')
+})
+
+test('types a secret with raw access', { raw: true }, async ({ page }) => {
+  await page.goto('/')
+  await page.getByLabel('Password').fill(secret('password'))
+})
+
+test('types the secret without raw access', async ({ page }) => {
+  await page.goto('/')
+  await page.getByLabel('Password').fill(secret('password'))
+  await expect(page.getByTestId('typed')).toHaveText('typed')
+})
+`
+
+for (const engine of engines) {
+  test(`${engine}: a raw test evaluates a script on its own browser and passes stamped, its dialogs reach Retest, and its secret is refused while a plain test types one`, { skip, timeout: 180_000 }, async (t) => {
+    const { root } = await project(t, engine, tests)
+    const run = await runProject(t, root, { env: { RETEST_RAW_PASSWORD: password }, timeouts: budgets({ test: 30_000 }) })
+
+    const read = testNamed(run, 'reads the page through raw access')
+    assert.equal(read.status, 'passed', read.failure?.message)
+    assert.ok(rawAccessUsed(read), 'the result says raw access was used')
+    assert.equal(read.failure?.message.split('\n')[0], 'Warning: raw Playwright access used')
+
+    const confirmed = testNamed(run, 'answers a confirm itself')
+    assert.equal(confirmed.status, 'passed', confirmed.failure?.message)
+    assert.ok(rawAccessUsed(confirmed))
+    assert.ok(logLines(run.output).some((line) => line.includes('the test answered it itself through raw Playwright access')), "Retest heard the confirm the test answered")
+
+    const alerted = testNamed(run, 'leaves an alert to nobody')
+    assert.equal(alerted.status, 'failed', 'an alert nobody answered fails the test')
+    assert.ok(rawAccessUsed(alerted), 'a failed raw test keeps its stamp')
+    assert.match(alerted.failure?.message ?? '', /alert dialog that says "Card declined"/)
+    const dialogs = eventsOf(run.events, 'dialog').filter((event) => event.testId === alerted.testId)
+    assert.deepEqual(dialogs.map((event) => [event.dialog, event.by, event.answer]), [['alert', 'retest', 'dismissed']], "the alert is in Retest's record")
+
+    const refused = testNamed(run, 'types a secret with raw access')
+    assert.equal(refused.status, 'failed')
+    assert.equal(refused.failure?.details?.['rule'], 'R1')
+    assert.match(refused.failure?.message ?? '', /^secret\("password"\) is refused: this test has raw Playwright access/)
+
+    const plain = testNamed(run, 'types the secret without raw access')
+    assert.equal(plain.status, 'passed', plain.failure?.message)
+    assert.equal(rawAccessUsed(plain), false)
+
+    // Four raw tests, four browsers of their own; the plain test's is the fifth, shared.
+    const started = eventsOf(run.events, 'browser.started')
+    assert.equal(new Set(started.map((event) => event.pid)).size, 5, `five browsers started: ${started.map((event) => event.pid).join(', ')}`)
+    assert.equal(logLines(run.output).filter((line) => line.includes("Retest shared the browser with the test's process for raw Playwright access.")).length, 3, 'three browsers were shared, the ones whose tests called page.raw()')
+    assert.deepEqual(filesHolding(run.output, password), [], 'no file of the run holds the secret')
+    assert.equal(run.stdout.includes(password) || run.stderr.includes(password), false)
+  })
+
+  test(`${engine}: a run that fails on warnings refuses a raw test by name before any browser starts`, { skip, timeout: 120_000 }, async (t) => {
+    const { root } = await project(t, engine, `import { test } from '@rehearsal-labs/retest'
+
+test('reads the page through raw access', { raw: true }, async ({ page }) => {
+  await page.goto('/')
+  await page.raw()
+})
+`)
+    const run = await runProject(t, root, { args: ['--fail-on-warnings'] })
+    const refused = testNamed(run, 'reads the page through raw access')
+    assert.equal(refused.status, 'not_run')
+    assert.match(refused.failure?.message ?? '', /^Not run: this test asks for raw Playwright access, and this run fails on warnings, so it refuses the test before it starts\./)
+    assert.deepEqual(eventsOf(run.events, 'browser.started'), [], 'no browser started')
+    assert.notEqual(run.exit.code, 0)
+  })
+
+  test(`${engine}: a run killed outright while a raw test holds its page leaves no raw browser behind`, { skip, timeout: 120_000 }, async (t) => {
+    const { root } = await project(t, engine, `import { test } from '@rehearsal-labs/retest'
+
+test('holds the page', { raw: true }, async ({ page }) => {
+  await page.goto('/')
+  const playwrightPage = await page.raw()
+  await playwrightPage.evaluate(() => document.title)
+  await new Promise((resolve) => setTimeout(resolve, 30000))
+})
+`)
+    const started = await startRun(t, { cwd: root, browser: false, files: ['tests/raw.retest.ts'], timeouts: budgets({ test: 60_000 }) })
+    const browser = await started.retest.waitForEvent('browser.started')
+    await started.retest.waitForEvent('action.completed', (event) => event.command === 'goto')
+    // The test's process joins once its goto is done; a moment later it holds the page.
+    await delay(1500)
+    assert.ok(groupAlive(browser.pid), 'the raw browser runs while its test holds the page')
+    started.retest.killOutright()
+    const killed = await readFinishedRun(started)
+    assert.deepEqual(killed.exit, killedExit)
+    const asked = performance.now()
+    while (groupAlive(browser.pid) && performance.now() - asked < 15_000) await delay(100) // a process ends on its own time
+    assert.equal(groupAlive(browser.pid), false, `${engine}: the raw browser ${browser.pid} was still there 15 s after the run was killed`)
+  })
+}
