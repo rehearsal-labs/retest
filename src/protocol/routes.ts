@@ -115,7 +115,7 @@ export function describeRouteSummary(summary: RouteAnswerSummary): string {
   return [String(summary.status), ...(summary.contentType === undefined ? [] : [summary.contentType]), `${summary.bodyBytes} ${summary.bodyBytes === 1 ? 'byte' : 'bytes'}`].join(', ')
 }
 
-const urlPatternPartsSchema: Schema<UrlPatternParts> = s.object({
+export const urlPatternPartsSchema: Schema<UrlPatternParts> = s.object({
   protocol: s.string(),
   username: s.string(),
   password: s.string(),

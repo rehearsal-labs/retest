@@ -173,7 +173,7 @@ describe('the reads and waits of an element and of the page (C-068, C-069)', () 
     assert.equal(verdict.failure?.details?.['rule'], 'R6')
     assert.equal(
       verdict.failure?.message,
-      "page.waitForURL() takes no function: the test's own function would decide when the page is where it should be, and Retest's runner decides that itself (R6 runner-judges). Pass a glob, a RegExp or a URLPattern. A predicate for page.waitForURL() comes with raw Playwright access.",
+      "page.waitForURL() takes no function: the test's own function would decide when the page is where it should be, and Retest's runner decides that itself (R6 runner-judges). Pass a glob, a RegExp or a URLPattern. Raw Playwright access has a predicate for page.waitForURL(): give the test { raw: true } and call page.raw().",
     )
     assert.deepEqual(readsOf(messages), [])
   })
@@ -238,7 +238,7 @@ describe('what Retest leaves out of Playwright page and locator (V13)', () => {
       const verdict = await runPage(({ page }) => use(page))
       assert.equal(verdict.failure?.class, 'unsupported', member)
       assert.ok(verdict.failure?.message.startsWith(`${member} is not in Retest. `), `${member}: ${verdict.failure?.message}`)
-      assert.ok(verdict.failure?.message.endsWith(` ${member} comes with raw Playwright access.`), `${member}: ${verdict.failure?.message}`)
+      assert.ok(verdict.failure?.message.endsWith(` Raw Playwright access has ${member}: give the test { raw: true } and call page.raw().`), `${member}: ${verdict.failure?.message}`)
       assert.deepEqual(messages.filter((message) => message.type === 'command' || message.type === 'read'), [], member)
     }
   })

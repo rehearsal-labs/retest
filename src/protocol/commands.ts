@@ -82,10 +82,11 @@ export type PageCommand =
   | { kind: 'focus'; locator: LocatorRecipe }
   | { kind: 'blur'; locator: LocatorRecipe }
   | { kind: 'scrollIntoView'; locator: LocatorRecipe }
-  /** `facts` names what the look reads besides what every look reads, for a read that needs it (`LookFacts`). */
+  /** `facts` names what the look reads besides what every look reads, for a check or a read that needs it (`LookFacts`). */
   | { kind: 'observe'; locator: LocatorRecipe; after?: ObserveAfter; check?: true; facts?: LookFacts }
   | { kind: 'observePage'; after?: ObserveAfter; check?: true }
-  | { kind: 'observeLayout'; locator?: LocatorRecipe; other?: LocatorRecipe; words?: true; after?: ObserveAfter; check?: true }
+  /** `every` measures each match of `locator` and of each locator in `also`, as `toBeMisaligned` compares them. */
+  | { kind: 'observeLayout'; locator?: LocatorRecipe; other?: LocatorRecipe; words?: true; every?: true; also?: LocatorRecipe[]; after?: ObserveAfter; check?: true }
   /**
    * Takes a picture of the page's viewport, or of the one element `locator` finds, for `toHaveScreenshot`, and says how
    * it stands against the baseline `name`, counting pixels further apart than `threshold`. `previous` names the look
@@ -132,8 +133,8 @@ export type ObservedItem = { text: string; visible: boolean }
  * button or an element with a checkable role. `enabled` is false for a disabled native control, and for an element
  * whose nearest `aria-disabled`, on it or an ancestor, is true. `items` lists the first `observedItemLimit` matches
  * in document order, and `itemsTruncated` says when more matched than it lists. When nothing matched, `emptyStep`
- * names the first step of the locator that kept nothing. `facts` holds what a look read for a read that asked for
- * more (`ObservedFacts`), on a page that reads them.
+ * names the first step of the locator that kept nothing. `facts` holds what a look read for a check or a read that
+ * asked for more (`ObservedFacts`), on a page that reads them; an `observation` event carries a read's alone.
  */
 export type Observation = {
   count: number
@@ -271,6 +272,8 @@ export const pageCommandSchema: Schema<PageCommand> = s.discriminatedUnion('kind
     locator: s.optional(locatorRecipeSchema),
     other: s.optional(locatorRecipeSchema),
     words: s.optional(s.literal(true)),
+    every: s.optional(s.literal(true)),
+    also: s.optional(s.array(locatorRecipeSchema)),
     after,
     check: s.optional(s.literal(true)),
   }),
@@ -476,6 +479,7 @@ function describeFillValue(value: FillValue): string {
  */
 export function commandLocators(command: PageCommand): LocatorRecipe[] {
   const own = 'locator' in command && command.locator !== undefined ? [command.locator] : []
-  const named = command.kind === 'observeLayout' && command.other !== undefined ? [...own, command.other] : command.kind === 'dragTo' ? [...own, command.target] : own
+  const layout = command.kind === 'observeLayout' ? [...(command.other === undefined ? [] : [command.other]), ...(command.also ?? [])] : []
+  const named = command.kind === 'observeLayout' ? [...own, ...layout] : command.kind === 'dragTo' ? [...own, command.target] : own
   return named.flatMap((locator) => [...(locator.frame ?? []), locator])
 }

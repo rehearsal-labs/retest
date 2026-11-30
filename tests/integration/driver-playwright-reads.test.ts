@@ -360,7 +360,7 @@ for (const engine of engines) {
     assert.match(waitHidden.message ?? '', /^getByTestId\('status'\)\.waitFor\(\{ state: 'hidden' \}\) ran out of its 500 ms: its element is still visible\./)
     const predicate = ending(finished, names.predicate)
     assert.deepEqual([predicate.class, predicate.details?.['rule']], ['unsupported', 'R6'], JSON.stringify(predicate))
-    assert.match(predicate.message ?? '', /comes with raw Playwright access\.$/)
+    assert.match(predicate.message ?? '', /Raw Playwright access has a predicate for page\.waitForURL\(\): give the test \{ raw: true \} and call page\.raw\(\)\.$/)
 
     const hidden = ending(finished, names.focusHidden)
     assert.deepEqual([hidden.class, hidden.details?.['rule']], ['not_actionable', 'R7'], JSON.stringify(hidden))
@@ -373,7 +373,8 @@ for (const engine of engines) {
     for (const [name, member] of [[names.content, 'page.content()'], [names.ariaSnapshot, 'locator.ariaSnapshot()']] as const) {
       const refused = ending(finished, name)
       assert.equal(refused.class, 'unsupported', name)
-      assert.match(refused.message ?? '', new RegExp(`^${member.replace(/[.()]/g, '\\$&')} is not in Retest\\. .* ${member.replace(/[.()]/g, '\\$&')} comes with raw Playwright access\\.$`), name)
+      assert.ok(refused.message?.startsWith(`${member} is not in Retest. `), name)
+      assert.ok(refused.message?.endsWith(` Raw Playwright access has ${member}: give the test { raw: true } and call page.raw().`), name)
     }
   })
 

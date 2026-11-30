@@ -215,7 +215,7 @@ test.setup('guest', () => {})`)
 
 describe('test options', () => {
   const cases: [string, string][] = [
-    [`test('x', { retries: 2 }, () => {})`, 'Unknown test option "retries". Test options are apps, tags, state, locks and timeout.'],
+    [`test('x', { retries: 2 }, () => {})`, 'Unknown test option "retries". Test options are apps, tags, state, locks, timeout and raw.'],
     [`test('x', { apps: 'web' }, () => {})`, "apps lists each app once, such as apps: ['owner', 'member'], received 'web'."],
     [`test('x', { apps: [] }, () => {})`, "apps lists each app once, such as apps: ['owner', 'member'], received []."],
     [`test('x', { apps: ['web', 'web'] }, () => {})`, "apps lists each app once, such as apps: ['owner', 'member'], received [ 'web', 'web' ]."],

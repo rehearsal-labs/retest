@@ -60,11 +60,11 @@ export type RunFacts = {
    */
   evidenceFailure?: Failure
   /**
-   * A test that passed with a rule's warning, in its `warning`, stops the run: the run does not pass, and says why in its
-   * own failure, while every test keeps its status. An advisory AI check's warning stays advisory. Absent: a run with
-   * warnings and no failure passes.
+   * The run is strict: a test that passed with a rule's warning, in its `warning`, stops the run: the run does not pass,
+   * and says why in its own failure, while every test keeps its status. An advisory AI check's warning stays advisory.
+   * Absent: a run with warnings and no failure passes.
    */
-  failOnWarnings?: true
+  strict?: true
   files: readonly FileResult[]
 }
 
@@ -75,7 +75,7 @@ export type RunOutcome = { status: RunStatus; exitCode: ExitCode; complete: bool
  * Decides the run's status and exit code, in this order: 130 or 143 when interrupted, 130 for a `Failure` its
  * caller stopped it with; 2 when nothing trustworthy came out, a host's check among it; 1 when a test failed its checks; 2 when anything
  * else did not finish cleanly, including a file whose process failed outside its tests, evidence the run required
- * that is missing or incomplete, and a test that passed with a warning in a run that fails on warnings; otherwise 0.
+ * that is missing or incomplete, and a test that passed with a rule's warning in a strict run; otherwise 0.
  * A test that passed with a warning counts as passed.
  *
  * @example runOutcome({ stoppedBy: undefined, runFailures: [], outputFailures: [], files }).exitCode
@@ -155,17 +155,17 @@ function decideExitCode(facts: RunFacts, counts: Counts): ExitCode {
   return warningsFailure(facts) === undefined ? 0 : 2
 }
 
-// The run's own failure when a test passed with a warning and the run fails on warnings. It keeps the class a test with
+// The run's own failure when a test passed with a rule's warning and the run is strict. It keeps the class a test with
 // no assertion had, so a reader that knows nothing of warnings reads a failed check, never a pass.
 function warningsFailure(facts: RunFacts): Failure | undefined {
-  if (facts.failOnWarnings !== true) return undefined
+  if (facts.strict !== true) return undefined
   const warnings = facts.files.flatMap((file) => file.tests).flatMap((test) => (test.status === 'passed' && test.warning !== undefined ? [test.warning] : []))
   const warned = warnings.length
   if (warned === 0) return undefined
   const tests = warned === 1 ? '1 test passed with a warning' : `${warned} tests passed with a warning`
   // The rules the warned tests did not meet, each once: R2 alone while it is the only rule that warns.
   const rule = [...new Set(warnings.map((warning) => warning.rule))].sort().join(', ')
-  return { ...failure('no_assertions', `${tests}, and this run fails on warnings. ${warnedTestsNote}`), details: { rule, warned } }
+  return { ...failure('no_assertions', `${tests}, and this run is strict. ${warnedTestsNote}`), details: { rule, warned } }
 }
 
 // The Failure the run was stopped with, what stopped the run before its tests, lost output, a file's process that

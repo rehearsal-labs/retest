@@ -6,7 +6,7 @@ import type { Locator } from './library.ts'
 import type { PageSession } from './session.ts'
 import { DeadlineReached } from './call.ts'
 import { isTimeout } from './errors.ts'
-import { markPart } from './finders-reads-source.ts'
+import { markPart } from './finders-engine.ts'
 import { locate } from './locators.ts'
 
 // Lane D6 (C-069): what a read of the test's asks of a look beyond what every look reads, read in the same task as the

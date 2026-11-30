@@ -28,6 +28,8 @@ export type InProcessOptions = {
   rootDir?: string
   /** The clock and waits of the run, the host's by default. */
   time?: RunTime
+  /** Lane D9: the test asked for raw Playwright access. */
+  raw?: boolean
   /** The whole address of each app's page whose driver tells it, as the parent's `run` message gives it (lane D6). */
   addresses?: Readonly<Record<string, string>>
 }
@@ -67,6 +69,7 @@ export function inProcessRun(file: string, respond: Responder, options: InProces
     apps: options.apps ?? [singleAppName],
     nextCommandId: () => ++lastCommandId,
     ...(options.time === undefined ? {} : { time: options.time }),
+    ...(options.raw === true ? { raw: true } : {}),
     ...(options.addresses === undefined ? {} : { addresses: options.addresses }),
     send: (message) => {
       const parsed = parse(childMessageSchema, message)

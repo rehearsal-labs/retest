@@ -6,6 +6,7 @@ import type { Operation } from './operation.ts'
 import type { TestRun } from './test-run.ts'
 import { failure } from '../protocol/failures.ts'
 import { textPatternOf } from '../protocol/locator.ts'
+import { rawAccessHas } from '../protocol/raw-access.ts'
 import { describeRead, elementStates, loadStates, readRequestProblem } from '../protocol/reads.ts'
 import { isPlainObject } from '../protocol/schema.ts'
 import { maxTimeout } from '../protocol/timeouts.ts'
@@ -74,7 +75,7 @@ export function waitForElement(target: ReadTarget, options: unknown): Operation<
  */
 export function waitForURL({ run, app }: Omit<ReadTarget, 'recipe'>, url: unknown, options: unknown): Operation<void> {
   if (typeof url === 'function') {
-    const message = `page.waitForURL() takes no function: the test's own function would decide when the page is where it should be, and Retest's runner decides that itself (R6 runner-judges). Pass a glob, a RegExp or a URLPattern. ${comesWithRawAccess('A predicate for page.waitForURL()')}`
+    const message = `page.waitForURL() takes no function: the test's own function would decide when the page is where it should be, and Retest's runner decides that itself (R6 runner-judges). Pass a glob, a RegExp or a URLPattern. ${rawAccessHas('a predicate for page.waitForURL()')}`
     throw run.fail({ ...failure('unsupported', message, run.location()), details: { rule: 'R6' } })
   }
   const pattern = urlPatternOf(url)
@@ -128,23 +129,13 @@ export function navigationOptions(run: TestRun, method: 'goto' | 'reload' | 'goB
 }
 
 /**
- * The sentence a refusal ends with when Retest leaves a member out and raw Playwright access has it, in the words the
- * refusals of the page's listeners use.
- *
- * @example comesWithRawAccess('page.content()') // 'page.content() comes with raw Playwright access.'
- */
-export function comesWithRawAccess(what: string): string {
-  return `${what} comes with raw Playwright access.`
-}
-
-/**
  * The refusal of a member of Playwright's page or locator that Retest leaves out on purpose (V13), by name, with why
  * and what to use instead, and the sentence that says raw Playwright access has it.
  *
  * @example throw leftOut(run, 'page.content()', 'It hands the test the page's whole HTML. Check what the page shows with expect() instead.')
  */
 export function leftOut(run: TestRun, member: string, why: string): Error {
-  return run.fail({ ...failure('unsupported', `${member} is not in Retest. ${why} ${comesWithRawAccess(member)}`, run.location()), details: { member } })
+  return run.fail({ ...failure('unsupported', `${member} is not in Retest. ${why} ${rawAccessHas(member)}`, run.location()), details: { member } })
 }
 
 /** The value of a read that gives text. */

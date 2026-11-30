@@ -42,6 +42,3 @@ export const readFactsSource: string = String.raw`
   const textsOf = (found) => (found.some(holdsSecretText) ? { withheld: 'secret' } : { texts: found.map((element) => (element.textContent === null ? '' : element.textContent)) })
 `
 
-/** The selector part that notes each element the selector before it kept as a field Retest typed a secret into. */
-export const markPart = 'retest-look=m'
-

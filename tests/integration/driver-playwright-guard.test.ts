@@ -10,6 +10,7 @@ import { after, test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { Call } from '../../src/driver/playwright/call.ts'
 import { guardedInput, installGuard } from '../../src/driver/playwright/guard.ts'
+import { guardInitSource } from '../../src/driver/playwright/guard-source.ts'
 import { loadPlaywright } from '../../src/driver/playwright/library.ts'
 import { browserEnvironment, NavigationTracker } from '../../src/driver/playwright/runtime.ts'
 import { fillSecret } from '../../src/driver/playwright/secrets.ts'
@@ -216,7 +217,9 @@ for (const engine of engines) {
     assert.deepEqual(await heardIn(session.page), [], 'no listener of the page heard the typing')
   })
 
-  test(`${engine}: a page that rewrites itself with document.open() is typed into only with the record saying the guard was not in place, and never a secret`, async (t) => {
+  test(`${engine}: a page that rewrites itself with document.open() is typed into only with the guard's answer saying it was not in place, and never a secret`, async (t) => {
+    // The guard's answer is what the driver hands out with the command's result: driver-playwright-actions-focus.test.ts
+    // reads it there, through the page's own dispatch (guardRecordOf).
     const site = await serve(t, {
       '/': `<!doctype html><meta charset="utf-8"><title>Before</title><script>
         window.reopen = () => {
@@ -240,12 +243,46 @@ for (const engine of engines) {
     const locator = session.page.getByTestId('a')
     const typed = await guardedInput(session, call, { recipe: { by: 'testId', value: 'a' }, locator, action: 'fill' }, () => call.handOver((limits) => locator.fill('plain words', limits)))
     assert.ok(typed.ok, typed.ok ? '' : typed.failure.message)
-    assert.equal(typed.guard.inPlace, false, 'the record says the guard was not in place')
+    assert.equal(typed.guard.inPlace, false, "the guard's answer says it was not in place")
     assert.equal(await locator.inputValue(), 'plain words')
   })
 
   // Measured in run 46287806743, before the check just before the text: on Chromium the frame of another site took the
   // text with no event the guard could cancel first, only its input event; on WebKit no document received it.
+  test(`${engine}: a disarm or a verdict that names another arming leaves the guard's own arming as it is, and one that names it ends it (review of phase B, finding 12)`, async (t) => {
+    // The guard's page half with names this test knows, so the page can send it commands as Retest's finder does.
+    const names = { request: 'retest-test-request', reply: 'retest-test-reply', report: 'retest-test-report' }
+    const context = await (await browserOf(engine)).newContext()
+    t.after(() => context.close())
+    await context.addInitScript(guardInitSource(names))
+    const page = await context.newPage()
+    const site = await serve(t, { '/': '<!doctype html><meta charset="utf-8"><button id="b">Press</button>' })
+    await page.goto(`${site.url}/`)
+    const ask = async (command: Record<string, unknown>): Promise<Record<string, unknown>> => {
+      const answer: unknown = await page.evaluate(`(() => {
+        let answer = null
+        addEventListener(${JSON.stringify(names.reply)}, (event) => { answer = event.detail }, { once: true })
+        document.getElementById('b').dispatchEvent(new CustomEvent(${JSON.stringify(names.request)}, { detail: ${JSON.stringify(JSON.stringify(command))}, composed: true }))
+        return answer
+      })()`)
+      assert.equal(typeof answer, 'string')
+      const parsed: unknown = JSON.parse(String(answer))
+      assert.ok(typeof parsed === 'object' && parsed !== null)
+      return Object.fromEntries(Object.entries(parsed))
+    }
+    const arm = { op: 'arm', action: 'click', whole: false, focus: false, origins: null, secret: false, multiline: false, report: null, cancel: false }
+    const first = await ask(arm)
+    assert.equal(first['status'], 'armed', JSON.stringify(first))
+    assert.equal(typeof first['arming'], 'string')
+    assert.equal((await ask({ op: 'disarm', arming: 'an-arming-that-ended' }))['status'], 'disarmed')
+    assert.equal((await ask({ op: 'verdict', documentId: first['documentId'], arming: 'an-arming-that-ended' }))['status'], 'none', 'a verdict for another arming reads nothing of this one')
+    assert.equal((await ask({ op: 'verdict', documentId: first['documentId'], arming: first['arming'] }))['status'], 'seen', 'the arming lived through a disarm that named another')
+    const second = await ask(arm)
+    assert.notEqual(second['arming'], first['arming'], 'each arming has an id of its own')
+    await ask({ op: 'disarm', arming: second['arming'] })
+    assert.equal((await ask({ op: 'verdict', documentId: second['documentId'], arming: second['arming'] }))['status'], 'none', 'a disarm that named it ended it')
+  })
+
   test(`${engine}: a secret is not typed when the page moves the focus into a frame of another site after the field took it`, async (t) => {
     const site = await serve(t, {
       '/frame': `<!doctype html><meta charset="utf-8">${heard}<input id="inside"><script>document.getElementById('inside').focus()</script>`,
@@ -289,6 +326,39 @@ for (const engine of engines) {
     })
   })
 }
+
+// A page that asks V8 for the function of every frame on its stack (review of phase B, finding 2), and keeps what it
+// read of their sources. On Chromium, V8 hands a page the function of every frame not in strict mode.
+const stackReader = String.raw`<script>
+  Error.prepareStackTrace = (error, frames) => frames.map((frame) => frame.getFunction())
+  window.__found = []
+  window.__keep = () => { window.__found.push(new Error().stack.filter(Boolean).map(String).join('\n')) }
+</script>`
+
+test('chromium: a page that reads the functions on its stack, from a focus listener or a prototype trap, holds no function of the guard and no name of its bridge', { skip: drivenByPlaywright() ? false : 'the guard runs on the Playwright driver' }, async (t) => {
+  const site = await serve(t, {
+    // A focus listener: a secret fill focuses the field inside the guard's own arming.
+    '/focus': `<!doctype html><meta charset="utf-8">${stackReader}<input id="a" data-testid="a"><script>document.getElementById('a').addEventListener('focus', () => window.__keep())</script>`,
+    // A trap the guard walks into when it asks what kind of element it has.
+    '/trap': String.raw`<!doctype html><meta charset="utf-8">${stackReader}<input id="a" data-testid="a"><script>
+      const above = Object.getPrototypeOf(Node.prototype)
+      Object.setPrototypeOf(Node.prototype, new Proxy(above, { getPrototypeOf(target) { window.__keep(); return Reflect.getPrototypeOf(target) } }))
+    </script>`,
+  })
+  for (const route of ['/focus', '/trap']) {
+    const session = await opened(t, 'chromium')
+    await session.page.goto(`${site.url}${route}`)
+    const call = new Call({ timeoutMs: 5000 })
+    const result: CommandResult = await fillSecret(session, { kind: 'fill', locator: { by: 'testId', value: 'a' }, value: canary, secret: 'password', allowedOrigins: [site.url] }, call)
+    assert.ok(result.ok, `${route}: the fill went: ${JSON.stringify(result)}`)
+    const found = String(await session.page.evaluate('JSON.stringify(window.__found)'))
+    const reads = (JSON.parse(found) as unknown[]).length
+    t.diagnostic(`${route}: the page read its stack ${reads} times`)
+    if (route === '/focus') assert.ok(reads > 0, 'the focus listener read its stack')
+    assert.doesNotMatch(found, /retest-[0-9a-f]{24}/, `${route}: the page holds a name of the guard's bridge`)
+    assert.doesNotMatch(found, /state\.armed/, `${route}: the page holds a function of the guard`)
+  }
+})
 
 // Arms the guard for the first field and sends text after Playwright focuses it, as lane B2's fill will; the page moves
 // the focus to the second field in between.

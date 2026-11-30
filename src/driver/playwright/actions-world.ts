@@ -1,5 +1,6 @@
 import type { Schema } from '../../protocol/schema.ts'
 import type { Locator, Page, Playwright } from './library.ts'
+import { randomBytes } from 'node:crypto'
 import { parse } from '../../protocol/schema.ts'
 
 // What the actions read of the page before and after their input, read where the page's own scripts cannot reach.
@@ -14,8 +15,8 @@ import { parse } from '../../protocol/schema.ts'
 //
 // The engine finds one element too: the one visible label of a hidden native control, which `check` clicks.
 
-/** The name of Retest's selector engine, registered once for the process. */
-export const actionEngineName = 'retest-action'
+/** The name of Retest's selector engine, registered once for the process, and made for it so no test's string can name it. */
+export const actionEngineName: string = `retest-action-${randomBytes(8).toString('hex')}`
 
 // The engine's source, a script that evaluates to the engine. Retest compiles without the DOM's types, so it is text.
 // Elements are told apart by their names, never by `instanceof`, which Firefox's utility world answers through its own
@@ -130,7 +131,7 @@ const engineSource = String.raw`(() => {
     if (ask.focus) {
       element.focus({ preventScroll: true })
       if (!keepsFocus(element)) return blocked('focused')
-      typing().set(element, performance.now())
+      watchKeys(element)
     }
     return { ok: true, point, scale: visualViewport.scale }
   }
@@ -157,11 +158,21 @@ const engineSource = String.raw`(() => {
     const kind = checkable(control)
     return { checked: kind === null ? null : isChecked(control, kind) }
   }
-  // When Retest last focused each element for a key, kept in this world for the document's life. A select forgets the
-  // keys typed into it a second after the last one, so its type-ahead waits until its own second is up.
+  // When the last key reached each element Retest focused for keys, kept in this world for the document's life. A
+  // select forgets the keys typed into it a second after the last one, so its next type-ahead waits until that second is
+  // up, counted from the last key that arrived: a key a busy page took late is counted when it landed, not from the
+  // focus before it (lane C2's reading of Firefox's select case under load).
   const typing = () => {
     if (globalThis.retestTyped === undefined) globalThis.retestTyped = new WeakMap()
     return globalThis.retestTyped
+  }
+  const watchKeys = (element) => {
+    if (globalThis.retestKeysWatched === undefined) globalThis.retestKeysWatched = new WeakSet()
+    if (globalThis.retestKeysWatched.has(element)) return
+    globalThis.retestKeysWatched.add(element)
+    element.addEventListener('keydown', (event) => {
+      if (event.isTrusted) typing().set(element, performance.now())
+    }, true)
   }
   const quietFor = (element) => {
     const at = typing().get(element)
@@ -323,7 +334,12 @@ const engineSource = String.raw`(() => {
   // whole text selected, so the text that follows replaces it, whatever the page did to the caret as it took the focus.
   // A field the focus left is left as it is.
   const selectText = (element) => {
-    if (!keepsFocus(element)) return { selected: false }
+    if (!keepsFocus(element)) {
+      const active = focusedElement()
+      // The element that holds the focus now, or none to name: no element, the body, or the field itself in a document
+      // that lost it.
+      return { selected: false, focus: active === null || active === element || active === document.body ? null : describe(active) }
+    }
     if (named(element, 'input') || named(element, 'textarea')) element.select()
     else {
       const range = document.createRange()

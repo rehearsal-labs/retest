@@ -37,7 +37,7 @@ import { dispatchPinned } from './finders-identity.ts'
 import { observe, observePage, readElements } from './finders.ts'
 import { markSecretField } from './finders-reads.ts'
 import { installGuard } from './guard.ts'
-import { addRoute, addRouteIn, collectDiagnostics, followProxy, madeUpDocumentOf, networkContextOptions, networkRefusal, onRouteRefused, removeRoute, removeRoutesIn, throughProxy } from './network.ts'
+import { addRoute, addRouteIn, collectDiagnostics, followProxy, madeUpReaderOf, networkContextOptions, networkRefusal, onRouteRefused, removeRoute, removeRoutesIn, throughProxy } from './network.ts'
 import { contextEvents, eventContextOptions, PageEvents } from './page-events.ts'
 import { browserWindows } from './page-events-windows.ts'
 import { captureState, contextOptionsFor, disposePage, goto, history, NavigationTracker, PageLoss, readPage, runtimeRefusal } from './runtime.ts'
@@ -95,7 +95,7 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
       navigation,
       lost: () => loss.reason,
       onListenerError: opened.onListenerError,
-      madeUpDocument: madeUpDocumentOf(opened),
+      madeUpReader: madeUpReaderOf(opened),
     }
     followProxy(opened.context, opened.proxy)
     // Lane B3: a popup is set up as a page of its own, in its opener's context, the moment Playwright tells of it.
@@ -111,8 +111,11 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
       openPopup: (popup) => this.popupPage({ ...opened, page: popup }, context),
       // Lane B8: R8's window part asks the kind of target; a browser's page blocks a window no input opened.
       unasked: opened.unaskedWindows ?? browserWindows,
+      // Lane D9: once the browser is shared with a raw test, its dialogs, windows and pickers are the test's to take too.
+      raw: opened.raw,
     })
-    this.#guarded = installGuard(opened.context)
+    // Lane D9: in a browser launched for a raw test, the test's own typing through Playwright reaches its page.
+    this.#guarded = installGuard(opened.context, opened.raw !== undefined)
     this.#guarded.catch(() => undefined)
   }
 

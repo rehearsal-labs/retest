@@ -1,10 +1,12 @@
 import type { LookFacts, ObservedFacts } from '../../protocol/look-facts.ts'
 import type { Schema } from '../../protocol/schema.ts'
+import { randomBytes } from 'node:crypto'
 import { observedItemLimit } from '../../protocol/commands.ts'
 import { observedFactsSchema } from '../../protocol/look-facts.ts'
 import { titleReadLimit } from '../../protocol/page-facts.ts'
 import { parse, s } from '../../protocol/schema.ts'
 import { readFactsSource } from './finders-reads-source.ts'
+import { checkStatesSource } from './finders-states.ts'
 
 // The look engine: one Playwright selector engine, registered with `contentScript`, so Playwright runs it in its own
 // world in each document, the world no script of the page can reach on Chromium, Firefox or WebKit (probe A1). Every
@@ -22,14 +24,18 @@ import { readFactsSource } from './finders-reads-source.ts'
 // The engine also keeps, per document, the keys a keyed look gives elements (element identity), and a count of the
 // document's changes, which a look that waits for a change reads.
 
-/** The name the look engine is registered under. Only Retest's own selectors name it. */
-export const lookEngineName = 'retest-look'
+/**
+ * The name the look engine is registered under, made once per process so no test's string and no page can guess it.
+ * Only Retest's own selectors name it.
+ */
+export const lookEngineName: string = `retest-look-${randomBytes(8).toString('hex')}`
 
 /**
  * The engine's source, an expression Playwright evaluates once in its own world of each document. Retest's own limits
  * are written into it; nothing a test or a page gives ever is.
  */
 export const lookEngineSource: string = String.raw`(() => {
+  ${checkStatesSource}
   ${readFactsSource}
   const limit = ${observedItemLimit}
   const titleLimit = ${titleReadLimit}
@@ -73,24 +79,6 @@ export const lookEngineSource: string = String.raw`(() => {
     const box = element.getBoundingClientRect()
     return box.width > 0 && box.height > 0
   }
-  const parentOf = (node) => node.parentElement ?? (node.parentNode instanceof ShadowRoot ? node.parentNode.host : null)
-  // Disabled as toBeEnabled and toBeDisabled read it: a native control that is disabled, on its own or in a disabled
-  // fieldset, or the nearest aria-disabled on the element or an ancestor saying true, a shadow root's host included.
-  const isDisabled = (element) => {
-    if (element.matches(':disabled')) return true
-    for (let current = element; current instanceof Element; current = parentOf(current)) {
-      const value = current.getAttribute('aria-disabled')
-      if (value === 'true') return true
-      if (value === 'false') return false
-    }
-    return false
-  }
-  const checkableRoles = ['checkbox', 'switch', 'menuitemcheckbox', 'radio', 'menuitemradio']
-  const checkedOf = (element) => {
-    if (element instanceof HTMLInputElement && (element.type === 'checkbox' || element.type === 'radio')) return element.checked
-    const role = (element.getAttribute('role') ?? '').trim().split(/\s+/)[0]
-    return checkableRoles.includes(role) ? element.getAttribute('aria-checked') === 'true' : null
-  }
   // An element as a failure names it: its tag, and its id, class and test id when it has them.
   const describe = (element) => {
     let text = '<' + element.localName
@@ -105,20 +93,21 @@ export const lookEngineSource: string = String.raw`(() => {
     const code = text.charCodeAt(titleLimit - 1)
     return text.slice(0, code >= 0xd800 && code <= 0xdbff ? titleLimit - 1 : titleLimit)
   }
-  const isField = (element) => element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement || element instanceof HTMLSelectElement
-  // One group's matches as a look reads them: the first of them listed, and the one match's state when there is one, with
-  // the facts a read asked for in 'wanted' besides (finders-reads.ts).
+  // One group's matches as a look reads them: the first of them listed, and the one match's state when there is one.
+  // The value and the enabled state are read as Playwright's checks read them (finders-states.ts), and the facts a check
+  // or a read asked for in 'wanted' besides (finders-states.ts, finders-reads-source.ts).
   const readOf = (found, flags, wanted) => {
     const hidden = flags.includes('h')
     const shown = (element) => !hidden && isVisible(element)
     const items = found.slice(0, limit).map((element) => ({ text: textOf(element), visible: shown(element) }))
     const read = { count: found.length, items, single: null }
     if (flags.includes('k')) read.keys = found.slice(0, limit).map(keyOf)
+    if (wanted.classes) read.classes = found.slice(0, limit).map((element) => element.classList.toString())
     if (wanted.texts) read.facts = textsOf(found)
     if (found.length !== 1) return read
     const element = found[0]
-    read.single = { visible: shown(element), text: textOf(element), value: isField(element) ? element.value : null, checked: checkedOf(element), enabled: !isDisabled(element) }
-    const facts = readFactsOf(element, wanted)
+    read.single = { visible: shown(element), text: textOf(element), value: valueOf(element), checked: checkedOf(element), enabled: enabledOf(element) }
+    const facts = { ...factsOf(element, wanted), ...readFactsOf(element, wanted) }
     if (Object.keys(facts).length > 0) read.single.facts = facts
     // A read that withheld a field's value keeps it out of its own look too, so its record holds it nowhere (R1).
     if (facts.withheld !== undefined) read.single.value = null
@@ -174,13 +163,13 @@ export const lookEngineSource: string = String.raw`(() => {
 /** The facts of a frame's element a look checks: whether it holds a frame, the element as a failure names it, and whether it is shown. */
 export type FrameFacts = { isFrame: boolean; element: string; visible: boolean }
 
-/** The one match's state, as a look reads it, and the facts a read asked for of it. */
+/** The one match's state, as a look reads it, and the facts a check or a read asked for of it. */
 export type SingleFacts = { visible: boolean; text: string; value: string | null; checked: boolean | null; enabled: boolean; facts?: ObservedFacts }
 
 /**
  * One group's matches as the engine read them: how many, the first of them listed, the one match's state, each listed
- * element's key when the look keys them, a frame's element's facts when the look checks a frame, and every match's text
- * when a read asked for it.
+ * element's key when the look keys them, a frame's element's facts when the look checks a frame, each listed element's
+ * class attribute when a check asked for it, and every match's text when a read asked for it.
  */
 export type EngineRead = {
   count: number
@@ -188,6 +177,7 @@ export type EngineRead = {
   single: SingleFacts | null
   keys?: string[]
   frame?: FrameFacts
+  classes?: string[]
   facts?: ObservedFacts
 }
 
@@ -214,6 +204,7 @@ const readSchema: Schema<EngineRead> = s.object({
   ),
   keys: s.optional(s.array(s.string())),
   frame: s.optional(frameFactsSchema),
+  classes: s.optional(s.array(s.string())),
   facts: s.optional(observedFactsSchema),
 })
 
@@ -231,7 +222,7 @@ const answerSchema: Schema<EngineAnswer> = s.object({
 
 /**
  * What an answer reads besides each group: whether a look keys its elements, sees a hidden frame, or checks a frame,
- * and the facts a read asked for (lane D6).
+ * and the facts a check (lane D2) or a read (lane D6) asked for.
  */
 export type AnswerFlags = { readonly keyed?: boolean; readonly frameHidden?: boolean; readonly frameCheck?: boolean; readonly facts?: LookFacts | undefined }
 
@@ -259,7 +250,7 @@ export function collectPart(request: string, group: number): string {
  */
 export function answerPart(request: string, groups: number, flags: AnswerFlags = {}): string {
   const letters = `${flags.keyed === true ? 'k' : ''}${flags.frameHidden === true ? 'h' : ''}${flags.frameCheck === true ? 'f' : ''}`
-  // The facts a read asked for cross as base64url, which holds no character a selector reads.
+  // The facts a check or a read asked for cross as base64url, which holds no character a selector reads.
   const facts = flags.facts === undefined ? '' : `:${Buffer.from(JSON.stringify(flags.facts)).toString('base64url')}`
   return `${lookEngineName}=a:${request}:${groups}:${letters}${facts}`
 }
@@ -272,6 +263,9 @@ export function answerPart(request: string, groups: number, flags: AnswerFlags =
 export function pinPart(key: string): string {
   return `${lookEngineName}=p:${key}`
 }
+
+/** Lane D6: the selector part that notes each element the selector before it kept as a field Retest typed a secret into. */
+export const markPart: string = `${lookEngineName}=m`
 
 /** The selector that answers with the document's address, title and change count alone. */
 export const changesPart: string = `${lookEngineName}=n`

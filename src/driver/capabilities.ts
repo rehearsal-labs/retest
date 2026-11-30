@@ -2,7 +2,9 @@ import type { NativeKind, NewPageOptions, WebEngine } from '../browser/contract.
 import type { PageCommand } from '../protocol/commands.ts'
 import type { NotEnforced } from '../protocol/execution.ts'
 import type { Failure, FailureDetail } from '../protocol/failures.ts'
+import type { LocatorRecipe } from '../protocol/locator.ts'
 import { commandLocators } from '../protocol/commands.ts'
+import { newerFinder } from '../protocol/locator.ts'
 
 // The driver contract's capabilities (SURFACE.md part 5, "What a driver declares"). A driver exports the list of what it
 // has, and the runner reads that list before it calls: a call to a capability the driver did not declare never reaches
@@ -14,6 +16,7 @@ import { commandLocators } from '../protocol/commands.ts'
 export const capabilityGroups = {
   actions: ['click', 'doubleClick', 'clickAt', 'tap', 'longPress', 'hover', 'fill', 'press', 'holdKeys', 'typeKeys', 'selectOption', 'check', 'scroll', 'swipe', 'dragTo', 'setInputFiles', 'focus'],
   navigation: ['navigate', 'address', 'title', 'loadStates', 'referer'],
+  finding: ['locatorForms'],
   pageOpens: ['dialogs', 'filePicker', 'downloads', 'windows', 'popupBlocker', 'frames', 'shadowRoots'],
   network: ['routes', 'proxy', 'consoleRecords', 'networkRecords'],
   environment: ['emulation', 'touch', 'mobileLayout', 'savedState', 'clock'],
@@ -132,6 +135,21 @@ export function undeclared(declaration: DriverDeclaration, needed: readonly Capa
   return missing === undefined ? undefined : notSupported(declaration, { capability: missing })
 }
 
+/**
+ * The one error for a locator that uses a form a driver without `locatorForms` does not find, such as `filter()` or
+ * XPath, naming the member that needs it (lane D1); undefined when the driver declared it, or no locator uses one.
+ *
+ * @example locatorFormUndeclared(retestChromiumCapabilities, [{ by: 'altText', text: 'Logo' }])?.message // "Not supported: locatorForms\nRetest's own Chromium driver cannot find with getByAltText().\n…"
+ */
+export function locatorFormUndeclared(declaration: DriverDeclaration, locators: readonly LocatorRecipe[]): Failure | undefined {
+  if (declaration.capabilities.has('locatorForms')) return undefined
+  for (const locator of locators) {
+    const member = newerFinder(locator)
+    if (member !== undefined) return notSupported(declaration, { capability: 'locatorForms', cannot: `find with ${member}`, details: { finder: member } })
+  }
+  return undefined
+}
+
 /** Whether a failure is the one error, for a capability. */
 export function isNotSupported(failure: Failure): boolean {
   const capability = failure.details?.['capability']
@@ -148,8 +166,10 @@ export function isNotSupported(failure: Failure): boolean {
  */
 export function commandCapabilities(command: PageCommand): readonly Capability[] {
   const own = ownCapabilities(command)
-  const framed = commandLocators(command).some((locator) => locator.frame !== undefined && locator.frame.length > 0)
-  return framed ? [...own, 'frames'] : own
+  const locators = commandLocators(command)
+  const framed = locators.some((locator) => locator.frame !== undefined && locator.frame.length > 0)
+  const forms = locators.some((locator) => newerFinder(locator) !== undefined)
+  return [...own, ...(framed ? ['frames' as const] : []), ...(forms ? ['locatorForms' as const] : [])]
 }
 
 function ownCapabilities(command: PageCommand): readonly Capability[] {
@@ -291,6 +311,10 @@ const capabilityWords: Readonly<Record<NamedCapability, Words>> = {
   title: { cannot: "read the page's title" },
   loadStates: { cannot: 'wait for a load state of the page other than load', instead: 'Wait for what the page shows with expect(), or run this test with RETEST_DRIVER=playwright.' },
   referer: { cannot: "send a Referer of the test's own", instead: 'Leave out referer, or run this test with RETEST_DRIVER=playwright.' },
+  locatorForms: {
+    cannot: "find with Playwright's locator forms: XPath, filter(), and(), or(), getByAltText(), getByTitle(), getByRole()'s states and description, or a choice after a choice",
+    instead: 'Run this test on the Playwright driver: set RETEST_DRIVER=playwright.',
+  },
   dialogs: { cannot: 'hand a test its dialogs' },
   filePicker: { cannot: 'catch a file picker', instead: 'Give the files to the file input with setInputFiles().' },
   downloads: { cannot: 'save downloads' },

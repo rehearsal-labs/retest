@@ -42,10 +42,11 @@ const declarations: Readonly<Record<string, DriverDeclaration>> = {
 }
 
 test('the list holds the capabilities SURFACE.md part 5 names, each once, by group', () => {
-  assert.deepEqual(Object.keys(capabilityGroups), ['actions', 'navigation', 'pageOpens', 'network', 'environment', 'secrets', 'capture', 'apps', 'raw'])
+  assert.deepEqual(Object.keys(capabilityGroups), ['actions', 'navigation', 'finding', 'pageOpens', 'network', 'environment', 'secrets', 'capture', 'apps', 'raw'])
   assert.equal(new Set(capabilityNames).size, capabilityNames.length)
-  // Lane D6 added three: a load state other than load, a Referer of the test's own, and the reads of an element.
-  assert.equal(capabilityNames.length, 55)
+  // Lane D1 added one, the locator forms; lane D6 three: a load state other than load, a Referer of the test's own, and
+  // the reads of an element.
+  assert.equal(capabilityNames.length, 56)
   assert.ok(isCapability('swipe'))
   assert.ok(isCapability('extra.biometrics'))
   assert.equal(isCapability('Swipe'), false)
@@ -116,7 +117,7 @@ test('a command needs the capability of its action, frames for a locator in a fr
 })
 
 test('every declaration names only capabilities of the list, and none no command of Retest reaches today', () => {
-  const unreachable: readonly Capability[] = ['doubleClick', 'clickAt', 'longPress', 'holdKeys', 'typeKeys', 'clock', 'pdf', 'fullPagePicture', 'pageTree', 'reset', 'raw']
+  const unreachable: readonly Capability[] = ['doubleClick', 'clickAt', 'longPress', 'holdKeys', 'typeKeys', 'clock', 'pdf', 'fullPagePicture', 'pageTree', 'reset']
   for (const [name, declaration] of Object.entries(declarations)) {
     for (const capability of declaration.capabilities) assert.ok(isCapability(capability), `${name} declares ${capability}`)
     for (const capability of unreachable) assert.equal(declaration.capabilities.has(capability), false, `${name} declares ${capability}`)
@@ -131,14 +132,24 @@ test('the Playwright driver declares what each engine does: no phone layout on F
     for (const capability of ['swipe', 'longPress', 'pdf', 'keyboard', 'alerts'] as const) assert.equal(declared.capabilities.has(capability), false, `${engine} ${capability}`)
   }
   assert.equal(playwrightOnFirefox.capabilities.has('mobileLayout'), false)
-  // Firefox and WebKit report no touch points on a touch screen under Playwright, and the driver taps only where they do.
-  assert.ok(playwrightCapabilities('chromium', 'linux').capabilities.has('tap'))
-  assert.equal(playwrightOnFirefox.capabilities.has('tap'), false)
-  assert.equal(playwrightCapabilities('webkit', 'linux').capabilities.has('tap'), false)
+  // The driver taps on every engine where Retest opened the context with a touch screen, though Firefox and WebKit report
+  // no touch points to the page under Playwright (lane B2, round 3).
+  for (const engine of ['chromium', 'firefox', 'webkit'] as const) assert.ok(playwrightCapabilities(engine, 'linux').capabilities.has('tap'), engine)
   assert.ok(playwrightCapabilities('chromium', 'darwin').capabilities.has('mobileLayout'))
   assert.equal(playwrightCapabilities('webkit', 'darwin').capabilities.has('proxy'), false)
   assert.ok(playwrightCapabilities('webkit', 'win32').capabilities.has('proxy'))
   assert.equal(playwrightCapabilities('firefox', 'linux'), playwrightOnFirefox)
+})
+
+test('only the Playwright driver declares raw access, on Chromium, Firefox and WebKit on every system, and never for an Electron app (lane D9)', () => {
+  for (const [name, declaration] of Object.entries(declarations)) {
+    const expected = declaration.driver === 'playwright' && declaration.drives !== 'electron'
+    assert.equal(declaration.capabilities.has('raw'), expected, `${name} raw`)
+  }
+  for (const engine of ['chromium', 'firefox', 'webkit'] as const) {
+    for (const platform of ['linux', 'darwin', 'win32'] as const) assert.ok(playwrightCapabilities(engine, platform).capabilities.has('raw'), `${engine} ${platform}`)
+  }
+  assert.equal(playwrightElectronCapabilities.capabilities.has('raw'), false)
 })
 
 test("an Electron app's windows take no emulated screen, no taps, no proxy and no popup blocker on either driver", () => {

@@ -5,6 +5,7 @@ import type { Writer } from './style.ts'
 import { diagnosticsLocation, diagnosticsTotals } from '../diagnostics/report.ts'
 import { formatLine } from '../protocol/location.ts'
 import { describeLocator } from '../protocol/locator.ts'
+import { describeRawAccess, rawAccessTitle } from '../protocol/raw-access.ts'
 import { countRuleWarned, countWarned, proofNote, warningLines as testWarningLines } from '../protocol/warnings.ts'
 import { formatInspectCommand } from './commands.ts'
 import {
@@ -77,6 +78,7 @@ function renderAgentReport(result: RunResult, record: RunRecord, runFolder: stri
   const lines = [firstLine(result, targets), ...warnedLine(result), ...narrowed, ...notEnforcedLines(result), ...baselines, ...runFailureLines(result), ...diagnosticsLines(result, runFolder), ...evidenceLines(result)]
   for (const card of cards) lines.push(...cardLines(card))
   for (const test of result.files.flatMap((file) => file.tests)) if (test.status === 'passed') lines.push(...warningLines(test))
+  for (const test of result.files.flatMap((file) => file.tests)) lines.push(...rawAccessLines(test))
   for (const test of testsNotRun(result)) lines.push(...notRunLines(test, notRunReason(result, test), targets))
   const first = cards.find((card) => card.test !== undefined)?.test
   lines.push(`next: ${formatInspectCommand({ runFolder, testId: first?.testId, targets: first?.targets, json: true })}`)
@@ -189,6 +191,12 @@ function warningLines(test: TestResult): string[] {
 function notRunLines(test: TestResult, reason: Failure | undefined, targets: RunTargets): string[] {
   const heading = `not run ${formatLine(test.location)} ${titleWithin(test.name, test.describePath)}${bracketed(variantLabel(test.variant, targets))}`
   return reason === undefined ? [heading] : [heading, ...indent(failureText(reason))]
+}
+
+// Lane D9: every test that used raw Playwright access, whatever its status, and what it lost.
+function rawAccessLines(test: TestResult): string[] {
+  if (test.rawAccess === undefined) return []
+  return [`raw ${formatLine(test.location)} ${titleWithin(test.name, test.describePath)}`, `  ${rawAccessTitle}: ${describeRawAccess(test.rawAccess)}`]
 }
 
 // A failure as `class message`, one line per line of its message.

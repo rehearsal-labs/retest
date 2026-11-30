@@ -1,11 +1,13 @@
-import { locatorTarget, pageTarget } from '../api/app-page.ts'
-import { expect as retestExpect } from '../assertions/expect.ts'
-import { isPlainObject } from '../protocol/schema.ts'
+import type { AlignEdge } from '../protocol/layout-checks.ts'
+import { asymmetricMatchers, expect as retestExpect } from '../assertions/expect.ts'
+import { misaligned } from '../protocol/layout-checks.ts'
+import { imageLoaded } from '../protocol/locator-checks.ts'
 import { notYet, unguarded } from './not-yet.ts'
 
 /**
- * Playwright's `expect`, as far as Retest runs it: Retest's own matchers under the same names. A matcher Retest
- * does not have, `.not` on a value, and an option other than `timeout` fail by name where they are used.
+ * Playwright's `expect`, as far as Retest runs it: Retest's own matchers under the same names, each taking the options
+ * Retest's takes. A matcher Retest does not have fails by name where it is used, and so does an option Retest leaves
+ * out.
  */
 export interface PlaywrightExpect {
   (actual: unknown): PlaywrightMatchers
@@ -18,72 +20,91 @@ export type PlaywrightMatcherOptions = { timeout?: number }
 
 /** Retest's matchers under Playwright's names. Which of them a value has depends on the value, as in Retest. */
 export interface PlaywrightMatchers {
-  toBeVisible(options?: PlaywrightMatcherOptions): Promise<void>
+  toBeVisible(options?: PlaywrightMatcherOptions & { visible?: boolean }): Promise<void>
   toBeHidden(options?: PlaywrightMatcherOptions): Promise<void>
-  toBeChecked(options?: PlaywrightMatcherOptions): Promise<void>
-  toBeEnabled(options?: PlaywrightMatcherOptions): Promise<void>
+  toBeChecked(options?: PlaywrightMatcherOptions & { checked?: boolean }): Promise<void>
+  toBeEnabled(options?: PlaywrightMatcherOptions & { enabled?: boolean }): Promise<void>
   toBeDisabled(options?: PlaywrightMatcherOptions): Promise<void>
-  toHaveText(text: string | RegExp | readonly (string | RegExp)[], options?: PlaywrightMatcherOptions): Promise<void>
-  toContainText(text: string | RegExp, options?: PlaywrightMatcherOptions): Promise<void>
+  toBeEditable(options?: PlaywrightMatcherOptions & { editable?: boolean }): Promise<void>
+  toBeEmpty(options?: PlaywrightMatcherOptions): Promise<void>
+  toBeFocused(options?: PlaywrightMatcherOptions): Promise<void>
+  toBeAttached(options?: PlaywrightMatcherOptions & { attached?: boolean }): Promise<void>
+  toBeInViewport(options?: PlaywrightMatcherOptions & { ratio?: number }): Promise<void>
+  toHaveText(text: string | RegExp | readonly (string | RegExp)[], options?: PlaywrightMatcherOptions & { ignoreCase?: boolean }): Promise<void>
+  toContainText(text: string | RegExp | readonly (string | RegExp)[], options?: PlaywrightMatcherOptions & { ignoreCase?: boolean }): Promise<void>
   toHaveCount(count: number, options?: PlaywrightMatcherOptions): Promise<void>
   toHaveValue(value: string | RegExp, options?: PlaywrightMatcherOptions): Promise<void>
-  toHaveURL(url: string | RegExp, options?: PlaywrightMatcherOptions): Promise<void>
+  toHaveAttribute(name: string, value?: string | RegExp | PlaywrightMatcherOptions, options?: PlaywrightMatcherOptions & { ignoreCase?: boolean }): Promise<void>
+  toHaveClass(expected: string | RegExp | readonly (string | RegExp)[], options?: PlaywrightMatcherOptions): Promise<void>
+  toHaveCSS(name: string, value: string | RegExp, options?: PlaywrightMatcherOptions): Promise<void>
+  toHaveId(id: string | RegExp, options?: PlaywrightMatcherOptions): Promise<void>
+  /** Retest's own check that an image loaded, which Playwright does not have (`imageLoaded`). */
+  [imageLoaded](options?: PlaywrightMatcherOptions): Promise<void>
+  /** Retest's own layout check that elements are out of line, which Playwright does not have (`misaligned`). */
+  [misaligned](edge: AlignEdge, options?: PlaywrightMatcherOptions & { with?: unknown }): Promise<void>
+  toHaveURL(url: string | RegExp | URLPattern, options?: PlaywrightMatcherOptions & { ignoreCase?: boolean }): Promise<void>
   toHaveTitle(title: string | RegExp, options?: PlaywrightMatcherOptions): Promise<void>
   toBe(expected: unknown): void
   toEqual(expected: unknown): void
+  toStrictEqual(expected: unknown): void
   toContain(item: unknown): void
-  toMatch(pattern: RegExp): void
-  /** The locator or page matchers, each passing only on a look that shows the opposite. */
+  toContainEqual(item: unknown): void
+  toMatch(pattern: RegExp | string): void
+  toMatchObject(expected: object): void
+  toHaveLength(length: number): void
+  toHaveProperty(path: string | readonly (string | number)[], value?: unknown): void
+  toBeTruthy(): void
+  toBeFalsy(): void
+  toBeNull(): void
+  toBeUndefined(): void
+  toBeDefined(): void
+  toBeNaN(): void
+  toBeGreaterThan(expected: number | bigint): void
+  toBeGreaterThanOrEqual(expected: number | bigint): void
+  toBeLessThan(expected: number | bigint): void
+  toBeLessThanOrEqual(expected: number | bigint): void
+  toBeCloseTo(expected: number, digits?: number): void
+  toBeInstanceOf(expected: abstract new (...args: never[]) => unknown): void
+  toThrow(expected?: string | RegExp | Error | (abstract new (...args: never[]) => Error)): void
+  toThrowError(expected?: string | RegExp | Error | (abstract new (...args: never[]) => Error)): void
+  /** The same matchers, each passing only on what shows the opposite. */
   readonly not: PlaywrightMatchers
 }
 
-// Retest's locator and page matchers take what they compare with and `{ timeout }`; any other option of Playwright's
-// is refused by name instead of dropped. A value's matchers take no options at all.
-function matchersOf(matchers: unknown, looks: boolean): PlaywrightMatchers {
+const leftOutOfRetest: ReadonlySet<string> = new Set(asymmetricMatchers)
+
+// Retest's own matchers read their arguments and options, and refuse by name an option Retest leaves out; a member
+// Retest does not have at all fails here, by name, where it is read.
+function matchersOf(matchers: unknown): PlaywrightMatchers {
   if (typeof matchers !== 'object' || matchers === null) throw new TypeError('expect() returned no matchers.')
   const shell: PlaywrightMatchers = Object.create(null)
   return new Proxy(shell, {
     get(_target, property) {
       if (typeof property === 'symbol' || property === 'then') return undefined
-      if (property === 'not') {
-        if (!looks) throw notYet('expect(value).not')
-        return matchersOf(Reflect.get(matchers, 'not', matchers), looks)
-      }
+      if (property === 'not') return matchersOf(Reflect.get(matchers, 'not', matchers))
       const matcher: unknown = property in matchers ? Reflect.get(matchers, property, matchers) : undefined
       if (typeof matcher !== 'function') throw notYet(`expect().${property}`)
-      return (...args: unknown[]): unknown => Reflect.apply(matcher, matchers, matcherArguments(property, matcher.length, looks, args).map(unguarded))
+      return (...args: unknown[]): unknown => {
+        if (args.length > matcher.length) throw notYet(`expect().${property}(…, options)`)
+        return Reflect.apply(matcher, matchers, args.map(unguarded))
+      }
     },
   })
 }
 
-function matcherArguments(property: string, arity: number, looks: boolean, args: readonly unknown[]): unknown[] {
-  if (args.length > arity) throw notYet(`expect().${property}(…, options)`)
-  if (property === 'toContainText' && Array.isArray(args[0])) throw notYet('expect().toContainText([…])')
-  const options = looks && args.length === arity ? args[arity - 1] : undefined
-  if (!isPlainObject(options)) return [...args]
-  const unknown = Object.entries(options).find(([key, value]) => value !== undefined && key !== 'timeout')
-  if (unknown !== undefined) throw notYet(`expect().${property}(…, { ${unknown[0]} })`)
-  return [...args]
-}
-
-function looksAt(actual: unknown): boolean {
-  return locatorTarget(actual) !== undefined || pageTarget(actual) !== undefined
-}
 
 function check(actual: unknown, ...rest: unknown[]): PlaywrightMatchers {
   if (rest.length > 0) throw notYet('expect(value, message)')
-  const value = unguarded(actual)
-  return matchersOf(Reflect.apply(retestExpect, undefined, [value]), looksAt(value))
+  return matchersOf(Reflect.apply(retestExpect, undefined, [unguarded(actual)]))
 }
 
 function soft(actual: unknown, ...rest: unknown[]): PlaywrightMatchers {
   if (rest.length > 0) throw notYet('expect.soft(value, message)')
-  const value = unguarded(actual)
-  return matchersOf(Reflect.apply(retestExpect.soft, undefined, [value]), looksAt(value))
+  return matchersOf(Reflect.apply(retestExpect.soft, undefined, [unguarded(actual)]))
 }
 
 function poll(read: () => unknown, options?: { timeout?: number; intervals?: number[] }): PlaywrightMatchers {
-  return matchersOf(Reflect.apply(retestExpect.poll, undefined, options === undefined ? [read] : [read, options]), false)
+  return matchersOf(Reflect.apply(retestExpect.poll, undefined, options === undefined ? [read] : [read, options]))
 }
 
 /**
@@ -94,6 +115,8 @@ function poll(read: () => unknown, options?: { timeout?: number; intervals?: num
 export const expect: PlaywrightExpect = new Proxy(Object.assign(check, { soft, poll }), {
   get(object, property) {
     if (typeof property === 'symbol' || property in object) return Reflect.get(object, property, object)
+    // An asymmetric matcher, or `expect.not`, is refused by Retest's own expect, with what to write instead.
+    if (leftOutOfRetest.has(property)) return Reflect.get(retestExpect, property, retestExpect)
     throw notYet(`expect.${property}`)
   },
 })

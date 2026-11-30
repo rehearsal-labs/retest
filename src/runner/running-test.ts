@@ -1,7 +1,9 @@
 import type { NativeLook } from '../native/assertions.ts'
 import { textCheckNote, unsupportedCheck } from '../native/assertions.ts'
 import { describeElement } from '../native/locators.ts'
+import { layoutRequestOf } from '../protocol/layout-checks.ts'
 import { checkRecordProblem, isLayoutCheck, isPageCheck, isScreenshotCheck, locatorCheck } from '../protocol/locator-checks.ts'
+import { lookFactsRefusal } from './check-facts.ts'
 import { NativePageAdapter } from './native-pool.ts'
 import type { AddedCommand, BrowserCommand, InputGuardFacts, OwnedPage, PageNavigation, ResolvedInputFiles } from '../browser/contract.ts'
 import type { EvaluationRequests } from '../evaluation/attempt.ts'
@@ -9,15 +11,16 @@ import type { ActionKind, CommandResult, FillValue, PageCommand } from '../proto
 import type { ChildEvent, EventBody, EventOrigin } from '../protocol/events.ts'
 import type { Failure, FailureClass, SourceLocation } from '../protocol/failures.ts'
 import type { CheckRecord } from '../protocol/locator-checks.ts'
-import type { LocatorRecipe, TextMatch } from '../protocol/locator.ts'
 import type { InboxCodeRef, InboxLinkRef, InboxRequest } from '../protocol/inbox.ts'
 import type { FilesAnswer } from '../protocol/files.ts'
 import type { CheckAnswer, ChildMessage, ParentMessage } from '../protocol/messages.ts'
+import type { RawAnswer } from '../protocol/raw-access.ts'
 import type { ReadAnswer } from '../protocol/reads.ts'
 import type { CheckOutcome } from '../assertions/check-loop.ts'
 import type { SecretRef } from '../protocol/secret.ts'
 import type { Timeouts } from '../protocol/timeouts.ts'
 import type { Variant } from '../protocol/variant.ts'
+import type { LocatorRecipe } from '../protocol/locator.ts'
 import type { ProcessExit } from '../shared/process-exit.ts'
 import type { PageFields } from './observations.ts'
 import type { NavigationStamp, NotedNavigation, PageDocument } from './page-navigations.ts'
@@ -27,6 +30,7 @@ import type { BodyChecks } from './must-check.ts'
 import type { InboxCodeFill, InboxRead, InboxReadBudget, LinkResolution } from './inbox.ts'
 import type { PopupRegistry } from './popups.ts'
 import type { FillResolution, SecretFill } from './secrets.ts'
+import type { AttemptRaw } from './raw-access.ts'
 import type { AttemptFiles } from './files.ts'
 import type { ProcessEvent, TestFileMessage, TestFileProcess } from './test-file-process.ts'
 import { hostTime } from '../api/run-time.ts'
@@ -40,11 +44,12 @@ import { errorMessage, failure, withAlso, withLocation } from '../protocol/failu
 import { inputFilesProblem } from '../protocol/files.ts'
 import { withPickerAdvice } from '../browser/file-chooser.ts'
 import { answerOf, driverFault } from '../driver/answers.ts'
-import { commandCapabilities, notSupported, undeclared } from '../driver/capabilities.ts'
+import { commandCapabilities, locatorFormUndeclared, notSupported, undeclared } from '../driver/capabilities.ts'
 import { parseKey } from '../protocol/keys.ts'
 import { codePlaceholderName, linkName } from '../protocol/inbox.ts'
 import { formatLine } from '../protocol/location.ts'
-import { describeLocator, locatorProblem, locatorSteps } from '../protocol/locator.ts'
+import { rawNotDeclared, rawTestSecret } from '../protocol/raw-access.ts'
+import { describeLocator, locatorProblem, locatorSteps, locatorTexts } from '../protocol/locator.ts'
 import { observedRecord } from '../protocol/observation-record.ts'
 import { selectCommandProblem } from '../protocol/option-choices.ts'
 import { screenshotRequestProblem } from '../protocol/screenshot.ts'
@@ -113,6 +118,12 @@ export type RunningTestOptions = {
    * the run folder or the baseline. Without it, every screenshot check is refused.
    */
   screenshots?: ScreenshotAccess
+  /**
+   * Lane D9: the browsers launched for a test with raw Playwright access alone, which `page.raw()` shares with its
+   * process. Present only for such a test, which is then typed no secret, no inbox code and no link that carries a token.
+   * Without it, `page.raw()` is refused by name.
+   */
+  raw?: AttemptRaw
 }
 
 /**
@@ -185,6 +196,7 @@ type Busy = { label: string; location: SourceLocation | undefined }
 type Evaluating = { apps: readonly string[]; location: SourceLocation | undefined }
 type EvaluateMessage = Extract<ChildMessage, { type: 'evaluate' }>
 type InboxReadMessage = Extract<ChildMessage, { type: 'inbox' }>
+type RawMessage = Extract<ChildMessage, { type: 'raw' }>
 type FilesMessage = Extract<ChildMessage, { type: 'files' }>
 /** What a running test needs of its attempt's files. */
 export type FilesAccess = Pick<AttemptFiles, 'stage' | 'chooser' | 'download' | 'saved' | 'close'>
@@ -510,6 +522,8 @@ export class RunningTest {
         return this.#filesRequest(message)
       case 'route':
         return this.#routes.receive(message)
+      case 'raw':
+        return this.#rawRequest(message)
       case 'test-finished':
         return this.#childFinished(message)
       default:
@@ -658,8 +672,10 @@ export class RunningTest {
     const { command } = message
     // A driver whose finder names a table row from its cells, as Playwright's does, takes a row by name (lane B1).
     const rows = page instanceof NativePageAdapter || page.runnerLooks === true ? undefined : namedRowProblem(command)
-    // A command whose capability the page's driver did not declare never reaches the page (src/driver/capabilities.ts).
-    const problem = this.#popups.refusal(message.app, command) ?? commandProblem(command) ?? undeclared(page.capabilities, commandCapabilities(command)) ?? secretLocatorProblem(command, this.#options.redactor) ?? rows
+    // A command whose capability the page's driver did not declare never reaches the page (src/driver/capabilities.ts);
+    // a locator form it lacks is named by the member that needs it (lane D1).
+    const forms = locatorFormUndeclared(page.capabilities, commandLocators(command))
+    const problem = this.#popups.refusal(message.app, command) ?? commandProblem(command) ?? forms ?? undeclared(page.capabilities, commandCapabilities(command)) ?? secretLocatorProblem(command, this.#options.redactor) ?? rows
     if (problem !== undefined) {
       // A look the parent refuses is refused every time, so no check on it can pass: the refusal is the parent's own
       // failure, as an action's is through its event.
@@ -752,15 +768,19 @@ export class RunningTest {
     return { ok: true, kind: 'observeScreenshot', observation: taken.look, ...(taken.page === undefined ? {} : { page: taken.page }) }
   }
 
-  // A secret is read by the run's secrets, and a code by the run's inboxes; either says why it may not be typed.
+  // A secret is read by the run's secrets, and a code by the run's inboxes; either says why it may not be typed. A test
+  // with raw access is typed neither, before anything is read (lane D9): its process holds the page and can read any field.
   #resolveFill(locator: LocatorRecipe, value: SecretRef | InboxCodeRef, context: SecretFillContext): Promise<FillResolution> {
-    const { fillSecret, inbox } = this.#options
+    const { fillSecret, inbox, raw } = this.#options
+    if (raw !== undefined) return Promise.resolve({ ok: false, failure: rawTestSecret('secret' in value ? `fill() of secret(${JSON.stringify(value.secret)})` : "fill() of an inbox message's code") })
     if ('secret' in value) return fillSecret === undefined ? Promise.resolve(noSecrets(value.secret)) : fillSecret({ kind: 'fill', locator, value }, context)
     return inbox === undefined ? Promise.resolve({ ok: false, failure: noInboxes(value.inbox) }) : inbox.fillCode({ kind: 'fill', locator, value }, context)
   }
 
   #openLink(reference: InboxLinkRef): LinkResolution {
-    const { inbox } = this.#options
+    const { inbox, raw } = this.#options
+    // Lane D9: a link can carry a token in its address, which a test with raw access could read from the page.
+    if (raw !== undefined) return { ok: false, failure: rawTestSecret('goto() of a link from an inbox') }
     return inbox === undefined ? { ok: false, failure: noInboxes(reference.inbox) } : inbox.openLink(reference)
   }
 
@@ -873,8 +893,7 @@ export class RunningTest {
     const { app } = entry.message
     const sessionId = formatSessionId(this.#options.attemptId, app)
     const page = commandPage(entry, result, this.#documents.get(app))
-    const { locator, other, words } = command
-    const request = { ...(locator === undefined ? {} : { locator }), ...(other === undefined ? {} : { other }), ...(words === undefined ? {} : { words }) }
+    const request = layoutRequestOf(command)
     const observationId = this.#observations.serve({ app, sessionId, request, layout: result.observation, ...page })
     return { ...result, observationId, sessionId }
   }
@@ -932,6 +951,13 @@ export class RunningTest {
     if (this.#deadline?.reached === true) this.#runOutOfTime()
     const refusal = this.#report === undefined ? this.#revocation : failure('usage', 'No test is running, so Retest checked nothing.')
     if (refusal !== undefined) return this.#answerCheck(id, { ok: false, failure: withLocation(refusal, location) })
+    // Lane D2: a check whose look needs a fact this page does not read is refused by name before any look (C-049).
+    const unread = lookFactsRefusal(check, locator, (this.#options.pages.get(app) ?? this.#popupPages.get(app))?.capabilities)
+    if (unread !== undefined) {
+      const refused = withLocation(unread, location)
+      this.#observed.push(refused)
+      return this.#answerCheck(id, { ok: false, failure: refused })
+    }
     const label = `expect(${locator === undefined ? 'page' : describeLocator(locator)}).${check.matcher}()`
     const running = this.#busyWith(app, true)
     if (running !== undefined) {
@@ -1324,6 +1350,35 @@ export class RunningTest {
     return scope.testId === this.#options.testId && scope.attemptId === this.#options.attemptId
   }
 
+  /** Lane D9: whether the test's process was given its browser to join through raw access, which its result then says. */
+  get rawUsed(): boolean {
+    return this.#options.raw?.used === true
+  }
+
+  // Lane D9: `page.raw()`. Only a test with raw access has a browser of its own to share; the process is answered once
+  // the browser listens for it, or with why it could not, within the test's own time. A refusal or a share that failed
+  // fails the test whatever the process does with it.
+  #rawRequest(message: RawMessage): void {
+    if (!this.#isOwn(message)) return this.#violation('sent page.raw() for an inactive test attempt')
+    if (this.#deadline?.reached === true) this.#runOutOfTime()
+    const { raw, process } = this.#options
+    const refusal = this.#report === undefined ? this.#revocation : failure('usage', 'No test is running, so Retest shared no browser.')
+    if (refusal !== undefined) return process.send({ type: 'raw-result', id: message.id, answer: { ok: false, failure: withLocation(refusal, message.location) } })
+    if (!this.#options.pages.has(message.app)) return this.#violation(`asked for the raw page of the app ${JSON.stringify(message.app)}, which this test does not use`)
+    const answer = (given: RawAnswer): void => {
+      const located: RawAnswer = given.ok ? given : { ok: false, failure: withLocation(given.failure, message.location) }
+      if (!located.ok && this.#revocation === undefined && this.#report === undefined) this.#observed.push(located.failure)
+      if (this.#report === undefined && this.#revocation === undefined) process.send({ type: 'raw-result', id: message.id, answer: located })
+    }
+    if (raw === undefined) return answer({ ok: false, failure: rawNotDeclared() })
+    // Lane D9: only a driver that declares raw access hands a test its own object; any other refuses with the one error.
+    const page = this.#options.pages.get(message.app)
+    const undeclaredRaw = page === undefined ? undefined : undeclared(page.capabilities, ['raw'])
+    if (undeclaredRaw !== undefined) return answer({ ok: false, failure: undeclaredRaw })
+    const timeoutMs = this.#deadline === undefined ? message.timeoutMs : smallestBudget(message.timeoutMs, this.#deadline.remainingMs)
+    void raw.share(message.app, timeoutMs).then(answer)
+  }
+
   // A test the parent stopped has failed for that reason, unless the child recorded an earlier failure. A child whose
   // first failure is the stop itself, as the answer to a command the stop cut short, only repeats the reason at that
   // command's place, and one whose first failure is a check the stop cut short only says how that check ended; the
@@ -1531,7 +1586,7 @@ function commandProblem(command: PageCommand): Failure | undefined {
  */
 function secretLocatorProblem(command: PageCommand, redactor: Redactor | undefined): Failure | undefined {
   if (redactor === undefined) return undefined
-  const held = commandLocators(command).flatMap(matchedTexts).find((matched) => redactor.holdsValue(matched.text, matched.exact))
+  const held = commandLocators(command).flatMap(locatorTexts).find((matched) => redactor.holdsValue(matched.text, matched.exact))
   if (held === undefined) return undefined
   const message = `Retest did not send this command to the page: its locator's ${held.named} holds the value of a secret. Find the element by its test id, or by text that holds no secret.`
   return failure('usage', message)
@@ -1548,29 +1603,6 @@ function namedRowProblem(command: PageCommand): Failure | undefined {
   if (!named) return undefined
   const message = "getByRole('row', { name }) finds no row on a web page: the browser's accessibility tree gives a table row no name from its cells, so the lookup would match nothing and a check that the row is hidden would pass while it is on screen. Find the row by its test id, or find the cell by its own text, such as getByText('Grace Hopper') or getByRole('cell', { name: 'Grace Hopper' })."
   return failure('unsupported', message)
-}
-
-type MatchedText = { text: string; exact: boolean; named: 'text' | 'name' | 'pattern' | 'selector' }
-
-// What each step of a locator matches against the page, and how: a text, label or placeholder's text, a role's name,
-// a pattern's source, which may ignore case, and a CSS selector, which matches attributes as written.
-function matchedTexts(locator: LocatorRecipe): MatchedText[] {
-  return locatorSteps(locator).flatMap((step): MatchedText[] => {
-    switch (step.by) {
-      case 'testId':
-        return []
-      case 'css':
-        return [{ text: step.selector, exact: true, named: 'selector' }]
-      case 'role':
-        return step.name === undefined ? [] : [textOf(step.name, step.exact, 'name')]
-      default:
-        return [textOf(step.text, step.exact, 'text')]
-    }
-  })
-}
-
-function textOf(text: TextMatch, exact: boolean | undefined, named: 'text' | 'name'): MatchedText {
-  return typeof text === 'string' ? { text, exact: exact !== false, named } : { text: text.pattern, exact: false, named: 'pattern' }
 }
 
 type ActionDetails = Pick<
