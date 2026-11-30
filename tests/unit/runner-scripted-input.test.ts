@@ -17,11 +17,11 @@ function byScript(page: FakePage): OwnedPage {
     get url() {
       return page.url
     },
-    readPage: (queries, timeoutMs) => page.readPage(queries, timeoutMs),
-    onNavigation: (listener) => page.onNavigation(listener),
-    captureState: (timeoutMs) => page.captureState(timeoutMs),
-    screenshot: (timeoutMs) => page.screenshot(timeoutMs),
-    dispose: (timeoutMs) => page.dispose(timeoutMs),
+    readPage: page.readPage.bind(page),
+    onNavigation: page.onNavigation.bind(page),
+    captureState: page.captureState.bind(page),
+    screenshot: page.screenshot.bind(page),
+    dispose: page.dispose.bind(page),
     execute: async (command, timeoutMs, signal, token) => {
       const result = await page.execute(command, timeoutMs, signal, token)
       return result.ok && (result.kind === 'fill' || result.kind === 'click') ? { ...result, input: 'script' } : result
