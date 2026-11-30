@@ -1,26 +1,29 @@
 // Lane D6 (C-069): the look engine's part for a read's facts (finders-reads.ts says what each does and why). It imports
-// nothing, so the look engine (finders-engine.ts) can take it in before any other module of the driver loads.
+// nothing, so the look engine (finders-engine.ts) can take it in before any other module of the driver loads. It runs in
+// the engine's scope after lane D2's part (finders-states.ts), whose `retarget` it uses, so a field is found from its
+// label as every look finds it.
 
 /** The engine's source for a read's facts. It holds no value a test or a page gives; only the engine's request does. */
 export const readFactsSource: string = String.raw`
   const secretFields = new Set()
   const isPasswordField = (element) => element instanceof HTMLInputElement && element.type.toLowerCase() === 'password'
   const isValueField = (element) => element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement || element instanceof HTMLSelectElement
-  // The control a label names, as Playwright's inputValue() follows a label to its control.
-  const throughLabel = (element) => {
-    if (element.matches('a, input, textarea, button, select, [role=link], [role=button], [role=checkbox], [role=switch], [role=radio]') || element.isContentEditable) return element
-    const label = element.closest('label')
-    return label !== null && label.control ? label.control : element
-  }
   // An editable element Retest typed a secret into holds it as text, in the element and in every element around it.
   const holdsSecretText = (element) => {
     for (const field of secretFields) if (field.isConnected && field.isContentEditable && (field === element || element.contains(field))) return true
     return false
   }
+  // Why every look keeps the value of the field it read, through a label too, out of everything Retest writes (R1): a
+  // password field's, and a field's Retest typed a secret into. The value is still read, for Retest's own judging.
+  const valueWithheldOf = (element) => {
+    const field = retarget(element)
+    if (isPasswordField(field)) return 'password'
+    return secretFields.has(field) ? 'secret' : undefined
+  }
   const readFactsOf = (element, wanted) => {
     const facts = {}
     if (wanted.inputValue) {
-      const field = throughLabel(element)
+      const field = retarget(element)
       if (!isValueField(field)) facts.inputValue = null
       else if (isPasswordField(field)) facts.withheld = 'password'
       else if (secretFields.has(field)) facts.withheld = 'secret'

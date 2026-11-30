@@ -50,7 +50,7 @@ import { codePlaceholderName, linkName } from '../protocol/inbox.ts'
 import { formatLine } from '../protocol/location.ts'
 import { rawNotDeclared, rawTestSecret } from '../protocol/raw-access.ts'
 import { describeLocator, locatorProblem, locatorSteps, locatorTexts } from '../protocol/locator.ts'
-import { observedRecord } from '../protocol/observation-record.ts'
+import { observedRecord, valueWithheldFromRecord } from '../protocol/observation-record.ts'
 import { selectCommandProblem } from '../protocol/option-choices.ts'
 import { screenshotRequestProblem } from '../protocol/screenshot.ts'
 import { scrollProblem } from '../protocol/scroll-delta.ts'
@@ -836,7 +836,7 @@ export class RunningTest {
     entry.answered = true
     const served = this.#serve(entry, this.#redacted(result), entry.page instanceof NativePageAdapter && result.ok && result.kind === 'observe' ? entry.page.lookFor(result.observation) : undefined)
     if (entry.respond !== undefined) return entry.respond(served)
-    this.#options.process.send({ type: 'command-result', id: entry.message.id, result: served })
+    this.#options.process.send({ type: 'command-result', id: entry.message.id, result: forTestProcess(served) })
   }
 
   #reply(id: number, result: CommandResult, respond: ((result: CommandResult) => void) | undefined): void {
@@ -1748,6 +1748,13 @@ function isLook(command: PageCommand): command is Extract<PageCommand, { kind: '
 // A look a check sent while it polls, which reports an assertion once it ends; a wait for a load state is no check's.
 function isCheckLook(command: PageCommand): boolean {
   return isLook(command) && command.kind !== 'observeLoadState' && command.check === true
+}
+
+// R1 (lane D6): the test file's process never holds the value of a password field, nor of a field Retest typed a secret
+// into, unless it is empty or only the placeholders of secrets Retest knows; the parent's own checks judge it as it is.
+function forTestProcess(result: CommandResult): CommandResult {
+  if (!result.ok || result.kind !== 'observe' || valueWithheldFromRecord(result.observation) === undefined) return result
+  return { ...result, observation: { ...result.observation, value: null } }
 }
 
 // The commands a driver takes through `executeAdded` alone (lane D6).

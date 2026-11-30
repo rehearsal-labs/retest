@@ -897,8 +897,9 @@ function isPixels(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1
 }
 
-// On Retest's own drivers, which tell no whole address and are deleted at the end of step 2, `page.url()` reads the page
-// with a look as 0.5.2 did, and every test written for them awaits it. Only there is its answer a promise of the string.
+// On Retest's own drivers, which tell no whole address, `page.url()` reads the page with a look as 0.5.2 did, and every
+// test written for them awaits it. Only there is its answer a promise of the string.
+// Phase E: this one cast is accepted until phase E deletes Retest's own drivers, and goes with them.
 function awaitedOnOwnDrivers(reading: Promise<string>): string {
   return reading as unknown as string
 }

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { HELD_IMAGE_MS, READS_TITLE } from '../../fixtures/task-app/reads-page.ts'
 import { openApp } from './browser-harness.ts'
-import { configSource, eventsOf, runProject, testNamed, writeProject, type FinishedRun } from './cli-harness.ts'
+import { configSource, eventsOf, filesHolding, runProject, testNamed, textHolds, writeProject, type FinishedRun } from './cli-harness.ts'
 import { drivenByPlaywright, engineUnderTest } from './engines.ts'
 
 // Lane D6, C-065 to C-070b: navigation options, the whole address and title, the reads of an element, the waits, and
@@ -51,6 +51,7 @@ const names = {
   notHtml: 'innerText() of an element that is not HTML fails',
   password: "inputValue() of a password field is refused under R1",
   secretField: "inputValue() of a field a secret was typed into is refused under R1, whatever the page made of it",
+  secretCheck: 'a value check on a field a secret was typed into judges its value and writes neither form of the secret',
   waits: 'waitFor, waitForURL, waitForLoadState and waitForTimeout wait in the runner',
   waitHidden: 'waitFor hidden fails when the element stays visible',
   predicate: 'waitForURL refuses a function by name',
@@ -165,6 +166,15 @@ test(${JSON.stringify(names.secretField)}, async ({ page }) => {
   await page.getByLabel('Card').fill(secret('card'))
   await page.getByLabel('Query').focus()
   await page.getByLabel('Card').inputValue()
+})
+
+test(${JSON.stringify(names.secretCheck)}, async ({ page }) => {
+  await page.goto('/reads/secrets')
+  await expect(page.getByLabel('Password')).toHaveValue('')
+  await page.getByLabel('Card').fill(secret('card'))
+  await expect(page.getByLabel('Card')).toHaveValue('{{card}}')
+  await page.getByLabel('Query').focus()
+  await expect(page.getByLabel('Card')).toHaveValue('wrong', { timeout: 500 }) // the page turned the card round, so the check only has to run out
 })
 
 test(${JSON.stringify(names.waits)}, async ({ page }) => {
@@ -352,8 +362,25 @@ for (const engine of engines) {
     assert.deepEqual([password.class, password.details?.['rule'], password.details?.['withheld']], ['usage', 'R1', 'password'], JSON.stringify(password))
     const secretField = ending(finished, names.secretField)
     assert.deepEqual([secretField.class, secretField.details?.['rule'], secretField.details?.['withheld']], ['usage', 'R1', 'secret'], JSON.stringify(secretField))
+    // R1 for every look: the checks judged the card's value, and its failure says the value is withheld, so no event and
+    // no file of the run holds the secret or what the page made of it.
+    const secretCheck = ending(finished, names.secretCheck)
+    assert.equal(secretCheck.class, 'check_failed', JSON.stringify(secretCheck))
+    assert.match(
+      secretCheck.message ?? '',
+      /^getByLabel\('Card'\) has a value Retest does not write down, since it is the value of a field Retest typed a secret into \(R1\), expected 'wrong'\./,
+    )
+    const checked = eventsOf(finished.events, 'assertion.passed').filter((event) => event.testId === testIdOf(finished, names.secretCheck))
+    assert.deepEqual(checked.map((event) => [event.matcher, event.actual?.text]), [['toHaveValue', ''], ['toHaveValue', '{{card}}']])
+    const failedCheck = eventsOf(finished.events, 'assertion.failed').find((event) => event.testId === testIdOf(finished, names.secretCheck))
+    assert.equal(failedCheck?.actual?.text, 'withheld: the value of a field Retest typed a secret into (R1)')
+    const cardLooks = eventsOf(finished.events, 'observation').filter((event) => event.testId === testIdOf(finished, names.secretCheck) && event.observed.valueWithheld !== undefined)
+    assert.ok(cardLooks.length > 0 && cardLooks.every((look) => look.observed.value === null && look.observed.valueWithheld === 'secret'), 'each look at the turned card withheld its value')
     const written = JSON.stringify(finished.events)
-    for (const value of [cardSecret, [...cardSecret].reverse().join(''), querySecret]) assert.equal(written.includes(value), false, `no event holds ${value}`)
+    for (const value of [cardSecret, [...cardSecret].reverse().join(''), querySecret]) {
+      assert.equal(textHolds(written, value), false, `no event holds ${value}`)
+      assert.deepEqual(filesHolding(finished.output, value), [], `no file of the run holds ${value}`)
+    }
 
     const waitHidden = ending(finished, names.waitHidden)
     assert.equal(waitHidden.class, 'timeout', JSON.stringify(waitHidden))

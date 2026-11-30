@@ -343,6 +343,7 @@ function observationOf(read: EngineRead, empty: Pick<Observation, 'emptyStep'>):
     items,
     itemsTruncated: count > observedItemLimit,
     ...empty,
+    ...(single?.valueWithheld === undefined ? {} : { valueWithheld: single.valueWithheld }),
     ...(Object.keys(facts).length === 0 ? {} : { facts }),
   }
 }

@@ -1,4 +1,4 @@
-import type { LookFacts, ObservedFacts } from '../../protocol/look-facts.ts'
+import type { LookFacts, ObservedFacts, WithheldFact } from '../../protocol/look-facts.ts'
 import type { Schema } from '../../protocol/schema.ts'
 import { randomBytes } from 'node:crypto'
 import { observedItemLimit } from '../../protocol/commands.ts'
@@ -107,6 +107,8 @@ export const lookEngineSource: string = String.raw`(() => {
     if (found.length !== 1) return read
     const element = found[0]
     read.single = { visible: shown(element), text: textOf(element), value: valueOf(element), checked: checkedOf(element), enabled: enabledOf(element) }
+    const valueWithheld = valueWithheldOf(element)
+    if (valueWithheld !== undefined) read.single.valueWithheld = valueWithheld
     const facts = { ...factsOf(element, wanted), ...readFactsOf(element, wanted) }
     if (Object.keys(facts).length > 0) read.single.facts = facts
     // A read that withheld a field's value keeps it out of its own look too, so its record holds it nowhere (R1).
@@ -163,8 +165,11 @@ export const lookEngineSource: string = String.raw`(() => {
 /** The facts of a frame's element a look checks: whether it holds a frame, the element as a failure names it, and whether it is shown. */
 export type FrameFacts = { isFrame: boolean; element: string; visible: boolean }
 
-/** The one match's state, as a look reads it, and the facts a check or a read asked for of it. */
-export type SingleFacts = { visible: boolean; text: string; value: string | null; checked: boolean | null; enabled: boolean; facts?: ObservedFacts }
+/**
+ * The one match's state, as a look reads it, and the facts a check or a read asked for of it. `valueWithheld` says the
+ * value is a password field's or a field's Retest typed a secret into, which Retest judges and never writes down (R1).
+ */
+export type SingleFacts = { visible: boolean; text: string; value: string | null; checked: boolean | null; enabled: boolean; valueWithheld?: WithheldFact; facts?: ObservedFacts }
 
 /**
  * One group's matches as the engine read them: how many, the first of them listed, the one match's state, each listed
@@ -199,6 +204,7 @@ const readSchema: Schema<EngineRead> = s.object({
       value: s.nullable(s.string()),
       checked: s.nullable(s.boolean()),
       enabled: s.boolean(),
+      valueWithheld: s.optional(s.enum(['password', 'secret'])),
       facts: s.optional(observedFactsSchema),
     }),
   ),
