@@ -79,16 +79,18 @@ export function plural(count: number, noun: string): string {
 }
 
 /**
- * The non-zero counts, worst first.
+ * The non-zero counts, worst first. `warned` of the passed tests carry a warning, and are counted apart from the others.
  *
  * @example countParts({ passed: 2, failed: 1, error: 0, notRun: 0, inconclusive: 0 }) // ['1 failed', '2 passed']
+ * @example countParts({ passed: 3, failed: 0, error: 0, notRun: 0, inconclusive: 0 }, 1) // ['2 passed', '1 passed with a warning']
  */
-export function countParts(counts: Counts): string[] {
+export function countParts(counts: Counts, warned = 0): string[] {
   const parts: [number, string][] = [
     [counts.failed, 'failed'],
     [counts.error, counts.error === 1 ? 'error' : 'errors'],
     [counts.inconclusive, 'inconclusive'],
-    [counts.passed, 'passed'],
+    [counts.passed - warned, 'passed'],
+    [warned, 'passed with a warning'],
     [counts.notRun, 'not run'],
     [counts.skipped ?? 0, 'skipped'],
   ]

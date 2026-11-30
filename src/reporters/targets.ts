@@ -3,6 +3,7 @@ import type { BrowserInfo, NativeInfo, RunResult } from '../protocol/result.ts'
 import type { RunRecord } from './run-record.ts'
 import { withoutCredentials } from '../protocol/url.ts'
 import { variantKey, variantPairs, type Variant } from '../protocol/variant.ts'
+import { testWarning } from '../protocol/warnings.ts'
 import { addToCounts } from '../runner/outcome.ts'
 import { printable } from './format.ts'
 import { nativePlatformWords } from './native-identity.ts'
@@ -18,7 +19,8 @@ export type RunTargets = {
 }
 
 /** One target's line in a summary: its variant key, the browser it ran in, and how its tests ended. */
-export type TargetSummary = { label: string; browser: string; counts: Counts; durationMs: number }
+/** One target's tests: how they ended, how many of those that passed carry a warning, and their time added up. */
+export type TargetSummary = { label: string; browser: string; counts: Counts; warned: number; durationMs: number }
 
 /**
  * The targets the events and the result name. A result read without its events still lists its browsers.
@@ -135,8 +137,9 @@ export function targetSummaries(result: RunResult, targets: RunTargets): TargetS
   for (const test of result.files.flatMap((file) => file.tests)) {
     if (test.variant === undefined || Object.keys(test.variant).length === 0) continue
     const key = variantKey(test.variant)
-    const summary = summaries.get(key) ?? { label: key, browser: variantBrowser(test.variant, targets), counts: noCounts(), durationMs: 0 }
+    const summary = summaries.get(key) ?? { label: key, browser: variantBrowser(test.variant, targets), counts: noCounts(), warned: 0, durationMs: 0 }
     addToCounts(summary.counts, test.status)
+    if (testWarning(test) !== undefined) summary.warned += 1
     summary.durationMs += test.durationMs
     summaries.set(key, summary)
   }

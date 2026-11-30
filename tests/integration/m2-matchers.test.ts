@@ -132,8 +132,12 @@ test('each matcher passes and fails correctly, poll never repeats an action, and
     const found = testNamed(run, name)
     return [found.status, found.failure?.class ?? null]
   }
-  for (const name of ['locator matchers pass', 'value matchers pass', 'expect.poll reads again until the value matches, and never repeats the action before it']) {
-    assert.deepEqual(outcome(name), ['passed', null], `${name}: ${testNamed(run, name).failure?.message ?? ''}`)
+  assert.deepEqual(outcome('locator matchers pass'), ['passed', null], `locator matchers pass: ${testNamed(run, 'locator matchers pass').failure?.message ?? ''}`)
+  // Values alone never look at the page, an expect.poll() of a value read from the server included, so these tests pass
+  // with R2's warning.
+  for (const name of ['value matchers pass', 'expect.poll reads again until the value matches, and never repeats the action before it']) {
+    assert.deepEqual(outcome(name), ['passed', 'no_assertions'], name)
+    assert.match(testNamed(run, name).failure?.message ?? '', /^Warning: R2 must-check\nNothing in this test checked the page\./, name)
   }
   const failures: [string, string, string, string][] = [
     ['toBeHidden fails on a visible element', 'toBeHidden', 'hidden', ''],

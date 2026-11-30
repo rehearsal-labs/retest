@@ -63,8 +63,11 @@ describe('a test whose app has two targets', async () => {
     for (const event of attempts) {
       assert.ok('variantKey' in event && (event.variantKey === 'web=stable' || event.variantKey === 'web=beta'), `${event.type} has its variant`)
     }
+    // The runner makes every check of the page and writes its assertion; the process writes only its steps and values.
     const fromChild = record.events.filter((event) => event.origin === 'child')
-    assert.ok(fromChild.length > 0 && fromChild.every((event) => event.type.startsWith('assertion.') || event.type.startsWith('step.')))
+    assert.ok(fromChild.every((event) => event.type.startsWith('assertion.') || event.type.startsWith('step.')))
+    const checked = record.events.filter((event) => event.type === 'assertion.passed' || event.type === 'assertion.failed')
+    assert.ok(checked.length > 0 && checked.every((event) => event.origin === 'parent'), 'every check of the page is the runner\'s')
     assert.equal(eventsOfType(record.events, 'action.completed')[0]?.session, 'web')
   })
 

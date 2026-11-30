@@ -29,6 +29,7 @@ export class AppWindows {
   readonly #log: (line: string) => void
   readonly #entries: Entry[] = []
   readonly #notes: string[] = []
+  #ending = false
 
   constructor(startedAt: number, log: (line: string) => void) {
     this.#startedAt = startedAt
@@ -62,6 +63,14 @@ export class AppWindows {
     this.#notes.push(text)
   }
 
+  /**
+   * Marks the app as quitting, or gone: a window that closes from now on closes with the app, and keeps no `closedMs`,
+   * as Retest's own driver records it. Call it before Retest asks the app to quit, and once the app is lost.
+   */
+  ending(): void {
+    this.#ending = true
+  }
+
   /** The number of the window `page` is, once recorded. */
   numberOf(page: AppWindow): number | undefined {
     return this.#entries.find((entry) => entry.of === page)?.window
@@ -90,7 +99,8 @@ export class AppWindows {
     const entry: Entry = { window: this.#entries.length + 1, reachable: this.#entries.length === 0, openedMs: elapsedMs(this.#startedAt), ...(existing ? { existing: true as const } : {}), of: page }
     this.#entries.push(entry)
     page.once('close', () => {
-      entry.closedMs ??= elapsedMs(this.#startedAt)
+      if (this.#ending || entry.closedMs !== undefined) return
+      entry.closedMs = elapsedMs(this.#startedAt)
       if (entry.window === 1) this.#log("the app closed its first window, which was the test's page")
     })
     if (entry.window === 1) return

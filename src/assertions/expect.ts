@@ -13,11 +13,9 @@ import { isThenable } from '../api/operation.ts'
 import { Secret } from '../api/secret.ts'
 import { describeLocator, textPatternOf } from '../protocol/locator.ts'
 import { maxTimeout } from '../protocol/timeouts.ts'
-import { pollLayout } from './poll-layout.ts'
-import { pollLocator } from './poll-locator.ts'
-import { pollPage } from './poll-page.ts'
+import { askCheck } from './ask-check.ts'
 import { pollValue } from './poll-value.ts'
-import { pollScreenshot, readScreenshotCall } from './screenshot.ts'
+import { readScreenshotCall } from './screenshot.ts'
 import { assertValue } from './value.ts'
 import { containCheck, equalCheck, matchCheck, sameCheck } from './value-checks.ts'
 
@@ -514,7 +512,7 @@ class LocatorExpectation {
     const call = readScreenshotCall(name, options)
     if (typeof call === 'string') throw misuse(call, run)
     const label = `${soft ? 'expect.soft' : 'expect'}(${describeLocator(recipe)}).toHaveScreenshot()`
-    return run.assertion(label, location, () => pollScreenshot({ run, stepId, app, recipe, record: call.record, location, soft, timeoutMs: call.timeoutMs }), app)
+    return run.assertion(label, location, () => askCheck({ run, stepId, app, recipe, record: call.record, location, soft, timeoutMs: call.timeoutMs }), app)
   }
 
   toBe(): never {
@@ -542,7 +540,7 @@ class LocatorExpectation {
     const timeoutMs = readAssertionOptions(matched.matcher, options, this.#scope)
     const record: LocatorCheckRecord = negated ? { ...matched, not: true } : matched
     const label = `${soft ? 'expect.soft' : 'expect'}(${describeLocator(recipe)})${negated ? '.not' : ''}.${matched.matcher}()`
-    return run.assertion(label, location, () => pollLocator({ run, stepId, app, recipe, record, location, soft, timeoutMs }), app)
+    return run.assertion(label, location, () => askCheck({ run, stepId, app, recipe, record, location, soft, timeoutMs }), app)
   }
 
   #measure(matched: LayoutCheckRecord, options: unknown): Promise<void> {
@@ -554,7 +552,7 @@ class LocatorExpectation {
     const timeoutMs = readAssertionOptions(matched.matcher, options, this.#scope)
     const record: LayoutCheckRecord = negated ? { ...matched, not: true } : matched
     const label = `${soft ? 'expect.soft' : 'expect'}(${describeLocator(recipe)})${negated ? '.not' : ''}.${matched.matcher}()`
-    return run.assertion(label, location, () => pollLayout({ run, stepId, app, recipe, record, location, soft, timeoutMs }), app)
+    return run.assertion(label, location, () => askCheck({ run, stepId, app, recipe, record, location, soft, timeoutMs }), app)
   }
 }
 
@@ -597,7 +595,7 @@ class PageExpectation {
     const timeoutMs = readAssertionOptions('toScrollHorizontally', options, this.#scope)
     const record: LayoutCheckRecord = negated ? { matcher: 'toScrollHorizontally', not: true } : { matcher: 'toScrollHorizontally' }
     const label = `${soft ? 'expect.soft' : 'expect'}(page)${negated ? '.not' : ''}.toScrollHorizontally()`
-    return run.assertion(label, location, () => pollLayout({ run, stepId, app, recipe: undefined, record, location, soft, timeoutMs }), app)
+    return run.assertion(label, location, () => askCheck({ run, stepId, app, recipe: undefined, record, location, soft, timeoutMs }), app)
   }
 
   toHaveScreenshot(name: unknown, options?: unknown): Promise<void> {
@@ -610,7 +608,7 @@ class PageExpectation {
     const call = readScreenshotCall(name, options)
     if (typeof call === 'string') throw misuse(call, run)
     const label = `${soft ? 'expect.soft' : 'expect'}(page).toHaveScreenshot()`
-    return run.assertion(label, location, () => pollScreenshot({ run, stepId, app, recipe: undefined, record: call.record, location, soft, timeoutMs: call.timeoutMs }), app)
+    return run.assertion(label, location, () => askCheck({ run, stepId, app, recipe: undefined, record: call.record, location, soft, timeoutMs: call.timeoutMs }), app)
   }
 
   toBe(): never {
@@ -630,7 +628,7 @@ class PageExpectation {
     const timeoutMs = readAssertionOptions(matched.matcher, options, this.#scope)
     const record: PageCheckRecord = negated ? { ...matched, not: true } : matched
     const label = `${soft ? 'expect.soft' : 'expect'}(page)${negated ? '.not' : ''}.${matched.matcher}()`
-    return run.assertion(label, location, () => pollPage({ run, stepId, app, record, location, soft, timeoutMs }), app)
+    return run.assertion(label, location, () => askCheck({ run, stepId, app, recipe: undefined, record, location, soft, timeoutMs }), app)
   }
 }
 

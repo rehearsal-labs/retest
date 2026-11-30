@@ -7,7 +7,7 @@ import { RetestError, thrownMessage } from '../api/failure.ts'
 import { formatValue } from '../api/format-value.ts'
 import { Deadline, elapsedMs, smallestBudget } from '../protocol/deadline.ts'
 import { failure, truncateText } from '../protocol/failures.ts'
-import { pollDelay } from './poll-locator.ts'
+import { pollDelay } from './look-until.ts'
 import { reportAssertion } from './report.ts'
 
 export type ValuePoll = {
