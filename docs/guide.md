@@ -669,7 +669,7 @@ web: chrome({
 
 - `locale` is a language tag, which `navigator.language`, `Intl` and the `Accept-Language` header use.
 - `timezoneId` is a time zone such as `Europe/Berlin`.
-- `geolocation: { latitude, longitude, accuracy? }` is the place the page reads. The page reads it only with the `geolocation` permission. On Firefox the page gets the place without asking, and `navigator.permissions` still answers `prompt` for it.
+- `geolocation: { latitude, longitude, accuracy? }` is the place the page reads. The page reads it only with the `geolocation` permission. On Firefox the page gets the place without asking, and `navigator.permissions`, asked before the page reads its place, still answers `prompt` for it.
 - `permissions` lists what the page is allowed, such as `geolocation` or `notifications`. A name the engine does not know fails the test's setup and names it.
 - `colorScheme` is `light`, `dark` or `no-preference`; `reducedMotion` is `reduce` or `no-preference`; `forcedColors` is `active` or `none`.
 - `screen: { width, height }` is the size `window.screen` reads.

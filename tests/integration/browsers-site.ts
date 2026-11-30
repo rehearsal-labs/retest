@@ -45,8 +45,10 @@ const place = String.raw`<!doctype html><meta charset="utf-8"><title>Place</titl
 <p data-testid="permission">asking</p><p data-testid="place">asking</p>
 <script>
   const set = (id, text) => { document.querySelector('[data-testid="' + id + '"]').textContent = String(text) }
-  navigator.permissions.query({ name: 'geolocation' }).then((status) => set('permission', status.state), () => set('permission', 'unknown'))
-  navigator.geolocation.getCurrentPosition((position) => set('place', position.coords.latitude + ',' + position.coords.longitude), (error) => set('place', 'error ' + error.code), { timeout: 5000 })
+  // The permission is asked for before the place, so its answer never depends on whether the place was read yet.
+  navigator.permissions.query({ name: 'geolocation' }).then((status) => set('permission', status.state), () => set('permission', 'unknown')).then(() => {
+    navigator.geolocation.getCurrentPosition((position) => set('place', position.coords.latitude + ',' + position.coords.longitude), (error) => set('place', 'error ' + error.code), { timeout: 5000 })
+  })
 </script>`
 
 const worker = String.raw`<!doctype html><meta charset="utf-8"><title>Worker</title>
