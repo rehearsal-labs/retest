@@ -18,6 +18,7 @@ const engineNames: Readonly<Record<WebEngine, string>> = { chromium: 'Chromium',
 const everyEngine: readonly Capability[] = [
   'click', 'hover', 'fill', 'press', 'selectOption', 'check', 'scroll', 'dragTo', 'setInputFiles',
   'navigate', 'address', 'title',
+  'locatorForms',
   'dialogs', 'filePicker', 'downloads', 'windows', 'popupBlocker', 'frames', 'shadowRoots',
   'routes', 'consoleRecords', 'networkRecords',
   'emulation', 'touch', 'savedState',

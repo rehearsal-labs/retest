@@ -1,5 +1,6 @@
 import type { LookFacts, ObservedFacts } from '../../protocol/look-facts.ts'
 import type { Schema } from '../../protocol/schema.ts'
+import { randomBytes } from 'node:crypto'
 import { observedItemLimit } from '../../protocol/commands.ts'
 import { observedFactsSchema } from '../../protocol/look-facts.ts'
 import { titleReadLimit } from '../../protocol/page-facts.ts'
@@ -22,8 +23,11 @@ import { checkStatesSource } from './finders-states.ts'
 // The engine also keeps, per document, the keys a keyed look gives elements (element identity), and a count of the
 // document's changes, which a look that waits for a change reads.
 
-/** The name the look engine is registered under. Only Retest's own selectors name it. */
-export const lookEngineName = 'retest-look'
+/**
+ * The name the look engine is registered under, made once per process so no test's string and no page can guess it.
+ * Only Retest's own selectors name it.
+ */
+export const lookEngineName: string = `retest-look-${randomBytes(8).toString('hex')}`
 
 /**
  * The engine's source, an expression Playwright evaluates once in its own world of each document. Retest's own limits

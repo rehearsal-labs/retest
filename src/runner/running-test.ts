@@ -11,7 +11,6 @@ import type { ActionKind, CommandResult, FillValue, PageCommand } from '../proto
 import type { ChildEvent, EventBody, EventOrigin } from '../protocol/events.ts'
 import type { Failure, FailureClass, SourceLocation } from '../protocol/failures.ts'
 import type { CheckRecord } from '../protocol/locator-checks.ts'
-import type { LocatorRecipe, TextMatch } from '../protocol/locator.ts'
 import type { InboxCodeRef, InboxLinkRef, InboxRequest } from '../protocol/inbox.ts'
 import type { FilesAnswer } from '../protocol/files.ts'
 import type { CheckAnswer, ChildMessage, ParentMessage } from '../protocol/messages.ts'
@@ -20,6 +19,7 @@ import type { CheckOutcome, LookCommand } from '../assertions/check-loop.ts'
 import type { SecretRef } from '../protocol/secret.ts'
 import type { Timeouts } from '../protocol/timeouts.ts'
 import type { Variant } from '../protocol/variant.ts'
+import type { LocatorRecipe } from '../protocol/locator.ts'
 import type { ProcessExit } from '../shared/process-exit.ts'
 import type { PageFields } from './observations.ts'
 import type { NavigationStamp, NotedNavigation, PageDocument } from './page-navigations.ts'
@@ -43,12 +43,12 @@ import { errorMessage, failure, withAlso, withLocation } from '../protocol/failu
 import { inputFilesProblem } from '../protocol/files.ts'
 import { withPickerAdvice } from '../browser/file-chooser.ts'
 import { answerOf, driverFault } from '../driver/answers.ts'
-import { commandCapabilities, notSupported, undeclared } from '../driver/capabilities.ts'
+import { commandCapabilities, locatorFormUndeclared, notSupported, undeclared } from '../driver/capabilities.ts'
 import { parseKey } from '../protocol/keys.ts'
 import { codePlaceholderName, linkName } from '../protocol/inbox.ts'
 import { formatLine } from '../protocol/location.ts'
 import { rawNotDeclared, rawTestSecret } from '../protocol/raw-access.ts'
-import { describeLocator, locatorProblem, locatorSteps } from '../protocol/locator.ts'
+import { describeLocator, locatorProblem, locatorSteps, locatorTexts } from '../protocol/locator.ts'
 import { observedRecord } from '../protocol/observation-record.ts'
 import { selectCommandProblem } from '../protocol/option-choices.ts'
 import { screenshotRequestProblem } from '../protocol/screenshot.ts'
@@ -656,8 +656,10 @@ export class RunningTest {
     const { command } = message
     // A driver whose finder names a table row from its cells, as Playwright's does, takes a row by name (lane B1).
     const rows = page instanceof NativePageAdapter || page.runnerLooks === true ? undefined : namedRowProblem(command)
-    // A command whose capability the page's driver did not declare never reaches the page (src/driver/capabilities.ts).
-    const problem = this.#popups.refusal(message.app, command) ?? commandProblem(command) ?? undeclared(page.capabilities, commandCapabilities(command)) ?? secretLocatorProblem(command, this.#options.redactor) ?? rows
+    // A command whose capability the page's driver did not declare never reaches the page (src/driver/capabilities.ts);
+    // a locator form it lacks is named by the member that needs it (lane D1).
+    const forms = locatorFormUndeclared(page.capabilities, commandLocators(command))
+    const problem = this.#popups.refusal(message.app, command) ?? commandProblem(command) ?? forms ?? undeclared(page.capabilities, commandCapabilities(command)) ?? secretLocatorProblem(command, this.#options.redactor) ?? rows
     if (problem !== undefined) {
       // A look the parent refuses is refused every time, so no check on it can pass: the refusal is the parent's own
       // failure, as an action's is through its event.
@@ -1482,7 +1484,7 @@ function commandProblem(command: PageCommand): Failure | undefined {
  */
 function secretLocatorProblem(command: PageCommand, redactor: Redactor | undefined): Failure | undefined {
   if (redactor === undefined) return undefined
-  const held = commandLocators(command).flatMap(matchedTexts).find((matched) => redactor.holdsValue(matched.text, matched.exact))
+  const held = commandLocators(command).flatMap(locatorTexts).find((matched) => redactor.holdsValue(matched.text, matched.exact))
   if (held === undefined) return undefined
   const message = `Retest did not send this command to the page: its locator's ${held.named} holds the value of a secret. Find the element by its test id, or by text that holds no secret.`
   return failure('usage', message)
@@ -1499,29 +1501,6 @@ function namedRowProblem(command: PageCommand): Failure | undefined {
   if (!named) return undefined
   const message = "getByRole('row', { name }) finds no row on a web page: the browser's accessibility tree gives a table row no name from its cells, so the lookup would match nothing and a check that the row is hidden would pass while it is on screen. Find the row by its test id, or find the cell by its own text, such as getByText('Grace Hopper') or getByRole('cell', { name: 'Grace Hopper' })."
   return failure('unsupported', message)
-}
-
-type MatchedText = { text: string; exact: boolean; named: 'text' | 'name' | 'pattern' | 'selector' }
-
-// What each step of a locator matches against the page, and how: a text, label or placeholder's text, a role's name,
-// a pattern's source, which may ignore case, and a CSS selector, which matches attributes as written.
-function matchedTexts(locator: LocatorRecipe): MatchedText[] {
-  return locatorSteps(locator).flatMap((step): MatchedText[] => {
-    switch (step.by) {
-      case 'testId':
-        return []
-      case 'css':
-        return [{ text: step.selector, exact: true, named: 'selector' }]
-      case 'role':
-        return step.name === undefined ? [] : [textOf(step.name, step.exact, 'name')]
-      default:
-        return [textOf(step.text, step.exact, 'text')]
-    }
-  })
-}
-
-function textOf(text: TextMatch, exact: boolean | undefined, named: 'text' | 'name'): MatchedText {
-  return typeof text === 'string' ? { text, exact: exact !== false, named } : { text: text.pattern, exact: false, named: 'pattern' }
 }
 
 type ActionDetails = Pick<

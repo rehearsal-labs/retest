@@ -4,7 +4,7 @@ import type { FileRecord } from '../../protocol/files.ts'
 import type { Call } from './call.ts'
 import type { Download, ElementHandle, FileChooser, Playwright } from './library.ts'
 import type { RawState } from './raw.ts'
-import { randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { statSync } from 'node:fs'
 import { join } from 'node:path'
 import { BrowserError } from '../../browser/browser-error.ts'
@@ -28,8 +28,8 @@ import { loadPlaywright } from './library.ts'
 // name the page suggested, reads it for secrets and withholds it when one is there. Playwright's own copy is removed as
 // soon as Retest has its own.
 
-/** The name of Retest's finder that reads a file input's files in Playwright's own world. */
-const filesEngine = 'retest-files'
+/** The name of Retest's finder that reads a file input's files in Playwright's own world, made once per process. */
+const filesEngine = `retest-files-${randomBytes(8).toString('hex')}`
 
 // The finder's source, run in Playwright's own world of each document. `listen:<id>` starts hearing the input's next
 // `change` on its window, before the page's own listeners on the input run, since a page often clears an input it has

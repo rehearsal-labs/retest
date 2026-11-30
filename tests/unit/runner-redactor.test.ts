@@ -572,6 +572,37 @@ describe('Redactor', () => {
     })
   })
 
+  test("phase D's locator texts are free text in every step and in every locator a step holds: a description, alt text, a title, XPath and a filter's text", () => {
+    const redactor = taught({ password: 'hunter2' })
+    const locator: LocatorRecipe = {
+      by: 'or',
+      locator: [{ by: 'title', text: 'hunter2' }],
+      within: [
+        { by: 'role', role: 'button', description: 'for hunter2', level: 2 },
+        { by: 'xpath', selector: '//li[text()="hunter2"]' },
+        { by: 'filter', has: [{ by: 'altText', text: 'hunter2 logo' }, { by: 'testId', value: 'hunter2' }], hasText: 'hunter2', hasNotText: { pattern: 'hunter2$', flags: '' } },
+        { by: 'pick', pick: 1 },
+      ],
+    }
+    const event: RetestEvent = { schemaVersion: 1, runId: 'run', sequence: 0, time: '', elapsedMs: 0, origin: 'parent', type: 'action.completed', testId: 't', attemptId: 'a', command: 'click', locator, durationMs: 1 }
+    const redacted = redactor.redactFields(retestEventSchema, event)
+    assert.deepEqual(redacted.type === 'action.completed' ? redacted.locator : undefined, {
+      by: 'or',
+      locator: [{ by: 'title', text: '{{password}}' }],
+      within: [
+        { by: 'role', role: 'button', description: 'for {{password}}', level: 2 },
+        { by: 'xpath', selector: '//li[text()="{{password}}"]' },
+        {
+          by: 'filter',
+          has: [{ by: 'altText', text: '{{password}} logo' }, { by: 'testId', value: 'hunter2' }],
+          hasText: '{{password}}',
+          hasNotText: { pattern: '{{password}}$', flags: '' },
+        },
+        { by: 'pick', pick: 1 },
+      ],
+    })
+  })
+
   // The browser hands a title over long, and the parent cuts it to the length it records only once it is redacted.
   test('redacts a title before it cuts it, so a value that runs across the cut is hidden whole', () => {
     const redactor = taught({ password: 'hunter2' })

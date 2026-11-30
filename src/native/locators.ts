@@ -4,7 +4,7 @@ import type { Failure } from '../protocol/failures.ts'
 import type { EmptyStep, LocatorPick, LocatorRecipe, LocatorStep, TextMatch } from '../protocol/locator.ts'
 import type { Rect } from './webdriver-client.ts'
 import { matchesText } from '../browser/text-match.ts'
-import { describeLocator, describeStep, locatorProblem, locatorSteps } from '../protocol/locator.ts'
+import { describeLocator, describeStep, locatorProblem, locatorSteps, newerFinder } from '../protocol/locator.ts'
 import { quoteText } from '../protocol/text.ts'
 
 // Native locators, read from the session's own scoped tree. A test id is the element's accessibility identifier, read
@@ -501,6 +501,8 @@ export function nativeLocatorProblem(recipe: LocatorRecipe, platform: NativeKind
   const shared = locatorProblem(recipe)
   if (shared !== undefined) return shared
   if (recipe.dialect === 'playwright') return unsupported(`${describeLocator(recipe)} follows Playwright's rules, which are for web pages. A native app takes Retest's own locators.`)
+  const newer = newerFinder(recipe)
+  if (newer !== undefined) return unsupported(`${describeLocator(recipe)} uses ${newer}, which Retest has for web pages only. Find the element by its test id, role, label or text.`)
   for (const step of locatorSteps(recipe)) {
     if (step.by === 'css') return unsupported(`${describeStep(step)} is a CSS selector, and a native app has no CSS. Find the element by its test id, role, label or text.`)
     if (step.by === 'placeholder') return unsupported(`${describeStep(step)} reads a placeholder, which Retest does not find native elements by. Find the field by its test id or label.`)

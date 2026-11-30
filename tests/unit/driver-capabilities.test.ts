@@ -42,9 +42,9 @@ const declarations: Readonly<Record<string, DriverDeclaration>> = {
 }
 
 test('the list holds the capabilities SURFACE.md part 5 names, each once, by group', () => {
-  assert.deepEqual(Object.keys(capabilityGroups), ['actions', 'navigation', 'pageOpens', 'network', 'environment', 'secrets', 'capture', 'apps', 'raw'])
+  assert.deepEqual(Object.keys(capabilityGroups), ['actions', 'navigation', 'finding', 'pageOpens', 'network', 'environment', 'secrets', 'capture', 'apps', 'raw'])
   assert.equal(new Set(capabilityNames).size, capabilityNames.length)
-  assert.equal(capabilityNames.length, 52)
+  assert.equal(capabilityNames.length, 53)
   assert.ok(isCapability('swipe'))
   assert.ok(isCapability('extra.biometrics'))
   assert.equal(isCapability('Swipe'), false)

@@ -28,7 +28,7 @@ describe('durable recipes', () => {
   })
 
   test('a recipe the page cannot read is refused as such', () => {
-    assert.match(durableRecipeProblem({ by: 'css', selector: 'text=Save' })?.message ?? '', /^locator\(\) takes a CSS selector/)
+    assert.match(durableRecipeProblem({ by: 'css', selector: 'text=Save' })?.message ?? '', /^locator\(\) takes a CSS or XPath selector/)
   })
 })
 
