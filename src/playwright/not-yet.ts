@@ -1,6 +1,7 @@
 import { AppKeyboard, AppLocator } from '../api/app-page.ts'
 import { currentScope } from '../api/context.ts'
 import { RetestError } from '../api/failure.ts'
+import { isLeftOut } from '../api/left-out.ts'
 import { collectionRoot } from '../api/registry.ts'
 import { callerLocation } from '../api/source-location.ts'
 import { failure } from '../protocol/failures.ts'
@@ -155,7 +156,8 @@ export function guard<T extends object>(target: T, label: string): T {
       const member = `${label}.${property}`
       const alias = renamed[member]
       const name = alias?.to ?? property
-      if (!(name in target) || refused.has(member)) throw notYet(member)
+      // A member Retest leaves out refuses by name on Retest's own objects; a Playwright file keeps this wording for it.
+      if (!(name in target) || refused.has(member) || isLeftOut(target, name)) throw notYet(member)
       const value: unknown = Reflect.get(target, name, target)
       if (typeof value !== 'function') return guardResult(value)
       return (...args: unknown[]): unknown => {
@@ -164,7 +166,7 @@ export function guard<T extends object>(target: T, label: string): T {
         return answering(member, guardResult(Reflect.apply(value, target, passed.map(unguardedArgument))))
       }
     },
-    has: (_shell, property) => property in target || (typeof property === 'string' && renamed[`${label}.${property}`] !== undefined),
+    has: (_shell, property) => (property in target && !(typeof property === 'string' && isLeftOut(target, property))) || (typeof property === 'string' && renamed[`${label}.${property}`] !== undefined),
   })
   wrapped.set(proxy, target)
   return proxy

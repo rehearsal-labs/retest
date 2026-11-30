@@ -1,5 +1,7 @@
+import type { CssToken, CssTokens } from './css-tokens.ts'
 import type { Failure } from './failures.ts'
 import { ariaRoles, type AriaRole } from './aria-role.ts'
+import { cssTokens } from './css-tokens.ts'
 import { s, type Schema } from './schema.ts'
 import { rawAccessHas } from './raw-access.ts'
 import { quoteText } from './text.ts'
@@ -672,16 +674,19 @@ function textMatchProblem(call: string, text: TextMatch, exactness: boolean | un
   return undefined
 }
 
-// How Playwright 1.65.1 reads a selector string (`parseSelectorString`, read in its own bundle): it splits the string into
-// parts at each `>>` outside quotes, and reads a part as an engine when the words before its first `=` are an engine's
-// name, as its text engine when the part is a quoted string, as XPath when it starts with `//` after any opening
-// parentheses or with `..`, and as CSS otherwise. Inside CSS it reads pseudo-classes of its own (`customCSSNames`).
-// Retest takes a test's string only as one CSS part with no pseudo-class of Playwright's own, or as one XPath part, so
-// no string a test writes reaches any other engine, Retest's own included (phase review, finding 1).
+// How Playwright 1.65.1 reads a selector string (`parseSelectorString`, `playwright-core/lib/coreBundle.js` lines 2808 to
+// 2876): it splits the string into parts at each `>>` outside quotes, and reads a part as an engine when the words before
+// its first `=` are an engine's name, as its text engine when the part is a quoted string, as XPath when it starts with
+// `//` after any opening parentheses or with `..`, and as CSS otherwise. A CSS part goes through its CSS tokenizer
+// (`css-tokens.ts`), and `parseCSS` (lines 2475 to 2655) reads each name after a colon, decoded and lower-cased, as a
+// pseudo-class of its own when `customCSSNames` (line 3052) lists it. Retest takes a test's string only as one CSS part
+// with no pseudo-class of Playwright's own, or as one XPath part, so no string a test writes reaches any other engine,
+// Retest's own included (phase review, finding 1; second review, finding 1).
 const engineName = /^[a-zA-Z_0-9-+:*]+$/
 const xpathStart = /^\(*\/\//
-// Playwright's own pseudo-classes, beside the CSS ones it also lists (`not`, `is`, `where`, `has`, `scope`).
-const playwrightPseudoClass = /:(light|visible|text|text-matches|text-is|has-text|above|below|right-of|left-of|near|nth-match)(?![\w-])/i
+// Playwright's own pseudo-classes: `customCSSNames` less the CSS ones it evaluates itself (`not`, `is`, `where`, `has`,
+// `scope`).
+const playwrightPseudoClasses: ReadonlySet<string> = new Set(['light', 'visible', 'text', 'text-matches', 'text-is', 'has-text', 'above', 'below', 'right-of', 'left-of', 'near', 'nth-match'])
 
 /**
  * The parts Playwright's selector parser splits a selector into: at each `>>` outside quotes, a backslash escaping the
@@ -770,10 +775,48 @@ export function readSelector(selector: string): { readonly by: 'css' | 'xpath'; 
     const problem = xpathProblem(selector)
     return problem === undefined ? { by: 'xpath', selector } : { problem }
   }
-  const pseudo = playwrightPseudoClass.exec(bareCss(part))?.[1]?.toLowerCase()
-  if (pseudo !== undefined && textPseudoClasses.has(pseudo)) return { problem: partialText(`${received} :${pseudo} is Playwright's own, not CSS`, `:${pseudo}`) }
-  if (pseudo !== undefined) return { problem: `${received} :${pseudo} is Playwright's own, not CSS, and Retest does not take it: ${insteadOf(pseudo)}. ${rawAccessHas(`:${pseudo}`)}` }
-  return { by: 'css', selector }
+  const problem = cssPartProblem(part, received)
+  return problem === undefined ? { by: 'css', selector } : { problem }
+}
+
+type PseudoClass = { readonly name: string; readonly escaped: boolean }
+
+/**
+ * Why a CSS part is refused, read as Playwright's tokenizer reads it: a pseudo-class of Playwright's own, by its decoded
+ * name in any case; then, since a port could drift from Playwright, any CSS comment and any pseudo-class whose name holds
+ * an escape, which no test needs.
+ */
+function cssPartProblem(part: string, received: string): string | undefined {
+  const read = readCss(part)
+  if (read === undefined) return `${received} Retest could not read it as CSS the way Playwright reads CSS. Write the selector without comments and escapes. ${rawAccessHas('every selector Playwright reads')}`
+  const named = pseudoClassesOf(read.tokens)
+  const own = named.find((pseudo) => playwrightPseudoClasses.has(pseudo.name))
+  if (own !== undefined && textPseudoClasses.has(own.name)) return partialText(`${received} :${own.name} is Playwright's own, not CSS`, `:${own.name}`)
+  if (own !== undefined) return `${received} :${own.name} is Playwright's own, not CSS, and Retest does not take it: ${insteadOf(own.name)}. ${rawAccessHas(`:${own.name}`)}`
+  if (read.comments > 0) return `${received} It holds a CSS comment, which Retest does not take in a selector: remove the comment. ${rawAccessHas('selectors with CSS comments')}`
+  const escaped = named.find((pseudo) => pseudo.escaped)
+  if (escaped !== undefined) return `${received} The name of its pseudo-class :${escaped.name} is written with an escape, which Retest does not take: write :${escaped.name} as it is. ${rawAccessHas('escapes in a pseudo-class name')}`
+  return undefined
+}
+
+// The tokens, or undefined where the tokenizer gives up, as Playwright's does on a string that would loop.
+function readCss(part: string): CssTokens | undefined {
+  try {
+    return cssTokens(part)
+  } catch {
+    return undefined
+  }
+}
+
+// Every name right after a colon. Playwright's parser reads one only where a simple selector stands; Retest reads every
+// one, inside brackets and a built-in function's arguments too, so no place can hold one Retest did not read.
+function pseudoClassesOf(tokens: readonly CssToken[]): PseudoClass[] {
+  const found: PseudoClass[] = []
+  tokens.forEach((token, index) => {
+    if (index === 0 || tokens[index - 1]?.type !== ':') return
+    if (token.type === 'IDENT' || token.type === 'FUNCTION') found.push({ name: token.value.toLowerCase(), escaped: token.escaped })
+  })
+  return found
 }
 
 // Playwright's pseudo-classes that match text, part of it and in any case unless told otherwise (R9).
@@ -802,12 +845,6 @@ function insteadOf(pseudo: string): string {
     default:
       return 'find the element by what it is, with getByRole() or getByText()'
   }
-}
-
-// CSS with each quoted string and each escaped character blanked out, so what a string or an escape holds is never read
-// as a pseudo-class.
-function bareCss(selector: string): string {
-  return selector.replace(/\\[\s\S]|"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'/g, (held) => ' '.repeat(held.length))
 }
 
 /**
