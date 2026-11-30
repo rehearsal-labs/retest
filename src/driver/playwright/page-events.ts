@@ -263,11 +263,12 @@ export class PageEvents {
   // Playwright tells of a file picker after a step of its own in the page, so a click that opened one can answer
   // first. Two reads of the page's title in Playwright's own world, one after the other, come back only after the
   // browser's word of such a picker has been told. A dialog open on the page would hold those reads, and none is read.
-  async #heardOut(call: Call): Promise<void> {
+  // After a command, within what is left of its time, never past it (review of phase B, finding 8); at a test's end, when
+  // no command runs, each read takes its own short time.
+  async #heardOut(call?: Call): Promise<void> {
     for (let read = 0; read < 2; read += 1) {
       if (this.#dialogs.open !== undefined || this.#session.lost() !== undefined) return
-      // Within what is left of the command's time, never past it (review of phase B, finding 8).
-      const left = call.deadline.remainingMs
+      const left = call === undefined ? heardOutReadMs : call.deadline.remainingMs
       if (left <= 0) return
       await boundedRead(this.#session.page.title(), Math.min(heardOutReadMs, left))
     }
