@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { runInNewContext } from 'node:vm'
 import { ariaRoles } from '../../src/protocol/aria-role.ts'
-import { describeEmptyStep, describeLocator, locatorProblem, locatorRecipeSchema } from '../../src/protocol/locator.ts'
+import { describeEmptyStep, describeLocator, innerStepsOf, locatorProblem, locatorRecipeSchema, locatorTexts, newerFinder, newerFinderRefused, readSelector } from '../../src/protocol/locator.ts'
 import { parse } from '../../src/protocol/schema.ts'
 
 type Step = Record<string, unknown>
@@ -47,8 +47,35 @@ class Chain {
     return this.#then({ by: 'placeholder', text: readMatch(text), ...readOptions(extra) })
   }
 
+  getByAltText(text: unknown, extra: unknown): Chain {
+    return this.#then({ by: 'altText', text: readMatch(text), ...readOptions(extra) })
+  }
+
+  getByTitle(text: unknown, extra: unknown): Chain {
+    return this.#then({ by: 'title', text: readMatch(text), ...readOptions(extra) })
+  }
+
+  // A selector Playwright reads as XPath is an XPath step, written after xpath= when it does not start with // or ..
   locator(selector: unknown): Chain {
+    if (typeof selector !== 'string') return this.#then({ by: 'css', selector })
+    if (selector.startsWith('xpath=')) return this.#then({ by: 'xpath', selector: selector.slice('xpath='.length) })
+    if (/^\(*\/\//.test(selector) || selector.startsWith('..')) return this.#then({ by: 'xpath', selector })
     return this.#then({ by: 'css', selector })
+  }
+
+  filter(options: unknown): Chain {
+    const read = Object.entries(typeof options === 'object' && options !== null ? options : {}).map(([key, item]) => [key, item instanceof Chain ? item.steps : readMatch(item)])
+    return this.#then({ by: 'filter', ...Object.fromEntries(read) })
+  }
+
+  and(other: unknown): Chain {
+    assert.ok(other instanceof Chain)
+    return this.#then({ by: 'and', locator: other.steps })
+  }
+
+  or(other: unknown): Chain {
+    assert.ok(other instanceof Chain)
+    return this.#then({ by: 'or', locator: other.steps })
   }
 
   first(): Chain {
@@ -73,8 +100,10 @@ class Chain {
     return new Chain([...this.steps, step])
   }
 
+  // A choice after a choice is a step of its own.
   #pick(pick: unknown): Chain {
     const last = this.steps.at(-1) ?? {}
+    if ('pick' in last) return this.#then({ by: 'pick', pick })
     return new Chain([...this.steps.slice(0, -1), { ...last, pick }])
   }
 }
@@ -88,6 +117,8 @@ function readBack(description: string): unknown {
     getByLabel: (text: unknown, extra: unknown) => start.getByLabel(text, extra),
     getByText: (text: unknown, extra: unknown) => start.getByText(text, extra),
     getByPlaceholder: (text: unknown, extra: unknown) => start.getByPlaceholder(text, extra),
+    getByAltText: (text: unknown, extra: unknown) => start.getByAltText(text, extra),
+    getByTitle: (text: unknown, extra: unknown) => start.getByTitle(text, extra),
     locator: (selector: unknown) => start.locator(selector),
   })
   assert.ok(chain instanceof Chain)
@@ -181,6 +212,36 @@ describe('describeLocator', () => {
     ]
     for (const recipe of recipes) assert.deepEqual(readBack(describeLocator(recipe)), recipe, JSON.stringify(recipe))
   })
+
+  test("phase D's forms are written as the calls that make them, and read back exactly", () => {
+    const items = { by: 'role', role: 'listitem' } as const
+    const cases: [LocatorRecipe, string][] = [
+      [{ by: 'role', role: 'heading', level: 2 }, "getByRole('heading', { level: 2 })"],
+      [
+        { by: 'role', role: 'button', name: 'Send', description: 'Sends the form', exact: false, disabled: true, pressed: false },
+        "getByRole('button', { name: 'Send', description: 'Sends the form', exact: false, disabled: true, pressed: false })",
+      ],
+      [{ by: 'role', role: 'checkbox', checked: true, includeHidden: true }, "getByRole('checkbox', { checked: true, includeHidden: true })"],
+      [{ by: 'altText', text: 'Company logo' }, "getByAltText('Company logo')"],
+      [{ by: 'title', text: { pattern: 'close', flags: 'i' } }, 'getByTitle(/close/i)'],
+      [{ by: 'xpath', selector: '//ul/li[2]' }, "locator('//ul/li[2]')"],
+      [{ by: 'xpath', selector: '/html/body' }, "locator('xpath=/html/body')"],
+      [{ by: 'filter', hasText: 'Buy milk', within: [items] }, "getByRole('listitem').filter({ hasText: 'Buy milk' })"],
+      [
+        { by: 'filter', has: [{ by: 'role', role: 'button', name: 'Remove' }], hasNot: [{ by: 'css', selector: 'del' }], hasNotText: { pattern: 'done', flags: 'i' }, within: [items] },
+        "getByRole('listitem').filter({ has: getByRole('button', { name: 'Remove' }), hasNot: locator('del'), hasNotText: /done/i })",
+      ],
+      [{ by: 'and', locator: [{ by: 'title', text: 'Subscribe' }], within: [{ by: 'role', role: 'button' }] }, "getByRole('button').and(getByTitle('Subscribe'))"],
+      [{ by: 'or', locator: [{ by: 'text', text: 'Empty' }], pick: 'first', within: [{ by: 'role', role: 'button', name: 'New' }] }, "getByRole('button', { name: 'New' }).or(getByText('Empty')).first()"],
+      [{ by: 'pick', pick: 1, within: [{ by: 'css', selector: 'li', pick: 'first' }] }, "locator('li').first().nth(1)"],
+      [{ by: 'pick', pick: 'last', within: [items, { by: 'filter', hasText: 'Milk', pick: 0 }] }, "getByRole('listitem').filter({ hasText: 'Milk' }).nth(0).last()"],
+    ]
+    for (const [recipe, description] of cases) {
+      assert.equal(describeLocator(recipe), description)
+      assert.deepEqual(readBack(description), recipe, description)
+    }
+    assert.equal(describeLocator({ by: 'role', role: 'button', description: 'Saves', exact: true, dialect: 'playwright' }), "getByRole('button', { description: 'Saves', exact: true })")
+  })
 })
 
 describe('locatorProblem', () => {
@@ -189,10 +250,13 @@ describe('locatorProblem', () => {
       [{ by: 'text', text: { pattern: '(', flags: '' } }, 'getByText() received a RegExp the page cannot read: Invalid regular expression: /(/: Unterminated group.'],
       [{ by: 'role', role: 'button', name: { pattern: 'x', flags: 'q' } }, "getByRole() received a RegExp the page cannot read: Invalid flags supplied to RegExp constructor 'q'."],
       [{ by: 'label', text: { pattern: 'x', flags: '' }, exact: true }, 'getByLabel() takes exact only with text. A RegExp says itself how it matches, so leave exact out.'],
-      [{ by: 'css', selector: '  ' }, 'locator() takes a CSS selector, received an empty one.'],
-      [{ by: 'css', selector: 'xpath=//a' }, 'locator() takes a CSS selector, received "xpath=//a". XPath and Playwright\'s selector engines, such as text= or >>, are not supported.'],
-      [{ by: 'css', selector: '(//a)[2]' }, 'locator() takes a CSS selector, received "(//a)[2]". XPath and Playwright\'s selector engines, such as text= or >>, are not supported.'],
-      [{ by: 'css', selector: 'div >> text=Save' }, 'locator() takes a CSS selector, received "div >> text=Save". XPath and Playwright\'s selector engines, such as text= or >>, are not supported.'],
+      [{ by: 'css', selector: '  ' }, 'locator() takes a CSS or XPath selector, received an empty one.'],
+      [{ by: 'css', selector: 'xpath=//a' }, 'A CSS step holds "xpath=//a", which is XPath. locator() makes an XPath step of a selector that starts with //, .. or xpath=.'],
+      [{ by: 'css', selector: '(//a)[2]' }, 'A CSS step holds "(//a)[2]", which is XPath. locator() makes an XPath step of a selector that starts with //, .. or xpath=.'],
+      [
+        { by: 'css', selector: 'div >> text=Save' },
+        'locator() takes a CSS or XPath selector, received "div >> text=Save". Retest does not chain selectors with >>: chain locators instead, as in locator(\'#list\').locator(\'li\'). Raw Playwright access has >>.',
+      ],
       [{ by: 'testId', value: 'x', within: [{ by: 'role', role: 'list', pick: 0.5 }] }, 'nth() takes a whole number, counted from 0, received 0.5.'],
     ]
     for (const [recipe, message] of cases) assert.deepEqual(locatorProblem(recipe), { class: 'usage', message }, JSON.stringify(recipe))
@@ -201,12 +265,135 @@ describe('locatorProblem', () => {
     }
   })
 
+  test("refuses by name what stays out of Retest, saying raw Playwright access has it, and phase D's forms that are not whole", () => {
+    const items = { by: 'role', role: 'listitem' } as const
+    const cases: [LocatorRecipe, string][] = [
+      [
+        { by: 'css', selector: 'text=Save' },
+        'locator() takes a CSS or XPath selector, received "text=Save". Retest does not take Playwright\'s selector engines, such as text= or role=: use getByText() or getByRole() instead. Raw Playwright access has them.',
+      ],
+      [
+        { by: 'css', selector: 'role=button[name="Save"]' },
+        'locator() takes a CSS or XPath selector, received "role=button[name=\\"Save\\"]". Retest does not take Playwright\'s selector engines, such as text= or role=: use getByText() or getByRole() instead. Raw Playwright access has them.',
+      ],
+      [
+        { by: 'css', selector: '"Save"' },
+        'locator() takes a CSS or XPath selector, received "\\"Save\\"". A selector in quotes is Playwright\'s text engine, which Retest does not take: use getByText() instead. Raw Playwright access has it.',
+      ],
+      [
+        { by: 'css', selector: 'li:has-text("Milk")' },
+        'locator() takes a CSS or XPath selector, received "li:has-text(\\"Milk\\")". Retest does not take Playwright\'s text pseudo-classes, such as :has-text(): use filter({ hasText }) or getByText() instead. Raw Playwright access has them.',
+      ],
+      [
+        { by: 'xpath', selector: '//ul >> li' },
+        'locator() takes a CSS or XPath selector, received "//ul >> li". Retest does not chain selectors with >>: chain locators instead, as in locator(\'#list\').locator(\'li\'). Raw Playwright access has >>.',
+      ],
+      [{ by: 'xpath', selector: ' ' }, 'locator() takes an XPath expression after xpath=, received none.'],
+      [{ by: 'filter', hasText: 'Milk' }, "A locator starts with a finder, such as getByRole() or locator(), and this one starts with filter({ hasText: 'Milk' })."],
+      [{ by: 'pick', pick: 1, frame: [{ by: 'and', locator: [items], within: [] }] }, "A locator starts with a finder, such as getByRole() or locator(), and this one starts with and(getByRole('listitem'))."],
+      [{ by: 'filter', has: [], within: [items] }, 'A locator needs at least one step, and this one has none.'],
+      [{ by: 'filter', hasText: { pattern: '(', flags: '' }, within: [items] }, 'filter() received a RegExp the page cannot read: Invalid regular expression: /(/: Unterminated group.'],
+      [{ by: 'and', locator: [{ by: 'altText', text: { pattern: 'x', flags: '' }, exact: true }], within: [items] }, 'getByAltText() takes exact only with text. A RegExp says itself how it matches, so leave exact out.'],
+      [
+        { by: 'role', role: 'button', name: { pattern: 'pay', flags: '' }, description: { pattern: 'card', flags: '' }, exact: true },
+        'getByRole() takes exact only with text. A RegExp says itself how it matches, so leave exact out.',
+      ],
+    ]
+    for (const [recipe, message] of cases) assert.deepEqual(locatorProblem(recipe), { class: 'usage', message }, JSON.stringify(recipe))
+    const fine: LocatorRecipe[] = [
+      { by: 'xpath', selector: '//li[@title=">>"]' },
+      { by: 'css', selector: '[title="a >> b"]' },
+      { by: 'css', selector: 'li:has(> button)' },
+      { by: 'role', role: 'button', name: { pattern: 'pay', flags: '' }, description: 'Charges your card', exact: true },
+      { by: 'filter', has: [items, { by: 'filter', hasText: 'x' }], within: [{ by: 'css', selector: 'ul' }] },
+    ]
+    for (const recipe of fine) assert.equal(locatorProblem(recipe), undefined, JSON.stringify(recipe))
+  })
+
   test('the step that kept nothing is named, unless it is the whole locator', () => {
     const recipe: LocatorRecipe = { by: 'role', role: 'button', within: [{ by: 'testId', value: 'tasks' }, { by: 'role', role: 'listitem', pick: 4 }] }
     assert.equal(describeEmptyStep(recipe, { step: 0, matched: 0 }), "getByTestId('tasks') matched no element.")
     assert.equal(describeEmptyStep(recipe, { step: 1, matched: 2 }), "getByTestId('tasks').getByRole('listitem') matched 2 elements, and nth(4) keeps none of them.")
     assert.equal(describeEmptyStep(recipe, { step: 2, matched: 0 }), undefined)
     assert.equal(describeEmptyStep({ by: 'text', text: 'x', pick: 'first' }, { step: 0, matched: 0 }), undefined)
+  })
+
+  test('a choice after a choice names what the steps before it kept, and a filter that kept nothing is named as a step', () => {
+    const chosen: LocatorRecipe = { by: 'pick', pick: 1, within: [{ by: 'css', selector: 'li', pick: 'first' }] }
+    assert.equal(describeEmptyStep(chosen, { step: 1, matched: 1 }), "locator('li').first() matched 1 element, and nth(1) keeps none of them.")
+    const filtered: LocatorRecipe = { by: 'role', role: 'button', within: [{ by: 'role', role: 'listitem' }, { by: 'filter', hasText: 'Milk' }] }
+    assert.equal(describeEmptyStep(filtered, { step: 1, matched: 0 }), "getByRole('listitem').filter({ hasText: 'Milk' }) matched no element.")
+  })
+})
+
+describe("the forms Retest's own drivers do not find", () => {
+  test('each is named by the member that makes it, the first one in the frames, the steps and the locators they hold', () => {
+    const cases: [LocatorRecipe, string | undefined][] = [
+      [{ by: 'role', role: 'button', name: 'Save', exact: false, pick: 'first' }, undefined],
+      [{ by: 'css', selector: 'li', within: [{ by: 'testId', value: 'x' }] }, undefined],
+      [{ by: 'xpath', selector: '//li' }, 'XPath'],
+      [{ by: 'altText', text: 'Logo' }, 'getByAltText()'],
+      [{ by: 'title', text: 'Close' }, 'getByTitle()'],
+      [{ by: 'role', role: 'heading', level: 1 }, 'getByRole() with level'],
+      [{ by: 'role', role: 'button', checked: false }, 'getByRole() with checked'],
+      [{ by: 'role', role: 'button', description: 'x', includeHidden: true }, 'getByRole() with description'],
+      [{ by: 'filter', hasText: 'Milk', within: [{ by: 'role', role: 'listitem' }] }, 'filter()'],
+      [{ by: 'and', locator: [{ by: 'testId', value: 'x' }], within: [{ by: 'role', role: 'button' }] }, 'and()'],
+      [{ by: 'or', locator: [{ by: 'testId', value: 'x' }], within: [{ by: 'role', role: 'button' }] }, 'or()'],
+      [{ by: 'pick', pick: 'last', within: [{ by: 'css', selector: 'li', pick: 0 }] }, 'last() after another choice'],
+      [{ by: 'text', text: 'Pay', frame: [{ by: 'xpath', selector: '//iframe' }] }, 'XPath'],
+    ]
+    for (const [recipe, member] of cases) assert.equal(newerFinder(recipe), member, JSON.stringify(recipe))
+  })
+
+  test('a page whose driver lacks them is refused by name, with nothing sent', () => {
+    assert.equal(newerFinderRefused([{ by: 'testId', value: 'save' }]), undefined)
+    assert.deepEqual(newerFinderRefused([{ by: 'testId', value: 'save' }, { by: 'filter', hasText: 'Milk', within: [{ by: 'role', role: 'listitem' }] }]), {
+      class: 'unsupported',
+      message: "filter() needs the Playwright driver, and Retest's own drivers do not have it, so Retest sent nothing for getByRole('listitem').filter({ hasText: 'Milk' }). Run the test with RETEST_DRIVER=playwright.",
+      details: { inputSent: false, finder: 'filter()' },
+    })
+  })
+})
+
+describe('locatorTexts', () => {
+  test('reads every text a locator matches, in its frames, its steps and the locators they hold, and how it matches it', () => {
+    const recipe: LocatorRecipe = {
+      by: 'filter',
+      has: [{ by: 'altText', text: 'Logo', exact: false }],
+      hasText: 'Paid',
+      hasNotText: { pattern: 'refund', flags: 'i' },
+      within: [{ by: 'role', role: 'row', name: 'Order', description: 'Shipped' }, { by: 'xpath', selector: '//td' }],
+      frame: [{ by: 'title', text: 'Receipt' }],
+    }
+    assert.deepEqual(locatorTexts(recipe), [
+      { text: 'Receipt', exact: true, named: 'text' },
+      { text: 'Order', exact: true, named: 'name' },
+      { text: 'Shipped', exact: true, named: 'description' },
+      { text: '//td', exact: true, named: 'selector' },
+      { text: 'Paid', exact: true, named: 'text' },
+      { text: 'refund', exact: false, named: 'pattern' },
+      { text: 'Logo', exact: false, named: 'text' },
+    ])
+  })
+})
+
+describe('readSelector', () => {
+  test('reads XPath as Playwright does, and CSS otherwise', () => {
+    assert.deepEqual(readSelector('//li'), { by: 'xpath', selector: '//li' })
+    assert.deepEqual(readSelector('(//li)[2]'), { by: 'xpath', selector: '(//li)[2]' })
+    assert.deepEqual(readSelector('..'), { by: 'xpath', selector: '..' })
+    assert.deepEqual(readSelector('xpath=/html/body'), { by: 'xpath', selector: '/html/body' })
+    assert.deepEqual(readSelector('ul > li'), { by: 'css', selector: 'ul > li' })
+    assert.deepEqual(readSelector(''), { problem: 'locator() takes a CSS or XPath selector, received an empty one.' })
+  })
+})
+
+describe('innerStepsOf', () => {
+  test('a locator another holds keeps its finders, picks and text filters, and holds no locator of its own', () => {
+    assert.deepEqual(innerStepsOf({ by: 'filter', hasText: 'x', pick: 0, within: [{ by: 'css', selector: 'li' }] }), [{ by: 'css', selector: 'li' }, { by: 'filter', hasText: 'x', pick: 0 }])
+    assert.equal(innerStepsOf({ by: 'filter', has: [{ by: 'css', selector: 'b' }], within: [{ by: 'css', selector: 'li' }] }), undefined)
+    assert.equal(innerStepsOf({ by: 'or', locator: [{ by: 'css', selector: 'b' }], within: [{ by: 'css', selector: 'li' }] }), undefined)
   })
 })
 
@@ -244,10 +431,16 @@ describe('locatorRecipeSchema', () => {
   })
 
   test('rejects an unknown kind and keys that belong to another kind', () => {
-    assert.deepEqual(parse(locatorRecipeSchema, { by: 'xpath', value: '//button' }), {
+    assert.deepEqual(parse(locatorRecipeSchema, { by: 'sizzle', value: '//button' }), {
       ok: false,
-      issues: [{ path: '$.by', message: 'expected one of "testId", "role", "label", "text", "placeholder", "css", received "xpath"' }],
+      issues: [{ path: '$.by', message: 'expected one of "testId", "role", "label", "text", "placeholder", "altText", "title", "css", "xpath", "pick", "filter", "and", "or", received "sizzle"' }],
     })
+    assert.deepEqual(parse(locatorRecipeSchema, { by: 'role', role: 'heading', level: 0 }), {
+      ok: false,
+      issues: [{ path: '$.level', message: 'expected integer >= 1, received 0' }],
+    })
+    assert.equal(parse(locatorRecipeSchema, { by: 'filter', has: [{ by: 'and', locator: [] }], within: [{ by: 'css', selector: 'li' }] }).ok, false, 'a held locator holds none of its own')
+    assert.equal(parse(locatorRecipeSchema, { by: 'pick', within: [{ by: 'css', selector: 'li' }] }).ok, false, 'a pick step names its choice')
     assert.deepEqual(parse(locatorRecipeSchema, { by: 'testId', value: 'x', exact: true }), {
       ok: false,
       issues: [{ path: '$.exact', message: 'unknown key' }],

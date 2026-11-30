@@ -155,7 +155,17 @@ describe('locators', () => {
   // Each is a call as JavaScript may make it: [what, the object, the method, its arguments, the message].
   const misuses: [string, 'page' | 'locator', string, unknown[], string][] = [
     ['an unknown role', 'page', 'getByRole', ['buton'], "getByRole() takes an ARIA role such as 'button', received 'buton'."],
-    ['an unknown role option', 'page', 'getByRole', ['button', { nam: 'Save' }], "getByRole() options take name and exact, received { nam: 'Save' }."],
+    [
+      'an unknown role option',
+      'page',
+      'getByRole',
+      ['button', { nam: 'Save' }],
+      "getByRole() options take name, description, exact, checked, disabled, expanded, includeHidden, level, pressed and selected, received { nam: 'Save' }.",
+    ],
+    ['a level that is not a whole number from 1', 'page', 'getByRole', ['heading', { level: 0 }], 'getByRole() takes level as a whole number from 1, received 0.'],
+    ['a state that is not true or false', 'locator', 'getByRole', ['checkbox', { checked: 'yes' }], "getByRole() takes checked as true or false, received 'yes'."],
+    ['an alt text of only spaces', 'page', 'getByAltText', ['  '], "getByAltText() takes the text to find, or a RegExp, received '  '."],
+    ['exact beside a RegExp title', 'locator', 'getByTitle', [/close/, { exact: true }], 'getByTitle() takes exact only with text. A RegExp says itself how it matches, so leave exact out.'],
     ['a name that is not text', 'page', 'getByRole', ['button', { name: 3 }], 'getByRole() takes name as a string or a RegExp, received 3.'],
     ['an exact that is not a boolean', 'page', 'getByText', ['Saved', { exact: 'yes' }], "getByText() takes exact as true or false, received 'yes'."],
     ['text of only spaces', 'page', 'getByText', ['  '], "getByText() takes the text to find, or a RegExp, received '  '."],
@@ -164,20 +174,32 @@ describe('locators', () => {
     ['exact beside a RegExp name', 'page', 'getByRole', ['button', { name: /save/i, exact: true }], 'getByRole() takes exact only with text. A RegExp says itself how it matches, so leave exact out.'],
     ['exact beside a RegExp text', 'locator', 'getByText', [/saved/, { exact: false }], 'getByText() takes exact only with text. A RegExp says itself how it matches, so leave exact out.'],
     [
-      'an XPath selector',
-      'page',
-      'locator',
-      ['//button'],
-      'locator() takes a CSS selector, received "//button". XPath and Playwright\'s selector engines, such as text= or >>, are not supported.',
-    ],
-    [
       'a selector engine',
       'locator',
       'locator',
       ['text=Save'],
-      'locator() takes a CSS selector, received "text=Save". XPath and Playwright\'s selector engines, such as text= or >>, are not supported.',
+      'locator() takes a CSS or XPath selector, received "text=Save". Retest does not take Playwright\'s selector engines, such as text= or role=: use getByText() or getByRole() instead. Raw Playwright access has them.',
     ],
-    ['an empty selector', 'page', 'locator', [''], 'locator() takes a CSS selector, received an empty one.'],
+    [
+      'selectors chained with >>',
+      'page',
+      'locator',
+      ['#list >> li'],
+      'locator() takes a CSS or XPath selector, received "#list >> li". Retest does not chain selectors with >>: chain locators instead, as in locator(\'#list\').locator(\'li\'). Raw Playwright access has >>.',
+    ],
+    [
+      "Playwright's text pseudo-class",
+      'page',
+      'frameLocator',
+      ['iframe:has-text("Pay")'],
+      'locator() takes a CSS or XPath selector, received "iframe:has-text(\\"Pay\\")". Retest does not take Playwright\'s text pseudo-classes, such as :has-text(): use filter({ hasText }) or getByText() instead. Raw Playwright access has them.',
+    ],
+    ['an empty selector', 'page', 'locator', [''], 'locator() takes a CSS or XPath selector, received an empty one.'],
+    ['a filter option Retest leaves out', 'locator', 'filter', [{ visible: true }], 'filter() takes has, hasNot, hasText and hasNotText. Retest does not take visible: find what is shown by its role, or check it with toBeVisible(). Raw Playwright access has it.'],
+    ['a filter option that is not one', 'page', 'locator', ['li', { hastext: 'Milk' }], "locator() options take has, hasNot, hasText and hasNotText, received { hastext: 'Milk' }."],
+    ['a has that is not a locator', 'locator', 'filter', [{ has: 'button' }], "filter({ has }) takes a locator, such as page.getByRole('button'), received 'button'."],
+    ['a hasText that is not text', 'locator', 'filter', [{ hasText: 3 }], 'filter() takes hasText as a string or a RegExp, received 3.'],
+    ['an and() that is not a locator', 'locator', 'and', [{}], "and() takes a locator, such as page.getByRole('button'), received {}."],
     ['an index that is not whole', 'locator', 'nth', [1.5], 'nth() takes a whole number, counted from 0 and from the end when negative, received 1.5.'],
     ['a goto without a URL', 'page', 'goto', [7], 'goto() takes a URL string, received 7.'],
     ['a fill that is not text', 'locator', 'fill', [42], 'fill() takes a string, received 42.'],
@@ -193,12 +215,63 @@ describe('locators', () => {
     })
   }
 
-  test('a locator chosen once refuses to choose again, and sends nothing', async () => {
+  test('a locator chosen once chooses again from what it kept, as a step of its own (C-008)', async () => {
     const { runPage, commands } = inProcessRun(file, page)
-    const verdict = await runPage(({ page: handle }) => handle.getByRole('listitem').first().nth(2).click())
-    assert.equal(verdict.failure?.class, 'usage')
-    assert.equal(verdict.failure?.message, "nth() chooses from a locator's matches, and this locator has chosen one already. Find inside it, or choose once.")
-    assert.deepEqual(commands, [])
+    const verdict = await runPage(async ({ page: handle }) => {
+      await handle.getByRole('listitem').first().nth(2).click()
+      expect(1).toBe(1)
+    })
+    assert.equal(verdict.status, 'passed')
+    assert.deepEqual(
+      commands.map((command) => ('locator' in command ? command.locator : undefined)),
+      [{ by: 'pick', pick: 2, within: [{ by: 'role', role: 'listitem', pick: 'first' }] }],
+    )
+  })
+
+  test("phase D's finders make the recipes the runner reads, in the order they were called", async () => {
+    const { runPage, commands } = inProcessRun(file, page)
+    const verdict = await runPage(async ({ page: handle }) => {
+      const items = handle.getByRole('listitem')
+      await handle.getByRole('heading', { level: 2, includeHidden: false }).click()
+      await handle.getByRole('button', { name: /pay/i, description: 'Charges your card', exact: false, pressed: true }).click()
+      await handle.getByAltText('Company logo').click()
+      await handle.getByTitle('Close', { exact: false }).click()
+      await handle.locator('//ul/li', { hasText: 'Milk' }).click()
+      await items.filter({ has: handle.getByRole('button', { name: 'Remove' }), hasNotText: /done/i }).last().click()
+      await items.filter({}).click()
+      await handle.getByRole('button').and(handle.getByTitle('Subscribe')).or(handle.getByText('Empty')).click()
+      await handle.frameLocator('#pay').getByLabel('Card').click()
+      await items.frameLocator('xpath=./iframe').locator('.total').click()
+      expect(1).toBe(1)
+    })
+    assert.equal(verdict.status, 'passed', verdict.failure?.message)
+    const listitem = { by: 'role', role: 'listitem' }
+    assert.deepEqual(
+      commands.map((command) => ('locator' in command ? command.locator : undefined)),
+      [
+        { by: 'role', role: 'heading', level: 2, includeHidden: false },
+        { by: 'role', role: 'button', name: { pattern: 'pay', flags: 'i' }, description: 'Charges your card', exact: false, pressed: true },
+        { by: 'altText', text: 'Company logo' },
+        { by: 'title', text: 'Close', exact: false },
+        { by: 'filter', hasText: 'Milk', within: [{ by: 'xpath', selector: '//ul/li' }] },
+        { by: 'filter', has: [{ by: 'role', role: 'button', name: 'Remove' }], hasNotText: { pattern: 'done', flags: 'i' }, pick: 'last', within: [listitem] },
+        listitem,
+        { by: 'or', locator: [{ by: 'text', text: 'Empty' }], within: [{ by: 'role', role: 'button' }, { by: 'and', locator: [{ by: 'title', text: 'Subscribe' }] }] },
+        { by: 'label', text: 'Card', frame: [{ by: 'css', selector: '#pay' }] },
+        { by: 'css', selector: '.total', frame: [{ by: 'xpath', selector: './iframe', within: [listitem] }] },
+      ],
+    )
+  })
+
+  test('a locator given to another must hold none of its own, and be of the same frame', async () => {
+    const nested = inProcessRun(file, page)
+    const deep = await nested.runPage(({ page: handle }) => handle.getByRole('listitem').filter({ has: handle.getByRole('button').or(handle.getByText('x')) }))
+    assert.equal(deep.failure?.class, 'usage')
+    assert.equal(deep.failure?.message, 'filter({ has }) takes a locator that holds no has, hasNot, and() or or() of its own: Retest nests locators one level deep. Raw Playwright access nests them further.')
+    const framed = inProcessRun(file, page)
+    const other = await framed.runPage(({ page: handle }) => handle.getByRole('button').and(handle.frameLocator('#pay').getByRole('button')))
+    assert.equal(other.failure?.message, 'and() takes a locator of the same frame as the locator it is called on.')
+    assert.deepEqual([...nested.commands, ...framed.commands], [])
   })
 
   test('finders on a locator look inside it, and first, last and nth keep one match, in the recipe sent', async () => {

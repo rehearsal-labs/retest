@@ -96,6 +96,14 @@ default holds. A pattern is passed as a `RegExp` with its flags. A frame on the 
 built by the same rules, and Playwright's `contentFrame()`. Inside a pinned command (`dispatchPinned`), the locator an
 action hands Playwright keeps only the pinned node.
 
+Phase D's forms (lane D1, `stepIn` in `finders.ts`): XPath goes to `locator()` after `xpath=`; `getByRole`'s
+description and states go as they are; a pick step, `filter()`, `and()` and `or()` work on what the step before kept.
+Where Playwright has no `exact` or compares an attribute as written, Retest's whole-text rule goes as a pattern
+(`spacedPattern`): a filter's `hasText` and `hasNotText`, alt text and a title, as for a placeholder. The locators a
+step holds (`has`, `hasNot`, `and`, `or`) are built from the page, never through the frames on the recipe's path, since
+Playwright reads them from each match or from the document the recipe finds in. The page class declares
+`findsEveryLocatorForm`; the runner refuses each of these forms by name on a page that does not.
+
 ### A look
 
 A look reads the page through Retest's look engine (`finders-engine.ts`), a Playwright selector engine registered with

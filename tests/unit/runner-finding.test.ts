@@ -1,0 +1,83 @@
+import type { LocatorRecipe } from '../../src/protocol/locator.ts'
+import assert from 'node:assert/strict'
+import { describe, test } from 'node:test'
+import { Redactor } from '../../src/runner/redactor.ts'
+import { scriptedTest } from '../support/scripted-process.ts'
+
+// The runner's part of phase D's finders (lane D1): a page whose driver does not declare every locator form is never
+// sent one, for an action or a look, and the text the new forms match is read by the guard that keeps a secret's value
+// from reaching the page (R1).
+
+const listitem = { by: 'role', role: 'listitem' } as const
+const newer: [string, LocatorRecipe][] = [
+  ['XPath', { by: 'xpath', selector: '//li' }],
+  ['getByAltText()', { by: 'altText', text: 'Logo' }],
+  ['getByTitle()', { by: 'title', text: 'Close' }],
+  ['getByRole() with level', { by: 'role', role: 'heading', level: 2 }],
+  ['filter()', { by: 'filter', hasText: 'Milk', within: [listitem] }],
+  ['and()', { by: 'and', locator: [{ by: 'title', text: 'Join' }], within: [{ by: 'role', role: 'button' }] }],
+  ['or()', { by: 'or', locator: [{ by: 'text', text: 'Empty' }], within: [{ by: 'role', role: 'button' }] }],
+  ['nth(1) after another choice', { by: 'pick', pick: 1, within: [{ by: 'css', selector: 'li', pick: 'first' }] }],
+]
+
+describe("a locator form Retest's own drivers do not find", () => {
+  test('is refused by name before the page is asked, for a look and an action, and nothing is sent', async () => {
+    const run = await scriptedTest()
+    await run.command(1, { kind: 'goto', url: '/tasks' })
+    let id = 2
+    for (const [member, locator] of newer) {
+      const look = await run.command(id++, { kind: 'observe', locator })
+      const click = await run.command(id++, { kind: 'click', locator })
+      for (const answer of [look, click]) {
+        assert.ok(!answer.ok, member)
+        assert.equal(answer.failure.class, 'unsupported', member)
+        assert.match(answer.failure.message, new RegExp(`^${member.replace(/[()]/g, '\\$&')} needs the Playwright driver, and Retest's own drivers do not have it, so Retest sent nothing for `))
+        assert.deepEqual(answer.failure.details, { inputSent: false, finder: member })
+      }
+    }
+    await run.finish()
+    assert.deepEqual(run.page.browser.commands.map((command) => command.kind), ['goto'], 'no newer form reached the page')
+  })
+
+  test('reaches a page that declares every locator form', async () => {
+    const run = await scriptedTest({ fake: { findsEveryLocatorForm: true } })
+    await run.command(1, { kind: 'goto', url: '/tasks' })
+    let id = 2
+    for (const [, locator] of newer) await run.command(id++, { kind: 'observe', locator })
+    await run.finish()
+    assert.deepEqual(
+      run.page.browser.commands.filter((command) => command.kind === 'observe').map((command) => ('locator' in command ? command.locator : undefined)),
+      newer.map(([, locator]) => locator),
+    )
+  })
+})
+
+describe("a secret's value in a newer locator form", () => {
+  test('is refused as usage before the page is asked, wherever the form holds it, and never quoted', async () => {
+    const redactor = new Redactor()
+    redactor.learn('password', 'hunter2-7391')
+    const run = await scriptedTest({ redactor, fake: { findsEveryLocatorForm: true } })
+    await run.command(1, { kind: 'goto', url: '/tasks' })
+    const held: LocatorRecipe[] = [
+      { by: 'filter', hasText: 'hunter2-7391', within: [listitem] },
+      { by: 'filter', hasNotText: 'hunter2-7391', within: [listitem] },
+      { by: 'altText', text: 'hunter2-7391' },
+      { by: 'title', text: ' hunter2-7391 ' },
+      { by: 'role', role: 'button', description: 'hunter2-7391' },
+      { by: 'xpath', selector: 'hunter2-7391' },
+      { by: 'filter', has: [{ by: 'text', text: 'hunter2-7391' }], within: [listitem] },
+      { by: 'and', locator: [{ by: 'title', text: 'hunter2-7391' }], within: [{ by: 'role', role: 'button' }] },
+    ]
+    let id = 2
+    const answers = []
+    for (const locator of held) answers.push(await run.command(id++, { kind: 'observe', locator }))
+    await run.finish()
+    for (const [index, answer] of answers.entries()) {
+      assert.ok(!answer.ok, JSON.stringify(held[index]))
+      assert.equal(answer.failure.class, 'usage', JSON.stringify(held[index]))
+      assert.match(answer.failure.message, /holds the value of a secret/)
+      assert.ok(!answer.failure.message.includes('unter2'), answer.failure.message)
+    }
+    assert.deepEqual(run.page.browser.commands.map((command) => command.kind), ['goto'])
+  })
+})

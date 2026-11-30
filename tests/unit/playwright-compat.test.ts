@@ -37,18 +37,15 @@ describe("a page under Retest's Playwright compatibility", () => {
   check('a member Retest does not have fails the test by name, as unsupported, at the line that used it', async () => {
     const { runPage } = inProcessRun(file, saved)
     const verdict = await runPage(({ page }) => {
-      Reflect.get(guard(page, 'page'), 'getByAltText')
+      Reflect.get(guard(page, 'page'), 'dragAndDrop')
     })
     assert.equal(verdict.failure?.class, 'unsupported')
-    assert.equal(verdict.failure?.message, notYet('page.getByAltText'))
+    assert.equal(verdict.failure?.message, notYet('page.dragAndDrop'))
     assert.equal(verdict.failure?.location?.file, file)
   })
 
   check('says what to use instead where Retest has an answer', async () => {
-    assert.equal(
-      await failureOf((page) => Reflect.get(guard(page, 'page').getByTestId('saved-task'), 'filter')),
-      `${notYet('locator.filter')} Find inside a locator with getByRole, getByText or locator(), or keep one match with first(), last() or nth().`,
-    )
+    assert.equal(await failureOf((page) => Reflect.get(guard(page, 'page').getByTestId('saved-task'), 'type')), `${notYet('locator.type')} Use fill().`)
     assert.equal(
       await failureOf((page) => Reflect.get(guard(page, 'page'), 'url')),
       `${notYet('page.url')} Playwright reads it at once, and Retest has to ask the page. Check it with expect(page).toHaveURL().`,
@@ -57,6 +54,32 @@ describe("a page under Retest's Playwright compatibility", () => {
       await failureOf((page) => Reflect.get(guard(page, 'page'), 'waitForTimeout')),
       `${notYet('page.waitForTimeout')} Wait for what the page shows instead, with an assertion such as toBeVisible().`,
     )
+  })
+
+  check("phase D's finders take Playwright's options and its rules, a locator inside an option included", async () => {
+    const { runPage, commands } = inProcessRun(file, saved)
+    const verdict = await runPage(async ({ page }) => {
+      const guarded = guard(page, 'page')
+      const items = guarded.getByRole('listitem')
+      await playwrightExpect(items.filter({ hasText: 'milk', has: guarded.getByRole('button', { name: 'Remove' }) })).toHaveCount(1)
+      await playwrightExpect(guarded.getByAltText('logo')).toHaveCount(1)
+      await playwrightExpect(guarded.getByRole('heading', { level: 2, description: 'Intro' })).toHaveCount(1)
+      await playwrightExpect(guarded.getByRole('button').and(guarded.getByTitle('Join', { exact: true })).first().nth(0)).toHaveCount(1)
+      await playwrightExpect(guarded.locator('//li', { hasNotText: /done/ })).toHaveCount(1)
+    })
+    assert.equal(verdict.failure, undefined)
+    const dialect = 'playwright'
+    assert.deepEqual(
+      commands.map((command) => ('locator' in command ? command.locator : undefined)),
+      [
+        { by: 'filter', has: [{ by: 'role', role: 'button', name: 'Remove', exact: false }], hasText: 'milk', within: [{ by: 'role', role: 'listitem' }], dialect },
+        { by: 'altText', text: 'logo', exact: false, dialect },
+        { by: 'role', role: 'heading', description: 'Intro', exact: false, level: 2, dialect },
+        { by: 'pick', pick: 0, within: [{ by: 'role', role: 'button' }, { by: 'and', locator: [{ by: 'title', text: 'Join', exact: true }], pick: 'first' }], dialect },
+        { by: 'filter', hasNotText: { pattern: 'done', flags: '' }, within: [{ by: 'xpath', selector: '//li' }], dialect },
+      ],
+    )
+    assert.equal(await failureOf((page) => callLoosely(guard(page, 'page').getByTestId('tasks'), 'filter', [{ visible: true }])), notYet('locator.filter({ visible })'))
   })
 
   check("the locators it returns are guarded too, and Retest's matchers take them as its own", async () => {

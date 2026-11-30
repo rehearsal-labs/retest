@@ -66,6 +66,8 @@ export type FakeOptions = {
   sessionCookieValue?: (executablePath: string, pageIndex: number) => string
   /** Called with each command as it arrives, before it runs. */
   onCommand?: (command: BrowserCommand) => void
+  /** The page declares every locator form, as the Playwright driver's pages do. */
+  findsEveryLocatorForm?: true
   /** Each command's answer waits for this, as the answer of a page that is slow to reply, whatever stopped it meanwhile. */
   holdAnswer?: (command: BrowserCommand) => Promise<void>
   /**
@@ -129,6 +131,7 @@ const sessionCookie = 'session'
  */
 export class FakePage implements OwnedPage {
   readonly #browser: FakeBrowser
+  readonly findsEveryLocatorForm?: true
   /** The options the runner opened the page with. */
   readonly options: NewPageOptions
   readonly #navigation = new Set<(navigation: PageNavigation) => void>()
@@ -180,6 +183,7 @@ export class FakePage implements OwnedPage {
   constructor(browser: FakeBrowser, options: NewPageOptions) {
     this.#browser = browser
     this.options = options
+    if (browser.options.findsEveryLocatorForm === true) this.findsEveryLocatorForm = true
     this.cookies = options.storageState?.cookies.map((cookie) => ({ ...cookie })) ?? []
   }
 
