@@ -50,9 +50,10 @@ const answerMs = 10_000
 
 /**
  * A request a route matched whose answer Chrome refused: the route's pattern as the test wrote it, the request's
- * address, and Chrome's reason. Retest failed the request in its place, so it was not left held.
+ * address, and Chrome's reason. Retest failed the request in its place, so it was not left held. `scope` is `context`
+ * for a route of the page's browser context, which only the Playwright driver has.
  */
-export type RouteRefusal = { readonly pattern: string; readonly url: string; readonly reason: string }
+export type RouteRefusal = { readonly pattern: string; readonly url: string; readonly reason: string; readonly scope?: 'context' }
 
 /** What a route did to one hop of a request, for the page's diagnostics: its pattern, and Chrome's reason when it refused the route's answer. */
 export type RouteMark = { readonly route: string; readonly refused?: string }

@@ -171,20 +171,126 @@ export interface Page<Touch extends boolean = boolean> extends Finders<Touch> {
    */
   download(action: () => Promise<unknown>, options?: CallOptions): Promise<Download>
   /**
-   * Answers every request of the page whose whole address `pattern` matches with `answer`, in the network's place, from
-   * now on: a response, or a refusal. A later route answers before an earlier one. It resolves once the page holds the
-   * route, so the next `goto` meets it. A popup shares the routes of the page that opened it.
+   * Answers every request of the page whose address `pattern` matches with `answer`, in the network's place, from now
+   * on: a response, or a refusal. A later route answers before an earlier one, and a route of the page before a route
+   * of its context. It resolves once the page holds the route, so the next `goto` meets it. On the Playwright driver a
+   * glob follows Playwright's rules, `/api/tasks` is read against the app's base URL, and a `URLPattern` is taken too; a
+   * popup has routes of its own, and `page.context().route()` answers popups. On Retest's own drivers a glob is a whole
+   * address, and a popup shares the routes of the page that opened it.
    *
-   * @example await page.route('http://127.0.0.1:4173/api/tasks', { contentType: 'application/json', body: JSON.stringify([{ title: 'Stubbed' }]) })
+   * @example await page.route('/api/tasks', { contentType: 'application/json', body: JSON.stringify([{ title: 'Stubbed' }]) })
    */
   route(pattern: RoutePattern, answer: RouteAnswer): Promise<void>
   /**
-   * Removes every route added with `pattern`, written as it was added. A pattern that matches no route fails.
+   * Removes every route of the page added with `pattern`, written as it was added. A pattern that matches no route fails.
    *
    * @example await page.unroute(/\/api\/tasks$/)
    */
   unroute(pattern: RoutePattern): Promise<void>
+  /**
+   * Removes every route of the page. With none, it takes nothing away and passes. The Playwright driver's.
+   *
+   * @example await page.unrouteAll()
+   */
+  unrouteAll(options?: UnrouteAllOptions): Promise<void>
+  /**
+   * The page's browser context, which it shares with every page it and its popups open. Its routes answer all of them.
+   * The Playwright driver's.
+   *
+   * @example await page.context().route('/api/tasks', { body: '[]' })
+   */
+  context(): BrowserContext
+  /**
+   * Starts waiting for the next dialog the page opens, before the action that opens it, as Playwright's
+   * `page.waitForEvent('dialog')` does. Start the action, await this, and answer the dialog; `dialog.accept()` and
+   * `dialog.dismiss()` resolve once the action that was running is over too. A dialog nothing waited for still fails the
+   * action that opened it. The wait lasts the action budget, or a shorter `{ timeout }`, from now. It takes no
+   * predicate: a check on the page decides the test. The Playwright driver's; `page.dialog(action)` works everywhere.
+   *
+   * @example
+   * const dialogShown = page.waitForEvent('dialog')
+   * const deleting = page.getByRole('button', { name: 'Delete' }).click()
+   * await (await dialogShown).accept()
+   * await deleting
+   */
+  waitForEvent(event: 'dialog', options?: CallOptions): Promise<Dialog>
+  /**
+   * Starts waiting for the next page this page opens, before the action that opens it, and gives it as a page of its own
+   * once its first document has come, as `page.popup(action)` does.
+   *
+   * @example
+   * const opened = page.waitForEvent('popup')
+   * await page.getByRole('link', { name: 'Terms' }).click()
+   * const terms = await opened
+   */
+  waitForEvent(event: 'popup', options?: CallOptions): Promise<Page<Touch>>
+  /**
+   * Starts waiting for the next file picker the page opens, before the action that opens it, as `page.fileChooser()` does.
+   *
+   * @example
+   * const picking = page.waitForEvent('filechooser')
+   * await page.getByRole('button', { name: 'Upload' }).click()
+   * await (await picking).setFiles('./fixtures/report.pdf')
+   */
+  waitForEvent(event: 'filechooser', options?: CallOptions): Promise<FileChooser>
+  /**
+   * Starts waiting for the next download the page begins, before the action that starts it, as `page.download()` does.
+   *
+   * @example
+   * const downloading = page.waitForEvent('download')
+   * await page.getByRole('link', { name: 'Export CSV' }).click()
+   * const csv = await downloading
+   */
+  waitForEvent(event: 'download', options?: CallOptions): Promise<Download>
+  /**
+   * Refused: a listener in the test's process could answer a dialog or a file picker with no failure (R8). It comes with
+   * raw Playwright access. Wait for one event with `page.waitForEvent()`.
+   */
+  on(event: RetestTypeError<'page.on() comes with raw Playwright access. Wait for one event with page.waitForEvent().'>, ...rest: readonly unknown[]): void
+  /** Refused, as `page.on()` is. */
+  once(event: RetestTypeError<'page.once() comes with raw Playwright access. Wait for one event with page.waitForEvent().'>, ...rest: readonly unknown[]): void
+  /** Refused, as `page.on()` is. */
+  off(event: RetestTypeError<'page.off() comes with raw Playwright access. Wait for one event with page.waitForEvent().'>, ...rest: readonly unknown[]): void
 }
+
+/**
+ * What `page.waitForEvent()` waits for: a JavaScript dialog, a page this page opens, a file picker or a download.
+ */
+export type WaitedEvent = 'dialog' | 'popup' | 'filechooser' | 'download'
+
+/**
+ * The browser context of an app's page: the page and every page it and its popups open. Its routes answer every one of
+ * them, a popup's first document included, after each page's own routes. The Playwright driver's.
+ */
+export interface BrowserContext {
+  /**
+   * Answers every request of the context's pages whose address `pattern` matches with `answer`, from now on, after the
+   * routes of the page that made the request. A later route answers before an earlier one. A secret is never typed into
+   * a page a route served.
+   *
+   * @example await page.context().route('/terms', { contentType: 'text/html', body: '<h1>Terms</h1>' })
+   */
+  route(pattern: RoutePattern, answer: RouteAnswer): Promise<void>
+  /**
+   * Removes every route of the context added with `pattern`, written as it was added. A pattern that matches no route
+   * fails.
+   *
+   * @example await page.context().unroute('/terms')
+   */
+  unroute(pattern: RoutePattern): Promise<void>
+  /**
+   * Removes every route of the context. With none, it takes nothing away and passes.
+   *
+   * @example await page.context().unrouteAll()
+   */
+  unrouteAll(options?: UnrouteAllOptions): Promise<void>
+}
+
+/**
+ * Playwright's options of `unrouteAll`. Retest's routes answer with data, so no handler of theirs is running when they
+ * go, and each `behavior` is the same.
+ */
+export type UnrouteAllOptions = { readonly behavior?: 'wait' | 'ignoreErrors' | 'default' | undefined }
 
 /**
  * A frame of an app's page: the document an `<iframe>` or `<frame>` element shows, found again by that element's
@@ -281,10 +387,13 @@ export type FilePayload = { readonly name: string; readonly mimeType?: string | 
 export type InputFiles = string | FilePayload | readonly (string | FilePayload)[]
 
 /**
- * Which requests a route answers: a glob of the whole address, query included, where `**` matches any run of characters
- * and `*` any run without a `/`; or a `RegExp` searched for in the address.
+ * Which requests a route answers: a glob of the address, query included, a `RegExp` searched for in the address, or a
+ * `URLPattern`. On the Playwright driver a glob follows Playwright's rules: `*` matches any run without a `/`, `**` any
+ * run, `{a,b}` either word, and a glob that starts with neither `*` nor a scheme is read against the app's base URL.
+ * A `URLPattern` is matched by its parts, case and all. On Retest's own drivers a glob is a whole address, starting with
+ * `*` or a scheme, and a `URLPattern` is refused.
  */
-export type RoutePattern = string | RegExp
+export type RoutePattern = string | RegExp | URLPattern
 
 /**
  * A response a route gives in the network's place: `status`, 200 unless given, `headers`, `contentType`, which sets the
@@ -314,7 +423,7 @@ export type RouteAnswer = RouteFulfil | RouteAbort
  * An Electron app's page in a test: the first window the app opens, or a window `popup()` gave the test. It finds, acts
  * and checks as a web page does, and reloads and moves through its history, but it has no address to go to.
  */
-export type ElectronPage = Omit<Page<false>, 'goto' | 'popup' | 'route' | 'unroute'> & {
+export type ElectronPage = Omit<Page<false>, 'goto' | 'popup' | 'route' | 'unroute' | 'unrouteAll' | 'context' | 'waitForEvent'> & {
   readonly goto: RetestTypeError<'An Electron app has no address. Its page is the first window the app opens.'>
   /**
    * Runs `action` and gives the window it makes the app open, as a page of its own: a window this window's document
@@ -326,8 +435,15 @@ export type ElectronPage = Omit<Page<false>, 'goto' | 'popup' | 'route' | 'unrou
    * @example const settings = await page.popup(() => page.getByRole('button', { name: 'Settings' }).click())
    */
   popup(action: () => Promise<unknown>, options?: CallOptions): Promise<ElectronPage>
+  /** Starts waiting for the next dialog, window, file picker or download, before its action, as on a browser's page. */
+  waitForEvent(event: 'dialog', options?: CallOptions): Promise<Dialog>
+  waitForEvent(event: 'popup', options?: CallOptions): Promise<ElectronPage>
+  waitForEvent(event: 'filechooser', options?: CallOptions): Promise<FileChooser>
+  waitForEvent(event: 'download', options?: CallOptions): Promise<Download>
   readonly route: RetestTypeError<"Retest does not answer an Electron app's requests yet. route() is for a browser's page.">
   readonly unroute: RetestTypeError<"Retest does not answer an Electron app's requests yet. unroute() is for a browser's page.">
+  readonly unrouteAll: RetestTypeError<"Retest does not answer an Electron app's requests yet. unrouteAll() is for a browser's page.">
+  readonly context: RetestTypeError<"An Electron app's routes are not Retest's yet. context() is for a browser's page.">
 }
 
 /** An app's keyboard. Await each press, because an app takes one command at a time. */

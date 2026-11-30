@@ -12,6 +12,7 @@ import { formatSessionId } from '../protocol/evidence.ts'
 import { errorMessage, failure, withLocation } from '../protocol/failures.ts'
 import { formatLine } from '../protocol/location.ts'
 import { popupAppName } from '../protocol/popups.ts'
+import { eventWaitRefused } from './event-waits.ts'
 
 /**
  * Where the pages a test's pages open become sessions of the attempt: `add` names a popup, after the page that opened it,
@@ -122,10 +123,12 @@ export class TestPopups {
     const page = this.#host.page(app)
     if (page === undefined) return this.#host.violation(`sent a popup request for the app ${JSON.stringify(app)}, which this test does not use`)
     // A page whose driver did not declare windows is never asked, and one that declared them with no way to hand one over
-    // gives the same error. A run that makes no popups sessions of the attempt hands none over on any driver.
+    // gives the same error, as does one that cannot wait for a window set up before its action. A run that makes no
+    // popups sessions of the attempt hands none over on any driver.
     const refused = undeclared(page.capabilities, ['windows'])
     if (refused !== undefined || page.armPopup === undefined) return this.#refuse(id, withLocation(refused ?? notSupported(page.capabilities, { capability: 'windows' }), location))
     if (this.#registry === undefined) return this.#refuse(id, failure('unsupported', `This run makes no sessions of the pages ${app} opens, so Retest handed none to the test.`, location))
+    if (message.request.kind === 'wait' && message.request.waitForEvent === true && page.waitsForEvents !== true) return this.#refuse(id, withLocation(eventWaitRefused('popup', page.capabilities), location))
     const stop = new AbortController()
     const waiting: Waiting = { stop, stoppedByTest: false }
     this.#waits.set(id, waiting)

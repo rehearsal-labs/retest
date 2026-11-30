@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { launchPlaywright } from '../../src/driver/playwright/index.ts'
 import { loadPlaywright } from '../../src/driver/playwright/library.ts'
-import { PageRoutes } from '../../src/driver/playwright/network-routes.ts'
+import { PageDocuments, RouteTable } from '../../src/driver/playwright/network-routes.ts'
 import { abortReasons, type AbortReason } from '../../src/protocol/routes.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { assertOk, browserPath, closeMs, goto, observeUntil, scratchFolder, servePages, setupMs, within } from './browser-harness.ts'
@@ -179,7 +179,7 @@ for (const engine of engines) {
     // Playwright's WebKit never follows a made-up redirect, whether a fetch or a navigation asked: the request waits for
     // good. WebKit refuses such a route by name.
     if (engine === 'webkit') {
-      assert.deepEqual(added.ok ? undefined : added.failure.details, { capability: 'routes', driver: 'playwright', engine: 'webkit' })
+      assert.deepEqual(added.ok ? undefined : added.failure.details, { capability: 'routes', driver: 'playwright', drives: 'webkit', inputSent: false })
       return
     }
     assert.deepEqual(added, { ok: true })
@@ -220,22 +220,24 @@ for (const engine of engines) {
     const context = await raw.newContext({ baseURL: site.url })
     const page = await context.newPage()
     const errors: unknown[] = []
-    const routes = new PageRoutes(page, (error) => errors.push(error))
+    const onListenerError = (error: unknown): void => void errors.push(error)
+    const routes = new RouteTable({ interceptor: page, scope: 'page', baseUrl: site.url, onListenerError })
+    const documents = new PageDocuments(page, (request) => routes.markOf(request), onListenerError)
     const bound = <T>(work: Promise<T>): Promise<T> => work
     await page.goto('/real')
-    assert.deepEqual(routes.madeUpDocuments(), [], 'a page with no route has no made-up document')
+    assert.deepEqual(documents.madeUp(), [], 'a page with no route has no made-up document')
     assert.deepEqual(await routes.add('**/made-up', { contentType: 'text/html', body: '<!doctype html><title>Made up</title><iframe srcdoc="<p>Written</p>"></iframe>' }, bound), { ok: true })
     assert.deepEqual(await routes.add('**/app.js', { contentType: 'text/javascript', body: 'document.title = "Ran"' }, bound), { ok: true })
     await page.goto('/made-up')
-    const madeUp = routes.madeUpDocuments().map(({ url, route, frame }) => ({ url, route, main: frame === page.mainFrame() }))
+    const madeUp = documents.madeUp().map(({ url, route, frame }) => ({ url, route, main: frame === page.mainFrame() }))
     assert.deepEqual(madeUp.find((document) => document.main), { url: `${site.url}/made-up`, route: "'**/made-up'", main: true })
     assert.deepEqual(madeUp.filter((document) => !document.main).map((document) => document.route), ["'**/made-up'"], 'the frame the made-up document wrote is made up too')
     await page.goto('/scripted')
     assert.equal(await page.title(), 'Ran', 'the made-up script ran')
-    assert.deepEqual(routes.madeUpDocuments(), [], 'a document from the server is not made up because one of its scripts was')
+    assert.deepEqual(documents.madeUp(), [], 'a document from the server is not made up because one of its scripts was')
     assert.equal((await routes.remove('**/made-up', bound)).ok, true)
     await page.goto('/real')
-    assert.deepEqual(routes.madeUpDocuments(), [], 'a real document after a made-up one is not made up')
+    assert.deepEqual(documents.madeUp(), [], 'a real document after a made-up one is not made up')
     assert.deepEqual(errors, [])
   })
 

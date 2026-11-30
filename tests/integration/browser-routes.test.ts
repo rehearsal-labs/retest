@@ -239,7 +239,7 @@ test('a redirect a route answers is marked on its own hop, and the page that fol
   if (engineUnderTest().name === 'webkit') {
     const refused = await page.addRoute?.('**/api/jump', { status: 302, headers: { location: '/routes/api/tasks' } }, defaultTimeouts.action)
     assert.equal(refused?.ok === false ? refused.failure.class : undefined, 'unsupported', JSON.stringify(refused))
-    assert.match(refused?.ok === false ? refused.failure.message : '', /^Not supported: routes\nThe Playwright driver on WebKit cannot answer a request with a made-up redirect: Playwright's WebKit never follows a made-up 302/)
+    assert.match(refused?.ok === false ? refused.failure.message : '', /^Not supported: routes\nThe Playwright driver on WebKit cannot answer page\.route\(\) with a made-up redirect: Playwright's WebKit never follows a made-up 302/)
     assert.equal(await removeRoute(page, '**/api/jump'), 0, 'no route was added')
     return
   }

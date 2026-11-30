@@ -17,12 +17,13 @@ export type FileRecord = { name: string; size: number; type?: string }
 /**
  * What a test asks the parent for about files, beyond a page command. `chooser` arms an app's page for the next file
  * picker it opens, and `download` for the next download it begins; each is answered once that happens, or once its time
- * runs out. `saved` waits for a download the test was given to be saved in the run folder. `release` lets go of the
- * arm `request` named, when the action it armed for failed; it has no answer of its own.
+ * runs out. `waitForEvent` marks one `page.waitForEvent()` set up before an action of its own, which the Playwright driver
+ * serves. `saved` waits for a download the test was given to be saved in the run folder. `release` lets go of the arm
+ * `request` named, when the action it armed for failed; it has no answer of its own.
  */
 export type FilesRequest =
-  | { kind: 'chooser'; app: string }
-  | { kind: 'download'; app: string }
+  | { kind: 'chooser'; app: string; waitForEvent?: true }
+  | { kind: 'download'; app: string; waitForEvent?: true }
   | { kind: 'saved'; download: string }
   | { kind: 'release'; request: number }
 
@@ -44,8 +45,8 @@ export const inputFileRecordSchema: Schema<InputFileRecord> = s.union([
 export const fileRecordSchema: Schema<FileRecord> = s.object({ name: s.string(), size: s.number({ integer: true, min: 0 }), type: s.optional(s.string()) })
 
 export const filesRequestSchema: Schema<FilesRequest> = s.discriminatedUnion('kind', [
-  s.object({ kind: s.literal('chooser'), app: s.string() }),
-  s.object({ kind: s.literal('download'), app: s.string() }),
+  s.object({ kind: s.literal('chooser'), app: s.string(), waitForEvent: s.optional(s.literal(true)) }),
+  s.object({ kind: s.literal('download'), app: s.string(), waitForEvent: s.optional(s.literal(true)) }),
   s.object({ kind: s.literal('saved'), download: s.string() }),
   s.object({ kind: s.literal('release'), request: s.number({ integer: true, min: 0 }) }),
 ])

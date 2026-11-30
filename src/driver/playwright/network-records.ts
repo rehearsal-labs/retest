@@ -299,7 +299,7 @@ export class PlaywrightRecords implements DiagnosticCollection {
       time: Date.now(),
       ...(typeof servedBy === 'boolean' ? { serviceWorker: servedBy } : {}),
       ...(redirects ? { redirectedTo: `${hop.chain}#${hop.number + 1}` } : {}),
-      ...(mark === undefined ? {} : { route: mark.route }),
+      ...(mark === undefined ? {} : { route: mark.route, ...scopeOf(mark) }),
     })
   }
 
@@ -321,7 +321,7 @@ export class PlaywrightRecords implements DiagnosticCollection {
       ...durationOf(request),
       reason,
       ...(mark === undefined && cancelledWords.test(reason) ? { canceled: true as const } : {}),
-      ...(mark === undefined ? {} : { route: mark.route }),
+      ...(mark === undefined ? {} : { route: mark.route, ...scopeOf(mark) }),
       ...(mark?.refused === undefined ? {} : { routeRefused: mark.refused }),
     })
   }
@@ -333,7 +333,7 @@ export class PlaywrightRecords implements DiagnosticCollection {
     const mark = this.#markOf(previous)
     if (mark?.status === undefined) return
     this.#answered.add(previous)
-    this.#observe({ kind: 'response', key: before.key, status: mark.status, time: Date.now(), redirectedTo: `${before.chain}#${before.number + 1}`, route: mark.route })
+    this.#observe({ kind: 'response', key: before.key, status: mark.status, time: Date.now(), redirectedTo: `${before.chain}#${before.number + 1}`, route: mark.route, ...scopeOf(mark) })
     this.#close(previous)
     this.#observe({ kind: 'finished', key: before.key, time: Date.now() })
   }
@@ -436,4 +436,9 @@ export function resourceTypeOf(type: string): string {
 function durationOf(request: Request): { durationMs?: number } {
   const end = request.timing().responseEnd
   return end >= 0 ? { durationMs: Math.round(end * 1000) / 1000 } : {}
+}
+
+// A route of the page's browser context is named as such in the records (lane D4, C-042).
+function scopeOf(mark: RouteMark): { routeScope?: 'context' } {
+  return mark.scope === 'context' ? { routeScope: 'context' } : {}
 }
