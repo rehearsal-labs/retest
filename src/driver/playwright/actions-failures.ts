@@ -1,6 +1,7 @@
 import type { DriverIdentity } from '../capabilities.ts'
 import type { Failure } from '../../protocol/failures.ts'
 import { originAndPath } from '../../browser/page-url.ts'
+import { unreachedFailure, unreachedReasons, type ReachCheck } from '../../protocol/real-input.ts'
 import { notSupported } from '../capabilities.ts'
 
 // The failures of the actions lane, in the words Retest's own drivers use, so a test reads the same failure whichever
@@ -8,18 +9,7 @@ import { notSupported } from '../capabilities.ts'
 // the page (actions-world.ts).
 
 /** A check an element can fail before it takes input, named as Retest's own drivers name it. */
-export type Check = 'attached' | 'visible' | 'enabled' | 'editable' | 'stable' | 'in-view' | 'hit-target' | 'focused'
-
-const becauseOf: Readonly<Record<Check, string>> = {
-  attached: 'it was removed from the page while Retest checked it',
-  visible: 'it is not visible',
-  enabled: 'it is disabled',
-  editable: 'it is read-only',
-  stable: 'it kept moving',
-  'in-view': 'it stays outside the viewport after scrolling',
-  'hit-target': 'no element is at its centre',
-  focused: 'it did not keep the keyboard focus',
-}
+export type Check = ReachCheck
 
 // The lines Playwright's wait logs when an element fails one of its checks, in the words of release 1.65.1, which
 // tests/unit/driver-playwright-actions-failures.test.ts holds.
@@ -57,10 +47,11 @@ export function lastFailedCheck(lines: readonly string[]): Check | undefined {
  * @example notReady("click getByTestId('save')", 'hit-target', '<div>', 500).message // "Could not click getByTestId('save') within 500 ms: another element, <div>, covers its centre."
  */
 export function notReady(action: string, check: Check, covering: string | null, waitedMs: number, subject?: { readonly role: 'source' | 'target'; readonly named: string }): Failure {
-  const reason = covering === null ? becauseOf[check] : `another element, ${covering}, covers ${subject === undefined ? 'its centre' : `the centre of ${subject.named}`}`
+  const reason = covering === null ? unreachedReasons[check] : `another element, ${covering}, covers ${subject === undefined ? 'its centre' : `the centre of ${subject.named}`}`
   const said = subject === undefined || covering !== null ? reason : `${subject.named}: ${reason}`
   const details = subject === undefined ? { check, covering, waitedMs } : { element: subject.role, check, covering, waitedMs }
-  return { class: 'not_actionable', message: `Could not ${action} within ${waitedMs} ms: ${said}.`, details }
+  // R7's form, in the words every web driver shares (lane C4).
+  return unreachedFailure({ action, check, said, covered: covering !== null, waitedMs, details })
 }
 
 /**

@@ -8,6 +8,7 @@ import { describeLocator } from '../protocol/locator.ts'
 import { s } from '../protocol/schema.ts'
 import { secretPlaceholder } from '../protocol/secret.ts'
 import { shorten } from '../protocol/text.ts'
+import { ruleRefusal } from '../protocol/rules.ts'
 import { CdpAbortedError, CdpTimeoutError } from './cdp/errors.ts'
 import { describeAction, pageSelectionSchema, selectionOf } from './element-queries.ts'
 import { isGoneContext } from './isolated-world.ts'
@@ -463,11 +464,12 @@ function typingStopped(origin: string, intent: ActionIntent, locator: LocatorRec
   const text = intent.secret === undefined ? 'the text' : secretPlaceholder(intent.secret)
   const opaque = origin === 'null'
   const where = opaque ? 'a page with no web origin' : origin
-  return {
-    class: 'not_actionable',
-    message: `Could not fill ${describeLocator(locator)} with ${text}: the page moved to ${where} before the text arrived. Retest stopped the typing before that document received it, and typed nothing.`,
-    details: { origin: opaque ? null : origin, moved: true },
-  }
+  const happened = `Could not fill ${describeLocator(locator)} with ${text}: the page moved to ${where} before the text arrived. Retest stopped the typing before that document received it, and typed nothing.`
+  const details = { origin: opaque ? null : origin, moved: true }
+  // R1: a secret, or text bound to origins, never reaches another document, in the rule's form every web driver shares
+  // (lane C4). Plain text the page moved away from is not R1's.
+  if (intent.secret === undefined && intent.allowedOrigins === undefined) return { class: 'not_actionable', message: happened, details }
+  return ruleRefusal('R1', { class: 'not_actionable', happened, todo: 'Wait for the page to finish opening the next address, then fill the field there.', details })
 }
 
 function settled<T>(promise: Promise<T>): Promise<Settled<T>> {

@@ -2,6 +2,7 @@ import type { Counts } from '../protocol/events.ts'
 import type { NotEnforced } from '../protocol/execution.ts'
 import type { BrowserInfo, NativeInfo, RunResult } from '../protocol/result.ts'
 import type { RunRecord } from './run-record.ts'
+import { ruleTitle } from '../protocol/rules.ts'
 import { withoutCredentials } from '../protocol/url.ts'
 import { variantKey, variantPairs, type Variant } from '../protocol/variant.ts'
 import { isWarned } from '../protocol/warnings.ts'
@@ -192,7 +193,6 @@ export function unenforcedTargets(result: RunResult): UnenforcedTarget[] {
   return [...found].map(([target, parts]) => ({ target, parts: [...parts.values()] }))
 }
 
-const ruleNames: Readonly<Record<NotEnforced['rule'], string>> = { R7: 'R7 real-input', R8: 'R8 nothing-unasked' }
 
 /**
  * A part of R7 or R8 a target's driver does not enforce, in plain words: the rule, then what Retest does not do there.
@@ -200,7 +200,7 @@ const ruleNames: Readonly<Record<NotEnforced['rule'], string>> = { R7: 'R7 real-
  * @example describeNotEnforced({ rule: 'R8', part: 'dialog', capability: 'alerts' }) // 'R8 nothing-unasked: Retest does not fail an action on an alert nobody waited for.'
  */
 export function describeNotEnforced(entry: NotEnforced): string {
-  return `${ruleNames[entry.rule]}: Retest does not ${notDone(entry)}.`
+  return `${ruleTitle(entry.rule)}: Retest does not ${notDone(entry)}.`
 }
 
 function notDone(entry: NotEnforced): string {

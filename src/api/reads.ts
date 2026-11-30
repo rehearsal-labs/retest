@@ -8,6 +8,7 @@ import { failure } from '../protocol/failures.ts'
 import { textPatternOf } from '../protocol/locator.ts'
 import { rawAccessHas } from '../protocol/raw-access.ts'
 import { describeRead, elementStates, loadStates, readRequestProblem } from '../protocol/reads.ts'
+import { ruleRefusal } from '../protocol/rules.ts'
 import { isPlainObject } from '../protocol/schema.ts'
 import { maxTimeout } from '../protocol/timeouts.ts'
 import { listWords } from '../shared/list-words.ts'
@@ -75,8 +76,8 @@ export function waitForElement(target: ReadTarget, options: unknown): Operation<
  */
 export function waitForURL({ run, app }: Omit<ReadTarget, 'recipe'>, url: unknown, options: unknown): Operation<void> {
   if (typeof url === 'function') {
-    const message = `page.waitForURL() takes no function: the test's own function would decide when the page is where it should be, and Retest's runner decides that itself (R6 runner-judges). Pass a glob, a RegExp or a URLPattern. ${rawAccessHas('a predicate for page.waitForURL()')}`
-    throw run.fail({ ...failure('unsupported', message, run.location()), details: { rule: 'R6' } })
+    const happened = "page.waitForURL() takes no function: the test's own function would decide when the page is where it should be, and Retest's runner decides that itself."
+    throw run.fail(ruleRefusal('R6', { class: 'unsupported', happened, todo: `Pass a glob, a RegExp or a URLPattern. ${rawAccessHas('a predicate for page.waitForURL()')}`, location: run.location() }))
   }
   const pattern = urlPatternOf(url)
   if (pattern === undefined) throw misuse(`page.waitForURL() takes a glob such as '**/done', a RegExp or a URLPattern, received ${formatValue(url)}.`, run)

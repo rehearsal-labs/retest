@@ -29,8 +29,9 @@ export async function askUnasked(pages: Iterable<readonly [string, Pick<OwnedPag
 }
 
 /**
- * R8's refusal of file pickers a page opened after the test's last action, which nothing waited for and Retest closed.
- * Its id travels in the details for lane C4 to word, and `picker` lets the caller add what the test file can do.
+ * R8's refusal of file pickers a page opened after the test's last action, which nothing waited for and Retest closed:
+ * what happened, with the rule in its details. `picker` lets the caller add what the test file can do, in the rule's
+ * form (`pickerRefusal`).
  *
  * @example pickersAfterBody({ app: undefined, count: 1, location: undefined }).message // "The page opened a file picker after the test's last action, and nothing was waiting for one. Retest closed the picker."
  */

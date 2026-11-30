@@ -1,6 +1,5 @@
 import type { AddedCommand } from '../../browser/contract.ts'
 import type { CommandResult } from '../../protocol/commands.ts'
-import type { Failure } from '../../protocol/failures.ts'
 import type { Call } from './call.ts'
 import type { PageSession } from './session.ts'
 import { describeLocator } from '../../protocol/locator.ts'
@@ -32,13 +31,13 @@ export async function focusCommand(session: PageSession, command: FocusCommand, 
   if (!found.ok) return found
   if (command.kind === 'focus') {
     const reachable = await awaitReady(session, found.locator, action, { enabled: false, editable: false, hit: true, focus: false }, call)
-    if (!reachable.ok) return { ok: false, failure: underR7(reachable.failure) }
+    if (!reachable.ok) return reachable
   }
   try {
     const failure = await call.handOver(async (limits) => {
       if (command.kind === 'focus') {
         const moved = await awaitReady(session, found.locator, action, { enabled: false, editable: false, hit: true, focus: true }, call)
-        return moved.ok ? undefined : underR7(moved.failure)
+        return moved.ok ? undefined : moved.failure
       }
       if (command.kind === 'blur') await found.locator.blur(limits)
       else await found.locator.scrollIntoViewIfNeeded(limits)
@@ -48,9 +47,4 @@ export async function focusCommand(session: PageSession, command: FocusCommand, 
   } catch (error) {
     return { ok: false, failure: await thrownFailure(session, call, error, action, found.locator) }
   }
-}
-
-// A focus refused for an element a person could not reach names R7 in its details, as a key's refusal does.
-function underR7(failure: Failure): Failure {
-  return { ...failure, details: { ...failure.details, rule: 'R7' } }
 }

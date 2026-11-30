@@ -391,7 +391,7 @@ for (const engine of engines) {
 
     const hidden = ending(finished, names.focusHidden)
     assert.deepEqual([hidden.class, hidden.details?.['rule']], ['not_actionable', 'R7'], JSON.stringify(hidden))
-    assert.match(hidden.message ?? '', /^Could not focus getByTestId\('hidden-field'\) within 500 ms: it is not visible\./)
+    assert.match(hidden.message ?? '', /^Refused: R7 real-input\nCould not focus getByTestId\('hidden-field'\) within 500 ms: it is not visible\./)
     const covered = ending(finished, names.focusCovered)
     assert.deepEqual([covered.class, covered.details?.['rule'], covered.details?.['check']], ['not_actionable', 'R7', 'hit-target'], JSON.stringify(covered))
     const plain = ending(finished, names.focusPlain)

@@ -139,8 +139,8 @@ describe('a read that waits for one element', () => {
         ok: false,
         failure: {
           class: 'usage',
-          message: `getByTestId('status').inputValue() does not read ${words} (R1 secret-stays-out). Check what the page shows instead, such as a message beside the field.`,
-          details: { rule: 'R1', withheld: why },
+          message: `Refused: R1 secret-stays-out\ngetByTestId('status').inputValue() does not read ${words}.\nCheck what the page shows instead, such as a message beside the field.`,
+          details: { withheld: why, rule: 'R1' },
         },
       })
     }

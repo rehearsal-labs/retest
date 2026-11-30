@@ -111,19 +111,18 @@ test(`the rules before and after an action hold through a whole run on ${engine.
     assert.equal(site.posts('/clicked'), 0, 'no click reached the page')
   })
 
-  for (const [name, check, reason] of [
-    [names.hidden, 'visible', 'it is not visible'],
-    [names.disabled, 'enabled', 'it is disabled'],
+  for (const [name, check, reason, todo] of [
+    [names.hidden, 'visible', 'it is not visible', 'Wait until a person can see the element, or act on one they can see.'],
+    [names.disabled, 'enabled', 'it is disabled', 'Wait until the element is enabled, or check why the page keeps it disabled.'],
   ] as const) {
     await t.test(name, () => {
       const refused = failureOf(run, name)
       assert.equal(refused.class, 'not_actionable')
       assert.equal(refused.details['check'], check)
-      // The runner words R7's refusal on the Playwright driver and names the rule; Retest's own drivers word their own.
-      if (playwright) {
-        assert.equal(refused.message, `Could not press Enter on getByTestId('${check === 'visible' ? 'hidden' : 'disabled'}') within 500 ms: ${reason}.`)
-        assert.equal(refused.details['rule'], 'R7')
-      }
+      // The runner words R7's refusal on the Playwright driver, and Retest's own drivers in the same shared words, each in
+      // the rule's form (lane C4).
+      assert.equal(refused.message, `Refused: R7 real-input\nCould not press Enter on getByTestId('${check === 'visible' ? 'hidden' : 'disabled'}') within 500 ms: ${reason}.\n${todo}`)
+      assert.equal(refused.details['rule'], 'R7')
     })
   }
   await t.test('R7: neither refused key reached the page', () => assert.equal(site.posts('/key'), 0))
@@ -134,7 +133,7 @@ test(`the rules before and after an action hold through a whole run on ${engine.
     assert.deepEqual([refused.details['rule'], refused.details['picker'], refused.details['pickers']], ['R8', 'file', 1])
     assert.equal(
       refused.message,
-      "The page opened a file picker after the test's last action, and nothing was waiting for one. Retest closed the picker. To give a picker files, wrap the action that opens it in page.fileChooser(), or call setInputFiles() on the file input.",
+      "Refused: R8 nothing-unasked\nThe page opened a file picker after the test's last action, and nothing was waiting for one. Retest closed the picker.\nTo give a picker files, wrap the action that opens it in page.fileChooser(), or call setInputFiles() on the file input.",
     )
     assert.equal(testNamed(run, names.picker).failure?.location?.line, 20, "placed at the test's last action")
   })

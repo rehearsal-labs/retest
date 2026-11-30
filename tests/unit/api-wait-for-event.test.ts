@@ -86,7 +86,7 @@ describe('page.waitForEvent()', () => {
     })
     stop()
     assert.equal(verdict.failure?.class, 'not_awaited')
-    assert.match(verdict.failure?.message ?? '', /^page\.waitForEvent\('popup'\) on line \d+ was never awaited\. Add await before it\.$/)
+    assert.match(verdict.failure?.message ?? '', /^Refused: R2 must-check\npage\.waitForEvent\('popup'\) on line \d+ was never awaited\.\nAdd await before it\.$/)
   })
 
   check('a popup is a page of its own, by the name the parent gave it', async () => {
@@ -151,10 +151,10 @@ describe('page.waitForEvent()', () => {
     }
     assert.deepEqual(outcomes, [
       { class: 'unsupported', message: "page.waitForEvent(\"request\") is not in Retest, which waits for 'dialog', 'popup', 'filechooser' and 'download'. Raw Playwright access has the page's other events: give the test { raw: true } and call page.raw().", rule: undefined },
-      { class: 'usage', message: 'page.waitForEvent() takes no predicate. Retest hands over the next dialog the page opens, and only a check on the page decides the test. Wait for it as it is, then check what the page shows with expect(). Raw Playwright access has a predicate: give the test { raw: true } and call page.raw().', rule: 'R6' },
-      { class: 'usage', message: 'page.waitForEvent() takes no predicate. Retest hands over the next page the page opens, and only a check on the page decides the test. Wait for it as it is, then check what the page shows with expect(). Raw Playwright access has a predicate: give the test { raw: true } and call page.raw().', rule: 'R6' },
+      { class: 'usage', message: 'Refused: R6 runner-judges\npage.waitForEvent() takes no predicate. Retest hands over the next dialog the page opens, and only a check on the page decides the test.\nWait for it as it is, then check what the page shows with expect(). Raw Playwright access has a predicate: give the test { raw: true } and call page.raw().', rule: 'R6' },
+      { class: 'usage', message: 'Refused: R6 runner-judges\npage.waitForEvent() takes no predicate. Retest hands over the next page the page opens, and only a check on the page decides the test.\nWait for it as it is, then check what the page shows with expect(). Raw Playwright access has a predicate: give the test { raw: true } and call page.raw().', rule: 'R6' },
       { class: 'usage', message: 'Unknown waitForEvent() option "wait". Its only option is timeout.', rule: undefined },
-      { class: 'unsupported', message: "page.on() is refused, since a listener in the test's process could answer a dialog or a file picker with no failure. Wait for one event with page.waitForEvent() instead. Raw Playwright access has page.on(): give the test { raw: true } and call page.raw().", rule: 'R8' },
+      { class: 'unsupported', message: "Refused: R8 nothing-unasked\npage.on() is refused, since a listener in the test's process could answer a dialog or a file picker with no failure.\nWait for one event with page.waitForEvent() instead. Raw Playwright access has page.on(): give the test { raw: true } and call page.raw().", rule: 'R8' },
     ])
   })
 })

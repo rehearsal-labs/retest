@@ -194,7 +194,7 @@ test('a hidden input gets files, and a disabled one is waited for and refused', 
   const disabled = failureOf(await give(page, byLabel('Locked'), [path], 300))
   assert.ok(performance.now() - started >= 290, 'a disabled input is waited for until the time runs out')
   assert.equal(disabled.class, 'not_actionable')
-  assert.equal(disabled.message, "Could not set the files of getByLabel('Locked') within 300 ms: it is disabled.")
+  assert.equal(disabled.message, "Refused: R7 real-input\nCould not set the files of getByLabel('Locked') within 300 ms: it is disabled.\nWait until the element is enabled, or check why the page keeps it disabled.")
 })
 
 test('an element that is not a file input fails at once by name, and a label stands for its input', { skip }, async (t) => {
@@ -492,7 +492,7 @@ test('an agent session told of a picker nobody waited for says the session canno
   assert.ok((await session.act({ kind: 'goto', url: '/files' })).result.ok)
   const { result } = await session.act({ kind: 'click', locator: byTestId('upload-button') })
   assert.ok(!result.ok)
-  assert.equal(result.failure.message, "The page opened a file picker as Retest went to click getByTestId('upload-button'), and nothing was waiting for one. WebKit did not show it, and tells the page nothing of it, not even cancel. This agent session cannot give a page files.")
+  assert.equal(result.failure.message, "Refused: R8 nothing-unasked\nThe page opened a file picker as Retest went to click getByTestId('upload-button'), and nothing was waiting for one. WebKit did not show it, and tells the page nothing of it, not even cancel.\nThis agent session cannot give a page files.")
 })
 
 const runTests = (received: string) => `import { readFile } from 'node:fs/promises'
@@ -571,7 +571,7 @@ test('a run on WebKit uploads, catches a picker and keeps downloads, and its eve
   assert.equal(readFileSync(join(run.output, flowDownload.path ?? ''), 'utf8'), TASKS_CSV)
 
   const picker = testNamed(run, 'a picker nobody waited for fails the click that opened it')
-  assert.deepEqual([picker.status, picker.failure?.class, picker.failure?.message], ['failed', 'not_actionable', "The page opened a file picker as Retest went to click getByRole('button', { name: 'Upload' }), and nothing was waiting for one. WebKit did not show it, and tells the page nothing of it, not even cancel. To give a picker files, wrap the action that opens it in page.fileChooser(), or call setInputFiles() on the file input."])
+  assert.deepEqual([picker.status, picker.failure?.class, picker.failure?.message], ['failed', 'not_actionable', "Refused: R8 nothing-unasked\nThe page opened a file picker as Retest went to click getByRole('button', { name: 'Upload' }), and nothing was waiting for one. WebKit did not show it, and tells the page nothing of it, not even cancel.\nTo give a picker files, wrap the action that opens it in page.fileChooser(), or call setInputFiles() on the file input."])
 
   const broken = testNamed(run, 'a download the server breaks off fails path()')
   assert.equal(broken.status, 'failed')

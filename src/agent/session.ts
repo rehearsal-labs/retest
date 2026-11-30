@@ -32,6 +32,7 @@ import { isPlainObject, parse } from '../protocol/schema.ts'
 import { scrollProblem } from '../protocol/scroll-delta.ts'
 import { maxTimeout } from '../protocol/timeouts.ts'
 import { originOf } from '../protocol/url.ts'
+import { dispatchAction } from '../runner/before-action.ts'
 import { bounded } from '../runner/bounded.ts'
 import { timerMs } from '../runner/timer.ts'
 import { checkIdentity, recordedCheck, runPageCheck } from './checks.ts'
@@ -708,7 +709,8 @@ export class AgentSession {
     const token = this.#tokens
     this.#onPage = describeCommand(command)
     try {
-      if (hasDispatch(page)) return await page.dispatch(command, timeoutMs, signal, token)
+      // Lane C2: an action goes after the runner's look, as a test's does; a look or a read goes as it is.
+      if (hasDispatch(page)) return await dispatchAction(page, command, timeoutMs, { signal, commandToken: token })
       const result = await page.execute(command, timeoutMs, signal, token)
       return { result, input: inputOf(command, result) }
     } catch (error) {

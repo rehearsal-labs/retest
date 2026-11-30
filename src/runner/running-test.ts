@@ -42,7 +42,7 @@ import { dragProblem } from '../protocol/drag.ts'
 import { formatSessionId } from '../protocol/evidence.ts'
 import { errorMessage, failure, withAlso, withLocation } from '../protocol/failures.ts'
 import { inputFilesProblem } from '../protocol/files.ts'
-import { withPickerAdvice } from '../browser/file-chooser.ts'
+import { pickerRefusal, withPickerAdvice } from '../browser/file-chooser.ts'
 import { answerOf, driverFault } from '../driver/answers.ts'
 import { commandCapabilities, locatorFormUndeclared, notSupported, undeclared } from '../driver/capabilities.ts'
 import { parseKey } from '../protocol/keys.ts'
@@ -57,6 +57,8 @@ import { scrollProblem } from '../protocol/scroll-delta.ts'
 import { describeRead, readRequestProblem } from '../protocol/reads.ts'
 import { describeExit } from '../shared/process-exit.ts'
 import { awaitDocument, lookBeforeAction, sendLooked, toldInput } from './before-action.ts'
+import { wordedAnswer } from './rule-facts.ts'
+import { ruleRefusal } from '../protocol/rules.ts'
 import { bounded } from './bounded.ts'
 import { eventWaitRefused } from './event-waits.ts'
 import { cleanedLook, pageFields, ServedObservations } from './observations.ts'
@@ -699,7 +701,8 @@ export class RunningTest {
     const once = async (sent: BrowserCommand, handedMs: number): Promise<CommandResult> => {
       const raw = await page.execute(sent, handedMs, stop.signal, commandToken)
       entry.guard = page.inputGuardOf?.(raw)
-      return this.#answered(command, page, stop.signal, Promise.resolve(raw), looked.looked)
+      // A refusal the driver answered as facts is worded here, in its rule's form (lane C4).
+      return this.#answered(command, page, stop.signal, Promise.resolve(wordedAnswer(sent, raw)), looked.looked)
     }
     const touch = this.#options.touch?.has(message.app) === true
     const act = (sent: BrowserCommand, handedMs: number): Promise<CommandResult> =>
@@ -1352,7 +1355,7 @@ export class RunningTest {
       const timeoutMs = Math.max(1, Math.min(unaskedAskMs, this.#deadline?.remainingMs ?? unaskedAskMs))
       const advice = this.#options.playwright === true ? playwrightPickerAdvice : testPickerAdvice
       for (const found of await askUnasked(pages, { several: pages.length > 1, location: this.#lastAction, timeoutMs })) {
-        if (this.#revocation === undefined && this.#report === undefined) this.#observed.push({ ...found, message: `${found.message} ${advice}` })
+        if (this.#revocation === undefined && this.#report === undefined) this.#observed.push(pickerRefusal(found, advice))
       }
     }
     const modules = message.modules === undefined ? {} : { modules: message.modules }
@@ -1601,8 +1604,8 @@ function secretLocatorProblem(command: PageCommand, redactor: Redactor | undefin
   if (redactor === undefined) return undefined
   const held = commandLocators(command).flatMap(locatorTexts).find((matched) => redactor.holdsValue(matched.text, matched.exact))
   if (held === undefined) return undefined
-  const message = `Retest did not send this command to the page: its locator's ${held.named} holds the value of a secret. Find the element by its test id, or by text that holds no secret.`
-  return failure('usage', message)
+  const happened = `Retest did not send this command to the page: its locator's ${held.named} holds the value of a secret.`
+  return ruleRefusal('R1', { class: 'usage', happened, todo: 'Find the element by its test id, or by text that holds no secret.' })
 }
 
 /**
@@ -1694,8 +1697,8 @@ function actionDetails(command: PageCommand, result: CommandResult, touch: boole
  */
 function scriptedOutsideFill(command: PageCommand, result: CommandResult): CommandResult {
   if (!result.ok || command.kind === 'fill' || command.kind === 'clear' || !('input' in result) || result.input !== 'script') return result
-  const message = `Retest's driver answered that it did ${describeCommand(command)} by script, and R7 lets a script set only a date, time, range or colour field. Retest cannot tell what reached the page.`
-  return { ok: false, failure: { ...failure('outcome_unknown', message), details: { rule: 'R7', input: 'script' } } }
+  const happened = `Retest's driver answered that it did ${describeCommand(command)} by script, and a script may set only a date, time, range or colour field. Retest cannot tell what reached the page.`
+  return { ok: false, failure: ruleRefusal('R7', { class: 'outcome_unknown', happened, todo: 'This is a fault of the driver, not of the test: report it with the driver and the step.', details: { input: 'script' } }) }
 }
 
 /**
@@ -1746,11 +1749,9 @@ function capturedApps(call: EvaluateMessage['call'], apps: readonly string[]): s
 
 // Work refused because the app was busy: what was asked, what was still running there, and both places in the test.
 function concurrentFailure(asked: string, running: Busy, location: SourceLocation | undefined, outcome: string): Failure {
-  const text = [
-    `The test file's process ${asked} while ${running.label} was still running there, so ${outcome}.`,
-    'Retest sends one command at a time to each app, and no action while a check looks at it.',
-  ].join(' ')
-  return { ...failure('concurrent_commands', text, location), details: { running: lineOrNull(running.location), next: lineOrNull(location) } }
+  // R2: a second command sent while one runs fails, in the rule's form (lane C4).
+  const happened = `The test file's process ${asked} while ${running.label} was still running there, so ${outcome}. Retest sends one command at a time to each app, and no action while a check looks at it.`
+  return ruleRefusal('R2', { class: 'concurrent_commands', happened, todo: `Add await before ${running.label}.`, details: { running: lineOrNull(running.location), next: lineOrNull(location) }, location })
 }
 
 // A look reads its app's page and changes nothing there; every other command is an action.

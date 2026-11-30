@@ -49,8 +49,8 @@ test('a field that blurs itself as it gets the focus fails its focus check, and 
   const page = await pageWith(t, `<input aria-label="Name" data-testid="name" onfocus="queueMicrotask(() => this.blur())">`)
   assert.deepEqual(failureOf(await fill(page, 'name', 'Ada')), {
     class: 'not_actionable',
-    message: "Could not fill getByTestId('name'): the field lost the keyboard focus before Retest typed. Retest typed nothing.",
-    details: { check: 'focused', focus: null },
+    message: "Refused: R7 real-input\nCould not fill getByTestId('name'): the field lost the keyboard focus before Retest typed. Retest typed nothing.\nCheck what moves the keyboard focus away from the element.",
+    details: { check: 'focused', focus: null, rule: 'R7' },
   })
   assert.equal((await observe(page, 'name')).value, '')
   assert.equal(await heardOf(page), '')
@@ -79,8 +79,8 @@ test('a focus that moves into a frame a script built fails the fill before any t
   const page = await pageWith(t, scriptFrame('queueMicrotask'))
   assert.deepEqual(failureOf(await fill(page, 'field', 'Ada')), {
     class: 'not_actionable',
-    message: `Could not fill getByTestId('field'): the keyboard focus moved to another element, <iframe data-testid="editor">, before Retest typed. Retest typed nothing.`,
-    details: { check: 'focused', focus: '<iframe data-testid="editor">' },
+    message: `Refused: R7 real-input\nCould not fill getByTestId('field'): the keyboard focus moved to another element, <iframe data-testid="editor">, before Retest typed. Retest typed nothing.\nCheck what moves the keyboard focus away from the element.`,
+    details: { check: 'focused', focus: '<iframe data-testid="editor">', rule: 'R7' },
   })
   assert.equal((await observe(page, 'field')).value, '')
   assert.equal(await heardOf(page), '')

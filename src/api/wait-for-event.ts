@@ -4,6 +4,7 @@ import type { TestRun } from './test-run.ts'
 import { failure } from '../protocol/failures.ts'
 import { rawAccessHas } from '../protocol/raw-access.ts'
 import { isPlainObject } from '../protocol/schema.ts'
+import { ruleRefusal } from '../protocol/rules.ts'
 import { listWords } from '../shared/list-words.ts'
 import { readCallOptions } from './call-options.ts'
 import { AppDialog } from './dialog.ts'
@@ -66,8 +67,8 @@ function waitedEvent(event: unknown, run: TestRun): WaitedEvent {
 // is the runner's to judge (R6), so it is refused by name, as a function or as an option.
 function readWaitOptions(event: WaitedEvent, options: unknown, run: TestRun): number | undefined {
   if (typeof options === 'function' || (isPlainObject(options) && options['predicate'] !== undefined)) {
-    const message = `page.waitForEvent() takes no predicate. Retest hands over the next ${describeEvent(event)} the page opens, and only a check on the page decides the test. Wait for it as it is, then check what the page shows with expect(). ${rawAccessHas('a predicate')}`
-    throw run.fail({ ...failure('usage', message, run.location()), details: { rule: 'R6' } })
+    const happened = `page.waitForEvent() takes no predicate. Retest hands over the next ${describeEvent(event)} the page opens, and only a check on the page decides the test.`
+    throw run.fail(ruleRefusal('R6', { class: 'usage', happened, todo: `Wait for it as it is, then check what the page shows with expect(). ${rawAccessHas('a predicate')}`, location: run.location() }))
   }
   const read = readCallOptions('waitForEvent', options)
   if (!read.ok) throw misuse(read.problem, run)
