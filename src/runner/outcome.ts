@@ -4,7 +4,7 @@ import type { FileResult } from '../protocol/result.ts'
 import type { StopReason, StopSignal } from './contract.ts'
 import { failure, failureSchema, withAlso } from '../protocol/failures.ts'
 import { parse } from '../protocol/schema.ts'
-import { countWarned, mustCheckRule, warnedTestsNote } from '../protocol/warnings.ts'
+import { warnedTestsNote } from '../protocol/warnings.ts'
 
 // Our own infrastructure, or something the test could not decide, rather than the application failing a check.
 const errorClasses: ReadonlySet<FailureClass> = new Set<FailureClass>([
@@ -60,8 +60,9 @@ export type RunFacts = {
    */
   evidenceFailure?: Failure
   /**
-   * A test that passed with a warning stops the run: the run does not pass, and says why in its own failure, while every
-   * test keeps its status. Absent: a run with warnings and no failure passes.
+   * A test that passed with a rule's warning, in its `warning`, stops the run: the run does not pass, and says why in its
+   * own failure, while every test keeps its status. An advisory AI check's warning stays advisory. Absent: a run with
+   * warnings and no failure passes.
    */
   failOnWarnings?: true
   files: readonly FileResult[]
@@ -158,10 +159,13 @@ function decideExitCode(facts: RunFacts, counts: Counts): ExitCode {
 // no assertion had, so a reader that knows nothing of warnings reads a failed check, never a pass.
 function warningsFailure(facts: RunFacts): Failure | undefined {
   if (facts.failOnWarnings !== true) return undefined
-  const warned = countWarned(facts.files.flatMap((file) => file.tests))
+  const warnings = facts.files.flatMap((file) => file.tests).flatMap((test) => (test.status === 'passed' && test.warning !== undefined ? [test.warning] : []))
+  const warned = warnings.length
   if (warned === 0) return undefined
   const tests = warned === 1 ? '1 test passed with a warning' : `${warned} tests passed with a warning`
-  return { ...failure('no_assertions', `${tests}, and this run fails on warnings. ${warnedTestsNote}`), details: { rule: mustCheckRule, warned } }
+  // The rules the warned tests did not meet, each once: R2 alone while it is the only rule that warns.
+  const rule = [...new Set(warnings.map((warning) => warning.rule))].sort().join(', ')
+  return { ...failure('no_assertions', `${tests}, and this run fails on warnings. ${warnedTestsNote}`), details: { rule, warned } }
 }
 
 // The Failure the run was stopped with, what stopped the run before its tests, lost output, a file's process that

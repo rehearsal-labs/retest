@@ -9,6 +9,7 @@ import type { NativeSecretField } from '../native/input.ts'
 import type { ContextSettings } from '../protocol/context-settings.ts'
 import type { DiagnosticsSummary } from '../protocol/diagnostics.ts'
 import type { EvaluationRecord } from '../protocol/evaluation.ts'
+import type { TestWarning } from '../protocol/warnings.ts'
 import type { EventBody, EventOrigin, LeasePart, TestStatus } from '../protocol/events.ts'
 import type { BundleRecord, CleanupRecord, ExecutionRecord, ModuleRecord, PreparationRecord, RequirementCheck } from '../protocol/execution.ts'
 import type { Failure } from '../protocol/failures.ts'
@@ -179,8 +180,8 @@ type AttemptRecords = { execution?: ExecutionRecord; preparations?: PreparationR
 type Finished = Described & {
   startedAt: number
   failure: Failure | undefined
-  /** The warning of an attempt that passed and proved nothing, which its result carries in place of a failure. */
-  warning?: Failure
+  /** The warning of an attempt that passed and proved nothing, which its result and its `test.finished` carry. */
+  warning?: TestWarning
   assertionCount: number
   evidence: Evidence[]
   cleanupFailures: Failure[]
@@ -1675,15 +1676,16 @@ export class RunSession {
     return { kind: 'not_run', reason: endedBeforeTest(exit), cleanupFailures, leftOpen, ...recordings }
   }
 
-  // A passed attempt that proved nothing keeps its status and carries its warning where a failure would be, so a reader
-  // that knows nothing of warnings still reads a pass; its ending is a pass too.
+  // A passed attempt that proved nothing keeps its status, carries no failure and says why in its own `warning`; its
+  // ending is a pass too.
   #finishTest(finished: Finished): TestResult {
     const { failure: problem, cleanupFailures } = finished
     const status = testStatus(problem, cleanupFailures)
     const durationMs = elapsedMs(finished.startedAt)
-    const shown = status === 'passed' ? finished.warning : problem
+    const warning = status === 'passed' ? finished.warning : undefined
     const outcome = {
-      ...(shown === undefined ? {} : { failure: shown }),
+      ...(problem === undefined ? {} : { failure: problem }),
+      ...(warning === undefined ? {} : { warning }),
       ...(cleanupFailures.length === 0 ? {} : { cleanupFailures }),
     }
     const { testId: id, attemptId, assertionCount } = finished
