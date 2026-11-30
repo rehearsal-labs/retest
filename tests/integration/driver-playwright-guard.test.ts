@@ -216,7 +216,9 @@ for (const engine of engines) {
     assert.deepEqual(await heardIn(session.page), [], 'no listener of the page heard the typing')
   })
 
-  test(`${engine}: a page that rewrites itself with document.open() is typed into only with the record saying the guard was not in place, and never a secret`, async (t) => {
+  test(`${engine}: a page that rewrites itself with document.open() is typed into only with the guard's answer saying it was not in place, and never a secret`, async (t) => {
+    // The guard's answer is what the driver hands out with the command's result: driver-playwright-actions-focus.test.ts
+    // reads it there, through the page's own dispatch (guardRecordOf).
     const site = await serve(t, {
       '/': `<!doctype html><meta charset="utf-8"><title>Before</title><script>
         window.reopen = () => {
@@ -240,7 +242,7 @@ for (const engine of engines) {
     const locator = session.page.getByTestId('a')
     const typed = await guardedInput(session, call, { recipe: { by: 'testId', value: 'a' }, locator, action: 'fill' }, () => call.handOver((limits) => locator.fill('plain words', limits)))
     assert.ok(typed.ok, typed.ok ? '' : typed.failure.message)
-    assert.equal(typed.guard.inPlace, false, 'the record says the guard was not in place')
+    assert.equal(typed.guard.inPlace, false, "the guard's answer says it was not in place")
     assert.equal(await locator.inputValue(), 'plain words')
   })
 

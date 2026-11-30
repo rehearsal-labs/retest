@@ -3,7 +3,8 @@ import type { OwnedPage } from '../../src/browser/contract.ts'
 import type { CommandResult } from '../../src/protocol/commands.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { assertOk, failureOf, fill, goto, observe, openPage, press, servePages, sharedBrowser } from './browser-harness.ts'
+import { guardRecordOf } from '../../src/driver/playwright/guard.ts'
+import { assertOk, failureOf, fill, goto, observe, observeUntil, openPage, press, servePages, sharedBrowser } from './browser-harness.ts'
 import { drivenByPlaywright, engineUnderTest } from './engines.ts'
 
 // Text that reaches no element is never done, on the Playwright driver, on the engine RETEST_TEST_ENGINE names (review
@@ -113,4 +114,25 @@ test('a fill that sends little but reaches its field is done: the empty value, i
   assertOk(await fill(page, 'same', 'Same'))
   assert.equal((await observe(page, 'same')).value, 'Same')
   assert.match(await heardOf(page), /input@same/)
+})
+
+test('a fill on a page that rewrote itself with document.open() goes with the guard not in place, and its result says so', { skip }, async (t) => {
+  // Review of phase B, finding 3 (D28): input never goes unguarded in silence. The driver hands what the guard did out
+  // with the command's result; the step's record takes it from there once it has a field for it (lane C2).
+  const loaded = await pageWith(t, `<input data-testid="field">`)
+  const guarded = await fill(loaded, 'field', 'guarded')
+  assertOk(guarded)
+  assert.deepEqual(guardRecordOf(guarded), { stoppedEvents: 0, landedOn: undefined, inPlace: true })
+  const rewritten = await pageWith(t, `<script>
+    setTimeout(() => {
+      document.open()
+      document.write('<!doctype html><meta charset="utf-8"><input data-testid="field">')
+      document.close()
+    }, 0)
+  </script>`)
+  await observeUntil(rewritten, { by: 'css', selector: 'body > input' }, (seen) => seen.count === 1)
+  const unguarded = await fill(rewritten, 'field', 'plain words')
+  assertOk(unguarded)
+  assert.equal(guardRecordOf(unguarded)?.inPlace, false, 'the result says the guard was not in place')
+  assert.equal((await observe(rewritten, 'field')).value, 'plain words')
 })

@@ -2,7 +2,8 @@ import type { Judging, Verdict } from '../../src/driver/playwright/guard.ts'
 import type { LocatorRecipe } from '../../src/protocol/locator.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { judge, needsStrays, pressTaken } from '../../src/driver/playwright/guard.ts'
+import { Call } from '../../src/driver/playwright/call.ts'
+import { guardRecordOf, judge, keepGuardRecord, needsStrays, pressTaken } from '../../src/driver/playwright/guard.ts'
 import { guardFinderSource, guardInitSource } from '../../src/driver/playwright/guard-source.ts'
 
 // How the guard's answers become an action's outcome, without a browser. The guard itself, in the page, is proved on
@@ -207,5 +208,22 @@ describe('the page sources', () => {
     // report tells Retest the options it holds (lane B2); nothing typed goes there.
     assert.deepEqual(source.match(/console\.\w+/g), ['console.debug'])
     assert.ok(source.includes('"retest-report-name"'), 'the report carries a name no page knows')
+  })
+})
+
+describe("what the guard did for a command (review of phase B, finding 3)", () => {
+  test('adds up over every input of the command, and is not in place once any input went unguarded', () => {
+    const call = new Call({ timeoutMs: 1000 })
+    assert.equal(call.guard, undefined)
+    call.noteGuard({ stoppedEvents: 2, landedOn: '<div id="cover">', inPlace: true })
+    call.noteGuard({ stoppedEvents: 0, landedOn: undefined, inPlace: false })
+    call.noteGuard({ stoppedEvents: 1, landedOn: '<span>', inPlace: true })
+    assert.deepEqual(call.guard, { stoppedEvents: 3, landedOn: '<div id="cover">', inPlace: false })
+  })
+
+  test("goes out with the command's result, and a result with no guarded input has none", () => {
+    const result = keepGuardRecord({ ok: true, kind: 'fill' }, { stoppedEvents: 0, landedOn: undefined, inPlace: false })
+    assert.deepEqual(guardRecordOf(result), { stoppedEvents: 0, landedOn: undefined, inPlace: false })
+    assert.equal(guardRecordOf(keepGuardRecord({ ok: true, kind: 'fill' }, undefined)), undefined)
   })
 })

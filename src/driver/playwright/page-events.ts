@@ -9,6 +9,7 @@ import type { Dialog, Download, FileChooser, Page } from './library.ts'
 import type { PageSession } from './session.ts'
 import { heldByDialog, keptByBeforeunload, unwaitedDialogFailure, withKeptPage, withUnwaitedDialog } from '../../browser/dialogs.ts'
 import { Listeners } from '../../browser/listeners.ts'
+import { keepGuardRecord } from './guard.ts'
 import { answerUnseen, PageDialogs } from './page-events-dialogs.ts'
 import { pageDownload, PageFileChoosers } from './page-events-files.ts'
 import { closePage, disposePopup, PagePopups } from './page-events-popups.ts'
@@ -164,7 +165,12 @@ export class PageEvents {
    * the action that opened it, or the next action before it sends anything. A click, a tap or a key press lets the page
    * open one window.
    */
-  async around({ command, described, call }: Wrapped, run: () => Promise<CommandResult>): Promise<CommandResult> {
+  async around(wrapped: Wrapped, run: () => Promise<CommandResult>): Promise<CommandResult> {
+    // What the guard on input did for the command goes out with whatever result the command ends with.
+    return keepGuardRecord(await this.#around(wrapped, run), wrapped.call.guard)
+  }
+
+  async #around({ command, described, call }: Wrapped, run: () => Promise<CommandResult>): Promise<CommandResult> {
     const holding = this.#dialogs.held
     if (holding !== undefined) return { ok: false, failure: heldByDialog(described, holding.type, false) }
     const acting = !command.kind.startsWith('observe')

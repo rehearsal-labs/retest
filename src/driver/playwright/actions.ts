@@ -260,13 +260,16 @@ export type Delivered<T> = { readonly ok: true; readonly value: T; readonly guar
  * Hands one input to Playwright through the guard on input (`guardedInput`, lane B6): within the time left, with a
  * signal that fires when the runner stops the command or the page is lost, and inside `delivering`, so a navigation it
  * starts is the command's. `action` is the Playwright action whose call log tells how far input got (R4); without one,
- * input handed over counts as unknown. The guard's record of what it stopped has no place on the step's record yet.
+ * input handed over counts as unknown. What the guard did is noted on the call, which hands it out with the command's
+ * result (`guardRecordOf`).
  */
 export async function deliver<T>(session: PageSession, call: Call, target: GuardTarget, action: InputReadingOf | undefined, send: (limits: CallLimits) => Promise<T>): Promise<Delivered<T>> {
   const loss = watchLoss(session)
   try {
     const sent = await guardedInput(session, call, target, () => call.handOver((limits) => session.navigation.delivering(call.commandToken, () => loss.sending(send, limits)), action))
-    return sent.ok ? { ok: true, value: sent.value, guard: sent.guard } : { ok: false, failure: sent.failure }
+    if (!sent.ok) return { ok: false, failure: sent.failure }
+    call.noteGuard(sent.guard)
+    return { ok: true, value: sent.value, guard: sent.guard }
   } catch (error) {
     return { ok: false, error }
   } finally {

@@ -1,3 +1,4 @@
+import type { CommandResult } from '../../protocol/commands.ts'
 import type { Failure } from '../../protocol/failures.ts'
 import type { LocatorRecipe } from '../../protocol/locator.ts'
 import type { PageFacts } from '../../protocol/page-facts.ts'
@@ -70,6 +71,26 @@ export type GuardRecord = {
   readonly inPlace: boolean
   /** For a drag: whether the page began an HTML drag, which the guard hears before any listener of the page. */
   readonly dragStarted?: boolean
+}
+
+const recordsOfResults = new WeakMap<CommandResult, GuardRecord>()
+
+/**
+ * What the guard on input did for the command whose result this is, on the Playwright driver: the events it stopped,
+ * where the first would have gone, and `inPlace`, false when a document the input went to had no guard in place, so
+ * the input went unguarded there (D28). Undefined for a command that sent no input through the guard. The runner reads
+ * it with the result `dispatch` answers, in the same process, until the step's record has fields of its own for it.
+ *
+ * @example guardRecordOf((await page.dispatch(command, 5000)).result)?.inPlace // false after document.open()
+ */
+export function guardRecordOf(result: CommandResult): GuardRecord | undefined {
+  return recordsOfResults.get(result)
+}
+
+/** Keeps what the guard did for a command with the result it answers, for `guardRecordOf`, and gives the result back. */
+export function keepGuardRecord(result: CommandResult, record: GuardRecord | undefined): CommandResult {
+  if (record !== undefined) recordsOfResults.set(result, record)
+  return result
 }
 
 /** What `guardedInput` answers. */
