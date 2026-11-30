@@ -309,7 +309,7 @@ export class WebKitPage implements WebSession, ElementIdentity, PopupPage {
   get files(): FilesCapability {
     const downloads = this.#appliedSetup?.downloads
     const saving = downloads === undefined ? {} : { onDownload: (listener: (download: PageDownload) => void) => downloads.onDownload(listener) }
-    return { armFileChooser: () => this.#choosers.armFileChooser(), ...saving }
+    return { armFileChooser: () => this.#choosers.armFileChooser(), unasked: async () => this.#choosers.takeUnexpected(), ...saving }
   }
 
   /** The kind of the JavaScript dialog that holds this page, while one does. */

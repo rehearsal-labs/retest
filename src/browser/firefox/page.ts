@@ -425,7 +425,7 @@ export class FirefoxPage implements WebSession, ElementIdentity {
   get files(): FilesCapability {
     const downloads = this.#downloads
     const saving = downloads === undefined ? {} : { onDownload: (listener: (download: PageDownload) => void) => downloads.onDownload(listener) }
-    return { armFileChooser: () => this.#choosers.armFileChooser(), ...saving }
+    return { armFileChooser: () => this.#choosers.armFileChooser(), unasked: async () => this.#choosers.takeUnexpected(), ...saving }
   }
 
   get url(): string | undefined {

@@ -448,6 +448,12 @@ export interface FilesCapability {
   armFileChooser(): ChooserArm
   onDownload?(listener: (download: PageDownload) => void): () => void
   readonly downloadsRefused?: Failure
+  /**
+   * How many file pickers the page opened that nobody waited for since an action last took them, each closed unanswered,
+   * once the browser's word of any picker already opened has been heard, within `timeoutMs`; taking them counts each
+   * once. The runner asks once as a test's body ends, so a picker opened after the last action fails the test (R8).
+   */
+  unasked?(timeoutMs: number): Promise<number>
 }
 
 /**

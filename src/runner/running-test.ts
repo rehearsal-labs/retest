@@ -56,6 +56,7 @@ import { PageNavigations } from './page-navigations.ts'
 import { TestDialogs, withDialogText } from './dialogs.ts'
 import { TestPopups } from './popups.ts'
 import { TestRoutes } from './routes.ts'
+import { askUnasked, unaskedAskMs } from './unasked.ts'
 
 /** How long a stopped test's process has to answer, and a page that lost its browser has to say so. */
 export const abortGraceMs = 1000
@@ -1174,6 +1175,21 @@ export class RunningTest {
   // anything is decided from the checks the parent wrote, once the parent's own checks after the body are in.
   #childFinished(message: Extract<TestFileMessage, { type: 'test-finished' }>): void {
     if (!this.#isOwn(message)) return this.#violation('finished an inactive test attempt')
+    void this.#endBody(message)
+  }
+
+  // As the body ends, the parent asks each page once what it opened that nobody waited for since the last action, so a
+  // file picker the last action opened late, as on a timer, fails the test (R8); a dialog the page shows meanwhile is
+  // heard as during the body. A test that sent no command, or was stopped, asks nothing.
+  async #endBody(message: Extract<TestFileMessage, { type: 'test-finished' }>): Promise<void> {
+    if (this.#sent.size > 0 && this.#revocation === undefined && this.#report === undefined) {
+      const pages = [...this.#options.pages, ...this.#popupPages]
+      const timeoutMs = Math.max(1, Math.min(unaskedAskMs, this.#deadline?.remainingMs ?? unaskedAskMs))
+      const advice = this.#options.playwright === true ? playwrightPickerAdvice : testPickerAdvice
+      for (const found of await askUnasked(pages, { several: pages.length > 1, location: this.#lastLocation, timeoutMs })) {
+        if (this.#revocation === undefined && this.#report === undefined) this.#observed.push({ ...found, message: `${found.message} ${advice}` })
+      }
+    }
     const modules = message.modules === undefined ? {} : { modules: message.modules }
     this.#finish({ ...this.#verdict(message), assertionCount: this.#assertionsSeen, ...modules })
   }
