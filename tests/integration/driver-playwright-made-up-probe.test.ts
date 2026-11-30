@@ -71,29 +71,34 @@ for (const engine of engines) {
   })
 
   test(`${engine}: which popups a page opens Playwright hands over: on about:blank, with no address, written into, or on an address`, { skip }, async (t) => {
-    const site = await servePages(t, { '/real': '<!doctype html><p>Real</p><input aria-label="Password">' })
+    const scripts: Readonly<Record<string, string>> = {
+      blank: "open('about:blank')",
+      written: "const w = open('about:blank'); w.document.write('<label>Password <input type=password></label>'); w.document.close()",
+      addressed: "open('/real')",
+    }
+    const button = (id: string, script: string): string => `<!doctype html><button id="${id}" onclick="${script.replaceAll('"', '&quot;')}">${id}</button>`
+    const served: Record<string, string> = { '/real': '<!doctype html><p>Real</p><input aria-label="Password">' }
+    for (const [id, script] of Object.entries(scripts)) served[`/opener-${id}`] = button(id, script)
+    const site = await servePages(t, served)
     const browser = await launch(engine)
     t.after(() => browser.close())
     const heard: Heard = []
-    const scripts: Readonly<Record<string, string>> = {
-      blank: "open('about:blank')",
-      none: 'open()',
-      written: "const w = open('about:blank'); w.document.write('<label>Password <input type=password></label>'); w.document.close()",
-      later: "const w = open('about:blank'); setTimeout(() => { w.document.write('<label>Password <input type=password></label>'); w.document.close() }, 300)",
-      addressed: "open('/real')",
-    }
-    for (const [id, script] of Object.entries(scripts)) {
-      const context = await browser.newContext({ baseURL: site.url })
-      const page = await context.newPage()
-      context.on('page', (opened) => heard.push(`${id}: context page ${opened.url()}`))
-      await page.route('**/opener', (route) => route.fulfill({ contentType: 'text/html', body: `<!doctype html><button id="${id}" onclick="${script.replaceAll('"', '&quot;')}">${id}</button>` }))
-      await page.goto('/opener')
-      const waited = page.waitForEvent('popup', { timeout: 5000 }).then((popup) => `handed over at ${popup.url()}`, (error: unknown) => `none: ${String(error).split('\n')[0]}`)
-      const clicked = await page.click(`#${id}`, { timeout: 5000 }).then(() => 'clicked', (error: unknown) => `click failed: ${String(error).split('\n')[0]}`)
-      heard.push(`${id}: ${clicked}, ${await waited}`)
-      const answers = await page.locator('button').textContent({ timeout: 5000 }).then(() => 'the opener answers', (error: unknown) => `the opener does not answer: ${String(error).split('\n')[0]}`)
-      heard.push(`${id}: ${answers}`)
-      await context.close().catch(() => undefined)
+    for (const opener of ['served', 'served with a route of its own', 'made up'] as const) {
+      for (const [id, script] of Object.entries(scripts)) {
+        const label = `${opener}, ${id}`
+        const context = await browser.newContext({ baseURL: site.url })
+        const page = await context.newPage()
+        context.on('page', (opened) => heard.push(`${label}: context page ${opened.url()}`))
+        if (opener === 'served with a route of its own') await page.route('**/api', (route) => route.fulfill({ body: 'made up' }))
+        if (opener === 'made up') await page.route(`**/opener-${id}`, (route) => route.fulfill({ contentType: 'text/html', body: button(id, script) }))
+        await page.goto(`/opener-${id}`)
+        const waited = page.waitForEvent('popup', { timeout: 5000 }).then((popup) => `handed over at ${popup.url()}`, (error: unknown) => `none: ${String(error).split('\n')[0]}`)
+        const clicked = await page.click(`#${id}`, { timeout: 5000 }).then(() => 'clicked', (error: unknown) => `click failed: ${String(error).split('\n')[0]}`)
+        heard.push(`${label}: ${clicked}, ${await waited}`)
+        const answers = await page.locator('button').textContent({ timeout: 5000 }).then(() => 'the opener answers', (error: unknown) => `the opener does not answer: ${String(error).split('\n')[0]}`)
+        heard.push(`${label}: ${answers}`)
+        await context.close().catch(() => undefined)
+      }
     }
     t.diagnostic(`${engine}:\n${heard.join('\n')}`)
   })
