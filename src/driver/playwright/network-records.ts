@@ -1,7 +1,7 @@
 import type { WebEngine } from '../../browser/contract.ts'
 import type { DiagnosticCollection, DiagnosticSink, ObservedFrame, Observation } from '../../diagnostics/observations.ts'
 import type { ConsoleLevel, DiagnosticScope, FrameRole, ScopeArea } from '../../protocol/diagnostics.ts'
-import type { ConsoleMessage, JSHandle, Page, Request, Response } from './library.ts'
+import type { BrowserContext, ConsoleMessage, JSHandle, Page, Request, Response } from './library.ts'
 import type { RouteMark } from './network-routes.ts'
 import type { PageSession } from './session.ts'
 import { isGuardReport } from './guard.ts'
@@ -80,6 +80,11 @@ const resourceTypes: Readonly<Record<string, string>> = {
   other: 'Other',
 }
 
+// The collectors of each browser context, oldest first. Only the first hears the context's service workers, so each of
+// their lines is recorded once for the context, however many of its pages, popups among them, collect records; when it
+// stops, the next one hears them from then on.
+const contextCollectors = new WeakMap<BrowserContext, PlaywrightRecords[]>()
+
 export type PlaywrightRecordsOptions = {
   readonly session: PageSession
   readonly sink: DiagnosticSink
@@ -144,17 +149,35 @@ export class PlaywrightRecords implements DiagnosticCollection {
       page.off('crash', crashed)
       page.off('close', closed)
     })
-    if (session.engine === 'chromium') this.#listenToServiceWorkers()
+    if (session.engine === 'chromium') this.#joinContext()
   }
 
   stop(): void {
     if (this.#stopped) return
     this.#stopped = true
     for (const stop of this.#stops.splice(0)) stop()
+    this.#leaveContext()
   }
 
-  // A service worker's own messages and requests reach its context, not the page: only those are taken from there, so
-  // nothing of the page, or of a popup in the same context, is recorded twice.
+  #joinContext(): void {
+    const { context } = this.#session
+    const collectors = contextCollectors.get(context) ?? []
+    contextCollectors.set(context, collectors)
+    collectors.push(this)
+    if (collectors.length === 1) this.#listenToServiceWorkers()
+  }
+
+  #leaveContext(): void {
+    const collectors = contextCollectors.get(this.#session.context)
+    const place = collectors?.indexOf(this) ?? -1
+    if (collectors === undefined || place === -1) return
+    collectors.splice(place, 1)
+    if (place === 0) collectors[0]?.#listenToServiceWorkers()
+  }
+
+  // A service worker's own messages and requests reach its context, not the page: only those are taken from there, and
+  // only by the context's first collector, so nothing of the page, of a popup in the same context or of the worker is
+  // recorded twice.
   #listenToServiceWorkers(): void {
     const { context } = this.#session
     const fromWorker = (request: Request): boolean => request.serviceWorker() !== null

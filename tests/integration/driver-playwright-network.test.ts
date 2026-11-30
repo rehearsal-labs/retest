@@ -3,8 +3,11 @@ import type { WebEngine, WebRuntime, WebSession } from '../../src/browser/contra
 import type { DiagnosticSink, Observation } from '../../src/diagnostics/observations.ts'
 import type { Browser } from '../../src/driver/playwright/library.ts'
 import assert from 'node:assert/strict'
+import { once } from 'node:events'
+import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 import { launchPlaywright } from '../../src/driver/playwright/index.ts'
 import { loadPlaywright } from '../../src/driver/playwright/library.ts'
 import { PageRoutes } from '../../src/driver/playwright/network-routes.ts'
@@ -264,3 +267,50 @@ for (const engine of engines) {
     assert.equal((await observeUntil(page, 'field', () => true)).value, canary, 'the secret is typed into the document from the server')
   })
 }
+
+// Lane B10, finding 13 of the second review: on Chromium a service worker's lines reach the context, which every page
+// of it, a popup included, shares. Each line is recorded once for the context, by its first page's records.
+test('chromium: a service worker that logs once is recorded once, for the page and not again for its popup', { skip }, async (t) => {
+  const pages: Record<string, { type: string; body: string }> = {
+    '/': { type: 'text/html', body: `<!doctype html><title>Worker</title><p data-testid="status">waiting</p>
+<button data-testid="open" onclick="open('/popup')">Open</button><button data-testid="ping" onclick="navigator.serviceWorker.ready.then((registration) => registration.active.postMessage('once'))">Ping</button>
+<script>navigator.serviceWorker.register('/worker.js').then(() => navigator.serviceWorker.ready).then(() => { document.querySelector('[data-testid=status]').textContent = 'ready' })</script>` },
+    '/worker.js': { type: 'text/javascript', body: "self.addEventListener('message', (event) => console.log('worker line ' + event.data))" },
+    '/popup': { type: 'text/html', body: '<!doctype html><title>Popup</title><p>Popup</p>' },
+  }
+  const server = createServer((request, response) => {
+    const page = pages[request.url ?? '/']
+    response.writeHead(page === undefined ? 404 : 200, { 'content-type': page?.type ?? 'text/plain', 'cache-control': 'no-store' })
+    response.end(page?.body ?? 'Not found')
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => {
+    server.closeAllConnections()
+    server.close()
+  })
+  const address = server.address()
+  assert.ok(address !== null && typeof address === 'object')
+  const browser = await started(t, 'chromium')
+  const page = await opened(t, browser, `http://127.0.0.1:${address.port}`)
+  const opener = hearing()
+  await page.collectDiagnostics?.(opener.sink, defaultTimeouts.action)
+  assertOk(await goto(page, '/'))
+  await observeUntil(page, 'status', (seen) => seen.text === 'ready')
+  assert.ok(page.armPopup !== undefined)
+  const arming = await page.armPopup({ timeoutMs: defaultTimeouts.action, setupMs })
+  assert.ok(arming.ok, JSON.stringify(arming))
+  const clicked = page.execute({ kind: 'click', locator: { by: 'testId', value: 'open' } }, defaultTimeouts.action)
+  const waited = await within(arming.opened, defaultTimeouts.action, 'no popup was handed over')
+  assert.ok(waited.ok, JSON.stringify(waited))
+  assertOk(await clicked)
+  const popup = hearing()
+  await waited.popup.page.collectDiagnostics?.(popup.sink, defaultTimeouts.action)
+  assertOk(await page.execute({ kind: 'click', locator: { by: 'testId', value: 'ping' } }, defaultTimeouts.action))
+  const line = (observation: Observation): boolean => observation.kind === 'console' && observation.text === 'worker line once'
+  await opener.until((heard) => heard.some(line), "the page's records hold the worker's line")
+  await delay(500) // a second copy of the line would come in this time, from the popup's records or the page's
+  assert.equal(opener.observations.filter(line).length, 1, "the page's records hold the worker's line once")
+  assert.equal(popup.observations.filter(line).length, 0, "the popup's records do not hold it again")
+  await waited.popup.page.dispose(closeMs)
+})
