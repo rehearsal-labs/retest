@@ -7,7 +7,7 @@ import { describeTextMatch, patternMatches, patternProblem, textPatternSchema } 
 import { titleReadLimit } from './page-facts.ts'
 import { s, type Schema } from './schema.ts'
 import { screenshotCheckProblem, screenshotCheckRecordSchema, type ScreenshotCheckRecord } from './screenshot.ts'
-import { normalizeText, quoteText, textComparison } from './text.ts'
+import { checkText, quoteText, textComparison } from './text.ts'
 
 /** What a locator assertion looks for in each observation. */
 export type LocatorCheck = {
@@ -216,9 +216,9 @@ export function locatorCheck(record: LocatorCheckRecord): LocatorCheck {
   }
 }
 
-const listComparison = `every match in order, each by ${textComparison}`
-const containComparison = 'any part of the text, case-sensitive, ends trimmed, each run of spaces or line breaks read as one space'
-const patternComparison = 'a RegExp search anywhere in the text, with the flags of the pattern, ends trimmed, each run of spaces or line breaks read as one space'
+const listComparison = `every match in order, each by ${textComparison}, or a RegExp search anywhere in the text as the page has it`
+const containComparison = 'any part of the text, case-sensitive, zero-width spaces and soft hyphens dropped, ends trimmed, each run of spaces or line breaks read as one space'
+const patternComparison = 'a RegExp search anywhere in the text as the page has it, with the flags of the pattern'
 const valuePatternComparison = 'a RegExp search anywhere in the value, with the flags of the pattern'
 const checkableKinds = 'a checkbox, a radio button or an element with a checkable role'
 
@@ -342,12 +342,12 @@ export function holdsOneLabelNote(message: string): boolean {
 
 /** Passes when exactly one element matches and its whole text equals `expected` under `textComparison`. */
 function textRule(expected: string): SingleRule {
-  const wanted = normalizeText(expected)
+  const wanted = checkText(expected)
   return {
     matcher: 'toHaveText',
     expected,
     comparison: textComparison,
-    holds: (observation) => (observation.text === null ? undefined : normalizeText(observation.text) === wanted),
+    holds: (observation) => (observation.text === null ? undefined : checkText(observation.text) === wanted),
     actual: (observation) => observation.text,
     unmet: (observation, locator) => `${locator} ${hasText(observation)}, expected ${quoteText(expected)}. Compared ${textComparison}.`,
     met: (observation, locator) => `${locator} ${hasText(observation)}, expected any other text. Compared ${textComparison}.`,
@@ -356,26 +356,26 @@ function textRule(expected: string): SingleRule {
 
 /** Passes when exactly one element matches and its text holds `expected`, case-sensitive, under `containComparison`. */
 function containRule(expected: string): SingleRule {
-  const wanted = normalizeText(expected)
+  const wanted = checkText(expected)
   return {
     matcher: 'toContainText',
     expected,
     comparison: containComparison,
-    holds: (observation) => (observation.text === null ? undefined : normalizeText(observation.text).includes(wanted)),
+    holds: (observation) => (observation.text === null ? undefined : checkText(observation.text).includes(wanted)),
     actual: (observation) => observation.text,
     unmet: (observation, locator) => `${locator} ${hasText(observation)}, expected it to contain ${quoteText(expected)}. Compared ${containComparison}.`,
     met: (observation, locator) => `${locator} ${hasText(observation)}, which contains ${quoteText(expected)}, expected it not to.`,
   }
 }
 
-/** Passes when exactly one element matches and the pattern finds a match in its text, read as `textComparison` reads it. */
+/** Passes when exactly one element matches and the pattern finds a match in its text as the page has it. */
 function patternRule(matcher: 'toHaveText' | 'toContainText', pattern: TextPattern): SingleRule {
   const shown = describeTextMatch(pattern)
   return {
     matcher,
     expected: shown,
     comparison: patternComparison,
-    holds: (observation) => (observation.text === null ? undefined : patternMatches(normalizeText(observation.text), pattern)),
+    holds: (observation) => (observation.text === null ? undefined : patternMatches(observation.text, pattern)),
     actual: (observation) => observation.text,
     unmet: (observation, locator) => `${locator} ${hasText(observation)}, expected it to match ${shown}. Compared ${patternComparison}.`,
     met: (observation, locator) => `${locator} ${hasText(observation)}, which matches ${shown}, expected it not to.`,
@@ -481,7 +481,7 @@ export function textsCheck(expected: readonly ExpectedText[], negated = false): 
 
 function textMatches(text: string, wanted: ExpectedText | undefined): boolean {
   if (wanted === undefined) return false
-  return typeof wanted === 'string' ? normalizeText(text) === normalizeText(wanted) : patternMatches(normalizeText(text), wanted)
+  return typeof wanted === 'string' ? checkText(text) === checkText(wanted) : patternMatches(text, wanted)
 }
 
 // The list as the test wrote it: JSON for a list of strings, with each pattern written as a literal.
@@ -537,8 +537,8 @@ export type PageCheck = {
 
 const urlComparison = "the page's whole address, exactly, a relative URL resolved against the app's base URL"
 const urlPatternComparison = "a RegExp search anywhere in the page's whole address, with the flags of the pattern"
-const titleComparison = 'whole title, ends trimmed, each run of spaces or line breaks read as one space'
-const titlePatternComparison = 'a RegExp search anywhere in the title, with the flags of the pattern, ends trimmed, each run of spaces or line breaks read as one space'
+const titleComparison = 'whole title, zero-width spaces and soft hyphens dropped, ends trimmed, each run of spaces or line breaks read as one space'
+const titlePatternComparison = 'a RegExp search anywhere in the title as the page has it, with the flags of the pattern'
 
 /**
  * The rule the test process polls a page assertion with, and the parent judges it with, on the page's whole address,
@@ -617,11 +617,11 @@ function urlPatternRule(pattern: TextPattern): PageRule {
 }
 
 function titleRule(expected: string): PageRule {
-  const wanted = normalizeText(expected)
+  const wanted = checkText(expected)
   return {
     expected,
     comparison: titleComparison,
-    holds: (look) => (look.title === null ? undefined : normalizeText(look.title) === wanted),
+    holds: (look) => (look.title === null ? undefined : checkText(look.title) === wanted),
     actual: (look) => look.title,
     unmet: (look) => (look.title === null ? titleUnread : `The page's title is ${quoteText(look.title)}, expected ${quoteText(expected)}. Compared ${titleComparison}.`),
     met: (look) => `The page's title is ${quoteText(look.title ?? '')}, expected any other title.`,
@@ -633,7 +633,7 @@ function titlePatternRule(pattern: TextPattern): PageRule {
   return {
     expected: shown,
     comparison: titlePatternComparison,
-    holds: (look) => (look.title === null ? undefined : patternMatches(normalizeText(look.title), pattern)),
+    holds: (look) => (look.title === null ? undefined : patternMatches(look.title, pattern)),
     actual: (look) => look.title,
     unmet: (look) => (look.title === null ? titleUnread : `The page's title is ${quoteText(look.title)}, expected it to match ${shown}.`),
     met: (look) => `The page's title is ${quoteText(look.title ?? '')}, which matches ${shown}, expected it not to.`,

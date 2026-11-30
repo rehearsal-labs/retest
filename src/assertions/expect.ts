@@ -111,8 +111,9 @@ export interface LocatorMatchers {
   toBeDisabled(options?: AssertionOptions): Promise<void>
   /**
    * Waits until exactly one element matches and its whole text equals `expected`, or matches a `RegExp`, or, given a
-   * list, until the matches have exactly those texts in order. Both ends are trimmed and each run of spaces or line
-   * breaks reads as one space; nothing else is loosened.
+   * list, until the matches have exactly those texts in order. A string is compared with zero-width spaces and soft
+   * hyphens dropped, both ends trimmed and each run of spaces or line breaks read as one space; case counts. A `RegExp`
+   * meets the text as the page has it.
    *
    * @example
    * await expect(page.getByTestId('saved-task')).toHaveText('Release checklist')
@@ -227,8 +228,8 @@ export interface PageMatchers {
    */
   toHaveURL(url: string | RegExp, options?: AssertionOptions): Promise<void>
   /**
-   * Waits until the page's title equals `title`, or matches a `RegExp`, with both ends trimmed and each run of spaces
-   * read as one.
+   * Waits until the page's title equals `title`, compared as `toHaveText` compares a string, or matches a `RegExp`
+   * anywhere in the title as the page has it.
    *
    * @example await expect(page).toHaveTitle('Tasks')
    */

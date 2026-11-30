@@ -73,7 +73,8 @@ describe('locator checks and their negations', () => {
 
   test('text checks: regex, contains, and negations that pass only on text that shows the opposite', () => {
     const saved = observationOf(one('  Saved   3 tasks '))
-    assert.equal(locatorCheck({ matcher: 'toHaveText', pattern: { pattern: '^Saved \\d tasks$', flags: '' } }).passes(saved), true, 'the pattern reads the trimmed text')
+    assert.equal(locatorCheck({ matcher: 'toHaveText', pattern: { pattern: '^Saved \\d tasks$', flags: '' } }).passes(saved), false, 'the pattern reads the text as the page has it (C-045)')
+    assert.equal(locatorCheck({ matcher: 'toHaveText', pattern: { pattern: '^\\s*Saved\\s+\\d tasks\\s*$', flags: '' } }).passes(saved), true)
     assert.equal(locatorCheck({ matcher: 'toHaveText', pattern: { pattern: '^saved', flags: '' } }).passes(saved), false)
     assert.equal(locatorCheck({ matcher: 'toHaveText', pattern: { pattern: '^saved', flags: 'i' } }).passes(saved), true)
     const contains = check({ matcher: 'toContainText', text: 'Saved 3' })
@@ -81,7 +82,7 @@ describe('locator checks and their negations', () => {
     assert.equal(locatorCheck({ matcher: 'toContainText', text: 'saved' }).passes(saved), false, 'case counts')
     const whole = check({ matcher: 'toHaveText', text: 'Saved' })
     assert.deepEqual([whole.negated.passes(saved), whole.negated.passes(observationOf(one('Saved'))), whole.negated.passes(none)], [true, false, false])
-    assert.equal(whole.negated.mismatch(observationOf(one('Saved')), locator), `${locator} has text "Saved", expected any other text. Compared whole text, ends trimmed, each run of spaces or line breaks read as one space.`)
+    assert.equal(whole.negated.mismatch(observationOf(one('Saved')), locator), `${locator} has text "Saved", expected any other text. Compared whole text, zero-width spaces and soft hyphens dropped, ends trimmed, each run of spaces or line breaks read as one space.`)
     assert.equal(contains.plain.expected, 'Saved 3')
     assert.equal(locatorCheck({ matcher: 'toContainText', pattern: { pattern: 'tasks?', flags: 'g' } }).expected, '/tasks?/g')
   })

@@ -1190,14 +1190,14 @@ Locator matchers look again until they pass or the assertion budget runs out. Th
 - `toHaveCount(n)`: exactly `n` matches, visible or not.
 - `toHaveValue(value)`: exactly one field matches, and its whole value is exactly `value`, or matches a `RegExp` anywhere.
 
-`toHaveText` and `toContainText` trim both ends and read each run of spaces or line breaks as one space, and a `RegExp` reads the text the same way. Nothing else is loosened, and `toHaveValue` loosens nothing. An observation lists at most 100 matches, so `toHaveText([...])` cannot pass when more match.
+A string in `toHaveText`, `toContainText` and `toHaveTitle` is compared as Playwright's checks compare it: zero-width spaces and soft hyphens are dropped on both sides, both ends are trimmed, and each run of spaces or line breaks reads as one space. Case counts. A `RegExp` meets the text as the page has it, spaces and line breaks included, as Playwright's does. `toHaveValue` compares exactly. Retest 0.5.2 kept zero-width spaces and soft hyphens, and tried a `RegExp` on the folded text, so `/^Saved \d tasks$/` passed on `Saved   3 tasks`. Write `/^Saved\s+\d tasks$/` for that page now. An observation lists at most 100 matches, so `toHaveText([...])` cannot pass when more match.
 
 A matcher about one element fails `ambiguous` on the first look that finds several, as Playwright's do, and is not looked at again: every matcher above but `toHaveCount` and `toHaveText([...])`, each after `.not` too, the layout matchers and `toHaveScreenshot` of an element. Its failure says how many matched. Retest 0.5.2 kept looking until the time ran out.
 
 The page has two matchers of its own, which look again in the same way:
 
 - `expect(page).toHaveURL(url)`: the page's whole address, query and fragment included, equals `url`, as Playwright compares it. A relative URL resolves against the app's base URL. A `RegExp` is searched for anywhere in the whole address.
-- `expect(page).toHaveTitle(title)`: the page's whole title equals `title`, with both ends trimmed and each run of spaces read as one, or matches a `RegExp` anywhere. On Firefox and WebKit, a look while another document is on its way has no title, and passes neither way.
+- `expect(page).toHaveTitle(title)`: the page's whole title equals `title`, compared as `toHaveText` compares a string, or matches a `RegExp` anywhere in the title as the page has it. On Firefox and WebKit, a look while another document is on its way has no title, and passes neither way.
 
 Both read the address and the title as the page has them, up to 65,536 characters each, with every secret value replaced by its placeholder. A page that holds more than that passes neither way. A negation also fails when the part it compares holds a placeholder, since Retest cannot tell what the page showed there; the failure says it could not judge.
 
