@@ -92,8 +92,8 @@ test('a permission the engine does not know fails the page by name (C-082)', { s
   const engine = engineUnderTest().name
   const failure = await refusal((await started(t)).newPage({ context: { permissions: ['no-such-permission'] } }, setupMs))
   assert.equal(failure.class, 'unsupported')
-  assert.deepEqual(failure.details, { capability: 'permissions', driver: 'playwright', engine })
-  assert.match(failure.message, /does not know the permission "no-such-permission", so the page did not open\. Leave it out of permissions for this target: /)
+  assert.deepEqual(failure.details, { setting: 'permissions', capability: 'emulation', driver: 'playwright', drives: engine, inputSent: false })
+  assert.match(failure.message, /^Not supported: emulation\nThe Playwright driver on \w+ cannot open the page with the permission "no-such-permission", which \w+ does not know: [^\n]*\nLeave it out of permissions for this target\.$/)
 })
 
 test('an offline page sends nothing, and a page that blocks service workers registers none (C-082)', { skip }, async (t) => {

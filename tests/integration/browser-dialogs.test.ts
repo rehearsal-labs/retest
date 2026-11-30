@@ -328,7 +328,8 @@ test("Firefox and WebKit refuse page.dialog() by name on Retest's own drivers, a
         assert.deepEqual(await arming.opened, { ok: false, failure: { class: 'timeout', message: 'No dialog opened within 300 ms.' } })
         return
       }
-      assert.deepEqual(page.armDialog?.(1000), { ok: false, failure: { class: 'unsupported', message: `Retest hands dialogs to a test on Chrome and Chromium only, and not on ${label} yet.` } })
+      // Retest's own Firefox and WebKit drivers declare no dialogs: the one error, naming the capability.
+      assert.deepEqual(page.armDialog?.(1000), { ok: false, failure: { class: 'unsupported', message: `Not supported: dialogs\nRetest's own ${label} driver cannot hand a test its dialogs.\nRun this test on Chromium, Chrome or Edge.`, details: { capability: 'dialogs', driver: 'retest', drives: engine, inputSent: false } } })
     })
   }
 })

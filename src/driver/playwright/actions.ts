@@ -23,6 +23,8 @@ import { readLook } from './finders.ts'
 import { guardedInput } from './guard.ts'
 import { callLog, InputMayHaveGone } from './input-state.ts'
 import { locate } from './locators.ts'
+import { notSupported } from '../capabilities.ts'
+import { playwrightCapabilities } from './capabilities.ts'
 
 // Lane B2, actions: every input a test sends to an element. This file holds the look for one match before an action,
 // the hand-over to Playwright, and the pointer actions and fill; keys and select are in actions-keys.ts, scroll in
@@ -59,7 +61,7 @@ export async function click(session: PageSession, command: Extract<BrowserComman
 /** `tap`: one tap of the element, on a page that emulates a touch screen. */
 export async function tap(session: PageSession, command: Extract<BrowserCommand, { kind: 'tap' }>, call: Call): Promise<CommandResult> {
   if (!(await touchScreen(session, call))) {
-    return { ok: false, failure: { class: 'unsupported', message: `Could not tap ${describeLocator(command.locator)}: the page does not emulate a touch screen, and tap() needs one.` } }
+    return { ok: false, failure: notSupported(playwrightCapabilities(session.engine), { capability: 'tap', cannot: `tap ${describeLocator(command.locator)} on a page that does not emulate a touch screen`, instead: 'Give this target a screen with touch true, or use click().' }) }
   }
   const found = await findOne(session, command.locator, 'tap', call)
   if (!found.ok) return found
@@ -98,7 +100,7 @@ export async function fill(session: PageSession, command: ResolvedFill, call: Ca
   if (!found.ok) return found
   const action = `fill ${describeLocator(command.locator)}`
   const fit = found.read
-  if (fit.status === 'unsupported') return { ok: false, failure: unfit(action, 'fill', fit) }
+  if (fit.status === 'unsupported') return { ok: false, failure: unfit(action, 'fill', fit, playwrightCapabilities(session.engine)) }
   const ready = await awaitReady(session, found.locator, action, { enabled: true, editable: true, hit: true, focus: true }, call)
   if (!ready.ok) return ready
   // A field the page took the focus from as it took it is left as it is: the guard stops the text that would land on
@@ -128,7 +130,7 @@ export async function check(session: PageSession, command: Extract<BrowserComman
   if (!found.ok) return found
   const action = `${kind} ${describeLocator(command.locator)}`
   const fit = found.read
-  if (fit.status === 'unsupported') return { ok: false, failure: unfit(action, kind, fit) }
+  if (fit.status === 'unsupported') return { ok: false, failure: unfit(action, kind, fit, playwrightCapabilities(session.engine)) }
   if (fit.status === 'unchanged') return { ok: true, kind, changed: false, page: found.page }
   const via = fit.via
   const touch = await touchScreen(session, call)

@@ -1,4 +1,5 @@
 import type { BrowserCommand, DispatchedCommand, FilesCapability, PageNavigation, RequestResult, SessionIdentity, WebSession } from '../../browser/contract.ts'
+import type { DriverDeclaration } from '../capabilities.ts'
 import type { DialogReply, UnwaitedDialog } from '../../browser/dialogs.ts'
 import type { OpenedPopup, PopupArming, PopupWait, PopupWaitOptions } from '../../browser/popups.ts'
 import type { DiagnosticCollection, DiagnosticSink } from '../../diagnostics/observations.ts'
@@ -10,6 +11,7 @@ import type { ContextEvents } from './page-events.ts'
 import type { OpenedPage } from './runtime.ts'
 import { errorMessage } from '../../protocol/failures.ts'
 import { titleReadLimit } from '../../protocol/page-facts.ts'
+import { playwrightElectronCapabilities } from './capabilities.ts'
 import { PlaywrightPage } from './page.ts'
 
 // Lane B8: a window of an Electron app as a page of the Playwright driver. It is the driver's own page, so every look,
@@ -69,6 +71,11 @@ export class ElectronWindowPage extends PlaywrightPage {
     this.#app = parts.app
     this.#page = opened.page
     this.#first = parts.first
+  }
+
+  /** What the Playwright driver declares in an Electron app's windows. */
+  override get capabilities(): DriverDeclaration {
+    return playwrightElectronCapabilities
   }
 
   /** A window this window's document opens is a window of the same app. */

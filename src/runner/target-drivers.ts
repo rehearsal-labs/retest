@@ -5,6 +5,8 @@ import type { Variant } from '../protocol/variant.ts'
 import { isDeviceName } from '../config/devices.ts'
 import { describeAndroidDevice, nativeRuntimeKey } from '../config/native-targets.ts'
 import { contextSettingNames } from '../protocol/context-settings.ts'
+import { retestChromiumCapabilities, retestFirefoxCapabilities, retestWebKitCapabilities } from '../browser/capabilities.ts'
+import { notSupported } from '../driver/capabilities.ts'
 
 /**
  * A target and the driver that runs it, or the setup failure that refuses it by name. `electron` is the Chromium
@@ -124,9 +126,14 @@ export function ownDriverRefusal(app: string, target: LoadedChromiumTarget | Loa
   const device = typeof target.emulate === 'string' && !isDeviceName(target.emulate) ? target.emulate : undefined
   const named = setting ?? (device === undefined ? undefined : 'emulate')
   if (named === undefined) return undefined
-  const what = setting === undefined ? `emulates ${JSON.stringify(device)}, one of Playwright's devices,` : `sets ${setting},`
+  const what = setting === undefined ? `emulate ${JSON.stringify(device)}, one of Playwright's devices,` : `take ${setting}`
   const fix = setting === undefined ? "or name one of Retest's own devices" : `or leave out ${setting}`
-  const message = `The target ${target.name} of the app ${app} ${what} which only the Playwright driver takes. Run with RETEST_DRIVER=playwright, ${fix}.`
-  return { class: 'unsupported', message, details: { app, target: target.name, capability: named } }
+  const declared = target.browser === 'firefox' ? retestFirefoxCapabilities : target.browser === 'webkit' ? retestWebKitCapabilities : retestChromiumCapabilities
+  return notSupported(declared, {
+    capability: 'emulation',
+    cannot: `${what} for the target ${target.name} of the app ${app}, which only the Playwright driver takes`,
+    instead: `Run with RETEST_DRIVER=playwright, ${fix}.`,
+    details: { app, target: target.name, setting: named },
+  })
 }
 

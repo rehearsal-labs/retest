@@ -49,6 +49,7 @@ import { AttemptDiagnostics } from '../diagnostics/attempt.ts'
 import { defaultRecordingSettings, recordsApp, resolveRecording } from '../config/read-recording.ts'
 import { defaultDiagnosticsPolicy, recordedPolicy, resolveDiagnostics, withDiagnosticsFailure } from '../diagnostics/policy.ts'
 import { countsAsAssertion } from '../evaluation/policy.ts'
+import { unenforcedRuleParts } from '../driver/capabilities.ts'
 import { notRunRecords, RunEvaluations, withEvaluationFailures } from '../evaluation/run-evaluations.ts'
 import { microsecondsSince } from '../media/capture.ts'
 import { defaultAppPixelRules, PixelCapturePolicy } from '../media/policy.ts'
@@ -1374,7 +1375,17 @@ export class RunSession {
     }
     const recordedSessions = [...prepared].map(([app, { runtime, browser }]) => {
       const resource = sessionResource(targetOf(planned.config, app, targets[app]))
-      return { app, sessionId: formatSessionId(attemptId, app), engine: runtime.kind === 'web' ? runtime.engine : runtime.kind, product: browser.product, version: browser.version, resource, ...(runtime.kind === 'web' ? {} : { native: runtime.execution }) }
+      const notEnforced = unenforcedRuleParts(browser.capabilities)
+      return {
+        app,
+        sessionId: formatSessionId(attemptId, app),
+        engine: runtime.kind === 'web' ? runtime.engine : runtime.kind,
+        product: browser.product,
+        version: browser.version,
+        resource,
+        ...(runtime.kind === 'web' ? {} : { native: runtime.execution }),
+        ...(notEnforced.length === 0 ? {} : { notEnforced }),
+      }
     })
     const startingState = test.apps.map((app) => {
       const state = test.states.get(app)
@@ -1647,7 +1658,7 @@ export class RunSession {
       : runtime.engine === 'firefox' ? 'on Firefox'
       : runtime.engine === 'webkit' ? 'on WebKit'
       : 'on this browser'
-    return { files: page.files, where, sessionId: session.sessionId, ...(downloads === undefined ? {} : { downloads }), ...(electron ? { electron: true as const } : {}) }
+    return { capabilities: page.capabilities, files: page.files, where, sessionId: session.sessionId, ...(downloads === undefined ? {} : { downloads }), ...(electron ? { electron: true as const } : {}) }
   }
 
   // An interrupted run waits for nothing more.

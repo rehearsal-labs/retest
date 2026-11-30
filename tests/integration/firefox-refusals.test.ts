@@ -68,5 +68,10 @@ test('a page that asks for a phone is refused by name before it opens', { skip }
   const browser = await firefox(t)
   const opened = await browser.newPage({ emulation: { viewport: { width: 412, height: 915 }, deviceScaleFactor: 2.625, touch: true, isMobile: true } }, setupMs).catch((error: unknown) => error)
   assert.ok(opened instanceof Error && 'failure' in opened)
-  assert.deepEqual(opened.failure, { class: 'unsupported', message: 'Firefox cannot emulate a touch screen, a mobile layout through WebDriver BiDi in the release Retest drives. A Firefox target takes a viewport, and no device.' })
+  // Retest's own Firefox driver declares no touch screen, which a phone's screen asks for first.
+  assert.deepEqual(opened.failure, {
+    class: 'unsupported',
+    message: "Not supported: touch\nRetest's own Firefox driver cannot emulate a touch screen.\nA Firefox target takes a viewport, and no device.",
+    details: { capability: 'touch', driver: 'retest', drives: 'firefox', inputSent: false },
+  })
 })
