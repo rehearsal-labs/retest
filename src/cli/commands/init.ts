@@ -73,7 +73,7 @@ export const initCommand: Command = {
       config,
       createFile(cwd, exampleTestFile, exampleTestSource),
       createFile(cwd, testTsconfigFile, testTsconfigSource(projectTsconfig(cwd))),
-      ...(parsed.value('ci') === 'github' ? [workflowChange(createFile(cwd, workflowFile, workflowSource), manager)] : []),
+      ...(parsed.value('ci') === 'github' ? [workflowChange(createFile(cwd, workflowFile, workflowSource(answers?.browser)), manager)] : []),
       ...updatePackageJson(cwd, packageJson, packages),
       ignoreRunFolders(cwd),
     ]

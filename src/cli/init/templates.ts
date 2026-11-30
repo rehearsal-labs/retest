@@ -1,4 +1,5 @@
 import type { BrowserName } from '../../config/types.ts'
+import { playwrightVersion } from '../../driver/playwright/library.ts'
 
 /** What `init` asks: the app, where it answers, how to start it, and which browser runs the tests. */
 export type InitAnswers = { app: string; url: string; start?: string; browser: BrowserName }
@@ -112,24 +113,43 @@ export function testTsconfigSource(projectTsconfig?: string): string {
 
 export const workflowFile = '.github/workflows/retest.yml'
 
-export const workflowSource: string = [
-  'name: Retest',
-  'on: [pull_request]',
-  'jobs:',
-  '  e2e:',
-  '    runs-on: ubuntu-latest',
-  '    steps:',
-  '      - uses: actions/checkout@v4',
-  '      - uses: actions/setup-node@v4',
-  '        with: { node-version: 24 }',
-  '      - run: npm ci',
-  '      - run: npm run typecheck:e2e',
-  '      - run: npm run test:e2e',
-  '      - uses: actions/upload-artifact@v4',
-  '        if: always()',
-  '        with: { name: retest-runs, path: .retest/runs }',
-  '',
-].join('\n')
+/**
+ * The command that installs, with the system libraries it needs, the browser a target runs on the Playwright driver:
+ * Playwright's own build of an engine, or Chrome or Edge, from the Playwright release Retest runs, since each release
+ * starts the builds of its own. Without a browser, Playwright's own builds of every engine.
+ *
+ * @example browserInstallCommand('edge') // 'npx playwright@1.65.1 install --with-deps msedge'
+ */
+export function browserInstallCommand(browser: BrowserName | undefined): string {
+  const named = browser === undefined ? '' : ` ${browser === 'edge' ? 'msedge' : browser}`
+  return `npx playwright@${playwrightVersion} install --with-deps${named}`
+}
+
+/**
+ * The GitHub workflow `init` writes: it installs the packages and the browser the config's target runs, or every engine
+ * of Playwright's when `init` left an existing config as it was, then type-checks and runs the tests and keeps the runs.
+ */
+export function workflowSource(browser: BrowserName | undefined): string {
+  return [
+    'name: Retest',
+    'on: [pull_request]',
+    'jobs:',
+    '  e2e:',
+    '    runs-on: ubuntu-latest',
+    '    steps:',
+    '      - uses: actions/checkout@v4',
+    '      - uses: actions/setup-node@v4',
+    '        with: { node-version: 24 }',
+    '      - run: npm ci',
+    `      - run: ${browserInstallCommand(browser)}`,
+    '      - run: npm run typecheck:e2e',
+    '      - run: npm run test:e2e',
+    '      - uses: actions/upload-artifact@v4',
+    '        if: always()',
+    '        with: { name: retest-runs, path: .retest/runs }',
+    '',
+  ].join('\n')
+}
 
 // Single quotes, as the rest of the file is written; JSON escaping covers every other character.
 function jsString(text: string): string {
