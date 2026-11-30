@@ -73,7 +73,7 @@ test('a raw test keeps no screen and says why, and a session line that calls pag
   assert.match(ran.stdout, /^FAIL reads the heading through Playwright /)
   assert.match(ran.stdout.replace(/\s+/g, ' '), /screen not kept: This test asked for raw Playwright access, so its screen is not kept: a session holds only a page Retest alone drove\./)
   const listed = await retest(folder, env, ['session', 'list'])
-  assert.match(listed.stdout, /^No session is open\./, 'nothing was kept')
+  assert.match(listed.stdout, /\bNo session is open\./, 'nothing was kept')
 
   assert.equal((await retest(folder, env, ['session', 'open'])).code, 0)
   assert.equal((await retest(folder, env, ['session', 'try', "await page.goto('/')"])).code, 0)

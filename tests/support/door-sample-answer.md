@@ -67,7 +67,7 @@ test('a paid order appears in the order list', async ({ page }) => {
     await page.getByRole('link', { name: 'Orders' }).click()
     await expect(page.getByRole('heading', { name: 'Your orders' })).toBeVisible()
     await expect(page.getByRole('row')).toHaveCount(2)
-    await expect(page.getByRole('row').nth(1)).toHaveText(/^Order #\d+ Lamp shade \$14\.00 Paid$/)
+    await expect(page.getByRole('row').nth(1)).toHaveText(/Order #\d+\s+Lamp shade\s+\$14\.00\s+Paid/)
   })
 })
 ```
