@@ -127,56 +127,34 @@ test('a real page with a made-up script and a made-up frame of another site', as
 })
 `
 
-/** Each refused case, and the words its refusal must have. */
-const refused: Readonly<Record<string, RegExp>> = {
-  'a page from the server that a made-up page opened': /a document of the page that opened this one, at http:\/\/127\.0\.0\.1:\d+\/opener, which can read the field, shows a made-up response/,
-  'a page from the server opened by a page with a made-up frame of its own site': /a document of the page that opened this one, at http:\/\/127\.0\.0\.1:\d+\/widget, which can read the field, shows a made-up response/,
-  "a made-up frame of the page's own site beside a real field": /a frame of the page at http:\/\/127\.0\.0\.1:\d+\/widget, which can read the field, shows a made-up response/,
-  'a field inside a made-up frame': /the frame the field is in shows a made-up response/,
-  'a page a route served, gone back to after the route went': /a made-up response answered http:\/\/127\.0\.0\.1:\d+\/a earlier in this test.* Type the secret in a test that does not make up http:\/\/127\.0\.0\.1:\d+\/a\.$/,
-  "a made-up page the field's page opened": /a page this one opened, at http:\/\/127\.0\.0\.1:\d+\/helper, which can read the field, shows a made-up response/,
-  "a made-up page opened beside the field's page, which can reach it by name": /another page opened from the same pages as this one, at http:\/\/127\.0\.0\.1:\d+\/maker, which can read the field, shows a made-up response/,
+/** Each refused case: which document the refusal names (R1's facts, lane C4), its address's path, and the words it must have. */
+const refused: Readonly<Record<string, { readonly reader: string; readonly path: RegExp; readonly words: RegExp }>> = {
+  'a page from the server that a made-up page opened': { reader: 'opener', path: /\/opener$/, words: /a document of a page that opened this one at http:\/\/127\.0\.0\.1:\d+\/opener shows a made-up response/ },
+  'a page from the server opened by a page with a made-up frame of its own site': { reader: 'opener', path: /\/widget$/, words: /a document of a page that opened this one at http:\/\/127\.0\.0\.1:\d+\/widget shows a made-up response/ },
+  "a made-up frame of the page's own site beside a real field": { reader: 'frame', path: /\/widget$/, words: /a frame of the page at http:\/\/127\.0\.0\.1:\d+\/widget shows a made-up response/ },
+  'a field inside a made-up frame': { reader: 'field', path: /\/[\w-]+$/, words: /the field's own document at http:\/\/127\.0\.0\.1:\d+\/[\w-]+ shows a made-up response/ },
+  'a page a route served, gone back to after the route went': { reader: 'served-before', path: /\/a$/, words: /a made-up response answered http:\/\/127\.0\.0\.1:\d+\/a earlier in this test.*\nType the secret in a test that does not make up http:\/\/127\.0\.0\.1:\d+\/a\.$/ },
+  "a made-up page the field's page opened": { reader: 'popup', path: /\/helper$/, words: /a page this one opened at http:\/\/127\.0\.0\.1:\d+\/helper shows a made-up response/ },
+  "a made-up page opened beside the field's page, which can reach it by name": { reader: 'by-name', path: /\/maker$/, words: /another page opened from the same pages at http:\/\/127\.0\.0\.1:\d+\/maker, which can reach this one by name, shows a made-up response/ },
 }
 
-// Every form a value could be written in, and every run of ten characters of it.
-const wanted: readonly Buffer[] = [
-  value,
-  encodeURIComponent(value),
-  value.replaceAll(' ', '+'),
-  JSON.stringify(value).slice(1, -1),
-  Buffer.from(value).toString('base64'),
-  ...Array.from({ length: value.length - 9 }, (_, index) => value.slice(index, index + 10)),
-].map((form) => Buffer.from(form)).concat([Buffer.from(value, 'utf16le')])
-
-// The files under `folder` that hold the value in any form or part, as paths relative to it.
-function holding(folder: string): string[] {
-  return readdirSync(folder, { recursive: true, encoding: 'utf8' }).filter((path) => {
-    const file = join(folder, path)
-    return statSync(file).isFile() && wanted.some((form) => readFileSync(file).includes(form))
-  })
-}
-
-function targetOf(engine: WebEngine, baseUrl: string): string {
-  return engine === 'chromium' ? `chrome({ baseUrl: ${JSON.stringify(baseUrl)} })` : `{ browser: '${engine}', baseUrl: ${JSON.stringify(baseUrl)} }`
-}
-
-async function madeUpRun(t: TestContext, engine: WebEngine): Promise<FinishedRun> {
-  const site = await servePages(t, pages)
-  const root = await writeProject(t, {
-    'retest.config.ts': configSource(`{ apps: { web: ${targetOf(engine, site.url)} }, secrets: { password: env('RETEST_MADE_UP_PASSWORD') } }`),
-    'tests/made-up.retest.ts': tests,
-  })
-  return runProject(t, root, { reporter: 'human', args: ['--no-agent'], env: { RETEST_MADE_UP_PASSWORD: value } })
+// R1's refusal of a made-up document in its form: the rule's line, the facts the driver gave, and what to do.
+function assertMadeUp(failure: { readonly message: string; readonly details?: Record<string, unknown> } | undefined, reader: string, path: RegExp): void {
+  const { rule, check, reader: named, address, inputSent, ...rest } = failure?.details ?? {}
+  assert.deepEqual({ rule, check, reader: named, inputSent, rest }, { rule: 'R1', check: 'made-up-reader', reader, inputSent: false, rest: {} }, failure?.message)
+  assert.match(String(address), /^http:\/\/127\.0\.0\.1:\d+\//, failure?.message)
+  assert.match(String(address), path, failure?.message)
+  assert.match(failure?.message ?? '', /^Refused: R1 secret-stays-out\nCould not fill getByLabel\('Password'\) with \{\{password\}\}: /)
 }
 
 for (const engine of engines) {
   test(`${engine}: a secret is refused where a made-up document can read its field, and typed into a real page a made-up script runs in`, { skip }, async (t) => {
     const run = await madeUpRun(t, engine)
-    for (const [name, words] of Object.entries(refused)) {
+    for (const [name, { reader, path, words }] of Object.entries(refused)) {
       await t.test(name, () => {
         const result = testNamed(run, name)
         assert.equal(result.status, 'failed', `${name}: ${result.failure?.message ?? 'no failure'}`)
-        assert.deepEqual(result.failure?.details, { rule: 'R1', madeUp: true, inputSent: false }, result.failure?.message)
+        assertMadeUp(result.failure, reader, path)
         assert.match(result.failure?.message ?? '', words)
       })
     }
@@ -188,12 +166,12 @@ for (const engine of engines) {
       const result = testNamed(run, 'a popup a made-up page wrote')
       assert.equal(result.status, 'failed', result.failure?.message)
       const message = result.failure?.message ?? ''
-      if (result.failure?.details?.['rule'] === 'R1') {
-        assert.deepEqual(result.failure.details, { rule: 'R1', madeUp: true, inputSent: false }, message)
-        assert.match(message, /the page shows a made-up response|a made-up response answered http:\/\/127\.0\.0\.1:\d+\/opener earlier in this test/)
+      if (result.failure?.details?.['check'] === 'made-up-reader') {
+        assertMadeUp(result.failure, String(result.failure.details['reader']), /\/opener$/)
+        assert.match(message, /the field's own document at http:\/\/127\.0\.0\.1:\d+\/opener shows a made-up response|a made-up response answered http:\/\/127\.0\.0\.1:\d+\/opener earlier in this test/)
       } else {
-        assert.deepEqual(result.failure?.details, { origin: null }, message)
-        assert.match(message, /^Retest did not type the secret "password": the page has not opened a web address yet/)
+        assert.deepEqual(result.failure?.details, { origin: null, rule: 'R1' }, message)
+        assert.match(message, /^Refused: R1 secret-stays-out\nRetest did not type the secret "password": the page has not opened a web address yet/)
       }
       t.diagnostic(`${engine}: the popup a made-up page wrote: ${message}`)
     })

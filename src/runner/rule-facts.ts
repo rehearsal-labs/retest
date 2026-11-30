@@ -47,13 +47,13 @@ function secretFillWords(command: Extract<BrowserCommand, { kind: 'fill' }>, fai
   }
 }
 
-// Which document can read the field, as a sentence names it.
-const readerWords: Readonly<Record<Exclude<MadeUpReaderKind, 'served-before' | 'untold'>, string>> = {
-  field: "the field's own document",
-  frame: 'a frame of the page',
-  opener: 'a document of a page that opened this one',
-  popup: 'a page this one opened',
-  'by-name': 'another page opened from the same pages, which can reach this one by name',
+// Which document can read the field, as a sentence names it, with its address where the sentence puts it.
+const readerWords: Readonly<Record<Exclude<MadeUpReaderKind, 'served-before' | 'untold'>, (at: string) => string>> = {
+  field: (at) => `the field's own document${at}`,
+  frame: (at) => `a frame of the page${at}`,
+  opener: (at) => `a document of a page that opened this one${at}`,
+  popup: (at) => `a page this one opened${at}`,
+  'by-name': (at) => `another page opened from the same pages${at}, which can reach this one by name,`,
 }
 
 function madeUpWords(typed: string, reader: MadeUpReaderKind, address: string | undefined): RuleWords {
@@ -61,10 +61,10 @@ function madeUpWords(typed: string, reader: MadeUpReaderKind, address: string | 
   const elsewhere = "Type the secret on a page the app's own server sent, with no route or HAR answering it in this test."
   if (reader === 'served-before') {
     return {
-      happened: `${typed}: a made-up response answered${at} earlier in this test, and the browser can show it again from its cache, so Retest cannot tell whether a document that can read the field is one. Retest did not type it.`,
+      happened: `${typed}: a made-up response answered ${address ?? 'its address'} earlier in this test, and the browser can show it again from its cache, so Retest cannot tell whether a document that can read the field is one. Retest did not type it.`,
       todo: address === undefined ? 'Type the secret in a test that makes up no page of its site.' : `Type the secret in a test that does not make up ${address}.`,
     }
   }
   if (reader === 'untold') return { happened: `${typed}: Retest saw no answer for the document${at}, which can read the field, so it cannot tell whether a made-up response served it. Retest did not type it.`, todo: elsewhere }
-  return { happened: `${typed}: ${readerWords[reader]}${at} shows a made-up response, and Retest never types a secret where one can read it. Retest did not type it.`, todo: elsewhere }
+  return { happened: `${typed}: ${readerWords[reader](at)} shows a made-up response, and Retest never types a secret where one can read it. Retest did not type it.`, todo: elsewhere }
 }
