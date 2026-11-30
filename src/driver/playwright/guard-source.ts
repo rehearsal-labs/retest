@@ -307,8 +307,11 @@ const guardSource = String.raw`function createGuard(P, reportName) {
     return options
   }
   const state = { armed: null, stray: null, strayCount: 0, erased: 0, sentinel: 'retest-guard-' + idOf() + idOf(), sentinelHeard: false }
+  // The first event another element took is the one a failure names, except that a press another element took names
+  // the press, even after a move it took first: a cover the pointer brought up takes the move on its way, then the press.
   const intercept = (armed, type, target) => {
-    if (armed.intercepted === null) armed.intercepted = make([['event', type], ['by', describe(target)]])
+    const moved = armed.intercepted !== null && has(moves, field(armed.intercepted, 'event'))
+    if (armed.intercepted === null || (moved && !has(moves, type) && armed.action !== 'hover')) armed.intercepted = make([['event', type], ['by', describe(target)]])
   }
   const onTyping = (armed, event, type, target) => {
     if (armed.leaving !== null || armed.decided === 'stopped') {
