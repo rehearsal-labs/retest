@@ -176,7 +176,8 @@ export class PlaywrightRecords implements DiagnosticCollection {
     const place = collectors?.indexOf(this) ?? -1
     if (collectors === undefined || place === -1) return
     collectors.splice(place, 1)
-    if (place === 0) collectors[0]?.#listenToServiceWorkers()
+    const next = collectors[0]
+    if (place === 0 && next !== undefined) next.#listenToServiceWorkers()
   }
 
   // A service worker's own messages and requests reach its context, not the page: only those are taken from there, and
