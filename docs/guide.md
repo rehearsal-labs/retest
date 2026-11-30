@@ -1141,7 +1141,7 @@ On Firefox and WebKit, `dragTo` fails `unsupported`, naming the engine. An agent
 
 ### Matchers
 
-Locator matchers look again until they pass or the assertion budget runs out. They never repeat an action. Await them. The page tells Retest when its document changes, so a look follows a change as soon as 50 ms have passed since the previous look; without a change, looks come 50, 100 and 250 ms apart, then every 500 ms.
+Locator matchers look again until they pass or the assertion budget runs out. They never repeat an action. Await them. Retest's own process makes each check: the test file's process sends the matcher and its time, and Retest's process looks, judges each look, looks again and writes the result. The page tells Retest when its document changes, so a look follows a change as soon as 50 ms have passed since the previous look; without a change, looks come 50, 100 and 250 ms apart, then every 500 ms.
 
 - `toBeVisible()`: exactly one match, and it is visible.
 - `toBeHidden()`: nothing matches, or nothing that matches is visible.
@@ -2526,9 +2526,11 @@ A test that reproduces a defect fails like any other, and exits 1. On Chrome, a 
 
 ### What a pass rests on
 
-Every time the parent answers the test file's process with what the page showed, it writes an `observation` event first. Each look has an id, `o1`, `o2` and so on, counted within the attempt. A look at the page itself, for `url()`, `title()`, `toHaveURL` and `toHaveTitle`, takes an id from the same count and writes no event, so the ids of the `observation` events can skip one. An assertion at a locator that looked 13 times writes 13 events. `observed` holds what the process received, redacted, so page text that holds a secret reads `{{name}}` there.
+Retest's own process, the parent, makes every check of the page. The test file's process sends one check: the matcher, its arguments, the element and the time. The parent looks, judges each look with the check's rule, looks again until the check passes or its time runs out, writes the assertion as its own, with the origin `parent`, and tells the test file's process only whether the check passed and, if not, its failure.
 
-A locator assertion names the look its verdict rested on, its last, in `observationId`, and sends back the session that served it. Ids start again at `o1` in every attempt, so the parent refuses an assertion whose session is not the one that served its look, as when a process names a look from an earlier attempt. The parent then judges each passed locator assertion again, on that look, with the same rule. It writes the matcher, the expected value, the comparison, the actual value and the page address from its own records, never from what the test file's process sent.
+Every time the parent looks at the page for a check, or answers the test file's process with what the page showed, it writes an `observation` event first. Each look has an id, `o1`, `o2` and so on, counted within the attempt. A look at the page itself, for `url()`, `title()`, `toHaveURL` and `toHaveTitle`, takes an id from the same count and writes no event, so the ids of the `observation` events can skip one. An assertion at a locator that looked 13 times writes 13 events. `observed` holds what the process received, redacted, so page text that holds a secret reads `{{name}}` there.
+
+A locator assertion names the look its verdict rested on, its last, in `observationId`, with the session that served it. A test file's process can still send an assertion it made on looks it asked for itself, as Retest's own did before 0.6.0. Ids start again at `o1` in every attempt, so the parent refuses such an assertion whose session is not the one that served its look, as when a process names a look from an earlier attempt. The parent judges each passed locator assertion again, on that look, with the same rule. It writes the matcher, the expected value, the comparison, the actual value and the page address from its own records, never from what the test file's process sent.
 
 `assertion.passed` says who judged it, in `judgedBy`:
 
