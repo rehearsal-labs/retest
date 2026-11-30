@@ -2,6 +2,7 @@ import type { NativeLook } from '../native/assertions.ts'
 import { textCheckNote, unsupportedCheck } from '../native/assertions.ts'
 import { describeElement } from '../native/locators.ts'
 import { checkRecordProblem, isLayoutCheck, isPageCheck, isScreenshotCheck, locatorCheck } from '../protocol/locator-checks.ts'
+import { lookFactsRefusal } from './check-facts.ts'
 import { NativePageAdapter } from './native-pool.ts'
 import type { BrowserCommand, InputGuardFacts, OwnedPage, PageNavigation, ResolvedInputFiles } from '../browser/contract.ts'
 import type { EvaluationRequests } from '../evaluation/attempt.ts'
@@ -899,6 +900,13 @@ export class RunningTest {
     if (this.#deadline?.reached === true) this.#runOutOfTime()
     const refusal = this.#report === undefined ? this.#revocation : failure('usage', 'No test is running, so Retest checked nothing.')
     if (refusal !== undefined) return this.#answerCheck(id, { ok: false, failure: withLocation(refusal, location) })
+    // Lane D2: a check whose look needs a fact this page does not read is refused by name before any look (C-049).
+    const unread = lookFactsRefusal(check, locator, (this.#options.pages.get(app) ?? this.#popupPages.get(app))?.capabilities)
+    if (unread !== undefined) {
+      const refused = withLocation(unread, location)
+      this.#observed.push(refused)
+      return this.#answerCheck(id, { ok: false, failure: refused })
+    }
     const label = `expect(${locator === undefined ? 'page' : describeLocator(locator)}).${check.matcher}()`
     const running = this.#busyWith(app, true)
     if (running !== undefined) {

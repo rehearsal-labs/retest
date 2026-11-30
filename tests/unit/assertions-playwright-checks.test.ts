@@ -1,0 +1,351 @@
+import type { Observation, ObservedItem } from '../../src/protocol/commands.ts'
+import type { ObservedFacts } from '../../src/protocol/look-facts.ts'
+import type { LocatorCheckRecord, PageCheckRecord } from '../../src/protocol/locator-checks.ts'
+import assert from 'node:assert/strict'
+import { describe, test } from 'node:test'
+import { retestChromiumCapabilities } from '../../src/browser/capabilities.ts'
+import { isNotSupported } from '../../src/driver/capabilities.ts'
+import { expect } from '../../src/index.ts'
+import { webDriverAgentCapabilities } from '../../src/native/capabilities.ts'
+import { locatorCheck, lookFactsFor, pageCheck, patternWithCase } from '../../src/protocol/locator-checks.ts'
+import { noLookFacts } from '../../src/protocol/look-facts.ts'
+import { lookFactsRefusal } from '../../src/runner/check-facts.ts'
+import { Redactor } from '../../src/runner/redactor.ts'
+import { callLoosely } from '../support/api/call-loosely.ts'
+import { inProcessRun } from '../support/api/in-process-run.ts'
+import { observationOf } from '../support/observation.ts'
+
+// Lane D2: how Retest's own process judges Playwright's checks (C-048 to C-050), on looks made up here.
+
+const file = 'tests/unit/assertions-playwright-checks.test.ts'
+const locator = "getByTestId('x')"
+const shown = (...texts: string[]): ObservedItem[] => texts.map((text) => ({ text, visible: true }))
+const none = observationOf([])
+const one = (text = 'x', facts?: ObservedFacts): Observation => ({ ...observationOf(shown(text)), ...(facts === undefined ? {} : { facts }) })
+const two = observationOf(shown('a', 'b'))
+const passes = (record: LocatorCheckRecord, observation: Observation): boolean => locatorCheck(record).passes(observation)
+
+describe('C-048: the options a state matcher takes turn it around, under its own name', () => {
+  test('toBeVisible({ visible: false }) is toBeHidden, and its negation needs the one match to show', () => {
+    const hiddenOne = observationOf([{ text: 'x', visible: false }])
+    const check = locatorCheck({ matcher: 'toBeVisible', visible: false })
+    assert.deepEqual([check.passes(none), check.passes(hiddenOne), check.passes(one()), check.passes(two)], [true, true, false, false])
+    assert.deepEqual([check.matcher, check.expected, check.single], ['toBeVisible', 'hidden', true])
+    const negated = locatorCheck({ matcher: 'toBeVisible', visible: false, not: true })
+    assert.deepEqual([negated.passes(one()), negated.passes(none), negated.matcher], [true, false, 'not.toBeVisible'])
+  })
+
+  test('toBeChecked({ checked: false }), toBeEnabled({ enabled: false }) and toBeAttached({ attached: false })', () => {
+    const unchecked = observationOf(shown('x'), null, { checked: false })
+    const checked = observationOf(shown('x'), null, { checked: true })
+    const notCheckable = observationOf(shown('x'), null, { checked: null })
+    const check = locatorCheck({ matcher: 'toBeChecked', checked: false })
+    assert.deepEqual([check.passes(unchecked), check.passes(checked), check.passes(notCheckable), check.expected], [true, false, false, 'unchecked'])
+    assert.equal(check.mismatch(checked, locator), `${locator} is checked.`)
+    const disabled = observationOf(shown('x'), null, { enabled: false })
+    assert.deepEqual([passes({ matcher: 'toBeEnabled', enabled: false }, disabled), passes({ matcher: 'toBeEnabled', enabled: false }, one())], [true, false])
+    const attached = locatorCheck({ matcher: 'toBeAttached' })
+    assert.deepEqual([attached.passes(one()), attached.passes(none), attached.single], [true, false, true])
+    const detached = locatorCheck({ matcher: 'toBeAttached', attached: false })
+    assert.deepEqual([detached.passes(none), detached.passes(one()), detached.expected], [true, false, 'detached'])
+    assert.equal(detached.mismatch(one(), locator), `${locator} is attached.`)
+    assert.equal(passes({ matcher: 'toBeAttached', not: true }, none), true, 'no element is not attached')
+  })
+
+  test('ignoreCase compares a string in any case, and adds or takes off the i flag of a RegExp', () => {
+    const milk = one('Milk')
+    assert.equal(passes({ matcher: 'toHaveText', text: 'MILK', ignoreCase: true }, milk), true)
+    assert.equal(passes({ matcher: 'toHaveText', text: 'MILK' }, milk), false, 'whole and case-sensitive unless the test says otherwise (R9)')
+    assert.equal(passes({ matcher: 'toContainText', text: 'ILK', ignoreCase: true }, milk), true)
+    assert.equal(passes({ matcher: 'toHaveText', pattern: { pattern: 'milk', flags: '' }, ignoreCase: true }, milk), true)
+    assert.equal(passes({ matcher: 'toHaveText', pattern: { pattern: 'milk', flags: 'i' }, ignoreCase: false }, milk), false)
+    assert.deepEqual(patternWithCase({ pattern: 'a', flags: 'gi' }, false), { pattern: 'a', flags: 'g' })
+    assert.deepEqual(patternWithCase({ pattern: 'a', flags: 'g' }, undefined), { pattern: 'a', flags: 'g' })
+    assert.equal(passes({ matcher: 'toHaveText', texts: ['milk', 'bread'], ignoreCase: true }, observationOf(shown('Milk', 'Bread'))), true)
+    assert.match(locatorCheck({ matcher: 'toContainText', text: 'a', ignoreCase: true }).comparison ?? '', /^any part of the text, in any case,/)
+  })
+
+  test("a list in toContainText passes when each text is in a later match than the one before, as Playwright's", () => {
+    const items = observationOf(shown('Milk', 'Bread', 'Eggs'))
+    assert.equal(passes({ matcher: 'toContainText', texts: ['Milk', 'Eggs'] }, items), true)
+    assert.equal(passes({ matcher: 'toContainText', texts: ['il', { pattern: '^Br', flags: '' }] }, items), true)
+    assert.equal(passes({ matcher: 'toContainText', texts: ['Eggs', 'Milk'] }, items), false, 'in order')
+    assert.equal(passes({ matcher: 'toContainText', texts: ['Milk', 'Milk'] }, items), false, 'each in a match of its own')
+    assert.equal(passes({ matcher: 'toContainText', texts: [] }, none), true)
+    assert.equal(passes({ matcher: 'toContainText', texts: ['Eggs', 'Milk'], not: true }, items), true)
+    assert.equal(passes({ matcher: 'toContainText', texts: ['Milk'], not: true }, none), true)
+    const many = observationOf(Array.from({ length: 101 }, (_, index) => ({ text: `item ${index}`, visible: true })))
+    assert.equal(passes({ matcher: 'toContainText', texts: ['item 3'] }, many), true, 'found among what Retest read')
+    assert.equal(passes({ matcher: 'toContainText', texts: ['item 300'], not: true }, many), false, 'Retest cannot tell what the rest hold')
+    assert.match(locatorCheck({ matcher: 'toContainText', texts: ['Eggs', 'Milk'] }).mismatch(items, locator), /expected them to hold \["Eggs","Milk"\] in order\./)
+  })
+
+  test('toHaveURL takes ignoreCase and a URLPattern, judged on the whole address', () => {
+    const look = { url: 'http://127.0.0.1:4173/Tasks/7?open=1', title: 'Tasks', baseUrl: 'http://127.0.0.1:4173/' }
+    const judge = (record: PageCheckRecord): boolean => pageCheck(record).passes(look)
+    assert.equal(judge({ matcher: 'toHaveURL', url: '/tasks/7?open=1', ignoreCase: true }), true)
+    assert.equal(judge({ matcher: 'toHaveURL', url: '/tasks/7?open=1' }), false)
+    const parts = { protocol: '*', username: '*', password: '*', hostname: '*', port: '*', pathname: '/Tasks/:id', search: '*', hash: '*' }
+    assert.equal(judge({ matcher: 'toHaveURL', urlPattern: parts }), true)
+    assert.equal(judge({ matcher: 'toHaveURL', urlPattern: { ...parts, pathname: '/projects/:id' } }), false)
+    assert.equal(pageCheck({ matcher: 'toHaveURL', urlPattern: parts }).expected, "new URLPattern({ pathname: '/Tasks/:id' })")
+  })
+})
+
+describe('C-049: matchers that read one more fact of the element', () => {
+  test('each asks its look for the fact it needs, and nothing more', () => {
+    assert.deepEqual(lookFactsFor({ matcher: 'toHaveAttribute', name: 'href' }), { attribute: 'href' })
+    assert.deepEqual(lookFactsFor({ matcher: 'toHaveCSS', name: 'color', value: 'red' }), { css: 'color' })
+    assert.deepEqual(lookFactsFor({ matcher: 'toHaveClass', texts: ['a'] }), { classes: true })
+    assert.deepEqual(lookFactsFor({ matcher: 'toBeInViewport' }), { viewport: true })
+    assert.equal(lookFactsFor({ matcher: 'toBeVisible' }), undefined)
+    assert.equal(lookFactsFor({ matcher: 'toBeAttached' }), undefined, 'the count is enough')
+    assert.equal(noLookFacts({}), true)
+  })
+
+  test('toBeEditable passes on an editable element, says why another is not, and an element that is neither passes neither way', () => {
+    const check = locatorCheck({ matcher: 'toBeEditable' })
+    assert.equal(check.passes(one('x', { editable: 'editable' })), true)
+    assert.equal(check.mismatch(one('x', { editable: 'read-only' }), locator), `${locator} is read only.`)
+    assert.equal(check.mismatch(one('x', { editable: 'disabled' }), locator), `${locator} is disabled.`)
+    const neither = one('x', { editable: null })
+    assert.deepEqual([check.passes(neither), locatorCheck({ matcher: 'toBeEditable', not: true }).passes(neither)], [false, false])
+    assert.equal(passes({ matcher: 'toBeEditable', editable: false }, one('x', { editable: 'read-only' })), true)
+  })
+
+  test('toBeEmpty, toBeFocused and toBeInViewport read their facts, and a look that read none passes neither way', () => {
+    assert.equal(passes({ matcher: 'toBeEmpty' }, one('', { empty: true })), true)
+    assert.equal(passes({ matcher: 'toBeEmpty', not: true }, one('x', { empty: false })), true)
+    assert.equal(passes({ matcher: 'toBeFocused' }, one('x', { focused: true })), true)
+    assert.equal(locatorCheck({ matcher: 'toBeFocused' }).mismatch(one('x', { focused: false }), locator), `${locator} does not hold the focus.`)
+    assert.equal(passes({ matcher: 'toBeInViewport' }, one('x', { viewportRatio: 0.01 })), true)
+    assert.equal(passes({ matcher: 'toBeInViewport', ratio: 0.5 }, one('x', { viewportRatio: 0.5 })), true)
+    assert.equal(passes({ matcher: 'toBeInViewport', ratio: 0.5 }, one('x', { viewportRatio: 0.49 })), false)
+    assert.equal(passes({ matcher: 'toBeInViewport' }, one('x', { viewportRatio: 0 })), false, 'no part shown is not in the viewport')
+    assert.equal(passes({ matcher: 'toBeInViewport', not: true }, none), true, 'no element is not in the viewport')
+    for (const matcher of ['toBeEmpty', 'toBeFocused', 'toBeInViewport'] as const) {
+      const unread = one('x')
+      assert.deepEqual([passes({ matcher }, unread), passes({ matcher, not: true }, unread)], [false, false], matcher)
+      assert.match(locatorCheck({ matcher }).mismatch(unread, locator), /^Retest's look did not read the /, matcher)
+    }
+  })
+
+  test("toHaveAttribute: present, a value whole and exact, a RegExp, any case; an attribute it lacks fails, and its negation passes", () => {
+    const docs = one('Docs', { attribute: '/docs' })
+    assert.equal(passes({ matcher: 'toHaveAttribute', name: 'href' }, docs), true)
+    assert.equal(passes({ matcher: 'toHaveAttribute', name: 'href' }, one('x', { attribute: null })), false)
+    assert.equal(passes({ matcher: 'toHaveAttribute', name: 'href', value: '/docs' }, docs), true)
+    assert.equal(passes({ matcher: 'toHaveAttribute', name: 'href', value: ' /docs' }, docs), false, 'nothing is trimmed')
+    assert.equal(passes({ matcher: 'toHaveAttribute', name: 'href', value: '/DOCS', ignoreCase: true }, docs), true)
+    assert.equal(passes({ matcher: 'toHaveAttribute', name: 'href', pattern: { pattern: '^/do', flags: '' } }, docs), true)
+    const lacking = one('x', { attribute: null })
+    assert.equal(passes({ matcher: 'toHaveAttribute', name: 'rel', value: 'noopener', not: true }, lacking), true)
+    assert.equal(locatorCheck({ matcher: 'toHaveAttribute', name: 'rel', value: 'noopener' }).mismatch(lacking, locator), `${locator} has no attribute "rel".`)
+  })
+
+  test("a password field's value attribute is withheld: its presence is known, and no value check passes either way (R1)", () => {
+    const password = one('', { withheld: 'password' })
+    assert.equal(passes({ matcher: 'toHaveAttribute', name: 'value' }, password), true)
+    assert.equal(passes({ matcher: 'toHaveAttribute', name: 'value', value: 'hunter2' }, password), false)
+    assert.equal(passes({ matcher: 'toHaveAttribute', name: 'value', value: 'hunter2', not: true }, password), false)
+    assert.equal(locatorCheck({ matcher: 'toHaveAttribute', name: 'value', value: 'x' }).mismatch(password, locator), 'Retest does not read the value attribute of a password field, since a page can keep what was typed there (R1).')
+  })
+
+  test('toHaveClass, toHaveCSS and toHaveId compare whole and exact, or with a RegExp', () => {
+    assert.equal(passes({ matcher: 'toHaveClass', value: 'title big' }, one('x', { classes: ['title big'] })), true)
+    assert.equal(passes({ matcher: 'toHaveClass', value: 'big' }, one('x', { classes: ['title big'] })), false)
+    assert.equal(passes({ matcher: 'toHaveClass', pattern: { pattern: '\\bbig\\b', flags: '' } }, one('x', { classes: ['title big'] })), true)
+    const list = { ...observationOf(shown('a', 'b')), facts: { classes: ['item first', 'item'] } }
+    assert.equal(passes({ matcher: 'toHaveClass', texts: ['item first', 'item'] }, list), true)
+    assert.equal(passes({ matcher: 'toHaveClass', texts: ['item'] }, list), false)
+    assert.equal(passes({ matcher: 'toHaveClass', texts: ['item', 'item'], not: true }, list), true)
+    assert.equal(passes({ matcher: 'toHaveCSS', name: 'color', value: 'rgb(185, 28, 28)' }, one('x', { css: 'rgb(185, 28, 28)' })), true)
+    assert.equal(passes({ matcher: 'toHaveId', value: 'heading' }, one('x', { id: 'heading' })), true)
+    assert.equal(passes({ matcher: 'toHaveId', pattern: { pattern: '.', flags: '' }, not: true }, one('x', { id: '' })), true)
+    assert.equal(
+      locatorCheck({ matcher: 'toHaveCSS', name: 'color', value: 'red' }).mismatch(one('x', { css: 'blue' }), locator),
+      `${locator} has CSS color "blue", expected "red". Compared the whole CSS color, exactly.`,
+    )
+  })
+
+  test('a page that does not read these facts refuses such a check by name, and a native app names why', () => {
+    const title = { by: 'testId', value: 'title' } as const
+    const refused = lookFactsRefusal({ matcher: 'toBeFocused' }, title, retestChromiumCapabilities)
+    assert.deepEqual(refused, {
+      class: 'unsupported',
+      message: "expect(getByTestId('title')).toBeFocused() runs on the Playwright driver, and this page runs on Retest's own driver. Run the test with RETEST_DRIVER=playwright.",
+      details: { matcher: 'toBeFocused', driver: 'retest' },
+    })
+    assert.equal(isNotSupported(refused ?? { class: 'unsupported', message: '' }), false, 'not the one error of an undeclared capability')
+    assert.equal(lookFactsRefusal({ matcher: 'toBeFocused' }, title, { driver: 'playwright', who: 'The Playwright driver on Firefox' }), undefined)
+    assert.equal(lookFactsRefusal({ matcher: 'toBeVisible' }, title, retestChromiumCapabilities), undefined, 'a check every look serves')
+    assert.equal(
+      lookFactsRefusal({ matcher: 'toHaveCSS', name: 'color', value: 'red' }, title, webDriverAgentCapabilities)?.message,
+      "expect(getByTestId('title')).toHaveCSS() reads a state of a web page's element, and Retest's iOS simulator driver reads no such state of a native app's elements.",
+    )
+  })
+
+  test("the facts' text is redacted as a look's text is", () => {
+    const redactor = new Redactor()
+    redactor.learn('password', 'hunter2')
+    const facts = redactor.redactObservation(one('x', { attribute: 'a hunter2', css: 'hunter2', id: 'hunter2', classes: ['hunter2 b'] })).facts
+    assert.deepEqual(facts, { attribute: 'a {{password}}', css: '{{password}}', id: '{{password}}', classes: ['{{password}} b'] })
+  })
+})
+
+describe('C-048, C-049: the matchers send what Retest judges, and refuse what stays out by name', () => {
+  test('each option and matcher reaches the check as its record', async () => {
+    const { runPage, messages } = inProcessRun(file, () => ({ ok: true, kind: 'observe', observation: observationOf(shown('x')) }))
+    await runPage(async ({ page }) => {
+      const x = page.getByTestId('x')
+      for (const send of [
+        () => expect(x).toBeVisible({ visible: false, timeout: 50 }),
+        () => expect(x).toHaveText('X', { ignoreCase: true, timeout: 50 }),
+        () => expect(x).toContainText(['x'], { timeout: 50 }),
+        () => expect(x).toHaveAttribute('href', '/docs', { timeout: 50 }),
+        () => expect(x).toHaveAttribute('href', { timeout: 50 }),
+        () => expect(x).toBeInViewport({ ratio: 0.5, timeout: 50 }),
+        () => expect(x).toHaveClass(['a', /b/], { timeout: 50 }),
+        () => expect(page).toHaveURL(new URLPattern({ pathname: '/tasks' }), { timeout: 50 }),
+      ]) {
+        await send().catch(() => undefined)
+      }
+    })
+    const checks = messages.flatMap((message) => (message.type === 'check' ? [message.check] : []))
+    assert.deepEqual(checks.slice(0, 7), [
+      { matcher: 'toBeVisible', visible: false },
+      { matcher: 'toHaveText', text: 'X', ignoreCase: true },
+      { matcher: 'toContainText', texts: ['x'] },
+      { matcher: 'toHaveAttribute', name: 'href', value: '/docs' },
+      { matcher: 'toHaveAttribute', name: 'href' },
+      { matcher: 'toBeInViewport', ratio: 0.5 },
+      { matcher: 'toHaveClass', texts: ['a', { pattern: 'b', flags: '' }] },
+    ])
+    assert.equal(checks[7]?.matcher, 'toHaveURL')
+  })
+
+  const refusals: [string, (x: unknown) => unknown, string, string][] = [
+    ['toHaveRole', (x) => callLoosely(x, 'toHaveRole', ['heading']), 'unsupported', 'toHaveRole is not in Retest. Find the element by its role with getByRole(). Raw Playwright access has it.'],
+    ['useInnerText', (x) => callLoosely(x, 'toHaveText', ['a', { useInnerText: true }]), 'unsupported', 'toHaveText(…, { useInnerText }) is not in Retest. Raw Playwright access has it.'],
+    ['indeterminate', (x) => callLoosely(x, 'toBeChecked', [{ indeterminate: true }]), 'unsupported', 'toBeChecked(…, { indeterminate }) is not in Retest. Raw Playwright access has it.'],
+    ['pseudo', (x) => callLoosely(x, 'toHaveCSS', ['color', 'red', { pseudo: 'before' }]), 'unsupported', 'toHaveCSS(…, { pseudo }) is not in Retest. Raw Playwright access has it.'],
+    ['a ratio past 1', (x) => callLoosely(x, 'toBeInViewport', [{ ratio: 2 }]), 'usage', 'The ratio option of toBeInViewport() must be a number from 0 to 1, received 2.'],
+    ['a visible that is not true or false', (x) => callLoosely(x, 'toBeVisible', [{ visible: 'no' }]), 'usage', "The visible option of toBeVisible() must be true or false, received 'no'."],
+  ]
+  for (const [what, call, failureClass, message] of refusals) {
+    test(`${what} fails by name and looks at nothing`, async () => {
+      const { runPage, commands } = inProcessRun(file, () => undefined)
+      const verdict = await runPage(({ page }) => call(expect(page.getByTestId('x'))))
+      assert.equal(verdict.failure?.class, failureClass)
+      assert.equal(verdict.failure?.message, message)
+      assert.deepEqual(commands, [])
+    })
+  }
+
+  test('toHaveURL with a function is refused under R6, and looks at nothing', async () => {
+    const { runPage, commands } = inProcessRun(file, () => undefined)
+    const verdict = await runPage(({ page }) => callLoosely(expect(page), 'toHaveURL', [() => true]))
+    assert.equal(verdict.failure?.class, 'usage')
+    assert.equal(verdict.failure?.details?.['rule'], 'R6')
+    assert.match(verdict.failure?.message ?? '', /^toHaveURL\(\) takes no function\. Only Retest's own process judges the page/)
+    assert.deepEqual(commands, [])
+  })
+})
+
+describe('C-050: the value matchers Playwright Test has', () => {
+  test('each passes on what it names, negated too, and is written as the test wrote it', async () => {
+    const { runPage, events } = inProcessRun(file, () => undefined)
+    class Task {
+      readonly title: string
+      constructor(title: string) {
+        this.title = title
+      }
+    }
+    const verdict = await runPage(() => {
+      expect(new Task('a')).toStrictEqual(new Task('a'))
+      callLoosely(expect({ a: 1 }).not, 'toStrictEqual', [{ a: 1, b: undefined }])
+      expect({ a: 1 }).toEqual({ a: 1 })
+      expect([{ a: 1 }]).toContainEqual({ a: 1 })
+      expect(new Set(['x'])).toContain('x')
+      expect({ a: { b: [1, 2] }, c: 3 }).toMatchObject({ a: { b: [1, 2] } })
+      expect({ a: { b: [1, 2] } }).toHaveProperty('a.b[1]', 2)
+      expect({ a: { b: [1, 2] } }).toHaveProperty(['a', 'b', 0])
+      expect({ a: undefined }).toHaveProperty('a')
+      expect('abc').toHaveLength(3)
+      expect('Saved 3 tasks').toMatch('3 tasks')
+      expect(0).toBeFalsy()
+      expect('x').toBeTruthy()
+      expect(null).toBeNull()
+      expect(undefined).toBeUndefined()
+      expect(null).toBeDefined()
+      expect(Number.NaN).toBeNaN()
+      expect(2).toBeGreaterThan(1)
+      expect(2).toBeLessThanOrEqual(2)
+      expect(10n).toBeGreaterThanOrEqual(10n)
+      expect(0.1 + 0.2).toBeCloseTo(0.3, 5)
+      expect(Infinity).toBeCloseTo(Infinity)
+      expect([]).toBeInstanceOf(Array)
+      expect(() => {
+        throw new RangeError('out of range')
+      }).toThrow(/range/)
+      expect(() => undefined).not.toThrow()
+      expect(() => {
+        throw new Error('closed')
+      }).toThrowError(new Error('closed'))
+      expect(1).not.toBe(2)
+      expect('a').not.toBeNull()
+    })
+    assert.equal(verdict.status, 'passed', verdict.failure?.message)
+    const matchers = events().flatMap((event) => (event.type === 'assertion.passed' ? [event.matcher] : []))
+    assert.ok(matchers.includes('not.toStrictEqual'))
+    assert.ok(matchers.includes('not.toThrow'))
+    assert.ok(matchers.includes('toBeCloseTo'))
+  })
+
+  const failures: [string, () => unknown, string][] = [
+    ['toStrictEqual on another class', () => callLoosely(expect(new Date(0)), 'toStrictEqual', [{}]), 'Expected {}, received 1970-01-01T00:00:00.000Z.'],
+    ['toStrictEqual with a key set to undefined', () => callLoosely(expect({ a: 1, b: undefined }), 'toStrictEqual', [{ a: 1 }]), 'Expected { a: 1 }, received { a: 1, b: undefined }. They differ at b.'],
+    ['toHaveLength', () => expect([1]).toHaveLength(2), 'Expected length 2, received 1 on [ 1 ].'],
+    ['toBeCloseTo', () => expect(0.1).toBeCloseTo(0.2), 'Expected a number close to 0.2, to 2 decimal places, received 0.1.'],
+    ['toThrow on a function that returns', () => expect(() => 1).toThrow(), 'Expected the function to throw an error, and it returned.'],
+    ['not.toThrow on a function that throws', () => expect(() => JSON.parse('{')).not.toThrow(SyntaxError), 'Expected the function not to throw an instance of SyntaxError, and it threw'],
+    ['not.toBe', () => expect(2).not.toBe(2), 'Expected not 2, received 2. toBe compares with Object.is.'],
+    ['toMatchObject', () => expect({ a: 1 }).toMatchObject({ a: 2 }), 'Expected { a: 1 } to match { a: 2 }. They differ at a.'],
+  ]
+  for (const [what, body, message] of failures) {
+    test(`${what} fails as check_failed with what was expected and received`, async () => {
+      const verdict = await inProcessRun(file, () => undefined).runPage(body)
+      assert.equal(verdict.failure?.class, 'check_failed', what)
+      assert.ok((verdict.failure?.message ?? '').startsWith(message), `${what}: ${verdict.failure?.message}`)
+    })
+  }
+
+  const misuses: [string, () => unknown, string][] = [
+    ['toBeGreaterThan on text', () => callLoosely(expect('3').not, 'toBeGreaterThan', [2]), 'toBeGreaterThan compares numbers, received '],
+    ['toHaveLength on a number', () => callLoosely(expect(3), 'toHaveLength', [1]), 'toHaveLength reads a length, and 3 has no numeric length.'],
+    ['toThrow on a value', () => callLoosely(expect(3), 'toThrow', []), 'toThrow() calls a function, received 3.'],
+    ['resolves', () => Reflect.get(expect(3), 'resolves'), 'expect().resolves is not in Retest: a value matcher checks a value, never a promise (R2).'],
+  ]
+  for (const [what, body, message] of misuses) {
+    test(`${what} is a usage failure`, async () => {
+      const verdict = await inProcessRun(file, () => undefined).runPage(body)
+      assert.equal(verdict.failure?.class, 'usage', what)
+      assert.ok((verdict.failure?.message ?? '').startsWith(message), `${what}: ${verdict.failure?.message}`)
+    })
+  }
+
+  test('toThrow on a function that returns a promise fails under R2, and the promise ends quietly', async () => {
+    const verdict = await inProcessRun(file, () => undefined).runPage(() => callLoosely(expect(async () => Promise.reject(new Error('later'))), 'toThrow', []))
+    assert.equal(verdict.failure?.class, 'usage')
+    assert.equal(verdict.failure?.details?.['rule'], 'R2')
+  })
+
+  test('expect.poll keeps its four matchers: the rest and .not are refused by name', async () => {
+    const run = inProcessRun(file, () => undefined)
+    const verdict = await run.runPage(() => callLoosely(expect.poll(() => 3), 'toBeTruthy', []))
+    assert.equal(verdict.failure?.class, 'unsupported')
+    assert.equal(verdict.failure?.message, 'expect.poll().toBeTruthy() is not in Retest, which polls with toBe, toEqual, toContain and toMatch. Raw Playwright access has it.')
+    const negated = await inProcessRun(file, () => undefined).runPage(() => Reflect.get(expect.poll(() => 3), 'not'))
+    assert.equal(negated.failure?.class, 'unsupported')
+  })
+})

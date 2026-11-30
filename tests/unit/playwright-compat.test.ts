@@ -140,21 +140,35 @@ describe("a page under Retest's Playwright compatibility", () => {
 })
 
 describe("expect under Retest's Playwright compatibility", () => {
-  check('an option other than timeout, .not on a value and a matcher Retest does not have each fail by name', async () => {
+  check('an option Retest leaves out and a matcher Retest does not have each fail by name, and .not on a value is taken', async () => {
     const options = await failureOf((page) => {
       const matchers = playwrightExpect(guard(page, 'page').getByTestId('saved-task'))
-      return Reflect.apply(Reflect.get(matchers, 'toHaveText'), matchers, ['Saved', { ignoreCase: true }])
+      return Reflect.apply(Reflect.get(matchers, 'toHaveText'), matchers, ['Saved', { useInnerText: true }])
     })
-    assert.equal(options, notYet('expect().toHaveText(…, { ignoreCase })'))
-    assert.equal(await failureOf(() => Reflect.get(playwrightExpect(3), 'not')), notYet('expect(value).not'))
+    assert.equal(options, 'toHaveText(…, { useInnerText }) is not in Retest. Raw Playwright access has it.')
     assert.equal(
-      await failureOf((page) => Reflect.get(playwrightExpect(guard(page, 'page').getByTestId('saved-task')), 'toHaveAttribute')),
-      notYet('expect().toHaveAttribute'),
+      await failureOf((page) => callLoosely(playwrightExpect(guard(page, 'page').getByTestId('saved-task')), 'toHaveRole', ['heading'])),
+      'toHaveRole is not in Retest. Find the element by its role with getByRole(). Raw Playwright access has it.',
     )
-    assert.equal(
-      await failureOf((page) => callLoosely(playwrightExpect(guard(page, 'page').getByTestId('saved-task')), 'toContainText', [['Sav']])),
-      notYet('expect().toContainText([…])'),
-    )
+    assert.equal(await failureOf((page) => Reflect.get(playwrightExpect(guard(page, 'page').getByTestId('saved-task')), 'toBeOK')), notYet('expect().toBeOK'))
+    assert.equal(await failureOf(() => playwrightExpect(3).not.toBe(4)), undefined)
+  })
+
+  check('ignoreCase, a list in toContainText and toHaveAttribute reach Retest as Playwright writes them', async () => {
+    const { runPage, messages } = inProcessRun(file, saved)
+    const verdict = await runPage(async ({ page }) => {
+      const task = playwrightExpect(guard(page, 'page').getByTestId('saved-task'))
+      await task.toHaveText('SAVED', { ignoreCase: true, timeout: 200 }).catch(() => undefined)
+      await task.toContainText(['Sav'], { timeout: 200 }).catch(() => undefined)
+      await task.toHaveAttribute('href', { timeout: 200 }).catch(() => undefined)
+    })
+    assert.equal(verdict.status === 'passed' || verdict.status === 'failed', true)
+    const sent = messages.flatMap((message) => (message.type === 'check' ? [message.check] : []))
+    assert.deepEqual(sent, [
+      { matcher: 'toHaveText', text: 'SAVED', ignoreCase: true },
+      { matcher: 'toContainText', texts: ['Sav'] },
+      { matcher: 'toHaveAttribute', name: 'href' },
+    ])
   })
 
   check('a locator and a page take the matchers this release added, .not and a timeout, as an unchanged file writes them', async () => {

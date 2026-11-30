@@ -9,13 +9,16 @@ export type ValueAssertion = {
   scope: Scope
   check: ValueCheck
   actual: unknown
+  /** What the assertion records as received, when it is not `actual` itself, as the error a function threw. */
+  shownActual?: unknown
   location: SourceLocation | undefined
   /** From `expect.soft`: a value that does not pass is recorded, and the test goes on. */
   soft: boolean
 }
 
 /** Checks a value at once, reports it, and throws when it does not pass, unless the assertion is soft. */
-export function assertValue({ scope, check, actual, location, soft }: ValueAssertion): void {
+export function assertValue({ scope, check, actual, location, soft, ...rest }: ValueAssertion): void {
+  const shown = 'shownActual' in rest ? rest.shownActual : actual
   const { run, stepId } = scope
   const fields = {
     testId: run.testId,
@@ -23,7 +26,7 @@ export function assertValue({ scope, check, actual, location, soft }: ValueAsser
     ...(stepId === undefined ? {} : { stepId }),
     matcher: check.matcher,
     expected: truncateText(check.expected),
-    actual: truncateText(formatValue(actual)),
+    actual: truncateText(formatValue(shown)),
     comparison: check.comparison,
     attempts: 1,
     durationMs: 0,
