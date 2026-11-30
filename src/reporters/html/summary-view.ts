@@ -9,7 +9,7 @@ import { countEvaluations } from '../../evaluation/report.ts'
 import { describeFileProblem, runFailureToShow } from '../failure-card.ts'
 import { countParts, describeBaselinesWritten, describeNarrowed, failureLabel, formatDetail, formatDuration, runNotes, testTitle } from '../format.ts'
 import { countHostChecks } from '../host-checks.ts'
-import { describeBrowser, describeNative, targetSummaries, variantLabel } from '../targets.ts'
+import { describeBrowser, describeNative, describeNotEnforced, targetSummaries, unenforcedTargets, variantLabel } from '../targets.ts'
 import { countWarned, warnedTestsNote } from '../../protocol/warnings.ts'
 import { codeFrameView, failureView } from './failure-view.ts'
 import { evidenceLabel } from './evidence-status.ts'
@@ -122,7 +122,8 @@ function noticesView(context: ReportContext): Markup {
   const baselines = result.baselinesWritten === undefined ? undefined : html`<div class="notice notice-error words">Screenshot baselines: ${describeBaselinesWritten(result.baselinesWritten)}, so their checks compared nothing.</div>`
   const warned = countWarned(result.files.flatMap((file) => file.tests))
   const warnedNotice = warned === 0 ? undefined : html`<div class="notice notice-error"><a href="#warnings">${warned === 1 ? '1 test passed with a warning.' : `${warned} tests passed with a warning.`}</a> ${warnedTestsNote}</div>`
-  return html`${read}${failed}${warnedNotice}${stopped}${incomplete}${narrowed}${baselines}`
+  const unenforced = unenforcedTargets(result).map(({ target, parts }) => html`<div class="notice notice-error words"><p>Not enforced on ${target}</p>${parts.map((part) => html`<p class="small">${describeNotEnforced(part)}</p>`)}</div>`)
+  return html`${read}${failed}${warnedNotice}${unenforced}${stopped}${incomplete}${narrowed}${baselines}`
 }
 
 /**

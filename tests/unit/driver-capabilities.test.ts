@@ -9,7 +9,6 @@ import {
   capabilityNames,
   commandCapabilities,
   declareDriver,
-  describeUnenforced,
   isCapability,
   isNotSupported,
   notSupported,
@@ -168,15 +167,27 @@ test('the native drivers declare taps or clicks, alerts and the keyboard where e
   }
 })
 
-test('the parts of R7 and R8 a driver cannot enforce are named by the capability each stands on', () => {
-  assert.deepEqual(unenforcedRuleParts(playwrightOnFirefox), [])
-  assert.deepEqual(unenforcedRuleParts(retestFirefoxCapabilities).map((part) => part.capability), ['dialogs', 'popupBlocker'])
-  assert.deepEqual(unenforcedRuleParts(nativeCapabilities('android', true)).map((part) => part.capability), ['dialogs', 'filePicker', 'popupBlocker', 'keyGuard'])
+test('the parts of R7 and R8 a driver cannot enforce are named by the rule, the part and the capability each stands on', () => {
+  for (const engine of ['chromium', 'firefox', 'webkit'] as const) assert.deepEqual(unenforcedRuleParts(playwrightCapabilities(engine, 'linux')), [], engine)
+  assert.deepEqual(unenforcedRuleParts(retestChromiumCapabilities), [])
+  // Retest's own Firefox and WebKit drivers fail the action on a dialog in their own code, and block no window.
+  for (const declared of [retestFirefoxCapabilities, retestWebKitCapabilities]) {
+    assert.deepEqual(unenforcedRuleParts(declared), [{ rule: 'R8', part: 'window', capability: 'popupBlocker' }], declared.who)
+  }
   // R8's window part does not apply to an Electron app (DECISIONS.md D104).
   assert.deepEqual(unenforcedRuleParts(playwrightElectronCapabilities), [])
-  const [first] = unenforcedRuleParts(nativeCapabilities('android', true))
-  assert.ok(first !== undefined)
-  assert.equal(describeUnenforced(first, nativeCapabilities('android', true)), 'R8 nothing-unasked is not enforced by agent-device on Android: a dialog nobody waited for fails the action.')
+  assert.deepEqual(unenforcedRuleParts(retestElectronCapabilities), [])
+  // A native app's dialog part stands on its alerts: agent-device has none, and the others answer them.
+  for (const platform of ['android', 'ios-simulator'] as const) {
+    assert.deepEqual(unenforcedRuleParts(nativeCapabilities(platform, true)), [{ rule: 'R8', part: 'dialog', capability: 'alerts' }], platform)
+  }
+  assert.deepEqual(unenforcedRuleParts(webDriverAgentCapabilities), [])
+  assert.deepEqual(unenforcedRuleParts(mac2Capabilities), [])
+  // A web driver that lacks every capability the parts stand on names all four, each part once.
+  const bare = declareDriver({ driver: 'playwright', drives: 'chromium', who: 'A bare driver' }, ['click'])
+  assert.deepEqual(unenforcedRuleParts(bare).map(({ rule, part }) => `${rule} ${part}`), ['R8 dialog', 'R8 file-picker', 'R8 window', 'R7 key'])
+  const ownCode = declareDriver({ driver: 'retest', drives: 'firefox', who: 'A driver with its own guard', enforcesInOwnCode: ['key'] }, ['click'])
+  assert.deepEqual(unenforcedRuleParts(ownCode).map(({ part }) => part), ['dialog', 'file-picker', 'window'])
 })
 
 test('a declaration is frozen and keeps what it was given', () => {
