@@ -493,7 +493,7 @@ export async function readOrNothing<T>(locator: Locator, request: ActionRead, sc
  * A read of the one element `locator` finds, read again after a pause while the page gives no answer, as when its
  * document's world is made anew as it reads, until the time runs out. Undefined once the time is up with no answer.
  */
-async function readAnswered<T>(locator: Locator, request: ActionRead, schema: Schema<T>, call: Call): Promise<T | undefined> {
+export async function readAnswered<T>(locator: Locator, request: ActionRead, schema: Schema<T>, call: Call): Promise<T | undefined> {
   for (let attempt = 0; ; attempt += 1) {
     const finalRead = call.deadline.reached
     const read = await readOrNothing(locator, request, schema, call)
