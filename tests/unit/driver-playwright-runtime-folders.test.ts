@@ -1,0 +1,118 @@
+import type { TestContext } from 'node:test'
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, test } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
+import { launchingInto, makeLaunchFolder, removeLaunchFolder, sweepLaunchFolders } from '../../src/driver/playwright/runtime-folders.ts'
+
+// Lane B10 (D118): the folder each Playwright launch makes its profile and artifacts folders in, and the sweep that
+// removes the folders a run killed outright left. Nothing but such a folder of a process that is gone is ever removed.
+
+const ownerFile = '.retest-browser-owner.json'
+
+function scratch(t: TestContext): string {
+  const folder = mkdtempSync(join(tmpdir(), 'b10-folders-'))
+  t.after(() => rmSync(folder, { recursive: true, force: true }))
+  return folder
+}
+
+// A folder as a launch of process `pid` leaves it, with a profile holding a file.
+function launchFolder(parent: string, pid: number, owner: number | undefined = pid, suffix = 'Ab12Cd'): string {
+  const path = join(parent, `retest-browser-${pid}-${suffix}`)
+  mkdirSync(join(path, 'playwright_firefoxdev_profile-XyZ123'), { recursive: true })
+  writeFileSync(join(path, 'playwright_firefoxdev_profile-XyZ123', 'cookies.sqlite'), 'session')
+  if (owner !== undefined) writeFileSync(join(path, ownerFile), JSON.stringify({ version: 1, pid: owner }))
+  return path
+}
+
+// The id of a process that has ended.
+function endedPid(): number {
+  const ended = spawnSync(process.execPath, ['-e', ''])
+  assert.ok(ended.pid !== undefined && ended.pid > 0)
+  return ended.pid
+}
+
+describe('the sweep of the folders a run killed outright left', () => {
+  test('removes a folder whose process is gone, with all it holds', async (t) => {
+    const parent = scratch(t)
+    const dead = launchFolder(parent, endedPid())
+    assert.deepEqual(await sweepLaunchFolders(parent), [])
+    assert.equal(existsSync(dead), false)
+  })
+
+  test('keeps a folder whose process lives, and one of this process', async (t) => {
+    const parent = scratch(t)
+    const living = launchFolder(parent, process.ppid)
+    const own = launchFolder(parent, process.pid)
+    assert.deepEqual(await sweepLaunchFolders(parent), [])
+    assert.ok(existsSync(living) && existsSync(own))
+  })
+
+  test('keeps a folder with no owner file, one whose file names another process, and every other name', async (t) => {
+    const parent = scratch(t)
+    const pid = endedPid()
+    const unnamed = launchFolder(parent, pid, undefined, 'Ef34Gh')
+    const other = launchFolder(parent, pid, pid + 1, 'Ij56Kl')
+    const names = [`retest-profile-${pid}-Mn78Op`, 'playwright_chromiumdev_profile-Qr90St', `retest-browser-${pid}-short`, `retest-browser-${pid}-Uv12Wx-more`]
+    for (const name of names) mkdirSync(join(parent, name))
+    assert.deepEqual(await sweepLaunchFolders(parent), [])
+    assert.ok(existsSync(unnamed) && existsSync(other))
+    for (const name of names) assert.ok(existsSync(join(parent, name)), name)
+  })
+
+  test('keeps a link named as such a folder, and what it points at', { skip: process.platform === 'win32' ? 'a link to a folder needs rights Windows gives few users' : false }, async (t) => {
+    const parent = scratch(t)
+    const pid = endedPid()
+    const target = launchFolder(scratch(t), pid)
+    const link = join(parent, `retest-browser-${pid}-Yz34Ab`)
+    symlinkSync(target, link)
+    assert.deepEqual(await sweepLaunchFolders(parent), [])
+    assert.ok(existsSync(link) && existsSync(target))
+  })
+})
+
+describe("a launch's folder", () => {
+  test('is named after this process, says so in its owner file, and is where tmpdir points only until Playwright made its profile', async (t) => {
+    const system = tmpdir()
+    const folder = await makeLaunchFolder()
+    t.after(() => rmSync(folder.path, { recursive: true, force: true }))
+    assert.match(folder.path, new RegExp(`retest-browser-${process.pid}-[A-Za-z0-9]{6}$`))
+    assert.deepEqual(readdirSync(folder.path), [ownerFile])
+    const seen: string[] = []
+    const launched = await launchingInto(folder, async () => {
+      seen.push(tmpdir())
+      mkdirSync(join(tmpdir(), 'playwright-artifacts-Cd56Ef'))
+      mkdirSync(join(tmpdir(), 'playwright_webkitdev_profile-Gh78Ij'))
+      await delay(100) // the browser starting, during which the temporary folder is the system's again
+      seen.push(tmpdir())
+      return 'launched'
+    })
+    assert.equal(launched, 'launched')
+    assert.deepEqual(seen, [folder.path, system])
+    assert.equal(tmpdir(), system)
+    assert.deepEqual(await removeLaunchFolder(folder), [])
+    assert.equal(existsSync(folder.path), false, "the close removes Playwright's folders, the owner file and the folder")
+  })
+
+  test('points tmpdir back when the launch fails before Playwright made anything', async (t) => {
+    const system = tmpdir()
+    const folder = await makeLaunchFolder()
+    t.after(() => rmSync(folder.path, { recursive: true, force: true }))
+    await assert.rejects(launchingInto(folder, async () => {
+      throw new Error('no browser')
+    }), /no browser/)
+    assert.equal(tmpdir(), system)
+  })
+
+  test('stays at the close while it holds something not Playwright\'s', async (t) => {
+    const folder = await makeLaunchFolder()
+    t.after(() => rmSync(folder.path, { recursive: true, force: true }))
+    mkdirSync(join(folder.path, 'playwright_chromiumdev_profile-Kl90Mn'))
+    writeFileSync(join(folder.path, 'retest-fit-other'), '')
+    assert.deepEqual(await removeLaunchFolder(folder), [])
+    assert.deepEqual(readdirSync(folder.path), ['retest-fit-other'])
+  })
+})

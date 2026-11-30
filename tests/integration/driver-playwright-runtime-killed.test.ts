@@ -2,6 +2,7 @@ import type { WebEngine } from '../../src/browser/contract.ts'
 import type { OwnedProcessIdentity } from '../../src/shared/process-ownership.ts'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
+import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { connect } from 'node:net'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -11,7 +12,7 @@ import { playwrightExecutable } from '../../src/driver/playwright/index.ts'
 import { OwnedProcessGroup } from '../../src/shared/process-ownership.ts'
 import { jobSystem } from '../../src/shared/process-supervisor.ts'
 import { heldLaunches, launchesHeldByJob } from '../../src/shared/process-system.ts'
-import { browserPath, openApp } from './browser-harness.ts'
+import { browserPath, servePages } from './browser-harness.ts'
 import { budgets, configSource, killedExit, readFinishedRun, startRun, writeFiles, writeProject } from './cli-harness.ts'
 import { drivenByPlaywright } from './engines.ts'
 import { builtMediaBinary, recordingSkip } from './recording-harness.ts'
@@ -27,14 +28,25 @@ const engines: readonly WebEngine[] = ['chromium', 'firefox', 'webkit']
 const skip = drivenByPlaywright() ? false : 'These cases are of the Playwright driver; set RETEST_DRIVER=playwright.'
 const file = 'tests/killed.retest.ts'
 const waitingTest = `import { test } from '@rehearsal-labs/retest'; test('waits', async ({ page }) => { await page.goto('/'); await new Promise((resolve) => setTimeout(resolve, 20000)) })` // a test that waits, to be killed
+// Lane B10 (D118): a test that opens the page and ends, so a second run launches the browser once more.
+const nextFile = 'tests/next.retest.ts'
+const nextTest = `import { test } from '@rehearsal-labs/retest'; test('opens', async ({ page }) => { await page.goto('/') })`
+// What a signed-in page leaves in a browser: a session cookie, one that lasts an hour, and a value in its storage.
+const signedIn = { session: 'sess-Q7c2-Vn94-Kd31', remembered: 'keep-W5r8-Lp26-Tz07', stored: 'store-H3m6-Xb51-Jq84' }
+const signedInPage = `<!doctype html><title>Signed in</title><p>Signed in</p><script>
+document.cookie = 'session=${signedIn.session}; path=/'
+document.cookie = 'remember=${signedIn.remembered}; max-age=3600; path=/'
+localStorage.setItem('token', '${signedIn.stored}')
+</script>`
 
 for (const engine of engines) {
   test(`${engine}: a run killed outright in the middle of a recorded test leaves none of its browser's processes`, { skip: skip || recordingSkip, timeout: 120_000 }, async (t) => {
-    const app = await openApp(t)
+    const app = await servePages(t, { '/': signedInPage })
     const target = engine === 'chromium' ? `chromium({ executablePath: ${JSON.stringify(browserPath())}, baseUrl: ${JSON.stringify(app.url)} })` : `{ browser: '${engine}', baseUrl: ${JSON.stringify(app.url)} }`
     const root = await writeProject(t, {
       'retest.config.ts': configSource(`{ apps: { web: ${target} }, recording: { record: true, required: false, keep: 'all', fps: 10, size: { width: 320, height: 240 } } }`),
       [file]: waitingTest,
+      [nextFile]: nextTest,
     })
     const helpersBefore = new Set((await webKitHelpers(engine)).map((entry) => entry.pid))
     if (launchesHeldByJob) heldLaunches()?.prepare()
@@ -70,7 +82,44 @@ for (const engine of engines) {
       await delay(100) // a process ends on its own time, which nothing here can be told of
     }
     assert.deepEqual(left, [], `${engine}: the browser's processes still running 15 s after the run was killed`)
+
+    // Lane B10 (D118): the killed run's browser left its folder, with Playwright's profile and artifacts folders inside
+    // it and none outside, until the next launch on the machine removes it.
+    const { tmp } = started.retest
+    const deadFolders = readdirSync(tmp).filter((name) => name.startsWith('retest-browser-'))
+    assert.ok(deadFolders.length > 0, `the killed run left its browser's folder in ${tmp}: ${readdirSync(tmp).join(', ')}`)
+    assert.deepEqual(readdirSync(tmp).filter((name) => name.startsWith('playwright')), [], "Playwright made no folder of its own outside the one Retest gave it")
+    const inside = deadFolders.flatMap((name) => readdirSync(join(tmp, name)))
+    assert.ok(inside.some((name) => name.startsWith(`playwright_${engine}dev_profile-`)), `the browser's profile is inside its folder: ${inside.join(', ')}`)
+    t.diagnostic(`${engine}: what the killed run's browser profile held of the signed-in page: ${heldOf(deadFolders.map((name) => join(tmp, name)))}`)
+    if (launchesHeldByJob) heldLaunches()?.prepare()
+    const next = await readFinishedRun(await startRun(t, { cwd: root, browser: false, files: [nextFile], timeouts: budgets({ test: 60_000 }), env: media, tmp }))
+    assert.equal(next.exit.code, 0, next.stderr)
+    assert.deepEqual(readdirSync(tmp).filter((name) => name.startsWith('retest-browser-') || name.startsWith('playwright')), [], `the next launch removed the killed run's browser folder, and its own went at its close`)
+    const others = readdirSync(tmp)
+    if (others.length > 0) t.diagnostic(`${engine}: also left in the temporary folder: ${others.join(', ')}`)
   })
+}
+
+// Which of the signed-in page's values a killed run's browser folders hold, and in which files.
+function heldOf(folders: readonly string[]): string {
+  const found: string[] = []
+  for (const folder of folders) {
+    for (const path of readdirSync(folder, { recursive: true, encoding: 'utf8' })) {
+      const file = join(folder, path)
+      let bytes: Buffer
+      try {
+        if (!statSync(file).isFile()) continue
+        bytes = readFileSync(file)
+      } catch {
+        continue // a file the dying browser still held
+      }
+      for (const [name, value] of Object.entries(signedIn)) {
+        if (bytes.includes(Buffer.from(value)) || bytes.includes(Buffer.from(value, 'utf16le'))) found.push(`${name} in ${path}`)
+      }
+    }
+  }
+  return found.length === 0 ? 'none of them' : found.join('; ')
 }
 
 // Lane B8: an Electron app outlives nothing either. Killed outright with the app open, the run leaves no process of the
