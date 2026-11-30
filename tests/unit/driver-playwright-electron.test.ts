@@ -255,6 +255,24 @@ describe("an Electron app's windows record", () => {
     assert.equal(typeof windows.records[0]?.closedMs, 'number')
     assert.ok(lines.includes("the app closed its first window, which was the test's page"))
   })
+
+  test('keeps no closing time for a window still open when the app quit, and says nothing of it', () => {
+    const lines: string[] = []
+    const windows = new AppWindows(performance.now(), (line) => lines.push(line))
+    const first = new StandInWindow()
+    const second = new StandInWindow()
+    windows.opened(first)
+    windows.opened(second)
+    second.close()
+    windows.ending()
+    first.close()
+    assert.equal(windows.firstClosed, false)
+    assert.deepEqual(windows.records.map(({ window, closedMs }) => [window, typeof closedMs]), [
+      [1, 'undefined'],
+      [2, 'number'],
+    ])
+    assert.equal(lines.includes("the app closed its first window, which was the test's page"), false)
+  })
 })
 
 // Windows by their number, as Electron numbers them in the order it makes them.

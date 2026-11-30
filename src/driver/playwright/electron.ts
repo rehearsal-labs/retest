@@ -401,6 +401,7 @@ class PlaywrightElectronApp implements ElectronRuntime {
 
   async #close(timeoutMs: number): Promise<void> {
     this.#closeRequested = true
+    this.#windows.ending()
     const graceMs = Math.max(0, Math.min(closeGraceMs, timeoutMs - closeGraceMs))
     const quit = await settledWithin(this.#application.close(), graceMs)
     if (quit !== 'done') this.#endNow()
@@ -529,6 +530,7 @@ class PlaywrightElectronApp implements ElectronRuntime {
 
   #lost(reason: string): void {
     if (this.#lostReason !== undefined) return
+    this.#windows.ending()
     this.#lostReason = this.#closeRequested ? 'Retest quit the Electron app' : reason
     this.#disconnects.emit(this.#lostReason)
   }
