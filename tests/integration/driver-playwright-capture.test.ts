@@ -150,6 +150,43 @@ for (const engine of engines) {
     t.diagnostic(`${engine} layout: ${JSON.stringify({ plain, words: words.targets[0] })}`)
   })
 
+  // Lane B10, finding 12 of the second review: the measure makes the elements it reads and answers with, and a name of
+  // its own could be one the page defined as a custom element, whose constructor the page wrote.
+  test(`${engine}: the layout measure makes no element the page can define, so none of the page's code runs as it reads`, { skip, timeout: 120_000 }, async (t) => {
+    const site = await servePages(t, { '/': `<!doctype html><p data-testid="box" style="width:50px">Box</p><p data-testid="seen">none</p><script>
+for (const name of ['retest-answer', 'retest-read']) customElements.define(name, class extends HTMLElement { constructor() { super(); document.querySelector('[data-testid=seen]').textContent = 'made ' + name } })
+</script>` })
+    const browser = await launchOn(t, engine)
+    const page = await openOn(t, browser, site.url)
+    await goto(page, '/')
+    const look = await layoutOf(page, { locator: { by: 'testId', value: 'box' } })
+    assert.equal(look.targets[0]?.count, 1)
+    const seen = await page.execute({ kind: 'observe', locator: { by: 'testId', value: 'seen' } }, defaultTimeouts.action)
+    assert.ok(seen.ok && seen.kind === 'observe', JSON.stringify(seen))
+    t.diagnostic(`${engine}: after a layout look the page's own element reads ${JSON.stringify(seen.observation.text)}`)
+    assert.equal(seen.observation.text, 'none', "no constructor of the page's ran as the measure read")
+  })
+
+  // Lane B10, finding 7 of the second review: a layout look waits for the page's next change, as every look of the
+  // driver does, and answers with the change count its next wait reads.
+  test(`${engine}: a layout look answers with the page's change count, and the next one waits only until the page changes`, { skip, timeout: 120_000 }, async (t) => {
+    const site = await servePages(t, { '/': `<body style="margin:0"><div data-testid="box" style="position:absolute;left:10px;top:10px;width:50px;height:50px;background:rgb(0,0,255)"></div><script>setTimeout(() => { document.querySelector('[data-testid=box]').style.left = '200px' }, 1500)</script>` })
+    const browser = await launchOn(t, engine)
+    const page = await openOn(t, browser, site.url)
+    await goto(page, '/')
+    const box = { by: 'testId' as const, value: 'box' }
+    const first = await page.execute({ kind: 'observeLayout', locator: box }, defaultTimeouts.action)
+    assert.ok(first.ok && first.kind === 'observeLayout', JSON.stringify(first))
+    assert.equal(first.observation.targets[0]?.element?.box.left, 10)
+    assert.ok(first.changes !== undefined, 'the layout look answers with the page\'s change count')
+    const waited = await page.execute({ kind: 'observeLayout', locator: box, after: { changes: first.changes, waitMs: 6000 } }, defaultTimeouts.action)
+    assert.ok(waited.ok && waited.kind === 'observeLayout', JSON.stringify(waited))
+    assert.equal(waited.observation.targets[0]?.element?.box.left, 200, 'the look waited for the box to move, and measured it moved')
+    assert.ok((waited.waitedMs ?? 0) < 3000, `the look waited ${waited.waitedMs} ms of its 6000 for a change that came 1500 ms after the page opened`)
+    assert.ok(waited.changes !== undefined && waited.changes > first.changes, `the count moved on: ${first.changes} then ${waited.changes}`)
+    t.diagnostic(`${engine}: the layout look waited ${waited.waitedMs} ms for the page's change; counts ${first.changes} then ${waited.changes}`)
+  })
+
   test(`${engine}: frames come by the engine's route, stamped in order, and none after the stop`, { skip, timeout: 120_000 }, async (t) => {
     const site = await servePages(t, { '/': `<body style="margin:0"><div id="moving" style="width:100px;height:100px;background:rgb(0,128,0)"></div><script>let x = 0; setInterval(() => { x = (x + 7) % 400; document.getElementById('moving').style.marginLeft = x + 'px' }, 16)</script>` })
     const browser = await launchOn(t, engine)
