@@ -110,7 +110,8 @@ describe('the commands a native helper sends', () => {
       sent.map(({ command, timeoutMs, callTimeoutMs }) => [command, timeoutMs, callTimeoutMs]),
       [
         [{ kind: 'swipe', direction: 'up' }, 500, undefined],
-        [{ kind: 'swipe', locator: { by: 'testId', value: 'task-list' }, direction: 'left' }, 500, 1200],
+        // C-169: a call's own timeout is its time, longer than the action budget too.
+        [{ kind: 'swipe', locator: { by: 'testId', value: 'task-list' }, direction: 'left' }, 1200, 1200],
         [{ kind: 'swipe', locator: { by: 'role', role: 'list' }, direction: 'down' }, 500, undefined],
         [{ kind: 'swipe', direction: 'right' }, 500, undefined],
       ],
@@ -141,7 +142,8 @@ describe('the commands a native helper sends', () => {
       [
         [{ kind: 'nativeKeyboard', operation: 'wait' }, 500],
         [{ kind: 'nativeKeyboard', operation: 'dismissFirstRunCard' }, 500],
-        [{ kind: 'nativeKeyboard', operation: 'dismiss' }, 500],
+        // C-169: its own timeout is its time.
+        [{ kind: 'nativeKeyboard', operation: 'dismiss' }, 1500],
         [{ kind: 'press', key: 'Enter' }, 500],
       ],
     )

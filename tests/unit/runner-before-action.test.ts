@@ -56,7 +56,7 @@ function look(page: LookingPage, command: PageCommand, budgetMs = 400, touch = f
 describe('the look before an action', () => {
   test('passes at once on one match, having sent nothing but one look', async () => {
     const page = fakePage([seen(1)])
-    assert.deepEqual(await look(page, { kind: 'click', locator: save }), { ok: true })
+    assert.deepEqual(await look(page, { kind: 'click', locator: save }), { ok: true, looked: true })
     assert.deepEqual(page.sent, [{ kind: 'observe', locator: save }])
   })
 
@@ -71,7 +71,7 @@ describe('the look before an action', () => {
 
   test('looks again until one element matches, within the time', async () => {
     const page = fakePage([seen(0), seen(0), seen(1)])
-    assert.deepEqual(await look(page, { kind: 'fill', locator: field, value: 'Ada' }), { ok: true })
+    assert.deepEqual(await look(page, { kind: 'fill', locator: field, value: 'Ada' }), { ok: true, looked: true })
     assert.equal(page.sent.length, 3)
   })
 
@@ -122,15 +122,15 @@ describe('the look before an action', () => {
       failure: { class: 'not_actionable', message: "Could not press Enter on getByTestId('field') within 120 ms: it is disabled.", details: { check: 'enabled', covering: null, waitedMs: 120, rule: 'R7' } },
     })
     const later = fakePage([seen(1, { enabled: false }), seen(1)])
-    assert.deepEqual(await look(later, { kind: 'press', locator: field, key: 'Enter' }), { ok: true })
+    assert.deepEqual(await look(later, { kind: 'press', locator: field, key: 'Enter' }), { ok: true, looked: true })
   })
 
   test('passes an action that names no element, and a page that looks for itself, without a look', async () => {
     const page = fakePage([seen(2)])
-    assert.deepEqual(await look(page, { kind: 'press', key: 'Enter' }), { ok: true })
-    assert.deepEqual(await look(page, { kind: 'goto', url: '/' }), { ok: true })
+    assert.deepEqual(await look(page, { kind: 'press', key: 'Enter' }), { ok: true, looked: false })
+    assert.deepEqual(await look(page, { kind: 'goto', url: '/' }), { ok: true, looked: false })
     const own = fakePage([seen(2)], { runnerLooks: false })
-    assert.deepEqual(await look(own, { kind: 'click', locator: save }), { ok: true })
+    assert.deepEqual(await look(own, { kind: 'click', locator: save }), { ok: true, looked: false })
     assert.deepEqual([...page.sent, ...own.sent], [])
   })
 
@@ -141,7 +141,7 @@ describe('the look before an action', () => {
       opening = false
     }, 80)
     const startedAt = performance.now()
-    assert.deepEqual(await look(page, { kind: 'click', locator: save }, 1000), { ok: true })
+    assert.deepEqual(await look(page, { kind: 'click', locator: save }, 1000), { ok: true, looked: true })
     assert.ok(performance.now() - startedAt >= 70, 'it waited for the document')
     assert.equal(page.sent.length, 1)
   })
@@ -177,14 +177,14 @@ describe('what the look holds', () => {
 describe('the hold while a document is on its way', () => {
   test('ends when the time does, so the look is sent and says the page was still opening', async () => {
     const startedAt = performance.now()
-    await awaitDocument({ openingDocument: () => true }, new Deadline(60), undefined)
+    assert.equal(await awaitDocument({ openingDocument: () => true }, new Deadline(60), undefined), true)
     const tookMs = performance.now() - startedAt
     assert.ok(tookMs >= 55 && tookMs < 1000, `the hold took ${Math.round(tookMs)} ms`)
   })
 
   test('ends at once on a page that does not tell, and when its signal fires', async () => {
     const startedAt = performance.now()
-    await awaitDocument({}, new Deadline(5000), undefined)
+    assert.equal(await awaitDocument({}, new Deadline(5000), undefined), false)
     const stop = new AbortController()
     stop.abort()
     await awaitDocument({ openingDocument: () => true }, new Deadline(5000), stop.signal)

@@ -641,10 +641,11 @@ export class RunningTest {
     // action on a driver that leaves it the look, holding it to one match and to R7 (lane C2, before-action.ts). What is
     // left of the command's time then goes to the page.
     const deadline = new Deadline(budgetMs)
-    if (isLook(command)) await awaitDocument(page, deadline, stop.signal)
+    const held = isLook(command) && (await awaitDocument(page, deadline, stop.signal))
     const looked = await lookBeforeAction({ page, command, deadline, signal: stop.signal, touch: this.#options.touch?.has(message.app) === true })
     if (!looked.ok) return { ok: false, failure: looked.failure }
-    const timeoutMs = deadline.commandTimeoutMs
+    // A command the parent did not hold goes with its whole time, as it did before the parent looked first.
+    const timeoutMs = held || looked.looked ? deadline.commandTimeoutMs : budgetMs
     if (command.kind === 'close') return this.#popups.close(message.app, message.location, () => page.execute(command, timeoutMs, stop.signal, commandToken))
     if (command.kind === 'observeScreenshot') return this.#takePicture(message, command, timeoutMs, stop.signal)
     if (command.kind === 'swipe' || command.kind === 'nativeKeyboard' || command.kind === 'nativeAlert') return page instanceof NativePageAdapter ? page.execute(command, timeoutMs, stop.signal) : { ok: false, failure: failure('unsupported', `${command.kind} needs a native app session.`) }

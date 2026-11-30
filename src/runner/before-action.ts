@@ -28,8 +28,8 @@ export type ActionLook = {
   readonly touch: boolean
 }
 
-/** The look before an action passed, or why the action was refused, with nothing sent. */
-export type ActionLooked = { readonly ok: true } | { readonly ok: false; readonly failure: Failure }
+/** The look before an action passed, and whether the runner looked at all, or why the action was refused, with nothing sent. */
+export type ActionLooked = { readonly ok: true; readonly looked: boolean } | { readonly ok: false; readonly failure: Failure }
 
 const firstPauseMs = 20
 const longestPauseMs = 200
@@ -44,9 +44,9 @@ const longestPauseMs = 200
  * @example const looked = await lookBeforeAction({ page, command: { kind: 'click', locator }, deadline, signal, touch: false })
  */
 export async function lookBeforeAction({ page, command, deadline, signal, touch }: ActionLook): Promise<ActionLooked> {
-  if (page.runnerLooks !== true) return { ok: true }
+  if (page.runnerLooks !== true) return { ok: true, looked: false }
   const held = heldElements(command)
-  if (held.length === 0) return { ok: true }
+  if (held.length === 0) return { ok: true, looked: false }
   const phrase = actionPhrase(command, touch)
   let waiting: Failure | undefined
   for (let attempt = 0; ; attempt += 1) {
@@ -60,7 +60,7 @@ export async function lookBeforeAction({ page, command, deadline, signal, touch 
       observations.push(answer.observation)
     }
     const judged = judgeLook({ command, phrase, held, observations, waitedMs: deadline.budgetMs })
-    if (judged.kind === 'ready') return { ok: true }
+    if (judged.kind === 'ready') return { ok: true, looked: true }
     if (judged.kind === 'refused') return { ok: false, failure: judged.failure }
     waiting = judged.failure
     if (finalLook || signal.aborted) return { ok: false, failure: waiting }
@@ -73,14 +73,17 @@ export async function lookBeforeAction({ page, command, deadline, signal, touch 
  * page asks for it until it commits or the browser gives it up (C-054, D97). The runner holds every look so, a check's,
  * an action's and a host check's, on every page that tells it; a page that does not, as Retest's own Firefox and WebKit
  * drivers, is looked at as before. A look sent once the time is up while the page is still opening fails in the page's
- * own words, which name the address it was opening.
+ * own words, which name the address it was opening. True when it waited at all.
  *
  * @example await awaitDocument(page, deadline, signal)
  */
-export async function awaitDocument(page: Pick<OwnedPage, 'openingDocument'>, deadline: Deadline, signal: AbortSignal | undefined): Promise<void> {
+export async function awaitDocument(page: Pick<OwnedPage, 'openingDocument'>, deadline: Deadline, signal: AbortSignal | undefined): Promise<boolean> {
+  let waited = false
   for (let attempt = 0; page.openingDocument?.() === true && !deadline.reached && signal?.aborted !== true; attempt += 1) {
+    waited = true
     await pause(Math.min(firstPauseMs * 2 ** attempt, longestPauseMs), deadline, signal)
   }
+  return waited
 }
 
 /** An element an action names, and for a drag which end of it the element is. */
