@@ -19,7 +19,7 @@ import { wordedAnswer } from './rule-facts.ts'
 // here, once; the words are those the drivers gave before the look moved up, so a test reads the same failure.
 
 /** What the runner needs of a page to look before an action: its look, whether a document is on its way, and whether it leaves the look to the runner. */
-export type LookingPage = Pick<OwnedPage, 'execute' | 'openingDocument' | 'runnerLooks'>
+export type LookingPage = Pick<OwnedPage, 'execute' | 'openingDocument' | 'runnerLooks' | 'emulatesTouch'>
 
 /** One action to look before: the page, the command, its time, the signal that stops it, and whether its page emulates a touch screen. */
 export type ActionLook = {
@@ -83,7 +83,11 @@ export async function sendAction(page: LookingPage, command: BrowserCommand, tim
   return lookThenSend(page, command, timeoutMs, options, (told, handedMs) => page.execute(told, handedMs, options.signal, options.commandToken))
 }
 
-/** How an action is sent outside a running test: the signal that stops it, its token, and whether its page emulates a touch screen. */
+/**
+ * How an action is sent outside a running test: the signal that stops it, and its token. Whether its page emulates a
+ * touch screen is asked of the page, every time (review finding 2), so a caller such as the door's session passes
+ * nothing for it; `touch` only says so for a page that cannot.
+ */
 export type SendOptions = { readonly signal?: AbortSignal; readonly commandToken?: number; readonly touch?: boolean }
 
 /**
@@ -106,7 +110,7 @@ export async function dispatchAction(page: LookingPage & Pick<WebSession, 'dispa
 async function lookThenSend(page: LookingPage, command: BrowserCommand, timeoutMs: number, options: SendOptions, send: (told: BrowserCommand, handedMs: number) => Promise<CommandResult>): Promise<CommandResult> {
   const deadline = new Deadline(timeoutMs)
   const signal = options.signal ?? new AbortController().signal
-  const touch = options.touch === true
+  const touch = options.touch === true || (await page.emulatesTouch?.(Math.max(1, deadline.commandTimeoutMs))) === true
   const looked = await lookBeforeAction({ page, command, deadline, signal, touch })
   if (!looked.ok) return { ok: false, failure: looked.failure }
   const told = toldInput(page, command, touch)

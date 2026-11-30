@@ -292,3 +292,46 @@ test(`the driver answers stale at the hand-over when the element is not the one 
   assert.equal((await observe(opened, 'heard')).text, '', 'the page heard no click')
 })
 
+
+// Review finding 2: R7's tap is asked of the page an action is for, so a popup of a touch screen's page taps too.
+const touchOpener = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Opener</title><link rel="icon" href="data:,"></head>
+<body><button type="button" data-testid="open" onclick="window.open('/popup')">Open</button></body></html>`
+
+const touchPopup = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Popup</title><link rel="icon" href="data:,"></head>
+<body><button type="button" data-testid="target" style="width: 200px; height: 80px">Confirm</button><p data-testid="heard"></p>
+<script>
+  const heard = []
+  for (const type of ['touchstart', 'pointerdown']) {
+    addEventListener(type, (event) => {
+      heard.push(type + (typeof event.pointerType === 'string' && event.pointerType !== '' ? ':' + event.pointerType : ''))
+      document.querySelector('[data-testid="heard"]').textContent = heard.join(' ')
+    }, true)
+  }
+</script></body></html>`
+
+const touchPopupTests = `import { expect, test } from '@rehearsal-labs/retest'
+
+test('R7: a click in a popup of a touch screen goes as a tap', async ({ page }) => {
+  await page.goto('/')
+  const popup = await page.popup(() => page.getByTestId('open').click())
+  await popup.getByTestId('target').click()
+  await expect(popup.getByTestId('heard')).toHaveText(/touchstart|pointerdown:touch/)
+})
+`
+
+test(`R7: a click in a popup of a touch screen goes as a tap, and its step says so, on ${engine.label}`, async (t) => {
+  if (!playwright) return t.skip("Retest's own drivers decide a tap themselves")
+  const site = await servePages(t, { '/': touchOpener, '/popup': touchPopup })
+  const screen = 'emulate: { viewport: { width: 412, height: 915 }, deviceScaleFactor: 2, touch: true }'
+  const root = await writeProject(t, {
+    'retest.config.ts': configSource(`{ apps: { web: ${engine.target(`baseUrl: ${JSON.stringify(site.url)}, ${screen}`)} } }`),
+    'tests/touch.retest.ts': touchPopupTests,
+  })
+  const run = await runProject(t, root, { env: engine.environment })
+  const result = testNamed(run, 'R7: a click in a popup of a touch screen goes as a tap')
+  assert.equal(result.status, 'passed', JSON.stringify(result.failure))
+  const actions = eventsOf(run.events, 'action.completed').filter((event) => event.testId === result.testId)
+  assert.deepEqual(actions.map((event) => [event.session, event.command]), [['web', 'goto'], ['web', 'tap'], ['web/popup-1', 'tap']], 'each click went, and was recorded, as a tap')
+})

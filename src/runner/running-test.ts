@@ -224,6 +224,8 @@ type InFlight = {
   respond: ((result: CommandResult) => void) | undefined
   /** What the page's guard on input did for the command, as its driver tells it with the answer, for the step's record. */
   guard: InputGuardFacts | undefined
+  /** The page the command went to emulates a touch screen, as the page said when the runner asked (R7). */
+  touch: boolean
 }
 
 // What a test file can do about a file picker nobody waited for, which the picker's failure ends with.
@@ -565,6 +567,7 @@ export class RunningTest {
       reported: false,
       respond,
       guard: undefined,
+      touch: false,
     }
     this.#inFlight.set(message.id, entry)
     void this.#execute(entry, timeoutMs).finally(() => entry.done.resolve())
@@ -675,7 +678,10 @@ export class RunningTest {
     // left of the command's time then goes to the page.
     const deadline = new Deadline(budgetMs)
     const held = isLook(command) && (await awaitDocument(page, deadline, stop.signal))
-    const looked = await lookBeforeAction({ page, command, deadline, signal: stop.signal, touch: this.#options.touch?.has(message.app) === true })
+    // R7: whether a click is a tap is asked of the page the action is for, every time, so a popup of a touch screen's page
+    // taps too (review finding 2).
+    entry.touch = await this.#touchOf(message.app, page, deadline.commandTimeoutMs)
+    const looked = await lookBeforeAction({ page, command, deadline, signal: stop.signal, touch: entry.touch })
     if (!looked.ok) return { ok: false, failure: looked.failure }
     // A command the parent did not hold goes with its whole time, as it did before the parent looked first. An action it
     // looked before goes with what is left, and the page's failure then names the action's whole time (inWholeTime).
@@ -690,7 +696,7 @@ export class RunningTest {
       // A refusal the driver answered as facts is worded here, in its rule's form (lane C4).
       return this.#answered(command, page, stop.signal, Promise.resolve(wordedAnswer(sent, raw)), looked.looked)
     }
-    const touch = this.#options.touch?.has(message.app) === true
+    const touch = entry.touch
     const act = (sent: BrowserCommand, handedMs: number): Promise<CommandResult> =>
       looked.looked ? sendLooked({ page, command, deadline, signal: stop.signal, touch }, (ms) => once(sent, ms)) : once(sent, handedMs)
     if (command.kind === 'close') return this.#popups.close(message.app, message.location, () => answered(page.execute(command, timeoutMs, stop.signal, commandToken)))
@@ -769,13 +775,14 @@ export class RunningTest {
     // A command answered after the parent stopped the test failed because of that stop, which is already observed.
     if (!result.ok && this.#revocation === undefined) this.#observed.push(result.failure)
     const timing = callTimeoutMs === undefined ? {} : { timeoutMs: entry.timeoutMs, callTimeoutMs }
-    this.#writeAction(entry.message, result, page, { durationMs: elapsedMs(entry.startedAt), ...timing }, entry.guard)
+    this.#writeAction(entry.message, result, page, { durationMs: elapsedMs(entry.startedAt), ...timing }, { guard: entry.guard, touch: entry.touch })
   }
 
-  #writeAction(message: CommandMessage, result: CommandResult, page: PageFields, timing: { durationMs: number; timeoutMs?: number; callTimeoutMs?: number }, guard?: InputGuardFacts): void {
+  #writeAction(message: CommandMessage, result: CommandResult, page: PageFields, timing: { durationMs: number; timeoutMs?: number; callTimeoutMs?: number }, asked: { readonly guard?: InputGuardFacts | undefined; readonly touch?: boolean } = {}): void {
     const { command, location, stepId, app } = message
     if (isLook(command)) return
-    const touch = this.#options.touch?.has(app) === true
+    const { guard } = asked
+    const touch = asked.touch === true || this.#options.touch?.has(app) === true
     const fields = {
       testId: this.#options.testId,
       attemptId: this.#options.attemptId,
@@ -1258,6 +1265,13 @@ export class RunningTest {
     this.#bodyEnded = true
     this.#unfinishedAtEnd()
     void this.#endBody(message)
+  }
+
+  // R7: whether a click on this app's page is a tap. The app's target says so for the pages opened for it, and a page that
+  // can say asks its own context, as a popup does, whose context is its opener's (review finding 2).
+  async #touchOf(app: string, page: OwnedPage, timeoutMs: number): Promise<boolean> {
+    if (this.#options.touch?.has(app) === true) return true
+    return (await page.emulatesTouch?.(Math.max(1, timeoutMs))) === true
   }
 
   // Review finding 1: work the runner still holds when the process says the body ended is never written over by a pass,

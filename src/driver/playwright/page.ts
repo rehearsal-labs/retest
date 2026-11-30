@@ -23,7 +23,7 @@ import { describeLocator } from '../../protocol/locator.ts'
 import { describeOptionChoice, describeOptionChoices } from '../../protocol/option-choices.ts'
 import { secretPlaceholder } from '../../protocol/secret.ts'
 import { shorten } from '../../protocol/text.ts'
-import { check, click, fill, hover, tap } from './actions.ts'
+import { check, click, fill, hover, tap, touchScreen } from './actions.ts'
 import { dragTo } from './actions-drag.ts'
 import { setInputFiles } from './actions-files.ts'
 import { press, select } from './actions-keys.ts'
@@ -76,6 +76,11 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
   readonly #guarded: Promise<void>
   // Lane C2: the runner looks before every action and holds it to one match (src/runner/before-action.ts).
   readonly runnerLooks = true as const
+
+  /** Lane C4, review finding 2: whether the page's context emulates a touch screen, a popup's as its opener's. */
+  emulatesTouch(timeoutMs: number): Promise<boolean> {
+    return touchScreen(this.#session, new Call({ timeoutMs }))
+  }
 
   /** Lane C2 and B2: what the guard on input did for the command whose answer `result` is, for the step's record. */
   inputGuardOf(result: CommandResult): InputGuardFacts | undefined {
