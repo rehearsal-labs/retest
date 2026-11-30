@@ -32,7 +32,7 @@ import { contextRefusal } from './runtime-context.ts'
 import { firefoxPreferences, firstSaveWaitMs, firstSessionSave } from './runtime-firefox.ts'
 import { holdsProfile, launchingInto, makeLaunchFolder, removeLaunchFolder, sweepLaunchFolders } from './runtime-folders.ts'
 import { giveFixedFont, needsFixedFont } from './runtime-fonts.ts'
-import { rawDialogGraceMs, RawShare, sweepSocketFolders } from './raw.ts'
+import { rawDialogGraceMs, RawShare } from './raw.ts'
 import { keepBrowserOutput } from './runtime-output.ts'
 import { watchGroup } from './runtime-watch.ts'
 import { readPageText, registerPageReading } from './runtime-page-text.ts'
@@ -104,8 +104,6 @@ export async function startBrowser(options: PlaywrightLaunch, timeoutMs: number,
   // Lane B10 (D118): the folders of browsers a run killed outright left go before this one starts, and Playwright makes
   // this browser's profile and artifacts folders in a folder of this launch's own, which the close removes.
   for (const problem of await sweepLaunchFolders()) note(problem)
-  // So do the folders a browser shared for raw access put its socket in (raw.ts), whatever the next launch is for.
-  for (const problem of sweepSocketFolders()) note(problem)
   const folder = await makeLaunchFolder().catch((error: unknown) => {
     const message = `${named} did not start on the Playwright driver: Retest could not make the folder for its profile: ${errorMessage(error)}`
     note(message)

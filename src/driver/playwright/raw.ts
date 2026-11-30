@@ -1,15 +1,17 @@
 import type { WebEngine } from '../../browser/contract.ts'
 import type { DialogType } from '../../protocol/dialogs.ts'
 import type { Browser, BrowserContext, BrowserType, Dialog } from './library.ts'
-import { lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { createHash } from 'node:crypto'
+import { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, unlinkSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
+import { dirname, isAbsolute, join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { isDialogType } from '../../protocol/dialogs.ts'
 import { errorMessage } from '../../protocol/failures.ts'
 import { errorCode } from '../../shared/error-code.ts'
 import { playwrightErrorText } from './errors.ts'
 import { letStraysPass } from './guard.ts'
+import { outsideLaunches } from './runtime-folders.ts'
 
 // Lane D9, raw Playwright access on the driver, by the route probe A5 measured on Chromium, Firefox and WebKit, on Linux,
 // macOS and Windows (D31): a browser launched for one raw test alone is bound with `browser.bind()` in Retest's process,
@@ -20,9 +22,11 @@ import { letStraysPass } from './guard.ts'
 // 2. No secret in its launch environment or arguments: it starts with the environment every browser gets, each variable
 //    a secret or a judge reads left out (`browserEnvironment`), and with no argument; the runner refuses a target that
 //    hands its pages a secret, and types no secret in the test.
-// 3. On Linux and macOS, XDG_RUNTIME_DIR names a folder of Retest's own, 700 and short, around the bind alone, so the
-//    socket lies where no other user can reach or move it (`privateFolder`, `bindPrivately`). The folder is named after
-//    the process, and a later share removes one whose process is gone (`sweepSocketFolders`).
+// 3. On Linux and macOS the socket lies where no other user can reach or move it. Playwright picks its folder from this
+//    process's environment and `os.tmpdir()` as it binds; Retest changes neither, so nothing of one bind reaches a launch
+//    or a process started meanwhile (review of phases C and D, finding 14). It makes Playwright's folder itself first,
+//    700, checks that no other user can change a folder above it, and binds only while no launch points `os.tmpdir()`
+//    elsewhere (`socketFolders`, `prepareSocketFolder`, `bindPrivately`). Windows' pipe refuses other users itself.
 // 4. The file bind writes, which names the endpoint and holds the launch options, is removed before the endpoint leaves
 //    this process (`forgetDescriptor`).
 // 5. Every listener the record needs is on the page from its first moment (the page lanes), and on contexts the test
@@ -92,13 +96,13 @@ export type RawShareParts = {
 
 /**
  * The share of one browser launched for a raw test alone. Shared at most once; every later ask gives the same endpoint.
- * Closing it ends Retest's own connection to the share and removes the private folder; the browser ends with its close.
+ * Closing it ends Retest's own connection to the share; the browser ends with its close, and Playwright removes the
+ * socket then.
  */
 export class RawShare {
   readonly #parts: RawShareParts
   #sharing: Promise<SharedEndpoint> | undefined
   #observer: Browser | undefined
-  #folder: string | undefined
 
   constructor(parts: RawShareParts) {
     this.#parts = parts
@@ -110,24 +114,17 @@ export class RawShare {
     return this.#sharing
   }
 
-  /** Ends Retest's own connection to the share and removes the folder the socket lay in. */
+  /** Ends Retest's own connection to the share. */
   async close(): Promise<void> {
     const observer = this.#observer
     this.#observer = undefined
     if (observer !== undefined) await observer.close().catch(() => undefined)
-    const folder = this.#folder
-    this.#folder = undefined
-    if (folder !== undefined) rmSync(folder, { recursive: true, force: true })
   }
 
   async #share(timeoutMs: number): Promise<SharedEndpoint> {
     const { browser, type, engine, state } = this.#parts
     const deadline = performance.now() + timeoutMs
-    // A run killed outright left its socket's folder; the share of any later run removes it (lane B10's rule).
-    for (const problem of sweepSocketFolders()) state.note(problem)
-    const folder = privateFolder()
-    this.#folder = folder
-    const { endpoint } = await bindPrivately(browser, folder)
+    const endpoint = await bindPrivately(browser)
     const forgotten = forgetDescriptor(endpoint)
     if (!forgotten) state.note('Retest found no file of the shared browser to remove in Playwright\'s folder of bound browsers; the browser started with no secret in its environment.')
     // Retest's own connection hears every context the test opens before the test can open one (condition 5).
@@ -163,99 +160,122 @@ function watchContext(context: BrowserContext, state: RawState): void {
   })
 }
 
-// Where a shared browser's socket lies: /tmp, so the socket's path stays under the 104 bytes macOS allows, where the
-// system's temporary folder is too long. Each folder is named after this process and holds a file that says so, as lane
-// B10's launch folders are, so a later run can tell one whose run is gone.
-const socketParent = '/tmp'
-const socketOwnerFile = '.retest-raw-owner.json'
-const ownedSocketFolder = /^rr-(\d+)-[A-Za-z0-9]{6}$/
-
 /**
- * A folder of Retest's own for the socket, readable by this user alone: 700 on Linux and macOS, as `mkdtemp` makes it,
- * named after this process, with the file that names it as the owner. Windows needs none: its pipe refuses other users
- * (probe A5, question 1).
+ * The folders Playwright 1.65.1 puts a bound browser's socket in on Linux and macOS, in the order it tries them, read as
+ * its `makeSocketPath` reads them: PWTEST_SOCKETS_DIR alone when it is set; else XDG_RUNTIME_DIR's when that is an
+ * absolute path, and the temporary folder's should that fail. Windows has none: its pipe needs no folder.
+ *
+ * @example socketFolders({ USER: 'ada' }, 'linux', '/tmp') // ['/tmp/pw-<the first 8 of sha1("ada")>/browser']
  */
-function privateFolder(): string | undefined {
-  if (process.platform === 'win32') return undefined
-  const folder = mkdtempSync(join(socketParent, `rr-${process.pid}-`))
-  writeFileSync(join(folder, socketOwnerFile), JSON.stringify({ version: 1, pid: process.pid }), { flag: 'wx', mode: 0o600 })
-  return folder
+export function socketFolders(environment: Readonly<Record<string, string | undefined>>, platform: NodeJS.Platform, temporary: string): string[] {
+  if (platform === 'win32') return []
+  const named = nonEmpty(environment['PWTEST_SOCKETS_DIR'])
+  if (named !== undefined) return [join(named, 'browser')]
+  const user = nonEmpty(environment['USERNAME']) ?? nonEmpty(environment['USER']) ?? 'default'
+  const fallback = join(temporary, `pw-${createHash('sha1').update(user).digest('hex').slice(0, 8)}`, 'browser')
+  const runtime = nonEmpty(environment['XDG_RUNTIME_DIR'])
+  if (runtime !== undefined && isAbsolute(runtime)) return [join(runtime, 'playwright', 'browser'), fallback]
+  return [fallback]
 }
 
+// Playwright refuses a socket path longer than 103 bytes, after trying the socket's shortest name: the first 14
+// characters of the browser's id and ".sock", after a separator.
+const socketPathMax = 103
+const shortestSocketName = 20
+
+/** The folder a bind will put its socket in, made and checked, or why Retest does not bind. */
+export type SocketFolder = { readonly ok: true; readonly folder: string | undefined } | { readonly ok: false; readonly problem: string }
+
 /**
- * Removes from `parent` the socket folder of every share whose process is gone, with all it holds: a run killed outright
- * left it. A folder is removed only when its name and its owner's file name the same process, that process is gone, and
- * this user owns it, as lane B10's sweep of launch folders decides. Says what it could not remove. Nothing on Windows,
- * which makes no such folder.
+ * Makes the folder Playwright will put the socket in, as Playwright would, from the first of `folders` it can, each
+ * missing folder 700, and checks that only this user can open it and that no other user can change a folder above it.
+ * An own folder that others can open is closed to them. Says why not, if not. Undefined on Windows.
+ *
+ * @example prepareSocketFolder(socketFolders(process.env, process.platform, tmpdir())) // { ok: true, folder: '/tmp/pw-…/browser' }
  */
-export function sweepSocketFolders(parent: string = socketParent): string[] {
-  if (process.platform === 'win32') return []
-  let names: string[]
-  try {
-    names = readdirSync(parent)
-  } catch (error) {
-    return [`Could not look for the folders of browsers a run killed outright shared in ${parent}: ${errorMessage(error)}`]
+export function prepareSocketFolder(folders: readonly string[]): SocketFolder {
+  const last = folders.length - 1
+  for (const [index, folder] of folders.entries()) {
+    // Playwright tries the next folder when it cannot use this one; Retest does the same.
+    if (Buffer.byteLength(folder) + shortestSocketName > socketPathMax && index < last) continue
+    const made = makeFolder(folder)
+    if (made !== undefined && index < last) continue
+    if (made !== undefined) return { ok: false, problem: made }
+    const problem = privacyProblem(folder)
+    return problem === undefined ? { ok: true, folder } : { ok: false, problem }
   }
-  const problems: string[] = []
-  for (const name of names) {
-    const pid = Number(ownedSocketFolder.exec(name)?.[1])
-    if (!Number.isSafeInteger(pid) || pid < 1 || pid === process.pid || processAlive(pid)) continue
-    const folder = join(parent, name)
-    if (!ownedBy(folder, pid)) continue
+  return { ok: true, folder: undefined }
+}
+
+// Makes each missing folder of `folder`, from the nearest that exists, 700. Says why it could not.
+function makeFolder(folder: string): string | undefined {
+  const missing: string[] = []
+  for (let at = folder; !exists(at); at = dirname(at)) {
+    if (dirname(at) === at) break
+    missing.unshift(at)
+  }
+  for (const each of missing) {
     try {
-      rmSync(folder, { recursive: true, force: true })
+      mkdirSync(each, { mode: 0o700 })
     } catch (error) {
-      problems.push(`Could not remove the folder ${folder} of a browser a run killed outright shared: ${errorMessage(error)}`)
+      if (errorCode(error) !== 'EEXIST') return `Retest could not make the folder ${folder} for the browser's socket: ${errorMessage(error)}`
     }
   }
-  return problems
+  return undefined
 }
 
-// Whether a socket folder is one Retest made for process `pid`: a folder, not a link, this user's, with the owner's file
-// naming the same process.
-function ownedBy(folder: string, pid: number): boolean {
+function exists(path: string): boolean {
   try {
-    const stat = lstatSync(folder)
-    if (!stat.isDirectory() || (process.getuid !== undefined && stat.uid !== process.getuid())) return false
-    const owner: unknown = JSON.parse(readFileSync(join(folder, socketOwnerFile), 'utf8'))
-    return typeof owner === 'object' && owner !== null && Reflect.get(owner, 'pid') === pid
+    lstatSync(path)
+    return true
   } catch {
     return false
   }
 }
 
-// Signal 0 only asks whether a process exists. EPERM means it does, and belongs to someone else.
-function processAlive(pid: number): boolean {
+// Only this user may open the socket's folder, and nobody else may change a folder above it: each is root's or this
+// user's, and no other user may write in it unless its sticky bit keeps them from moving what others own.
+function privacyProblem(folder: string): string | undefined {
   try {
-    process.kill(pid, 0)
-    return true
+    return ownersProblem(folder, process.getuid?.())
   } catch (error) {
-    return errorCode(error) === 'EPERM'
+    return `Retest could not check ${folder}, where the browser's socket would lie: ${errorMessage(error)}`
   }
 }
 
-// Playwright places the socket in XDG_RUNTIME_DIR when it is set; it reads the variable as it binds, in this process,
-// where its browser server runs. Binds are taken one at a time, and the variable is put back as soon as the bind has
-// answered, so no other bind or launch reads the folder.
-let binding: Promise<unknown> = Promise.resolve()
+function ownersProblem(folder: string, me: number | undefined): string | undefined {
+  const stat = lstatSync(folder)
+  if (stat.isSymbolicLink() || !stat.isDirectory()) return `${folder}, where the browser's socket would lie, is not a folder but a link or a file`
+  if (me !== undefined && stat.uid !== me) return `${folder}, where the browser's socket would lie, belongs to another user`
+  if ((stat.mode & 0o077) !== 0) chmodSync(folder, 0o700)
+  if ((lstatSync(folder).mode & 0o077) !== 0) return `other users can open ${folder}, where the browser's socket would lie`
+  for (let above = realpathSync(dirname(folder)); ; above = dirname(above)) {
+    const holder = lstatSync(above)
+    const owned = me === undefined || holder.uid === 0 || holder.uid === me
+    const writable = (holder.mode & 0o022) !== 0 && (holder.mode & 0o1000) === 0
+    if (!owned || writable) return `another user can change ${above}, which holds the folder of the browser's socket`
+    if (dirname(above) === above) return undefined
+  }
+}
 
-async function bindPrivately(browser: Browser, folder: string | undefined): Promise<{ endpoint: string }> {
-  const turn = binding.then(async () => {
-    const before = process.env['XDG_RUNTIME_DIR']
-    if (folder !== undefined) process.env['XDG_RUNTIME_DIR'] = folder
+/**
+ * Binds the browser for the test's process to join, and says where. Playwright reads where the socket goes from this
+ * process's environment and from `os.tmpdir()` as it binds. Retest changes neither: it binds while no launch points
+ * `os.tmpdir()` at a launch's folder (lane B10's `launchingInto`), having made and checked the folder Playwright will
+ * use first, and binds nothing when another user could reach the socket.
+ */
+export async function bindPrivately(browser: Pick<Browser, 'bind'>, folders: () => string[] = () => socketFolders(process.env, process.platform, tmpdir())): Promise<string> {
+  const bound = await outsideLaunches(async (): Promise<{ ok: true; endpoint: string } | { ok: false; problem: string }> => {
+    const prepared = prepareSocketFolder(folders())
+    if (!prepared.ok) return { ok: false, problem: `Retest shared nothing: ${prepared.problem}. Set XDG_RUNTIME_DIR to a folder only you can open.` }
     try {
-      return await browser.bind('retest-raw')
-    } finally {
-      if (before === undefined) delete process.env['XDG_RUNTIME_DIR']
-      else process.env['XDG_RUNTIME_DIR'] = before
+      return { ok: true, endpoint: (await browser.bind('retest-raw')).endpoint }
+    } catch (error) {
+      return { ok: false, problem: `Playwright did not share the browser: ${playwrightErrorText(error)}` }
     }
   })
-  binding = turn.catch(() => undefined)
-  try {
-    return await turn
-  } catch (error) {
-    throw new Error(`Playwright did not share the browser: ${playwrightErrorText(error)}`, { cause: error })
-  }
+  if (!bound.ok) throw new Error(bound.problem)
+  return bound.endpoint
 }
 
 /**

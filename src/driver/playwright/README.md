@@ -184,8 +184,7 @@ folder, read through `os.tmpdir()` as it launches, and only its own close remove
 of its own, `retest-browser-<pid>-…` with a file that names this process, and points the `os` module's `tmpdir` there
 while Playwright makes them (`runtime-folders.ts`, decisions D118 and D136). Playwright refuses a profile folder among a
 launch's arguments, so this is the one route it leaves, and it rests on how Playwright 1.65.1 launches: a launch whose
-folder stays empty writes a line saying so in the browser's log. A browser shared for raw access puts its socket in a
-folder of the same kind under /tmp, `rr-<pid>-…`, where the socket's path stays short (`raw.ts`). The close removes them
+folder stays empty writes a line saying so in the browser's log. The close removes them
 once the browser has ended. A run killed outright leaves them, and the next launch on the machine, whatever it is for,
 removes every such folder whose process is gone; never one whose process lives, one another user owns, a link, or one
 without the file.
@@ -423,8 +422,10 @@ where each is held.
 - The runner launches one browser for each app of a raw test, through the browser pool's `ensureOwn`, with
   `shareable: true` on the launch, and closes it with the test. Only such a browser has `shareRaw`; the shared browsers
   of every other test have none, so a raw test's process never joins one.
-- `shareRaw` binds the browser (`browser.bind()` on Retest's own connection to its browser server). On Linux and macOS,
-  XDG_RUNTIME_DIR names a folder of Retest's own under /tmp, 700 and short, for the bind alone, one bind at a time.
+- `shareRaw` binds the browser (`browser.bind()` on Retest's own connection to its browser server). Playwright picks the
+  socket's folder from this process's environment and `os.tmpdir()`; Retest changes neither. On Linux and macOS it makes
+  that folder first, 700, checks that no other user can change a folder above it, and binds outside every launch's
+  window of `os.tmpdir()` (`outsideLaunches`). An unsafe folder is refused by name, and nothing is bound.
   Retest then removes the file bind writes into Playwright's folder of bound browsers, which names the endpoint and holds
   the launch options, and connects a second client of its own to the endpoint before the test's process can. Retest's
   own connection to its server is isolated, and hears no context another client opens; the second one does, and answers
