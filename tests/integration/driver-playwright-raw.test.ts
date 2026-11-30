@@ -95,7 +95,7 @@ test('types the secret without raw access', async ({ page }) => {
 for (const engine of engines) {
   test(`${engine}: a raw test evaluates a script on its own browser and passes stamped, its dialogs reach Retest, and its secret is refused while a plain test types one`, { skip, timeout: 180_000 }, async (t) => {
     const { root } = await project(t, engine, tests)
-    const run = await runProject(t, root, { env: secrets, timeouts: budgets({ test: 30_000 }) })
+    const run = await runProject(t, root, { env: secrets })
     for (const line of logLines(run.output).filter((each) => each.includes('[retest]'))) t.diagnostic(line)
 
     const read = testNamed(run, 'reads the page through raw access')
@@ -158,14 +158,13 @@ test('holds the page', { raw: true }, async ({ page }) => {
   await page.goto('/')
   const playwrightPage = await page.raw()
   await playwrightPage.evaluate(() => document.title)
-  await new Promise((resolve) => setTimeout(resolve, 30000))
+  await new Promise((resolve) => setTimeout(resolve, 30000)) // a test that waits, to be killed
 })
 `)
     const started = await startRun(t, { cwd: root, browser: false, files: ['tests/raw.retest.ts'], timeouts: budgets({ test: 60_000 }), env: secrets })
     const browser = await started.retest.waitForEvent('browser.started')
     await started.retest.waitForEvent('action.completed', (event) => event.command === 'goto')
-    // The test's process joins once its goto is done; a moment later it holds the page.
-    await delay(1500)
+    await delay(1500) // the test's process joins its browser once its goto is done, and holds the page a moment later
     assert.ok(groupAlive(browser.pid), 'the raw browser runs while its test holds the page')
     started.retest.killOutright()
     const killed = await readFinishedRun(started)
