@@ -22,6 +22,7 @@ import type { Variant } from '../protocol/variant.ts'
 import type { LocatorRecipe } from '../protocol/locator.ts'
 import type { ProcessExit } from '../shared/process-exit.ts'
 import type { PageFields } from './observations.ts'
+import type { LookingPage } from './before-action.ts'
 import type { NavigationStamp, NotedNavigation, PageDocument } from './page-navigations.ts'
 import type { Redactor } from './redactor.ts'
 import type { KeptPicture, ScreenshotAccess } from './screenshot-baselines.ts'
@@ -690,15 +691,17 @@ export class RunningTest {
     // An action goes to the page with the time it is handed; the guard's facts travel with the answer the page gave, and
     // go on the step's record (D28, D46, D127). One the parent looked before goes through `sendLooked`, which looks again
     // while the page answers that the element changed since (`stale`), and names the action's whole time.
-    const once = async (sent: BrowserCommand, handedMs: number): Promise<CommandResult> => {
-      const raw = await page.execute(sent, handedMs, stop.signal, commandToken)
+    // An action whose element the runner's look keyed goes to that element or to none (review finding 7).
+    const looking: LookingPage = page
+    const once = async (sent: BrowserCommand, handedMs: number, key?: string): Promise<CommandResult> => {
+      const raw = key === undefined || looking.dispatchTo === undefined ? await page.execute(sent, handedMs, stop.signal, commandToken) : (await looking.dispatchTo(sent, key, handedMs, stop.signal, commandToken)).result
       entry.guard = page.inputGuardOf?.(raw)
       // A refusal the driver answered as facts is worded here, in its rule's form (lane C4).
       return this.#answered(command, page, stop.signal, Promise.resolve(wordedAnswer(sent, raw)), looked.looked)
     }
     const touch = entry.touch
     const act = (sent: BrowserCommand, handedMs: number): Promise<CommandResult> =>
-      looked.looked ? sendLooked({ page, command, deadline, signal: stop.signal, touch }, (ms) => once(sent, ms)) : once(sent, handedMs)
+      looked.looked ? sendLooked({ page, command, deadline, signal: stop.signal, touch, ...(looked.key === undefined ? {} : { key: looked.key }) }, (ms, key) => once(sent, ms, key)) : once(sent, handedMs)
     if (command.kind === 'close') return this.#popups.close(message.app, message.location, () => answered(page.execute(command, timeoutMs, stop.signal, commandToken)))
     if (command.kind === 'observeScreenshot') return this.#takePicture(message, command, timeoutMs, stop.signal)
     if (command.kind === 'setViewportSize') return resizeViewport(page, command, { timeoutMs, signal: stop.signal })

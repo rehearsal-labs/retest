@@ -60,8 +60,11 @@ export async function press(session: PageSession, command: Extract<BrowserComman
   const action = `${verb} on ${describeLocator(command.locator)}`
   const found = await findOne(session, command.locator, call)
   if (!found.ok) return found
-  // R7: the runner's look found the element visible and enabled (lane C2); whether it keeps the focus is known only here.
-  const ready = await awaitReady(session, found.locator, action, { enabled: false, editable: false, hit: false, focus: true }, call)
+  // R7: the runner's look found the element visible and enabled (lane C2), and the element it found is the one this
+  // command is pinned to. Visible and enabled are judged again here, in the task that focuses it, just before the key
+  // goes, since a page can disable or hide the element after the look (review finding 7); whether it keeps the focus is
+  // known only here.
+  const ready = await awaitReady(session, found.locator, action, { enabled: true, editable: false, hit: false, focus: true }, call)
   if (!ready.ok) return ready
   const named = describeLocator(command.locator)
   // A character no key types goes in as text, at the caret, so the guard is armed for text that keeps the field's own.

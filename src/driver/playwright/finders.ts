@@ -253,6 +253,21 @@ export async function readLook(session: PageSession, located: { readonly locator
   return { ok: true, look: { observation: read.observation, page, ...(changes === undefined ? {} : { changes }) } }
 }
 
+/**
+ * `observe` as the runner's look before an action takes it (review finding 7): the same look, keyed as a keyed read is,
+ * so it also gives the key of each element it lists, to which the runner then pins the action (`dispatchPinned`).
+ */
+export async function observeKeyed(session: PageSession, recipe: LocatorRecipe, call: Call): Promise<{ readonly ok: true; readonly result: CommandResult; readonly keys: readonly string[] } | { readonly ok: false; readonly failure: Failure }> {
+  const located = locate(session.page, recipe)
+  if (!located.ok) return located
+  const looked = await lookAt(session, [{ located, recipe }], true, `read ${describeLocator(recipe)}`, call)
+  if (!looked.ok) return looked
+  const [read] = looked.value.reads
+  if (read === undefined) throw new Error('A look answered no read for its locator')
+  const { page, changes } = looked.value
+  return { ok: true, result: { ok: true, kind: 'observe', observation: read.observation, page, ...(changes === undefined ? {} : { changes }) }, keys: read.keys }
+}
+
 // One look at every recipe of `reads`, which share their frames, as `readLook` reads one: keyed when `keyed`.
 async function lookAt(session: PageSession, reads: readonly Read[], keyed: boolean, described: string, call: Call): Promise<{ readonly ok: true; readonly value: Looked } | { readonly ok: false; readonly failure: Failure }> {
   const [first] = reads

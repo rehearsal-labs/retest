@@ -75,13 +75,18 @@ the same error, naming the capability. Its answers to an action are read as the 
 
 Before the driver is asked, the runner looks once and again through this driver's `observe` until each element the
 action names matches exactly one, holds a key to an element a person could reach, and words every refusal
-(`src/runner/before-action.ts`, lane C2). The page says so with `runnerLooks`. What follows is the driver's own part.
+(`src/runner/before-action.ts`, lane C2). The page says so with `runnerLooks`. The look at the action's own element is
+`lookToAct`, the same look keyed (`observeKeyed`), and the runner sends the action through `dispatchTo`, pinned to the
+element that look judged (`finders-identity.ts`, review finding 7). What follows is the driver's own part.
 
-1. The lane builds the locator through `locate` (`locators.ts`).
+1. The lane builds the locator through `locate` (`locators.ts`). Inside a pinned command it keeps only the pinned
+   element, so Playwright's own wait, its hit test and its input reach that element or none.
 2. `stillOneMatch` (`actions.ts`; `bothStill` for a drag) looks once, waiting for nothing, whether the locator still
-   matches exactly one element. If not, the page changed after the runner's look, and the driver answers `stale`
-   (`not_actionable`, `details.stale`, the count it saw, nothing sent). The runner then looks again within the action's
-   time and words what it finds. The driver never words `not_found` or `ambiguous` for the element; only a select's
+   matches exactly one element, and that it is the pinned one. If not, the page changed after the runner's look, and the
+   driver answers `stale` (`not_actionable`, `details.stale`, the count it saw, nothing sent), or `refused: 'moved'` for
+   another element in its place. The runner then looks again within the action's time and words what it finds. Such an
+   answer given after Retest focused the element for a key or a fill carries `focusSent` and is final, so the page never
+   hears a second focus for one action. A key is judged visible and enabled again in the task that focuses its element. The driver never words `not_found` or `ambiguous` for the element; only a select's
    option keeps them (`details.choice`). On a touch screen the runner sends a click as a `tap`, and a check or an uncheck
    with `tap: true`; the driver taps or clicks as told.
 3. `call.handOver` (`call.ts`) hands the action to Playwright with `call.limits`: the time left as `timeout` and the

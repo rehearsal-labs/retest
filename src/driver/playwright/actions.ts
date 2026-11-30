@@ -228,6 +228,22 @@ export function staleMatch(recipe: LocatorRecipe, count: number, end?: 'source' 
   return { class: 'not_actionable', message, details: { stale: true, count, ...(end === undefined ? {} : { element: end }), inputSent: false } }
 }
 
+/**
+ * An answer that the element changed since the runner's look (`stale`, or an action pinned to an element its locator no
+ * longer finds), given after Retest focused the element for a key or a fill (review finding 7): nothing was typed, but
+ * the page heard the focus, so the answer says so and carries `focusSent`, and the runner does not look and send again,
+ * which would focus the element a second time. Any other answer is given back as it is.
+ *
+ * @example heardFocus({ ok: false, failure: staleMatch(recipe, 2) }, call).failure.details // { stale: true, count: 2, inputSent: false, focusSent: true } once the call focused
+ */
+export function heardFocus(result: CommandResult, call: Call): CommandResult {
+  if (result.ok || !call.focusSent) return result
+  const { failure } = result
+  const details = failure.details
+  if (details === undefined || details['inputSent'] !== false || (details['stale'] !== true && details['refused'] !== 'moved')) return result
+  return { ok: false, failure: { ...failure, message: `${failure.message} The page heard Retest focus the element once.`, details: { ...details, focusSent: true } } }
+}
+
 // `stale` for a frame on the way to the element that matched several elements at the hand-over, with the frame's place.
 function staleFrame(recipe: LocatorRecipe, ambiguous: Failure): Failure {
   const message = `A frame on the way to ${describeLocator(recipe)} matched more than one element as Retest came to act, not the one the look before it found, so Retest sent nothing.`
@@ -382,6 +398,8 @@ export async function awaitReady(session: PageSession, locator: Locator, action:
     const finalRead = call.deadline.reached
     if (session.navigation.opening() === undefined) {
       const read = await readOrNothing(locator, { read: 'ready', ask }, readinessSchema, call)
+      // A read that came as far as the focus focused the element, and the page heard it, whether it kept the focus or not.
+      if (ask.focus && read !== undefined && (read.ok || read.check === 'focused')) call.noteFocus()
       if (read?.ok === true) return read
       if (read !== undefined) last = read
     }
