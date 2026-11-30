@@ -21,6 +21,7 @@ const names = {
   disabled: 'R7: a key on a disabled element is refused, and the page hears no key',
   picker: 'R8: a file picker the page opens on a timer after the last click fails the test',
   row: 'a table row is found by its name where the driver names rows',
+  partial: "R9: an action whose locator's name is only part of an element's, in another case, finds nothing and clicks nothing",
 } as const
 
 const page = `<!doctype html>
@@ -33,11 +34,13 @@ const page = `<!doctype html>
 <input aria-label="Disabled" data-testid="disabled" disabled>
 <input type="file" data-testid="upload" style="display: none">
 <button type="button" data-testid="late-picker">Open the picker later</button>
+<button type="button" data-testid="partial">Not saved yet</button>
 <p data-testid="late-status"></p>
 <table><tbody><tr><td>Grace Hopper</td><td>1906</td></tr><tr><td>Ada Lovelace</td><td>1815</td></tr></tbody></table>
 <script>
 const byTestId = (id) => document.querySelector('[data-testid="' + id + '"]')
 for (const button of document.querySelectorAll('.save')) button.addEventListener('click', () => fetch('/clicked', { method: 'POST' }))
+byTestId('partial').addEventListener('click', () => fetch('/partial', { method: 'POST' }))
 addEventListener('keydown', () => fetch('/key', { method: 'POST' }), true)
 byTestId('late-picker').addEventListener('click', () => setTimeout(() => {
   byTestId('upload').click()
@@ -73,6 +76,11 @@ test(${JSON.stringify(names.picker)}, async ({ page }) => {
 test(${JSON.stringify(names.row)}, async ({ page }) => {
   await page.goto('/')
   await expect(page.getByRole('row', { name: 'Grace Hopper 1906' })).toBeVisible()
+})
+
+test(${JSON.stringify(names.partial)}, async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'saved' }).click({ timeout: 500 }) // nothing matches; a short time keeps the run quick
 })
 `
 
@@ -127,6 +135,14 @@ test(`the rules before and after an action hold through a whole run on ${engine.
       "The page opened a file picker after the test's last action, and nothing was waiting for one. Retest closed the picker. To give a picker files, wrap the action that opens it in page.fileChooser(), or call setInputFiles() on the file input.",
     )
     assert.equal(testNamed(run, names.picker).failure?.location?.line, 20, "placed at the test's last action")
+  })
+
+  await t.test(names.partial, () => {
+    // R9: a name matches whole and case-sensitive unless the test says otherwise, so 'saved' finds no "Not saved yet".
+    const refused = failureOf(run, names.partial)
+    assert.equal(refused.class, 'not_found')
+    if (playwright) assert.match(refused.message, /^Could not click getByRole\('button', \{ name: 'saved' \}\): no element matched within 500 ms\./)
+    assert.equal(site.posts('/partial'), 0, 'nothing was clicked')
   })
 
   await t.test(names.row, () => {
