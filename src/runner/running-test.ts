@@ -48,6 +48,7 @@ import { selectCommandProblem } from '../protocol/option-choices.ts'
 import { screenshotRequestProblem } from '../protocol/screenshot.ts'
 import { scrollProblem } from '../protocol/scroll-delta.ts'
 import { describeExit } from '../shared/process-exit.ts'
+import { awaitDocument, lookBeforeAction } from './before-action.ts'
 import { bounded } from './bounded.ts'
 import { cleanedLook, pageFields, ServedObservations } from './observations.ts'
 import { isOurs } from './outcome.ts'
@@ -625,15 +626,25 @@ export class RunningTest {
   // bundle id, may take it. What the test process's own checks refuse is refused again here, since it may send what
   // those checks never saw. A locator that holds a secret's value never reaches the page, which matches it against
   // its own unredacted text.
-  async #run({ message, page, stop, commandToken }: InFlight, timeoutMs: number): Promise<CommandResult> {
+  async #run({ message, page, stop, commandToken }: InFlight, budgetMs: number): Promise<CommandResult> {
     const { command } = message
-    const problem = this.#popups.refusal(message.app, command) ?? commandProblem(command) ?? secretLocatorProblem(command, this.#options.redactor) ?? (page instanceof NativePageAdapter ? noFramesInApp(commandLocators(command)) : namedRowProblem(command))
+    // A driver whose finder names a table row from its cells, as Playwright's does, takes a row by name (lane B1).
+    const rows = page instanceof NativePageAdapter ? noFramesInApp(commandLocators(command)) : page.runnerLooks === true ? undefined : namedRowProblem(command)
+    const problem = this.#popups.refusal(message.app, command) ?? commandProblem(command) ?? secretLocatorProblem(command, this.#options.redactor) ?? rows
     if (problem !== undefined) {
       // A look the parent refuses is refused every time, so no check on it can pass: the refusal is the parent's own
       // failure, as an action's is through its event.
       if (isLook(command) && this.#revocation === undefined) this.#observed.push(withLocation(problem, message.location))
       return { ok: false, failure: problem }
     }
+    // The parent holds every look while the page is on its way to another document (C-054), and looks itself before an
+    // action on a driver that leaves it the look, holding it to one match and to R7 (lane C2, before-action.ts). What is
+    // left of the command's time then goes to the page.
+    const deadline = new Deadline(budgetMs)
+    if (isLook(command)) await awaitDocument(page, deadline, stop.signal)
+    const looked = await lookBeforeAction({ page, command, deadline, signal: stop.signal, touch: this.#options.touch?.has(message.app) === true })
+    if (!looked.ok) return { ok: false, failure: looked.failure }
+    const timeoutMs = deadline.commandTimeoutMs
     if (command.kind === 'close') return this.#popups.close(message.app, message.location, () => page.execute(command, timeoutMs, stop.signal, commandToken))
     if (command.kind === 'observeScreenshot') return this.#takePicture(message, command, timeoutMs, stop.signal)
     if (command.kind === 'swipe' || command.kind === 'nativeKeyboard' || command.kind === 'nativeAlert') return page instanceof NativePageAdapter ? page.execute(command, timeoutMs, stop.signal) : { ok: false, failure: failure('unsupported', `${command.kind} needs a native app session.`) }
@@ -646,7 +657,6 @@ export class RunningTest {
     if (command.kind !== 'fill') return page.execute(command, timeoutMs, stop.signal, commandToken)
     const { locator, value } = command
     if (typeof value === 'string') return page.execute({ kind: 'fill', locator, value }, timeoutMs, stop.signal, commandToken)
-    const deadline = new Deadline(timeoutMs)
     // A native app has no address: the bundle id read from its installed app is where the secret would go. A page can be
     // read again, so a fill that finds it on no address yet can wait for its first.
     const destination = page instanceof NativePageAdapter ? { pageUrl: undefined, bundleId: page.bundleId } : { pageUrl: page.url, currentUrl: () => page.url }

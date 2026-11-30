@@ -342,9 +342,19 @@ export interface OwnedPage extends NavigationCapability, StorageStateCapability 
   /**
    * Whether the main frame is on its way to another document, as `readPage` reports `navigating`: from the moment the
    * page asks for one, or the browser begins one, until it commits or the browser gives it up. A capability of Chromium
-   * pages, answered at once from what the page has been told, with no call to the browser.
+   * pages, answered at once from what the page has been told, with no call to the browser. The runner holds every look
+   * while it is true (C-054).
    */
   openingDocument?(): boolean
+  /**
+   * Set by a driver that leaves the look before an action to the runner (SURFACE part 5, "Who does what"; lane C2). The
+   * runner looks once and again through `execute({ kind: 'observe' })` until each element the action names matches
+   * exactly one, judges what R7 asks of it, words every refusal, and only then hands the action over with what is left of
+   * its time. Such a driver's look returns every match and never picks one, and its finder names a table row from its
+   * cells. Absent on Retest's own web drivers until they are deleted, and on the phone and Mac drivers, which keep their
+   * own looks this round.
+   */
+  readonly runnerLooks?: true
   /**
    * A picture for a screenshot comparison, a capability of Chromium pages: the viewport, or the one shown element
    * `request.locator` finds, clipped to its box, with the device scale factor it was taken at, within `timeoutMs`. Sends

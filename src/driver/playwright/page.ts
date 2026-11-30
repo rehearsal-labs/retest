@@ -66,6 +66,8 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
   // Lane B6: the guard on input goes into the page's context before its first command, so it is in every document the
   // page opens, before that document's own scripts (guard.ts).
   readonly #guarded: Promise<void>
+  // Lane C2: the runner looks before every action and holds it to one match (src/runner/before-action.ts).
+  readonly runnerLooks = true as const
 
   /** `popupIn` is what a popup shares with the pages of its context; a page Retest opened starts its context's own. */
   constructor(opened: OpenedPage, popupIn?: ContextEvents) {
