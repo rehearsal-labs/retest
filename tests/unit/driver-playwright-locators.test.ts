@@ -57,6 +57,14 @@ class Written implements Matches<Written> {
     return this.#then('contentFrame()')
   }
 
+  or(other: Written): Written {
+    return this.#then(`or(${other.calls})`)
+  }
+
+  and(other: Written): Written {
+    return this.#then(`and(${other.calls})`)
+  }
+
   #then(call: string): Written {
     return new Written(`${this.calls}.${call}`)
   }
@@ -74,6 +82,12 @@ function optionsOf(options: { name?: string | RegExp; exact?: boolean } | undefi
 
 const page = new Written('page')
 
+// A label step under Retest's whole-text rule, as finders.ts writes it.
+function wrappedLabel(text: string, exact: string, options: string): string {
+  const role = (name: string): string => `page.getByRole('${name}', { name: ${text}${exact} })`
+  return `page.getByLabel(${text}${options}).or(page.getByLabel(/(?:)/).and(${role('combobox')}.or(${role('listbox')}).or(${role('textbox')})))`
+}
+
 function written(recipe: LocatorRecipe): string {
   return buildSteps(page, recipe).locator.calls
 }
@@ -86,7 +100,13 @@ describe('one step of a recipe as a Playwright finder', () => {
   test('a name or text is matched whole and case-sensitive unless the recipe says otherwise (R9)', () => {
     assert.equal(written({ by: 'role', role: 'button', name: 'Save' }), "page.getByRole('button', { name: 'Save', exact: true })")
     assert.equal(written({ by: 'text', text: 'Saved' }), "page.getByText('Saved', { exact: true })")
-    assert.equal(written({ by: 'label', text: 'Title' }), "page.getByLabel('Title', { exact: true })")
+    assert.equal(written({ by: 'label', text: 'Title' }), wrappedLabel("'Title'", ", exact: true", ", { exact: true }"))
+  })
+
+  test("a label is also a select's or a text area's own name, since Playwright's label finder reads the options inside the label", () => {
+    assert.equal(written({ by: 'label', text: { pattern: '^Size$', flags: '' } }), wrappedLabel('/^Size$/', '', ''))
+    assert.equal(written({ by: 'label', text: 'size', exact: false }), "page.getByLabel('size', { exact: false })")
+    assert.equal(written({ by: 'label', text: 'Size', dialect: 'playwright' }), "page.getByLabel('Size', { exact: false })")
   })
 
   test("a placeholder goes as a pattern that reads its spaces as Retest reads text, since Playwright's compares the attribute as written", () => {

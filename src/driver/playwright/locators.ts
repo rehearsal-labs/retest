@@ -29,6 +29,10 @@ export interface Matches<L> extends FinderScope<L> {
   nth(index: number): L
   /** The frame the element holds, as a scope its own steps look in, as Playwright's `contentFrame()` gives it. */
   contentFrame(): FinderScope<L>
+  /** The elements either matches, as Playwright's `or()`: one step that Playwright writes as two finders (finders.ts). */
+  or(other: L): L
+  /** The elements both match, as Playwright's `and()`. */
+  and(other: L): L
 }
 
 /**
