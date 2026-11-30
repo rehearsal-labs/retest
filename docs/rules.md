@@ -116,6 +116,9 @@ A test that checked nothing on the page is never a clean pass.
 A test with no checks, or whose checks never looked at the page, such as `expect(1).toBe(1)`, passes with a warning.
 A forgotten `await`, a second command sent while one runs, and a promise handed to `expect` fail.
 
+A check that passed because nothing matched, as `toBeHidden()` on an element that is not there or `toHaveCount(0)`,
+did look at the page, so it carries no R2 warning. Rehearsal does not take such a check alone as proof of a flow.
+
 ```
 Refused: R2 must-check
 Line 4 (getByTestId('save').click()) was still running when line 5 (getByTestId('title').fill()) sent the next command to page. Retest sends one command at a time to each app.
