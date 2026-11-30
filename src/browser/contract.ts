@@ -408,6 +408,12 @@ export interface OwnedPage extends NavigationCapability, StorageStateCapability 
    * the command that opens it. A page without it is refused such a wait by name.
    */
   readonly waitsForEvents?: true
+  /**
+   * Looks that read the facts a check asks for besides what every look reads (`LookFacts`), as `toBeFocused()` or
+   * `toHaveAttribute()` need, a capability of the Playwright driver (C-049). A page without it is refused such a check
+   * by name before any look.
+   */
+  readonly readsLookFacts?: true
 }
 
 /** A file picker a page caught for a test: the id the page gave it, and whether its input takes several files. */
