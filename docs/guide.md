@@ -638,7 +638,7 @@ On the Playwright driver, `emulate` takes the name of any of Playwright's device
 | `'iPhone 17'` | 402 by 874 at 3 | 402 by 681 at 3, screen 402 by 874 |
 | `'iPad Pro 11'` | 834 by 1210 at 2 | 834 by 1194 at 2 |
 
-The user agents are Playwright's too, written for the browser each device ships with. A name Playwright does not know fails the test's setup and lists the nearest names it has. Retest's own drivers know only the four names of their table, and refuse any other before anything runs.
+The user agents are Playwright's too, written for the browser each device ships with. A name Playwright does not know fails the test's setup and suggests the nearest name Playwright has. Retest's own drivers know only the four names of their table, and refuse any other before anything runs.
 
 A target with neither `viewport` nor `emulate` keeps the browser's own window on Retest's own drivers, such as 780 by 437 on Linux. On the Playwright driver it gets Playwright's default, 1280 by 720, on every engine, shown or not. A screenshot baseline taken without a viewport therefore changes once.
 
@@ -668,7 +668,7 @@ web: chrome({
 
 - `locale` is a language tag, which `navigator.language`, `Intl` and the `Accept-Language` header use.
 - `timezoneId` is a time zone such as `Europe/Berlin`.
-- `geolocation: { latitude, longitude, accuracy? }` is the place the page reads. The page reads it only with the `geolocation` permission.
+- `geolocation: { latitude, longitude, accuracy? }` is the place the page reads. The page reads it only with the `geolocation` permission. On Firefox the page gets the place without asking, and `navigator.permissions` still answers `prompt` for it.
 - `permissions` lists what the page is allowed, such as `geolocation` or `notifications`. A name the engine does not know fails the test's setup and names it.
 - `colorScheme` is `light`, `dark` or `no-preference`; `reducedMotion` is `reduce` or `no-preference`; `forcedColors` is `active` or `none`.
 - `screen: { width, height }` is the size `window.screen` reads.

@@ -732,15 +732,15 @@ type NamedDevice = { readonly emulation: Emulation; readonly screen?: { readonly
 
 type DriverModule = typeof import('../driver/playwright/index.ts')
 
-// Lane D5: a device a target names, read from Playwright's table, or a setup failure that names it and the nearest names
+// Lane D5: a device a target names, read from Playwright's table, or a setup failure that names it and the nearest name
 // Playwright has.
 async function namedDevice(playwright: DriverModule, app: string, target: WebTarget): Promise<{ ok: true; value: NamedDevice } | { ok: false; failure: Failure }> {
   const name = typeof target.emulate === 'string' ? target.emulate : ''
   const device = await playwright.playwrightDevice(name)
   if (device !== undefined) return { ok: true, value: device }
-  const near = await playwright.nearDevices(name)
-  const offer = near.length === 0 ? '' : ` Playwright has ${near.map((each) => JSON.stringify(each)).join(', ')}.`
-  const message = `The target ${target.name} of the app ${app} emulates ${JSON.stringify(name)}, which is not one of Playwright's devices.${offer} Name one of them, or describe the screen with an object.`
+  const near = await playwright.nearestDevice(name)
+  const offer = near === undefined ? ' Name one of them, such as "Pixel 7", or describe the screen with an object.' : ` Did you mean ${JSON.stringify(near)}?`
+  const message = `The target ${target.name} of the app ${app} emulates ${JSON.stringify(name)}, which is not one of Playwright's devices.${offer}`
   return { ok: false, failure: { class: 'setup_failed', message, details: { app, target: target.name } } }
 }
 

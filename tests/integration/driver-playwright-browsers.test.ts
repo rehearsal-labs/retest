@@ -85,7 +85,9 @@ for (const engine of engines) {
     const page = await opened(t, await started(t, engine), { baseUrl: site.url, context: { geolocation: { latitude: 52.52, longitude: 13.4 }, permissions: ['geolocation'] } })
     assertOk(await goto(page, '/place'))
     assert.equal(await settled(page, 'place', 'asking'), '52.52,13.4')
-    assert.equal(await settled(page, 'permission', 'asking'), 'granted')
+    // Firefox gives the place without asking, and its Permissions API still answers "prompt": Playwright grants it in
+    // Firefox's own way, which that API does not read.
+    assert.equal(await settled(page, 'permission', 'asking'), engine === 'firefox' ? 'prompt' : 'granted')
   })
 
   test(`${engine}: a permission the engine does not know fails the page by name (C-082)`, { skip }, async (t) => {

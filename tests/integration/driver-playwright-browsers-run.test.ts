@@ -85,7 +85,7 @@ test('names a device Playwright lacks', { apps: ['typo'] }, async ({ typo }) => 
   const pixel = testNamed(run, 'reads the screen of a Pixel 7')
   assert.equal(pixel.status, 'passed', pixel.failure?.message)
   const typo = testNamed(run, 'names a device Playwright lacks')
-  assert.match(typo.failure?.message ?? '', /The target typo of the app typo emulates "Pixel 99", which is not one of Playwright's devices\. Playwright has "Pixel 2", .*\. Name one of them, or describe the screen with an object\./)
+  assert.equal(typo.failure?.message, 'The target chrome of the app typo emulates "Pixel 99", which is not one of Playwright\'s devices. Did you mean "Pixel 9"?')
 })
 
 test('page.setViewportSize changes the open page and is recorded as a step (C-163)', { skip }, async (t) => {

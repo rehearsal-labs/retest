@@ -4,6 +4,7 @@ import type { ContextSettings } from '../../protocol/context-settings.ts'
 import type { Failure } from '../../protocol/failures.ts'
 import type { BrowserContextOptions } from './library.ts'
 import type { PageSession } from './session.ts'
+import { suggest } from '../../cli/suggest.ts'
 import { Call } from './call.ts'
 import { connectionEnded, failureFromPlaywright, playwrightErrorText } from './errors.ts'
 import { loadPlaywright } from './library.ts'
@@ -96,15 +97,13 @@ function screenOf(device: object): { readonly width: number; readonly height: nu
 export type PlaywrightDevice = { readonly emulation: Emulation; readonly screen?: { readonly width: number; readonly height: number } }
 
 /**
- * The names of Playwright's devices nearest to `name`, for a refusal that suggests one: those that start with its first
- * word, at most five.
+ * The name of Playwright's device closest to `name`, when it is close enough to be a typo, for a refusal that suggests it.
  *
- * @example await nearDevices('Pixel 99') // ['Pixel 2', 'Pixel 2 XL', ...]
+ * @example await nearestDevice('Pixel 99') // 'Pixel 9'
  */
-export async function nearDevices(name: string): Promise<string[]> {
+export async function nearestDevice(name: string): Promise<string | undefined> {
   const { devices } = await loadPlaywright()
-  const first = name.trim().split(/\s+/)[0]?.toLowerCase() ?? ''
-  return Object.keys(devices).filter((device) => !device.endsWith(' landscape') && device.toLowerCase().startsWith(first)).slice(0, 5)
+  return suggest(name, Object.keys(devices))
 }
 
 /**
