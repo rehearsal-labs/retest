@@ -125,9 +125,10 @@ export type PictureApp = { page: OwnedPage; engine: WebEngine | undefined; sourc
 
 /**
  * A picture a look took, as the parent keeps it: its bytes, scale, clip and pixels, when the parent asked for it on the
- * monotonic clock, and since when the check's pictures have been the same, from the first of the run of equal ones.
+ * monotonic clock, since when the check's pictures have been the same, from the first of the run of equal ones, and
+ * whether Retest scrolled the element into view for this picture or one before it in its check (C-059).
  */
-export type KeptPicture = { png: Uint8Array; scale?: number; clip?: LayoutBox; decoded?: PngPicture; askedAt: number; sameSince: number }
+export type KeptPicture = { png: Uint8Array; scale?: number; clip?: LayoutBox; decoded?: PngPicture; askedAt: number; sameSince: number; scrolled?: true }
 
 /** What a look's picture came to: the look the test process is told of, the picture kept, and the page it looked at. */
 export type TakenLook = { ok: true; look: ScreenshotLook; picture?: KeptPicture; page?: PageFacts } | { ok: false; failure: Failure; refused?: true }
@@ -209,7 +210,7 @@ export class AttemptScreenshots implements ScreenshotAccess {
     const baseline = this.#baselines.path(this.#testFile, command.name, engine)
     const looked = taken.page === undefined ? {} : { page: taken.page }
     if (!('png' in taken)) return { ok: true, look: { baseline, target: taken.target, settled: false }, ...looked }
-    const scrolled = taken.scrolled === true ? { scrolled: true as const } : {}
+    const scrolledNow = taken.scrolled === true ? { scrolled: true as const } : {}
     // A picture asked for before a secret's stretch began and back after it may show the secret, so it is asked about
     // again, once a field a secret is in has been read since it was taken (C-063).
     const after = askedUs === undefined ? undefined : await this.#settledDecision(identity, source, { earliestUs: askedUs, arrivedUs: this.#context.pixels?.clock() ?? askedUs }, timeoutMs)
@@ -220,13 +221,15 @@ export class AttemptScreenshots implements ScreenshotAccess {
       decoded = readPng(taken.png)
     } catch (error) {
       // The check cannot be made on a picture that cannot be read, so the look says so and ends the check.
-      return { ok: true, look: { baseline, ...elementTarget, ...scrolled, settled: false, unreadable: `The browser's picture of ${app} is not a PNG Retest reads: ${errorMessage(error)}` }, ...looked }
+      return { ok: true, look: { baseline, ...elementTarget, ...scrolledNow, settled: false, unreadable: `The browser's picture of ${app} is not a PNG Retest reads: ${errorMessage(error)}` }, ...looked }
     }
-    const picture: KeptPicture = { png: taken.png, ...(taken.scale === undefined ? {} : { scale: taken.scale }), ...(taken.clip === undefined ? {} : { clip: taken.clip }), decoded, askedAt, sameSince: askedAt }
+    const picture: KeptPicture = { png: taken.png, ...(taken.scale === undefined ? {} : { scale: taken.scale }), ...(taken.clip === undefined ? {} : { clip: taken.clip }), decoded, askedAt, sameSince: askedAt, ...scrolledNow }
     const size = { width: decoded.width, height: decoded.height, ...(picture.scale === undefined ? {} : { scale: picture.scale }) }
     const chain = this.#settled(keyOf(app, command), command.previous, picture)
     const comparison = this.#compare({ baseline, decoded, scale: picture.scale, settled: chain.settled, threshold: command.threshold ?? defaultScreenshotThreshold })
     const shown = { ...(chain.first ? { first: true as const } : {}), ...(chain.steady === undefined ? {} : { steady: chain.steady }), ...(comparison === undefined ? {} : { comparison }) }
+    // A scroll for an earlier picture of the check is the check's too: the settled picture is of the scrolled page.
+    const scrolled = picture.scrolled === true ? { scrolled: true as const } : {}
     return { ok: true, look: { baseline, ...elementTarget, picture: size, ...scrolled, settled: chain.settled, ...shown }, picture, ...looked }
   }
 
@@ -310,6 +313,7 @@ export class AttemptScreenshots implements ScreenshotAccess {
     const before = earlier.picture
     earlier.picture = undefined
     if (before === undefined) return { settled: false, first: true }
+    if (before.scrolled === true) picture.scrolled = true
     if (!samePicture(before, picture)) return { settled: false, first: false }
     picture.sameSince = before.sameSince
     const forMs = picture.askedAt - picture.sameSince
