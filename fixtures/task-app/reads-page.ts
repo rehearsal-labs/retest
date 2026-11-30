@@ -11,7 +11,7 @@ const readsPage = `<!doctype html>
 <html><head><meta charset="utf-8"><title>${READS_TITLE}</title>
 <style>
   #box { position: absolute; left: 10px; top: 20px; width: 100px; height: 50px; }
-  #cover { position: absolute; left: 0; top: 120px; width: 300px; height: 40px; background: white; }
+  #cover { position: absolute; left: 0; top: 120px; width: 300px; height: 40px; background: white; z-index: 1; }
   #covered { position: absolute; left: 10px; top: 125px; }
   #far { margin-top: 3000px; }
 </style></head>
