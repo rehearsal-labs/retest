@@ -4,16 +4,20 @@ import type { Browser, Page } from '../../src/driver/playwright/library.ts'
 import type { PageSession } from '../../src/driver/playwright/session.ts'
 import type { CommandResult } from '../../src/protocol/commands.ts'
 import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { after, test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
+import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 import { Call } from '../../src/driver/playwright/call.ts'
 import { guardedInput, installGuard, letStraysPass } from '../../src/driver/playwright/guard.ts'
 import { guardInitSource } from '../../src/driver/playwright/guard-source.ts'
 import { loadPlaywright } from '../../src/driver/playwright/library.ts'
 import { browserEnvironment, NavigationTracker } from '../../src/driver/playwright/runtime.ts'
 import { fillSecret } from '../../src/driver/playwright/secrets.ts'
+import { parse, s } from '../../src/protocol/schema.ts'
 import { browserPath, setupMs } from './browser-harness.ts'
 import { drivenByPlaywright } from './engines.ts'
 
@@ -22,6 +26,7 @@ import { drivenByPlaywright } from './engines.ts'
 // from the moment it is parsed, as an app's early listeners do, so a case shows what the page heard of input the guard
 // stopped. Firefox and WebKit run with the Playwright driver's switch, whose image carries their builds.
 
+const runFile = promisify(execFile)
 const engines: readonly WebEngine[] = drivenByPlaywright() ? ['chromium', 'firefox', 'webkit'] : ['chromium']
 const canary = 'guard-canary-5d1e7c3a9b'
 
@@ -177,6 +182,22 @@ for (const engine of engines) {
       await assertNothingTyped(session.page)
     })
   }
+
+  // Playwright gives a finder only to the contexts made after it is registered, once per process, so this case runs in a
+  // process of its own that starts as Retest's does. Lane D9 found the second app's page of a test with two apps
+  // unguarded: its context was made while the first page's guard was registering the finder (review of phases C and D).
+  test(`${engine}: two contexts made at the same moment as a process's first both have the guard, which stops a key the page moves and typing nothing armed in each`, async (t) => {
+    const fixture = fileURLToPath(new URL('../support/guard-two-contexts.ts', import.meta.url))
+    const { stdout } = await runFile(process.execPath, ['--conditions=retest-source', fixture, engine, engine === 'chromium' ? browserPath() : ''], { timeout: 120_000 })
+    const read = parse(s.array(s.object({ keyStopped: s.boolean(), keyMessage: s.string(), strayStopped: s.boolean() })), JSON.parse(stdout))
+    assert.ok(read.ok && read.value.length === 2, stdout)
+    for (const [index, outcome] of read.value.entries()) {
+      t.diagnostic(`context ${index + 1}: ${JSON.stringify(outcome)}`)
+      assert.equal(outcome.keyStopped, true, `context ${index + 1}: the key the page moved to another field was stopped`)
+      assert.match(outcome.keyMessage, /the keyboard focus moved to another element, <input id="b" data-testid="b">/)
+      assert.equal(outcome.strayStopped, true, `context ${index + 1}: typing nothing armed was stopped`)
+    }
+  })
 
   test(`${engine}: a key sent by keyboard.press that the page moved to another field is stopped before any listener of the page`, async (t) => {
     const site = await serve(t, { '/': movingFocus('none') })
