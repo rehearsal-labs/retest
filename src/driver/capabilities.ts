@@ -1,5 +1,6 @@
 import type { NativeKind, NewPageOptions, WebEngine } from '../browser/contract.ts'
 import type { PageCommand } from '../protocol/commands.ts'
+import type { PointerOptions } from '../protocol/pointer.ts'
 import type { NotEnforced } from '../protocol/execution.ts'
 import type { Failure, FailureDetail } from '../protocol/failures.ts'
 import { commandLocators } from '../protocol/commands.ts'
@@ -163,6 +164,7 @@ function ownCapabilities(command: PageCommand): readonly Capability[] {
     case 'click':
     case 'tap':
     case 'hover':
+      return [command.kind, ...pointerCapabilities(command)]
     case 'press':
     case 'scroll':
     case 'dragTo':
@@ -173,7 +175,7 @@ function ownCapabilities(command: PageCommand): readonly Capability[] {
       return ['selectOption']
     case 'check':
     case 'uncheck':
-      return ['check']
+      return ['check', ...pointerCapabilities(command)]
     case 'setChooserFiles':
       return ['filePicker']
     case 'nativeKeyboard':
@@ -194,6 +196,34 @@ function ownCapabilities(command: PageCommand): readonly Capability[] {
       return command.locator === undefined ? [] : ['elementPicture']
   }
 }
+
+/**
+ * What a pointer action's options need beyond the action (C-017, C-024, C-025): two or three presses in a row a double
+ * click, a point of the element a click at a point, and a button other than the left, modifiers held through the press
+ * or a delay before the release each an extra of the drivers that have it.
+ *
+ * @example pointerCapabilities({ clickCount: 2, position: { x: 4, y: 2 } }) // ['doubleClick', 'clickAt']
+ */
+export function pointerCapabilities(options: PointerOptions): readonly Capability[] {
+  const { clickCount, position, button, modifiers, delay } = options
+  const needs: readonly (readonly [boolean, Capability])[] = [
+    [clickCount !== undefined && clickCount > 1, 'doubleClick'],
+    [position !== undefined, 'clickAt'],
+    [button !== undefined && button !== 'left', mouseButtonCapability],
+    [modifiers !== undefined && modifiers.length > 0, clickModifiersCapability],
+    [delay !== undefined, inputDelayCapability],
+  ]
+  return needs.filter(([needed]) => needed).map(([, capability]) => capability)
+}
+
+/** A press of the right or the middle mouse button. */
+export const mouseButtonCapability = 'extra.mouseButton'
+
+/** Keys such as Shift held down through a pointer action. */
+export const clickModifiersCapability = 'extra.clickModifiers'
+
+/** A wait between each press and its release, of a mouse button or a key. */
+export const inputDelayCapability = 'extra.inputDelay'
 
 /**
  * The capabilities opening a page with these options needs from the browser's driver: an emulated screen, a touch
@@ -306,7 +336,15 @@ const capabilityWords: Readonly<Record<NamedCapability, Words>> = {
   raw: { cannot: 'hand a test its own driver object' },
 }
 
+// What a driver that lacks each extra the actions use cannot do, in the same words as the named capabilities.
+const extraWords: Readonly<Record<string, Words>> = {
+  [mouseButtonCapability]: { cannot: 'press the right or the middle mouse button', instead: 'Click with the left button.' },
+  [clickModifiersCapability]: { cannot: 'hold keys such as Shift through a click or a hover' },
+  [inputDelayCapability]: { cannot: 'wait between a press and its release', instead: 'Leave out delay.' },
+}
+
 function wordsOf(capability: Capability): Words {
   const named = capabilityNames.find((name) => name === capability)
-  return named === undefined ? { cannot: `use ${capability.slice('extra.'.length)}` } : capabilityWords[named]
+  if (named !== undefined) return capabilityWords[named]
+  return extraWords[capability] ?? { cannot: `use ${capability.slice('extra.'.length)}` }
 }

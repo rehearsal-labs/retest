@@ -2,6 +2,8 @@ import type { EventBody } from '../../src/protocol/events.ts'
 import type { LocatorRecipe } from '../../src/protocol/locator.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
+import { retestChromiumCapabilities } from '../../src/browser/capabilities.ts'
+import { declareDriver } from '../../src/driver/capabilities.ts'
 import { scriptedTest } from '../support/scripted-process.ts'
 
 type ActionBody = Extract<EventBody, { type: 'action.completed' | 'action.failed' }>
@@ -197,5 +199,52 @@ describe('the events of a scroll', () => {
     assert.deepEqual(run.page.scrolled, [])
     assert.ok(!run.page.browser.commands.some((command) => command.kind === 'scroll'))
     assert.deepEqual(actions(run.events).map((event) => [event.type, event.scroll]), [['action.failed', { x: 0, y: 0 }]])
+  })
+})
+
+describe('the events of a pointer action with options (lane D3)', () => {
+  const pointerDriver = declareDriver({ driver: 'playwright', drives: 'chromium', who: 'A driver with the pointer options' }, [
+    ...retestChromiumCapabilities.capabilities,
+    'doubleClick',
+    'clickAt',
+    'extra.mouseButton',
+    'extra.clickModifiers',
+    'extra.inputDelay',
+  ])
+  const save: LocatorRecipe = { by: 'testId', value: 'save-task' }
+
+  test('a click, a double click and a check record the options the test gave, and a plain click records none', async () => {
+    const run = await scriptedTest({ fake: { capabilities: pointerDriver } })
+    await run.command(1, { kind: 'click', locator: save })
+    await run.command(2, { kind: 'click', locator: save, method: 'dblclick', clickCount: 2 })
+    await run.command(3, { kind: 'click', locator: save, button: 'right', modifiers: ['Shift'], position: { x: 4, y: 2 }, delay: 20 })
+    await run.command(4, { kind: 'check', locator: { by: 'testId', value: 'remember-me' }, position: { x: 2, y: 2 } })
+    await run.finish()
+    assert.deepEqual(
+      actions(run.events).map((event) => [event.type, event.command, event.pointer]),
+      [
+        ['action.completed', 'click', undefined],
+        ['action.completed', 'click', { clickCount: 2, method: 'dblclick' }],
+        ['action.completed', 'click', { button: 'right', modifiers: ['Shift'], position: { x: 4, y: 2 }, delay: 20 }],
+        ['action.completed', 'check', { position: { x: 2, y: 2 } }],
+      ],
+    )
+    assert.ok(!('pointer' in (actions(run.events)[0] ?? {})), 'a plain click has no pointer key, not even an undefined one')
+  })
+
+  test("a driver that has no option of these refuses it by name before the page sees it, and a call without one goes as before", async () => {
+    const run = await scriptedTest()
+    const twice = await run.command(1, { kind: 'click', locator: save, method: 'dblclick', clickCount: 2 })
+    const right = await run.command(2, { kind: 'click', locator: save, button: 'right' })
+    const pointed = await run.command(3, { kind: 'check', locator: { by: 'testId', value: 'remember-me' }, position: { x: 1, y: 1 } })
+    const plain = await run.command(4, { kind: 'click', locator: save })
+    await run.finish()
+    const refusal = (answer: typeof twice): unknown => (answer.ok ? undefined : [answer.failure.class, answer.failure.details?.['capability'], answer.failure.message.split('\n')[1]])
+    assert.deepEqual(refusal(twice), ['unsupported', 'doubleClick', 'The fake browser cannot double-click.'])
+    assert.deepEqual(refusal(right), ['unsupported', 'extra.mouseButton', 'The fake browser cannot press the right or the middle mouse button.'])
+    assert.deepEqual(refusal(pointed), ['unsupported', 'clickAt', 'The fake browser cannot click at a point of an element.'])
+    assert.equal(plain.ok, true)
+    assert.equal(run.page.clicks, 1, 'only the plain click reached the page')
+    assert.deepEqual(run.page.ticked, [], 'the check at a point never reached the page')
   })
 })

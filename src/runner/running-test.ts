@@ -20,6 +20,7 @@ import type { SecretRef } from '../protocol/secret.ts'
 import type { Timeouts } from '../protocol/timeouts.ts'
 import type { Variant } from '../protocol/variant.ts'
 import type { ProcessExit } from '../shared/process-exit.ts'
+import type { PointerOptions, PointerRecord } from '../protocol/pointer.ts'
 import type { PageFields } from './observations.ts'
 import type { NavigationStamp, NotedNavigation, PageDocument } from './page-navigations.ts'
 import type { Redactor } from './redactor.ts'
@@ -44,6 +45,7 @@ import { withPickerAdvice } from '../browser/file-chooser.ts'
 import { answerOf, driverFault } from '../driver/answers.ts'
 import { commandCapabilities, notSupported, undeclared } from '../driver/capabilities.ts'
 import { parseKey } from '../protocol/keys.ts'
+import { pointerRecordOf } from '../protocol/pointer.ts'
 import { codePlaceholderName, linkName } from '../protocol/inbox.ts'
 import { formatLine } from '../protocol/location.ts'
 import { rawNotDeclared, rawTestSecret } from '../protocol/raw-access.ts'
@@ -1526,7 +1528,7 @@ function textOf(text: TextMatch, exact: boolean | undefined, named: 'text' | 'na
 
 type ActionDetails = Pick<
   Extract<EventBody, { type: 'action.completed' }>,
-  'valueLength' | 'secret' | 'inbox' | 'key' | 'choices' | 'multiple' | 'changed' | 'scroll' | 'input' | 'via' | 'touch' | 'direction' | 'operation' | 'button' | 'files' | 'kept' | 'drag'
+  'valueLength' | 'secret' | 'inbox' | 'key' | 'choices' | 'multiple' | 'changed' | 'scroll' | 'input' | 'via' | 'touch' | 'direction' | 'operation' | 'button' | 'files' | 'kept' | 'drag' | 'pointer'
 >
 
 const listed = { multiple: true } as const
@@ -1554,7 +1556,11 @@ function actionDetails(command: PageCommand, result: CommandResult, touch: boole
       return { choices: command.choices, ...(command.multiple === true ? listed : {}), ...changedOf(result) }
     case 'check':
     case 'uncheck':
-      return { ...changedOf(result), ...(result.ok && 'via' in result && result.via !== undefined ? { via: result.via } : {}), ...(touch ? tapped : {}) }
+      return { ...changedOf(result), ...(result.ok && 'via' in result && result.via !== undefined ? { via: result.via } : {}), ...(touch ? tapped : {}), ...pointerDetails(command) }
+    case 'click':
+    case 'tap':
+    case 'hover':
+      return pointerDetails(command)
     case 'scroll':
       return { scroll: { x: command.x, y: command.y } }
     case 'swipe':
@@ -1594,6 +1600,12 @@ function scriptedOutsideFill(command: PageCommand, result: CommandResult): Comma
 function guardFields(guard: InputGuardFacts | undefined): { stoppedEvents?: number; unguarded?: true } {
   if (guard === undefined) return {}
   return { ...(guard.stoppedEvents > 0 ? { stoppedEvents: guard.stoppedEvents } : {}), ...(guard.inPlace ? {} : { unguarded: true as const }) }
+}
+
+// Lane D3: the pointer options an action went with, and a double click, as the step's record says them (D127).
+function pointerDetails(command: PointerOptions & { method?: 'dblclick' | undefined }): { pointer?: PointerRecord } {
+  const record = pointerRecordOf(command)
+  return record === undefined ? {} : { pointer: record }
 }
 
 function changedOf(result: CommandResult): { changed?: boolean } {

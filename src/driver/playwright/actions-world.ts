@@ -119,7 +119,15 @@ const engineSource = String.raw`(() => {
     if (ask.enabled && isDisabled(element)) return blocked('enabled')
     if (ask.editable && isReadOnly(element)) return blocked('editable')
     let point = null
-    if (ask.hit) {
+    if (ask.hit && ask.at) {
+      // Lane D3: the point of the element the test named, from the top left corner of its padding box, as Playwright reads it.
+      const box = element.getBoundingClientRect()
+      const at = { x: box.left + element.clientLeft + ask.at.x, y: box.top + element.clientTop + ask.at.y }
+      const hit = elementAt(at.x, at.y)
+      if (hit === null) return blocked('hit-target')
+      if (!reaches(element, hit)) return blocked('hit-target', describe(hit))
+      point = at
+    } else if (ask.hit) {
       if (!centreInView(element.getBoundingClientRect())) element.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' })
       point = visibleCentre(element.getBoundingClientRect())
       if (point === null) return blocked('in-view')
@@ -442,10 +450,10 @@ export type ActionRead =
 
 /**
  * What a readiness read checks, in order, beyond being attached and visible: `enabled`, `editable`, `hit` (scrolled
- * into view when its centre is not, and nothing else at its visible centre), and `focus` (focused, and keeping the
- * focus in the same task).
+ * into view when its centre is not, and nothing else at its visible centre, or at the point `at` of it, lane D3), and
+ * `focus` (focused, and keeping the focus in the same task).
  */
-export type ReadinessAsk = { readonly enabled: boolean; readonly editable: boolean; readonly hit: boolean; readonly focus: boolean }
+export type ReadinessAsk = { readonly enabled: boolean; readonly editable: boolean; readonly hit: boolean; readonly focus: boolean; readonly at?: { readonly x: number; readonly y: number } }
 
 /** Where a read runs: on the one element a locator finds, or on the page's document. */
 export type ReadScope = { readonly locator: Locator } | { readonly page: Page }

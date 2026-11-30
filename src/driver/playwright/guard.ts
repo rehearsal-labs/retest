@@ -61,6 +61,11 @@ export type GuardTarget = {
   /** For a drag: the element it drops on, whose release, or HTML drop, must land on it (lane B2). */
   readonly dropTarget?: Locator
   /**
+   * For a pointer action that holds modifiers (lane D3): the names of the keys it presses and releases around its press,
+   * which the guard lets through to whatever holds the focus.
+   */
+  readonly heldKeys?: readonly string[]
+  /**
    * For the release that lets a drag go once its time ran out: every release and every drop is stopped, wherever it
    * lands, so the page hears no drop (review of phase B, finding 4).
    */
@@ -410,8 +415,8 @@ class GuardedRun {
   // One query of the element's own document checks the element is the one the locator finds now, checks the origin and
   // the focus where asked, and arms the guard for it, in one task.
   async #arm(): Promise<ArmAnswer> {
-    const { locator, recipe, action, focus, origins, secret, multiline, reportChoice, cancelDrop } = this.#arming
-    const command = { op: 'arm', action, whole: locator === undefined, focus, origins: origins ?? null, secret: secret !== undefined, multiline, report: reportChoice ?? null, cancel: cancelDrop === true }
+    const { locator, recipe, action, focus, origins, secret, multiline, reportChoice, cancelDrop, heldKeys } = this.#arming
+    const command = { op: 'arm', action, whole: locator === undefined, focus, origins: origins ?? null, secret: secret !== undefined, multiline, report: reportChoice ?? null, cancel: cancelDrop === true, held: heldKeys ?? null }
     const scope: Scope = locator ?? this.#documentScope(recipe)
     const call = this.#call
     try {

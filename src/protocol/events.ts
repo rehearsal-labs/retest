@@ -53,6 +53,7 @@ import { locatorRecipeSchema, type LocatorRecipe } from './locator.ts'
 import { observedRecordSchema, type ObservedRecord } from './observation-record.ts'
 import { optionChoiceRecordSchema, type OptionChoiceRecord } from './option-choices.ts'
 import { navigationCauseSchema, navigationDocumentSchema, type NavigationCause, type NavigationDocument } from './page-facts.ts'
+import { pointerRecordSchema, type PointerRecord } from './pointer.ts'
 import {
   evidenceStatusSchema,
   leftoverRecordSchema,
@@ -230,6 +231,12 @@ type ActionFields = StepScope & {
    * through mouse events alone or through the browser's drag events.
    */
   drag?: DragRecord
+  /**
+   * The pointer options a click, a tap, a hover, a check or an uncheck went with, each only when the test gave it: the
+   * button, the modifiers held, the point of the element, the presses in a row and the wait before each release, and
+   * `method: 'dblclick'` for a double click the test wrote as `dblclick()` (lane D3).
+   */
+  pointer?: PointerRecord
   /** What the input held once the page's own listeners ran, when that differs from `files`, as when a page clears it. */
   kept?: FileRecord[]
   /**
@@ -897,6 +904,8 @@ const actionFields = {
   button: s.optional(s.string()),
   files: s.optional(s.array(fileRecordSchema)),
   drag: s.optional(dragRecordSchema),
+  // Lane D3 (D127): a pointer action's button, modifiers, position, click count and delay, and a double click.
+  pointer: s.optional(pointerRecordSchema),
   kept: s.optional(s.array(fileRecordSchema)),
   timeoutMs: s.optional(count),
   callTimeoutMs: s.optional(s.number({ integer: true, min: 1 })),

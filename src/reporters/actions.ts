@@ -1,6 +1,7 @@
 import type { ActionKind, PageCommand } from '../protocol/commands.ts'
 import type { EventOfType } from './run-record.ts'
 import { describeCommand } from '../protocol/commands.ts'
+import { pointerOptionsOf } from '../protocol/pointer.ts'
 import { plural, printable } from './format.ts'
 
 /** An action as the parent recorded it, whether it completed or failed. */
@@ -8,8 +9,8 @@ export type ActionEvent = EventOfType<'action.completed'> | EventOfType<'action.
 
 /**
  * An action as the test wrote it, for the actions whose kind and locator do not say what they did: a press with its
- * key, a select with its options, a check or an uncheck, a scroll with its distance, a drag with its target, and a
- * close. Undefined for any other action, and for an event without what the call needs, which a report then names by its
+ * key, a select with its options, a check or an uncheck, a scroll with its distance, a drag with its target, a close,
+ * and a click, a double click, a tap or a hover with the pointer options it went with. Undefined for any other action, and for an event without what the call needs, which a report then names by its
  * kind and locator.
  *
  * @example describeWrittenAction(event) // "getByLabel('Country').select('Canada')"
@@ -32,7 +33,19 @@ function writtenCommand(event: ActionEvent): PageCommand | undefined {
     }
     case 'check':
     case 'uncheck':
-      return locator === undefined ? undefined : { kind: event.command, locator }
+      return locator === undefined ? undefined : { kind: event.command, locator, ...(event.pointer?.position === undefined ? {} : { position: event.pointer.position }) }
+    case 'click': {
+      const { pointer } = event
+      if (locator === undefined || pointer === undefined) return undefined
+      return { kind: 'click', locator, ...pointerOptionsOf(pointer), ...(pointer.method === undefined ? {} : { method: pointer.method }) }
+    }
+    case 'tap':
+    case 'hover': {
+      const { pointer } = event
+      if (locator === undefined || pointer === undefined) return undefined
+      const { modifiers, position } = pointer
+      return { kind: event.command, locator, ...(modifiers === undefined ? {} : { modifiers }), ...(position === undefined ? {} : { position }) }
+    }
     case 'scroll':
       return event.scroll === undefined ? undefined : { kind: 'scroll', ...on, ...event.scroll }
     case 'close':

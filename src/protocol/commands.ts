@@ -7,6 +7,7 @@ import { lookFactsSchema, observedFactsSchema, type LookFacts, type ObservedFact
 import { describeLocator, emptyStepSchema, locatorRecipeSchema, stringLiteral, type EmptyStep, type LocatorRecipe } from './locator.ts'
 import { describeOptionChoice, describeOptionChoices, optionChoiceRecordSchema, type OptionChoiceRecord } from './option-choices.ts'
 import { pageFactsSchema, type PageFacts } from './page-facts.ts'
+import { clickCountSchema, delaySchema, describePointerOptions, elementPointSchema, modifiersSchema, mouseButtonSchema, type PointerOptions } from './pointer.ts'
 import { s, type Schema } from './schema.ts'
 import { screenshotLookSchema, type ScreenshotLook } from './screenshot.ts'
 import { describeScrollDelta } from './scroll-delta.ts'
@@ -41,13 +42,17 @@ export type PageCommand =
   | { kind: 'goBack' }
   | { kind: 'goForward' }
   | { kind: 'fill'; locator: LocatorRecipe; value: FillValue }
-  | { kind: 'click'; locator: LocatorRecipe }
-  | { kind: 'tap'; locator: LocatorRecipe }
-  | { kind: 'hover'; locator: LocatorRecipe }
+  /**
+   * A click with the pointer options the test gave (C-017): `clickCount` 2 is a double click, and `method: 'dblclick'`
+   * says the test wrote `dblclick()` (C-024); `position` presses a point of the element (C-025).
+   */
+  | ({ kind: 'click'; locator: LocatorRecipe; method?: 'dblclick' } & PointerOptions)
+  | ({ kind: 'tap'; locator: LocatorRecipe } & Pick<PointerOptions, 'modifiers' | 'position'>)
+  | ({ kind: 'hover'; locator: LocatorRecipe } & Pick<PointerOptions, 'modifiers' | 'position'>)
   | { kind: 'press'; locator?: LocatorRecipe; key: string }
   | { kind: 'select'; locator: LocatorRecipe; choices: OptionChoiceRecord[]; multiple?: true }
-  | { kind: 'check'; locator: LocatorRecipe }
-  | { kind: 'uncheck'; locator: LocatorRecipe }
+  | ({ kind: 'check'; locator: LocatorRecipe } & Pick<PointerOptions, 'position'>)
+  | ({ kind: 'uncheck'; locator: LocatorRecipe } & Pick<PointerOptions, 'position'>)
   | { kind: 'scroll'; locator?: LocatorRecipe; x: number; y: number }
   /**
    * Gives a file input the files, as `inputFilesProblem` checks them, in place of those it held; none clears it.
@@ -214,9 +219,18 @@ export const pageCommandSchema: Schema<PageCommand> = s.discriminatedUnion('kind
   s.object({ kind: s.literal('goBack') }),
   s.object({ kind: s.literal('goForward') }),
   s.object({ kind: s.literal('fill'), locator: locatorRecipeSchema, value: fillValueSchema }),
-  s.object({ kind: s.literal('click'), locator: locatorRecipeSchema }),
-  s.object({ kind: s.literal('tap'), locator: locatorRecipeSchema }),
-  s.object({ kind: s.literal('hover'), locator: locatorRecipeSchema }),
+  s.object({
+    kind: s.literal('click'),
+    locator: locatorRecipeSchema,
+    method: s.optional(s.literal('dblclick')),
+    button: s.optional(mouseButtonSchema),
+    modifiers: s.optional(modifiersSchema),
+    position: s.optional(elementPointSchema),
+    clickCount: s.optional(clickCountSchema),
+    delay: s.optional(delaySchema),
+  }),
+  s.object({ kind: s.literal('tap'), locator: locatorRecipeSchema, modifiers: s.optional(modifiersSchema), position: s.optional(elementPointSchema) }),
+  s.object({ kind: s.literal('hover'), locator: locatorRecipeSchema, modifiers: s.optional(modifiersSchema), position: s.optional(elementPointSchema) }),
   s.object({ kind: s.literal('press'), locator: s.optional(locatorRecipeSchema), key: s.string() }),
   s.object({
     kind: s.literal('select'),
@@ -224,8 +238,8 @@ export const pageCommandSchema: Schema<PageCommand> = s.discriminatedUnion('kind
     choices: s.array(optionChoiceRecordSchema),
     multiple: s.optional(s.literal(true)),
   }),
-  s.object({ kind: s.literal('check'), locator: locatorRecipeSchema }),
-  s.object({ kind: s.literal('uncheck'), locator: locatorRecipeSchema }),
+  s.object({ kind: s.literal('check'), locator: locatorRecipeSchema, position: s.optional(elementPointSchema) }),
+  s.object({ kind: s.literal('uncheck'), locator: locatorRecipeSchema, position: s.optional(elementPointSchema) }),
   s.object({ kind: s.literal('scroll'), locator: s.optional(locatorRecipeSchema), x: s.number(), y: s.number() }),
   s.object({ kind: s.literal('setInputFiles'), locator: locatorRecipeSchema, files: s.array(inputFileRecordSchema), list: s.optional(s.literal(true)) }),
   s.object({ kind: s.literal('setChooserFiles'), chooser: s.string(), files: s.array(inputFileRecordSchema), list: s.optional(s.literal(true)) }),
@@ -370,12 +384,17 @@ export function describeCommand(command: PageCommand): string {
       return `page.${command.kind}()`
     case 'fill':
       return `${describeLocator(command.locator)}.fill(${describeFillValue(command.value)})`
-    case 'click':
+    case 'click': {
+      const { method, clickCount, ...options } = command
+      // A double click written as dblclick() shows as the test wrote it, without the count it implies.
+      const shown = method === 'dblclick' ? options : clickCount === undefined ? options : { ...options, clickCount }
+      return `${describeLocator(command.locator)}.${method ?? 'click'}(${describePointerOptions(shown)})`
+    }
     case 'tap':
     case 'hover':
     case 'check':
     case 'uncheck':
-      return `${describeLocator(command.locator)}.${command.kind}()`
+      return `${describeLocator(command.locator)}.${command.kind}(${describePointerOptions(command)})`
     case 'press': {
       const key = stringLiteral(shorten(command.key))
       return command.locator === undefined ? `page.keyboard.press(${key})` : `${describeLocator(command.locator)}.press(${key})`

@@ -326,6 +326,7 @@ const parentEvents: EventBody[] = [
   { type: 'action.completed', ...scope, command: 'uncheck', locator: { by: 'label', text: 'Newsletter' }, changed: false, durationMs: 3, session: 'page' },
   { type: 'action.completed', ...scope, command: 'scroll', scroll: { x: 0, y: 600 }, pageUrl, pageTitle: 'Tasks', durationMs: 5, session: 'page' },
   { type: 'action.completed', ...scope, command: 'dragTo', locator: { by: 'text', text: 'Write release notes' }, drag: { target: { by: 'testId', value: 'done-column' }, steps: 10, through: 'drag-events' }, pageUrl, durationMs: 120, session: 'page' },
+  { type: 'action.completed', ...scope, command: 'click', locator, pointer: { method: 'dblclick', clickCount: 2, button: 'left', modifiers: ['Shift', 'ControlOrMeta'], position: { x: 4, y: 2.5 }, delay: 20 }, pageUrl, durationMs: 40, session: 'page' },
   {
     type: 'action.failed',
     ...scope,
@@ -1257,6 +1258,9 @@ describe('messages', () => {
     { type: 'popup', ...scope, id: 12, app: 'web', request: { kind: 'stop', wait: 11 }, timeoutMs: 1 },
     { type: 'command', ...scope, id: 13, app: 'web/popup-1', command: { kind: 'close' }, timeoutMs: 300 },
     { type: 'command', ...scope, id: 14, app: 'page', command: { kind: 'dragTo', locator, target: { by: 'testId', value: 'done-column' }, steps: 10 }, timeoutMs: 300 },
+    { type: 'command', ...scope, id: 14, app: 'page', command: { kind: 'click', locator, method: 'dblclick', clickCount: 2, button: 'middle', modifiers: ['Alt'], position: { x: 0, y: 3 }, delay: 0 }, timeoutMs: 300 },
+    { type: 'command', ...scope, id: 14, app: 'page', command: { kind: 'hover', locator, modifiers: ['Meta'], position: { x: 1, y: 1 } }, timeoutMs: 300 },
+    { type: 'command', ...scope, id: 14, app: 'page', command: { kind: 'uncheck', locator, position: { x: 1, y: 1 } }, timeoutMs: 300 },
     { type: 'route', ...scope, id: 15, app: 'page', request: { kind: 'add', pattern: '**/api/tasks', answer: { status: 200, contentType: 'application/json', body: '[]' } }, timeoutMs: 5000, location, stepId: 'step-1' },
     { type: 'route', ...scope, id: 16, app: 'page', request: { kind: 'add', pattern: { pattern: '\\/tasks\\/\\d+$', flags: 'i' }, answer: { base64: 'iVBORw==' } }, timeoutMs: 5000 },
     { type: 'route', ...scope, id: 17, app: 'page', request: { kind: 'add', pattern: '**/api/slow', answer: { abort: 'connectionrefused' } }, timeoutMs: 5000 },

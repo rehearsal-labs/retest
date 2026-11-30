@@ -10,15 +10,18 @@ import type { Call, CallLimits, InputReadingOf } from './call.ts'
 import type { BrowserContext, Locator } from './library.ts'
 import type { GuardRecord, GuardTarget } from './guard.ts'
 import type { Located } from './locators.ts'
+import type { ElementPoint } from '../../protocol/pointer.ts'
 import type { PageSession } from './session.ts'
 import { randomUUID } from 'node:crypto'
 import { pageFactsOf } from '../../browser/document-facts.ts'
 import { describeEmptyStep, describeLocator } from '../../protocol/locator.ts'
+import { pointerOptionsOf } from '../../protocol/pointer.ts'
 import { s } from '../../protocol/schema.ts'
-import { lastFailedCheck, notReady, unfit } from './actions-failures.ts'
+import { lastFailedCheck, notReady, unfit, type Where } from './actions-failures.ts'
 import { labelOf, readInPlaywrightWorld } from './actions-world.ts'
 import { DeadlineReached } from './call.ts'
 import { connectionEnded, failureFromPlaywright, isTimeout } from './errors.ts'
+import { heldKeys, inputActionOf, pointerRefused, sendPointer, type PointerCall } from './actions-pointer.ts'
 import { readLook } from './finders.ts'
 import { guardedInput } from './guard.ts'
 import { callLog, InputMayHaveGone } from './input-state.ts'
@@ -52,9 +55,14 @@ const explainingMs = 250
 export async function click(session: PageSession, command: Extract<BrowserCommand, { kind: 'click' }>, call: Call): Promise<CommandResult> {
   const touch = await touchScreen(session, call)
   const action = touch ? 'tap' : 'click'
+  // Lane D3: the pointer options and a double click go with it (actions-pointer.ts).
+  const pointer = { action, options: pointerOptionsOf(command), method: command.method } as const
+  const refused = pointerRefused(session, command.locator, pointer)
+  if (refused !== undefined) return { ok: false, failure: refused }
   const found = await findOne(session, command.locator, action, call)
   if (!found.ok) return found
-  const failure = await pointerInput(session, call, { action, locator: found.locator, recipe: command.locator })
+  const described = command.method === 'dblclick' ? { described: `dblclick ${describeLocator(command.locator)}` } : {}
+  const failure = await pointerInput(session, call, { action, locator: found.locator, recipe: command.locator, pointer, ...described })
   return failure === undefined ? { ok: true, kind: action, page: found.page } : { ok: false, failure }
 }
 
@@ -65,7 +73,7 @@ export async function tap(session: PageSession, command: Extract<BrowserCommand,
   }
   const found = await findOne(session, command.locator, 'tap', call)
   if (!found.ok) return found
-  const failure = await pointerInput(session, call, { action: 'tap', locator: found.locator, recipe: command.locator })
+  const failure = await pointerInput(session, call, { action: 'tap', locator: found.locator, recipe: command.locator, pointer: { action: 'tap', options: pointerOptionsOf(command) } })
   return failure === undefined ? { ok: true, kind: 'tap', page: found.page } : { ok: false, failure }
 }
 
@@ -73,7 +81,7 @@ export async function tap(session: PageSession, command: Extract<BrowserCommand,
 export async function hover(session: PageSession, command: Extract<BrowserCommand, { kind: 'hover' }>, call: Call): Promise<CommandResult> {
   const found = await findOne(session, command.locator, 'hover', call)
   if (!found.ok) return found
-  const failure = await pointerInput(session, call, { action: 'hover', locator: found.locator, recipe: command.locator })
+  const failure = await pointerInput(session, call, { action: 'hover', locator: found.locator, recipe: command.locator, pointer: { action: 'hover', options: pointerOptionsOf(command) } })
   return failure === undefined ? { ok: true, kind: 'hover', page: found.page } : { ok: false, failure }
 }
 
@@ -146,7 +154,10 @@ export async function check(session: PageSession, command: Extract<BrowserComman
   const via = fit.via
   const touch = await touchScreen(session, call)
   const clicked = via === 'label' ? labelOf(found.locator) : found.locator
-  const failure = await pointerInput(session, call, { action: touch ? 'tap' : 'click', locator: clicked, recipe: command.locator, described: action })
+  // Lane D3: a point of the control; a hidden control is clicked through its label, where that point means nothing.
+  if (via === 'label' && command.position !== undefined) return { ok: false, failure: notSupported(playwrightCapabilities(session.engine), { capability: 'clickAt', cannot: `${action} at a point: it is a hidden control, which Retest clicks through its label`, instead: 'Leave out position, or click the label at a point of its own.' }) }
+  const pointed = { action: touch ? 'tap' : 'click', options: pointerOptionsOf(command) } as const
+  const failure = await pointerInput(session, call, { action: touch ? 'tap' : 'click', locator: clicked, recipe: command.locator, described: action, pointer: pointed })
   if (failure !== undefined) return { ok: false, failure }
   const stayed = await awaitChecked(found.locator, wanted, call)
   if (stayed !== undefined) {
@@ -241,18 +252,23 @@ type PointerInput = {
   readonly recipe: LocatorRecipe
   /** The command as failures name it, when it is not the action itself, as "check getByLabel('Agree')". */
   readonly described?: string
+  /** Lane D3: the pointer options the action goes with, and a double click written as `dblclick()`. */
+  readonly pointer?: PointerCall
 }
 
 /**
  * Sends one click, tap or hover through the guard to Playwright, and gives the failure, or undefined when it went. The
  * guard tries a press another element took again itself, inside the call's time (lane B6), so nothing here does.
  */
-export async function pointerInput(session: PageSession, call: Call, { action, locator, recipe, described }: PointerInput): Promise<Failure | undefined> {
+export async function pointerInput(session: PageSession, call: Call, { action, locator, recipe, described, pointer }: PointerInput): Promise<Failure | undefined> {
   const own = `${action} ${describeLocator(recipe)}`
   const named = described ?? own
   const renamed: readonly (readonly [string, string])[] = named === own ? [] : [[own, named]]
-  const sent = await deliver(session, call, { recipe, locator, action }, action, (limits) => (action === 'click' ? locator.click(limits) : action === 'tap' ? locator.tap(limits) : locator.hover(limits)))
-  return sentFailure(session, call, sent, { action: named, located: locator, renamed })
+  const sending: PointerCall = pointer ?? { action, options: {} }
+  const held = heldKeys(sending.options)
+  const target = held.length === 0 ? { recipe, locator, action } : { recipe, locator, action, heldKeys: held }
+  const sent = await deliver(session, call, target, inputActionOf(sending), (limits) => sendPointer(locator, sending, limits))
+  return sentFailure(session, call, sent, { action: named, located: locator, renamed, at: sending.options.position })
 }
 
 /** How one input went: done, refused by the guard with the command's failure, or thrown by Playwright. */
@@ -332,17 +348,17 @@ function watchLoss(session: PageSession): { sending<T>(send: (limits: CallLimits
  * How a failure names what went: the command as failures name it, and the element it went to. `renamed` holds each
  * phrase the guard names the command by, with the command's own, as "the key on X" and "Enter on X".
  */
-export type Sending = { readonly action: string; readonly located: Locator | undefined; readonly renamed?: readonly (readonly [string, string])[] }
+export type Sending = { readonly action: string; readonly located: Locator | undefined; readonly renamed?: readonly (readonly [string, string])[]; readonly at?: ElementPoint | undefined }
 
 /**
  * The failure of one input, or undefined when it went: the guard's refusal, in the command's own words, then a lost
  * page, then a check Playwright's wait gave up on before any input, named as Retest names it, then whatever else
  * Playwright said.
  */
-export async function sentFailure<T>(session: PageSession, call: Call, sent: Delivered<T>, { action, located, renamed }: Sending): Promise<Failure | undefined> {
+export async function sentFailure<T>(session: PageSession, call: Call, sent: Delivered<T>, { action, located, renamed, at }: Sending): Promise<Failure | undefined> {
   if (sent.ok) return undefined
   if ('failure' in sent) return renamed === undefined ? sent.failure : { ...sent.failure, message: renamed.reduce((message, [said, own]) => message.replaceAll(said, own), sent.failure.message) }
-  return thrownFailure(session, call, sent.error, action, located)
+  return thrownFailure(session, call, sent.error, action, located, { at })
 }
 
 /**
@@ -350,15 +366,15 @@ export async function sentFailure<T>(session: PageSession, call: Call, sent: Del
  * wait gave up on before any input fails as Retest's own drivers fail it, naming the check, and the element at its
  * centre when another covers it.
  */
-export async function thrownFailure(session: PageSession, call: Call, error: unknown, action: string, located: Locator | undefined, subject?: { readonly role: 'source' | 'target'; readonly named: string }): Promise<Failure> {
+export async function thrownFailure(session: PageSession, call: Call, error: unknown, action: string, located: Locator | undefined, where: Where = {}): Promise<Failure> {
   const lost = session.lost()
   if (lost !== undefined) return connectionEnded(action, call.inputSent, lost)
   const timeoutMs = call.deadline.budgetMs
   if (isTimeout(error) && !call.inputSent && call.signal?.aborted !== true) {
     const failed = lastFailedCheck(callLog(error))
     if (failed !== undefined) {
-      const covering = failed === 'hit-target' && located !== undefined ? await coveringOf(located) : null
-      return notReady(action, failed, covering, timeoutMs, subject)
+      const covering = failed === 'hit-target' && located !== undefined ? await coveringOf(located, where.at) : null
+      return notReady(action, failed, covering, timeoutMs, where)
     }
   }
   return failureFromPlaywright(error, { command: action, timeoutMs, inputSent: call.inputSent, lost, signal: call.signal })
@@ -388,16 +404,20 @@ export async function awaitReady(session: PageSession, locator: Locator, action:
     if (finalRead) {
       const check = last === undefined || last.ok ? 'attached' : last.check
       const covering = last === undefined || last.ok ? null : last.covering
-      return { ok: false, failure: notReady(action, check, covering, call.deadline.budgetMs, subject) }
+      return { ok: false, failure: notReady(action, check, covering, call.deadline.budgetMs, { subject }) }
     }
     await call.pause(Math.min(firstPauseMs * 2 ** attempt, longestPauseMs))
   }
 }
 
-/** The element at the centre of one Playwright's wait found covered, read once its time is up, or null. */
-export async function coveringOf(locator: Locator): Promise<string | null> {
+/**
+ * The element at the centre of one Playwright's wait found covered, or at the point of it the test named (lane D3),
+ * read once its time is up, or null.
+ */
+export async function coveringOf(locator: Locator, at?: ElementPoint): Promise<string | null> {
   try {
-    const read = await readInPlaywrightWorld({ locator }, { read: 'ready', ask: { enabled: false, editable: false, hit: true, focus: false } }, readinessSchema, explainingMs)
+    const ask = { enabled: false, editable: false, hit: true, focus: false, ...(at === undefined ? {} : { at }) }
+    const read = await readInPlaywrightWorld({ locator }, { read: 'ready', ask }, readinessSchema, explainingMs)
     return read.ok ? null : read.covering
   } catch {
     return null

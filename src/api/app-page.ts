@@ -6,7 +6,9 @@ import type { InboxLink } from './inbox.ts'
 import type { PlaywrightPage } from './raw-page.ts'
 import type { BuiltRecipe } from './locator-recipes.ts'
 import type { Alert, BrowserContext, Download, FileChooser, Frame, Locator, NativeKeyboard, NativeLocatorStep, Page, SwipeDirection } from './page.ts'
-import type { TestRun } from './test-run.ts'
+import type { PointerOptions } from '../protocol/pointer.ts'
+import type { PointerOptionName } from './action-options.ts'
+import type { ActionCommand, TestRun } from './test-run.ts'
 import { Deadline } from '../protocol/deadline.ts'
 import { failure, withLocation } from '../protocol/failures.ts'
 import { parseKey } from '../protocol/keys.ts'
@@ -18,6 +20,7 @@ import { maxTimeout } from '../protocol/timeouts.ts'
 import { isPlainObject } from '../protocol/schema.ts'
 import { listWords } from '../shared/list-words.ts'
 import { readScrollArgument, readSelectArgument } from './action-arguments.ts'
+import { readActionOptions } from './action-options.ts'
 import { readOpening, waitForDialog } from './dialog.ts'
 import { readDragOptions } from './drag.ts'
 import { download, fileChooser, setInputFiles } from './files.ts'
@@ -382,13 +385,19 @@ export class AppLocator implements Locator<true> {
   }
 
   click(options?: unknown): Promise<void> {
-    const { run, app, recipe } = this.#target
-    return run.action(app, { kind: 'click', locator: recipe }, run.location(), options)
+    const { recipe } = this.#target
+    return this.#pointer('click', clickOptions, options, (pointer) => ({ kind: 'click', locator: recipe, ...pointer }))
+  }
+
+  // Two fast clicks a page hears as a double click (C-024), sent as a click of two presses.
+  dblclick(options?: unknown): Promise<void> {
+    const { recipe } = this.#target
+    return this.#pointer('dblclick', dblclickOptions, options, (pointer) => ({ kind: 'click', locator: recipe, method: 'dblclick', ...pointer, clickCount: 2 }))
   }
 
   hover(options?: unknown): Promise<void> {
-    const { run, app, recipe } = this.#target
-    return run.action(app, { kind: 'hover', locator: recipe }, run.location(), options)
+    const { recipe } = this.#target
+    return this.#pointer('hover', pointOptions, options, (pointer) => ({ kind: 'hover', locator: recipe, ...pointer }))
   }
 
   getByTestId(id: string): AppLocator {
@@ -440,13 +449,13 @@ export class AppLocator implements Locator<true> {
   }
 
   check(options?: unknown): Promise<void> {
-    const { run, app, recipe } = this.#target
-    return run.action(app, { kind: 'check', locator: recipe }, run.location(), options)
+    const { recipe } = this.#target
+    return this.#pointer('check', positionOnly, options, (pointer) => ({ kind: 'check', locator: recipe, ...pointer }))
   }
 
   uncheck(options?: unknown): Promise<void> {
-    const { run, app, recipe } = this.#target
-    return run.action(app, { kind: 'uncheck', locator: recipe }, run.location(), options)
+    const { recipe } = this.#target
+    return this.#pointer('uncheck', positionOnly, options, (pointer) => ({ kind: 'uncheck', locator: recipe, ...pointer }))
   }
 
   scroll(delta: unknown, options?: unknown): Promise<void> {
@@ -471,8 +480,16 @@ export class AppLocator implements Locator<true> {
   }
 
   tap(options?: unknown): Promise<void> {
-    const { run, app, recipe } = this.#target
-    return run.action(app, { kind: 'tap', locator: recipe }, run.location(), options)
+    const { recipe } = this.#target
+    return this.#pointer('tap', pointOptions, options, (pointer) => ({ kind: 'tap', locator: recipe, ...pointer }))
+  }
+
+  // A pointer action, with the options its method takes beside its time (C-017).
+  #pointer(method: string, allowed: readonly PointerOptionName[], options: unknown, command: (pointer: PointerOptions) => ActionCommand): Promise<void> {
+    const { run, app } = this.#target
+    const read = readActionOptions(method, options, allowed)
+    if (!read.ok) return run.actionRead(app, command({}), run.location(), read)
+    return run.actionRead(app, command(read.pointer), run.location(), read.timeoutMs === undefined ? { ok: true } : { ok: true, timeoutMs: read.timeoutMs })
   }
 
   swipe(direction: unknown, options?: unknown): Promise<void> {
@@ -490,6 +507,12 @@ export class AppLocator implements Locator<true> {
     return new AppLocator({ ...this.#target, recipe: built.recipe })
   }
 }
+
+// The pointer options each method takes, as Playwright's own method takes them (C-017).
+const clickOptions: readonly PointerOptionName[] = ['button', 'modifiers', 'position', 'clickCount', 'delay']
+const dblclickOptions: readonly PointerOptionName[] = ['button', 'modifiers', 'position', 'delay']
+const pointOptions: readonly PointerOptionName[] = ['modifiers', 'position']
+const positionOnly: readonly PointerOptionName[] = ['position']
 
 /**
  * An app's keyboard, which presses keys on whatever holds the focus in its page, and on an iOS app waits for and

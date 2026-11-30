@@ -4,6 +4,8 @@ import type { AriaRole } from '../protocol/aria-role.ts'
 import type { DialogType } from '../protocol/dialogs.ts'
 import type { RawAccessHas } from '../protocol/raw-access.ts'
 import type { AbortReason } from '../protocol/routes.ts'
+import type { ModifierName } from '../protocol/keys.ts'
+import type { MouseButton } from '../protocol/pointer.ts'
 import type { CallOptions } from './call-options.ts'
 import type { DragOptions } from './drag.ts'
 import type { InboxLink } from './inbox.ts'
@@ -491,6 +493,32 @@ export type ElectronPage = Omit<Page<false>, 'goto' | 'popup' | 'route' | 'unrou
   readonly context: RetestTypeError<"An Electron app's routes are not Retest's yet. context() is for a browser's page.">
 }
 
+/** A point of an element, in CSS pixels from the top left corner of its padding box. */
+export type ElementPoint = { readonly x: number; readonly y: number }
+
+/**
+ * Playwright's options every action leaves out (V13), each a type error that says what to do instead. `force` stays
+ * refused under R7.
+ */
+export type LeftOutActionOptions = {
+  readonly force?: RetestTypeError<'force is refused: Retest acts only on an element a person could reach (R7 real-input). Wait for it with expect(), or close what covers it first.'>
+  readonly trial?: RetestTypeError<`trial is left out: Retest runs an action only for real. Check that the element is ready with expect(). ${RawAccessHas<'trial'>}`>
+  readonly noWaitAfter?: RetestTypeError<`noWaitAfter is left out: a navigation the action starts is the action's own. ${RawAccessHas<'noWaitAfter'>}`>
+  readonly signal?: RetestTypeError<`signal is left out: an action ends when its time does. ${RawAccessHas<'signal'>}`>
+}
+
+/** The options of `check` and `uncheck`: the point of the control to click, and the call's time. */
+export type PositionOptions = CallOptions & LeftOutActionOptions & { readonly position?: ElementPoint }
+
+/** The options of `hover`: the point of the element, the modifiers held through it, and the call's time. */
+export type PointOptions = PositionOptions & { readonly modifiers?: readonly ModifierName[] }
+
+/** The options of `dblclick`: as `click`'s, but its two presses are fixed. */
+export type DblclickOptions = PointOptions & { readonly button?: MouseButton; readonly delay?: number }
+
+/** The options of `click`: `button`, `modifiers`, `position`, `clickCount` from 1 to 3, `delay` in milliseconds. */
+export type ClickOptions = DblclickOptions & { readonly clickCount?: number }
+
 /** An app's keyboard. Await each press, because an app takes one command at a time. */
 export interface Keyboard {
   /**
@@ -535,18 +563,29 @@ export interface Locator<Touch extends boolean = boolean> extends Finders<Touch>
    */
   fill(value: string | Secret, options?: CallOptions): Promise<void>
   /**
-   * Clicks the element's centre once it is visible, stable, enabled and not covered. On a touch screen it taps.
+   * Clicks the element's centre, or the point `position` names, once it is visible, stable, enabled and not covered
+   * there. `button`, `modifiers` held through the press, `clickCount` presses in a row and a `delay` before each release
+   * are as in Playwright. On a touch screen a click is a tap.
    *
    * @example await page.getByTestId('save-task').click({ timeout: 2000 })
+   * @example await page.getByRole('row', { name: 'Ada' }).click({ button: 'right' })
    */
-  click(options?: CallOptions): Promise<void>
+  click(options?: ClickOptions): Promise<void>
   /**
-   * Moves the mouse to the element's centre once it is visible, stable and not covered. A disabled element can be
-   * hovered.
+   * Clicks the element twice in a row, which the page hears as two clicks and a `dblclick`, once it is visible, stable,
+   * enabled and not covered. Each press goes through the guard on input: a second press another element takes is
+   * stopped, and the double click fails.
+   *
+   * @example await page.getByText('Release checklist').dblclick()
+   */
+  dblclick(options?: DblclickOptions): Promise<void>
+  /**
+   * Moves the mouse to the element's centre, or the point `position` names, once it is visible, stable and not covered.
+   * A disabled element can be hovered.
    *
    * @example await page.getByRole('button', { name: 'Share' }).hover()
    */
-  hover(options?: CallOptions): Promise<void>
+  hover(options?: PointOptions): Promise<void>
   /**
    * Focuses the element once it is visible and enabled, then presses a key on it and releases it. It takes a named
    * key such as `Enter` or `ArrowDown`, one character, or modifiers and a key, such as `Control+A`. An uppercase
@@ -570,14 +609,14 @@ export interface Locator<Touch extends boolean = boolean> extends Finders<Touch>
    *
    * @example await page.getByRole('checkbox', { name: 'Remember me' }).check()
    */
-  check(options?: CallOptions): Promise<void>
+  check(options?: PositionOptions): Promise<void>
   /**
    * Unticks a checkbox or switch by clicking it once, unless it is unticked already. A radio button is unticked by
    * choosing another one.
    *
    * @example await page.getByLabel('Newsletter').uncheck()
    */
-  uncheck(options?: CallOptions): Promise<void>
+  uncheck(options?: PositionOptions): Promise<void>
   /**
    * Turns the mouse wheel once over the element's centre, by `x` and `y` CSS pixels, once it is visible, stable,
    * enabled and not covered. Every action already brings its element into view: scroll for what the page does on
@@ -604,11 +643,12 @@ export interface Locator<Touch extends boolean = boolean> extends Finders<Touch>
    */
   dragTo(target: Locator, options?: DragOptions): Promise<void>
   /**
-   * Taps the element's centre, on an app whose every target has a touch screen.
+   * Taps the element's centre, or the point `position` names, on an app whose every target has a touch screen.
+   * `modifiers` are held through the tap.
    *
    * @example await phone.getByRole('button', { name: 'Save' }).tap()
    */
-  readonly tap: Touch extends true ? (options?: CallOptions) => Promise<void> : RetestTypeError<"One of this app's targets has no touch screen. Use click().">
+  readonly tap: Touch extends true ? (options?: PointOptions) => Promise<void> : RetestTypeError<"One of this app's targets has no touch screen. Use click().">
 }
 
 /**

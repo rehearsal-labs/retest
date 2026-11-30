@@ -1,5 +1,6 @@
 import type { DriverIdentity } from '../capabilities.ts'
 import type { Failure } from '../../protocol/failures.ts'
+import type { ElementPoint } from '../../protocol/pointer.ts'
 import { originAndPath } from '../../browser/page-url.ts'
 import { notSupported } from '../capabilities.ts'
 
@@ -49,18 +50,35 @@ export function lastFailedCheck(lines: readonly string[]): Check | undefined {
   return undefined
 }
 
+/** An element that is not the action's only one, as a drag's source or target, by its role and as failures name it. */
+export type Subject = { readonly role: 'source' | 'target'; readonly named: string }
+
+/**
+ * Which element a failure speaks of, when not the action's only one (`subject`), and the point of it the action
+ * presses, when the test named one (`at`, lane D3), in place of its centre.
+ */
+export type Where = { readonly subject?: Subject | undefined; readonly at?: ElementPoint | undefined }
+
 /**
  * The failure for an element that failed `check` until the time ran out, having been sent nothing. `covering` names the
- * element at its centre for a covered one. `subject` is said for the element when it is not the action's only one, as
- * a drag's source or target.
+ * element at its centre, or at the point the test named, for a covered one.
  *
  * @example notReady("click getByTestId('save')", 'hit-target', '<div>', 500).message // "Could not click getByTestId('save') within 500 ms: another element, <div>, covers its centre."
+ * @example notReady("click getByTestId('save')", 'hit-target', '<div>', 500, { at: { x: 4, y: 2 } }).message // "… another element, <div>, covers its point { x: 4, y: 2 }."
  */
-export function notReady(action: string, check: Check, covering: string | null, waitedMs: number, subject?: { readonly role: 'source' | 'target'; readonly named: string }): Failure {
+export function notReady(action: string, check: Check, covering: string | null, waitedMs: number, { subject, at }: Where = {}): Failure {
+  const spot = at === undefined ? 'centre' : `point { x: ${at.x}, y: ${at.y} }`
+  if (covering === null && check === 'hit-target' && at !== undefined) return pointFailure(action, `no element is at its ${spot}`, { check, covering, waitedMs, at })
+  if (covering !== null && at !== undefined) return pointFailure(action, `another element, ${covering}, covers its ${spot}`, { check, covering, waitedMs, at })
   const reason = covering === null ? becauseOf[check] : `another element, ${covering}, covers ${subject === undefined ? 'its centre' : `the centre of ${subject.named}`}`
   const said = subject === undefined || covering !== null ? reason : `${subject.named}: ${reason}`
   const details = subject === undefined ? { check, covering, waitedMs } : { element: subject.role, check, covering, waitedMs }
   return { class: 'not_actionable', message: `Could not ${action} within ${waitedMs} ms: ${said}.`, details }
+}
+
+// A press at a point of the element the test named that the point did not take, said with the point.
+function pointFailure(action: string, reason: string, { check, covering, waitedMs, at }: { readonly check: Check; readonly covering: string | null; readonly waitedMs: number; readonly at: ElementPoint }): Failure {
+  return { class: 'not_actionable', message: `Could not ${action} within ${waitedMs} ms: ${reason}.`, details: { check, covering, waitedMs, atX: at.x, atY: at.y } }
 }
 
 /**

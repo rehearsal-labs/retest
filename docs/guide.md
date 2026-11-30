@@ -935,13 +935,14 @@ Frames:
 - `page.goBack()` and `page.goForward()` move one entry through the page's history, as the browser's buttons do, and wait for that page, or for a move within the document. A page with no entry that way fails `not_actionable`, and nothing is sent.
 - When the browser gives up the navigation of a `reload`, `goBack` or `goForward` without opening a document, as it does for a response with no content (204), which was run, or a download, which was not, the action fails `not_actionable` at once, naming the address it gave up, with `details.inputSent: true`. The page stays where it was.
 - `locator.fill(value)` focuses a text-like `input` or a `textarea`, selects its value and types the new one. `value` is text or a `secret()`.
-- `locator.click()` presses the mouse at the element's centre once it is visible, stable, enabled and not covered. On a touch screen it taps.
-- `locator.hover()` moves the mouse to the element's centre once it is visible, stable and not covered. A disabled element can be hovered.
+- `locator.click()` presses the mouse at the element's centre once it is visible, stable, enabled and not covered. On a touch screen it taps. On the Playwright driver it takes Playwright's options, as [Click options](#click-options) says.
+- `locator.dblclick()` clicks the element twice in a row, which the page hears as two clicks and a `dblclick`. It takes the options of `click()` but `clickCount`.
+- `locator.hover()` moves the mouse to the element's centre once it is visible, stable and not covered. A disabled element can be hovered. It takes `position` and `modifiers`.
 - `locator.tap()` taps the element's centre. It exists only on an app whose every target emulates a touch screen.
 - `locator.press(key)` focuses the element and presses one key, or one shortcut, on it. The element must be attached, visible and enabled, and keep the keyboard focus once Retest focuses it. There is no check at a point, since a key does not go through one.
 - `page.keyboard.press(key)` presses one key, or one shortcut, on whatever holds the keyboard focus, with no checks.
 - `locator.select(choice)` chooses options of a `<select>` with the keyboard: by label, by `{ value }`, or a list of them.
-- `locator.check()` and `locator.uncheck()` tick and untick a checkbox, a radio button or an element with a checkable role.
+- `locator.check()` and `locator.uncheck()` tick and untick a checkbox, a radio button or an element with a checkable role. Each takes `position`, a point of the control to click.
 - `locator.scroll({ x, y })` turns the mouse wheel at the element's centre. `page.scroll({ x, y })` turns it at the centre of the viewport.
 - `locator.dragTo(target)` presses the mouse on the element, moves it to the centre of the element `target` finds, and releases it there, as [Drag and drop](#drag-and-drop) says.
 
@@ -965,6 +966,45 @@ A check never reads the page an action is leaving, on every driver that tells Re
 Retest knows of a navigation only once the page asks for it. A click whose listener submits the form from a `setTimeout` has answered before then, so a check on the next line can still read the page the click leaves. A page that navigates later on a timer of its own is the same: check something that only the new page shows. Firefox and WebKit pages read the document they hold while another is on its way.
 
 The guard covers press, release, click, touch and typing events, the wheel while a scroll is on its way, and the mouse's arrival while a hover is. A hover's `pointerover` or `pointermove` must reach the element. If another element takes it, Retest stops the event before the page's listeners hear it, and the hover fails `not_actionable`, naming that element; the browser's own `:hover` style may already show on it. The mouse's move before a click is not guarded, so hover events such as `pointerover` still reach the page then, and so do the `input` and `change` events a checkbox fires after a click. On Chrome and Chromium, the run folder keeps every download, as [Files](#files) says.
+
+#### Click options
+
+On the Playwright driver, `click()`, `dblclick()`, `hover()`, `check()` and `uncheck()` take these options of Playwright's, beside `timeout`:
+
+| Option | Takes | Taken by |
+| --- | --- | --- |
+| `button` | `'left'`, `'right'` or `'middle'` | `click`, `dblclick` |
+| `modifiers` | a list of `'Shift'`, `'Control'`, `'Alt'`, `'Meta'` and `'ControlOrMeta'`, each once | `click`, `dblclick`, `hover` |
+| `position` | `{ x, y }`, a point of the element in CSS pixels from the top left corner of its padding box | all five |
+| `clickCount` | 1 to 3 presses in a row; 2 is a double click | `click` |
+| `delay` | 0 to 10000 milliseconds between each press and its release | `click`, `dblclick` |
+
+```ts
+await page.getByRole('row', { name: 'Ada' }).click({ button: 'right' })
+await page.getByText('Release checklist').dblclick()
+await page.getByRole('link', { name: 'Docs' }).click({ modifiers: ['ControlOrMeta'] })
+await page.getByTestId('chart').click({ position: { x: 40, y: 12 } })
+```
+
+Each press is real input and goes through the guard on input, as a plain click does:
+
+- A click at a point presses only when the element at that point is the one named or one inside it. Another element there fails the click `not_actionable` once its time is up, naming the element and the point, as "another element, `<div class="cover">`, covers its point { x: 10, y: 10 }". Nothing is pressed.
+- A double click, or a click of several presses, is done only when every press reaches the element. When another element takes a later press, the guard stops that press and the click fails `not_actionable`.
+- `modifiers` are keys: the page hears each go down before the press and up after it, on whatever holds the keyboard focus. `ControlOrMeta` is Meta on macOS and Control elsewhere.
+- On a touch screen, where a click is a tap, a double click, the right or middle button and a delay fail `unsupported` before anything is sent: a tap has none of them. `position` and `modifiers` go with the tap.
+- `check()` and `uncheck()` at a point of a hidden control, which Retest clicks through its label, fail `unsupported`: the point is the control's, and the label is clicked instead. Leave out `position`, or click the label at a point of its own.
+
+A value out of range fails `usage` at the call, naming the option and what it takes, and nothing is sent: a `clickCount` of 4, a `delay` above 10000, a point that is negative or not a number, a modifier written twice, or an option the action does not take. Three of Playwright's options are left out, each refused by name as `usage`, with a type error that says the same:
+
+- `trial`: "click() takes no trial option: Retest runs an action only for real. Check that the element is ready with expect(), such as toBeVisible() or toBeEnabled()."
+- `noWaitAfter`: "click() takes no noWaitAfter option: a navigation the action starts is the action's own, and the next look waits for its document."
+- `signal`: "click() takes no signal option: an action ends when its time does, and the test's own time ends it."
+
+Each ends with "Raw Playwright access has trial: give the test { raw: true } and call page.raw()." with the option's own name.
+
+Retest's own drivers and the native drivers take none of these options. A test that gives one on them fails `unsupported`, naming the capability: `doubleClick` for two or three presses, `clickAt` for a point, `extra.mouseButton`, `extra.clickModifiers` and `extra.inputDelay`. A call without options sends what it always sent.
+
+The step's record keeps the options the test gave in `pointer`, as `{ "button": "right" }`, with `"method": "dblclick"` for a double click written so, and reports write the step as the test wrote it, as `getByText('Release checklist').dblclick()`.
 
 ### Pressing keys
 

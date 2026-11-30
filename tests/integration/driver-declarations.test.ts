@@ -33,6 +33,7 @@ function expectedDeclaration(): DriverDeclaration {
 
 const page = String.raw`<!doctype html><title>Capabilities</title>
 <button data-testid="button" onclick="document.querySelector('[data-testid=status]').textContent = 'clicked'">Go</button>
+<button data-testid="twice" ondblclick="document.querySelector('[data-testid=status]').textContent = 'twice'">Twice</button>
 <input data-testid="field" aria-label="Field">
 <select data-testid="choice" aria-label="Choice"><option>One</option><option>Two</option></select>
 <input type="checkbox" data-testid="box" aria-label="Box">
@@ -71,6 +72,14 @@ const touchScreen = { viewport: { width: 412, height: 915 }, deviceScaleFactor: 
 const probes: Readonly<Partial<Record<NamedCapability, (context: Context) => Promise<void>>>> = {
   click: async ({ page }) => {
     await ok(run(page, { kind: 'click', locator: byTestId('button') }), 'click')
+    assert.equal((await observe(page, 'status')).text, 'clicked')
+  },
+  doubleClick: async ({ page }) => {
+    await ok(run(page, { kind: 'click', locator: byTestId('twice'), method: 'dblclick', clickCount: 2 }), 'dblclick')
+    assert.equal((await observe(page, 'status')).text, 'twice')
+  },
+  clickAt: async ({ page }) => {
+    await ok(run(page, { kind: 'click', locator: byTestId('button'), position: { x: 2, y: 2 } }), 'click at a point')
     assert.equal((await observe(page, 'status')).text, 'clicked')
   },
   tap: async (context) => {
