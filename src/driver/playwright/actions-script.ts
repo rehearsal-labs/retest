@@ -18,7 +18,7 @@ import { awaitReady, deliverUnguarded, thrownFailure } from './actions.ts'
 // the field was set by script (`input: 'script'`), and every report shows it.
 
 /** The input types whose value Playwright sets by script: those R7's named exception allows (real-input.ts). */
-export const scriptedTypes = scriptedFields
+export const scriptedTypes: typeof scriptedFields = scriptedFields
 
 export type ScriptedType = (typeof scriptedTypes)[number]
 
