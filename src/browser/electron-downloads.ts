@@ -139,9 +139,10 @@ export class ElectronDownloads {
   files(files: FilesCapability | undefined): FilesCapability | undefined {
     if (files === undefined) return undefined
     const armFileChooser = () => files.armFileChooser()
-    if (this.#refusal !== undefined) return { armFileChooser, downloadsRefused: this.#refusal }
-    if (this.#folder === undefined || files.onDownload === undefined) return { armFileChooser }
-    return { armFileChooser, onDownload: files.onDownload.bind(files) }
+    const unasked = files.unasked === undefined ? {} : { unasked: files.unasked.bind(files) }
+    if (this.#refusal !== undefined) return { armFileChooser, ...unasked, downloadsRefused: this.#refusal }
+    if (this.#folder === undefined || files.onDownload === undefined) return { armFileChooser, ...unasked }
+    return { armFileChooser, ...unasked, onDownload: files.onDownload.bind(files) }
   }
 
   /**

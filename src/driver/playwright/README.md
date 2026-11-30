@@ -71,9 +71,14 @@ the same error, naming the capability. Its answers to an action are read as the 
 
 ### An action
 
+Before the driver is asked, the runner looks once and again through this driver's `observe` until each element the
+action names matches exactly one, holds a key to an element a person could reach, and words every refusal
+(`src/runner/before-action.ts`, lane C2). The page says so with `runnerLooks`. What follows is the driver's own part.
+
 1. The lane builds the locator through `locate` (`locators.ts`).
 2. `awaitOneMatch` (`actions.ts`) looks until the locator matches exactly one element. Several matches fail at once as
-   `ambiguous`, none by the deadline as `not_found`. Nothing is sent while it looks.
+   `ambiguous`, none by the deadline as `not_found`. Nothing is sent while it looks. After the runner's look this finds
+   the element at once; it goes from the driver once the actions lane's last round has landed (lane C2's second part).
 3. `call.handOver` (`call.ts`) hands the action to Playwright with `call.limits`: the time left as `timeout` and the
    command's `signal`. Playwright's own wait for the element runs inside that time (V5).
 4. From the hand-over the input counts as `unknown` (R4). A failure after it stays `unknown` unless

@@ -285,6 +285,15 @@ export class FileChoosers {
     arm.resolve({ id, multiple })
   }
 
+  /**
+   * How many file pickers the page opened that nobody waited for since an action last took them, each closed
+   * unanswered, and takes them, so the next action does not fail for them too. The runner asks once as a test's body
+   * ends, for pickers opened after its last action (R8, finding 5 of the phase B review).
+   */
+  takeUnexpected(): number {
+    return this.#take()
+  }
+
   #take(): number {
     const count = this.#unexpected
     this.#unexpected = 0
