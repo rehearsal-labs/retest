@@ -58,6 +58,10 @@ test('looks forty times', async ({ page }) => {
     await expect(page.getByTestId('saved-task')).toHaveText('Never saved, and a longer text than any line of the trace can hold whole')
   })
 })
+
+test('opens the page and checks nothing', async ({ page }) => {
+  await page.goto('/')
+})
 `
 
 export const runFile = 'tests/tasks.retest.ts'

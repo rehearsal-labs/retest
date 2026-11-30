@@ -7,6 +7,7 @@ import type { Schema } from '../protocol/schema.ts'
 import type { EventOfType, TestEvent } from './run-record.ts'
 import { readArtifact } from '../diagnostics/artifact.ts'
 import { evaluationWarnings } from '../evaluation/report.ts'
+import { testWarning } from '../protocol/warnings.ts'
 import { s } from '../protocol/schema.ts'
 import { printable, quoteRecorded, titleWithin } from './format.ts'
 import { recordEvents } from './run-record.ts'
@@ -92,7 +93,8 @@ export type TraceNetwork =
  * tests that did not pass.
  */
 export type ShortTrace = {
-  status: 'failed' | 'error' | 'inconclusive'
+  /** How the test ended: it failed, ended in an error or could not be decided, or it passed with a warning (`warned`). */
+  status: 'failed' | 'error' | 'inconclusive' | 'warned'
   title: string
   file: string
   line: number
@@ -124,7 +126,7 @@ const traceNetworkSchema: Schema<TraceNetwork> = s.discriminatedUnion('state', [
 
 /** The short trace as it travels between the session holder and a door. */
 export const shortTraceSchema: Schema<ShortTrace> = s.object({
-  status: s.enum(['failed', 'error', 'inconclusive']),
+  status: s.enum(['failed', 'error', 'inconclusive', 'warned']),
   title: s.string(),
   file: s.string(),
   line: s.number({ integer: true, min: 1 }),
@@ -151,35 +153,49 @@ export type TracedRun = { readonly result: RunResult; readonly events: readonly 
 const keptRequests = 10
 
 /**
- * The short trace of a finished run: of its first test that did not pass, or undefined when every test passed.
+ * The short trace of a finished run: of its first test that did not pass; when every test passed, of its first test
+ * that passed with a warning, so such a test never reads as a clean pass; or undefined when every test passed cleanly.
  *
  * @example shortTrace({ result, events, runFolder })?.failure.saw // '"Card declined"'
  */
 export function shortTrace(run: TracedRun): ShortTrace | undefined {
   const tests = run.result.files.flatMap((file) => file.tests)
-  const test = tests.find(traceSubject)
-  if (test === undefined || (test.status !== 'failed' && test.status !== 'error' && test.status !== 'inconclusive')) return undefined
+  const failed = tests.find(traceSubject)
+  const warned = failed === undefined ? tests.find((test) => testWarning(test) !== undefined) : undefined
+  const test = failed ?? warned
+  if (test === undefined) return undefined
+  const warning = testWarning(test)
+  const status = test.status === 'failed' || test.status === 'error' || test.status === 'inconclusive' ? test.status : warning === undefined ? undefined : 'warned'
+  if (status === undefined) return undefined
   const events = attemptEvents(run.events, test)
   const call = failingCall(events, test.failure)
   const { listed: steps, tops } = stepsOf(events)
   const location = call?.location ?? test.failure?.location ?? test.location
-  const rule = ruleOf(test.failure) ?? ruleOf(call?.failure)
+  const rule = status === 'warned' ? ruleOf(warning) : (ruleOf(test.failure) ?? ruleOf(call?.failure))
   const diagnostics = readDiagnostics(run.runFolder, test.diagnostics ?? [])
   return {
-    status: test.status,
+    status,
     title: printable(titleWithin(test.name, test.describePath)),
     file: location.file,
     line: location.line,
     durationMs: test.durationMs,
     steps: steps.map(({ step }) => step),
     failedStep: failedStepOf(steps, tops, call),
-    failure: failureOf(call, test.failure),
+    failure: status === 'warned' ? {} : failureOf(call, test.failure),
     console: consoleOf(diagnostics),
     network: networkOf(diagnostics),
     rule: rule ?? null,
-    warnings: evaluationWarnings(test).map(printable),
+    warnings: [...(status === 'warned' && warning !== undefined ? [warningSentence(warning)] : []), ...evaluationWarnings(test)].map(printable),
     otherTests: tests.filter((other) => other !== test && traceSubject(other)).length,
   }
+}
+
+// A test's warning as one sentence the trace's warning line can hold: its rule, why, and what to do, read from its own
+// words ("Warning: R2 must-check", the reason, the advice).
+function warningSentence(warning: Failure): string {
+  const [head = '', ...rest] = warning.message.split('\n')
+  const rule = head.replace(/^Warning:\s*/, '')
+  return rest.length === 0 ? rule : `${rule}: ${rest.join(' ')}`
 }
 
 /** Whether a test is one the trace is about: one that failed, ended in an error, or could not be decided. */
@@ -214,7 +230,7 @@ const stepColumn = 30
 const shownSteps = 4
 
 function headLines(trace: ShortTrace): string[] {
-  const word = trace.status === 'failed' ? 'FAIL' : trace.status === 'error' ? 'ERROR' : 'INCONCLUSIVE'
+  const word = trace.status === 'failed' ? 'FAIL' : trace.status === 'error' ? 'ERROR' : trace.status === 'warned' ? 'WARNING' : 'INCONCLUSIVE'
   const head = `${word} ${trace.title}`
   const where = `${trace.file}:${trace.line}`
   const right = `${where}   ${clock(trace.durationMs)}`
@@ -301,7 +317,7 @@ function warningLines(warnings: readonly string[]): string[] {
   const [first] = warnings
   if (first === undefined) return []
   const more = warnings.length - 1
-  return [labelled('warning', more === 0 ? first : `${cut(first, traceWidth - content - 14)} and ${more} more`)]
+  return labelledWrap('warning', more === 0 ? first : `${first} And ${more} more.`, 3)
 }
 
 function screenLines(screen: TraceScreen): string[] {

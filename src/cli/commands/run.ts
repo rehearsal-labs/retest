@@ -73,7 +73,7 @@ const options = {
   headed: flag('Show every browser window'),
   agent: flag('Print the short report for coding agents'),
   'no-agent': flag('Print the report for people, even when a coding agent is detected'),
-  keep: flag('Run one test, and keep its screen open as a session when it fails.\nPrints the short trace of a failure. Goes with --config and --target'),
+  keep: flag('Run one test, and keep its screen open as a session when it fails.\nPrints the short trace of a failure. Goes with --config, --target\nand --fail-on-warnings only'),
 }
 
 export const runCommand: Command = {
@@ -274,12 +274,9 @@ async function createReporter(name: ReporterName, runFolder: string, dependencie
 // The client loads only when a run keeps its screen.
 const connectClient: ConnectSession = async (clientOptions) => new (await import('../../session/client.ts')).SessionClient(clientOptions)
 
-// What a run that keeps its screen cannot go with: it runs one test, in the session holder, as the holder prints it.
-const notWithKeep = {
-  values: ['browser', 'grep', 'tag', 'reporter', 'output', 'timeouts', 'workers', 'browsers'],
-  lists: ['base-url'],
-  flags: ['last-failed', 'playwright', 'allow-only', 'update-screenshots', 'headed', 'agent', 'no-agent'],
-} as const
+// What a run that keeps its screen goes with: it runs one test, in the session holder, as the holder prints it. Every
+// other option of `run` is refused by name, so an option added to `run` later is never dropped in silence.
+const withKeep: readonly string[] = ['keep', 'config', 'target', 'fail-on-warnings']
 
 /**
  * Runs `retest run <file>[:line] --keep` through `connect`: the run call for its arguments, its answer printed, and the
@@ -304,15 +301,14 @@ export async function runKept(args: readonly string[], dependencies: CliDependen
   return shown.exitCode
 }
 
-// The run call `--keep` makes: the one file named, as a path from the config's folder, the line and row after it, and
-// the targets `--target` names. Nothing else goes with it.
+// The run call `--keep` makes: the one file named, as a path from the config's folder, the line and row after it, the
+// targets `--target` names, and whether warnings fail the run. Nothing else goes with it.
 function keptRunCall(parsed: Parsed, cwd: string, project: string): SessionCall {
-  const given = [
-    ...notWithKeep.values.filter((name) => parsed.value(name) !== undefined),
-    ...notWithKeep.lists.filter((name) => parsed.list(name).length > 0),
-    ...notWithKeep.flags.filter((name) => parsed.flag(name)),
-  ]
-  if (given.length > 0) throw new UsageError(`--keep runs one test in the session holder, so it cannot go with ${listWords(given.map((name) => `--${name}`))}.`)
+  const given = parsed.given.filter((name) => !withKeep.includes(name))
+  if (given.length > 0) {
+    const allowed = listWords(withKeep.filter((name) => name !== 'keep').map((name) => `--${name}`), 'and')
+    throw new UsageError(`--keep runs one test in the session holder, and goes only with ${allowed}, so it cannot go with ${listWords(given.map((name) => `--${name}`))}.`)
+  }
   const [where, ...more] = parsed.positionals
   if (where === undefined || more.length > 0) throw new UsageError('--keep runs one test. Name its file and the line its test( starts on, such as tests/checkout.retest.ts:3.')
   const named = readFileArguments(cwd, [where])
@@ -328,6 +324,7 @@ function keptRunCall(parsed: Parsed, cwd: string, project: string): SessionCall 
       file: relativePosixPath(project, resolve(cwd, file)),
       ...(place === undefined ? {} : { line: place.line, ...(place.row === undefined ? {} : { row: place.row }) }),
       ...(targets.length === 0 ? {} : { targets }),
+      ...(parsed.flag('fail-on-warnings') ? { failOnWarnings: true } : {}),
       keep: 'on-failure',
     },
   }
