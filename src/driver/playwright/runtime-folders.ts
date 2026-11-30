@@ -104,7 +104,8 @@ export function removeAtExit(folder: LaunchFolder): void {
 function removeLeftAtExit(): void {
   for (const path of leftAtExit) {
     try {
-      rmSync(path, { recursive: true, force: true })
+      // On Windows a browser just ended holds its files for a moment, so the removal tries again, 50 ms longer each time.
+      rmSync(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
     } catch {
       // Nothing can be said as the process exits; the next launch removes the folder, since its process is gone.
     }
