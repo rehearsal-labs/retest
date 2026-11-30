@@ -11,6 +11,7 @@ import { webDriverAgentCapabilities } from '../../src/native/capabilities.ts'
 import { layoutCheck, layoutRequest, misaligned } from '../../src/protocol/layout-checks.ts'
 import { imageLoaded, locatorCheck, lookFactsFor, pageCheck, patternWithCase } from '../../src/protocol/locator-checks.ts'
 import { noLookFacts } from '../../src/protocol/look-facts.ts'
+import { rawAccessHas } from '../../src/protocol/raw-access.ts'
 import { lookFactsRefusal } from '../../src/runner/check-facts.ts'
 import { Redactor } from '../../src/runner/redactor.ts'
 import { callLoosely } from '../support/api/call-loosely.ts'
@@ -226,11 +227,25 @@ describe('C-048, C-049: the matchers send what Retest judges, and refuse what st
     assert.equal(checks[7]?.matcher, 'toHaveURL')
   })
 
+  // A refusal that says to read the fact with page.evaluate() ends with lane D9's sentence that turns raw access on.
+  const evaluateRaw = rawAccessHas('page.evaluate()')
   const refusals: [string, (x: unknown) => unknown, string, string][] = [
+    [
+      'toHaveJSProperty',
+      (x) => callLoosely(x, 'toHaveJSProperty', ['checked', true]),
+      'unsupported',
+      `toHaveJSProperty is not in Retest, since a page's scripts can set any property. Check an attribute with toHaveAttribute(), or read the property with page.evaluate() and check it with toBe(), a check that does not count as a check of the page (R2). ${evaluateRaw}`,
+    ],
+    [
+      'toHaveValues',
+      (x) => callLoosely(x, 'toHaveValues', [['red', 'blue']]),
+      'unsupported',
+      `toHaveValues is not in Retest. Check the first chosen value with toHaveValue(), or read them all with page.evaluate() and check them with toEqual(), a check that does not count as a check of the page (R2). ${evaluateRaw}`,
+    ],
     ['toHaveRole', (x) => callLoosely(x, 'toHaveRole', ['heading']), 'unsupported', 'toHaveRole is not in Retest. Find the element by its role with getByRole() and check it with toBeVisible().'],
-    ['useInnerText', (x) => callLoosely(x, 'toHaveText', ['a', { useInnerText: true }]), 'unsupported', "toHaveText(…, { useInnerText }) is not in Retest, which reads the element's text nodes. Leave it out, or read innerText with page.evaluate() and check it with toBe(), a check that does not count as a check of the page (R2). Raw Playwright access has page.evaluate(): give the test { raw: true } and call page.raw()."],
+    ['useInnerText', (x) => callLoosely(x, 'toHaveText', ['a', { useInnerText: true }]), 'unsupported', `toHaveText(…, { useInnerText }) is not in Retest, which reads the element's text nodes. Leave it out, or read innerText with page.evaluate() and check it with toBe(), a check that does not count as a check of the page (R2). ${evaluateRaw}`],
     ['indeterminate', (x) => callLoosely(x, 'toBeChecked', [{ indeterminate: true }]), 'unsupported', "toBeChecked({ indeterminate }) is not in Retest. Check aria-checked with toHaveAttribute('aria-checked', 'mixed')."],
-    ['pseudo', (x) => callLoosely(x, 'toHaveCSS', ['color', 'red', { pseudo: 'before' }]), 'unsupported', "toHaveCSS(…, { pseudo }) is not in Retest, which reads the element's own style. Read the pseudo-element's style with page.evaluate() and check it with toBe(), a check that does not count as a check of the page (R2). Raw Playwright access has page.evaluate(): give the test { raw: true } and call page.raw()."],
+    ['pseudo', (x) => callLoosely(x, 'toHaveCSS', ['color', 'red', { pseudo: 'before' }]), 'unsupported', `toHaveCSS(…, { pseudo }) is not in Retest, which reads the element's own style. Read the pseudo-element's style with page.evaluate() and check it with toBe(), a check that does not count as a check of the page (R2). ${evaluateRaw}`],
     ['a ratio past 1', (x) => callLoosely(x, 'toBeInViewport', [{ ratio: 2 }]), 'usage', 'The ratio option of toBeInViewport() must be a number from 0 to 1, received 2.'],
     ['a visible that is not true or false', (x) => callLoosely(x, 'toBeVisible', [{ visible: 'no' }]), 'usage', "The visible option of toBeVisible() must be true or false, received 'no'."],
   ]
