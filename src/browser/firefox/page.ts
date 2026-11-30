@@ -1685,7 +1685,7 @@ function selectionStayed(locator: LocatorRecipe, intent: Extract<ActionIntent, {
 
 // Firefox's refusal of a select that needs a key that toggles an option, worded as the shared look words it.
 function toggleRefused(locator: LocatorRecipe, intent: Extract<ActionIntent, { action: 'select' }>): CommandResult {
-  return { ok: false, failure: notSupported(retestFirefoxCapabilities, { capability: 'selectOption', cannot: `select ${describeChoices(intent)} in ${describeLocator(locator)} with keys: ${toggleRefusal}`, instead: 'Choose one option at a time, or run this test on Chromium.' }) }
+  return { ok: false, failure: notSupported(retestFirefoxCapabilities, { capability: 'selectOption', cannot: `select ${describeChoices(intent)} in ${describeLocator(locator)} with keys: ${toggleRefusal.replace(/\.$/, '')}`, instead: 'Choose one option at a time, or run this test on Chromium.' }) }
 }
 
 // Firefox sends no key that toggles an option, so the look refuses a select that needs one as soon as it finds it.

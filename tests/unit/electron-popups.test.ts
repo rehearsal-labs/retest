@@ -254,16 +254,17 @@ describe('a window page.popup() gave a test', () => {
         ok: false,
         failure: {
           class: 'unsupported',
-          message: 'goto() is not available on a window of the Electron app desktop (target electron): the app has no address, and the window shows what the app opened in it.',
-          details: { app: 'desktop', target: 'electron', command: 'goto' },
+          message: "Not supported: navigate\nRetest's own driver of an Electron app cannot open an address in a window of the Electron app desktop (target electron): the app has no address, and the window shows what the app opened in it.\nOpen the page through the app itself.",
+          details: { app: 'desktop', target: 'electron', command: 'goto', capability: 'navigate', driver: 'retest', drives: 'electron', inputSent: false },
         },
       },
     })
     const framed = await popup.execute({ kind: 'click', locator: { by: 'testId', value: 'pay', frame: [{ by: 'css', selector: '#checkout' }] } }, 1000)
     assert.ok(!framed.ok)
     assert.equal(framed.failure.class, 'unsupported')
-    assert.match(framed.failure.message, /not on a window of the Electron app desktop yet/)
-    assert.deepEqual(await popup.addRoute(), { ok: false, failure: { class: 'unsupported', message: 'page.route() is not available in an Electron app yet. Retest answers requests on Chrome, Chromium and Edge.' } })
+    assert.match(framed.failure.message, /^Not supported: frames\nRetest's own driver of an Electron app cannot reach inside a frame, so it sent nothing for frame\(locator\('#checkout'\)\)\.getByTestId\('pay'\)\./)
+    const noRoutes = { class: 'unsupported', message: "Not supported: routes\nRetest's own driver of an Electron app cannot answer a page's requests with routes.\nRun this test against a server that answers as the test needs.", details: { capability: 'routes', driver: 'retest', drives: 'electron', inputSent: false } }
+    assert.deepEqual(await popup.addRoute(), { ok: false, failure: noRoutes })
     await assert.rejects(popup.captureState(1000), (error: unknown) => error instanceof BrowserError && error.failure.class === 'unsupported' && /keeps its own storage/.test(error.failure.message))
     assert.deepEqual(window.commands, [])
   })

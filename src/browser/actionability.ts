@@ -16,7 +16,7 @@ import { armDocument, describeAction, prepare } from './element-queries.ts'
 import { engineShortOfShadowRoots } from './locate.ts'
 import { originRefusal } from './origin-refusal.ts'
 import { originAndPath } from './page-url.ts'
-import { retestCapabilitiesNamed } from './capabilities.ts'
+import { retestCapabilitiesNamed, retestFirefoxCapabilities } from './capabilities.ts'
 import { notSupported } from '../driver/capabilities.ts'
 
 /**
@@ -292,7 +292,8 @@ function unsupported(readiness: Extract<Readiness, { status: 'unsupported' }>, l
     case 'toggle': {
       // Only an intent that carries the engine's reason asks the page to refuse a toggle.
       if (intent.action !== 'select' || intent.toggleRefusal === undefined) throw new Error("Retest's page script refused a toggle its engine sends")
-      return notSupported(retestCapabilitiesNamed(engineShortOfShadowRoots()), { capability: 'selectOption', cannot: `${action} with keys: ${intent.toggleRefusal}`, instead: 'Choose one option at a time, or run this test on Chromium.' })
+      // Only Firefox's driver carries a toggle's refusal.
+      return notSupported(retestFirefoxCapabilities, { capability: 'selectOption', cannot: `${action} with keys: ${intent.toggleRefusal.replace(/\.$/, '')}`, instead: 'Choose one option at a time, or run this test on Chromium.' })
     }
   }
 }

@@ -209,7 +209,8 @@ test(onPlaywright ? 'Firefox and WebKit answer routes too, and take them away ag
         assert.deepEqual(await page.removeRoute?.('**/api/tasks', 1000), { ok: true, removed: 1 })
         return
       }
-      const refusal = { ok: false, failure: { class: 'unsupported', message: `page.route() is not available on ${label} yet. Retest answers requests on Chrome, Chromium and Edge.` } }
+      // Retest's own Firefox and WebKit drivers declare no routes: the one error, naming the capability.
+      const refusal = { ok: false, failure: { class: 'unsupported', message: `Not supported: routes\nRetest's own ${label} driver cannot answer a page's requests with routes.\nRun this test on Chromium, Chrome or Edge.`, details: { capability: 'routes', driver: 'retest', drives: engine, inputSent: false } } }
       assert.deepEqual(await page.addRoute?.('**/api/tasks', stubbed, 1000), refusal)
       assert.deepEqual(await page.removeRoute?.('**/api/tasks', 1000), refusal)
     })
@@ -238,7 +239,7 @@ test('a redirect a route answers is marked on its own hop, and the page that fol
   if (engineUnderTest().name === 'webkit') {
     const refused = await page.addRoute?.('**/api/jump', { status: 302, headers: { location: '/routes/api/tasks' } }, defaultTimeouts.action)
     assert.equal(refused?.ok === false ? refused.failure.class : undefined, 'unsupported', JSON.stringify(refused))
-    assert.match(refused?.ok === false ? refused.failure.message : '', /^page\.route\(\) cannot answer with a redirect on WebKit/)
+    assert.match(refused?.ok === false ? refused.failure.message : '', /^Not supported: routes\nThe Playwright driver on WebKit cannot answer a request with a made-up redirect: Playwright's WebKit never follows a made-up 302/)
     assert.equal(await removeRoute(page, '**/api/jump'), 0, 'no route was added')
     return
   }

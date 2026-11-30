@@ -360,8 +360,8 @@ describe('the page of an Electron app', () => {
         ok: false,
         failure: {
           class: 'unsupported',
-          message: "goto() is not available on the Electron app desktop (target electron): the app has no address, and the test's page is the first window the app opened.",
-          details: { app: 'desktop', target: 'electron', command: 'goto' },
+          message: "Not supported: navigate\nRetest's own driver of an Electron app cannot open an address in the Electron app desktop (target electron): the app has no address, and the test's page is the first window the app opened.\nOpen the page through the app itself.",
+          details: { app: 'desktop', target: 'electron', command: 'goto', capability: 'navigate', driver: 'retest', drives: 'electron', inputSent: false },
         },
       },
     })
@@ -389,8 +389,8 @@ describe('the page of an Electron app', () => {
       assert.ok(error instanceof BrowserError)
       assert.deepEqual(error.failure, {
         class: 'unsupported',
-        message: "Retest cannot save a sign-in state from the Electron app desktop: the app keeps its own storage. Set userDataDir to keep the app's data from one launch to the next.",
-        details: { app: 'desktop', target: 'electron' },
+        message: "Not supported: savedState\nRetest's own driver of an Electron app cannot save or restore a sign-in state in an app that keeps its own storage.\nSet userDataDir to keep the app's data from one launch to the next.",
+        details: { app: 'desktop', target: 'electron', capability: 'savedState', driver: 'retest', drives: 'electron', inputSent: false },
       })
       return true
     })
