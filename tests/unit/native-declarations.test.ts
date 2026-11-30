@@ -20,7 +20,8 @@ function oneError(failure: Failure | undefined, capability: string, driver: stri
   assert.match(failure.message, new RegExp(`^Not supported: ${capability}\\n`))
   assert.equal(failure.details?.['capability'], capability)
   assert.equal(failure.details?.['driver'], driver)
-  assert.equal(failure.details?.['inputSent'], false)
+  // A native session writes how far input got in its own words, `not_sent`, over the error's `false`.
+  assert.ok(failure.details?.['inputSent'] === false || failure.details?.['inputSent'] === 'not_sent', String(failure.details?.['inputSent']))
 }
 
 test("the iOS simulator's session declares WebDriverAgent's list, takes a tap, and refuses a click by name with nothing sent", async (t) => {
