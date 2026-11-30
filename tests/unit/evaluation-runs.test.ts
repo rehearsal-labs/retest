@@ -210,9 +210,10 @@ describe('required AI checks through the parent', async () => {
     timeouts: { test: 5000 },
   })
 
-  test('a pass passes the test and counts as its assertion', () => {
+  test('a pass passes the test and counts as its assertion, though it is no check of the page', () => {
     const result = named(record, 'required pass')
-    assert.deepEqual([result.status, result.assertionCount, result.failure], ['passed', 1, undefined])
+    assert.deepEqual([result.status, result.assertionCount, result.failure?.details], ['passed', 1, { rule: 'R2' }])
+    assert.match(result.failure?.message ?? '', /^Warning: R2 must-check\nNothing in this test checked the page\./)
     const evaluation = onlyEvaluation(result)
     assert.deepEqual([evaluation.verdict, evaluation.mode, evaluation.source, evaluation.judge, evaluation.checkId], ['pass', 'required', 'test', 'fake', 'evaluation-1'])
     assert.deepEqual(evaluation.criteria, [{ id: 'pass', requirement: 'The banner says the task was saved.', verdict: 'pass', citations: ['e1'] }])

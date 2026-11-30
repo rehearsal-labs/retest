@@ -16,8 +16,3 @@ test('checks the page', async ({ page }) => {
   await expect(page.getByTestId('save-task')).toBeVisible()
   expect(1).toBe(1)
 })
-
-test('fails a value check and checks nothing on the page', async ({ page }) => {
-  await page.goto('/')
-  expect(1).toBe(2)
-})

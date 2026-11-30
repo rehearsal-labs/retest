@@ -93,7 +93,7 @@ test.describe.skip('archive', (test) => {
     const report = human(events, result)
     assert.match(report, /○ waits for a fix {2}skipped/)
     assert.match(report, /○ archive › bulk › archives all {2}skipped/)
-    assert.match(report, /Tests +1 passed · 3 skipped/)
+    assert.match(report, /Tests +1 passed with a warning · 3 skipped/)
     assert.match(agent(events, result), /^retest: 1 passed, 3 skipped \(4\) in [^,]+, exit 0\n/)
   })
 
@@ -145,7 +145,7 @@ test.describe.only('block', (test) => {
     assert.ok(report.includes(`! ${warning}`), report)
     assert.match(report, /Exit +0 · narrowed by test\.only/)
     const short = agent(events, result)
-    assert.match(short, /^retest: 2 passed \(2\) in [^,]+, exit 0, narrowed by test\.only\nwarning: test\.only at /)
+    assert.match(short, /^retest: 2 passed with a warning \(2\) in [^,]+, exit 0, narrowed by test\.only\nwarning: 2 tests passed with a warning\. Retest does not accept these tests as proof\.\nwarning: test\.only at /)
     assert.ok(short.includes(`warning: ${warning}\n`))
   })
 

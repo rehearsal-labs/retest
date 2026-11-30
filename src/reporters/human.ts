@@ -247,7 +247,7 @@ function testLines(event: EventOfType<'test.finished'>, test: TestRecord | undef
   const warnings = (test?.events ?? []).flatMap((noted) => (noted.type === 'evaluation.finished' && noted.attemptId === event.attemptId && noted.evaluation.warning !== undefined ? [noted.evaluation.warning] : []))
   const warned = warnings.map((warning) => `      ${style.yellow('!')} ${warning}\n`)
   const ruleLines = ruleWarning === undefined ? '' : ruleWarningLines(ruleWarning, style)
-  return `    ${mark} ${name}${setup}${variant}  ${style.dim(after)}${warnedWord}\n${ruleLines}${notes.join('')}${warned.join('')}${evidenceLines(event.evidenceStatus, style)}`
+  return `    ${mark} ${name}${setup}${variant}  ${style.dim(after)}${warnedWord}\n${notes.join('')}${ruleLines}${warned.join('')}${evidenceLines(event.evidenceStatus, style)}`
 }
 
 // A rule's warning, one line each, under its test: the rule first, in bold, then why and what to do.
