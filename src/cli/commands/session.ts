@@ -23,6 +23,7 @@ const options = {
   app: value({ placeholder: '<name>', description: "With open: the app to open.\nDefault: the config's default app" }),
   target: value({ placeholder: '<name>', description: "With open: the app's target to open it in.\nDefault: its first browser target" }),
   in: value({ placeholder: '<part>', description: 'With look: one part of the page, as a line of the look names it,\nsuch as \'region "Cookies"\'' }),
+  trace: flag('With look: the short trace of the run that kept the screen, again'),
   json: flag('Print the answer as one JSON document'),
 }
 
@@ -82,6 +83,7 @@ function readCall(parsed: Parsed): SessionCall {
   if (action === undefined) throw new UsageError(`Name what to do: ${listWords(actions.map((each) => `session ${each}`))}.`)
   if (action !== 'open' && (parsed.value('app') !== undefined || parsed.value('target') !== undefined)) throw new UsageError('--app and --target go with session open only.')
   if (action !== 'look' && parsed.value('in') !== undefined) throw new UsageError('--in goes with session look only.')
+  if (action !== 'look' && parsed.flag('trace')) throw new UsageError('--trace goes with session look only.')
   if (action === 'open') {
     if (rest.length > 0) throw new UsageError('session open takes no id. Name the app with --app.')
     const app = parsed.value('app')
@@ -92,7 +94,7 @@ function readCall(parsed: Parsed): SessionCall {
     const [session, ...extra] = rest
     if (extra.length > 0) throw new UsageError(`session look looks at one session, and received ${rest.length} ids. Name a part of the page with --in.`)
     const part = parsed.value('in')
-    return { call: 'look', args: { ...(session === undefined ? {} : { session }), ...(part === undefined ? {} : { in: part }) } }
+    return { call: 'look', args: { ...(session === undefined ? {} : { session }), ...(part === undefined ? {} : { in: part }), ...(parsed.flag('trace') ? { trace: true } : {}) } }
   }
   if (action === 'try') {
     if (rest.length === 0) throw new UsageError('session try takes the line of test code to run, in quotes: retest session try "await page.getByRole(\'button\').click()"')

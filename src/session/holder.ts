@@ -621,6 +621,13 @@ export class SessionHolder {
     const which = this.#which(call.args.session)
     if (!which.ok) return which
     const { entry } = which
+    // A look with `trace` is the way back to the short trace of the run that kept a screen, as `run` printed it, for a
+    // caller whose run answer never came. It asks the page nothing, so it waits on no call the session runs.
+    if (call.call === 'look' && call.args.trace === true) {
+      if (entry.kind === 'opened') return { ok: false, failure: refusal('usage', `Session ${entry.held.id} was opened, not kept by a run, so it has no trace. A run's trace is what run prints.`, 'no-trace', { session: entry.held.id }) }
+      this.#renewKept(entry.screen)
+      return traceOfFolder({ run: entry.screen.from.runFolder }, this.#options.project, () => entry.screen.id)
+    }
     const busy = entry.kind === 'kept' ? entry.screen : entry.held
     if (busy.running !== undefined) {
       const message = `Session ${busy.id} is still running a ${busy.running} call, so Retest did not start this ${call.call} call. A session takes one call at a time.`

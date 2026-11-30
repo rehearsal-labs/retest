@@ -22,7 +22,7 @@ const listed = [
     inputSchema: {
       type: 'object',
       properties: {
-        file: { type: 'string', description: 'The test file, such as tests/checkout.retest.ts.' },
+        file: { type: 'string', description: 'The test file, as a path from the folder of retest.config.ts, such as tests/checkout.retest.ts.' },
         line: { type: 'integer', minimum: 1, description: 'The line its test( starts on, to run that one test of the file.' },
         failOnWarnings: { type: 'boolean', description: 'true makes a test that passed with a warning, such as one that checked nothing on the page, fail the run.' },
         keep: { type: 'string', enum: ['on-failure'], description: 'on-failure keeps the screen of a failing test open as a session.' },
@@ -48,13 +48,17 @@ const listed = [
     description: 'Read the open screen: its address, what a person can act on, any dialog, and new console errors and failed requests. Use it after a failed run, and before each line you try.',
     inputSchema: {
       type: 'object',
-      properties: { session: { type: 'string', description: sessionWords }, in: { type: 'string', description: 'One part of the page to look inside, as a line of the look names it, such as region "Cookies".' } },
+      properties: {
+        session: { type: 'string', description: sessionWords },
+        in: { type: 'string', description: 'One part of the page to look inside, as a line of the look names it, such as region "Cookies".' },
+        trace: { type: 'boolean', description: 'true gives the short trace of the run that kept this screen again, for a run whose answer never came.' },
+      },
       additionalProperties: false,
     },
   },
   {
     name: 'try',
-    description: 'Run one line of test code, an action or a check, on the open screen. It says what happened and gives the line to keep in the test. Use it to test an idea without a new run. A green try is not a pass.',
+    description: 'Run one line of test code, an action or a check, on the open screen. It says what happened. On a screen opened to write a test it gives a line that passed back to keep; on the screen a failed test kept it never does. Use it to test an idea without a new run. A green try is not a pass.',
     inputSchema: {
       type: 'object',
       properties: {

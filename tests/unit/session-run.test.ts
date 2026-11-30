@@ -7,6 +7,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { describe, test } from 'node:test'
 import { parse } from '../../src/protocol/schema.ts'
 import { holderSessionLimit } from '../../src/session/holder.ts'
+import { answerText } from '../../src/session/answer-text.ts'
 import { traceOfFolder } from '../../src/session/run-call.ts'
 import { closeAnswerSchema, endAnswerSchema, listAnswerSchema, refusedAs, runAnswerSchema, traceAnswerSchema, wireName, wireVersion } from '../../src/session/wire.ts'
 import { retestVersion } from '../../src/version.ts'
@@ -137,6 +138,25 @@ describe('the run call', () => {
     assert.deepEqual(read.value.sessions.map((session) => [session.id, session.ending]).sort(), [['s1', 'stopped'], ['s2', 'stopped']])
     assert.equal(holder.browsers.every((browser) => browser.closed), true, 'the kept screen\'s browser is closed')
     assert.equal(holder.holder.ending, true)
+  })
+
+  // Review finding 15: the way back to a run whose answer never came.
+  test('a look with trace gives the short trace of the run that kept the screen again; an opened session has none', async (t) => {
+    const holder = made(t)
+    const ran = await run(holder, 'saves a draft')
+    const again = await ask(holder, { call: 'look', args: { trace: true } })
+    assert.ok(again.ok, again.ok ? '' : again.failure.message)
+    const read = parse(traceAnswerSchema, again.answer)
+    assert.ok(read.ok)
+    assert.deepEqual([read.value.trace, read.value.screen], [ran.trace, { kind: 'kept', session: 's1' }])
+    const words = answerText({ call: 'look', args: { trace: true } }, again, Date.now())
+    assert.ok(words.ok)
+    assert.match(words.text, /^FAIL saves a draft /)
+    assert.match(words.text, /\n {2}screen {3}kept open as session s1 +next: look s1$/)
+    assert.ok((await ask(holder, { call: 'open', args: {} })).ok)
+    const none = refused(await ask(holder, { call: 'look', args: { session: 's2', trace: true } }))
+    assert.equal(none.refused, 'no-trace')
+    assert.match(none.message, /^Session s2 was opened, not kept by a run, so it has no trace\./)
   })
 
   // Review finding 10: a second run never stops one that is going, and close is the way out.

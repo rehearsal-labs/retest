@@ -64,7 +64,7 @@ export type EndArgs = { why?: 'run' }
  * A look at a session's screen: the session, or the only one open; and `in`, one part of the page to look inside,
  * written as a line of the look names it, such as `region "Cookies"`.
  */
-export type LookArgs = { session?: string; in?: string }
+export type LookArgs = { session?: string; in?: string; trace?: boolean }
 
 /** One line of test code to run on a session's screen: the session, or the only one open, and the line. */
 export type TryArgs = { session?: string; line: string }
@@ -373,7 +373,7 @@ const runArgsSchema: Schema<RunArgs> = s.object({
   keep: s.optional(s.literal('on-failure')),
 })
 const traceArgsSchema: Schema<TraceArgs> = s.object({ run: s.string() })
-const lookArgsSchema: Schema<LookArgs> = s.object({ session: s.optional(s.string()), in: s.optional(s.string()) })
+const lookArgsSchema: Schema<LookArgs> = s.object({ session: s.optional(s.string()), in: s.optional(s.string()), trace: s.optional(s.boolean()) })
 const tryArgsSchema: Schema<TryArgs> = s.object({ session: s.optional(s.string()), line: s.string() })
 
 /** A call read from a line, or the failure to answer it with, and the id it carried when it carried one. */

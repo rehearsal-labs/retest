@@ -35,7 +35,8 @@ export function answerText(call: SessionCall, answer: ClientAnswer, now: number)
   if (call.call === 'try' && answer.ok) return tryText(answer.answer)
   const said = lastHolderLines(answer.lastHolder, now)
   if (!answer.ok) return { ok: false, text: [...failureLines(answer.failure), ...said].join('\n') }
-  const words = answerWords(call.call, answer.answer, now)
+  // A look with `trace` answers with the short trace of the run that kept the screen, worded as the trace call's.
+  const words = answerWords(call.call === 'look' && call.args.trace === true ? 'trace' : call.call, answer.answer, now)
   if (!words.ok) return { ok: false, text: words.problem }
   return { ok: true, text: [...said, ...words.lines].join('\n') }
 }
