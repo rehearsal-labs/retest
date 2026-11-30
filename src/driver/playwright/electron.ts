@@ -30,6 +30,7 @@ import { isDialogType } from '../../protocol/dialogs.ts'
 import { errorMessage } from '../../protocol/failures.ts'
 import { parse, s } from '../../protocol/schema.ts'
 import { describeExit } from '../../shared/process-exit.ts'
+import { registerMeasureEngine } from './capture-measure.ts'
 import { electronArguments, electronEnvironment, electronHold, fuseFile, readInspectFuse, releaseSource, withoutPlaywrightSignalHandlers } from './electron-launch.ts'
 import { committedFirst, ElectronWindowPage } from './electron-page.ts'
 import { AppWindows, MainProcessWindows } from './electron-windows.ts'
@@ -90,6 +91,7 @@ export async function launchElectron(options: ElectronLaunchOptions, timeoutMs: 
   let application: ElectronApplication
   try {
     await registerFilesFinder()
+    await registerMeasureEngine()
     const library = await loadPlaywright()
     const hold = await electronHold()
     application = await withoutPlaywrightSignalHandlers(() =>
