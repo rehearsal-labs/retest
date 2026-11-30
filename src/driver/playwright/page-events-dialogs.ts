@@ -196,6 +196,7 @@ export class PageDialogs {
     const open: Open = { ...opened, dialog, by: 'retest', answering: true }
     this.#open = open
     const accept = opened.type === 'beforeunload'
+    raw.note(`The page showed ${article(opened.type)} ${opened.type} dialog while the test held the page through raw Playwright access; Retest leaves it to the test for ${raw.graceMs} ms.`)
     void answerWhenLeft(dialog, raw.graceMs).then((answered) => {
       if (answered === 'gone' || answered === 'test') {
         if (this.#open === open) this.#open = undefined

@@ -1481,6 +1481,31 @@ A run with warnings and no failure passes, with exit code 0. To stop such a run,
 
 An advisory AI check that did not pass prints a warning of its own under its test. It changes nothing else, and `--fail-on-warnings` does not count it.
 
+### Raw Playwright access
+
+Retest's page is small on purpose. When a test needs something it leaves out, such as a script in the page, the page's own events or one of Playwright's rarer options, it can ask for Playwright's own page. It asks by name, in its options, and takes the page with `page.raw()`:
+
+```ts
+test('reads the total from the cart', { raw: true }, async ({ page }) => {
+  await page.goto('/cart')
+  const playwrightPage = await page.raw()
+  const total = await playwrightPage.evaluate(() => document.querySelector('[data-testid="total"]')?.textContent)
+  expect(total).toBe('$42.00')
+  await expect(page.getByRole('heading', { name: 'Cart' })).toBeVisible()
+})
+```
+
+- `page.raw()` gives Playwright's own `Page` for the page Retest drives, typed with Playwright's own types. A test with apps takes each app's page from its own handle, as `owner.raw()`. `{ raw: true }` goes on `test`, `test.only`, `test.skip` and `test.for`, not on `test.describe` or `test.setup`. Without it, `page.raw()` fails `usage` by name.
+- It runs on the Playwright driver, `RETEST_DRIVER=playwright`, on Chromium, Firefox and WebKit. On Retest's own drivers, and in an Electron app or a native app, the test does not run, and its result says why with `Not supported: raw`.
+- The test gets a browser of its own, launched for it alone and closed when it ends. No other test's page is in it. Its process joins that browser through a socket that only this user can open.
+- The test is typed no secret. Once it holds the page, it can read every field and every address. So `secret()`, an inbox message's `code` and its `link()` fail `usage` with rule R1, before any value is read. A target that gives its pages HTTP credentials from a secret does not run such a test.
+- Retest still listens to the page. A dialog the test answers itself, as with `playwrightPage.on('dialog')`, goes through. A dialog nobody answers within a second is dismissed by Retest, and it fails the test as any dialog nothing waited for does. A window the page opens is kept, and a file picker is left to the test.
+- Checks on Retest's own page count as ever. A raw test whose only checks are values, such as `expect(total)` above on its own, passes with R2's warning.
+- The result says that raw access was used. `result.json` and the `test.finished` event carry `rawAccess`, with what the test loses: `{ "loses": ["R7", "R8", "calls", "secrets"] }`. R7's guard lets the test's own typing through Playwright, R8 is not enforced for the dialogs, windows and file pickers the test takes itself, Retest records what the page did and not each call the test made through Playwright, and no secret is typed. The human, agent and HTML reports say so under the test. `rawAccessUsed(test)` from `@rehearsal-labs/retest/protocol` reads it.
+- A run that fails on warnings, with `--fail-on-warnings` or `failOnWarnings: true`, refuses a test that asks for raw access, before any browser starts for it. Such a test is never a clean pass there. Rehearsal runs this way.
+
+Every refusal of something Retest leaves out and raw access has ends with the same sentence, such as "Raw Playwright access has page.on(): give the test { raw: true } and call page.raw()."
+
 ### TypeScript and imports
 
 Retest loads test files and the config with the TypeScript transformer Node ships, through Node's `module.stripTypeScriptTypes`. It removes types and turns TypeScript-only syntax into JavaScript. It does not check types: run `tsc` for that, as `npm run typecheck:e2e` does after `init`. Node calls the function experimental and says it might change at any time; its documentation lists it as a release candidate. Retest has run it on Node 24.12.0 only, and `engines` asks for 24.12 or later on that one version's evidence.

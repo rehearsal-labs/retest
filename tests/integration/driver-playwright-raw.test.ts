@@ -109,7 +109,7 @@ for (const engine of engines) {
     for (const event of run.events.filter((each) => 'testId' in each && each.testId === confirmed.testId)) t.diagnostic(JSON.stringify(event).slice(0, 300))
     assert.equal(confirmed.status, 'passed', confirmed.failure?.message)
     assert.ok(rawAccessUsed(confirmed))
-    assert.ok(logLines(run.output).some((line) => line.includes('the test answered it itself through raw Playwright access')), "Retest heard the confirm the test answered")
+    assert.ok(logLines(run.output).some((line) => line.includes('The page showed a confirm dialog while the test held the page through raw Playwright access')), 'Retest heard the confirm the test answered')
 
     const alerted = testNamed(run, 'leaves an alert to nobody')
     assert.equal(alerted.status, 'failed', 'an alert nobody answered fails the test')
