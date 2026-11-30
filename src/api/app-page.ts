@@ -4,7 +4,7 @@ import type { FrameRecipe, LocatorDialect, LocatorRecipe } from '../protocol/loc
 import type { AppDialog } from './dialog.ts'
 import type { InboxLink } from './inbox.ts'
 import type { BuiltRecipe } from './locator-recipes.ts'
-import type { Alert, Download, FileChooser, Frame, Locator, NativeKeyboard, NativeLocatorStep, Page, SwipeDirection } from './page.ts'
+import type { Alert, BrowserContext, Download, FileChooser, Frame, Locator, NativeKeyboard, NativeLocatorStep, Page, SwipeDirection } from './page.ts'
 import type { TestRun } from './test-run.ts'
 import { Deadline } from '../protocol/deadline.ts'
 import { failure, withLocation } from '../protocol/failures.ts'
@@ -23,8 +23,9 @@ import { formatValue } from './format-value.ts'
 import { inboxCodeReference, inboxLinkReference } from './inbox.ts'
 import { cssRecipe, pickedRecipe, roleRecipe, scopedRecipe, testIdRecipe, textRecipe } from './locator-recipes.ts'
 import { misuse } from './misuse.ts'
-import { route, unroute } from './route.ts'
+import { route, unroute, unrouteAll } from './route.ts'
 import { Secret } from './secret.ts'
+import { waitForEvent } from './wait-for-event.ts'
 
 /** The test, app and recipe behind a locator, for assertions. */
 export type LocatorTarget = { readonly run: TestRun; readonly app: string; readonly recipe: LocatorRecipe }
@@ -180,11 +181,43 @@ export class AppPage implements Page<true> {
   }
 
   route(pattern: unknown, answer: unknown): Promise<void> {
-    return route({ run: this.#run, app: this.#app }, pattern, answer)
+    return route({ run: this.#run, app: this.#app, scope: 'page' }, pattern, answer)
   }
 
   unroute(pattern: unknown): Promise<void> {
-    return unroute({ run: this.#run, app: this.#app }, pattern)
+    return unroute({ run: this.#run, app: this.#app, scope: 'page' }, pattern)
+  }
+
+  unrouteAll(options?: unknown): Promise<void> {
+    return unrouteAll({ run: this.#run, app: this.#app, scope: 'page' }, options)
+  }
+
+  // The context is the browser context this page shares with the pages it and its popups open, reached through this
+  // app's page, whose routes the parent finds it by.
+  context(): AppContext {
+    return new AppContext(this.#run, this.#app)
+  }
+
+  waitForEvent(event: 'dialog', options?: unknown): Promise<AppDialog>
+  waitForEvent(event: 'popup', options?: unknown): Promise<AppPage>
+  waitForEvent(event: 'filechooser', options?: unknown): Promise<FileChooser>
+  waitForEvent(event: 'download', options?: unknown): Promise<Download>
+  // A popup it gives is an app's page of its own, by the name the parent gave it, and finds by the rules this page finds by.
+  waitForEvent(event: unknown, options?: unknown): Promise<AppDialog | AppPage | FileChooser | Download> {
+    const target = { run: this.#run, app: this.#app, popupPage: (app: string) => new AppPage(this.#run, app, this.#dialect) }
+    return waitForEvent(target, event, options)
+  }
+
+  on(): never {
+    throw listenerRefused('page.on()', this.#run)
+  }
+
+  once(): never {
+    throw listenerRefused('page.once()', this.#run)
+  }
+
+  off(): never {
+    throw listenerRefused('page.off()', this.#run)
   }
 
   swipe(direction: unknown, options?: unknown): Promise<void> {
@@ -222,6 +255,39 @@ export class AppPage implements Page<true> {
       await sleep(Math.min(titlePauseMs, deadline.remainingMs))
     }
   }
+}
+
+/**
+ * The browser context of an app's page: the page and every page it and its popups open, whose routes answer all of
+ * them. It is reached through the app's page, and the parent finds the context by that page.
+ */
+export class AppContext implements BrowserContext {
+  readonly #run: TestRun
+  readonly #app: string
+
+  constructor(run: TestRun, app: string) {
+    this.#run = run
+    this.#app = app
+  }
+
+  route(pattern: unknown, answer: unknown): Promise<void> {
+    return route({ run: this.#run, app: this.#app, scope: 'context' }, pattern, answer)
+  }
+
+  unroute(pattern: unknown): Promise<void> {
+    return unroute({ run: this.#run, app: this.#app, scope: 'context' }, pattern)
+  }
+
+  unrouteAll(options?: unknown): Promise<void> {
+    return unrouteAll({ run: this.#run, app: this.#app, scope: 'context' }, options)
+  }
+}
+
+// A listener in the test's process could answer a dialog or a file picker with no failure, so the page's events come
+// with raw Playwright access only (R8); one of them is waited for with `page.waitForEvent()`.
+function listenerRefused(call: string, run: TestRun): Error {
+  const message = `${call} comes with raw Playwright access, since a listener in the test's process could answer a dialog or a file picker with no failure. Wait for one event with page.waitForEvent() instead.`
+  return run.fail({ ...failure('unsupported', message, run.location()), details: { rule: 'R8' } })
 }
 
 /** Where a frame is opened from: the test and app, the frames already on the way to it, and the rules it finds by. */

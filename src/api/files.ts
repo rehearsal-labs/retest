@@ -1,4 +1,5 @@
 import type { CallOptions } from './call-options.ts'
+import type { SourceLocation } from '../protocol/failures.ts'
 import type { InputFileRecord } from '../protocol/files.ts'
 import type { LocatorRecipe } from '../protocol/locator.ts'
 import type { Download, FileChooser, InputFiles } from './page.ts'
@@ -106,11 +107,7 @@ export function fileChooser(page: PageTarget, action: unknown, options: unknown)
   const location = run.location()
   if (typeof action !== 'function') throw misuse(`page.fileChooser() takes the action that opens the picker, such as () => upload.click(), received ${formatValue(action)}.`, run)
   const timeoutMs = actionBudget(run, page.app, 'fileChooser', options)
-  const request = { kind: 'chooser' as const, app: page.app }
-  return run.awaitFiles({ label: 'page.fileChooser()', request, location, timeoutMs }, (answer) => {
-    if (answer.kind !== 'chooser') throw new Error(`Retest answered a wait for a file picker with ${answer.kind}`)
-    return new AppFileChooser(page, answer.chooser, answer.multiple)
-  }, () => action())
+  return awaitChooser(page, { label: 'page.fileChooser()', location, timeoutMs }, () => action())
 }
 
 /**
@@ -124,11 +121,40 @@ export function download(page: PageTarget, action: unknown, options: unknown): P
   const location = run.location()
   if (typeof action !== 'function') throw misuse(`page.download() takes the action that starts the download, such as () => link.click(), received ${formatValue(action)}.`, run)
   const timeoutMs = actionBudget(run, page.app, 'download', options)
-  const request = { kind: 'download' as const, app: page.app }
-  return run.awaitFiles({ label: 'page.download()', request, location, timeoutMs }, (answer) => {
+  return awaitDownload(page, { label: 'page.download()', location, timeoutMs }, () => action())
+}
+
+/** A wait for a picker or a download as the test asked for it: its call, where, and its time in milliseconds. */
+export type FilesWait = { readonly label: string; readonly location: SourceLocation | undefined; readonly timeoutMs: number }
+
+/**
+ * Arms the app's page for the next file picker it opens and gives the picker: with `action`, which it runs once the
+ * parent waits, as `page.fileChooser()` does; without one, set up before the action, as `page.waitForEvent('filechooser')`
+ * does, which only the Playwright driver serves (C-032).
+ *
+ * @example const chooser = await awaitChooser(page, { label: "page.waitForEvent('filechooser')", location, timeoutMs: 5000 })
+ */
+export function awaitChooser(page: PageTarget, wait: FilesWait, action?: () => unknown): Promise<FileChooser> {
+  const request = action === undefined ? { kind: 'chooser' as const, app: page.app, waitForEvent: true as const } : { kind: 'chooser' as const, app: page.app }
+  return page.run.awaitFiles({ ...wait, request }, (answer) => {
+    if (answer.kind !== 'chooser') throw new Error(`Retest answered a wait for a file picker with ${answer.kind}`)
+    return new AppFileChooser(page, answer.chooser, answer.multiple)
+  }, action)
+}
+
+/**
+ * Arms the app's page for the next download it begins and gives the download: with `action`, as `page.download()` does;
+ * without one, set up before the action, as `page.waitForEvent('download')` does, which only the Playwright driver
+ * serves (C-032).
+ *
+ * @example const download = await awaitDownload(page, { label: "page.waitForEvent('download')", location, timeoutMs: 5000 })
+ */
+export function awaitDownload(page: PageTarget, wait: FilesWait, action?: () => unknown): Promise<Download> {
+  const request = action === undefined ? { kind: 'download' as const, app: page.app, waitForEvent: true as const } : { kind: 'download' as const, app: page.app }
+  return page.run.awaitFiles({ ...wait, request }, (answer) => {
     if (answer.kind !== 'download') throw new Error(`Retest answered a wait for a download with ${answer.kind}`)
     return new AppDownload(page, answer.download, answer.suggestedFilename)
-  }, () => action())
+  }, action)
 }
 
 // A wait's own `{ timeout }`, or the page's default time, sets its time, longer or shorter than the action budget, inside

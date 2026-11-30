@@ -48,8 +48,8 @@ export type ElectronStart = { readonly appPath: string; readonly args: readonly 
 /**
  * The arguments Retest gives Playwright's Electron launch, which puts its own two, `--inspect=0` and
  * `--remote-debugging-port=0`, in front of them: Retest's hold, loaded into the main process before the app's own code;
- * the app's data folder; Chromium's fake keychain on macOS, so the app's safe storage never reaches the login keychain
- * the person's own apps use; the inspector's address printed for Retest's process alone, and never listed by its port to
+ * the app's data folder; Chromium's fake keychain on macOS and its basic password store on Linux, so the app's safe
+ * storage never reaches the keychain or keyring the person's own apps use; the inspector's address printed for Retest's process alone, and never listed by its port to
  * another program; then the app's path and its own arguments.
  *
  * @example electronArguments({ appPath: '/work/desktop', args: ['--tasks=3'], userDataDir: '/tmp/retest-profile-1-a', hold: '/tmp/retest-electron-a/retest-electron-hold.cjs' }, 'linux')
@@ -60,6 +60,7 @@ export function electronArguments(start: ElectronStart, platform: NodeJS.Platfor
     start.hold,
     `--user-data-dir=${start.userDataDir}`,
     ...(platform === 'darwin' ? ['--use-mock-keychain'] : []),
+    ...(platform === 'linux' ? ['--password-store=basic'] : []),
     // Node lists its inspector's address, the one secret part of it, at /json/list on its port unless told to print it
     // only on stderr, which only Retest's process reads. A program without the address is refused by the inspector.
     '--inspect-publish-uid=stderr',
