@@ -17,6 +17,7 @@ import { failure } from '../protocol/failures.ts'
 import { alignEdges, misaligned } from '../protocol/layout-checks.ts'
 import { imageLoaded } from '../protocol/locator-checks.ts'
 import { describeLocator, textPatternOf } from '../protocol/locator.ts'
+import { rawAccessHas } from '../protocol/raw-access.ts'
 import { isPlainObject } from '../protocol/schema.ts'
 import { maxTimeout } from '../protocol/timeouts.ts'
 import { askCheck } from './ask-check.ts'
@@ -45,6 +46,9 @@ import {
   truthyCheck,
   undefinedCheck,
 } from './value-checks.ts'
+
+// A refusal that says to read a fact of the page with a script ends with the sentence that turns raw access on (lane D9).
+const evaluateRaw = rawAccessHas('page.evaluate()')
 
 // The type checker and JavaScript callers get the same sentence for a matcher used on the wrong kind of thing.
 const misplaced = {
@@ -75,16 +79,16 @@ const misplaced = {
   twice: '.not is written once.',
   webOnly: "This matcher reads a state of a web page's element. A native app's elements have none Retest reads.",
   toContainClass: 'toContainClass is not in Retest. Use toHaveClass(/\\bselected\\b/), which finds one class in the class attribute.',
-  toHaveJSProperty: "toHaveJSProperty is not in Retest, since a page's scripts can set any property. Check an attribute with toHaveAttribute(), or read the property with page.evaluate() under raw Playwright access and check it with toBe(), a check that does not count as a check of the page (R2).",
+  toHaveJSProperty: `toHaveJSProperty is not in Retest, since a page's scripts can set any property. Check an attribute with toHaveAttribute(), or read the property with page.evaluate() and check it with toBe(), a check that does not count as a check of the page (R2). ${evaluateRaw}`,
   toHaveRole: 'toHaveRole is not in Retest. Find the element by its role with getByRole() and check it with toBeVisible().',
   toHaveAccessibleName: 'toHaveAccessibleName is not in Retest. Find the element by its name with getByRole(role, { name }) and check it with toBeVisible().',
   toHaveAccessibleDescription: 'toHaveAccessibleDescription is not in Retest. Check the text of the element that describes it with toHaveText().',
   toHaveAccessibleErrorMessage: "toHaveAccessibleErrorMessage is not in Retest. Check the error's own element with toHaveText(), and the field with toHaveAttribute('aria-invalid', 'true').",
-  toHaveValues: 'toHaveValues is not in Retest. Check the first chosen value with toHaveValue(), or read them all with page.evaluate() under raw Playwright access and check them with toEqual(), a check that does not count as a check of the page (R2).',
+  toHaveValues: `toHaveValues is not in Retest. Check the first chosen value with toHaveValue(), or read them all with page.evaluate() and check them with toEqual(), a check that does not count as a check of the page (R2). ${evaluateRaw}`,
   toMatchAriaSnapshot: 'toMatchAriaSnapshot is not in Retest. Check each part you need with getByRole() and toBeVisible() or toHaveText().',
-  useInnerText: "useInnerText is not in Retest, which reads the element's text nodes. Leave it out, or read innerText with page.evaluate() under raw Playwright access and check it with toBe(), a check that does not count as a check of the page (R2).",
+  useInnerText: `useInnerText is not in Retest, which reads the element's text nodes. Leave it out, or read innerText with page.evaluate() and check it with toBe(), a check that does not count as a check of the page (R2). ${evaluateRaw}`,
   indeterminate: "toBeChecked({ indeterminate }) is not in Retest. Check aria-checked with toHaveAttribute('aria-checked', 'mixed').",
-  pseudo: "toHaveCSS(…, { pseudo }) is not in Retest, which reads the element's own style. Read the pseudo-element's style with page.evaluate() under raw Playwright access and check it with toBe(), a check that does not count as a check of the page (R2).",
+  pseudo: `toHaveCSS(…, { pseudo }) is not in Retest, which reads the element's own style. Read the pseudo-element's style with page.evaluate() and check it with toBe(), a check that does not count as a check of the page (R2). ${evaluateRaw}`,
 } as const
 
 type Misplaced = typeof misplaced
@@ -1598,7 +1602,7 @@ function readAssertionOptions(matcher: string, options: unknown, scope: Scope): 
 function optionLeftOut(matcher: string, option: string): string {
   if (option === 'indeterminate') return misplaced.indeterminate
   if (option === 'pseudo') return misplaced.pseudo
-  return `${matcher}(…, { useInnerText }) is not in Retest, which reads the element's text nodes. Leave it out, or read innerText with page.evaluate() under raw Playwright access and check it with toBe(), a check that does not count as a check of the page (R2).`
+  return `${matcher}(…, { useInnerText }) is not in Retest, which reads the element's text nodes. Leave it out, or read innerText with page.evaluate() and check it with toBe(), a check that does not count as a check of the page (R2). ${evaluateRaw}`
 }
 
 // `ignoreCase` as the record carries it, when the test gave it.

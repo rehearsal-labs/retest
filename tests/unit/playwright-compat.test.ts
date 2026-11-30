@@ -145,7 +145,7 @@ describe("expect under Retest's Playwright compatibility", () => {
       const matchers = playwrightExpect(guard(page, 'page').getByTestId('saved-task'))
       return Reflect.apply(Reflect.get(matchers, 'toHaveText'), matchers, ['Saved', { useInnerText: true }])
     })
-    assert.equal(options, "toHaveText(…, { useInnerText }) is not in Retest, which reads the element's text nodes. Leave it out, or read innerText with page.evaluate() under raw Playwright access and check it with toBe(), a check that does not count as a check of the page (R2).")
+    assert.equal(options, "toHaveText(…, { useInnerText }) is not in Retest, which reads the element's text nodes. Leave it out, or read innerText with page.evaluate() and check it with toBe(), a check that does not count as a check of the page (R2). Raw Playwright access has page.evaluate(): give the test { raw: true } and call page.raw().")
     assert.equal(
       await failureOf((page) => callLoosely(playwrightExpect(guard(page, 'page').getByTestId('saved-task')), 'toHaveRole', ['heading'])),
       'toHaveRole is not in Retest. Find the element by its role with getByRole() and check it with toBeVisible().',
