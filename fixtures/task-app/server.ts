@@ -20,6 +20,7 @@ import { MODES, type Mode, type TaskAppMode } from './modes.ts'
 import { renderPage } from './page.ts'
 import { popupRoutes } from './popups-page.ts'
 import { PROXY_CHECK_FRAME, PROXY_CHECK_PAGE, PROXY_CHECK_PATH, PROXY_CHECK_WORKER } from './proxy-page.ts'
+import { readsRoutes } from './reads-page.ts'
 import { receivedRequest, type ReceivedRequest } from './received-requests.ts'
 import { MORE_PATH, SCROLL_PAGE } from './scroll-page.ts'
 import { sharedRecords, type SharedRecord } from './shared-records.ts'
@@ -287,6 +288,7 @@ export async function startTaskApp(options: TaskAppOptions = {}): Promise<TaskAp
     ...framesRoutes(),
     ...shadowRoutes(),
     ...leavingRoutes(),
+    ...readsRoutes(),
   ])
 
   const server = createServer((request, response) => {

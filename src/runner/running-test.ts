@@ -340,6 +340,7 @@ export class RunningTest {
     const adopt = (app: string, page: OwnedPage, follow: (listener: (navigation: PageNavigation) => void) => () => void): void => {
       this.#popupPages.set(app, page)
       if (page.address !== undefined) this.#tellAddress(app, page.address)
+      this.#followAddress(app, page)
       this.#stopNavigation.push(follow((navigation) => this.#navigated(app, navigation)), this.#dialogs.watch(app, page))
       this.#stopNavigation.push(this.#routes.watch(app, page))
     }
@@ -357,6 +358,7 @@ export class RunningTest {
     this.#stopNavigation = [...pages].map(([app, page]) => page.onNavigation((navigation) => this.#navigated(app, navigation)))
     this.#stopNavigation.push(...[...pages].map(([app, page]) => this.#dialogs.watch(app, page)))
     this.#stopNavigation.push(...[...pages].map(([app, page]) => this.#routes.watch(app, page)))
+    for (const [app, page] of pages) this.#followAddress(app, page)
     process.listen((event) => this.#receive(event))
     // A page whose driver tells its whole address hands it to the test's `page.url()`, redacted, which reads it at once.
     const told = [...pages].flatMap(([app, page]) => (page.address === undefined ? [] : [[app, this.#redact(page.address)] as const]))
@@ -1390,7 +1392,13 @@ export class RunningTest {
     const sent = navigation.commandToken === undefined ? undefined : this.#sent.get(navigation.commandToken)
     const stamp = sent !== undefined && sent.app === app ? sent.stamp : stampOf(this.#stepId, undefined)
     this.#documents.set(app, this.#navigations.note(app, navigation, stamp))
-    if (navigation.address !== undefined) this.#tellAddress(app, navigation.address)
+  }
+
+  // A page whose driver tells its whole address tells the test's `page.url()` of every change from now on (C-066); the
+  // address it starts at goes with the `run` message, or, for a popup, as it is adopted.
+  #followAddress(app: string, page: OwnedPage): void {
+    if (page.onAddress === undefined) return
+    this.#stopNavigation.push(page.onAddress((address) => this.#tellAddress(app, address)))
   }
 
   // The test's `page.url()` reads the whole address at once from what the parent last told it, redacted, as Playwright's

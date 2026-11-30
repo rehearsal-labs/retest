@@ -9,6 +9,7 @@ import type { Timeouts } from '../../../src/protocol/timeouts.ts'
 import { hostTime } from '../../../src/api/run-time.ts'
 import { TestRun } from '../../../src/api/test-run.ts'
 import { runCheck } from '../../../src/assertions/check-loop.ts'
+import { runRead } from '../../../src/runner/reads.ts'
 import { childMessageSchema, singleAppName } from '../../../src/protocol/messages.ts'
 import { parse } from '../../../src/protocol/schema.ts'
 import { observationOf } from '../observation.ts'
@@ -27,6 +28,8 @@ export type InProcessOptions = {
   rootDir?: string
   /** The clock and waits of the run, the host's by default. */
   time?: RunTime
+  /** The whole address of each app's page whose driver tells it, as the parent's `run` message gives it (lane D6). */
+  addresses?: Readonly<Record<string, string>>
 }
 
 export type TestParts = { body: RuntimeBody; apps?: readonly string[]; beforeEach?: readonly Hook[]; afterEach?: readonly Hook[] }
@@ -64,11 +67,13 @@ export function inProcessRun(file: string, respond: Responder, options: InProces
     apps: options.apps ?? [singleAppName],
     nextCommandId: () => ++lastCommandId,
     ...(options.time === undefined ? {} : { time: options.time }),
+    ...(options.addresses === undefined ? {} : { addresses: options.addresses }),
     send: (message) => {
       const parsed = parse(childMessageSchema, message)
       if (!parsed.ok) throw new Error(`The run sent an invalid message: ${JSON.stringify(parsed.issues)}`)
       messages.push(message)
       if (message.type === 'check') return void check(message)
+      if (message.type === 'read') return void read(message)
       if (message.type !== 'command') return
       sent.push({ app: message.app, command: message.command })
       commands.push(message.command)
@@ -96,6 +101,11 @@ export function inProcessRun(file: string, respond: Responder, options: InProces
     messages.push({ type: 'event', event: outcome.assertion })
     const answer: CheckAnswer = outcome.failure === undefined ? { ok: true } : { ok: false, failure: outcome.failure, ...(outcome.soft ? { soft: true as const } : {}) }
     run.resolveCheck(id, answer)
+  }
+  // A read or a wait is made as the parent makes it (lane D6), with the same loop, its looks answered by `respond`.
+  const read = async (message: Extract<ChildMessage, { type: 'read' }>): Promise<void> => {
+    const answer = await runRead(message.request, message.timeoutMs, { look: (command) => look(command, message.app), time: options.time ?? hostTime })
+    run.resolveRead(message.id, answer)
   }
   const runTest = ({ body, apps, beforeEach = [], afterEach = [] }: TestParts): Promise<Verdict> => {
     const test: RunnableTest = { body, hooks: { beforeEach, afterEach }, ...(apps === undefined ? {} : { apps }) }

@@ -177,11 +177,6 @@ export type PageNavigation = {
   cause: NavigationCause
   document: NavigationDocument
   commandToken?: number
-  /**
-   * The whole address the frame committed, query and fragment included, on a driver that tells it (lane D6, C-066). The
-   * runner gives it, redacted, to the test's `page.url()`.
-   */
-  address?: string
   /** The HTTP status of the response the new document came from, on a driver that tells it (C-065). */
   status?: number
 }
@@ -464,6 +459,12 @@ export interface OwnedPage extends NavigationCapability, StorageStateCapability 
    * once. Absent on Retest's own drivers, whose `page.url()` reads the page as before.
    */
   readonly address?: string | undefined
+  /**
+   * Tells the main frame's whole address each time it changes: a new document, a move within one, and a new query or
+   * fragment alone, which is no navigation. Returns a function that stops telling. A capability of the drivers that have
+   * `address` (lane D6, C-066).
+   */
+  onAddress?(listener: (address: string) => void): () => void
 }
 
 /**

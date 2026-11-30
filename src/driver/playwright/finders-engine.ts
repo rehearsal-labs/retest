@@ -120,6 +120,8 @@ export const lookEngineSource: string = String.raw`(() => {
     read.single = { visible: shown(element), text: textOf(element), value: isField(element) ? element.value : null, checked: checkedOf(element), enabled: !isDisabled(element) }
     const facts = readFactsOf(element, wanted)
     if (Object.keys(facts).length > 0) read.single.facts = facts
+    // A read that withheld a field's value keeps it out of its own look too, so its record holds it nowhere (R1).
+    if (facts.withheld !== undefined) read.single.value = null
     if (flags.includes('f')) read.frame = { isFrame: element instanceof HTMLIFrameElement || element instanceof HTMLFrameElement, element: describe(element), visible: isVisible(element) }
     return read
   }

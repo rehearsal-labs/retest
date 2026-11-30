@@ -495,6 +495,7 @@ const titleReadMs = 1000
 export class NavigationTracker implements NavigationState {
   readonly #page: Page
   readonly #navigations: Listeners<PageNavigation>
+  readonly #addresses: Listeners<string>
   readonly #openingWork: Working[] = []
   readonly #deliveringWork: Working[] = []
   readonly #requests = new Map<Request, PendingRequest>()
@@ -508,6 +509,7 @@ export class NavigationTracker implements NavigationState {
   constructor(page: Page, onListenerError: (error: unknown) => void) {
     this.#page = page
     this.#navigations = new Listeners(onListenerError)
+    this.#addresses = new Listeners(onListenerError)
     this.#url = URL.parse(page.url()) ?? undefined
     const requested = (request: Request): void => this.#requested(request)
     const ended = (request: Request): void => {
@@ -582,6 +584,11 @@ export class NavigationTracker implements NavigationState {
     return this.#navigations.add(listener)
   }
 
+  /** Lane D6: hears the main frame's whole address each time it changes, a new query or fragment alone included. */
+  onAddress(listener: (address: string) => void): () => void {
+    return this.#addresses.add(listener)
+  }
+
   /** Stops following the page, and settles a title still waiting as none. */
   stop(): void {
     for (const stop of this.#stops.splice(0)) stop()
@@ -624,16 +631,18 @@ export class NavigationTracker implements NavigationState {
     if (request !== undefined) request.committed = true
     this.#url = url
     this.#commits += 1
+    // Lane D6: the whole address, each time it changes, a new query or fragment alone included (C-066).
+    if (previous?.href !== url.href) this.#addresses.emit(url.href)
     if (request !== undefined || previous === undefined || previous.origin !== url.origin) {
       this.#forgetUpTo(request)
       this.#title?.settle(undefined)
       const start = request?.start ?? this.#unannounced()
       const status = request?.status === undefined ? {} : { status: request.status }
-      this.#navigations.emit({ url: originAndPath(url), title: this.#newTitle(), document: 'new', ...start, address: url.href, ...status })
+      this.#navigations.emit({ url: originAndPath(url), title: this.#newTitle(), document: 'new', ...start, ...status })
       return
     }
     if (originAndPath(previous) === originAndPath(url)) return
-    this.#navigations.emit({ url: originAndPath(url), title: this.#currentTitle(), document: 'same', ...this.#withinDocument(), address: url.href })
+    this.#navigations.emit({ url: originAndPath(url), title: this.#currentTitle(), document: 'same', ...this.#withinDocument() })
   }
 
   // The navigation request whose address the frame committed, the latest first; an error page or a blank one that the

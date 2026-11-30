@@ -198,6 +198,11 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
     return this.#navigation.onNavigation(listener)
   }
 
+  /** Lane D6: the main frame's whole address each time it changes (C-066). */
+  onAddress(listener: (address: string) => void): () => void {
+    return this.#navigation.onAddress(listener)
+  }
+
   openingDocument(): boolean {
     return this.#navigation.opening() !== undefined
   }
