@@ -117,6 +117,16 @@ const cases: readonly Case[] = [
   await expect(items.filter({ hasText: /milk/i }).last().nth(-1)).toHaveText('Oat milk')`,
   },
   {
+    name: 'filter, and and or inside a frame read their locators in the frame (C-006, C-007, C-036)',
+    member: 'filter()',
+    body: `  const card = page.frameLocator('iframe[title="Card"]')
+  await expect(card.locator('body').filter({ has: card.getByRole('button', { name: 'Pay now' }) })).toHaveCount(1)
+  await expect(card.locator('body').filter({ hasNot: card.getByRole('button') })).toHaveCount(0)
+  await expect(card.getByRole('button').and(card.getByText('Pay now'))).toHaveText('Pay now')
+  await expect(card.getByRole('button').or(card.getByText('Total $42.00'))).toHaveText(['Pay now', 'Total $42.00'])
+  await expect(card.locator('//p', { hasText: 'Total $42.00' })).toBeVisible()`,
+  },
+  {
     name: 'frameLocator finds a frame as frame(locator()) does (C-036)',
     body: `  await expect(page.frameLocator('iframe[title="Card"]').getByRole('button', { name: 'Pay now' })).toHaveText('Pay now')
   await expect(page.frame(page.locator('iframe[title="Card"]')).getByText('Total $42.00')).toBeVisible()
