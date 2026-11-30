@@ -60,8 +60,9 @@ declaration per engine and system, and one for Electron. Every page and browser 
 `capabilities`, and the runner reads it before it calls: a command or a request whose capability is not declared never
 reaches the driver and fails with the one error, `notSupported`, "Not supported: <capability>", who cannot, and what to
 do instead. Firefox declares no phone layout, since Playwright takes `isMobile` there and does nothing with it; WebKit
-on macOS declares no proxy (decision D85); Electron declares no emulated screen, touch screen, tap, proxy or popup
-blocker. Where the driver declares a capability and cannot do it for one element or one case, such as a date field it
+on macOS declares no proxy (decision D85); only Chromium declares a tap, since Playwright's Firefox and WebKit report
+`navigator.maxTouchPoints` 0 on a page with a touch screen and the driver taps only where a page reports touch points;
+Electron declares no emulated screen, touch screen, tap, proxy or popup blocker. Where the driver declares a capability and cannot do it for one element or one case, such as a date field it
 would set by script, a made-up redirect on WebKit, or a second proxy in one WebKit browser on Windows, it answers with
 the same error, naming the capability. Its answers to an action are read as the closed list of `src/driver/answers.ts`.
 
