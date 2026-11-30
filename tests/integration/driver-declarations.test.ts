@@ -113,7 +113,7 @@ const probes: Readonly<Partial<Record<NamedCapability, (context: Context) => Pro
   },
   windows: async ({ page }) => {
     const stop = new AbortController()
-    const arming = await page.armPopup?.({ timeoutMs: 300, setupMs, signal: stop.signal })
+    const arming = await page.armPopup?.({ timeoutMs: 300, setupMs, signal: stop.signal }) // the wait is meant to end with no window
     assert.equal(arming?.ok, true, JSON.stringify(arming))
     if (arming?.ok === true) await arming.opened
   },
