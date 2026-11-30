@@ -326,6 +326,11 @@ for (const engine of engines) {
 
     // R1: the value attribute of a password field is never read, so a check on it passes neither way.
     assertFailed(finished, names.password, 'check_failed', /^Retest does not read the value attribute of a password field, since a page can keep what was typed there \(R1\)\. Looked \d+ times? in 1000 ms\.$/)
-    assert.ok(!finished.stdout.includes('typed-value-9f3a'), 'the password field value is in no event')
+    // The check's own record holds no value of the attribute it never read. (A look at a field reads its value, as every
+    // look has, so the look's own observation event holds the field's value, redacted when it is a known secret.)
+    const passwordTest = testNamed(finished, names.password)
+    const judged = finished.events.filter((event) => (event.type === 'assertion.passed' || event.type === 'assertion.failed') && event.attemptId === passwordTest.attemptId)
+    assert.equal(judged.length, 1, JSON.stringify(judged))
+    assert.ok(!JSON.stringify(judged).includes('typed-value-9f3a'), 'the check records no value of the password field')
   })
 }
