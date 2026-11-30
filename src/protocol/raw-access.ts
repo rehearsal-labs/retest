@@ -47,6 +47,17 @@ export function rawNotDeclared(): Failure {
   return { class: 'usage', message: `page.raw() needs raw Playwright access, which this test did not ask for. Give the test { raw: true } in its options: test(name, { raw: true }, fn).` }
 }
 
+/**
+ * The refusal of `raw()` on a window the page opened, which `page.popup()` gave the test. Playwright has no public handle
+ * that names one page on two connections, and its place in the context's list moves when a page before it closes, so
+ * Retest could hand out the wrong page; the test reaches the window from Playwright's page of the app instead.
+ *
+ * @example rawPopupRefusal().message // 'raw() is refused on a window the page opened. …'
+ */
+export function rawPopupRefusal(): Failure {
+  return { class: 'usage', message: "raw() is refused on a window the page opened. Retest hands out Playwright's page for an app's own page only. Take the window from that page: waitForEvent('popup') or context().pages() on the page that page.raw() gives." }
+}
+
 /** The engines a raw test's browser can be: Playwright's three. */
 export type RawEngine = 'chromium' | 'firefox' | 'webkit'
 

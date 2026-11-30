@@ -272,6 +272,13 @@ test('takes a window and a file picker itself', { apps: ['owner'], raw: true }, 
   await expect(owner.getByTestId('picked')).toHaveText('report.txt')
   expect(popup.isClosed()).toBe(false)
 })
+
+test('asks for the raw page of a window', { apps: ['owner'], raw: true }, async ({ owner }) => {
+  await owner.goto('/')
+  const window = await owner.popup(() => owner.getByRole('button', { name: 'Open' }).click())
+  await expect(window.getByRole('heading', { name: 'Other' })).toBeVisible()
+  await window.raw()
+})
 `, ['owner', 'member'])
     const run = await runProject(t, root, { env: runEnvironment(t) })
     for (const line of logLines(run.output).filter((each) => each.includes('[retest]'))) t.diagnostic(line)
@@ -280,8 +287,15 @@ test('takes a window and a file picker itself', { apps: ['owner'], raw: true }, 
     assert.deepEqual(both.rawAccess, rawAccessStamp())
     const own = testNamed(run, 'takes a window and a file picker itself')
     assert.equal(own.status, 'passed', own.failure?.message)
-    // Two browsers for the test with two apps, one for the other: each launch is told once.
-    assert.equal(eventsOf(run.events, 'browser.started').length, 3)
+    // Finding 13 of the review of phases C and D: raw() on a window is refused by name, not taken for a broken process
+    // (test_error, "The process for this file asked for the raw page of …").
+    const window = testNamed(run, 'asks for the raw page of a window')
+    assert.equal(window.status, 'failed')
+    assert.equal(window.failure?.class, 'usage')
+    assert.match(window.failure?.message ?? '', /^raw\(\) is refused on a window the page opened\. Retest hands out Playwright's page for an app's own page only\./)
+    assert.equal(rawAccessUsed(window), false, 'nothing was shared')
+    // Two browsers for the test with two apps, and one for each of the others: each launch is told once.
+    assert.equal(eventsOf(run.events, 'browser.started').length, 4)
     assert.equal(logLines(run.output).filter((line) => line.includes("Retest shared the browser with the test's process for raw Playwright access.")).length, 3)
     assert.ok(logLines(run.output).some((line) => line.includes("with no input of Retest's behind it; the test has raw Playwright access, so Retest kept it")), 'Retest kept the window the test opened')
     assert.ok(logLines(run.output).some((line) => line.includes("The page opened a file picker nothing of Retest's waited for; the test has raw Playwright access, so Retest left it to the test.")), 'Retest left the picker to the test')

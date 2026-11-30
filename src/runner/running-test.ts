@@ -47,7 +47,7 @@ import { commandCapabilities, locatorFormUndeclared, notSupported, undeclared } 
 import { parseKey } from '../protocol/keys.ts'
 import { codePlaceholderName, linkName } from '../protocol/inbox.ts'
 import { formatLine } from '../protocol/location.ts'
-import { rawNotDeclared, rawTestSecret } from '../protocol/raw-access.ts'
+import { rawNotDeclared, rawPopupRefusal, rawTestSecret } from '../protocol/raw-access.ts'
 import { describeLocator, locatorProblem, locatorSteps, locatorTexts } from '../protocol/locator.ts'
 import { observedRecord } from '../protocol/observation-record.ts'
 import { selectCommandProblem } from '../protocol/option-choices.ts'
@@ -1288,13 +1288,16 @@ export class RunningTest {
     const { raw, process } = this.#options
     const refusal = this.#report === undefined ? this.#revocation : failure('usage', 'No test is running, so Retest shared no browser.')
     if (refusal !== undefined) return process.send({ type: 'raw-result', id: message.id, answer: { ok: false, failure: withLocation(refusal, message.location) } })
-    if (!this.#options.pages.has(message.app)) return this.#violation(`asked for the raw page of the app ${JSON.stringify(message.app)}, which this test does not use`)
+    const popup = this.#popupPages.has(message.app)
+    if (!this.#options.pages.has(message.app) && !popup) return this.#violation(`asked for the raw page of the app ${JSON.stringify(message.app)}, which this test does not use`)
     const answer = (given: RawAnswer): void => {
       const located: RawAnswer = given.ok ? given : { ok: false, failure: withLocation(given.failure, message.location) }
       if (!located.ok && this.#revocation === undefined && this.#report === undefined) this.#observed.push(located.failure)
       if (this.#report === undefined && this.#revocation === undefined) process.send({ type: 'raw-result', id: message.id, answer: located })
     }
     if (raw === undefined) return answer({ ok: false, failure: rawNotDeclared() })
+    // Review of phases C and D, finding 13: a window the page opened is refused by name, never a protocol violation.
+    if (popup) return answer({ ok: false, failure: rawPopupRefusal() })
     // Lane D9: only a driver that declares raw access hands a test its own object; any other refuses with the one error.
     const page = this.#options.pages.get(message.app)
     const undeclaredRaw = page === undefined ? undefined : undeclared(page.capabilities, ['raw'])
