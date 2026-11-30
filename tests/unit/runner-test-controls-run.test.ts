@@ -94,7 +94,7 @@ test.describe.skip('archive', (test) => {
     assert.match(report, /○ waits for a fix {2}skipped/)
     assert.match(report, /○ archive › bulk › archives all {2}skipped/)
     assert.match(report, /Tests +1 passed with a warning · 3 skipped/)
-    assert.match(agent(events, result), /^retest: 1 passed, 3 skipped \(4\) in [^,]+, exit 0\n/)
+    assert.match(agent(events, result), /^retest: 1 passed with a warning, 3 skipped \(4\) in [^,]+, exit 0\n/)
   })
 
   test('a run whose every selected test is skipped checked nothing, and exits 2 saying so', async () => {
@@ -246,8 +246,9 @@ test('second holder', { locks: ['inbox'] }, async () => {
     const other = held('other lock')
     assert.ok(other.to < first.to, 'a test that holds another lock ran and ended while the first held the inbox')
     const report = human(events, result)
-    assert.match(report, /second holder {2}(\d+ ms|[\d.]+s)\n {6}holds lock inbox, after waiting (\d+ ms|[\d.]+s)\n/, 'the human report shows the wait under the test')
-    assert.match(report, /first holder {2}(\d+ ms|[\d.]+s)\n {6}holds lock inbox\n/, 'a test that did not wait shows only the lock it held')
+    // Each test checks only values, so each passed with R2's warning, which follows the lock it held.
+    assert.match(report, /second holder {2}(\d+ ms|[\d.]+s) {2}passed with a warning\n {6}holds lock inbox, after waiting (\d+ ms|[\d.]+s)\n/, 'the human report shows the wait under the test')
+    assert.match(report, /first holder {2}(\d+ ms|[\d.]+s) {2}passed with a warning\n {6}holds lock inbox\n {6}Warning: R2 must-check\n/, 'a test that did not wait shows only the lock it held')
   })
 
   test('a test is not charged for the time it waits for a lock', async () => {
