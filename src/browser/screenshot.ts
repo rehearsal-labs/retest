@@ -5,14 +5,17 @@ import type { Failure } from '../protocol/failures.ts'
 import type { LayoutBox } from '../protocol/layout.ts'
 import type { LocatorRecipe } from '../protocol/locator.ts'
 import type { PageFacts } from '../protocol/page-facts.ts'
-import type { ScreenshotTarget } from '../protocol/screenshot.ts'
+import type { PictureOptions, ScreenshotTarget } from '../protocol/screenshot.ts'
 import { s } from '../protocol/schema.ts'
 import { invalidSelector, shadowRefused } from './actionability.ts'
 import { request, sendOptions } from './cdp-results.ts'
 import { readLayout } from './layout.ts'
 
-/** What a screenshot comparison asks a page for: a picture of its viewport, or of the one element `locator` finds. */
-export type PictureRequest = { readonly locator?: LocatorRecipe }
+/**
+ * What a screenshot comparison asks a page for: a picture of its viewport, or of the one element `locator` finds, taken
+ * as `PictureOptions` say (lane D7). Retest's own drivers declare none of the options, so the runner refuses them first.
+ */
+export type PictureRequest = { readonly locator?: LocatorRecipe } & Readonly<PictureOptions>
 
 /**
  * A picture for a screenshot comparison: the PNG, the device scale factor it was taken at when the page told it, and,
@@ -21,7 +24,7 @@ export type PictureRequest = { readonly locator?: LocatorRecipe }
  * failure that kept the page from answering. `page` is the page it looked at, when the look read it.
  */
 export type TakenPicture =
-  | { readonly ok: true; readonly png: Uint8Array; readonly scale?: number; readonly clip?: LayoutBox; readonly page?: PageFacts }
+  | { readonly ok: true; readonly png: Uint8Array; readonly scale?: number; readonly clip?: LayoutBox; readonly page?: PageFacts; readonly scrolled?: true }
   | { readonly ok: true; readonly target: ScreenshotTarget; readonly page?: PageFacts }
   | { readonly ok: false; readonly failure: Failure }
 

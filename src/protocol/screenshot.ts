@@ -1,6 +1,6 @@
 import type { FailureClass } from './failures.ts'
 import type { EmptyStep, LocatorRecipe } from './locator.ts'
-import { describeEmptyStep, describeLocator, emptyStepSchema, stringLiteral } from './locator.ts'
+import { describeEmptyStep, describeLocator, emptyStepSchema, locatorRecipeSchema, stringLiteral } from './locator.ts'
 import { s, type Schema } from './schema.ts'
 
 // `toHaveScreenshot`: what its check records, what each look at the page answers, and the rule the test process polls
@@ -29,9 +29,51 @@ export const settleGapMs = 100
 export const baselineHoldMs = 1000
 
 /**
- * `toHaveScreenshot` and its options, whole: the name of its baseline, and each limit only when the test gave it.
- * `threshold` is a colour distance from 0 to 1; `maxDiffPixels` a whole number of pixels; `maxDiffPixelRatio` a part of
- * the baseline's pixels, from 0 to 1. The matcher has no `.not`.
+ * How a picture is taken, as Playwright's `toHaveScreenshot` names it (lane D7, C-060 and C-061), each only when the
+ * test gave it. `mask` is the elements painted over in `maskColor`, a colour as `#rrggbb` or `#rgb`, `#ff00ff` when left
+ * out; `animations: 'disabled'` stops the page's animations and `caret: 'hide'` hides the text caret for the picture;
+ * `scale: 'css'` takes one pixel for each CSS pixel, and `'device'` one for each pixel of the screen. The Playwright
+ * driver takes a picture with animations stopped, the caret hidden, at CSS scale, when the test says nothing.
+ */
+export type PictureOptions = {
+  mask?: LocatorRecipe[]
+  maskColor?: string
+  animations?: 'disabled' | 'allow'
+  caret?: 'hide' | 'initial'
+  scale?: 'css' | 'device'
+}
+
+/** The longest list of elements a picture masks. */
+export const maskLimit = 32
+
+/** The colour a mask is painted in when the test names none: Playwright's. */
+export const defaultMaskColor = '#ff00ff'
+
+// The picture options' keys as a schema reads them, for the record. `observeScreenshot`'s schema names the same keys.
+const pictureOptionsShape = {
+  mask: s.optional(s.array(locatorRecipeSchema)),
+  maskColor: s.optional(s.string()),
+  animations: s.optional(s.enum(['disabled', 'allow'])),
+  caret: s.optional(s.enum(['hide', 'initial'])),
+  scale: s.optional(s.enum(['css', 'device'])),
+}
+
+/** The picture options a record or a command gives, and none it leaves out. */
+export function pictureOptionsOf(given: PictureOptions): PictureOptions {
+  const { mask, maskColor, animations, caret, scale } = given
+  return {
+    ...(mask === undefined ? {} : { mask }),
+    ...(maskColor === undefined ? {} : { maskColor }),
+    ...(animations === undefined ? {} : { animations }),
+    ...(caret === undefined ? {} : { caret }),
+    ...(scale === undefined ? {} : { scale }),
+  }
+}
+
+/**
+ * `toHaveScreenshot` and its options, whole: the name of its baseline, each limit only when the test gave it, and how
+ * the picture is taken (`PictureOptions`). `threshold` is a colour distance from 0 to 1; `maxDiffPixels` a whole number
+ * of pixels; `maxDiffPixelRatio` a part of the baseline's pixels, from 0 to 1. The matcher has no `.not`.
  */
 export type ScreenshotCheckRecord = {
   matcher: 'toHaveScreenshot'
@@ -39,7 +81,7 @@ export type ScreenshotCheckRecord = {
   threshold?: number
   maxDiffPixels?: number
   maxDiffPixelRatio?: number
-}
+} & PictureOptions
 
 export const screenshotCheckRecordSchema: Schema<ScreenshotCheckRecord> = s.object({
   matcher: s.literal('toHaveScreenshot'),
@@ -47,10 +89,14 @@ export const screenshotCheckRecordSchema: Schema<ScreenshotCheckRecord> = s.obje
   threshold: s.optional(s.number({ min: 0 })),
   maxDiffPixels: s.optional(s.number({ integer: true, min: 0 })),
   maxDiffPixelRatio: s.optional(s.number({ min: 0 })),
+  ...pictureOptionsShape,
 })
 
-/** What a screenshot look was taken for: the element, when not the whole page, the baseline's name and the threshold. */
-export type ScreenshotRequest = { locator?: LocatorRecipe; name: string; threshold?: number }
+/**
+ * What a screenshot look was taken for: the element, when not the whole page, the baseline's name, the threshold and
+ * how the picture is taken.
+ */
+export type ScreenshotRequest = { locator?: LocatorRecipe; name: string; threshold?: number } & PictureOptions
 
 /**
  * The look a screenshot check needs, from its record and the locator it was called on.
@@ -58,7 +104,7 @@ export type ScreenshotRequest = { locator?: LocatorRecipe; name: string; thresho
  * @example screenshotRequest({ matcher: 'toHaveScreenshot', name: 'chart', threshold: 0.1 }, chart) // { locator: chart, name: 'chart', threshold: 0.1 }
  */
 export function screenshotRequest(record: ScreenshotCheckRecord, locator: LocatorRecipe | undefined): ScreenshotRequest {
-  return { ...(locator === undefined ? {} : { locator }), name: record.name, ...(record.threshold === undefined ? {} : { threshold: record.threshold }) }
+  return { ...(locator === undefined ? {} : { locator }), name: record.name, ...(record.threshold === undefined ? {} : { threshold: record.threshold }), ...pictureOptionsOf(record) }
 }
 
 /** A picture's size in pixels, and the device scale factor it was taken at, when the browser told it. */
@@ -78,9 +124,10 @@ export type BaselineComparison =
 
 /**
  * Why a look at an element took no picture: no element matched, several did, the one match is not shown, or it runs
- * past the viewport, which a picture of it cannot leave without scrolling.
+ * past the viewport, which a picture of it cannot leave without scrolling, or, on a driver that scrolls it into view
+ * first (C-059), it is `larger` than the viewport.
  */
-export type ScreenshotTarget = { count: number; emptyStep?: EmptyStep; refused?: 'hidden' | 'outside' }
+export type ScreenshotTarget = { count: number; emptyStep?: EmptyStep; refused?: 'hidden' | 'outside' | 'larger' }
 
 /**
  * What one screenshot look saw. `baseline` is where the check's baseline is, POSIX and relative to the project's root.
@@ -96,6 +143,8 @@ export type ScreenshotLook = {
   baseline: string
   target?: ScreenshotTarget
   picture?: PictureSize
+  /** Lane D7, C-059: the element ran past the viewport, and Retest scrolled it into view to take its picture. */
+  scrolled?: true
   settled: boolean
   first?: true
   steady?: { forMs: number; neededMs: number }
@@ -111,8 +160,9 @@ const pictureSizeSchema: Schema<PictureSize> = s.object({
 
 export const screenshotLookSchema: Schema<ScreenshotLook> = s.object({
   baseline: s.string(),
-  target: s.optional(s.object({ count: s.number({ integer: true, min: 0 }), emptyStep: s.optional(emptyStepSchema), refused: s.optional(s.enum(['hidden', 'outside'])) })),
+  target: s.optional(s.object({ count: s.number({ integer: true, min: 0 }), emptyStep: s.optional(emptyStepSchema), refused: s.optional(s.enum(['hidden', 'outside', 'larger'])) })),
   picture: s.optional(pictureSizeSchema),
+  scrolled: s.optional(s.literal(true)),
   settled: s.boolean(),
   first: s.optional(s.literal(true)),
   steady: s.optional(s.object({ forMs: s.number({ min: 0 }), neededMs: s.number({ min: 0 }) })),
@@ -129,8 +179,9 @@ export const screenshotLookSchema: Schema<ScreenshotLook> = s.object({
 
 /**
  * What a screenshot assertion's event records of the look it rested on, as the parent judged it: the name, the
- * baseline's path, the threshold applied, whether the picture settled, its size and scale, how it stood against the
- * baseline, the baseline's size, and the pixels that differed with how many could.
+ * baseline's path, the threshold applied, whether the picture settled, its size and scale, whether Retest scrolled the
+ * element into view for it, how it stood against the baseline, the baseline's size, and the pixels that differed with
+ * how many could.
  */
 export type ScreenshotRecord = {
   name: string
@@ -138,6 +189,7 @@ export type ScreenshotRecord = {
   threshold: number
   settled: boolean
   picture?: PictureSize
+  scrolled?: true
   baselineState?: BaselineComparison['kind']
   expected?: PictureSize
   differentPixels?: number
@@ -150,6 +202,7 @@ export const screenshotRecordSchema: Schema<ScreenshotRecord> = s.object({
   threshold: s.number({ min: 0 }),
   settled: s.boolean(),
   picture: s.optional(pictureSizeSchema),
+  scrolled: s.optional(s.literal(true)),
   baselineState: s.optional(s.enum(['missing', 'unreadable', 'update', 'compared'])),
   expected: s.optional(pictureSizeSchema),
   differentPixels: s.optional(s.number({ integer: true, min: 0 })),
@@ -203,10 +256,47 @@ export function thresholdRefusal(threshold: string): string {
  *
  * @example screenshotRequestProblem({ name: 'page', threshold: 5 }) // 'The threshold option of toHaveScreenshot() is …'
  */
-export function screenshotRequestProblem(request: { name: string; threshold?: number | undefined }): string | undefined {
+export function screenshotRequestProblem(request: { name: string; threshold?: number | undefined } & PictureOptions): string | undefined {
   const named = screenshotNameRefusal(request.name)
   if (named !== undefined) return named
-  return request.threshold === undefined || isFraction(request.threshold) ? undefined : thresholdRefusal(String(request.threshold))
+  if (request.threshold !== undefined && !isFraction(request.threshold)) return thresholdRefusal(String(request.threshold))
+  if (request.mask !== undefined && request.mask.length > maskLimit) return maskLimitRefusal(request.mask.length)
+  if (request.maskColor !== undefined && !isMaskColor(request.maskColor)) return maskColorRefusal(JSON.stringify(request.maskColor))
+  return undefined
+}
+
+/**
+ * Whether a text is a colour a mask can be painted in: `#rrggbb` or `#rgb`, in either case.
+ *
+ * @example isMaskColor('#0a0') // true
+ */
+export function isMaskColor(color: string): boolean {
+  return /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(color)
+}
+
+/**
+ * The sentence for a `maskColor` Retest cannot paint, quoting it as the test wrote it.
+ *
+ * @example maskColorRefusal("'red'") // "The maskColor option of toHaveScreenshot() is a colour as '#rrggbb' or '#rgb', such as '#ff00ff', received 'red'."
+ */
+export function maskColorRefusal(color: string): string {
+  return `The maskColor option of toHaveScreenshot() is a colour as '#rrggbb' or '#rgb', such as '#ff00ff', received ${color}.`
+}
+
+/** The sentence for a `mask` longer than `maskLimit`. */
+export function maskLimitRefusal(count: number): string {
+  return `The mask option of toHaveScreenshot() takes at most ${maskLimit} locators, received ${count}.`
+}
+
+/**
+ * A mask's colour as red, green and blue, from 0 to 255.
+ *
+ * @example maskRgb('#0a0') // [0, 170, 0]
+ */
+export function maskRgb(color: string): readonly [number, number, number] {
+  const hex = color.slice(1)
+  const whole = hex.length === 3 ? [...hex].map((digit) => digit + digit).join('') : hex
+  return [Number.parseInt(whole.slice(0, 2), 16), Number.parseInt(whole.slice(2, 4), 16), Number.parseInt(whole.slice(4, 6), 16)]
 }
 
 /**
@@ -356,6 +446,7 @@ function measuredOf(record: ScreenshotCheckRecord, look: ScreenshotLook, thresho
     threshold,
     settled: look.settled,
     ...(picture === undefined ? {} : { picture }),
+    ...(look.scrolled === true ? { scrolled: true as const } : {}),
     ...(comparison === undefined ? {} : { baselineState: comparison.kind }),
     ...(comparison?.kind === 'compared' ? { expected: comparison.expected } : {}),
     ...(comparison?.kind === 'compared' && comparison.differentPixels !== undefined ? { differentPixels: comparison.differentPixels } : {}),
@@ -375,6 +466,7 @@ function unmetOf(record: ScreenshotCheckRecord, look: ScreenshotLook, locator: L
   if (target !== undefined && target.count > 1) return { class: 'ambiguous', message: `${subject} matched ${target.count} elements, and toHaveScreenshot needs exactly one.` }
   if (target?.refused === 'hidden') return { class: 'check_failed', message: `${subject} is not shown, so Retest took no picture of it.` }
   if (target?.refused === 'outside') return { class: 'check_failed', message: `${subject} runs past the viewport, so Retest took no picture of it. Scroll it into view first.` }
+  if (target?.refused === 'larger') return { class: 'check_failed', message: `${subject} is larger than the viewport, so no picture of it fits there and Retest took none. Compare a smaller part of it, or give the target a larger viewport.` }
   if (picture === undefined) return { class: 'check_failed', message: `Retest took no picture of ${locator === undefined ? 'the page' : subject}.` }
   if (comparison === undefined || (!look.settled && comparison.kind === 'compared' && sameShape(picture, comparison.expected))) return unsettled(look, subject, named)
   if (comparison.kind === 'missing') {

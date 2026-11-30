@@ -2,6 +2,7 @@ import type { NativeExecutionIdentity } from '../native/identity.ts'
 import type { NativeAppSession, NativeSessionOptions, NativeCapture, UnknownOutcome } from '../native/session.ts'
 import type { NativeUnknownOutcome } from '../native/interaction-session.ts'
 import type { FrameSource } from '../media/capture.ts'
+import type { SecretFieldWatch } from '../media/policy.ts'
 import type { DriverDeclaration } from '../driver/capabilities.ts'
 import type { RecordIdentity } from '../protocol/identity.ts'
 import type { DiagnosticCollection, DiagnosticSink } from '../diagnostics/observations.ts'
@@ -389,6 +390,12 @@ export interface OwnedPage extends NavigationCapability, StorageStateCapability 
    * no input. Absent on a driver that has only `screenshot`, whose comparisons take the viewport alone.
    */
   takePicture?(request: PictureRequest, timeoutMs: number, signal?: AbortSignal): Promise<TakenPicture>
+  /**
+   * Lane D7 (C-063, C-064), a capability of a page that declares `secretFieldMask`: the page's next secret fill reads its
+   * field with `watch` just before the first key, and from the last key on reads it again and again while `watch` asks,
+   * so the pixel policy keeps a password field's pictures and ends a stretch when the field is gone, empty or masked.
+   */
+  watchSecretFill?(watch: SecretFieldWatch): void
   /** Disposes the page's browser context. */
   dispose(timeoutMs: number): Promise<void>
   /**
