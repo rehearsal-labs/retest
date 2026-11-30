@@ -429,7 +429,10 @@ function describeFillValue(value: FillValue): string {
 
 /**
  * Every locator a command names: the one an action or a look acts on, the other element a layout look measures, the
- * element a drag drops on, and the element of each frame either is inside, before it.
+ * element a drag drops on, and the element of each frame either is inside, before it. A new command that carries a
+ * locator names it here: the runner and the agent session check each locator this lists, its selectors
+ * (`locatorProblem`), its texts against the secrets (`locatorTexts`) and the forms its driver declares
+ * (`locatorFormUndeclared`), and check no other.
  *
  * @example commandLocators({ kind: 'observeLayout', locator: save, other: help }) // [save, help]
  */

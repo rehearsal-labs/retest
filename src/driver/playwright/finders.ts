@@ -19,6 +19,7 @@ import { isWebUrl } from '../../protocol/url.ts'
 import { Call } from './call.ts'
 import { connectionEnded, failureFromPlaywright, isBetweenDocuments, Refusal } from './errors.ts'
 import { changeCountOf, noteChanges, waitAfter } from './finders-changes.ts'
+import { visiblePart } from './finders-engine.ts'
 import { movedRefusal, pinnedKey } from './finders-identity.ts'
 import { enterFrames, firstEmptyStep, frameNavigationsOf, lookOnce, pageOfAnswer, unreadableSelector } from './finders-look.ts'
 import { buildStepList, buildSteps, locate } from './locators.ts'
@@ -89,8 +90,12 @@ export function stepIn<L extends Matches<L>>(within: FinderScope<L>, previous: L
   switch (step.by) {
     case 'pick':
       return matchesOf(previous, step)
-    case 'filter':
-      return matchesOf(previous, step).filter(filterOptions(step, context))
+    case 'filter': {
+      const options = filterOptions(step, context)
+      const matches = matchesOf(previous, step)
+      const filtered = Object.keys(options).length === 0 ? matches : matches.filter(options)
+      return step.visible === undefined ? filtered : filtered.locator(visiblePart(step.visible))
+    }
     case 'and':
       return matchesOf(previous, step).and(heldLocator(step.locator, context))
     case 'or':
@@ -115,7 +120,9 @@ function heldLocator<L extends Matches<L>>(steps: readonly InnerStep[], context:
 /**
  * What a filter step asks of Playwright's `filter()`. Playwright matches `hasText` and `hasNotText` as any part in any
  * case and has no `exact` for them, so under Retest's rules a string goes as `spacedPattern`, which reads the whole text,
- * case and all (R9); a pattern goes as it is, and under Playwright's dialect a string does too.
+ * case and all (R9); a pattern goes as it is, and under Playwright's dialect a string does too. `visible` is not
+ * Playwright's to judge: `stepIn` keeps what the look engine reads as shown, or hidden (`visiblePart`), the fact
+ * `toBeVisible` reads.
  *
  * @example filterOptions({ by: 'filter', hasText: 'Buy milk' }, { dialect: undefined, root: page }) // { hasText: /^\s*Buy\s+milk\s*$/ }
  */

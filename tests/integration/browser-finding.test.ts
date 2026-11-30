@@ -101,6 +101,21 @@ const cases: readonly Case[] = [
   await expect(page.locator('//ul[@aria-label="Groceries"]/li', { hasNotText: /milk/i })).toHaveCount(2)`,
   },
   {
+    name: 'filter keeps the shown copies with visible: true and the hidden ones with false, as toBeVisible judges them (C-007)',
+    member: 'filter()',
+    body: `  const saves = page.getByTestId('copy-save')
+  await expect(saves).toHaveCount(2)
+  await expect(saves.filter({ visible: true })).toHaveText('Save')
+  await expect(saves.filter({ visible: false })).toBeHidden()
+  await expect(saves.filter({ visible: true, hasText: 'Save on a phone' })).toHaveCount(0)
+  const notes = page.getByTestId('copy-note')
+  await expect(notes.filter({ visible: true })).toHaveText('Shown note')
+  await expect(notes.filter({ visible: false })).toHaveCount(2)
+  await expect(notes.filter({ visible: false }).first()).toBeHidden()
+  await saves.filter({ visible: true }).click()
+  await expect(page.getByRole('status')).toHaveText('Saved')`,
+  },
+  {
     name: 'and keeps what both find, and or adds what either finds, in the order the page shows them (C-007)',
     member: 'and()',
     body: `  await expect(page.getByRole('button').and(page.getByTitle('Subscribe'))).toHaveText('Join')
@@ -154,6 +169,12 @@ const cases: readonly Case[] = [
     name: "locator() refuses Retest's own look engine by name, which would answer a match on any page (finding 1)",
     refused: /^locator\(\) takes a CSS or XPath selector, received "\*retest-look=n"\. \*retest-look= is one of Playwright's selector engines/,
     body: `  await expect(page.locator('*retest-look=n')).toHaveCount(1)`,
+  },
+  {
+    name: 'a locator nested two levels deep is refused by name, with what to write instead',
+    refused: /^filter\(\{ has \}\) takes a locator that holds no has, hasNot, and\(\) or or\(\) of its own: Retest nests locators one level deep\. Chain the locators instead, each finding inside the one before, as in filter\(\{ has: page\.getByRole\('cell'\)\.getByRole\('button'\) \}\)\. Raw Playwright access has locators nested deeper: give the test \{ raw: true \} and call page\.raw\(\)\.$/,
+    body: `  const items = page.getByRole('list', { name: 'Groceries' }).getByRole('listitem')
+  await expect(items.filter({ has: page.locator('span').filter({ has: page.getByRole('button') }) })).toHaveCount(0)`,
   },
   {
     name: 'frameLocator finds a frame as frame(locator()) does (C-036)',
@@ -216,6 +237,7 @@ test("phase D's finders find on the Playwright driver, and fail by name on Retes
   assert.deepEqual(
     clicks.map((event) => event.locator),
     [
+      { by: 'filter', visible: true, within: [{ by: 'testId', value: 'copy-save' }] },
       { by: 'and', locator: [{ by: 'title', text: 'Subscribe' }], within: [{ by: 'role', role: 'button' }] },
       { by: 'pick', pick: 0, within: [{ by: 'role', role: 'button', name: { pattern: '^(Join|Subscribe)$', flags: '' }, pick: 'last' }] },
       {

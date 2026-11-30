@@ -18,6 +18,13 @@ export async function deleteSecond(page: Page): Promise<void> {
   expect(`${address} ${title}`).toContain('tasks')
 }
 
+// A filter keeps the shown copies of a control, or the hidden ones, beside the options locator() takes too.
+export async function keepShown(page: Page): Promise<void> {
+  await page.getByTestId('save').filter({ visible: true }).click()
+  await page.getByRole('listitem').filter({ hasText: /milk/i, visible: false }).first().hover()
+  await page.locator('li', { hasText: 'Milk' }).click()
+}
+
 test('refuses what a locator does not take', async ({ page }) => {
   await page.getByRole('listitem').nth('1').click() // type-error TS2345 Argument of type 'string' is not assignable to parameter of type 'number'
   page.locator(/\.task/) // type-error TS2345 Argument of type 'RegExp' is not assignable to parameter of type 'string'
@@ -26,5 +33,7 @@ test('refuses what a locator does not take', async ({ page }) => {
   await page.getByTestId('menu').hover('slowly') // type-error TS2559 Type '"slowly"' has no properties in common with type 'CallOptions'.
   const url: string = page.url() // type-error TS2322 Type 'Promise<string>' is not assignable to type 'string'
   await page.reload('/tasks') // type-error TS2559 Type '"/tasks"' has no properties in common with type 'CallOptions'.
+  page.getByTestId('save').filter({ visible: 'yes' }) // type-error TS2322 Type 'string' is not assignable to type 'boolean | undefined'
+  page.locator('li', { visible: true }) // type-error TS2353 Object literal may only specify known properties, and 'visible' does not exist in type
   await expect(page.getByRole('listitem').first()).toBeVisible()
 })
