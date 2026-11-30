@@ -1,10 +1,11 @@
 import type { LookingPage } from '../../src/runner/before-action.ts'
 import type { CommandResult, Observation, PageCommand } from '../../src/protocol/commands.ts'
+import type { Failure } from '../../src/protocol/failures.ts'
 import type { LocatorRecipe } from '../../src/protocol/locator.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { Deadline } from '../../src/protocol/deadline.ts'
-import { actionPhrase, awaitDocument, heldElements, inWholeTime, isStale, judgeLook, lookBeforeAction, sendAction, sendLooked, toldInput } from '../../src/runner/before-action.ts'
+import { actionPhrase, awaitDocument, heldElements, inWholeTime, isStale, judgeLook, lookBeforeAction, sendAction, sendLooked, stillOpening, toldInput } from '../../src/runner/before-action.ts'
 
 // Lane C2: the runner's look before an action, on a page whose driver leaves it the look. The fake page answers each
 // look from a script of observations, and records every command it was sent.
@@ -202,6 +203,25 @@ describe('the hold while a document is on its way', () => {
     assert.equal(await awaitDocument({ openingDocument: () => true }, new Deadline(60), undefined), true)
     const tookMs = performance.now() - startedAt
     assert.ok(tookMs >= 55 && tookMs < 1000, `the hold took ${Math.round(tookMs)} ms`)
+  })
+
+  test('an action whose look the page held until its time ran out is refused in the drivers\' words, with its whole time and nothing sent', async () => {
+    const unread: Failure = { class: 'timeout', message: "Could not read getByTestId('field') within 1 ms: the page was still opening http://127.0.0.1:5/next, so Retest read nothing.", details: { check: 'navigation', url: 'http://127.0.0.1:5/next', waitedMs: 1 } }
+    const page = fakePage([{ ok: false, failure: unread }], { opening: () => true })
+    assert.deepEqual(await look(page, { kind: 'fill', locator: field, value: 'Ada' }, 80), {
+      ok: false,
+      failure: {
+        class: 'not_actionable',
+        message: "Could not fill getByTestId('field') within 80 ms: the page was still opening http://127.0.0.1:5/next, and Retest does not fill in a document about to be replaced.",
+        details: { check: 'navigation', url: 'http://127.0.0.1:5/next', waitedMs: 80 },
+      },
+    })
+    assert.equal(page.sent.length, 1, 'the one look the hold ended with, and no action')
+    const upload: PageCommand = { kind: 'setInputFiles', locator: field, files: [] }
+    assert.match(stillOpening(unread, { command: upload, phrase: actionPhrase(upload, false), touch: false, waitedMs: 80 })?.message ?? '', /, and Retest gives no files in a document about to be replaced\.$/)
+    const tap: PageCommand = { kind: 'click', locator: save }
+    assert.match(stillOpening(unread, { command: tap, phrase: actionPhrase(tap, true), touch: true, waitedMs: 80 })?.message ?? '', /^Could not tap getByTestId\('save'\) within 80 ms: .*, and Retest does not tap in a document/)
+    assert.equal(stillOpening({ class: 'timeout', message: 'slow' }, { command: tap, phrase: actionPhrase(tap, false), touch: false, waitedMs: 80 }), undefined)
   })
 
   test('ends at once on a page that does not tell, and when its signal fires', async () => {

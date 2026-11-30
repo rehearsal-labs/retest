@@ -57,7 +57,7 @@ export async function lookBeforeAction({ page, command, deadline, signal, touch 
       const answer = await page.execute({ kind: 'observe', locator: recipe }, deadline.commandTimeoutMs, signal)
       // A look the time cut short, after looks that saw something, keeps what they saw, as the drivers' own looks did.
       if (!answer.ok && waiting !== undefined && (finalLook || deadline.reached) && answer.failure.class === 'timeout') return { ok: false, failure: waiting }
-      if (!answer.ok) return { ok: false, failure: asActionFailure(answer.failure, recipe, phrase) }
+      if (!answer.ok) return { ok: false, failure: stillOpening(answer.failure, { command, phrase, touch, waitedMs: deadline.budgetMs }) ?? asActionFailure(answer.failure, recipe, phrase) }
       if (answer.kind !== 'observe') return { ok: false, failure: { class: 'outcome_unknown', message: `Retest looked for ${describeLocator(recipe)} before it went to ${phrase.described}, and the driver answered with ${answer.kind}.` } }
       observations.push(answer.observation)
     }
@@ -307,6 +307,32 @@ function keyUnreachable(phrase: ActionPhrase, check: 'visible' | 'enabled', wait
 export function asActionFailure(failure: Failure, recipe: LocatorRecipe, phrase: ActionPhrase): Failure {
   const looked = `read ${describeLocator(recipe)}`
   return failure.message.includes(looked) ? { ...failure, message: failure.message.replace(looked, phrase.described) } : failure
+}
+
+/**
+ * The failure for an action whose look the page held while it opened another document until the action's time ran
+ * out: nothing was sent, in the words every driver gave an action in that case, with the action's whole time. Undefined
+ * for any other failure of the look.
+ *
+ * @example stillOpening(look, { command: { kind: 'fill', locator }, phrase, touch: false, waitedMs: 1000 })?.message // "Could not fill … within 1000 ms: the page was still opening http://…/, and Retest does not fill in a document about to be replaced."
+ */
+export function stillOpening(failure: Failure, action: { readonly command: PageCommand; readonly phrase: ActionPhrase; readonly touch: boolean; readonly waitedMs: number }): Failure | undefined {
+  const url = failure.details?.['url']
+  if (failure.details?.['check'] !== 'navigation' || typeof url !== 'string') return undefined
+  const { command, phrase, touch, waitedMs } = action
+  const refused = command.kind === 'setInputFiles' ? 'gives no files in' : `does not ${openingVerb(command, touch)} in`
+  return {
+    class: 'not_actionable',
+    message: `Could not ${phrase.described} within ${waitedMs} ms: the page was still opening ${url}, and Retest ${refused} a document about to be replaced.`,
+    details: { check: 'navigation', url, waitedMs },
+  }
+}
+
+// The verb an action held for a document is refused with, as Retest's own drivers name it.
+function openingVerb(command: PageCommand, touch: boolean): string {
+  if (command.kind === 'click') return touch ? 'tap' : 'click'
+  if (command.kind === 'dragTo') return 'drag'
+  return command.kind
 }
 
 // A pause before the next look, never past the deadline, which wakes when the signal fires.
