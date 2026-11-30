@@ -3,6 +3,7 @@ import { ariaRoles, type AriaRole } from './aria-role.ts'
 import { s, type Schema } from './schema.ts'
 import { rawAccessHas } from './raw-access.ts'
 import { quoteText } from './text.ts'
+import { ruleMessage, usageFailure } from './rules.ts'
 
 /** A regular expression as a recipe carries it: its source and its flags, as a `RegExp` gives them. */
 export type TextPattern = { pattern: string; flags: string }
@@ -606,7 +607,7 @@ function textOf(text: TextMatch, exactness: boolean | undefined, named: 'text' |
 export function locatorProblem(recipe: LocatorRecipe): Failure | undefined {
   for (const steps of [...(recipe.frame ?? []).map(locatorSteps), locatorSteps(recipe)]) {
     const problem = stepsProblem(steps)
-    if (problem !== undefined) return { class: 'usage', message: problem }
+    if (problem !== undefined) return usageFailure(problem)
   }
   return undefined
 }
@@ -756,17 +757,28 @@ export function readSelector(selector: string): { readonly by: 'css' | 'xpath'; 
     const problem = xpathProblem(expression)
     return problem === undefined ? { by: 'xpath', selector: expression } : { problem }
   }
+  // R9: Playwright's text engine matches part of a text in any case, so it is refused in the rule's form (lane C4).
+  if (engine !== undefined && engine.name.toLowerCase() === 'text') return { problem: partialText(`${received} text= is Playwright's text engine`, "Playwright's text engine") }
   if (engine !== undefined) {
     return { problem: `${received} ${engine.name}= is one of Playwright's selector engines, which Retest does not take: find with getByText(), getByRole() or another finder instead. ${rawAccessHas(`the ${engine.name}= engine`)}` }
   }
-  if (quotedPart(part)) return { problem: `${received} A selector in quotes is Playwright's text engine, which Retest does not take: use getByText() instead. ${rawAccessHas("Playwright's text engine")}` }
+  if (quotedPart(part)) return { problem: partialText(`${received} A selector in quotes is Playwright's text engine`, "Playwright's text engine") }
   if (xpathPart(part)) {
     const problem = xpathProblem(selector)
     return problem === undefined ? { by: 'xpath', selector } : { problem }
   }
   const pseudo = playwrightPseudoClass.exec(bareCss(part))?.[1]?.toLowerCase()
+  if (pseudo !== undefined && textPseudoClasses.has(pseudo)) return { problem: partialText(`${received} :${pseudo} is Playwright's own, not CSS`, `:${pseudo}`) }
   if (pseudo !== undefined) return { problem: `${received} :${pseudo} is Playwright's own, not CSS, and Retest does not take it: ${insteadOf(pseudo)}. ${rawAccessHas(`:${pseudo}`)}` }
   return { by: 'css', selector }
+}
+
+// Playwright's pseudo-classes that match text, part of it and in any case unless told otherwise (R9).
+const textPseudoClasses: ReadonlySet<string> = new Set(['text', 'text-is', 'text-matches', 'has-text'])
+
+// R9's refusal of a way to match text that Playwright reads as part of a text, in the rule's form.
+function partialText(happened: string, raw: string): string {
+  return ruleMessage('R9', 'refused', { happened: `${happened}, which matches part of a text and ignores case, and Retest does not take it.`, todo: `Use getByText() or filter({ hasText }) instead, which match whole text. ${rawAccessHas(raw)}` })
 }
 
 // What to use in place of each of Playwright's own pseudo-classes.
@@ -785,7 +797,7 @@ function insteadOf(pseudo: string): string {
     case 'light':
       return "every finder of Retest's looks through open shadow roots already"
     default:
-      return 'use filter({ hasText }) or getByText() instead, which match whole text'
+      return 'find the element by what it is, with getByRole() or getByText()'
   }
 }
 

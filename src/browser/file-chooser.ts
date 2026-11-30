@@ -12,6 +12,7 @@ import type { Schema } from '../protocol/schema.ts'
 import { waitBeforeRead } from '../assertions/wait-before-read.ts'
 import { describeEmptyStep, describeLocator, describeStep, emptyStepSchema, locatorSteps } from '../protocol/locator.ts'
 import { s } from '../protocol/schema.ts'
+import { ruleRefusal } from '../protocol/rules.ts'
 import { BrowserError } from './browser-error.ts'
 import { CdpProtocolError, CdpTimeoutError } from './cdp/errors.ts'
 import { readProtocol, request, sendOptions } from './cdp-results.ts'
@@ -500,7 +501,17 @@ export function pickerBefore(described: string): Failure {
  */
 export function withPickerAdvice(result: CommandResult, advice: string): CommandResult {
   if (result.ok || result.failure.details?.['picker'] !== 'file') return result
-  return { ok: false, failure: { ...result.failure, message: `${result.failure.message} ${advice}` } }
+  return { ok: false, failure: pickerRefusal(result.failure, advice) }
+}
+
+/**
+ * R8's refusal of a file picker nobody waited for, in the rule's form (lane C4): what the page opened and what Retest did,
+ * then `advice`, what the caller can do about such a picker. The class and the facts stay as the page gave them.
+ *
+ * @example pickerRefusal(pickerDuring("click getByTestId('upload')"), 'Wrap the action in page.fileChooser().').details?.['rule'] // 'R8'
+ */
+export function pickerRefusal(failure: Failure, advice: string): Failure {
+  return ruleRefusal('R8', { class: failure.class, happened: failure.message, todo: advice, details: failure.details, location: failure.location })
 }
 
 /**

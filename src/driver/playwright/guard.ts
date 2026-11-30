@@ -14,6 +14,8 @@ import { originRefusal } from '../../browser/origin-refusal.ts'
 import { describeLocator } from '../../protocol/locator.ts'
 import { parse, s } from '../../protocol/schema.ts'
 import { secretPlaceholder } from '../../protocol/secret.ts'
+import { reachAdviceFor } from '../../protocol/real-input.ts'
+import { ruleRefusal } from '../../protocol/rules.ts'
 import { frameScope } from './finders.ts'
 import { guardFinderSource, guardInitSource } from './guard-source.ts'
 import { loadPlaywright } from './library.ts'
@@ -798,7 +800,7 @@ export function armingFailure(refused: RefusedArming, arming: Arming): Failure {
       // runner looks at again and words.
       return { class: 'not_actionable', message: `${target} matched more than one element as Retest armed its guard on input, not the one element the look before it found, so Retest sent nothing.`, details: { stale: true, inputSent: false } }
     case 'unfocused':
-      return { class: 'not_actionable', message: `Could not ${verb} ${target}: the keyboard focus went to ${refused.focus} when Retest focused it, and Retest sent nothing.`, details: { check: 'focused', focus: refused.focus, inputSent: false } }
+      return ruleRefusal('R7', { class: 'not_actionable', happened: `Could not ${verb} ${target}: the keyboard focus went to ${refused.focus} when Retest focused it, and Retest sent nothing.`, todo: reachAdviceFor('focused'), details: { check: 'focused', focus: refused.focus, inputSent: false } })
     case 'refused':
       return originRefusal({ origin: refused.origin, leaving: false }, intentOf(arming), recipeOf(arming))
     case 'leaving':

@@ -238,7 +238,7 @@ export function unwaitedDialogFailure(command: string, dialog: UnwaitedDialog, i
   return {
     class: 'not_actionable',
     message: unwaitedDialogMessage({ type: dialog.type, answered: dialog.answered, command, popup: dialog.popup === true }),
-    details: { dialog: dialog.type, dialogMessage: dialog.message, answered: dialog.answered, command, ...popup, inputSent },
+    details: { dialog: dialog.type, dialogMessage: dialog.message, answered: dialog.answered, command, ...popup, inputSent, rule: 'R8' },
   }
 }
 
