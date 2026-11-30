@@ -176,7 +176,7 @@ function redacted(problem: Failure, redact: (text: string) => string): Failure {
  * R1's refusal of a route's made-up answer after a secret was typed (lane D7, D150): the answer would have brought a
  * document that can read the fields of the page the secret went into, so Retest did not serve it.
  *
- * @example madeUpAfterSecret({ call: "page.route('**/__w')", address: 'http://127.0.0.1:4173/__w', secret: 'password' }).details?.['rule'] // 'R1'
+ * @example madeUpAfterSecret({ call: "page.route('http://127.0.0.1:4173/reader')", address: 'http://127.0.0.1:4173/reader', secret: 'password' }).details?.['rule'] // 'R1'
  */
 export function madeUpAfterSecret(refused: { readonly call: string; readonly address: string; readonly secret: string }): Failure {
   const { call, address, secret } = refused
