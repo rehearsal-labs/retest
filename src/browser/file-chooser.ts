@@ -12,6 +12,7 @@ import type { Schema } from '../protocol/schema.ts'
 import { waitBeforeRead } from '../assertions/wait-before-read.ts'
 import { describeEmptyStep, describeLocator, describeStep, emptyStepSchema, locatorSteps } from '../protocol/locator.ts'
 import { s } from '../protocol/schema.ts'
+import { unreachedFailure, unreachedReasons } from '../protocol/real-input.ts'
 import { ruleRefusal } from '../protocol/rules.ts'
 import { BrowserError } from './browser-error.ts'
 import { CdpProtocolError, CdpTimeoutError } from './cdp/errors.ts'
@@ -462,7 +463,8 @@ function unready(last: Unready, locator: LocatorRecipe, described: string, waite
       return { class: 'not_found', message: `Could not ${described}: no element matched within ${waitedMs} ms.${step === undefined ? '' : ` ${step}`}`, details: { waitedMs } }
     }
     case 'disabled':
-      return { class: 'not_actionable', message: `Could not ${described} within ${waitedMs} ms: it is disabled.`, details: { check: 'enabled', waitedMs } }
+      // R7's form, in the words every web driver shares (lane C4).
+      return unreachedFailure({ action: described, check: 'enabled', said: unreachedReasons.enabled, covered: false, waitedMs, details: { check: 'enabled', waitedMs } })
     case 'navigating': {
       const parsed = URL.parse(last.url)
       const opening = parsed === null ? last.url : originAndPath(parsed)

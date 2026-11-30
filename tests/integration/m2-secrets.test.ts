@@ -139,7 +139,7 @@ test('a secret never reaches the test process, the run folder or the output, and
   const wrongOrigin = testNamed(run, 'a secret is never typed on an origin it is not bound to')
   assert.equal(
     wrongOrigin.failure?.message,
-    `Retest did not type the secret "password": the page is on ${elsewhere.url}, and it may be typed only on ${app.url}. Add the origin to secretOrigins if it belongs there.`,
+    `Refused: R1 secret-stays-out\nRetest did not type the secret "password": the page is on ${elsewhere.url}, and it may be typed only on ${app.url}.\nAdd the origin to secretOrigins if it belongs there.`,
   )
   const afterWrongOrigin = eventsOf(run.events, 'assertion.passed').filter((event) => event.testId === wrongOrigin.testId)
   assert.deepEqual(

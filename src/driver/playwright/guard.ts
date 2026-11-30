@@ -744,11 +744,12 @@ function originDetail(origin: string): string | null {
 function typingStopped(arming: Judging, target: string, origin: string): Failure {
   const doing = arming.action === 'press' ? `press ${arming.recipe === undefined ? 'the key' : `the key on ${target}`}` : `fill ${target} with ${textOf(arming)}`
   const what = arming.action === 'press' ? 'key' : 'text'
-  return {
-    class: 'not_actionable',
-    message: `Could not ${doing}: the page moved to ${originName(origin)} before the ${what} arrived. Retest stopped the typing before that document received it, and typed nothing.`,
-    details: { origin: originDetail(origin), moved: true },
-  }
+  const happened = `Could not ${doing}: the page moved to ${originName(origin)} before the ${what} arrived. Retest stopped the typing before that document received it, and typed nothing.`
+  const details = { origin: originDetail(origin), moved: true }
+  // R1: a secret, or text bound to origins, never reaches another document, in the rule's form (lane C4). A key, or plain
+  // text the page moved away from, is not R1's.
+  if (arming.action === 'press' || (arming.secret === undefined && arming.origins === undefined)) return { class: 'not_actionable', message: happened, details }
+  return ruleRefusal('R1', { class: 'not_actionable', happened, todo: 'Wait for the page to finish opening the next address, then fill the field there.', details })
 }
 
 function releaseTaken(arming: Pick<Arming, 'action'>, target: string, taken: { readonly event: string; readonly by: string }, stoppedEvents: number): Failure {

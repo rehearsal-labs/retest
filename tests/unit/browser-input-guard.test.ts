@@ -140,8 +140,8 @@ test('typing the new document stopped names that document and says nothing was t
   assert.deepEqual(guardFailure(stopped, { ...fill, secret: 'password', allowedOrigins: ['http://127.0.0.1:4173'] }, save), {
     class: 'not_actionable',
     message:
-      "Could not fill getByTestId('save') with {{password}}: the page moved to https://evil.example before the text arrived. Retest stopped the typing before that document received it, and typed nothing.",
-    details: { origin: 'https://evil.example', moved: true },
+      "Refused: R1 secret-stays-out\nCould not fill getByTestId('save') with {{password}}: the page moved to https://evil.example before the text arrived. Retest stopped the typing before that document received it, and typed nothing.\nWait for the page to finish opening the next address, then fill the field there.",
+    details: { origin: 'https://evil.example', moved: true, rule: 'R1' },
   })
   assert.match(guardFailure(stopped, fill, save)?.message ?? '', /^Could not fill getByTestId\('save'\) with the text: the page moved to https:\/\/evil\.example before/)
   const opaque = guardFailure({ ...stopped, origin: 'null' }, fill, save)
