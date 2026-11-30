@@ -1,6 +1,6 @@
 import type { Dirent } from 'node:fs'
 import { lstat, mkdtemp, readdir, readFile, realpath, rm, rmdir, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import os, { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { errorMessage } from '../../protocol/failures.ts'
@@ -8,11 +8,13 @@ import { errorCode } from '../../shared/error-code.ts'
 
 // The folders Playwright makes for a browser it launches, its profile (`playwright_<engine>dev_profile-…`) and its
 // artifacts (`playwright-artifacts-…`, where downloads land first), and that only its own close removes (decision D118).
-// Playwright makes both in the system's temporary folder, read through `os.tmpdir()` as it launches (playwright-core
-// 1.65.1, `_prepareToLaunch`). Retest gives each launch a folder of its own for them, named after this process and
-// holding a file that says so, and points the temporary folder there while Playwright makes them. Retest's close removes
-// it; a run killed outright leaves it, and the next launch on the machine removes every such folder whose process is
-// gone. Nothing else is ever removed: a folder whose process lives, one another user owns, or one without the file.
+// Playwright makes both in the system's temporary folder, which it reads by calling `tmpdir()` on Node's `os` module as
+// it launches (playwright-core 1.65.1, `_prepareToLaunch`). Retest gives each launch a folder of its own for them, named
+// after this process and holding a file that says so, and points that call there while Playwright makes them. Only
+// callers of the module's own function see it: Retest's code, which imports `tmpdir` by name, and every process
+// started meanwhile, whose environment is unchanged, still get the system's folder. Retest's close removes the folder; a
+// run killed outright leaves it, and the next launch on the machine removes every such folder whose process is gone.
+// Nothing else is ever removed: a folder whose process lives, one another user owns, or one without the file.
 
 const rootPrefix = 'retest-browser-'
 const ownerFile = '.retest-browser-owner.json'
@@ -20,8 +22,6 @@ const ownerFile = '.retest-browser-owner.json'
 const ownedRoot = /^retest-browser-(\d+)-[A-Za-z0-9]{6}$/
 // Playwright's own folders inside a launch's folder, which Retest's close removes after the browser has ended.
 const playwrightFolder = /^(?:playwright_[a-z]+dev_profile-|playwright-artifacts-)/
-// What `os.tmpdir()` reads, by system: TMPDIR on macOS and Linux, TEMP on Windows, each first in its list.
-const temporaryVariable = process.platform === 'win32' ? 'TEMP' : 'TMPDIR'
 // How often the launch's folder is read for Playwright's profile while the temporary folder points there.
 const readEveryMs = 2
 
@@ -43,9 +43,8 @@ export async function makeLaunchFolder(): Promise<LaunchFolder> {
 let pointing: Promise<unknown> = Promise.resolve()
 
 /**
- * Runs `launch`, which makes Playwright launch a browser, with the system's temporary folder pointing into `folder`
- * until Playwright has made its profile there, or `launch` has settled. The browser's own environment is the one its
- * launch options name, so the browser never sees the change.
+ * Runs `launch`, which makes Playwright launch a browser, with `tmpdir()` of Node's `os` module, the call Playwright
+ * makes, answering `folder` until Playwright has made its profile there, or `launch` has settled.
  */
 export function launchingInto<T>(folder: LaunchFolder, launch: () => Promise<T>): Promise<T> {
   const turn = pointing.then(() => pointedWhile(folder, launch))
@@ -54,14 +53,11 @@ export function launchingInto<T>(folder: LaunchFolder, launch: () => Promise<T>)
 }
 
 async function pointedWhile<T>(folder: LaunchFolder, launch: () => Promise<T>): Promise<T> {
-  const before = process.env[temporaryVariable]
-  process.env[temporaryVariable] = folder.path
-  let restored = false
+  const system = os.tmpdir
+  const pointed = (): string => folder.path
+  Object.defineProperty(os, 'tmpdir', { value: pointed, configurable: true, writable: true })
   const restore = (): void => {
-    if (restored) return
-    restored = true
-    if (before === undefined) delete process.env[temporaryVariable]
-    else process.env[temporaryVariable] = before
+    if (os.tmpdir === pointed) Object.defineProperty(os, 'tmpdir', { value: system, configurable: true, writable: true })
   }
   let settled = false
   const launching = launch().finally(() => {

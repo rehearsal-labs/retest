@@ -2,7 +2,7 @@ import type { TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import os, { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -77,7 +77,7 @@ describe('the sweep of the folders a run killed outright left', () => {
 })
 
 describe("a launch's folder", () => {
-  test('is named after this process, says so in its owner file, and is where tmpdir points only until Playwright made its profile', async (t) => {
+  test("is named after this process, says so in its owner file, and is where os.tmpdir() points only until Playwright made its profile", async (t) => {
     const system = tmpdir()
     const folder = await makeLaunchFolder()
     t.after(() => rmSync(folder.path, { recursive: true, force: true }))
@@ -85,16 +85,18 @@ describe("a launch's folder", () => {
     assert.deepEqual(readdirSync(folder.path), [ownerFile])
     const seen: string[] = []
     const launched = await launchingInto(folder, async () => {
-      seen.push(tmpdir())
-      mkdirSync(join(tmpdir(), 'playwright-artifacts-Cd56Ef'))
-      mkdirSync(join(tmpdir(), 'playwright_webkitdev_profile-Gh78Ij'))
+      // Playwright calls the os module's own function; a caller that imported tmpdir by name, and a process started
+      // now, keep the system's folder.
+      seen.push(os.tmpdir(), tmpdir(), process.env['TMPDIR'] ?? process.env['TEMP'] ?? '')
+      mkdirSync(join(os.tmpdir(), 'playwright-artifacts-Cd56Ef'))
+      mkdirSync(join(os.tmpdir(), 'playwright_webkitdev_profile-Gh78Ij'))
       await delay(100) // the browser starting, during which the temporary folder is the system's again
-      seen.push(tmpdir())
+      seen.push(os.tmpdir())
       return 'launched'
     })
     assert.equal(launched, 'launched')
-    assert.deepEqual(seen, [folder.path, system])
-    assert.equal(tmpdir(), system)
+    assert.deepEqual(seen, [folder.path, system, process.env['TMPDIR'] ?? process.env['TEMP'] ?? '', system])
+    assert.equal(os.tmpdir(), system)
     assert.deepEqual(await removeLaunchFolder(folder), [])
     assert.equal(existsSync(folder.path), false, "the close removes Playwright's folders, the owner file and the folder")
   })
@@ -106,7 +108,7 @@ describe("a launch's folder", () => {
     await assert.rejects(launchingInto(folder, async () => {
       throw new Error('no browser')
     }), /no browser/)
-    assert.equal(tmpdir(), system)
+    assert.equal(os.tmpdir(), system)
   })
 
   test('stays at the close while it holds something not Playwright\'s', async (t) => {
