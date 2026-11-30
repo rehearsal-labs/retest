@@ -836,7 +836,7 @@ export class RunningTest {
   #childEvent(event: ChildEvent): void {
     if (!this.#isOwn(event)) return this.#violation(`sent ${event.type} for an inactive test attempt`)
     if (event.type !== 'assertion.passed' && event.type !== 'assertion.failed') return this.#options.emit(event, 'child')
-    this.#writeAssertion(event, false)
+    this.#writeAssertion(event, 'child')
   }
 
   // The parent makes each check of the page itself: it looks, judges each look and looks again until the check passes or
@@ -893,7 +893,7 @@ export class RunningTest {
   #settleCheck(message: CheckMessage, { assertion, failure: problem, soft }: CheckOutcome): void {
     this.#checking.delete(message.id)
     if (this.#report !== undefined) return
-    const written = this.#writeAssertion(assertion, true)
+    const written = this.#writeAssertion(assertion, 'parent')
     if (written === undefined) return
     if (written.type === 'assertion.passed') return this.#answerCheck(message.id, { ok: true })
     const shown = this.#options.redactor?.redactFailure(written.failure) ?? written.failure
@@ -904,10 +904,10 @@ export class RunningTest {
     this.#options.process.send({ type: 'check-result', id, answer })
   }
 
-  // An assertion the parent writes: one the test process sent, or one of the parent's own checks, whose failure the parent
-  // saw for itself and which is always the parent's record. It is judged on the look it names before it is written, and
-  // undefined is answered when the parent could not accept it, which ends the test.
-  #writeAssertion(event: Extract<ChildEvent, { type: 'assertion.passed' | 'assertion.failed' }>, own: boolean): AssertionRecord | undefined {
+  // An assertion the parent writes: one the test process sent (`child`), or one of the parent's own checks (`parent`), whose
+  // failure the parent saw for itself and which is always the parent's record. It is judged on the look it names before it
+  // is written, and undefined is answered when the parent could not accept it, which ends the test.
+  #writeAssertion(event: Extract<ChildEvent, { type: 'assertion.passed' | 'assertion.failed' }>, sentBy: EventOrigin): AssertionRecord | undefined {
     // An assertion that names no app looks at the test's first one, as milestone 1's single page. One that names an app
     // the test does not have names a session that never existed.
     if (event.session !== undefined && !this.#options.pages.has(event.session) && !this.#popupPages.has(event.session)) {
@@ -942,6 +942,7 @@ export class RunningTest {
     }
     const verdict = this.#settlePicture(this.#parentVerdict(judged.event, { app, check: event.check, nativeFailure }), event.check)
     const { event: recorded, seen } = verdict
+    const own = sentBy === 'parent'
     const origin = own ? 'parent' : verdict.origin
     // A class the parent did not see, and that would make the test ours rather than the app's, stays the process's claim.
     if (recorded.type === 'assertion.failed' && (own || seen || !isOurs(recorded.failure))) this.#observed.push(recorded.failure)
