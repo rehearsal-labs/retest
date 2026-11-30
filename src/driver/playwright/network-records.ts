@@ -1,11 +1,11 @@
 import type { WebEngine } from '../../browser/contract.ts'
 import type { DiagnosticCollection, DiagnosticSink, ObservedFrame, Observation } from '../../diagnostics/observations.ts'
 import type { ConsoleLevel, DiagnosticScope, FrameRole, ScopeArea } from '../../protocol/diagnostics.ts'
-import type { ConsoleMessage, JSHandle, Page, Request, Response } from './library.ts'
+import type { BrowserContext, ConsoleMessage, JSHandle, Page, Request, Response } from './library.ts'
 import type { RouteMark } from './network-routes.ts'
 import type { PageSession } from './session.ts'
 import { isGuardReport } from './guard.ts'
-import { frameOf } from './network-routes.ts'
+import { frameOf } from './network-documents.ts'
 
 // Lane B4, the console and network records on the Playwright driver, from the page's own events: `console`,
 // `pageerror`, `request`, `response`, `requestfinished` and `requestfailed`, and on Chromium the context's events of a
@@ -80,6 +80,11 @@ const resourceTypes: Readonly<Record<string, string>> = {
   other: 'Other',
 }
 
+// The collectors of each browser context, oldest first. Only the first hears the context's service workers, so each of
+// their lines is recorded once for the context, however many of its pages, popups among them, collect records; when it
+// stops, the next one hears them from then on.
+const contextCollectors = new WeakMap<BrowserContext, PlaywrightRecords[]>()
+
 export type PlaywrightRecordsOptions = {
   readonly session: PageSession
   readonly sink: DiagnosticSink
@@ -118,12 +123,16 @@ export class PlaywrightRecords implements DiagnosticCollection {
     this.#markOf = markOf
     this.#maxTrackedRequests = maxTrackedRequests
     const { page } = session
-    const message = this.#guarded('console', (heard: ConsoleMessage) => this.#console(heard))
+    // On Chromium a service worker's lines and requests reach every page it controls as well as its context; the
+    // context's first collector records them, once, so a page's own collector leaves them (measured on 1.65.1).
+    const ofWorker = (worker: ReturnType<ConsoleMessage['worker']>): boolean => session.engine === 'chromium' && worker !== null && session.context.serviceWorkers().includes(worker)
+    const fromWorker = (request: Request): boolean => session.engine === 'chromium' && request.serviceWorker() !== null
+    const message = this.#guarded('console', (heard: ConsoleMessage) => (ofWorker(heard.worker()) ? undefined : this.#console(heard)))
     const pageError = this.#guarded('pageerror', (error: Error) => this.#pageError(error))
-    const sent = this.#guarded('request', (request: Request) => this.#request(request))
-    const answered = this.#guarded('response', (response: Response) => this.#response(response))
-    const finished = this.#guarded('requestfinished', (request: Request) => this.#finished(request))
-    const failed = this.#guarded('requestfailed', (request: Request) => this.#failed(request))
+    const sent = this.#guarded('request', (request: Request) => (fromWorker(request) ? undefined : this.#request(request)))
+    const answered = this.#guarded('response', (response: Response) => (fromWorker(response.request()) ? undefined : this.#response(response)))
+    const finished = this.#guarded('requestfinished', (request: Request) => (fromWorker(request) ? undefined : this.#finished(request)))
+    const failed = this.#guarded('requestfailed', (request: Request) => (fromWorker(request) ? undefined : this.#failed(request)))
     const crashed = (): void => this.#lose('page_crashed', 'the page crashed')
     const closed = (): void => this.#lose('connection_lost', session.lost() ?? 'the page was closed')
     page.on('console', message)
@@ -144,17 +153,36 @@ export class PlaywrightRecords implements DiagnosticCollection {
       page.off('crash', crashed)
       page.off('close', closed)
     })
-    if (session.engine === 'chromium') this.#listenToServiceWorkers()
+    if (session.engine === 'chromium') this.#joinContext()
   }
 
   stop(): void {
     if (this.#stopped) return
     this.#stopped = true
     for (const stop of this.#stops.splice(0)) stop()
+    this.#leaveContext()
   }
 
-  // A service worker's own messages and requests reach its context, not the page: only those are taken from there, so
-  // nothing of the page, or of a popup in the same context, is recorded twice.
+  #joinContext(): void {
+    const { context } = this.#session
+    const collectors = contextCollectors.get(context) ?? []
+    contextCollectors.set(context, collectors)
+    collectors.push(this)
+    if (collectors.length === 1) this.#listenToServiceWorkers()
+  }
+
+  #leaveContext(): void {
+    const collectors = contextCollectors.get(this.#session.context)
+    const place = collectors?.indexOf(this) ?? -1
+    if (collectors === undefined || place === -1) return
+    collectors.splice(place, 1)
+    const next = collectors[0]
+    if (place === 0 && next !== undefined) next.#listenToServiceWorkers()
+  }
+
+  // A service worker's own messages and requests reach its context, not the page: only those are taken from there, and
+  // only by the context's first collector, so nothing of the page, of a popup in the same context or of the worker is
+  // recorded twice.
   #listenToServiceWorkers(): void {
     const { context } = this.#session
     const fromWorker = (request: Request): boolean => request.serviceWorker() !== null

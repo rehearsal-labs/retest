@@ -158,9 +158,9 @@ async function lookAt(session: PageSession, reads: readonly Read[], keyed: boole
       await call.pause(retryPauseMs)
       continue
     }
-    let navigated = false
-    const stopListening = session.navigation.onNavigation(() => {
-      navigated = true
+    let navigated: string | undefined
+    const stopListening = session.navigation.onNavigation((navigation) => {
+      navigated = navigation.url
     })
     let value: Looked
     try {
@@ -176,9 +176,13 @@ async function lookAt(session: PageSession, reads: readonly Read[], keyed: boole
       continue
     }
     stopListening()
-    // A navigation that began or committed while the look ran may have let it read the document being left.
+    // A navigation that began or committed while the look ran may have let it read the document being left, so the look
+    // is never returned: it reads again while time is left, and once the time is up it reads nothing.
     if (session.navigation.opening() !== undefined) continue
-    if (navigated && !call.deadline.reached) continue
+    if (navigated !== undefined) {
+      if (call.deadline.reached) return { ok: false, failure: unreadWhileOpening(described, navigated, call) }
+      continue
+    }
     // A frame on the path that is on its way to another document holds the look as the main frame does.
     const leaving = value.documents === undefined ? undefined : frameNavigationsOf(session).openingIn(value.documents)
     if (leaving !== undefined) {
