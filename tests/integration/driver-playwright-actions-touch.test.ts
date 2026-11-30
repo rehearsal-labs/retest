@@ -11,7 +11,9 @@ import { drivenByPlaywright, engineUnderTest } from './engines.ts'
 // pointer event its window hears, with each pointer event's pointerType, so a case shows what each engine sends.
 
 const skip = drivenByPlaywright() ? false : 'the tap is the Playwright driver one here; run with RETEST_DRIVER=playwright'
-const browser = sharedBrowser()
+// With the switch off every case here skips, so no browser starts for them, and an engine with no build of Retest's own
+// fails nothing.
+const browser = skip === false ? sharedBrowser() : () => assert.fail('these cases run on the Playwright driver')
 
 const touchScreen = { viewport: { width: 412, height: 915 }, deviceScaleFactor: 2, touch: true, isMobile: false }
 
