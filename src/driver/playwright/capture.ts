@@ -21,7 +21,7 @@ import { defaultMaskColor } from '../../protocol/screenshot.ts'
 import { Call } from './call.ts'
 import { measurePage } from './capture-measure.ts'
 import { pageFrameSource } from './capture-frames.ts'
-import { maskBoxes, paintMasks } from './pictures-mask.ts'
+import { maskedPicture, paintMasks } from './pictures-mask.ts'
 import { connectionEnded, failureFromPlaywright, isBetweenDocuments } from './errors.ts'
 import { noteChanges, waitAfter } from './finders-changes.ts'
 import { changesPart, readAnswer } from './finders-engine.ts'
@@ -101,11 +101,10 @@ export async function takePicture(session: PageSession, request: PictureRequest,
     if (locator === undefined) {
       const read = await readSettled(session, [], { words: false, every: false }, call)
       if (!read.ok) return read
-      const masks = await maskBoxes(session, request.mask, call)
-      if (!masks.ok) return masks
-      const png = await session.page.screenshot({ type: 'png', ...taken, timeout: call.deadline.commandTimeoutMs })
+      const shot = await maskedPicture(session, { masks: request.mask, still: taken.animations === 'disabled' }, call, () => session.page.screenshot({ type: 'png', ...taken, timeout: call.deadline.commandTimeoutMs }))
+      if (!shot.ok) return shot
       const viewport = { left: 0, top: 0, right: read.look.viewport.width, bottom: read.look.viewport.height }
-      return { ok: true, png: paintMasks(png, masks.boxes, viewport, color), scale: pictureScale(taken, read.measured.viewport.scale) }
+      return { ok: true, png: paintMasks(shot.png, shot.boxes, viewport, color), scale: pictureScale(taken, read.measured.viewport.scale) }
     }
     const located = locate(session.page, locator)
     if (!located.ok) return located
@@ -124,12 +123,11 @@ export async function takePicture(session: PageSession, request: PictureRequest,
       element = again
     }
     const { clip, page, scale } = element
-    const masks = await maskBoxes(session, request.mask, call)
-    if (!masks.ok) return masks
     // Playwright's clip of a page's picture is measured from the viewport's top left corner, as the box is.
     const box = { x: clip.left, y: clip.top, width: clip.right - clip.left, height: clip.bottom - clip.top }
-    const png = await session.page.screenshot({ type: 'png', ...taken, clip: box, timeout: call.deadline.commandTimeoutMs })
-    return { ok: true, png: paintMasks(png, masks.boxes, clip, color), scale: pictureScale(taken, scale), clip, page, ...(scrolled ? { scrolled: true } : {}) }
+    const shot = await maskedPicture(session, { masks: request.mask, still: taken.animations === 'disabled' }, call, () => session.page.screenshot({ type: 'png', ...taken, clip: box, timeout: call.deadline.commandTimeoutMs }))
+    if (!shot.ok) return shot
+    return { ok: true, png: paintMasks(shot.png, shot.boxes, clip, color), scale: pictureScale(taken, scale), clip, page, ...(scrolled ? { scrolled: true } : {}) }
   } catch (error) {
     return { ok: false, failure: failureFromPlaywright(error, { command: described, timeoutMs, inputSent: false, lost: session.lost(), signal: call.signal }) }
   }
