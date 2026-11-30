@@ -10,6 +10,8 @@ Some rules on this page were checked only in unit tests with the fake browser, n
 
 The npm package name is `@rehearsal-labs/retest`; see [the naming check](naming.md). The library and public protocol use Apache-2.0.
 
+Every test is held to nine trust rules, R1 to R9. [Trust rules](rules.md) names each one, what it guards against, what Retest says when it refuses something, and what to do. A refusal of a rule starts with a line such as `Refused: R7 real-input` and carries the rule in `details.rule`.
+
 ## Prerequisites
 
 - Node.js 24.12 or later. Retest loads `.ts` files with Node's own TypeScript transformer, so TypeScript is needed only to check types; see [TypeScript and imports](#typescript-and-imports).
@@ -967,7 +969,7 @@ Frames:
 
 Before an action on the Playwright driver, Retest's own process looks once through the page's look, as a check does, and again until each element the action names matches exactly one. Several matches fail at once as `ambiguous`, and none fails `not_found` once the action's time is up; nothing is sent meanwhile. A key waits there until its element is visible and enabled, and fails with `details.rule: 'R7'` when its time runs out first. Only then does Playwright's own wait for the element run, inside what is left of the action's time. Retest's own drivers make the same look inside the page, with the same words.
 
-No action takes `force` (R7 real-input): `click({ force: true })` fails `usage` with `details.rule: 'R7'`, "click() has no force option: Retest acts only on an element a person could reach (R7 real-input). Wait for it with expect(), or close what covers it first." Nothing is sent. A `fill` a driver sets by script, R7's named exception for a date, time, range or colour field, says so in its step: `input: 'script'`. A driver that says it did any other action by script fails that step as `outcome_unknown`, with `details.rule: 'R7'`.
+No action takes `force` (R7 real-input): `click({ force: true })` fails `usage` with `details.rule: 'R7'`, "Refused: R7 real-input", then "click() has no force option: Retest acts only on an element a person could reach.", then "Wait for the element with expect(), or close what covers it first." Nothing is sent. A `fill` a driver sets by script, R7's named exception for a date, time, range or colour field, says so in its step: `input: 'script'`. A driver that says it did any other action by script fails that step as `outcome_unknown`, with `details.rule: 'R7'`.
 
 What the guard on input did for an action goes on its step too, in `action.completed` or `action.failed`: `stoppedEvents`, how many input events it stopped before any listener of the page heard them, as a press a cover took and that was sent again until it landed; and `unguarded: true` when a document the input went to had no guard in place, as a page that rewrote itself with `document.open()`. Each is absent when it says nothing.
 
@@ -1113,7 +1115,7 @@ await download.saveAs('./out/tasks.csv') // a copy, for the test's own checks
 - That failure says how to wait for a picker. In an agent session or a Playwright test file, it says files cannot be given there.
 - A picker an input in a frame of the page's own site opens is caught too. Retest reads that input from its own world, so the page's scripts cannot change what it reads.
 - A picker that opens after its action answered, as from a timer, fails the next action on that page. That action sends nothing.
-- A picker that opens after the test's last action fails the test once its body ends (R8 nothing-unasked). Retest asks each page once, as the body ends, what it opened that nobody waited for. The failure is `not_actionable`, placed at the last action, with `details.rule: 'R8'` and `details.picker: 'file'`: "The page opened a file picker after the test's last action, and nothing was waiting for one. Retest closed the picker." This holds on every web driver.
+- A picker that opens after the test's last action fails the test once its body ends (R8 nothing-unasked). Retest asks each page once, as the body ends, what it opened that nobody waited for. The failure is `not_actionable`, placed at the last action, with `details.rule: 'R8'` and `details.picker: 'file'`, in the rule's form: "Refused: R8 nothing-unasked", then "The page opened a file picker after the test's last action, and nothing was waiting for one. Retest closed the picker.", then how to wait for a picker. This holds on every web driver.
 
 `page.download(action, { timeout? })` waits for a download:
 
