@@ -12,6 +12,7 @@ import { parseKey } from '../protocol/keys.ts'
 import { pageAddress } from '../protocol/locator-checks.ts'
 import { framePathOf, sameFramePath } from '../protocol/locator.ts'
 import { recordedTitle } from '../protocol/page-facts.ts'
+import { maxTimeout } from '../protocol/timeouts.ts'
 import { isPlainObject } from '../protocol/schema.ts'
 import { listWords } from '../shared/list-words.ts'
 import { readScrollArgument, readSelectArgument } from './action-arguments.ts'
@@ -114,6 +115,21 @@ export class AppPage implements Page<true> {
 
   goForward(options?: unknown): Promise<void> {
     return this.#run.action(this.#app, { kind: 'goForward' }, this.#run.location(), options)
+  }
+
+  setDefaultTimeout(timeout: number): void {
+    this.#run.setDefaultTime(this.#app, 'all', this.#defaultTime('setDefaultTimeout', timeout))
+  }
+
+  setDefaultNavigationTimeout(timeout: number): void {
+    this.#run.setDefaultTime(this.#app, 'navigation', this.#defaultTime('setDefaultNavigationTimeout', timeout))
+  }
+
+  // A default time is a whole number of milliseconds Retest takes as a call's own. Playwright's zero, no limit at all,
+  // has no place where every call stays inside the test's time.
+  #defaultTime(method: string, timeout: unknown): number {
+    if (typeof timeout === 'number' && Number.isInteger(timeout) && timeout >= 1 && timeout <= maxTimeout) return timeout
+    throw misuse(`page.${method}() takes a whole number of milliseconds from 1 to ${maxTimeout}, received ${formatValue(timeout)}. Every call stays inside the test's time.`, this.#run)
   }
 
   // A look reads the page's whole address and title; the reads give them as Retest records a page.
@@ -432,6 +448,7 @@ export class AppLocator implements Locator<true> {
     if (into === undefined) throw misuse(`dragTo() takes the locator of the element to drop on, such as page.getByTestId('done'), received ${formatValue(target)}.`, run)
     if (into.run !== run || into.app !== app) throw misuse(`dragTo() drops on an element of the same page. The target is a locator of ${into.app === app ? 'another test' : `the app ${into.app}`}.`, run)
     const read = readDragOptions(options)
+    if (!read.ok && read.rule !== undefined) throw run.fail({ ...failure('usage', read.problem, location), details: { rule: read.rule } })
     if (!read.ok) throw misuse(read.problem, run)
     return run.action(app, { kind: 'dragTo', locator: recipe, target: into.recipe, ...read.steps }, location, read.call)
   }

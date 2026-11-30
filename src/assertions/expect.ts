@@ -85,8 +85,8 @@ const misplaced = {
 type Misplaced = typeof misplaced
 
 /**
- * A matcher's own options: `timeout`, in milliseconds, shortens the assertion budget for that call and never
- * lengthens it.
+ * A matcher's own options: `timeout`, in milliseconds, sets that check's time, shorter or longer than the assertion
+ * budget, never more than the test has left (C-169).
  */
 export type AssertionOptions = { readonly timeout?: number | undefined }
 
@@ -123,8 +123,8 @@ export type CSSOptions = AssertionOptions & { readonly pseudo?: NotInRetest<'toH
 /**
  * `toHaveScreenshot`'s options. `threshold` is the colour distance, from 0 to 1, above which a pixel counts as
  * different: 0.2 when left out. `maxDiffPixels` is how many pixels may differ, and `maxDiffPixelRatio` what part of
- * them, from 0 to 1; with both, each must hold, and with neither, no pixel may differ. `timeout` shortens the assertion
- * budget for the call, in milliseconds, and never lengthens it.
+ * them, from 0 to 1; with both, each must hold, and with neither, no pixel may differ. `timeout` sets the check's time,
+ * in milliseconds, shorter or longer than the assertion budget, never more than the test has left.
  */
 export type ScreenshotOptions = {
   readonly threshold?: number | undefined
@@ -1429,7 +1429,7 @@ const optionsNotInRetest: ReadonlySet<string> = new Set(['useInnerText', 'indete
 
 /**
  * Reads a locator or page matcher's options: `{ timeout }` in whole milliseconds, and the options `allowed` names. The
- * timeout is returned as given; the check cuts it to the assertion budget. An option Retest leaves out on purpose fails
+ * timeout is returned as given; the check holds it to what the test has left. An option Retest leaves out on purpose fails
  * as `unsupported`, by name; any other unknown one as `usage`.
  */
 function readMatcherOptions(matcher: string, options: unknown, scope: Scope, allowed: Readonly<Record<string, OptionKind>> = {}): MatcherOptions {

@@ -54,7 +54,7 @@ export type WaitTarget = { readonly run: TestRun; readonly app: string }
 
 /**
  * Arms an app's page for its next dialog, runs `action`, and resolves with the dialog as soon as it opens, while the
- * action still waits on it. `options` may shorten the wait, as `{ timeout }` does an action's.
+ * action still waits on it. `options` sets the wait's time, as `{ timeout }` does an action's.
  *
  * @example const dialog = await waitForDialog({ run, app: 'web' }, () => page.getByRole('button', { name: 'Delete' }).click())
  */
