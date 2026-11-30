@@ -16,6 +16,7 @@ import { holderPlace, thisSystem } from '../../src/session/place.ts'
 import { listAnswerSchema } from '../../src/session/wire.ts'
 import { linkPackage, freePort, isRunning, repositoryRoot, scratchFolder, sourceCommand, waitFor, writeFiles } from './cli-harness.ts'
 import { drivenByPlaywright } from './engines.ts'
+import { filesHolding, textHolds } from './secret-search.ts'
 
 // The whole door on the lamp shop of examples/door-sample, each call a process of its own as a coding agent makes it:
 // the red test run with --keep keeps the checkout page; a look reads it; a try of a check of the alert passes and gives
@@ -24,8 +25,10 @@ import { drivenByPlaywright } from './engines.ts'
 // on "Pay now" is refused, naming the banner that covers the button. Then the same calls through `retest mcp`, whose
 // tools answer with the same text, and the server closes the screen it kept when its input ends.
 //
-// The shop's config emulates a screen of 1280 by 800, which the Playwright driver of this branch cannot do yet, so on
-// that driver this file skips by name; tests/integration/session-tree.test.ts reads a page's tree there.
+// On the Playwright driver the look lists the page's tree, with the alert that says "Card declined", and the field the
+// secret was typed into reads as the secret's name; on Retest's own drivers the look says the tree needs that driver.
+// The secret gate's search runs while the kept screen is open and again at the end: no file of the shop's folder, the
+// run folders, the holder's files and the browsers' profiles included, holds the secret's value in any form.
 
 type Command = { code: number | null; stdout: string; stderr: string }
 
@@ -250,9 +253,7 @@ async function openBrowsers(shop: Shop, browsers: Set<number>): Promise<number[]
   return session.browser.processIds
 }
 
-const skip = drivenByPlaywright() ? "The lamp shop's config emulates a screen, which the Playwright driver of this branch cannot do yet; tests/integration/session-tree.test.ts reads a page's tree on that driver." : false
-
-test('the lamp shop through the door: run --keep, look, try, close, from the command line and over MCP with the same words', { timeout: 900_000, skip }, async (t) => {
+test('the lamp shop through the door: run --keep, look, try, close, from the command line and over MCP with the same words', { timeout: 900_000 }, async (t) => {
   const files = shopFiles()
   const shop = await shopProject(t, files)
   const browsers = new Set<number>()
@@ -277,7 +278,13 @@ test('the lamp shop through the door: run --keep, look, try, close, from the com
   const lines = look.stdout.trimEnd().split('\n')
   assert.match(lines[0] ?? '', new RegExp(`^Session s\\d+, shop, kept by the run of ${redTest.replaceAll('.', '\\.')}:${checkLine}$`))
   assert.equal(lines[1], `  page     http://127.0.0.1:${shop.port}/checkout  "Checkout · Lamp shop"`, 'the look is of the checkout page')
-  assert.match(look.stdout, /\n {2}tree {5}not read\. The page's tree needs the Playwright driver/, "Retest's own drivers give no tree, and the look says so")
+  if (drivenByPlaywright()) {
+    assert.match(look.stdout, /\n {2}tree {5}/, "the look lists the page's tree")
+    assert.match(look.stdout, /\n(?: {2}tree {5}| {11}) *alert: Card declined\n/, 'the tree holds the alert the failed check saw')
+    assert.match(look.stdout, /\n(?: {2}tree {5}| {11}) *button "Pay now"\n/, 'and the button the test pressed')
+  } else {
+    assert.match(look.stdout, /\n {2}tree {5}not read\. The page's tree needs the Playwright driver/, "Retest's own drivers give no tree, and the look says so")
+  }
   assert.match(look.stdout, /\n {2}dialogs {2}none since the screen was kept\n/)
   for (const line of lines) assert.ok([...line].length < 80, `a line shorter than 80 columns: ${line}`)
   said['look'] = look.stdout
@@ -297,7 +304,9 @@ test('the lamp shop through the door: run --keep, look, try, close, from the com
   shown(t, 'retest session look, after the secret', after.stdout)
   assert.equal(after.code, 0, after.stderr)
   assert.match(after.stdout, /\n {2}dialogs {2}none since the last look\n/)
+  if (drivenByPlaywright()) assert.match(after.stdout, /\n(?: {2}tree {5}| {11}) *textbox "Name on card": \{\{cardholder\}\}\n/, 'the typed secret is in the field, and reads as its name')
   for (const [what, text] of [['the try', typed.stdout], ['the look after it', after.stdout]] as const) assert.equal(text.includes(cardholder), false, `${what} holds nothing of the secret's value`)
+  assert.deepEqual(filesHolding(shop.folder, cardholder), [], "while the screen is open, no file of the shop's folder holds the secret's value, the browser's profile included")
   said['try secret'] = typed.stdout
   said['look again'] = after.stdout
 
@@ -350,6 +359,7 @@ test('the lamp shop through the door: run --keep, look, try, close, from the com
     if (tool === 'run') await openBrowsers(shop, browsers)
   }
   assert.equal(JSON.stringify(client.lines).includes(cardholder), false, "nothing the server wrote holds the secret's value")
+  assert.equal(textHolds(client.lines.join('\n'), cardholder) || Object.values(said).some((text) => textHolds(text, cardholder)), false, "nothing either door printed holds the secret's value in any form")
 
   // A screen the server's own run kept is closed when its input ends.
   const last = await client.tool('run', { file: redTest, line: redLine, keep: 'on-failure' })
@@ -363,4 +373,5 @@ test('the lamp shop through the door: run --keep, look, try, close, from the com
   assert.match(client.stderr, /retest mcp: closed session s\d+, which it opened, as it ended\./)
   await waitFor('the browser of the screen the server kept to end', () => left.every(browserGone), 30_000)
   await waitFor('the holder to end with it', () => holderPid(shop) === undefined, 30_000)
+  assert.deepEqual(filesHolding(shop.folder, cardholder), [], "after the last holder ended, no file of the shop's folder holds the secret's value")
 })

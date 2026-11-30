@@ -242,9 +242,10 @@ open. The trace never asks a page anything.
 
 The holder reads the config the way `retest run` does: `loadConfig`, then `resolveSecrets` against its environment. It
 does this once, at its first `open` or `run`, and keeps that config for its whole life. Each web target of each app becomes a
-target of its `AgentHost`, found the way a run finds it: `findTargetExecutable` for Chromium, Chrome and Edge,
-`findFirefoxExecutable` for Firefox and `webKitBuildPath` for WebKit. A target whose browser cannot be found is kept
-with its failure, which an `open` that picks it gets.
+target of its `AgentHost`, found the way a run finds it: `findTargetExecutable` for Chromium, Chrome and Edge; on
+Retest's own drivers, `findFirefoxExecutable` for Firefox and `webKitBuildPath` for WebKit; with
+`RETEST_DRIVER=playwright`, the program a Firefox or WebKit target names, or Playwright's own build of the engine. A
+target whose browser cannot be found is kept with its failure, which an `open` that picks it gets.
 
 `open({ app, target })` takes `app`, or the config's default app. It takes `target`, or the app's first browser
 target in the config's order. An Electron or native target is refused by name (`not-a-browser`). The session opens on a
