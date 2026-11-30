@@ -153,7 +153,7 @@ export type BuildIdentity = { revision?: string; dirty?: boolean; target: string
  */
 export type EncoderProbe =
   | { state: 'probing' }
-  | { state: 'ready'; version: string; codec: 'h264' | 'vp8'; container: 'mp4' | 'webm'; encoder: 'libx264' | 'libvpx'; encodedInput: FrameFormat[]; probeMs: number }
+  | { state: 'ready'; version: string; codec: 'h264' | 'vp8' | 'vp9'; container: 'mp4' | 'webm'; encoder: 'libx264' | 'libvpx' | 'libvpx-vp9'; encodedInput: FrameFormat[]; probeMs: number }
   | { state: 'unavailable'; version: string; missing: string; message: string; probeMs: number }
   | { state: 'failed'; message: string; exit?: EncoderExit; probeMs: number }
 
@@ -179,7 +179,7 @@ export type Started = {
   type: 'started'
   recordingId: string
   identity: RecordingIdentity
-  codec: 'h264' | 'vp8'
+  codec: 'h264' | 'vp8' | 'vp9'
   container: 'mp4' | 'webm'
   encoder: string
   encoderVersion: string
@@ -507,9 +507,9 @@ const encoderProbeSchema: Schema<EncoderProbe> = s.discriminatedUnion('state', [
   s.object({
     state: s.literal('ready'),
     version: s.string(),
-    codec: s.enum(['h264', 'vp8']),
+    codec: s.enum(['h264', 'vp8', 'vp9']),
     container: s.enum(['mp4', 'webm']),
-    encoder: s.enum(['libx264', 'libvpx']),
+    encoder: s.enum(['libx264', 'libvpx', 'libvpx-vp9']),
     encodedInput: s.array(format),
     probeMs: count,
   }),
@@ -664,7 +664,7 @@ const payloadFreeSchema: Schema<PayloadFree> = s.discriminatedUnion('type', [
     type: s.literal('started'),
     recordingId: s.string(),
     identity: identitySchema,
-    codec: s.enum(['h264', 'vp8']),
+    codec: s.enum(['h264', 'vp8', 'vp9']),
     container: s.enum(['mp4', 'webm']),
     encoder: s.string(),
     encoderVersion: s.string(),

@@ -1,0 +1,201 @@
+import type { Judging, Verdict } from '../../src/driver/playwright/guard.ts'
+import type { LocatorRecipe } from '../../src/protocol/locator.ts'
+import assert from 'node:assert/strict'
+import { describe, test } from 'node:test'
+import { judge, needsStrays, pressTaken } from '../../src/driver/playwright/guard.ts'
+import { guardFinderSource, guardInitSource } from '../../src/driver/playwright/guard-source.ts'
+
+// How the guard's answers become an action's outcome, without a browser. The guard itself, in the page, is proved on
+// every engine by tests/integration/driver-playwright-guard.test.ts.
+
+const field: LocatorRecipe = { by: 'testId', value: 'field' }
+const save: LocatorRecipe = { by: 'testId', value: 'save' }
+const none = { stray: null, strayCount: 0 }
+
+function seen(overrides: Partial<Extract<Verdict, { status: 'seen' }>> = {}): Verdict {
+  return {
+    status: 'seen',
+    documentId: 'd1',
+    keyReached: false,
+    textReached: false,
+    pressesReached: 0,
+    pressesStopped: 0,
+    moveReached: false,
+    dragStarted: false,
+    dropMissed: false,
+    movesStopped: 0,
+    stopped: 0,
+    intercepted: null,
+    partial: null,
+    leaving: null,
+    erased: 0,
+    focus: '<input data-testid="field">',
+    strays: none,
+    ...overrides,
+  }
+}
+
+function arming(action: Judging['action'], overrides: Partial<Judging> = {}): Judging {
+  return { recipe: action === 'click' || action === 'tap' || action === 'hover' ? save : field, action, focus: false, origins: undefined, secret: undefined, multiline: false, ...overrides }
+}
+
+const cover = { event: 'pointerdown', by: '<div id="cover">' }
+
+describe('a press', () => {
+  test('that started on the element reached it', () => {
+    assert.deepEqual(judge(seen({ pressesReached: 1 }), arming('click'), undefined), { kind: 'reached' })
+  })
+
+  test('that another element took at its start was stopped whole, so it may go again', () => {
+    assert.deepEqual(judge(seen({ pressesStopped: 1, stopped: 3, intercepted: cover }), arming('click'), undefined), { kind: 'again', landedOn: '<div id="cover">', event: 'pointerdown' })
+  })
+
+  test('that started on the element and was released on another went half, and fails at once', () => {
+    const judged = judge(seen({ pressesReached: 1, stopped: 2, partial: { event: 'pointerup', by: '<div id="cover">' } }), arming('click'), undefined)
+    assert.deepEqual(judged, {
+      kind: 'failed',
+      failure: {
+        class: 'not_actionable',
+        message: `Could not click getByTestId('save'): it took the press, but another element, <div id="cover">, took the release. Retest stopped the release and the click before the page received them.`,
+        details: { check: 'hit-target', interceptedBy: '<div id="cover">', event: 'pointerup', stoppedEvents: 2 },
+      },
+    })
+  })
+
+  test('the guard never saw leaves the outcome unknown (R4)', () => {
+    const judged = judge(seen(), arming('tap'), undefined)
+    assert.equal(judged.kind === 'failed' && judged.failure.class, 'outcome_unknown')
+  })
+
+  test('stopped until the time ran out names the element on top and how many events were stopped', () => {
+    assert.deepEqual(pressTaken({ recipe: save, action: 'click' }, { kind: 'again', landedOn: '<div id="cover">', event: 'pointerdown' }, 6), {
+      class: 'not_actionable',
+      message: `Could not click getByTestId('save'): another element, <div id="cover">, was on top of it each time Retest pressed. Retest stopped each press before the page received it.`,
+      details: { check: 'hit-target', interceptedBy: '<div id="cover">', event: 'pointerdown', stoppedEvents: 6 },
+    })
+  })
+})
+
+describe('a move for a hover', () => {
+  test('that landed on the element reached it, and one another element took may go again', () => {
+    assert.deepEqual(judge(seen({ moveReached: true }), arming('hover'), undefined), { kind: 'reached' })
+    assert.deepEqual(judge(seen({ movesStopped: 1, stopped: 1, intercepted: { event: 'mousemove', by: '<div id="cover">' } }), arming('hover'), undefined), {
+      kind: 'again',
+      landedOn: '<div id="cover">',
+      event: 'mousemove',
+    })
+  })
+})
+
+describe('typing', () => {
+  test('that reached the field is done', () => {
+    assert.deepEqual(judge(seen({ textReached: true }), arming('fill'), undefined), { kind: 'reached' })
+  })
+
+  test('that another field would have taken fails as not actionable, naming that field', () => {
+    const judged = judge(seen({ stopped: 2, intercepted: { event: 'beforeinput', by: '<input id="b">' } }), arming('fill'), undefined)
+    assert.deepEqual(judged, {
+      kind: 'failed',
+      failure: {
+        class: 'not_actionable',
+        message: `Could not fill getByTestId('field'): the keyboard focus moved to another element, <input id="b">, before Retest typed. Retest stopped the typing before the page received it.`,
+        details: { check: 'focused', focus: '<input id="b">', event: 'beforeinput' },
+      },
+    })
+  })
+
+  test('held back from a page that set off for another origin names that origin and the secret', () => {
+    const judged = judge(seen({ leaving: 'https://elsewhere.example' }), arming('fill', { focus: true, secret: 'password', origins: ['https://app.example'] }), undefined)
+    assert.deepEqual(judged, {
+      kind: 'failed',
+      failure: {
+        class: 'not_actionable',
+        message: `Could not fill getByTestId('field') with {{password}}: the page started to open https://elsewhere.example before Retest typed. Retest kept the page where it was and did not type {{password}}.`,
+        details: { origin: 'https://elsewhere.example', leaving: true },
+      },
+    })
+  })
+
+  test('stopped by a frame the focus moved into names the frame, and says nothing was typed', () => {
+    const verdict = seen()
+    assert.equal(needsStrays(verdict, 'fill'), true)
+    const judged = judge(verdict, arming('fill', { focus: true, secret: 'password' }), { event: 'beforeinput', by: '<input id="inside">', origin: 'http://127.0.0.1:5001' })
+    assert.deepEqual(judged, {
+      kind: 'failed',
+      failure: {
+        class: 'not_actionable',
+        message: `Could not fill getByTestId('field') with {{password}}: the keyboard focus moved into a frame of http://127.0.0.1:5001 before the text arrived. Retest stopped the typing before that frame received it, and typed nothing.`,
+        details: { check: 'focused', frame: 'http://127.0.0.1:5001', event: 'beforeinput' },
+      },
+    })
+  })
+
+  test('that a secret fill sent and nobody saw leaves the outcome unknown (R4)', () => {
+    const judged = judge(seen(), arming('fill', { focus: true, secret: 'password' }), undefined)
+    assert.equal(judged.kind === 'failed' && judged.failure.class, 'outcome_unknown')
+  })
+
+  test("Playwright's own fill of a field it sets by script sends no input, and with nothing stopped anywhere it is done", () => {
+    assert.deepEqual(judge(seen(), arming('fill'), undefined), { kind: 'reached' })
+  })
+
+  test('that a document which replaced the armed one stopped fails, naming where the page went', () => {
+    const replaced: Verdict = { status: 'replaced', documentId: 'd2', strays: { stray: { event: 'beforeinput', by: '<input>', origin: 'http://127.0.0.1:5002' }, strayCount: 2 } }
+    assert.deepEqual(judge(replaced, arming('fill', { focus: true, secret: 'password' }), undefined), {
+      kind: 'failed',
+      failure: {
+        class: 'not_actionable',
+        message: `Could not fill getByTestId('field') with {{password}}: the page moved to http://127.0.0.1:5002 before the text arrived. Retest stopped the typing before that document received it, and typed nothing.`,
+        details: { origin: 'http://127.0.0.1:5002', moved: true },
+      },
+    })
+  })
+
+  test('that a document which replaced the armed one never stopped had reached the field, since the armed one let go only then', () => {
+    assert.deepEqual(judge({ status: 'replaced', documentId: 'd2', strays: none }, arming('fill', { focus: true, secret: 'password' }), undefined), { kind: 'reached' })
+  })
+})
+
+describe('a key', () => {
+  test('whose keydown reached the element is done, and the rest of it belongs to the page', () => {
+    assert.deepEqual(judge(seen({ keyReached: true }), arming('press'), undefined), { kind: 'reached' })
+    assert.equal(needsStrays(seen({ keyReached: true }), 'press'), false)
+  })
+
+  test('that another element would have taken fails at once', () => {
+    const judged = judge(seen({ intercepted: { event: 'keydown', by: '<input id="b">' } }), arming('press'), undefined)
+    assert.equal(judged.kind === 'failed' && judged.failure.message, `Could not press the key on getByTestId('field'): the keyboard focus moved to another element, <input id="b">, before the key arrived. Retest stopped the key before the page received it.`)
+  })
+})
+
+describe('what a guard could not answer', () => {
+  test('leaves the outcome unknown', () => {
+    for (const status of ['absent', 'failed', 'ambiguous', 'disarmed'] as const) {
+      const judged = judge({ status }, arming('click'), undefined)
+      assert.equal(judged.kind === 'failed' && judged.failure.class, 'outcome_unknown', status)
+    }
+  })
+})
+
+describe('the page sources', () => {
+  const names = { request: 'retest-request-name', reply: 'retest-reply-name', report: 'retest-report-name' }
+
+  test('parse as scripts', () => {
+    assert.doesNotThrow(() => new Function(guardInitSource(names)))
+    assert.doesNotThrow(() => new Function(`return ${guardFinderSource(names)}`))
+  })
+
+  test('carry the event names, which is all a page would need to reach the guard', () => {
+    assert.ok(guardInitSource(names).includes('"retest-request-name"') && guardInitSource(names).includes('"retest-reply-name"'))
+    assert.ok(guardFinderSource(names).includes('"retest-request-name"') && guardFinderSource(names).includes('"retest-reply-name"'))
+  })
+
+  test('put nothing on the window and read nothing that is typed', () => {
+    const source = guardInitSource(names)
+    for (const forbidden of ['window.__', 'globalThis.', '.data', '.key ']) assert.ok(!source.includes(forbidden), `the init script holds ${forbidden}`)
+    // Its one use of the console is `console.debug`, taken before any page script runs, by which a select armed for a
+    // report tells Retest the options it holds (lane B2); nothing typed goes there.
+    assert.deepEqual(source.match(/console\.\w+/g), ['console.debug'])
+    assert.ok(source.includes('"retest-report-name"'), 'the report carries a name no page knows')
+  })
+})

@@ -4,6 +4,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { errorCode } from '../../src/shared/error-code.ts'
 import { repositoryRoot } from '../integration/cli-harness.ts'
+import { drivenByPlaywright } from '../integration/engines.ts'
 import { browserPath } from '../support/test-browser.ts'
 
 // Which engines this machine runs the conformance cases on. Chrome always, from RETEST_TEST_BROWSER or Google Chrome
@@ -74,6 +75,8 @@ export function engineSetup(engine: Engine): EngineSetup {
       return { available: false, reason: error instanceof Error ? error.message : String(error), excused: false }
     }
   }
+  // The Playwright driver runs Playwright's own Firefox and WebKit builds on every system, and finds them itself.
+  if (drivenByPlaywright()) return { available: true, environment: {}, notes: [`The Playwright driver ran Playwright's own ${engineNames[engine]} build.`] }
   const unsupported = platformProblem(engine)
   if (unsupported !== undefined) return { available: false, reason: unsupported, excused: true }
   const missing = (reason: string): EngineSetup => ({ available: false, reason: `${reason} Set ${optOutVariable}=${engine} to leave it unverified by name.`, excused: false })

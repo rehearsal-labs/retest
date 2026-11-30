@@ -30,7 +30,7 @@ import {
   uncheck,
 } from './browser-harness.ts'
 import { engineExpectations } from './engine-expectations.ts'
-import { crashBrowser, launchWithGate } from './engines.ts'
+import { crashBrowser, drivenByPlaywright, launchWithGate } from './engines.ts'
 import { observationOf } from '../support/observation.ts'
 
 const browser = sharedBrowser()
@@ -125,7 +125,9 @@ test('a cover that appears when the button is pressed takes the release, and Ret
     failure.message,
     `Could not click getByTestId('save-task'): it took the press, but another element, <div data-testid="cover">, took the release. Retest stopped the release and the click before the page received them.`,
   )
-  assert.deepEqual(failure.details, { check: 'hit-target', interceptedBy: '<div data-testid="cover">', event: 'pointerup' })
+  // On the Playwright driver the guard on input (lane B6) also counts the events it stopped; nothing reached the page.
+  const stopped = drivenByPlaywright() ? { stoppedEvents: 3 } : {}
+  assert.deepEqual(failure.details, { check: 'hit-target', interceptedBy: '<div data-testid="cover">', event: 'pointerup', ...stopped })
   await assertNothingSaved(page, app)
 })
 
@@ -134,6 +136,14 @@ test('a cover that appears when the pointer arrives takes the press, and the pag
   assertOk(await fill(page, 'task-title', 'Release checklist'))
   const failure = failureOf(await click(page, 'save-task'))
   assert.equal(failure.class, 'not_actionable')
+  if (drivenByPlaywright()) {
+    // On the Playwright driver the guard stops the press the cover took, Playwright tries again, and its own wait finds
+    // the cover over the button until the time runs out: nothing reached the page.
+    assert.equal(failure.message, `Could not click getByTestId('save-task') within ${defaultTimeouts.action} ms: another element, <div data-testid="cover">, covers its centre.`)
+    assert.deepEqual(failure.details, { check: 'hit-target', covering: '<div data-testid="cover">', waitedMs: defaultTimeouts.action })
+    await assertNothingSaved(page, app)
+    return
+  }
   assert.equal(
     failure.message,
     `Could not click getByTestId('save-task'): another element, <div data-testid="cover">, was on top of it when Retest pressed. Retest stopped the click before the page received it.`,
@@ -157,10 +167,11 @@ test('a frame that covers the button when the pointer arrives takes the click, a
   )
   const failure = failureOf(await click(page, 'button'))
   assert.equal(failure.class, 'outcome_unknown')
-  assert.equal(
-    failure.message,
-    `Retest pressed at the centre of getByTestId('button'), but the press never reached the element's document, and <iframe data-testid="frame"> is at that point. Retest cannot tell what received the click.`,
-  )
+  // On the Playwright driver the guard on input words it: the press reached no listener of the button's document.
+  const unknown = drivenByPlaywright()
+    ? "Retest began to click getByTestId('button'), but the press never reached the element's document, so Retest cannot tell whether it took effect."
+    : `Retest pressed at the centre of getByTestId('button'), but the press never reached the element's document, and <iframe data-testid="frame"> is at that point. Retest cannot tell what received the click.`
+  assert.equal(failure.message, unknown)
   assert.equal((await observe(page, 'status')).text, 'frame clicked')
 })
 
@@ -373,15 +384,27 @@ test('fill refuses a checkbox at once and leaves it unchanged', async (t) => {
   const { value: result, ms } = await timed(fill(page, 'agree', 'yes', 5000))
   const failure = failureOf(result)
   assert.equal(failure.class, 'unsupported')
-  assert.equal(
-    failure.message,
-    `Could not fill getByTestId('agree'): it is <input type="checkbox">, and fill supports a textarea, or an input of type text, search, email, url, tel, password or number.`,
-  )
+  // C-014: on the Playwright driver fill also takes an element the page lets a person type into, and says so.
+  const kinds = drivenByPlaywright()
+    ? 'a textarea, an element the page lets a person type into (contenteditable), or an input of type text, search, email, url, tel, password or number'
+    : 'a textarea, or an input of type text, search, email, url, tel, password or number'
+  assert.equal(failure.message, `Could not fill getByTestId('agree'): it is <input type="checkbox">, and fill supports ${kinds}.`)
   assert.ok(ms < 1000, `an unsupported field should fail at once, took ${ms} ms`)
   assert.equal((await observe(page, 'state')).text, 'false')
 })
 
 test('fill refuses an element that is not a field', async (t) => {
+  if (drivenByPlaywright()) {
+    // C-014: the Playwright driver fills an element the page lets a person type into, and refuses one it does not.
+    const { page } = await customPage(t, `<div data-testid="box" contenteditable>Text</div><div data-testid="plain">Plain</div>`)
+    assertOk(await fill(page, 'box', 'New'))
+    assert.equal((await observe(page, 'box')).text, 'New')
+    const refused = failureOf(await fill(page, 'plain', 'New'))
+    assert.equal(refused.class, 'unsupported')
+    assert.deepEqual(refused.details, { field: '<div>' })
+    assert.equal((await observe(page, 'plain')).text, 'Plain')
+    return
+  }
   const { page } = await customPage(t, `<div data-testid="box" contenteditable>Text</div>`)
   const failure = failureOf(await fill(page, 'box', 'New'))
   assert.equal(failure.class, 'unsupported')
@@ -630,7 +653,10 @@ test('a character is typed with the key a person presses for it, and Shift for a
     assert.equal((await observe(page, 'mirror')).text, 'aA7!é')
   })
   await t.test('the page hears each key and its modifiers', async (each) => {
-    engineCase.assertOutcome(each, (await observe(page, 'keys')).text, 'a:KeyA: A:KeyA:shift 7:Digit7: !:Digit1:shift é::')
+    // C-022: on the Playwright driver a key is Playwright's: an uppercase letter or a shifted symbol goes with no Shift
+    // held, and a character no key of its US layout types goes in as text, with no key of its own.
+    const heard = drivenByPlaywright() ? 'a:KeyA: A:KeyA: 7:Digit7: !:Digit1:' : 'a:KeyA: A:KeyA:shift 7:Digit7: !:Digit1:shift é::'
+    engineCase.assertOutcome(each, (await observe(page, 'keys')).text, heard)
   })
 })
 
@@ -965,11 +991,20 @@ test('a covered checkbox is not checked, and no listener of the page hears any p
     message: `Could not check getByTestId('covered') within ${defaultTimeouts.action} ms: another element, <span class="cover" data-testid="cover">, covers its centre.`,
     details: { check: 'hit-target', covering: '<span class="cover" data-testid="cover">', waitedMs: defaultTimeouts.action },
   })
-  assert.deepEqual(failureOf(await check(page, 'hover-covered')), {
-    class: 'not_actionable',
-    message: `Could not check getByTestId('hover-covered'): another element, <span class="cover" data-testid="hover-cover">, was on top of it when Retest pressed. Retest stopped the click before the page received it.`,
-    details: { check: 'hit-target', interceptedBy: '<span class="cover" data-testid="hover-cover">', event: 'pointerdown' },
-  })
+  // On the Playwright driver the guard stops the press the cover took, and Playwright's own wait then finds the cover
+  // over the box until the time runs out: nothing reached the page.
+  const hoverCovered = drivenByPlaywright()
+    ? {
+        class: 'not_actionable',
+        message: `Could not check getByTestId('hover-covered') within ${defaultTimeouts.action} ms: another element, <span class="cover" data-testid="hover-cover">, covers its centre.`,
+        details: { check: 'hit-target', covering: '<span class="cover" data-testid="hover-cover">', waitedMs: defaultTimeouts.action },
+      }
+    : {
+        class: 'not_actionable',
+        message: `Could not check getByTestId('hover-covered'): another element, <span class="cover" data-testid="hover-cover">, was on top of it when Retest pressed. Retest stopped the click before the page received it.`,
+        details: { check: 'hit-target', interceptedBy: '<span class="cover" data-testid="hover-cover">', event: 'pointerdown' },
+      }
+  assert.deepEqual(failureOf(await check(page, 'hover-covered')), hoverCovered)
   assert.equal((await observe(page, 'pointer-heard')).text, '')
   assert.match((await observe(page, 'checks-shown')).text ?? '', /covered=false/)
 })

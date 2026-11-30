@@ -1,23 +1,252 @@
 import type { ResolvedFill } from '../../browser/contract.ts'
 import type { CommandResult } from '../../protocol/commands.ts'
+import type { Failure } from '../../protocol/failures.ts'
+import type { LocatorRecipe } from '../../protocol/locator.ts'
 import type { Call } from './call.ts'
+import type { Arming, RefusedArming } from './guard.ts'
+import type { Locator } from './library.ts'
 import type { PageSession } from './session.ts'
-import { notBuilt } from './not-built.ts'
+import { originAndPath } from '../../browser/page-url.ts'
+import { describeLocator } from '../../protocol/locator.ts'
+import { secretPlaceholder } from '../../protocol/secret.ts'
+import { awaitOneMatch } from './actions.ts'
+import { DeadlineReached } from './call.ts'
+import { armingFailure, runGuarded } from './guard.ts'
+import { locate } from './locators.ts'
 
-// Lane B6, secrets (R1): typing a secret, the last check of the place at the moment of typing, the guard on keys, and
-// Playwright's own outputs kept shut around it. Not built yet: a fill that carries a secret, or that is bound to the
-// origins it may be typed on, is refused by name, so no secret's value reaches Playwright until this lane is done.
+// Lane B6, secrets (R1): a fill that carries a secret, or that is bound to the origins it may be typed on. The runner
+// reads the secret's value and decides where it may go; the driver is handed the text and those origins, and checks the
+// place again at the moment of typing, since only it can see that moment.
 //
-// What the foundation already keeps shut, in runtime.ts and library.ts: no trace, no HAR and no video is ever started;
-// `pw:` entries are taken out of DEBUG before Playwright loads; the browser starts with the old drivers' environment,
-// every hidden variable left out; and no Playwright message goes into a failure whole (errors.ts).
+// How a secret is typed, on Chromium, Firefox and WebKit alike (DECISIONS.md D27 to D30):
+// 1. While the main frame is opening another document, nothing is looked at: the field is looked for in the document
+//    that arrives, whose origin decides.
+// 2. The look finds exactly one field, and Playwright's own checks, run in its own world, find it visible, enabled and
+//    editable.
+// 3. One query of the field's own document, in one task, checks its origin against the origins the text is bound to,
+//    checks that the guard on typing is in place there, focuses the field, selects what it holds, checks that the focus
+//    stayed on it, and arms the guard. From then until the text is in, the document is held: a navigation the page
+//    starts to another document is cancelled, and the typing with it.
+// 4. The text goes in with `page.keyboard.insertText`, the one Playwright call that writes the value into no error and
+//    no log line. Never `locator.fill` or `pressSequentially`: both put the value in every failed action's message.
+// 5. One more query reads what the guard saw: the text reached the field, another element would have taken it, the
+//    page set off for another document, or a frame the focus moved into stopped it.
+//
+// A secret is refused where the guard is not in place: a document the page rewrote with `document.open()`, which erases
+// the guard's listeners, and a document the guard cannot be reached in. It is refused in a document a made-up response
+// served, once routes exist (`madeUpDocument` below). The fill's record names the secret, never the text or its length;
+// the runner writes it. What Playwright itself could write is kept shut elsewhere: no trace, HAR or video is started
+// (runtime.ts), `pw:` entries leave `DEBUG` before Playwright loads (library.ts), and only the first line of a
+// Playwright error, its addresses cut, goes into a failure, which the runner redacts (errors.ts).
 
 /** Whether a fill is this lane's: it carries a secret, or is bound to the origins it may be typed on. */
 export function isSecretFill(command: ResolvedFill): boolean {
   return command.secret !== undefined || command.allowedOrigins !== undefined
 }
 
-/** A fill that carries a secret: not built yet, and nothing is typed. */
-export function fillSecret(_session: PageSession, _command: ResolvedFill, _call: Call): Promise<CommandResult> {
-  return Promise.resolve({ ok: false, failure: notBuilt('fill() with a secret or a code') })
+const firstPauseMs = 20
+const longestPauseMs = 200
+
+/**
+ * A fill that carries a secret or is bound to origins: the text typed into the field only if, at the moment of typing,
+ * the field's document is on one of those origins and the guard on typing is in place there.
+ */
+export async function fillSecret(session: PageSession, command: ResolvedFill, call: Call): Promise<CommandResult> {
+  const recipe = command.locator
+  for (let attempt = 0; ; attempt += 1) {
+    const opening = await whileOpening(session, recipe, call)
+    if (opening !== undefined) return { ok: false, failure: opening }
+    const located = locate(session.page, recipe)
+    if (!located.ok) return located
+    const found = await awaitOneMatch(session, located, recipe, 'fill', call)
+    // A look the page's next document held until the time ran out is refused by the fill's own wait, in its own words.
+    if (!found.ok && found.failure.details?.['check'] === 'navigation') continue
+    if (!found.ok) return found
+    const unready = await awaitEditable(located.locator, recipe, call)
+    if (unready !== undefined) return { ok: false, failure: unready }
+    // A document the page began to open meanwhile decides where the text may go, so the field is looked for there.
+    if (session.navigation.opening() !== undefined) continue
+    const madeUp = madeUpRefusal(session, command)
+    if (madeUp !== undefined) return { ok: false, failure: madeUp }
+    const typed = await runGuarded(session, call, armingOf(command, located.locator), () =>
+      call.handOver(() => session.navigation.delivering(call.commandToken, () => call.within(session.page.keyboard.insertText(command.value)))),
+    )
+    if (typed.ok) return { ok: true, kind: 'fill', page: typed.page ?? found.page }
+    // A field the page removed between the look and the arming is looked for again while time is left.
+    if (typed.failure.details?.['guard'] !== 'unreached' || call.deadline.reached) return typed
+    await call.pause(Math.min(firstPauseMs * 2 ** attempt, longestPauseMs))
+  }
+}
+
+function armingOf(command: ResolvedFill, locator: Locator): Arming {
+  return {
+    recipe: command.locator,
+    locator,
+    action: 'fill',
+    focus: true,
+    origins: command.allowedOrigins,
+    secret: command.secret,
+    multiline: /[\n\r]/.test(command.value),
+    refusal: secretRefusal,
+  }
+}
+
+/**
+ * Whether the field's document came from a made-up response, a route or a HAR, or from `setContent`, where a secret is
+ * never typed (R1; SURFACE.md C-040, C-042, C-158). Lane B4 answers it through `session.madeUpDocument`, the one fact
+ * this check needs: whether the document a frame shows now was served by one of its routes. Until then no route can be
+ * added on this driver, so no document is made up. A field inside a frame is checked once lane B1 says which frame a
+ * recipe's field is in.
+ */
+function madeUpRefusal(session: PageSession, command: ResolvedFill): Failure | undefined {
+  const recipe = command.locator
+  const framed = recipe.frame !== undefined && recipe.frame.length > 0
+  if (framed || session.madeUpDocument?.(session.page.mainFrame()) !== true) return undefined
+  const shown = shownOf(command.secret)
+  return {
+    class: 'not_actionable',
+    message: `Could not fill ${describeLocator(recipe)} with ${shown}: the page shows a made-up response, and Retest never types ${shown} into one. Retest did not type it.`,
+    details: { rule: 'R1', madeUp: true, inputSent: false },
+  }
+}
+
+// How a fill names what it types: a secret by its placeholder, anything else as the text.
+function shownOf(secret: string | undefined): string {
+  return secret === undefined ? 'the text' : secretPlaceholder(secret)
+}
+
+/** Why the guard refused to arm for a secret, before anything was typed. */
+function secretRefusal(refused: RefusedArming, arming: Arming): Failure {
+  const recipe = recipeOf(arming)
+  const field = describeLocator(recipe)
+  const shown = shownOf(arming.secret)
+  switch (refused.status) {
+    case 'absent':
+      return {
+        class: 'not_actionable',
+        message: `Could not fill ${field} with ${shown}: Retest could not reach its guard on typing in the field's document, as when the page removes the field or rewrites the document. Retest did not type ${shown}.`,
+        details: { rule: 'R1', guard: 'unreached', inputSent: false },
+      }
+    case 'erased':
+      return {
+        class: 'not_actionable',
+        message: `Could not fill ${field} with ${shown}: the page rewrote its document with document.open(), which removes Retest's guard on typing from it. Retest does not type ${shown} into such a document, and did not type it.`,
+        details: { rule: 'R1', guard: 'erased', inputSent: false },
+      }
+    case 'unheld':
+      return {
+        class: 'not_actionable',
+        message: `Could not fill ${field} with ${shown}: this browser cannot keep the page where it is while Retest types, so Retest did not type ${shown}.`,
+        details: { rule: 'R1', guard: 'unheld', inputSent: false },
+      }
+    case 'one-line': {
+      const value = arming.secret === undefined ? 'a line break' : `${shown}, which has a line break`
+      return {
+        class: 'unsupported',
+        message: `Could not fill ${field} with ${value}: it is ${refused.field}, which holds one line. Use a textarea for text with \\n or \\r.`,
+        details: { field: refused.field },
+      }
+    }
+    case 'not-a-field':
+      return {
+        class: 'unsupported',
+        message: `Could not fill ${field} with ${shown}: it is ${refused.field}, and fill types into a textarea, an input of type text, search, email, url, tel, password or number, or an element a person can type into.`,
+        details: { field: refused.field },
+      }
+    case 'read-only':
+      return { class: 'not_actionable', message: `Could not fill ${field} with ${shown}: it is read-only.`, details: { check: 'editable', inputSent: false } }
+    case 'unfocused':
+      return {
+        class: 'not_actionable',
+        message: `Could not fill ${field} with ${shown}: the keyboard focus moved to ${refused.focus} before Retest typed. Retest did not type ${shown}.`,
+        details: { check: 'focused', focus: refused.focus, inputSent: false },
+      }
+    default:
+      return armingFailure(refused, arming)
+  }
+}
+
+function recipeOf(arming: Arming): LocatorRecipe {
+  if (arming.recipe === undefined) throw new Error('Retest armed a secret fill without its field')
+  return arming.recipe
+}
+
+/**
+ * Waits while the main frame opens another document, within the fill's time, since a fill never types into a document
+ * about to be replaced; once the time is up, fails naming the address.
+ */
+async function whileOpening(session: PageSession, recipe: LocatorRecipe, call: Call): Promise<Failure | undefined> {
+  for (;;) {
+    const opening = session.navigation.opening()
+    if (opening === undefined) return undefined
+    if (call.deadline.reached) {
+      const parsed = URL.parse(opening)
+      const address = parsed === null ? opening : originAndPath(parsed)
+      const waitedMs = call.deadline.budgetMs
+      return {
+        class: 'not_actionable',
+        message: `Could not fill ${describeLocator(recipe)} within ${waitedMs} ms: the page was still opening ${address}, and Retest does not fill in a document about to be replaced.`,
+        details: { check: 'navigation', url: address, waitedMs },
+      }
+    }
+    call.signal?.throwIfAborted()
+    await call.pause(firstPauseMs)
+  }
+}
+
+type FieldState = 'ready' | 'hidden' | 'disabled' | 'read-only'
+
+const unreadyWords: Readonly<Record<Exclude<FieldState, 'ready'>, { readonly check: string; readonly reason: string }>> = {
+  hidden: { check: 'visible', reason: 'it is not visible' },
+  disabled: { check: 'enabled', reason: 'it is disabled' },
+  'read-only': { check: 'editable', reason: 'it is read-only' },
+}
+
+/**
+ * Waits until Playwright's own checks find the field visible, enabled and editable, within the fill's time, as
+ * Playwright's fill waits (V5); `insertText` itself waits for nothing. A field that is no field at all is left to the
+ * arming, which names what it is.
+ */
+async function awaitEditable(field: Locator, recipe: LocatorRecipe, call: Call): Promise<Failure | undefined> {
+  let last: Exclude<FieldState, 'ready'> | undefined
+  for (let attempt = 0; ; attempt += 1) {
+    call.signal?.throwIfAborted()
+    const finalLook = call.deadline.reached
+    let state: FieldState
+    try {
+      state = await fieldState(field, call)
+    } catch (error) {
+      // A look the time cut short at the end keeps what the looks before it saw.
+      if (error instanceof DeadlineReached && last !== undefined) return unready(recipe, last, call)
+      throw error
+    }
+    if (state === 'ready') return undefined
+    last = state
+    if (finalLook) return unready(recipe, state, call)
+    await call.pause(Math.min(firstPauseMs * 2 ** attempt, longestPauseMs))
+  }
+}
+
+function unready(recipe: LocatorRecipe, state: Exclude<FieldState, 'ready'>, call: Call): Failure {
+  const { check, reason } = unreadyWords[state]
+  const waitedMs = call.deadline.budgetMs
+  return { class: 'not_actionable', message: `Could not fill ${describeLocator(recipe)} within ${waitedMs} ms: ${reason}.`, details: { check, waitedMs, inputSent: false } }
+}
+
+async function fieldState(field: Locator, call: Call): Promise<FieldState> {
+  const timeout = call.deadline.commandTimeoutMs
+  if (!(await call.within(field.isVisible()))) return 'hidden'
+  if (!(await call.within(field.isEnabled({ timeout })))) return 'disabled'
+  try {
+    return (await call.within(field.isEditable({ timeout }))) ? 'ready' : 'read-only'
+  } catch (error) {
+    if (isNoField(error)) return 'ready'
+    throw error
+  }
+}
+
+// Playwright 1.65.1's words for an element that is not a field, which the arming refuses by name.
+function isNoField(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error)
+  return /Element is not an <input>, <textarea>/.test(message.split('\n')[0] ?? '')
 }

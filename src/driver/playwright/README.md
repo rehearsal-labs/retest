@@ -16,14 +16,15 @@ Eight lanes fill the driver at once. Each lane changes its own file and nothing 
 
 | File | Lane | What it answers |
 | --- | --- | --- |
-| `finders.ts` | B1 looks and finders | How a recipe's step becomes a Playwright finder (`stepFinder`), frames (`frameScope`), shadow roots, whole-text matching (R9), the looks: `observe`, `observePage`, `readLook`. Element identity (`readElements`, `dispatchTo`) is added to the page class once it is built. |
-| `actions.ts` | B2 actions | `click`, `fill` of plain text, and every other action: `tap`, `hover`, `press`, `select`, `check`, `uncheck`, `scroll`, `setInputFiles`, `dragTo`. The look for one match before an action (`awaitOneMatch`). |
+| `finders.ts`, `finders-*.ts` | B1 looks and finders | How a recipe's step becomes a Playwright finder (`stepFinder`), frames (`frameScope`, `enterFrames`), shadow roots, whole-text matching (R9), the looks: `observe`, `observePage`, `readLook`, the look engine (`finders-engine.ts`), the change count a look waits on (`waitAfter`), and element identity (`readElements`, `dispatchPinned`). |
+| `actions.ts` | B2 actions | `click`, `tap`, `hover`, `fill` of plain text, `check` and `uncheck`, the look for one match before an action (`awaitOneMatch`), and the hand-over every action shares (`deliver`). Beside it: `actions-keys.ts` (`press`, `select`), `actions-scroll.ts`, `actions-drag.ts`, `actions-files.ts` (`setInputFiles`), `actions-failures.ts` (the failures' words), and `actions-world.ts` (reads apart from the page's scripts). |
 | `page-events.ts` | B3 what the page opens | `armDialog`, `answerDialog`, `onUnwaitedDialog`, `armPopup`, `files` (file pickers and downloads), `setChooserFiles`, `close`, and the context's download setting (`eventContextOptions`). |
-| `network.ts` | B4 network and records | `addRoute`, `removeRoute`, `onRouteRefused`, `collectDiagnostics`, the proxy (`networkRefusal`). |
+| `network.ts` | B4 network and records | `addRoute`, `removeRoute`, `onRouteRefused`, `collectDiagnostics`, the proxy (`networkContextOptions`, `throughProxy`), and the page session's `madeUpDocument`, which lane B6 reads. Beside it: `network-routes.ts` (routes, and which documents a route served) and `network-records.ts` (the console and network records). |
 | `capture.ts` | B5 pictures and layout | `screenshot`, `takePicture`, `observeLayout`. Live frames (`frameSource`) are added to the page class once they are built. |
 | `secrets.ts` | B6 secrets | A `fill` that carries a secret or is bound to origins (`isSecretFill`, `fillSecret`). |
-| `runtime.ts` | B7 browsers and state | The launch and the close (`startBrowser`, `PlaywrightBrowser`), contexts and their refusals (`runtimeRefusal`), emulation, saved state (`captureState`), navigation and its reports (`NavigationTracker`, `goto`, `history`), the page's text for host checks (`readPage`), the page's loss (`PageLoss`), disposal (`disposePage`). |
-| `electron.ts` | B8 Electron | What an Electron target gets on this driver (`electronRefusal`). The browser pool asks this file. |
+| `guard.ts`, `guard-source.ts` | B6 secrets | The guard on input (R7) every lane that sends input calls: `guardedInput`, and the page source it runs. |
+| `runtime.ts` and `runtime-*.ts` | B7 browsers and state | The launch and the close (`startBrowser`, `PlaywrightBrowser`), contexts and their refusals (`runtimeRefusal`), navigation and its reports (`NavigationTracker`, `goto`, `history`), the page's loss (`PageLoss`), disposal (`disposePage`). `runtime-context.ts`: emulation, saved state and its capture (`contextOptionsFor`, `contextRefusal`, `captureState`). `runtime-page-text.ts`: the page's text for host checks (`readPage`). `runtime-output.ts`: the browser's own output in its log. |
+| `electron.ts`, `electron-*.ts` | B8 Electron | An Electron app on Playwright's Electron support (`launchElectron`), which the browser pool starts an Electron target with: the launch and what Retest adds to it (`electron-launch.ts`), each window as a page of this driver (`electron-page.ts`), and the windows record and the main process's windows (`electron-windows.ts`). |
 | `tree.ts` | D3 the door's look | The page as a short tree of roles and names, with no password field's value (`readTree`), which the session holder's look reads. |
 
 The foundation, and only the foundation, changes these files. A lane that needs one of them changed says so to the
@@ -32,14 +33,14 @@ orchestrator.
 | File | What it holds |
 | --- | --- |
 | `page.ts` | The thin page class. It routes every command and every member of the contract to the lane that owns it, and keeps what every command shares. |
-| `index.ts` | What the runner, the agent host and the tests import: `launchPlaywright`, `playwrightExecutable`, `PlaywrightBrowser`, `electronRefusal`. |
+| `index.ts` | What the runner, the agent host and the tests import: `launchPlaywright`, `playwrightExecutable`, `PlaywrightBrowser`, `launchElectron`. |
 | `library.ts` | The one door to the `playwright` library: its types, and `loadPlaywright`. |
 | `dom-names.ts` | Four empty DOM types Playwright's declarations name, since Retest compiles without the DOM library. |
 | `session.ts` | `PageSession`, what every lane is handed for one page, and `NavigationState`, how the main frame stands. |
 | `call.ts` | `Call`: one command's deadline, signal, token and how far its input got. |
 | `errors.ts` | How a Playwright error becomes a Retest failure. |
 | `locators.ts` | The entry point from a locator recipe to Playwright locators (`locate`). |
-| `input-state.ts` | How far input got when Playwright failed after the hand-over (R4), where probe A2's rule goes. |
+| `input-state.ts` | How far input got when Playwright failed after the hand-over (R4): probe A2's rule, read from Playwright's call log. Lane B2 owns it since probe A2 reported. |
 | `not-built.ts` | The failure for a member no lane has built yet. |
 
 ## What the foundation built
@@ -51,7 +52,8 @@ checks; the loss of a page or a browser.
 
 Everything else answers `unsupported`, with a sentence that names the member and says it is not built yet on the
 Playwright driver (`notBuilt`). A member the contract lets a driver leave out, and whose absence the runner reports by
-name, is left off the page class until its lane builds it: `frameSource`, `capture`, `readElements` and `dispatchTo`.
+name, is left off the page class until its lane builds it: `frameSource` and `capture`. Element identity, `readElements` and
+`dispatchTo`, is built (lane B1).
 
 ## Conventions
 
@@ -91,14 +93,31 @@ name and the words of release 1.65.1, and the unit tests in `tests/unit/driver-p
 then builds each step with `stepFinder` inside the elements the step before kept, and applies its pick: `first()`,
 `last()`, or `nth(n)`, counted from the end when negative. Names and text match whole and case-sensitive unless the
 recipe says `exact: false` (R9): `exact: true` is passed to Playwright. Under the `playwright` dialect, Playwright's own
-default holds. A pattern is passed as a `RegExp` with its flags.
+default holds. A pattern is passed as a `RegExp` with its flags. A frame on the recipe's path is its element's locator,
+built by the same rules, and Playwright's `contentFrame()`. Inside a pinned command (`dispatchPinned`), the locator an
+action hands Playwright keeps only the pinned node.
 
 ### A look
 
-A look reads the page in one call of `evaluateAll`, so the count, the text and the page's address come from the same
-moment, and its answer is checked against a schema. The function runs in the page's own world, where the page's
-scripts could change what Retest reads; the old Chromium driver reads in a world of its own. Probe A1 says where a look
-can run apart from the page on each engine. While the main frame is opening another document, nothing is read.
+A look reads the page through Retest's look engine (`finders-engine.ts`), a Playwright selector engine registered with
+`contentScript` as Playwright loads, so it runs in Playwright's own world, out of the page's reach on all three engines
+(probe A1). One look is one selector, which Playwright evaluates in one task of the page: the recipe's own finders, an
+engine part that notes each match, and, joined by `or()`, an engine part that reads every match, the page's address,
+title and change count, and answers as the text of an element it keeps out of the document. Retest reads that text with
+`textContent()`. Never read a look through `evaluate`, `evaluateAll` or `$$eval`: they run in the page's own world.
+While the main frame is opening another document, nothing is read, and a look a navigation began or ended during is
+read again. A frame on the path is checked one document at a time: one match, and a frame (`enterFrames`). The page's
+text for host checks is read in the same world by a finder of its own; see below.
+
+### The guard on input (R7)
+
+An init script puts the guard into every document and frame before the page's own scripts, and Retest reaches it only
+from Playwright's own world, through a finder registered with `contentScript: true` (`guard.ts`, probe A1). Typing that
+reaches a document nothing armed is stopped there, so every path that sends keys or text must call `guardedInput`, which
+arms the guard for the element, runs the Playwright call, and says what the guard stopped. The guard runs before
+Playwright's own check of where a press lands, which then sees nothing of a press the guard stopped and calls the click
+done; `guardedInput` tries such a press again while time is left, as Playwright would. The top of `guard.ts` says how to
+call it and what to do with its answer.
 
 ### What is kept shut (R1)
 
@@ -110,9 +129,178 @@ SIGTERM and SIGHUP are off, so Retest's run ends its browsers.
 ### The browser and its process
 
 The browser starts through Playwright's browser server on `127.0.0.1` at a path nobody can guess, and Retest connects
-to it from the same process. The server is the one public way to the browser's process, which Retest needs to own and
-end its process group, as the harness and the pool check. Playwright keeps the browser's own output to itself, so the
-browser's log holds Retest's own lines only.
+to it from the same process. The server is the one public way to the browser's process. Lane B7 measured on every
+system and engine whether `launch()`, over a pipe, would do as well
+(`tests/integration/driver-playwright-runtime-launch.test.ts`). A close, an exit without a close, and a kill of the
+process that started the browser do the same by either route: each ends the browser, except that Google Chrome on
+macOS outlives a killed owner by either. A browser that stops answering is ended by Playwright's own close only 30
+seconds later, and only the server's `kill()` and the process it hands over end it within the close's time. The process
+also carries the browser's own output, which the log keeps, redacted line by line (`runtime-output.ts`), and its id is
+the record's and the tests'. On Windows the runner is put in its job before the launch, so the browser is born there.
+Playwright's `logger` option is never set: on `launch()` it hears only Playwright's calls, and on `launchServer()` every
+protocol message, typed text included.
+
+### Firefox's own records (R1)
+
+Firefox starts with preferences that keep its history, its session store and the values of its fields out of its
+profile (`runtime-firefox.ts`), since Playwright's Firefox kept an address a page put a typed secret into, and lane B6's
+secret gate found it there. Chromium and WebKit keep neither.
+
+### The page's text for host checks
+
+`readPage` asks a finder registered with `contentScript: true`, which runs in Playwright's own world on all three
+engines (probe A1), whether the document has a body and whether its visible text holds each query. The page's scripts
+cannot change the answer, and only the answers and the title leave the page. A read that saw the main frame commit
+while it ran reads again, so every answer is of one document.
+
+## Actions
+
+The actions lane's own rules, beside the conventions above:
+
+- Retest reads what an action needs of the page through a selector engine Playwright runs in its own utility world
+  (`actions-world.ts`), registered when the library loads, before any page opens: Playwright gives a document only the
+  engines registered when it first queries it. Nothing of it runs in the page's own world.
+- Every click, tap, hover, fill, key and drag goes through lane B6's `guardedInput` (`guard.ts`), which also tries a
+  press another element took again. A drag's press must start on its source, and its release, or its HTML drop, must
+  land on its target. A wheel, a mouse moved to a point of the page and files go as they are: the guard takes none of
+  them. A select's choice reaches Retest from the guard at the select's own change, even when that change sends the
+  page on.
+- How far input got is read from Playwright's call log of the action (`input-state.ts`), pinned by
+  `tests/integration/driver-playwright-actions-input-signs.test.ts`. A key or a wheel sent through Playwright's keyboard
+  or mouse keeps no call log, so it counts as unknown once handed over.
+- The running action is stopped when the page crashes or closes, its context closes or its browser goes: on WebKit
+  Playwright otherwise waits out its whole time, or reports a hover or a tap as done (decision D47).
+- Never `locator.check()`, which clicks again when the page replaces the box, and never `trial: true` as a look, which
+  sends the real input (decision D47).
+- Firefox drops input that arrives while a page holds a synchronous request open, and Playwright reports the click as
+  done (decision D49). No rule of Retest's notices it; an app that does this loses the click on Firefox.
+- A drag is Retest's own steps with Playwright's mouse, not Playwright's `dragTo` (decision D110): Playwright's `hover`
+  over the source, with its own wait, then the press, the moves to the target's centre, one fresh read of the target, a
+  last move onto its centre when the page moved it, and the release (`actions-drag.ts`). Playwright's `dragTo` reads the
+  target once, before its moves, and releases where it stood, so a sortable list that moves the slot aside as the drag
+  begins would get no drop. One fresh read and no loop: a target that moves again after it gets the release where it
+  stood, and the guard stops that release. An HTML drag goes through Playwright's own handling of the mouse, as it does
+  in `dragTo`.
+- On Chromium, Playwright hears that the page began an HTML drag through a `dragstart` listener of its own, and throws
+  the drag away when it hears none. A page whose own listener stops every `dragstart` first therefore gets no drop, and
+  the drag fails by name: the guard heard the drag begin, and no drag event reached the target (decision D111). Retest
+  0.5.2 carried such a drag to its drop.
+
+### Network and records (lane B4)
+
+Routes are Playwright's `page.route`, with one matcher that asks Retest's own table, so Retest's pattern rules hold and
+the latest route answers first. A route answers the page and every frame in it, of its own site or another (C-040); a
+popup has routes of its own (C-042); a request a service worker answers, and a redirect's later hop, are never routed,
+as in Playwright. A refusal's name goes to Playwright as it is. Chromium has an error of its own for each name; Firefox
+fails five names as `NS_ERROR_FAILURE` and `addressunreachable` as `NS_ERROR_UNKNOWN_HOST`; WebKit fails every name as
+"Blocked by Web Inspector". The page's code reads each one as a failed request.
+
+`PageSession.madeUpDocument(frame)` says whether the document a frame shows now was served by a route. A document with no address of its own (`about:blank`, `srcdoc`) counts as made up when the document that
+wrote it does. Lane B6 refuses a secret in such a document (R1).
+
+The proxy is a context option: its server, and the bypass rules joined with commas. Playwright's loopback rule holds
+(C-080): a loopback address goes through the proxy unless the bypass rules name a loopback host. A proxy's user name
+and password are never passed, and a failure names the proxy by its address alone. A `goto` the proxy failed, rather
+than the site, is `setup_failed` naming the proxy (`throughProxy`), in each engine's own words. Two WebKit limits are
+refused by name (`networkRefusal`): on macOS WebKit puts a page's proxy in place only after its first requests have
+gone, so a proxy is refused there; on Windows WebKit keeps one proxy for the whole browser, so a page whose proxy differs
+from an open page's in the same browser is refused.
+
+The records come from the page's `console`, `pageerror`, `request`, `response`, `requestfinished` and `requestfailed`
+events, and on Chromium from the context's events of a service worker. A message's text is Playwright's preview of each
+argument, never `jsonValue()` or `getProperties()`; an object Chromium or WebKit shortened in its preview is `(cut)`, and
+Firefox writes an object as `JSHandle@object`. No header is read but the content type, no body, and no HAR. The scope
+each capture names is `playwrightScope` in `network-records.ts`.
+
+## Electron (lane B8)
+
+An Electron app runs on Playwright's Electron support, `_electron.launch` with the app's own binary (`launchElectron` in
+`electron.ts`). With `RETEST_DRIVER=playwright` the browser pool starts every Electron target with it, as it started
+them on Retest's own Chromium driver before.
+
+### What Retest adds to Playwright's launch
+
+Given a binary, Playwright adds none of these, so Retest does (`electron-launch.ts`):
+
+- **Its own environment.** This process's, with the variables the secrets and the AI judges read left out, and
+  `ELECTRON_RUN_AS_NODE`, Electron's five logging variables and `NODE_OPTIONS` too. Playwright would hand the app the
+  whole of `process.env`.
+- **A data folder.** A new one for each launch, removed once the app's processes are gone, or the `userDataDir` the
+  config names, which stays as the app left it.
+- **The sandbox on.** `chromiumSandbox: true`; Playwright turns Chromium's sandbox off on Linux unless asked.
+- **Chromium's fake keychain on macOS** (`--use-mock-keychain`), so the app's safe storage never reaches the login
+  keychain.
+- **Refusals before anything starts.** A binary whose files name no Electron release and which holds no Electron fuses
+  is not Electron. A build whose `EnableNodeCliInspectArguments` fuse is off cannot be launched this way, since
+  Playwright drives the app through its Node inspector, which that fuse closes. Each is refused by name, at once.
+- **A hold on the app's start.** Retest writes a small file of its own, in a folder only this user can open, and loads
+  it into the app's main process before the app's code (`-r`). It keeps the app from its `ready` until Retest listens to
+  its windows and has put lane B6's guard into the app's context, then Retest lets it go. So every window's first
+  document has the guard and is heard from its start: a dialog it shows as it loads is answered and told, and what the
+  app prints once it is ready reaches its log. It is modelled on the loader Playwright uses for its own Electron build,
+  which Playwright releases before Retest could listen; Retest's changes no switch of the app's Chromium and takes
+  Retest's own arguments out of the app's `process.argv`.
+- **Signals stay Retest's.** Playwright adds handlers for Ctrl-C, SIGTERM and SIGHUP for an Electron app whatever it is
+  asked, and its Ctrl-C handler ends the whole process with code 130. Retest takes the ones it added away after the
+  launch.
+- **The app's output** goes through the run's redactor into the app's log, from the moment the launch returns. What the
+  app printed before, while Playwright started it, Playwright keeps to itself; the log says so on its first line.
+
+### The two ports, and who can reach them
+
+Playwright starts the app with `--inspect=0` and `--remote-debugging-port=0`, so the app listens on two TCP ports where
+Retest's own driver used a private pipe. Measured by `tests/integration/driver-playwright-electron.test.ts` on macOS
+and Windows (Linux has no Electron run yet):
+
+- Both listen on `127.0.0.1` only, and neither answers on the machine's network address. Both close with the app.
+- **The Node inspector of the app's main process.** A program that knows its address can run any code in the main
+  process, with the app's rights. Retest adds `--inspect-publish-uid=stderr`: the address, which holds a random id, is
+  printed on the app's stderr, which only Retest's process reads, and the inspector's own lists answer 404. A program
+  without the address is refused, and on macOS another user of the machine got no address either.
+- **Chromium's debugging port.** It answers any program on the machine while the app runs, another user included
+  (measured as `nobody` on macOS), and its lists give the address of every window. Through it a program can read and
+  drive every window: what a page shows, what a test typed into a field, the app's storage. Nothing on Playwright's
+  launcher closes it: Playwright needs the port, and Retest found no switch of Chromium's that hides its lists. This is the weakening
+  the move to Playwright brings, against today's pipe.
+
+### Windows
+
+Each window is a page of this driver (`ElectronWindowPage`, `electron-page.ts`, a `PlaywrightPage`), so every look,
+action, dialog, file picker, download and record a page lane builds works in it. The app's first window is the test's
+page, given once; disposing it quits the app. `page.popup()` on a window takes the next window that belongs to it: one
+its document opens, judged by R8's window rule as a browser's popup is, or one the app's main process makes. Playwright
+tells of a window only once it has set it up, which can be after the next action began, so a main-process window is
+placed in time by the number Electron gives each window it makes (`electron-windows.ts`): it goes to a wait only when
+it was made after the first action since the wait began. A window made earlier, or on a timer while the test did
+nothing, stays the app's, unreachable, as today. Several windows of an app may wait at once.
+
+`goto` opens an address in a window, as on a browser's page (C-090); R1's origin rule, held in the runner, still decides
+where a secret is typed. Frames, made-up responses, console and network records and the recorder are the page lanes';
+they reach Electron windows as those lanes build them.
+
+### What stays out of a test's reach
+
+`electronApplication.evaluate`, `evaluateHandle`, `browserWindow` and `process`, and the app's native dialogs and
+menus: the runtime holds the `ElectronApplication`, and no member of the contract reaches it. Raw Playwright access stays
+refused for Electron this round. Retest itself reads, in the main process, its process id, its Electron and Chromium
+releases and user agent, the number of its newest window and of a window, and whether a window is in the default
+session; and it lets the app go from its hold. Nothing it runs there acts on the app.
+
+### Sign-in state, downloads, closing, records
+
+- A saved state is read from the app's default session by lane B7's `captureState`, as from a browser's context, and
+  restored with `context.setStorageState()` where Playwright can; where it cannot, the page refuses it by name. The
+  runner still refuses a setup on an Electron app before it runs, which phase D changes (C-096).
+- Downloads are Playwright's (`acceptDownloads`): lane B3 saves each into the session's folder. A first window in a
+  session of its own, as a partition makes, refuses a wait for one by name, as today. Before a page names a folder, or
+  with none, a download lands in Playwright's own temporary folder of the launch, which Playwright removes as the app
+  quits; Retest's own driver refused it.
+- Closing is Playwright's `close()`, which asks the main process to quit, within Retest's close grace; then whatever is
+  left of the app is ended: its process group on macOS and Linux, and on Windows, where Playwright starts the app
+  through a shell, the shell's whole tree and the main process. Retest's data folder goes once they have.
+- `windows.json` records every window Playwright told of, with its opener, when it opened and closed, and the page of a
+  test it became; `browser.started` records the Electron and Chromium releases and the user agent the main process
+  gives, and the main process's id (on Windows not the shell's).
 
 ## Running it
 

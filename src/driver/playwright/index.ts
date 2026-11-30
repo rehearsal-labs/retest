@@ -1,14 +1,16 @@
 import type { WebEngine, WebRuntime } from '../../browser/contract.ts'
 import type { PlaywrightLaunch } from '../choice.ts'
+import { registerMeasureEngine } from './capture-measure.ts'
 import { loadPlaywright } from './library.ts'
 import { pageOpener } from './page.ts'
+import { registerFilesFinder } from './page-events-files.ts'
 import { startBrowser } from './runtime.ts'
 
 // The Playwright driver as the runner, the agent host and the tests start it. Nothing else of the folder is imported
-// from outside it, except the Electron lane's refusal, which the browser pool asks for an Electron target.
+// from outside it, except the Electron lane's launcher, which the browser pool starts an Electron target with.
 
 export { PlaywrightBrowser } from './runtime.ts'
-export { electronRefusal } from './electron.ts'
+export { launchElectron } from './electron.ts'
 
 /**
  * Starts a browser of `options.engine` on the Playwright driver within `timeoutMs`, whose every page opens in a browser
@@ -16,7 +18,11 @@ export { electronRefusal } from './electron.ts'
  *
  * @example const browser = await launchPlaywright({ engine: 'firefox', headless: true, logFile: 'logs/browser.log' }, 30_000)
  */
-export function launchPlaywright(options: PlaywrightLaunch, timeoutMs: number): Promise<WebRuntime> {
+export async function launchPlaywright(options: PlaywrightLaunch, timeoutMs: number): Promise<WebRuntime> {
+  // Lane B3: Retest's finder of a file input's files is in every document of every page, so it is registered first.
+  await registerFilesFinder()
+  // Lane B5's layout measure, for the same reason.
+  await registerMeasureEngine()
   return startBrowser(options, timeoutMs, pageOpener)
 }
 

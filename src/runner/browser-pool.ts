@@ -97,9 +97,8 @@ export type BrowserPoolOptions = {
   redactStream?: () => OutputRedactor
   /**
    * Which driver runs the web targets, as RETEST_DRIVER chose it for a run on Retest's own launchers. Absent, or Retest's
-   * own, every target runs as it always has. Playwright's moves every browser target onto the Playwright driver, and an
-   * Electron target fails its setup by name until Electron runs there. A value that names no driver refuses every web
-   * target by name.
+   * own, every target runs as it always has. Playwright's moves every browser target onto the Playwright driver, and
+   * every Electron target onto its Electron launcher. A value that names no driver refuses every web target by name.
    */
   webDriver?: WebDriverChoice
   /** Starts a browser on the Playwright driver: the driver's own when absent; tests pass a fake. */
@@ -413,11 +412,11 @@ export class BrowserPool {
 
   // With RETEST_DRIVER=playwright every browser target runs on the Playwright driver: a Chromium target the program
   // Retest's own driver would start, found the same way, and a Firefox or WebKit target the program its config names,
-  // or Playwright's own build of the engine. An Electron target is refused by name until Electron runs there. The driver
-  // loads only for a run that uses it.
+  // or Playwright's own build of the engine. An Electron target is launched as before, on the driver's Electron launcher
+  // (`#electronLauncher`). The driver loads only for a run that uses it.
   async #planPlaywright(app: LoadedApp, driver: Extract<WebTargetDriver, { ok: true }>, instance: number): Promise<LaunchPlan> {
+    if (driver.driver === 'electron') return { ok: true, kind: 'electron', target: driver.target }
     const playwright = await import('../driver/playwright/index.ts')
-    if (driver.driver === 'electron') return { ok: false, failure: playwright.electronRefusal(app.name, driver.target.name) }
     const engine = engineOf(driver.target)
     const headless = this.#options.headless && driver.target.headless
     let executablePath: string | undefined
@@ -558,7 +557,7 @@ export class BrowserPool {
     const named = userDataDir === undefined ? {} : { userDataDir }
     const windowsFile = join(launchFolder(logFile, app.name, target.name, launch), 'windows.json')
     const options = { executablePath, appPath, args, ...named, windowsFile, logFile, app: app.name, target: target.name, launch, ...hidden, ...redacting, ...streaming }
-    const launching = (this.#options.launchElectron ?? launchElectron)(options, setup)
+    const launching = (await this.#electronLauncher())(options, setup)
     this.#trackOutput(launching)
     const launched = await bounded(launching, timerMs(setup + abortGraceMs), this.#options.stopped)
     if (launched.status !== 'done') {
@@ -584,6 +583,15 @@ export class BrowserPool {
     this.#apps.add(started)
     this.#announceApp(app, target, started, launch)
     return { ok: true, value: started }
+  }
+
+  // An Electron app's launcher: the caller's; the Playwright driver's when RETEST_DRIVER=playwright chose that driver, which
+  // loads only then; or Retest's own.
+  async #electronLauncher(): Promise<LaunchElectron> {
+    if (this.#options.launchElectron !== undefined) return this.#options.launchElectron
+    const chosen = this.#options.webDriver
+    if (chosen?.ok === true && chosen.driver === 'playwright') return (await import('../driver/playwright/index.ts')).launchElectron
+    return launchElectron
   }
 
   // A launch's turn at the data folder the config named, after every launch before it on the folder has gone; a

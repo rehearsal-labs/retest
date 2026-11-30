@@ -50,6 +50,7 @@ import { defaultDiagnosticsPolicy, recordedPolicy, resolveDiagnostics, withDiagn
 import { notRunRecords, RunEvaluations, withEvaluationFailures } from '../evaluation/run-evaluations.ts'
 import { microsecondsSince } from '../media/capture.ts'
 import { defaultAppPixelRules, PixelCapturePolicy } from '../media/policy.ts'
+import { discoverPlaywrightMedia, runRecorder, startPlaywrightMedia } from '../media/playwright-media.ts'
 import { elapsedMs, monotonicClock } from '../protocol/deadline.ts'
 import { retestEventSchema } from '../protocol/events.ts'
 import { formatSessionId } from '../protocol/evidence.ts'
@@ -485,10 +486,14 @@ export class RunSession {
     this.#recordsApps = appNames.some((app) => recordsApp(this.#recording, app, pixels))
     this.#clockUs = microsecondsSince(this.#start)
     this.#policy = this.#recordsApps || pixels.size > 0 || declared.size > 0 ? new PixelCapturePolicy({ rules: (app) => pixels.get(this.#popupRoots.get(app) ?? app) ?? defaultAppPixelRules, clock: this.#clockUs, record: (record) => this.#policyRecord(record) }) : undefined
+    // On the Playwright driver a run records in its own process over Playwright's ffmpeg, unless it records a native app;
+    // Retest's own drivers keep retest-media.
+    const recordedTargets = apps.kind === 'config' ? [...apps.config.apps].filter(([app]) => recordsApp(this.#recording, app, pixels)).flatMap(([, loaded]) => [...loaded.targets.values()]) : []
+    const playwrightMedia = runRecorder({ driver: webDriver?.ok === true ? webDriver.driver : undefined, targets: recordedTargets }) === 'playwright'
     this.#media = this.#recordsApps
       ? new RunMedia({
-          location: startMedia !== undefined && discoverMedia === undefined && options.media !== undefined ? options.media : signal => (discoverMedia ?? discoverMediaLocation)(options.media, process.env, timeouts.setup, signal),
-          start: startMedia ?? startMediaProcess,
+          location: startMedia !== undefined && discoverMedia === undefined && options.media !== undefined ? options.media : signal => (discoverMedia ?? (playwrightMedia ? discoverPlaywrightMedia : discoverMediaLocation))(options.media, process.env, timeouts.setup, signal),
+          start: startMedia ?? (playwrightMedia ? startPlaywrightMedia : startMediaProcess),
           env: withoutVariables(process.env, this.#hiddenVariables),
           signal: options.signal,
           emit: (body) => void this.#events.emit(body),

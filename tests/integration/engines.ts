@@ -1,12 +1,14 @@
 import type { TestContext } from 'node:test'
 import type { OutgoingMessage, Transport } from '../../src/browser/cdp/transport.ts'
 import type { LaunchOptions, OwnedBrowser } from '../../src/browser/contract.ts'
+import type { ElectronLaunchOptions, ElectronRuntime } from '../../src/browser/electron.ts'
 import assert from 'node:assert/strict'
 import { existsSync, readdirSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { isRecord } from '../../src/browser/cdp/message.ts'
+import { launchElectron } from '../../src/browser/electron.ts'
 import { PipeTransport } from '../../src/browser/cdp/transport.ts'
 import { signalGroup } from '../../src/browser/chromium-process.ts'
 import { firefoxPlatformProblem } from '../../src/browser/firefox/executable.ts'
@@ -17,7 +19,7 @@ import { launchBrowser } from '../../src/browser/launch.ts'
 import { launchWebKit } from '../../src/browser/webkit/browser.ts'
 import { webKitPin } from '../../src/browser/webkit/build.ts'
 import { webDriverChoice } from '../../src/driver/choice.ts'
-import { launchPlaywright } from '../../src/driver/playwright/index.ts'
+import { launchElectron as launchElectronOnPlaywright, launchPlaywright } from '../../src/driver/playwright/index.ts'
 import { endGroup } from '../../src/driver/playwright/runtime.ts'
 import { errorCode } from '../../src/shared/error-code.ts'
 import { browserPath } from '../support/test-browser.ts'
@@ -175,6 +177,16 @@ export function drivenByPlaywright(): boolean {
   const choice = webDriverChoice(process.env)
   if (!choice.ok) throw new Error(choice.message)
   return choice.driver === 'playwright'
+}
+
+/**
+ * Launches an Electron app on the driver the tests run, as a run's browser pool does: Retest's own Chromium driver over
+ * its debugging pipe, or, with RETEST_DRIVER=playwright, the Playwright driver's Electron launcher.
+ *
+ * @example const app = await launchTestElectron({ executablePath, appPath, args: [], windowsFile, logFile, app: 'desk', target: 'electron', launch: 1 }, 30_000)
+ */
+export function launchTestElectron(options: ElectronLaunchOptions, timeoutMs: number = 30_000): Promise<ElectronRuntime> {
+  return drivenByPlaywright() ? launchElectronOnPlaywright(options, timeoutMs) : launchElectron(options, timeoutMs)
 }
 
 /**

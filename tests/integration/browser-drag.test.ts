@@ -10,10 +10,9 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { DRAG_PAGE } from '../../fixtures/task-app/drag-page.ts'
-import { launchElectron } from '../../src/browser/electron.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { assertOk, byTestId, byText, click, failureOf, goto, launch, observe, observeUntil, openApp, openPage, scratchFolder, sharedBrowser } from './browser-harness.ts'
-import { engineAbsence } from './engines.ts'
+import { drivenByPlaywright, engineAbsence, launchTestElectron } from './engines.ts'
 
 // Drag and drop on Chrome, driven at the driver: an HTML drag the page begins is carried by the browser's drag events
 // to the page's drop handler, with its data; a list that follows the mouse itself hears every step; a covered target
@@ -115,9 +114,12 @@ test('two matches fail at once as ambiguous, naming the locator, and steps out o
 test('a target that leaves the page during an HTML drag gets no drop: Retest cancels the drag and says so', async (t) => {
   const { page } = await dragPage(t)
   const failure = failureOf(await drag(page, byTestId('vanish-card'), byTestId('vanishing-zone')))
+  // On the Playwright driver the browser carries the drag to where the zone stood, where nothing takes a drop, and the
+  // guard hears that no drag event reached the zone: the drag ends with nothing dropped, and Retest cancels nothing.
+  const ended = drivenByPlaywright() ? ', so the drag ended with nothing dropped.' : '. Retest cancelled the drag, so nothing was dropped.'
   assert.deepEqual(failure, {
     class: 'not_actionable',
-    message: "Could not drag getByTestId('vanish-card') to getByTestId('vanishing-zone'): getByTestId('vanishing-zone') left the page while Retest dragged. Retest cancelled the drag, so nothing was dropped.",
+    message: `Could not drag getByTestId('vanish-card') to getByTestId('vanishing-zone'): getByTestId('vanishing-zone') left the page while Retest dragged${ended}`,
     details: { element: 'target', check: 'attached', through: 'drag-events', inputSent: true },
   })
   // The page heard the drag end at its source with no drop.
@@ -127,6 +129,17 @@ test('a target that leaves the page during an HTML drag gets no drop: Retest can
 test('a target that leaves the page during a drag by the handle: Retest releases where the moves ended, and says so', async (t) => {
   const { page } = await dragPage(t)
   const failure = failureOf(await drag(page, byTestId('vanish-handle'), byTestId('vanishing-slot')))
+  if (drivenByPlaywright()) {
+    // On the Playwright driver the guard stops the release where the slot stood, as one another element would take:
+    // the page heard no release at all, so it sorted nothing.
+    assert.deepEqual(failure, {
+      class: 'not_actionable',
+      message: "Could not drag getByTestId('vanish-handle') to getByTestId('vanishing-slot'): getByTestId('vanishing-slot') left the page while Retest dragged. Retest stopped the release before the page received it, so nothing was dropped.",
+      details: { element: 'target', check: 'attached', through: 'mouse', inputSent: true },
+    })
+    assert.equal(await textOf(page, 'order'), 'Unsorted')
+    return
+  }
   assert.equal(failure.class, 'not_actionable')
   assert.match(failure.message, /^Could not drag getByTestId\('vanish-handle'\) to getByTestId\('vanishing-slot'\): getByTestId\('vanishing-slot'\) left the page while Retest dragged\. Retest released the mouse where the moves ended, at \(\d+, \d+\), and the page may have taken that as a drop\.$/)
   assert.deepEqual(failure.details, { element: 'target', check: 'attached', through: 'mouse', inputSent: true })
@@ -149,6 +162,16 @@ test('Firefox and WebKit refuse dragTo by name, and send nothing', async (t) => 
         if (previous === undefined) delete process.env['RETEST_TEST_ENGINE']
         else process.env['RETEST_TEST_ENGINE'] = previous
       })
+      if (drivenByPlaywright()) {
+        // C-027: the Playwright driver drags on Firefox and WebKit too, an HTML drag carried to the drop by its events.
+        const app = await openApp(t)
+        const page = await openPage(t, owned, app.url)
+        assertOk(await goto(page, '/drag'))
+        const carried = await drag(page, byText('Write release notes'), byTestId('done-column'))
+        assert.equal(carried.ok && carried.kind === 'dragTo' ? carried.through : carried, 'drag-events')
+        await observeUntil(page, 'board-status', (seen) => seen.text === 'saved notes in done 201')
+        return
+      }
       const page = await openPage(t, owned)
       assert.deepEqual(failureOf(await drag(page, byTestId('card-notes'), byTestId('done-column'), { timeoutMs: 1000 })), {
         class: 'unsupported',
@@ -162,11 +185,22 @@ test('Firefox and WebKit refuse dragTo by name, and send nothing', async (t) => 
 test('a cover the mouse brings up over the source takes the press: Retest stops the press and its release, and fails not_actionable', async (t) => {
   const { page } = await dragPage(t)
   const failure = failureOf(await drag(page, byTestId('shy-handle'), byTestId('slot-2')))
-  assert.deepEqual(failure, {
-    class: 'not_actionable',
-    message: `Could not drag getByTestId('shy-handle') to getByTestId('slot-2'): another element, <div class="overlay" data-testid="shy-cover">, was on top of getByTestId('shy-handle') when Retest pressed. Retest stopped the press and its release before the page received them.`,
-    details: { check: 'hit-target', interceptedBy: '<div class="overlay" data-testid="shy-cover">', event: 'pointerdown' },
-  })
+  const cover = '<div class="overlay" data-testid="shy-cover">'
+  if (drivenByPlaywright()) {
+    // On the Playwright driver the guard stops any press the cover takes, and Playwright's own wait finds the cover over
+    // the handle until the time runs out: nothing reached the page.
+    assert.deepEqual(failure, {
+      class: 'not_actionable',
+      message: `Could not drag getByTestId('shy-handle') to getByTestId('slot-2') within ${defaultTimeouts.action} ms: another element, ${cover}, covers the centre of getByTestId('shy-handle').`,
+      details: { element: 'source', check: 'hit-target', covering: cover, waitedMs: defaultTimeouts.action },
+    })
+  } else {
+    assert.deepEqual(failure, {
+      class: 'not_actionable',
+      message: `Could not drag getByTestId('shy-handle') to getByTestId('slot-2'): another element, ${cover}, was on top of getByTestId('shy-handle') when Retest pressed. Retest stopped the press and its release before the page received them.`,
+      details: { check: 'hit-target', interceptedBy: cover, event: 'pointerdown' },
+    })
+  }
   assert.equal(await textOf(page, 'cover-status'), 'Untouched', 'the cover heard no press, release or click')
   assert.equal(await textOf(page, 'presses'), '0')
   // The button was let go of, so the next drag starts as any other.
@@ -206,7 +240,7 @@ test("an Electron window another window covers takes an HTML drag with its data 
   writeFileSync(join(appPath, 'package.json'), JSON.stringify({ name: 'retest-drag-electron', private: true, main: 'main.mjs' }))
   writeFileSync(join(appPath, 'main.mjs'), ELECTRON_DRAG_MAIN)
   writeFileSync(join(appPath, 'index.html'), DRAG_PAGE)
-  const electron = await launchElectron({ executablePath: electronBinary, appPath, args: [], windowsFile: join(folder, 'windows.json'), logFile: join(folder, 'electron.log'), app: 'desk', target: 'electron', launch: 1 })
+  const electron = await launchTestElectron({ executablePath: electronBinary, appPath, args: [], windowsFile: join(folder, 'windows.json'), logFile: join(folder, 'electron.log'), app: 'desk', target: 'electron', launch: 1 })
   t.after(() => electron.close(defaultTimeouts.cleanup))
   const page = await electron.newPage({}, defaultTimeouts.setup)
   await observeUntil(page, { by: 'css', selector: 'body[data-covered="yes"]' }, (observation) => observation.count === 1, 10_000)
@@ -233,9 +267,12 @@ test('a target the page moves aside during the drag gets the drop where it stand
 test('a cover the page shows over the target once the drag begins gets no drop: Retest cancels the drag, names the cover, and the page takes input again', async (t) => {
   const { page } = await dragPage(t)
   const failure = failureOf(await drag(page, byTestId('cover-card'), byTestId('covered-zone')))
+  // On the Playwright driver the browser carries the drag onto the cover, which takes no drop, and the guard hears that
+  // no drag event reached the zone: the drag ends with nothing dropped, and Retest cancels nothing.
+  const ended = drivenByPlaywright() ? ', so the drag ended with nothing dropped.' : '. Retest cancelled the drag, so nothing was dropped.'
   assert.deepEqual(failure, {
     class: 'not_actionable',
-    message: `Could not drag getByTestId('cover-card') to getByTestId('covered-zone'): another element, <div class="overlay" data-testid="drop-cover">, covered the centre of getByTestId('covered-zone') when Retest was to drop. Retest cancelled the drag, so nothing was dropped.`,
+    message: `Could not drag getByTestId('cover-card') to getByTestId('covered-zone'): another element, <div class="overlay" data-testid="drop-cover">, covered the centre of getByTestId('covered-zone') when Retest was to drop${ended}`,
     details: { element: 'target', check: 'hit-target', covering: '<div class="overlay" data-testid="drop-cover">', through: 'drag-events', inputSent: true },
   })
   await observeUntil(page, 'cover-ended', (seen) => seen.text === 'ended none')
@@ -248,6 +285,20 @@ test('a page that stops every dragstart from going further still has its HTML dr
   const { page } = await dragPage(t)
   assertOk(await goto(page, '/drag/stopped'))
   const result = await drag(page, byTestId('stopped-card'), byTestId('stopped-zone'))
+  if (drivenByPlaywright()) {
+    // Retest 0.5.2 passed this case. On the Playwright driver, Playwright hears that Chromium began an HTML drag through a
+    // dragstart listener of its own, which this page's listener stops first, so Playwright never drops. Decision D111
+    // keeps it a named failure in 0.6.0: the guard heard the drag begin, and the drag fails, saying no drag event
+    // reached the zone. Nothing was dropped. Chromium still holds the drag Playwright let go of, so this page takes no
+    // mouse input after it; only a cancel sent as Chromium's own drag event would end it, which D111 leaves out.
+    assert.deepEqual(failureOf(result), {
+      class: 'not_actionable',
+      message: "Could not drag getByTestId('stopped-card') to getByTestId('stopped-zone'): the page began an HTML drag, and no drag event reached getByTestId('stopped-zone'), so nothing was dropped.",
+      details: { element: 'target', check: 'drop', through: 'drag-events', inputSent: true },
+    })
+    assert.equal(await textOf(page, 'stopped-status'), 'Nothing dropped')
+    return
+  }
   assert.equal(result.ok && result.kind === 'dragTo' ? result.through : result, 'drag-events')
   assert.equal(await textOf(page, 'stopped-status'), 'dropped')
   assertOk(await click(page, 'after'))
