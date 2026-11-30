@@ -493,7 +493,8 @@ export class RunSession {
     this.#diagnostics = diagnostics.ok ? diagnostics.policy : defaultDiagnosticsPolicy
     if (!diagnostics.ok) this.#hostProblems.push(diagnostics.failure)
     // Recording is off unless asked. Secret entry still needs the pixel policy for screenshot checks, even when no
-    // app records or states pixel rules. A run that records nothing starts no media process and writes no evidence status.
+    // app records or states pixel rules, and so does an inbox, whose code is typed as a secret is (C-162). A run that
+    // records nothing starts no media process and writes no evidence status.
     const pixels = apps.kind === 'config' ? (apps.config.pixels ?? new Map<string, AppPixelRules>()) : new Map<string, AppPixelRules>()
     const recording = resolveRecording(options.recording, apps.kind === 'config' ? apps.config.recording : undefined, appNames, pixels)
     if (!recording.ok) this.#hostProblems.push(recording.failure)
@@ -501,7 +502,8 @@ export class RunSession {
     this.#recording = recording.ok ? recording.settings : defaultRecordingSettings
     this.#recordsApps = appNames.some((app) => recordsApp(this.#recording, app, pixels))
     this.#clockUs = microsecondsSince(this.#start)
-    this.#policy = this.#recordsApps || pixels.size > 0 || declared.size > 0 ? new PixelCapturePolicy({ rules: (app) => pixels.get(this.#popupRoots.get(app) ?? app) ?? defaultAppPixelRules, clock: this.#clockUs, record: (record) => this.#policyRecord(record) }) : undefined
+    const inboxes = apps.kind === 'config' ? (apps.config.inboxes?.size ?? 0) : 0
+    this.#policy = this.#recordsApps || pixels.size > 0 || declared.size > 0 || inboxes > 0 ? new PixelCapturePolicy({ rules: (app) => pixels.get(this.#popupRoots.get(app) ?? app) ?? defaultAppPixelRules, clock: this.#clockUs, record: (record) => this.#policyRecord(record) }) : undefined
     // On the Playwright driver a run records in its own process over Playwright's ffmpeg, unless it records a native app;
     // Retest's own drivers keep retest-media.
     const recordedTargets = apps.kind === 'config' ? [...apps.config.apps].filter(([app]) => recordsApp(this.#recording, app, pixels)).flatMap(([, loaded]) => [...loaded.targets.values()]) : []
