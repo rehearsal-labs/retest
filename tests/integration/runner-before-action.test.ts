@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { EDIT_HEADING } from '../../fixtures/task-app/leaving-page.ts'
 import { assertOk, byTestId, click, failureOf, goto, launch, observe, openApp, openPage, servePages } from './browser-harness.ts'
-import { configSource, eventsOf, hostScript, runHost, runProject, testNamed, writeProject } from './cli-harness.ts'
+import { configSource, eventsOf, hostScript, runCli, runHost, runProject, testNamed, writeProject } from './cli-harness.ts'
 import { drivenByPlaywright, engineUnderTest } from './engines.ts'
 
 // Lane C2: the rules the runner judges before and after an action, through whole runs on the engine under test. On the
@@ -250,6 +250,8 @@ test(`the guard's facts reach the step and both reports, on ${engine.label}`, as
 
   const said = "fill getByTestId('field') went unguarded: Retest's guard on input was not in place in the page"
   assert.ok(run.stdout.includes(said), `the human report says the fill went unguarded:\n${run.stdout}`)
+  const report = await runCli(t, ['report', run.output])
+  assert.equal(report.exit.code, 0, report.stderr)
   const html = await readFile(join(run.output, 'report.html'), 'utf8')
   assert.ok(html.includes('went unguarded: Retest&#39;s guard on input was not in place in the page'), 'the HTML report says the fill went unguarded')
   assert.match(html, /the guard stopped \d+ input events? the page never heard/, 'the HTML report says what the guard stopped')
