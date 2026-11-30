@@ -6,7 +6,8 @@ import { keepBrowserOutput, outputLineLimit } from '../../src/driver/playwright/
 
 // The browser's own output on the Playwright driver reaches its log a whole line at a time, through the run's
 // redactor, so a secret the pipe splits between two reads is still redacted, and a line too long to keep whole is left
-// out rather than cut where a secret could be split.
+// out rather than cut where a secret could be split. Every address in a line is kept as the console and network
+// records keep one.
 
 const secret = 'CANARY-93f1-password'
 const redact = (text: string): string => text.replaceAll(secret, '{{password}}')
@@ -46,4 +47,22 @@ test('without a redactor each line is written as the browser printed it', async 
   stream.end('one\ntwo')
   await once(stream, 'end')
   assert.deepEqual(lines, ['one', 'two'])
+})
+
+// Firefox writes a page's uncaught error with the script's whole address (lane B9's probe on Playwright's Firefox 1572).
+const firefoxError = 'JavaScript error: http://ada:pw@127.0.0.1:39205/thrower.js?token=opaque-query-token-5309#top, line 1: Error: thrown'
+
+test('an address in a line keeps its origin and path, as the records keep it: no credentials, query or fragment', async () => {
+  assert.deepEqual(await written([`${firefoxError}\n`]), ['JavaScript error: http://127.0.0.1:39205/thrower.js?…#…, line 1: Error: thrown'])
+})
+
+test('an address is kept as the records keep it without a redactor too, and a secret in its path stays a placeholder', async () => {
+  const stream = new PassThrough()
+  const lines: string[] = []
+  keepBrowserOutput([stream], (line) => lines.push(line), undefined)
+  stream.end(`${firefoxError}\n`)
+  await once(stream, 'end')
+  assert.deepEqual(lines, ['JavaScript error: http://127.0.0.1:39205/thrower.js?…#…, line 1: Error: thrown'])
+  const signed = await written([`JavaScript error: http://127.0.0.1:39205/signed/${secret}?next=1, line 9: Error: x\n`])
+  assert.deepEqual(signed, ['JavaScript error: http://127.0.0.1:39205/signed/{{password}}?…, line 9: Error: x'])
 })
