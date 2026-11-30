@@ -1,19 +1,24 @@
 import type { LocatorRecipe } from '../../src/protocol/locator.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
+import { retestChromiumCapabilities } from '../../src/browser/capabilities.ts'
+import { declareDriver } from '../../src/driver/capabilities.ts'
 import { Redactor } from '../../src/runner/redactor.ts'
 import { scriptedTest } from '../support/scripted-process.ts'
 
-// The runner's part of phase D's finders (lane D1): a page whose driver does not declare every locator form is never
-// sent one, for an action or a look, and the text the new forms match is read by the guard that keeps a secret's value
-// from reaching the page (R1).
+// The runner's part of phase D's finders (lane D1): a page whose driver did not declare `locatorForms` is never sent a
+// locator that uses one of its forms, for an action or a look, and is refused with the one error (lane C1); and the text
+// the new forms match is read by the guard that keeps a secret's value from reaching the page (R1).
+
+// A fake page whose driver declares what Retest's own Chromium driver does, and every locator form.
+const finds = { capabilities: declareDriver({ driver: 'playwright', drives: 'chromium', who: 'The fake browser' }, [...retestChromiumCapabilities.capabilities, 'locatorForms']) }
 
 const listitem = { by: 'role', role: 'listitem' } as const
 const newer: [string, LocatorRecipe][] = [
   ['XPath', { by: 'xpath', selector: '//li' }],
   ['getByAltText()', { by: 'altText', text: 'Logo' }],
   ['getByTitle()', { by: 'title', text: 'Close' }],
-  ['getByRole() with level', { by: 'role', role: 'heading', level: 2 }],
+  ["getByRole()'s level", { by: 'role', role: 'heading', level: 2 }],
   ['filter()', { by: 'filter', hasText: 'Milk', within: [listitem] }],
   ['and()', { by: 'and', locator: [{ by: 'title', text: 'Join' }], within: [{ by: 'role', role: 'button' }] }],
   ['or()', { by: 'or', locator: [{ by: 'text', text: 'Empty' }], within: [{ by: 'role', role: 'button' }] }],
@@ -31,16 +36,16 @@ describe("a locator form Retest's own drivers do not find", () => {
       for (const answer of [look, click]) {
         assert.ok(!answer.ok, member)
         assert.equal(answer.failure.class, 'unsupported', member)
-        assert.match(answer.failure.message, new RegExp(`^${member.replace(/[()]/g, '\\$&')} needs the Playwright driver, and Retest's own drivers do not have it, so Retest sent nothing for `))
-        assert.deepEqual(answer.failure.details, { inputSent: false, finder: member })
+        assert.equal(answer.failure.message, `Not supported: locatorForms\nThe fake browser cannot find with ${member}.\nRun this test on the Playwright driver: set RETEST_DRIVER=playwright.`)
+        assert.deepEqual(answer.failure.details, { finder: member, capability: 'locatorForms', driver: 'retest', drives: 'chromium', inputSent: false })
       }
     }
     await run.finish()
     assert.deepEqual(run.page.browser.commands.map((command) => command.kind), ['goto'], 'no newer form reached the page')
   })
 
-  test('reaches a page that declares every locator form', async () => {
-    const run = await scriptedTest({ fake: { findsEveryLocatorForm: true } })
+  test('reaches a page whose driver declares locatorForms', async () => {
+    const run = await scriptedTest({ fake: finds })
     await run.command(1, { kind: 'goto', url: '/tasks' })
     let id = 2
     for (const [, locator] of newer) await run.command(id++, { kind: 'observe', locator })
@@ -56,7 +61,7 @@ describe("a locator form Retest's own drivers do not find", () => {
 // one, is checked by the runner as the test process checks it, so the same string is refused the same way on every path.
 describe('a CSS step Playwright would read as more than CSS', () => {
   test('is refused by name in the runner before the page is asked, on either kind of page', async () => {
-    for (const fake of [{}, { findsEveryLocatorForm: true as const }]) {
+    for (const fake of [{}, finds]) {
       const run = await scriptedTest({ fake })
       await run.command(1, { kind: 'goto', url: '/tasks' })
       const answers = []
@@ -80,7 +85,7 @@ describe("a secret's value in a newer locator form", () => {
   test('is refused as usage before the page is asked, wherever the form holds it, and never quoted', async () => {
     const redactor = new Redactor()
     redactor.learn('password', 'hunter2-7391')
-    const run = await scriptedTest({ redactor, fake: { findsEveryLocatorForm: true } })
+    const run = await scriptedTest({ redactor, fake: finds })
     await run.command(1, { kind: 'goto', url: '/tasks' })
     const held: LocatorRecipe[] = [
       { by: 'filter', hasText: 'hunter2-7391', within: [listitem] },

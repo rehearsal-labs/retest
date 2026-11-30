@@ -6,7 +6,8 @@ import type { Failure } from '../../protocol/failures.ts'
 import type { Call } from './call.ts'
 import type { Page } from './library.ts'
 import type { PageDialogs } from './page-events-dialogs.ts'
-import type { WindowAllowance } from './page-events-windows.ts'
+import type { UnaskedWindows, WindowAllowance } from './page-events-windows.ts'
+import type { RawState } from './raw.ts'
 import { BrowserError } from '../../browser/browser-error.ts'
 import { keptByBeforeunload } from '../../browser/dialogs.ts'
 import { Listeners } from '../../browser/listeners.ts'
@@ -17,7 +18,7 @@ import { failureSchema } from '../../protocol/failures.ts'
 import { titleReadLimit } from '../../protocol/page-facts.ts'
 import { parse } from '../../protocol/schema.ts'
 import { isWebUrl } from '../../protocol/url.ts'
-import { blockedWindow, blockedWindowNote } from './page-events-windows.ts'
+import { blockedWindow, blockedWindowNote, windowAddress } from './page-events-windows.ts'
 
 // The pages a page opens on the Playwright driver: by `window.open`, a link with a target or a form that posts to a new
 // window. Playwright hands each over as a page of the same browser context, on Chromium, Firefox and WebKit alike. Each
@@ -40,6 +41,10 @@ export type PagePopupsOptions = {
   /** Adds a line to the browser's log, where a window Retest closed as blocked is recorded. */
   readonly note: ((line: string) => void) | undefined
   readonly onListenerError: (error: unknown) => void
+  /** What becomes of a window with no input of Retest's behind it: closed in a browser, kept in an Electron app. */
+  readonly unasked: UnaskedWindows
+  /** Lane D9: how the page's browser stands with raw access, when it was launched for one raw test alone. */
+  readonly raw?: RawState | undefined
 }
 
 // A wait armed for a popup: when it began, how it settles, and how it is taken once a popup came.
@@ -106,6 +111,13 @@ export class PagePopups {
   #opened(popup: Page): void {
     if (this.#lostReason !== undefined) return
     const judged = this.#options.windows.opened(this.#waiter?.armedAt)
+    if (judged.verdict === 'blocked' && this.#options.unasked.target === 'electron') return this.#options.unasked.keep(popup)
+    // Lane D9: a raw test's own input reaches the page through Playwright, which Retest does not see, so a window with no
+    // input of Retest's behind it may be the test's: it is kept as a page of its own, and noted.
+    if (judged.verdict === 'blocked' && this.#options.raw?.shared === true) {
+      this.#options.raw.note(`the page opened ${windowAddress(popup.url())} with no input of Retest's behind it; the test has raw Playwright access, so Retest kept it`)
+      return this.#keepUnwaited(popup, this.#options.open(popup))
+    }
     if (judged.verdict === 'blocked') {
       const url = popup.url()
       popup.close().catch(() => undefined)

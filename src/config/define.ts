@@ -5,6 +5,7 @@ import type {
   BrowserName,
   ChromiumOptions,
   ElectronOptions,
+  EngineOptions,
   EnvSecret,
   RetestConfig,
   StartCommand,
@@ -79,6 +80,32 @@ export function edge<const Options extends BrandedOptions & AppSettings = {}>(
   options?: Options & NoExtraKeys<Options, BrandedOptions & AppSettings>,
 ): Options & { readonly browser: 'edge' } {
   return tagged(options, 'edge')
+}
+
+/**
+ * Firefox. On the Playwright driver (RETEST_DRIVER=playwright) it is Playwright's own Firefox build, on every system;
+ * install it with `npx playwright install firefox`. On Retest's own Firefox driver it is the Firefox at
+ * `executablePath`, or where macOS installs it.
+ *
+ * @example firefox({ baseUrl: 'http://localhost:3000' })
+ */
+export function firefox<const Options extends EngineOptions & AppSettings = {}>(
+  options?: Options & NoExtraKeys<Options, EngineOptions & AppSettings>,
+): Options & { readonly browser: 'firefox' } {
+  return tagged(options, 'firefox')
+}
+
+/**
+ * WebKit, as Playwright builds it. On the Playwright driver (RETEST_DRIVER=playwright) it is Playwright's own WebKit
+ * build, on every system; install it with `npx playwright install webkit`. On Retest's own WebKit driver it runs on
+ * macOS, from `executablePath`.
+ *
+ * @example webkit({ emulate: 'iPhone 17' })
+ */
+export function webkit<const Options extends EngineOptions & AppSettings = {}>(
+  options?: Options & NoExtraKeys<Options, EngineOptions & AppSettings>,
+): Options & { readonly browser: 'webkit' } {
+  return tagged(options, 'webkit')
 }
 
 /** What an Electron app on its own may carry of its app's settings: a server to start, and never a base URL. */

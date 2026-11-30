@@ -138,6 +138,10 @@ export interface Page extends Finders {
   goBack(options?: CallOptions): Promise<Unanswered>
   /** Goes forward one entry in the page's history. A page with no later entry fails. */
   goForward(options?: CallOptions): Promise<Unanswered>
+  /** Sets the time of every later call on this page that gives no timeout of its own, inside the test's time. */
+  setDefaultTimeout(timeout: number): void
+  /** Sets the time of every later goto, reload, goBack and goForward on this page that gives no timeout of its own. */
+  setDefaultNavigationTimeout(timeout: number): void
   /** Reads the page's title. */
   title(): Promise<string>
   readonly keyboard: Keyboard

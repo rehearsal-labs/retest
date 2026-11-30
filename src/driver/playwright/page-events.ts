@@ -6,6 +6,8 @@ import type { DialogType } from '../../protocol/dialogs.ts'
 import type { Failure } from '../../protocol/failures.ts'
 import type { Call } from './call.ts'
 import type { Dialog, Download, FileChooser, Page } from './library.ts'
+import type { UnaskedWindows } from './page-events-windows.ts'
+import type { RawState } from './raw.ts'
 import type { PageSession } from './session.ts'
 import { heldByDialog, keptByBeforeunload, unwaitedDialogFailure, withKeptPage, withUnwaitedDialog } from '../../browser/dialogs.ts'
 import { Listeners } from '../../browser/listeners.ts'
@@ -13,6 +15,7 @@ import { answerUnseen, PageDialogs } from './page-events-dialogs.ts'
 import { pageDownload, PageFileChoosers } from './page-events-files.ts'
 import { closePage, disposePopup, PagePopups } from './page-events-popups.ts'
 import { sendsGesture, WindowAllowance } from './page-events-windows.ts'
+import { answerWhenLeft, dialogKind } from './raw.ts'
 
 // Lane B3, what the page opens: JavaScript dialogs, file pickers, downloads, popups and new windows, and closing a page
 // (R8). Playwright's defaults are the opposite of R8's: it dismisses a dialog nobody listens for and lets the action
@@ -28,7 +31,8 @@ import { sendsGesture, WindowAllowance } from './page-events-windows.ts'
 // - A download is saved into the page's downloads folder, for the runner to keep, name and read for secrets.
 // - A window is kept only on the back of a click, a tap or a key press Retest sent to the page in the last five seconds,
 //   one window each, and any other is closed at once as blocked (page-events-windows.ts). A kept one is a page of its
-//   own (page-events-popups.ts).
+//   own (page-events-popups.ts). This part asks the kind of target: an Electron app's window keeps every window its
+//   document opens, since a person's Electron app blocks none (`UnaskedWindows`, lane B8).
 
 // How long one read that lets the browser's word of a picker arrive may take; past it, the action answers as it is.
 const heardOutReadMs = 250
@@ -75,6 +79,10 @@ export type PageEventsOptions = {
   readonly note: ((line: string) => void) | undefined
   readonly onBrowserLost: (listener: (reason: string) => void) => () => void
   readonly context: ContextEvents
+  /** Lane B8: what becomes of a window the page opens with no input of Retest's behind it (`UnaskedWindows`). */
+  readonly unasked: UnaskedWindows
+  /** Lane D9: how the page's browser stands with raw access, when it was launched for one raw test alone. */
+  readonly raw?: RawState | undefined
 }
 
 /**
@@ -96,7 +104,7 @@ export type Wrapped = { readonly command: BrowserCommand; readonly described: st
 export class PageEvents {
   readonly #session: PageSession
   readonly #dialogs: PageDialogs
-  readonly #choosers = new PageFileChoosers()
+  readonly #choosers: PageFileChoosers
   readonly #windows = new WindowAllowance()
   readonly #popups: PagePopups
   readonly #downloads: Listeners<PageDownload>
@@ -107,7 +115,8 @@ export class PageEvents {
 
   constructor(session: PageSession, options: PageEventsOptions) {
     this.#session = session
-    this.#dialogs = new PageDialogs(session.onListenerError)
+    this.#dialogs = new PageDialogs(session.onListenerError, options.raw)
+    this.#choosers = new PageFileChoosers(options.raw)
     this.#downloads = new Listeners(session.onListenerError)
     const { page, context } = session
     this.#context = options.context
@@ -127,6 +136,8 @@ export class PageEvents {
       browserLost: () => this.#browserLost,
       note: options.note,
       onListenerError: session.onListenerError,
+      unasked: options.unasked,
+      raw: options.raw,
     })
     const lose = (reason: string): void => this.#lost(reason)
     const closed = (): void => lose('the page was closed')
@@ -145,7 +156,15 @@ export class PageEvents {
     const unseen = (opened: Dialog): void => {
       const from = opened.page()
       if (from !== null && options.context.seen.has(from)) return
-      this.#dialogs.forward(answerUnseen(opened))
+      const raw = options.raw
+      if (raw?.shared !== true) return this.#dialogs.forward(answerUnseen(opened))
+      // Lane D9: a page the raw test opened in this context is its own to answer; one nobody answers fails as any does.
+      const type = dialogKind(opened)
+      const message = opened.message()
+      void answerWhenLeft(opened, raw.graceMs).then((answered) => {
+        if (answered === 'retest') this.#dialogs.forward({ type, message, answered: type === 'beforeunload' ? 'accepted' : 'dismissed', during: false, popup: true })
+        else if (answered === 'test') raw.note(`A page the test opened showed ${type === 'alert' ? 'an' : 'a'} ${type} dialog, and the test answered it itself through raw Playwright access.`)
+      })
     }
     context.on('dialog', unseen)
     this.#stops.push(() => context.off('dialog', unseen))
@@ -215,8 +234,13 @@ export class PageEvents {
   /** The page's file pickers, and, on a page with a downloads folder, the downloads its context makes. */
   get files(): FilesCapability {
     const armFileChooser = (): ChooserArm => this.#choosers.armFileChooser()
-    if (this.#folder === undefined) return { armFileChooser }
-    return { armFileChooser, onDownload: (listener) => this.#downloads.add(listener) }
+    // Lane C2: Playwright tells of a picker after a step of its own, so the count is taken once that word is heard.
+    const unasked = async (): Promise<number> => {
+      await this.#heardOut()
+      return this.#choosers.takeUnexpected()
+    }
+    if (this.#folder === undefined) return { armFileChooser, unasked }
+    return { armFileChooser, unasked, onDownload: (listener) => this.#downloads.add(listener) }
   }
 
   /** `setChooserFiles`: gives the input of a picker the page caught the files. */

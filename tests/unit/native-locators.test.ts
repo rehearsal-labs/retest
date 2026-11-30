@@ -141,7 +141,7 @@ test('CSS, placeholders, Playwright\'s rules and unreadable patterns are refused
 test("phase D's web finders are refused by name before any lookup, so none can read as no match", () => {
   const cases: [Parameters<typeof nativeLocatorProblem>[0], string][] = [
     [{ by: 'altText', text: 'Logo' }, "getByAltText('Logo') uses getByAltText(), which Retest has for web pages only. Find the element by its test id, role, label or text."],
-    [{ by: 'role', role: 'button', checked: true }, "getByRole('button', { checked: true }) uses getByRole() with checked, which Retest has for web pages only. Find the element by its test id, role, label or text."],
+    [{ by: 'role', role: 'button', checked: true }, "getByRole('button', { checked: true }) uses getByRole()'s checked, which Retest has for web pages only. Find the element by its test id, role, label or text."],
     [{ by: 'pick', pick: 1, within: [{ by: 'testId', value: 'row', pick: 'first' }] }, "getByTestId('row').first().nth(1) uses nth(1) after another choice, which Retest has for web pages only. Find the element by its test id, role, label or text."],
     [{ by: 'filter', hasText: 'Milk', within: [{ by: 'role', role: 'button' }] }, "getByRole('button').filter({ hasText: 'Milk' }) uses filter(), which Retest has for web pages only. Find the element by its test id, role, label or text."],
   ]

@@ -178,7 +178,8 @@ test('has a short budget', { locks: ['inbox'], timeout: ${budgetMs} }, async () 
   assert.equal(shown.exit.code, 0, shown.stderr)
   assert.match(shown.stdout, /holds lock inbox, after waiting [\d.]+s/, 'inspect shows the wait in the timeline')
   const human = await runCli(t, ['inspect', run.output], { cwd: root })
-  assert.match(human.stdout, /has a short budget {2}(\d+ ms|[\d.]+s)\n {6}holds lock inbox, after waiting [\d.]+s\n/, 'the human report shows the wait under the test')
+  // The test checks only a value, so it passed with R2's warning, which follows the lock it held.
+  assert.match(human.stdout, /has a short budget {2}(\d+ ms|[\d.]+s) {2}passed with a warning\n {6}holds lock inbox, after waiting [\d.]+s\n/, 'the human report shows the wait under the test')
 })
 
 const example = join(repositoryRoot, 'examples/tasks')

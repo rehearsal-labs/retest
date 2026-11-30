@@ -55,11 +55,13 @@ export const truncatedTextSchema: Schema<TruncatedText> = s.object({
   length: s.number({ integer: true, min: 0 }),
 })
 
+export const failureDetailSchema: Schema<FailureDetail> = s.union([s.string(), s.number(), s.boolean(), s.literal(null), truncatedTextSchema])
+
 export const failureSchema: Schema<Failure> = s.object({
   class: s.enum(failureClasses),
   message: s.string(),
   location: s.optional(sourceLocationSchema),
-  details: s.optional(s.record(s.union([s.string(), s.number(), s.boolean(), s.literal(null), truncatedTextSchema]))),
+  details: s.optional(s.record(failureDetailSchema)),
 })
 
 /** A failure with a location, when there is one to add. */

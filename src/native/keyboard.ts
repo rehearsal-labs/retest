@@ -9,6 +9,8 @@ import { appWindow } from './actionability.ts'
 import { alertsOf } from './alerts.ts'
 import { pressSubject } from './input.ts'
 import { attribute, isWithin, textOf } from './locators.ts'
+import { notSupported } from '../driver/capabilities.ts'
+import { mac2Capabilities } from './capabilities.ts'
 
 // The iOS software keyboard. It is part of the app's own tree while it is up, as a `Keyboard` element in a window of
 // its own, so Retest waits for it and sees it go in the tree. Retest dismisses it only by pressing its return key, once,
@@ -115,7 +117,7 @@ export function returnKeyOf(keyboard: NativeElement, tree: NativeTree): { readon
 /** Where the keyboard stands: up or not, and whether the first-run card shows over it. */
 export type KeyboardState = { readonly shown: boolean; readonly firstRunCard: boolean }
 
-const noKeyboard: Failure = { class: 'unsupported', message: 'A macOS app has no software keyboard.' }
+const noKeyboard: Failure = notSupported(mac2Capabilities, { capability: 'keyboard' })
 
 /**
  * Reads the tree, looking again while it cannot be read, as when WebDriverAgent serves another app's tree in passing,

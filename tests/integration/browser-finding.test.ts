@@ -10,7 +10,7 @@ import { drivenByPlaywright, engineUnderTest } from './engines.ts'
 // line on the engine under test, against `fixtures/task-app/finding-page.ts`. Each test proves its finder through looks
 // and checks. Text matches whole and case-sensitive unless the test says otherwise (R9), so each check sits beside a near
 // miss a looser match would count. On the Playwright driver every test passes. On Retest's own drivers each new member
-// fails at once, by name, as `unsupported`, and sends nothing; frameLocator() is the name of frame(locator()), so it
+// fails at once with the one error for a capability a driver lacks (`locatorForms`, lane C1), naming it, and sends nothing; frameLocator() is the name of frame(locator()), so it
 // passes wherever Retest's own driver looks inside frames, Chrome and Chromium, and is left out on its Firefox and WebKit,
 // which look inside none (guide, Limits).
 
@@ -27,7 +27,7 @@ type Case = { readonly name: string; readonly body: string; readonly member?: st
 const cases: readonly Case[] = [
   {
     name: 'getByRole asks for a level and for states (C-002)',
-    member: 'getByRole() with level',
+    member: "getByRole()'s level",
     body: `  await expect(page.getByRole('heading', { level: 2 })).toHaveText('Level two')
   await expect(page.getByRole('heading', { level: 3 })).toHaveText('Level three')
   await expect(page.getByRole('checkbox', { checked: true })).toHaveCount(1)
@@ -45,7 +45,7 @@ const cases: readonly Case[] = [
   },
   {
     name: 'getByRole matches a description whole and case-sensitive unless exact is false (C-002, R9)',
-    member: 'getByRole() with description',
+    member: "getByRole()'s description",
     body: `  await expect(page.getByRole('button', { description: 'Charges your card' })).toHaveText('Pay')
   await expect(page.getByRole('button', { description: 'Charges' })).toHaveCount(0)
   await expect(page.getByRole('button', { description: 'charges your card' })).toHaveCount(0)
@@ -142,7 +142,7 @@ const cases: readonly Case[] = [
   },
   {
     name: "locator() refuses Playwright's :has-text() by name, on a page whose \"Not saved\" it would match (finding 1, R9)",
-    refused: /^locator\(\) takes a CSS or XPath selector, received "p:has-text\(\\"Saved\\"\)"\. :has-text is Playwright's own, not CSS, and Retest does not take it: use filter\(\{ hasText \}\) or getByText\(\) instead, which match whole text\. Raw Playwright access has it\.$/,
+    refused: /^locator\(\) takes a CSS or XPath selector, received "p:has-text\(\\"Saved\\"\)"\. :has-text is Playwright's own, not CSS, and Retest does not take it: use filter\(\{ hasText \}\) or getByText\(\) instead, which match whole text\. Raw Playwright access has :has-text: give the test \{ raw: true \} and call page\.raw\(\)\.$/,
     body: `  await expect(page.locator('p:has-text("Saved")')).toBeVisible()`,
   },
   {
@@ -193,7 +193,7 @@ test("phase D's finders find on the Playwright driver, and fail by name on Retes
       const expected: Record<string, string> = each.refused !== undefined ? { status: 'failed', failure: 'usage' } : refused ? { status: 'error', failure: 'unsupported' } : { status: 'passed' }
       engineCase.assertOutcome(sub, observed, expected)
       if (each.refused !== undefined) assert.match(result.failure?.message ?? '', each.refused)
-      else if (refused) assert.match(result.failure?.message ?? '', new RegExp(`^${escaped(each.member ?? '')} needs the Playwright driver, and Retest's own drivers do not have it, so Retest sent nothing for `))
+      else if (refused) assert.match(result.failure?.message ?? '', new RegExp(`^Not supported: locatorForms\\nRetest's own \\S+ driver cannot find with ${escaped(each.member ?? '')}\\.\\nRun this test on the Playwright driver: set RETEST_DRIVER=playwright\\.$`))
       else assert.equal(result.failure, undefined, result.failure?.message)
     })
   }

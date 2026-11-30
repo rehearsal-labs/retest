@@ -9,11 +9,12 @@ import { countEvaluations } from '../../evaluation/report.ts'
 import { describeFileProblem, runFailureToShow } from '../failure-card.ts'
 import { countParts, describeBaselinesWritten, describeNarrowed, failureLabel, formatDetail, formatDuration, runNotes, testTitle } from '../format.ts'
 import { countHostChecks } from '../host-checks.ts'
-import { describeBrowser, describeNative, targetSummaries, variantLabel } from '../targets.ts'
+import { describeBrowser, describeNative, describeNotEnforced, targetSummaries, unenforcedTargets, variantLabel } from '../targets.ts'
+import { countRuleWarned, countWarned, proofNote } from '../../protocol/warnings.ts'
 import { codeFrameView, failureView } from './failure-view.ts'
 import { evidenceLabel } from './evidence-status.ts'
 import { html } from './markup.ts'
-import { statusView } from './test-view.ts'
+import { testStatusView } from './test-view.ts'
 
 const runWords: Record<RunStatus, { mark: string; word: string; tone: string }> = {
   passed: { mark: '✓', word: 'Passed', tone: 'passed' },
@@ -48,7 +49,7 @@ function countsView(context: ReportContext): Markup {
   const { result } = context.input
   const tests = result.files.flatMap((file) => file.tests)
   const summaries = targetSummaries(result, context.targets)
-  const rows: [string, string][] = [['Tests', `${countParts(result.counts).join(' · ') || 'none'}${summaries.length > 1 ? ` across ${summaries.length} targets` : ''}`]]
+  const rows: [string, string][] = [['Tests', `${countParts(result.counts, countWarned(tests)).join(' · ') || 'none'}${summaries.length > 1 ? ` across ${summaries.length} targets` : ''}`]]
   const checks = countChecks(context)
   if (checks.length > 0) rows.push(['Checks', checks.join(' · ')])
   const hostChecks = countHostChecks(tests)
@@ -119,7 +120,12 @@ function noticesView(context: ReportContext): Markup {
   const incomplete = result.complete ? undefined : html`<div class="notice notice-error">The run is incomplete: it did not check everything it was asked to check.</div>`
   const narrowed = result.narrowed === undefined ? undefined : html`<div class="notice notice-error words">${describeNarrowed(result.narrowed)}</div>`
   const baselines = result.baselinesWritten === undefined ? undefined : html`<div class="notice notice-error words">Screenshot baselines: ${describeBaselinesWritten(result.baselinesWritten)}, so their checks compared nothing.</div>`
-  return html`${read}${failed}${stopped}${incomplete}${narrowed}${baselines}`
+  const tests = result.files.flatMap((file) => file.tests)
+  const warned = countWarned(tests)
+  const note = proofNote({ ruleWarned: countRuleWarned(tests), warned })
+  const warnedNotice = warned === 0 ? undefined : html`<div class="notice notice-error"><a href="#warnings">${warned === 1 ? '1 test passed with a warning.' : `${warned} tests passed with a warning.`}</a>${note === undefined ? '' : ` ${note}`}</div>`
+  const unenforced = unenforcedTargets(result).map(({ target, parts }) => html`<div class="notice notice-error words"><p>Not enforced on ${target}</p>${parts.map((part) => html`<p class="small">${describeNotEnforced(part)}</p>`)}</div>`)
+  return html`${read}${failed}${warnedNotice}${unenforced}${stopped}${incomplete}${narrowed}${baselines}`
 }
 
 /**
@@ -133,7 +139,7 @@ export function overviewView(entries: readonly TestEntry[], context: ReportConte
   const rows = entries.map(({ test, id, evidence }) => {
     const label = variantLabel(test.variant, context.targets) ?? ''
     const took = test.status === 'not_run' || test.status === 'skipped' ? '' : formatDuration(test.durationMs)
-    return html`<tr><td>${statusView(test.status)}</td><td><a class="words" href="#${id}">${testTitle(test.file, test.name, test.describePath)}</a></td><td class="words">${label}</td><td class="number">${took}</td><td class="evidence evidence-${evidence.status.state}">${evidenceLabel(evidence.status.state)}</td></tr>`
+    return html`<tr><td>${testStatusView(test)}</td><td><a class="words" href="#${id}">${testTitle(test.file, test.name, test.describePath)}</a></td><td class="words">${label}</td><td class="number">${took}</td><td class="evidence evidence-${evidence.status.state}">${evidenceLabel(evidence.status.state)}</td></tr>`
   })
   return html`<div class="table-wrap"><table><thead><tr><th scope="col">Status</th><th scope="col">Test</th><th scope="col">Targets</th><th scope="col">Took</th><th scope="col">Evidence</th></tr></thead><tbody>${rows}</tbody></table></div>`
 }

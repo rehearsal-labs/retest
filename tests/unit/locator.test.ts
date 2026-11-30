@@ -3,7 +3,10 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { runInNewContext } from 'node:vm'
 import { ariaRoles } from '../../src/protocol/aria-role.ts'
-import { describeEmptyStep, describeLocator, innerStepsOf, locatorProblem, locatorRecipeSchema, locatorTexts, newerFinder, newerFinderRefused, playwrightParts, readSelector, xpathProblem } from '../../src/protocol/locator.ts'
+import { retestChromiumCapabilities } from '../../src/browser/capabilities.ts'
+import { commandCapabilities, locatorFormUndeclared } from '../../src/driver/capabilities.ts'
+import { playwrightCapabilities, playwrightElectronCapabilities } from '../../src/driver/playwright/capabilities.ts'
+import { describeEmptyStep, describeLocator, innerStepsOf, locatorProblem, locatorRecipeSchema, locatorTexts, newerFinder, playwrightParts, readSelector, xpathProblem } from '../../src/protocol/locator.ts'
 import { parse } from '../../src/protocol/schema.ts'
 
 type Step = Record<string, unknown>
@@ -255,7 +258,7 @@ describe('locatorProblem', () => {
       [{ by: 'css', selector: '(//a)[2]' }, 'A CSS step holds "(//a)[2]", which is XPath. locator() makes an XPath step of a selector that starts with //, .. or xpath=.'],
       [
         { by: 'css', selector: 'div >> text=Save' },
-        'locator() takes a CSS or XPath selector, received "div >> text=Save". Retest does not chain selectors with >>: chain locators instead, as in locator(\'#list\').locator(\'li\'). Raw Playwright access has >>.',
+        'locator() takes a CSS or XPath selector, received "div >> text=Save". Retest does not chain selectors with >>: chain locators instead, as in locator(\'#list\').locator(\'li\'). Raw Playwright access has >>: give the test { raw: true } and call page.raw().',
       ],
       [{ by: 'testId', value: 'x', within: [{ by: 'role', role: 'list', pick: 0.5 }] }, 'nth() takes a whole number, counted from 0, received 0.5.'],
     ]
@@ -270,23 +273,23 @@ describe('locatorProblem', () => {
     const cases: [LocatorRecipe, string][] = [
       [
         { by: 'css', selector: 'text=Save' },
-        'locator() takes a CSS or XPath selector, received "text=Save". text= is one of Playwright\'s selector engines, which Retest does not take: find with getByText(), getByRole() or another finder instead. Raw Playwright access has them.',
+        'locator() takes a CSS or XPath selector, received "text=Save". text= is one of Playwright\'s selector engines, which Retest does not take: find with getByText(), getByRole() or another finder instead. Raw Playwright access has the text= engine: give the test { raw: true } and call page.raw().',
       ],
       [
         { by: 'css', selector: 'role=button[name="Save"]' },
-        'locator() takes a CSS or XPath selector, received "role=button[name=\\"Save\\"]". role= is one of Playwright\'s selector engines, which Retest does not take: find with getByText(), getByRole() or another finder instead. Raw Playwright access has them.',
+        'locator() takes a CSS or XPath selector, received "role=button[name=\\"Save\\"]". role= is one of Playwright\'s selector engines, which Retest does not take: find with getByText(), getByRole() or another finder instead. Raw Playwright access has the role= engine: give the test { raw: true } and call page.raw().',
       ],
       [
         { by: 'css', selector: '"Save"' },
-        'locator() takes a CSS or XPath selector, received "\\"Save\\"". A selector in quotes is Playwright\'s text engine, which Retest does not take: use getByText() instead. Raw Playwright access has it.',
+        'locator() takes a CSS or XPath selector, received "\\"Save\\"". A selector in quotes is Playwright\'s text engine, which Retest does not take: use getByText() instead. Raw Playwright access has Playwright\'s text engine: give the test { raw: true } and call page.raw().',
       ],
       [
         { by: 'css', selector: 'li:has-text("Milk")' },
-        'locator() takes a CSS or XPath selector, received "li:has-text(\\"Milk\\")". :has-text is Playwright\'s own, not CSS, and Retest does not take it: use filter({ hasText }) or getByText() instead, which match whole text. Raw Playwright access has it.',
+        'locator() takes a CSS or XPath selector, received "li:has-text(\\"Milk\\")". :has-text is Playwright\'s own, not CSS, and Retest does not take it: use filter({ hasText }) or getByText() instead, which match whole text. Raw Playwright access has :has-text: give the test { raw: true } and call page.raw().',
       ],
       [
         { by: 'xpath', selector: '//ul >> li' },
-        'locator() takes a CSS or XPath selector, received "//ul >> li". Retest does not chain selectors with >>: chain locators instead, as in locator(\'#list\').locator(\'li\'). Raw Playwright access has >>.',
+        'locator() takes a CSS or XPath selector, received "//ul >> li". Retest does not chain selectors with >>: chain locators instead, as in locator(\'#list\').locator(\'li\'). Raw Playwright access has >>: give the test { raw: true } and call page.raw().',
       ],
       [{ by: 'xpath', selector: ' ' }, 'locator() takes an XPath expression after xpath=, received none.'],
       [{ by: 'filter', hasText: 'Milk' }, "A locator starts with a finder, such as getByRole() or locator(), and this one starts with filter({ hasText: 'Milk' })."],
@@ -334,9 +337,9 @@ describe("the forms Retest's own drivers do not find", () => {
       [{ by: 'xpath', selector: '//li' }, 'XPath'],
       [{ by: 'altText', text: 'Logo' }, 'getByAltText()'],
       [{ by: 'title', text: 'Close' }, 'getByTitle()'],
-      [{ by: 'role', role: 'heading', level: 1 }, 'getByRole() with level'],
-      [{ by: 'role', role: 'button', checked: false }, 'getByRole() with checked'],
-      [{ by: 'role', role: 'button', description: 'x', includeHidden: true }, 'getByRole() with description'],
+      [{ by: 'role', role: 'heading', level: 1 }, "getByRole()'s level"],
+      [{ by: 'role', role: 'button', checked: false }, "getByRole()'s checked"],
+      [{ by: 'role', role: 'button', description: 'x', includeHidden: true }, "getByRole()'s description"],
       [{ by: 'filter', hasText: 'Milk', within: [{ by: 'role', role: 'listitem' }] }, 'filter()'],
       [{ by: 'and', locator: [{ by: 'testId', value: 'x' }], within: [{ by: 'role', role: 'button' }] }, 'and()'],
       [{ by: 'or', locator: [{ by: 'testId', value: 'x' }], within: [{ by: 'role', role: 'button' }] }, 'or()'],
@@ -346,13 +349,19 @@ describe("the forms Retest's own drivers do not find", () => {
     for (const [recipe, member] of cases) assert.equal(newerFinder(recipe), member, JSON.stringify(recipe))
   })
 
-  test('a page whose driver lacks them is refused by name, with nothing sent', () => {
-    assert.equal(newerFinderRefused([{ by: 'testId', value: 'save' }]), undefined)
-    assert.deepEqual(newerFinderRefused([{ by: 'testId', value: 'save' }, { by: 'filter', hasText: 'Milk', within: [{ by: 'role', role: 'listitem' }] }]), {
+  test("a page whose driver did not declare locatorForms is refused with the one error, naming the member, and nothing is sent", () => {
+    const filtered: LocatorRecipe = { by: 'filter', hasText: 'Milk', within: [{ by: 'role', role: 'listitem' }] }
+    assert.equal(locatorFormUndeclared(retestChromiumCapabilities, [{ by: 'testId', value: 'save' }]), undefined)
+    assert.equal(locatorFormUndeclared(playwrightCapabilities('webkit'), [filtered]), undefined)
+    assert.equal(locatorFormUndeclared(playwrightElectronCapabilities, [filtered]), undefined)
+    assert.deepEqual(locatorFormUndeclared(retestChromiumCapabilities, [{ by: 'testId', value: 'save' }, filtered]), {
       class: 'unsupported',
-      message: "filter() needs the Playwright driver, and Retest's own drivers do not have it, so Retest sent nothing for getByRole('listitem').filter({ hasText: 'Milk' }). Run the test with RETEST_DRIVER=playwright.",
-      details: { inputSent: false, finder: 'filter()' },
+      message: "Not supported: locatorForms\nRetest's own Chromium driver cannot find with filter().\nRun this test on the Playwright driver: set RETEST_DRIVER=playwright.",
+      details: { finder: 'filter()', capability: 'locatorForms', driver: 'retest', drives: 'chromium', inputSent: false },
     })
+    assert.deepEqual(commandCapabilities({ kind: 'observe', locator: filtered }), ['locatorForms'])
+    assert.deepEqual(commandCapabilities({ kind: 'click', locator: { by: 'xpath', selector: '//a' } }), ['click', 'locatorForms'])
+    assert.deepEqual(commandCapabilities({ kind: 'click', locator: { by: 'css', selector: 'a' } }), ['click'])
   })
 })
 
@@ -460,7 +469,7 @@ describe('a CSS step that Playwright would read as more than CSS', () => {
     assert.equal(xpathProblem('//p[text()="a >> b"]'), undefined)
     assert.match(xpathProblem('//p >> text=x') ?? '', /Retest does not chain selectors with >>/)
     assert.match(xpathProblem('//p>>retest-look=n') ?? '', /Retest does not chain selectors with >>/)
-    assert.deepEqual(readSelector('xpath=//p >> b'), { problem: 'locator() takes a CSS or XPath selector, received "xpath=//p >> b". Retest does not chain selectors with >>: chain locators instead, as in locator(\'#list\').locator(\'li\'). Raw Playwright access has >>.' })
+    assert.deepEqual(readSelector('xpath=//p >> b'), { problem: 'locator() takes a CSS or XPath selector, received "xpath=//p >> b". Retest does not chain selectors with >>: chain locators instead, as in locator(\'#list\').locator(\'li\'). Raw Playwright access has >>: give the test { raw: true } and call page.raw().' })
     assert.match(locatorProblem({ by: 'xpath', selector: '//a >>css=b' })?.message ?? '', /Retest does not chain selectors with >>/)
   })
 })

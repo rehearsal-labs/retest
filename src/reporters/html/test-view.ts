@@ -6,9 +6,11 @@ import type { TestEvidence } from './evidence-status.ts'
 import type { Markup } from './markup.ts'
 import type { ReportContext } from './report-context.ts'
 import { evaluationWarnings } from '../../evaluation/report.ts'
+import { describeRawAccess, rawAccessTitle } from '../../protocol/raw-access.ts'
+import { isWarned, testWarning } from '../../protocol/warnings.ts'
 import { formatInspectCommand } from '../commands.ts'
 import { notRunReason } from '../failure-card.ts'
-import { failureLabel, formatDuration, statusLabel, testTitle } from '../format.ts'
+import { failureLabel, formatDuration, messageLines, statusLabel, testTitle } from '../format.ts'
 import { namingTargets, variantLabel } from '../targets.ts'
 import { comparisonView } from './comparison-view.ts'
 import { diagnosticsView } from './diagnostics-view.ts'
@@ -31,6 +33,20 @@ const statusMarks: Record<TestStatus, string> = { passed: '✓', failed: '✗', 
 /** A status as a mark and a word, coloured by what it says. */
 export function statusView(status: TestStatus): Markup {
   return html`<span class="status status-${status.replaceAll('_', '-')}">${statusMarks[status]} ${statusLabel(status)}</span>`
+}
+
+/** A test's status, or for a test that passed with a warning, that it did: never a clean pass's mark. */
+export function testStatusView(test: TestResult): Markup {
+  return isWarned(test) ? html`<span class="status status-warned">! Passed with a warning</span>` : statusView(test.status)
+}
+
+/**
+ * A test that passed with a warning, open as a failure is: the warning first, then the same parts as any test.
+ *
+ * @example warnedTestView(entry, context)
+ */
+export function warnedTestView(entry: TestEntry, context: ReportContext): Markup {
+  return html`<article class="test warned"${attributes(entry)}><div class="test-head">${head(entry, context)}</div><div class="test-body">${body(entry, context)}</div></article>`
 }
 
 /**
@@ -56,19 +72,24 @@ export function otherTestView(entry: TestEntry, context: ReportContext): Markup 
 function attributes({ test, id, evidence }: TestEntry): Markup {
   const variant = test.variantKey === undefined ? '' : html` data-variant-key="${test.variantKey}"`
   const failure = test.failure === undefined ? '' : html` data-failure-class="${test.failure.class}"`
-  return html` id="${id}" data-test-id="${test.testId}"${variant} data-status="${test.status}"${failure} data-evidence="${evidence.status.state}"`
+  const warned = isWarned(test) ? html` data-warned="true"` : ''
+  const raw = test.rawAccess === undefined ? '' : html` data-raw-access="true"`
+  return html` id="${id}" data-test-id="${test.testId}"${variant} data-status="${test.status}"${failure}${warned}${raw} data-evidence="${evidence.status.state}"`
 }
 
 function head({ test, evidence }: TestEntry, context: ReportContext): Markup {
   const label = variantLabel(test.variant, context.targets)
+  const warning = testWarning(test)
   const facts = [
     ...(test.failure === undefined ? [] : [html`<span>${failureLabel(test.failure.class)}</span>`]),
+    ...(warning === undefined ? [] : [html`<span>${messageLines(warning.message)[0]}</span>`]),
     ...(label === undefined ? [] : [html`<span class="words">${label}</span>`]),
     ...(test.setup === true ? [html`<span>setup</span>`] : []),
+    ...(test.rawAccess === undefined ? [] : [html`<span class="raw-access">${rawAccessTitle}</span>`]),
     ...(test.status === 'not_run' || test.status === 'skipped' ? [] : [html`<span>${formatDuration(test.durationMs)}</span>`]),
     html`<span class="evidence evidence-${evidence.status.state}">${evidenceLabel(evidence.status.state)}</span>`,
   ]
-  return html`<h3>${statusView(test.status)} <span class="test-title">${testTitle(test.file, test.name, test.describePath)}</span></h3><span class="test-facts">${facts}</span>`
+  return html`<h3>${testStatusView(test)} <span class="test-title">${testTitle(test.file, test.name, test.describePath)}</span></h3><span class="test-facts">${facts}</span>`
 }
 
 function body(entry: TestEntry, context: ReportContext): Markup {
@@ -76,6 +97,8 @@ function body(entry: TestEntry, context: ReportContext): Markup {
   const failing = card === undefined ? undefined : join([failureView(card), comparisonView(card, context.files)])
   const reasons = evidenceReasons(entry)
   const warnings = evaluationWarnings(test).map((warning) => html`<div class="notice notice-error words">${warning}</div>`)
+  const ruleWarning = ruleWarningView(test)
+  const raw = rawAccessView(test)
   const notRun = notRunNote(test, context)
   const missing = evidence.status.reasons.includes(noScreenshotReason) ? noScreenshotReason : undefined
   const pictures = screenshotsView(evidence.screenshots, { missing })
@@ -86,7 +109,22 @@ function body(entry: TestEntry, context: ReportContext): Markup {
   const openChecks = (test.evaluations ?? []).some((record) => record.verdict !== 'pass' && record.verdict !== 'not_run')
   const diagnostics = diagnosticsView(test.diagnostics ?? [], events, context.files)
   const replay = replayView(test)
-  return html`${failing}${notRun}${warnings}${reasons}${pictures}${code}${part('Recordings', recordings, card !== undefined)}${part('Downloads', downloads, card !== undefined)}${part('AI checks', evaluations, openChecks)}${part('Steps', timelineView(test, events), false)}${part('Console and network', diagnostics, false)}${part('Targets', targetsView(test, context), false)}${part('Replay facts', replay, false)}${commands(entry, context)}`
+  return html`${failing}${ruleWarning}${raw}${notRun}${warnings}${reasons}${pictures}${code}${part('Recordings', recordings, card !== undefined)}${part('Downloads', downloads, card !== undefined)}${part('AI checks', evaluations, openChecks)}${part('Steps', timelineView(test, events), false)}${part('Console and network', diagnostics, false)}${part('Targets', targetsView(test, context), false)}${part('Replay facts', replay, false)}${commands(entry, context)}`
+}
+
+// A rule's warning on a test that passed: the rule, then why and what to do.
+function ruleWarningView(test: TestResult): Markup | undefined {
+  const warning = testWarning(test)
+  if (warning === undefined) return undefined
+  const [rule, ...rest] = messageLines(warning.message)
+  return html`<div class="notice notice-error"><p><span class="warning-name">${rule}</span></p><pre class="words">${rest.join('\n')}</pre></div>`
+}
+
+// Lane D9: a test that used raw Playwright access, whatever its status, and what it lost.
+function rawAccessView(test: TestResult): Markup | undefined {
+  if (test.rawAccess === undefined) return undefined
+  const title = `${rawAccessTitle.charAt(0).toUpperCase()}${rawAccessTitle.slice(1)}`
+  return html`<div class="notice notice-error"><p><span class="warning-name">${title}</span></p><p class="words">${describeRawAccess(test.rawAccess)}</p></div>`
 }
 
 function part(title: string, content: Markup | undefined, open: boolean): Markup | undefined {

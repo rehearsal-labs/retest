@@ -1,6 +1,7 @@
 import type { Failure } from './failures.ts'
 import { ariaRoles, type AriaRole } from './aria-role.ts'
 import { s, type Schema } from './schema.ts'
+import { rawAccessHas } from './raw-access.ts'
 import { quoteText } from './text.ts'
 
 /** A regular expression as a recipe carries it: its source and its flags, as a `RegExp` gives them. */
@@ -507,9 +508,9 @@ function describeKeptNothing(steps: readonly LocatorStep[], empty: EmptyStep, di
 }
 
 /**
- * The member of the test API a recipe uses that only a driver which declares every locator form finds with, the first
- * one in its frames, its steps and the locators they hold, in words a sentence can start with; undefined for a recipe
- * Retest's own drivers find. The Playwright driver finds them all.
+ * The member of the test API a recipe uses that only a driver which declares `locatorForms` finds with, the first one in
+ * its frames, its steps and the locators they hold, as the one error names it; undefined for a recipe Retest's own
+ * drivers find. The Playwright driver finds them all.
  *
  * @example newerFinder({ by: 'altText', text: 'Logo' }) // 'getByAltText()'
  * @example newerFinder({ by: 'role', role: 'button', name: 'Save' }) // undefined
@@ -540,30 +541,11 @@ function newerMember(step: LocatorStep): string | undefined {
       return `${describeStep(step)} after another choice`
     case 'role': {
       const option = step.description === undefined ? roleStateKeys.find((key) => step[key] !== undefined) : 'description'
-      return option === undefined ? undefined : `getByRole() with ${option}`
+      return option === undefined ? undefined : `getByRole()'s ${option}`
     }
     default:
       return undefined
   }
-}
-
-/**
- * The refusal of a command whose locators use a form only a driver which declares every locator form finds with, from a
- * page whose driver does not, named by the member that needs it; undefined when none does. Nothing is sent.
- *
- * @example newerFinderRefused([{ by: 'altText', text: 'Logo' }])?.class // 'unsupported'
- */
-export function newerFinderRefused(locators: readonly LocatorRecipe[]): Failure | undefined {
-  for (const locator of locators) {
-    const member = newerFinder(locator)
-    if (member === undefined) continue
-    return {
-      class: 'unsupported',
-      message: `${member} needs the Playwright driver, and Retest's own drivers do not have it, so Retest sent nothing for ${describeLocator(locator)}. Run the test with RETEST_DRIVER=playwright.`,
-      details: { inputSent: false, finder: member },
-    }
-  }
-  return undefined
 }
 
 /**
@@ -767,7 +749,7 @@ export function readSelector(selector: string): { readonly by: 'css' | 'xpath'; 
   const received = `locator() takes a CSS or XPath selector, received ${quoteText(selector)}.`
   const parts = playwrightParts(selector)
   const [part = ''] = parts
-  if (parts.length > 1) return { problem: `${received} Retest does not chain selectors with >>: chain locators instead, as in locator('#list').locator('li'). Raw Playwright access has >>.` }
+  if (parts.length > 1) return { problem: `${received} Retest does not chain selectors with >>: chain locators instead, as in locator('#list').locator('li'). ${rawAccessHas('>>')}` }
   const engine = namedEngine(part)
   if (engine !== undefined && engine.name === 'xpath') {
     const expression = engine.body.trim()
@@ -775,15 +757,15 @@ export function readSelector(selector: string): { readonly by: 'css' | 'xpath'; 
     return problem === undefined ? { by: 'xpath', selector: expression } : { problem }
   }
   if (engine !== undefined) {
-    return { problem: `${received} ${engine.name}= is one of Playwright's selector engines, which Retest does not take: find with getByText(), getByRole() or another finder instead. Raw Playwright access has them.` }
+    return { problem: `${received} ${engine.name}= is one of Playwright's selector engines, which Retest does not take: find with getByText(), getByRole() or another finder instead. ${rawAccessHas(`the ${engine.name}= engine`)}` }
   }
-  if (quotedPart(part)) return { problem: `${received} A selector in quotes is Playwright's text engine, which Retest does not take: use getByText() instead. Raw Playwright access has it.` }
+  if (quotedPart(part)) return { problem: `${received} A selector in quotes is Playwright's text engine, which Retest does not take: use getByText() instead. ${rawAccessHas("Playwright's text engine")}` }
   if (xpathPart(part)) {
     const problem = xpathProblem(selector)
     return problem === undefined ? { by: 'xpath', selector } : { problem }
   }
   const pseudo = playwrightPseudoClass.exec(bareCss(part))?.[1]?.toLowerCase()
-  if (pseudo !== undefined) return { problem: `${received} :${pseudo} is Playwright's own, not CSS, and Retest does not take it: ${insteadOf(pseudo)}. Raw Playwright access has it.` }
+  if (pseudo !== undefined) return { problem: `${received} :${pseudo} is Playwright's own, not CSS, and Retest does not take it: ${insteadOf(pseudo)}. ${rawAccessHas(`:${pseudo}`)}` }
   return { by: 'css', selector }
 }
 
@@ -836,7 +818,7 @@ export function cssSelectorProblem(selector: string): string | undefined {
 export function xpathProblem(expression: string): string | undefined {
   if (expression.trim() === '') return 'locator() takes an XPath expression after xpath=, received none.'
   if (playwrightParts(`xpath=${expression}`).length === 1) return undefined
-  return `locator() takes a CSS or XPath selector, received ${quoteText(expression)}. Retest does not chain selectors with >>: chain locators instead, as in locator('#list').locator('li'). Raw Playwright access has >>.`
+  return `locator() takes a CSS or XPath selector, received ${quoteText(expression)}. Retest does not chain selectors with >>: chain locators instead, as in locator('#list').locator('li'). ${rawAccessHas('>>')}`
 }
 
 /**

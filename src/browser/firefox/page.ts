@@ -1,3 +1,4 @@
+import type { DriverDeclaration } from '../../driver/capabilities.ts'
 import type { BidiClient } from './bidi-client.ts'
 import type { BrowserCommand, DispatchedCommand, ElementIdentity, FilesCapability, KeyedReading, PageDownload, PageNavigation, PageReading, RequestResult, SessionIdentity, TextQuery, WebSession } from '../contract.ts'
 import type { PopupEnd, PopupWaitOptions } from '../popups.ts'
@@ -33,6 +34,7 @@ import { secretPlaceholder } from '../../protocol/secret.ts'
 import { isWebUrl } from '../../protocol/url.ts'
 import { invalidSelector, shadowRefused, waitUntilActionable } from '../actionability.ts'
 import { BrowserError } from '../browser-error.ts'
+import { retestFirefoxCapabilities } from '../capabilities.ts'
 import { CdpClosedError, CdpDisconnectedError, CdpInvalidResponseError, CdpTimeoutError } from '../cdp/errors.ts'
 import { awaitCheckedState } from '../checked-state.ts'
 import { commandStopped, connectionEnded, dialogOpened, failureFromError } from '../command-failures.ts'
@@ -42,13 +44,11 @@ import { describeAction, describeChoices, dispatchPinned, observe, observeKeyed,
 import { disarmGuard, guardFailure, guardInput } from '../input-guard.ts'
 import { originRefusal } from '../origin-refusal.ts'
 import { isGoneContext, IsolatedWorld } from '../isolated-world.ts'
-import { dragRefused } from '../drag.ts'
-import { routesRefused, type RouteRemoval } from '../routes.ts'
+import type { RouteRemoval } from '../routes.ts'
 import { setInputFiles } from '../file-chooser.ts'
-import { dialogsUnsupported, type DialogArming } from '../dialogs.ts'
+import type { DialogArming } from '../dialogs.ts'
 import { browserCommandLocators, framesUnreached } from '../frames.ts'
 import { rolesStopAtShadowRoots } from '../locate.ts'
-import { layoutUnmeasured } from '../layout.ts'
 import { type PopupArming } from '../popups.ts'
 import { Listeners } from '../listeners.ts'
 import { NavigationCauses } from '../navigation-causes.ts'
@@ -69,6 +69,7 @@ import { navigationShim, relayScript, sandboxName, wrapped } from './sandbox.ts'
 import { inWindowOrder } from './window-order.ts'
 import { readFirefoxCookies, readFirefoxOriginStorage } from './storage.ts'
 import { subscribedSchema } from './subscriptions.ts'
+import { notSupported } from '../../driver/capabilities.ts'
 
 export type FirefoxPageOptions = {
   client: BidiClient
@@ -252,6 +253,7 @@ const keystrokesFunction = `function typeKeys(token, strokes) {
  * of each document through `FirefoxBridge`; navigation, input, storage and capture speak BiDi.
  */
 export class FirefoxPage implements WebSession, ElementIdentity {
+  readonly capabilities: DriverDeclaration = retestFirefoxCapabilities
   #navigationHold: NavigationHold | undefined
   readonly #client: BidiClient
   readonly #bridge: FirefoxBridge
@@ -425,7 +427,7 @@ export class FirefoxPage implements WebSession, ElementIdentity {
   get files(): FilesCapability {
     const downloads = this.#downloads
     const saving = downloads === undefined ? {} : { onDownload: (listener: (download: PageDownload) => void) => downloads.onDownload(listener) }
-    return { armFileChooser: () => this.#choosers.armFileChooser(), ...saving }
+    return { armFileChooser: () => this.#choosers.armFileChooser(), unasked: async () => this.#choosers.takeUnexpected(), ...saving }
   }
 
   get url(): string | undefined {
@@ -438,7 +440,7 @@ export class FirefoxPage implements WebSession, ElementIdentity {
 
   // The answer is read from the dispatch once the command has settled, so it says how far the input got by then.
   async dispatch(command: BrowserCommand, timeoutMs: number, signal?: AbortSignal, commandToken?: number): Promise<DispatchedCommand> {
-    const unreached = framesUnreached(browserCommandLocators(command), 'Firefox')
+    const unreached = framesUnreached(browserCommandLocators(command), this.capabilities)
     if (unreached !== undefined) return { result: { ok: false, failure: unreached }, input: 'not_sent' }
     const dispatch = new Dispatch()
     const acting = !command.kind.startsWith('observe')
@@ -454,7 +456,7 @@ export class FirefoxPage implements WebSession, ElementIdentity {
    * for no change and sends no input; a page that is lost, closed or held by a dialog answers as a look does.
    */
   readElements(locators: readonly LocatorRecipe[], timeoutMs: number, signal?: AbortSignal): Promise<KeyedReading> {
-    const unreached = framesUnreached(locators, 'Firefox')
+    const unreached = framesUnreached(locators, this.capabilities)
     if (unreached !== undefined) return Promise.resolve({ ok: false, failure: unreached })
     return rolesStopAtShadowRoots('Firefox', () => this.#readElements(locators, timeoutMs, signal))
   }
@@ -564,7 +566,7 @@ export class FirefoxPage implements WebSession, ElementIdentity {
 
   /** Firefox cannot hand its dialogs to a test yet, so the page refuses by name; a dialog it opens holds it as before. */
   armDialog(): DialogArming {
-    return { ok: false, failure: dialogsUnsupported('Firefox') }
+    return { ok: false, failure: notSupported(this.capabilities, { capability: 'dialogs' }) }
   }
 
   /**
@@ -579,11 +581,11 @@ export class FirefoxPage implements WebSession, ElementIdentity {
 
   /** Firefox cannot answer a page's requests with routes yet, so the page refuses by name and holds no route. */
   async addRoute(): Promise<RequestResult> {
-    return { ok: false, failure: routesRefused('on Firefox') }
+    return { ok: false, failure: notSupported(this.capabilities, { capability: 'routes' }) }
   }
 
   async removeRoute(): Promise<RouteRemoval> {
-    return { ok: false, failure: routesRefused('on Firefox') }
+    return { ok: false, failure: notSupported(this.capabilities, { capability: 'routes' }) }
   }
 
   /**
@@ -739,13 +741,13 @@ export class FirefoxPage implements WebSession, ElementIdentity {
       case 'observePage':
         return this.#observePage(command.after, deadline)
       case 'observeLayout':
-        return { ok: false, failure: layoutUnmeasured('Firefox') }
+        return { ok: false, failure: notSupported(this.capabilities, { capability: 'layout' }) }
       case 'close':
         return this.#close(deadline, dispatch)
       case 'press':
         return this.#pressKey(command, deadline, dispatch, commandToken)
       case 'tap':
-        return { ok: false, failure: noTouchScreen(command) }
+        return { ok: false, failure: notSupported(this.capabilities, { capability: 'tap' }) }
       case 'click':
         return this.#pointer(command, 'click', deadline, dispatch, commandToken)
       case 'hover': {
@@ -770,7 +772,7 @@ export class FirefoxPage implements WebSession, ElementIdentity {
       case 'setChooserFiles':
         return this.#choosers.setFiles(command, this.#bridge, deadline, dispatch)
       case 'dragTo':
-        return { ok: false, failure: dragRefused('Firefox') }
+        return { ok: false, failure: notSupported(this.capabilities, { capability: 'dragTo' }) }
     }
   }
 
@@ -907,7 +909,7 @@ export class FirefoxPage implements WebSession, ElementIdentity {
     const problem = typingProblem(command.value)
     if (problem !== undefined) {
       const value = secret === undefined ? `the text, which ${problem}` : `${secretPlaceholder(secret)}, which holds a character Firefox reads as a named key`
-      return { ok: false, failure: { class: 'unsupported', message: `Could not fill ${describeLocator(locator)} with ${value}. Firefox types text key by key, and cannot type it.` } }
+      return { ok: false, failure: notSupported(this.capabilities, { capability: 'fill', cannot: `fill ${describeLocator(locator)} with ${value}, since Firefox types text key by key and cannot type it`, instead: 'Fill the field with text Firefox can type, or run this test on Chromium.' }) }
     }
     const intent: GuardedIntent = {
       action: 'fill',
@@ -1683,7 +1685,7 @@ function selectionStayed(locator: LocatorRecipe, intent: Extract<ActionIntent, {
 
 // Firefox's refusal of a select that needs a key that toggles an option, worded as the shared look words it.
 function toggleRefused(locator: LocatorRecipe, intent: Extract<ActionIntent, { action: 'select' }>): CommandResult {
-  return { ok: false, failure: { class: 'unsupported', message: `Could not select ${describeChoices(intent)} in ${describeLocator(locator)}: ${toggleRefusal} Retest sent no input.`, details: { inputSent: false } } }
+  return { ok: false, failure: notSupported(retestFirefoxCapabilities, { capability: 'selectOption', cannot: `select ${describeChoices(intent)} in ${describeLocator(locator)} with keys: ${toggleRefusal.replace(/\.$/, '')}`, instead: 'Choose one option at a time, or run this test on Chromium.' }) }
 }
 
 // Firefox sends no key that toggles an option, so the look refuses a select that needs one as soon as it finds it.
@@ -1705,9 +1707,6 @@ function pointOf(point: Point | null): Point {
 }
 
 // Firefox's BiDi emulates no touch screen in the release Retest drives, so no page takes a tap.
-function noTouchScreen(command: Extract<BrowserCommand, { kind: 'tap' }>): Failure {
-  return { class: 'unsupported', message: `Could not tap ${describeLocator(command.locator)}: the page does not emulate a touch screen, and tap() needs one.` }
-}
 
 function stopped(signal: AbortSignal | undefined): boolean {
   return signal?.aborted === true

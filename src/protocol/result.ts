@@ -29,8 +29,10 @@ import { failureSchema, sourceLocationSchema, type Failure, type SourceLocation 
 import { hostCheckResultSchema, type HostCheckResult } from './host-check.ts'
 import { captureSourceNameSchema, type CaptureSourceName } from './identity.ts'
 import { evidenceStatusSchema, recordingRecordSchema, runEvidenceStatusSchema, type EvidenceStatus, type RecordingRecord, type RunEvidenceStatus } from './recording.ts'
+import { rawAccessRecordSchema, type RawAccessRecord } from './raw-access.ts'
 import { s, type Schema } from './schema.ts'
 import { variantSchema, type Variant } from './variant.ts'
+import { testWarningSchema, type TestWarning } from './warnings.ts'
 
 /**
  * A file saved during the test. `path` is relative to the run folder; `app` is the app it shows, when the run has a
@@ -74,6 +76,11 @@ export type TestResult = {
   durationMs: number
   assertionCount: number
   failure?: Failure
+  /**
+   * Why a test that passed is not accepted as proof, as a rule of Retest's says it, such as R2 for a test that checked
+   * nothing on the page. Present only on a test that passed, and absent in runs recorded before warnings had a key.
+   */
+  warning?: TestWarning
   cleanupFailures?: Failure[]
   hostChecks?: HostCheckResult[]
   evaluations?: EvaluationRecord[]
@@ -96,6 +103,11 @@ export type TestResult = {
    * that records nothing, where nothing was requested, and in runs recorded before it.
    */
   evidenceStatus?: EvidenceStatus
+  /**
+   * Lane D9: the test used raw Playwright access, and this is what it lost. Absent for a test whose browser was never
+   * shared with its process, and in runs recorded before it.
+   */
+  rawAccess?: RawAccessRecord
   evidence: Evidence[]
 }
 
@@ -166,6 +178,7 @@ const testResultSchema = s.object({
   durationMs: duration,
   assertionCount: count,
   failure: s.optional(failureSchema),
+  warning: s.optional(testWarningSchema),
   cleanupFailures: s.optional(s.array(failureSchema)),
   hostChecks: s.optional(s.array(hostCheckResultSchema)),
   evaluations: s.optional(s.array(evaluationRecordSchema)),
@@ -176,6 +189,7 @@ const testResultSchema = s.object({
   diagnostics: s.optional(s.array(diagnosticsSummarySchema)),
   recordings: s.optional(s.array(recordingRecordSchema)),
   evidenceStatus: s.optional(evidenceStatusSchema),
+  rawAccess: s.optional(rawAccessRecordSchema),
   evidence: s.array(
     s.object({
       kind: s.literal('screenshot'),

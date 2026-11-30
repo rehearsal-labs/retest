@@ -6,6 +6,7 @@ import { after, before, test } from 'node:test'
 import { BidiClient } from '../../src/browser/firefox/bidi-client.ts'
 import { FirefoxPagePopups, FirefoxPopupWatch } from '../../src/browser/firefox/popups.ts'
 import { ScriptedBidi } from './firefox-scripted-bidi.ts'
+import { retestFirefoxCapabilities } from '../../src/browser/capabilities.ts'
 
 // The pages a Firefox page opens, over a scripted BiDi endpoint: which page of the user context each new browsing
 // context goes to, and how a wait for one settles.
@@ -54,6 +55,7 @@ function standIn(context: string): FirefoxPopupPage & { navigate(navigation: Pag
       listeners.add(listener)
       return () => listeners.delete(listener)
     },
+    capabilities: retestFirefoxCapabilities,
     url: undefined,
     dispose: async () => undefined,
     execute: unused,

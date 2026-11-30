@@ -1,9 +1,9 @@
+import type { DriverDeclaration } from '../../driver/capabilities.ts'
 import type { BidiClient } from './bidi-client.ts'
 import type { NewPageOptions, WebRuntime, WebRuntimeIdentity, WebSession } from '../contract.ts'
 import type { SessionFacts } from './launch.ts'
 import type { FirefoxProcess } from './process.ts'
 import type { FirefoxRoute } from './route.ts'
-import type { Emulation } from '../../protocol/emulation.ts'
 import type { Failure } from '../../protocol/failures.ts'
 import { join } from 'node:path'
 import { Deadline } from '../../protocol/deadline.ts'
@@ -11,12 +11,14 @@ import { errorMessage } from '../../protocol/failures.ts'
 import { s } from '../../protocol/schema.ts'
 import { describeExit } from '../../shared/process-exit.ts'
 import { BrowserError } from '../browser-error.ts'
+import { retestFirefoxCapabilities } from '../capabilities.ts'
 import { Listeners } from '../listeners.ts'
 import { BidiClosedError, BidiDisconnectedError, BidiProtocolError, BidiTimeoutError } from './bidi-errors.ts'
 import { FirefoxPage } from './page.ts'
 import { callInSandbox } from './sandbox.ts'
 import { restoreFirefoxState } from './storage.ts'
 import { inWindowOrder } from './window-order.ts'
+import { notSupported, openingCapabilities, undeclared } from '../../driver/capabilities.ts'
 
 /** What the runtime reads and asks of the process it drives; a launch hands it the `FirefoxProcess` it started. */
 export type FirefoxProcessHandle = Pick<FirefoxProcess, 'pid' | 'route' | 'outputSettled' | 'gone' | 'exited' | 'recordDescendants' | 'expectExit' | 'stop'> & Partial<Pick<FirefoxProcess, 'crash' | 'folder'>>
@@ -43,6 +45,7 @@ const closeAnswerMs = 1000
  * the ones `session.new` reported.
  */
 export class FirefoxBrowser implements WebRuntime {
+  readonly capabilities: DriverDeclaration = retestFirefoxCapabilities
   readonly product = 'Firefox'
   readonly version: string
   /** The build the version comes from, as `session.new` reported it in `moz:buildID`, when it did. */
@@ -199,12 +202,14 @@ export class FirefoxBrowser implements WebRuntime {
  * @example refusedOptions({ proxy: { server: 'http://127.0.0.1:8080', bypass: [] } })?.class // 'unsupported'
  */
 export function refusedOptions(options: NewPageOptions): Failure | undefined {
-  if (options.proxy !== undefined) {
-    return { class: 'unsupported', message: 'Firefox cannot send one page\'s requests through a proxy here: the Firefox release Retest drives ignores the proxy of a user context. Leave out proxy for a Firefox target.' }
-  }
-  const unsupported = options.emulation === undefined ? [] : emulationParts(options.emulation)
-  if (unsupported.length === 0) return undefined
-  return { class: 'unsupported', message: `Firefox cannot emulate ${unsupported.join(', ')} through WebDriver BiDi in the release Retest drives. A Firefox target takes a viewport, and no device.` }
+  const lacking = undeclared(retestFirefoxCapabilities, openingCapabilities(options))
+  if (lacking !== undefined) return lacking
+  if (options.emulation?.userAgent === undefined) return undefined
+  return notSupported(retestFirefoxCapabilities, {
+    capability: 'emulation',
+    cannot: 'emulate another user agent through WebDriver BiDi in the release Retest drives',
+    instead: 'A Firefox target takes a viewport, and no device.',
+  })
 }
 
 // How long removing the user context of a page that failed to open may wait for the browser's other windows.
@@ -232,14 +237,6 @@ export async function openWindow(client: BidiClient, userContext: string, deadli
     }
     throw error
   }
-}
-
-function emulationParts(emulation: Emulation): string[] {
-  return [
-    ...(emulation.touch ? ['a touch screen'] : []),
-    ...(emulation.isMobile ? ['a mobile layout'] : []),
-    ...(emulation.userAgent === undefined ? [] : ['another user agent']),
-  ]
 }
 
 async function readUserAgent(client: BidiClient, deadline: Deadline): Promise<string> {

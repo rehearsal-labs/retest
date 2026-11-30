@@ -5,7 +5,10 @@ import { childEventSchema, type ChildEvent } from './events.ts'
 import { failureSchema, sourceLocationSchema, type Failure, type SourceLocation } from './failures.ts'
 import { filesAnswerSchema, filesRequestSchema, type FilesAnswer, type FilesRequest } from './files.ts'
 import { inboxAnswerSchema, inboxRequestSchema, type InboxAnswer, type InboxRequest } from './inbox.ts'
+import { checkRecordSchema, type CheckRecord } from './locator-checks.ts'
+import { locatorRecipeSchema, type LocatorRecipe } from './locator.ts'
 import { popupAnswerSchema, popupRequestSchema, type PopupAnswer, type PopupRequest } from './popups.ts'
+import { rawAnswerSchema, type RawAnswer } from './raw-access.ts'
 import { routeReplySchema, routeRequestSchema, type RouteReply, type RouteRequest } from './routes.ts'
 import { s, type Schema } from './schema.ts'
 import { timeoutsSchema, type Timeouts } from './timeouts.ts'
@@ -39,7 +42,15 @@ export type RegisteredTest = {
   skip?: true
   only?: true
   locks?: string[]
+  /** Lane D9: the test asked for raw Playwright access with `{ raw: true }`. */
+  raw?: true
 }
+
+/**
+ * How the parent answers a check: it passed, or it failed with the parent's own failure. `soft` marks a failure that is
+ * the check's own verdict in a test that asked for `expect.soft`, after which the test goes on.
+ */
+export type CheckAnswer = { ok: true } | { ok: false; failure: Failure; soft?: true }
 
 /**
  * A message from the parent to the child. `run.apps` names the apps the test's handles send commands to, in the
@@ -51,18 +62,21 @@ export type ParentMessage =
   | { type: 'run'; testId: string; attemptId: string; timeouts: Timeouts; apps: string[]; variant?: Variant }
   | { type: 'command-result'; id: number; result: CommandResult }
   | { type: 'evaluation-result'; id: number; answer: EvaluationAnswer }
+  | { type: 'check-result'; id: number; answer: CheckAnswer }
   | { type: 'inbox-result'; id: number; answer: InboxAnswer }
   | { type: 'dialog-result'; id: number; answer: DialogAnswer }
   | { type: 'popup-result'; id: number; answer: PopupAnswer }
   | { type: 'files-result'; id: number; answer: FilesAnswer }
   | { type: 'route-result'; id: number; answer: RouteReply }
+  | { type: 'raw-result'; id: number; answer: RawAnswer }
   | { type: 'abort'; reason: string }
   | { type: 'close' }
 
 /**
  * A message from the child to the parent. A command names the app whose page takes it, and carries the step
- * the test code was in when it sent it. `callTimeoutMs` is the time an action gave itself with `{ timeout }`, which
- * the parent cuts to its own budget for the action. `process-error` is an error thrown while no test was running,
+ * the test code was in when it sent it. `callTimeoutMs` is the time an action gave itself with `{ timeout }`, or its
+ * page's default time, which the parent gives it in place of its own budget for the action, cut to what the test has
+ * left (C-169). `process-error` is an error thrown while no test was running,
  * sent just before the process ends. `finished` answers the parent's `close`: everything the process had queued has
  * run, and it is about to exit with code 0. `modules` on `collected` and `test-finished` names every project module the
  * process has loaded so far, by its path from the root; the parent reads and hashes each file itself.
@@ -83,6 +97,12 @@ export type ChildMessage =
       callTimeoutMs?: number
     }
   | { type: 'event'; event: ChildEvent }
+  /**
+   * A check of an app's page: the matcher and its arguments, the element it was called on, absent for a check of the
+   * page, and its time. The parent looks, judges each look and looks again until the check passes or its time runs out,
+   * writes the assertion itself, and answers how it ended. `soft` is `expect.soft`'s.
+   */
+  | { type: 'check'; testId: string; attemptId: string; id: number; app: string; check: CheckRecord; locator?: LocatorRecipe; timeoutMs: number; soft?: true; location?: SourceLocation; stepId?: string }
   /** `test.evaluate`: the check the parent runs and judges itself, never the evidence or a verdict. */
   | { type: 'evaluate'; testId: string; attemptId: string; id: number; call: EvaluationCall; location?: SourceLocation; stepId?: string }
   /** A read of an inbox: the parent reads the mailbox itself, and answers with the message, its codes and links hidden. */
@@ -107,6 +127,11 @@ export type ChildMessage =
    * holds the change, so the next command to the page meets it, or once `timeoutMs` runs out.
    */
   | { type: 'route'; testId: string; attemptId: string; id: number; app: string; request: RouteRequest; timeoutMs: number; location?: SourceLocation; stepId?: string }
+  /**
+   * Lane D9: `page.raw()`, in a test with raw Playwright access. The parent shares the browser it launched for the test
+   * alone, and answers with where the test's process connects to it, or why it refused, within `timeoutMs`.
+   */
+  | { type: 'raw'; testId: string; attemptId: string; id: number; app: string; timeoutMs: number; location?: SourceLocation; stepId?: string }
   | {
       type: 'test-finished'
       testId: string
@@ -136,6 +161,7 @@ const registeredTestSchema: Schema<RegisteredTest> = s.object({
   skip: s.optional(s.literal(true)),
   only: s.optional(s.literal(true)),
   locks: names,
+  raw: s.optional(s.literal(true)),
 })
 
 export const parentMessageSchema: Schema<ParentMessage> = s.discriminatedUnion('type', [
@@ -150,11 +176,13 @@ export const parentMessageSchema: Schema<ParentMessage> = s.discriminatedUnion('
   }),
   s.object({ type: s.literal('command-result'), id: count, result: commandResultSchema }),
   s.object({ type: s.literal('evaluation-result'), id: count, answer: evaluationAnswerSchema }),
+  s.object({ type: s.literal('check-result'), id: count, answer: s.union([s.object({ ok: s.literal(true) }), s.object({ ok: s.literal(false), failure: failureSchema, soft: s.optional(s.literal(true)) })]) }),
   s.object({ type: s.literal('inbox-result'), id: count, answer: inboxAnswerSchema }),
   s.object({ type: s.literal('dialog-result'), id: count, answer: dialogAnswerSchema }),
   s.object({ type: s.literal('popup-result'), id: count, answer: popupAnswerSchema }),
   s.object({ type: s.literal('files-result'), id: count, answer: filesAnswerSchema }),
   s.object({ type: s.literal('route-result'), id: count, answer: routeReplySchema }),
+  s.object({ type: s.literal('raw-result'), id: count, answer: rawAnswerSchema }),
   s.object({ type: s.literal('abort'), reason: s.string() }),
   s.object({ type: s.literal('close') }),
 ])
@@ -175,6 +203,19 @@ export const childMessageSchema: Schema<ChildMessage> = s.discriminatedUnion('ty
     callTimeoutMs: s.optional(s.number({ integer: true, min: 1 })),
   }),
   s.object({ type: s.literal('event'), event: childEventSchema }),
+  s.object({
+    type: s.literal('check'),
+    testId: s.string(),
+    attemptId: s.string(),
+    id: count,
+    app: s.string(),
+    check: checkRecordSchema,
+    locator: s.optional(locatorRecipeSchema),
+    timeoutMs: count,
+    soft: s.optional(s.literal(true)),
+    location: s.optional(sourceLocationSchema),
+    stepId: s.optional(s.string()),
+  }),
   s.object({ type: s.literal('evaluate'), testId: s.string(), attemptId: s.string(), id: count, call: evaluationCallSchema, location: s.optional(sourceLocationSchema), stepId: s.optional(s.string()) }),
   s.object({
     type: s.literal('inbox'),
@@ -225,6 +266,16 @@ export const childMessageSchema: Schema<ChildMessage> = s.discriminatedUnion('ty
     id: count,
     app: s.string(),
     request: routeRequestSchema,
+    timeoutMs: s.number({ integer: true, min: 1 }),
+    location: s.optional(sourceLocationSchema),
+    stepId: s.optional(s.string()),
+  }),
+  s.object({
+    type: s.literal('raw'),
+    testId: s.string(),
+    attemptId: s.string(),
+    id: count,
+    app: s.string(),
     timeoutMs: s.number({ integer: true, min: 1 }),
     location: s.optional(sourceLocationSchema),
     stepId: s.optional(s.string()),

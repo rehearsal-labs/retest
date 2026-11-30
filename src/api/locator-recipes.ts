@@ -2,6 +2,7 @@ import type { AriaRole } from '../protocol/aria-role.ts'
 import type { InnerStep, LocatorPick, LocatorRecipe, LocatorStep, RoleStates, TextMatch } from '../protocol/locator.ts'
 import { ariaRoles } from '../protocol/aria-role.ts'
 import { locatorSteps, readSelector, roleStateKeys, textPatternOf } from '../protocol/locator.ts'
+import { rawAccessHas } from '../protocol/raw-access.ts'
 import { formatValue } from './format-value.ts'
 
 // Each builder checks what a JavaScript caller passed, since types do not reach it, and says what is wrong.
@@ -165,7 +166,7 @@ export function filterStep(member: string, options: unknown, held: ReadHeld): { 
 function refusedOption(member: string, options: unknown, read: { readonly problem: string }): { readonly problem: string } {
   const visible = typeof options === 'object' && options !== null && 'visible' in options
   if (!visible) return read
-  return { problem: `${member}() takes has, hasNot, hasText and hasNotText. Retest does not take visible: find what is shown by its role, or check it with toBeVisible(). Raw Playwright access has it.` }
+  return { problem: `${member}() takes has, hasNot, hasText and hasNotText. Retest does not take visible: find what is shown by its role, or check it with toBeVisible(). ${rawAccessHas('filter({ visible })')}` }
 }
 
 function finderCall(by: 'label' | 'text' | 'placeholder' | 'altText' | 'title'): string {

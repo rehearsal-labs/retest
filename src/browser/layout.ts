@@ -1,12 +1,10 @@
 import type { PageWorld } from './isolated-world.ts'
 import type { Deadline } from '../protocol/deadline.ts'
-import type { Failure } from '../protocol/failures.ts'
 import type { LayoutBox, LayoutLook, LayoutTarget, MeasuredElement, Nesting } from '../protocol/layout.ts'
 import type { LayoutRequest } from '../protocol/layout-checks.ts'
 import type { EmptyStep, LocatorRecipe } from '../protocol/locator.ts'
 import type { PageFacts } from '../protocol/page-facts.ts'
 import type { Schema } from '../protocol/schema.ts'
-import { failure } from '../protocol/failures.ts'
 import { layoutLimits } from '../protocol/layout.ts'
 import { emptyStepSchema } from '../protocol/locator.ts'
 import { s } from '../protocol/schema.ts'
@@ -275,11 +273,4 @@ function shows(region: LayoutBox): boolean {
   return region.right - region.left >= layoutLimits.shown && region.bottom - region.top >= layoutLimits.shown
 }
 
-/**
- * The answer of a page whose engine Retest does not measure layout on yet. Nothing is read, and no input is sent.
- *
- * @example layoutUnmeasured('Firefox').class // 'unsupported'
- */
-export function layoutUnmeasured(engine: string): Failure {
-  return failure('unsupported', `Retest measures layout on Chrome and Chromium only, and not on ${engine} yet, so it measured nothing.`)
-}
+

@@ -10,8 +10,10 @@ import { commandLocators, describeCommand } from '../../src/protocol/commands.ts
 import { describeDragArguments, dragProblem } from '../../src/protocol/drag.ts'
 import {
   describeRoutePattern,
+  describeRouteRequest,
   describeRouteSummary,
   globSource,
+  ownDriverRoute,
   routeAnswerProblem,
   routeMatches,
   routePatternProblem,
@@ -22,6 +24,8 @@ import {
 import { describeRouteChange } from '../../src/reporters/routes.ts'
 import { Redactor } from '../../src/runner/redactor.ts'
 import { never, protocolError, scriptedSession } from './browser-fixtures.ts'
+import { retestChromiumCapabilities } from '../../src/browser/capabilities.ts'
+import { notSupported } from '../../src/driver/capabilities.ts'
 
 // The pure parts of routes and drags: which addresses a glob or an expression matches, what both processes refuse, how
 // a route and a drag are written in steps and reports, and the positions a drag's moves go through.
@@ -64,21 +68,64 @@ test('Chrome holds at least what a glob matches, and every request once a route 
   assert.deepEqual(table.patterns(), [])
 })
 
-test('both processes refuse a pattern that is not a whole address, a body given twice, and a status out of range', () => {
-  assert.equal(routePatternProblem('/api/tasks', 'route'), "page.route() matches the whole address, received '/api/tasks'. Start it with ** or a scheme, such as '**/api/tasks'.")
-  assert.equal(routePatternProblem('', 'unroute'), 'page.unroute() takes a pattern of the whole address, received an empty one.')
-  assert.equal(routePatternProblem('*.example.com/**', 'route'), undefined)
-  assert.equal(routePatternProblem('https://example.com/api', 'route'), undefined)
-  assert.match(routePatternProblem({ pattern: '(', flags: '' }, 'route') ?? '', /^page\.route\(\) takes a regular expression JavaScript can read: /)
-  assert.equal(routeAnswerProblem({ status: 99 }), 'page.route() takes status as a whole number from 200 to 599, received 99.')
-  assert.equal(routeAnswerProblem({ status: 600 }), 'page.route() takes status as a whole number from 200 to 599, received 600.')
-  assert.equal(routeAnswerProblem({ body: 'a', base64: 'YQ==' }), 'page.route() takes a body as text or as bytes, not both.')
-  assert.equal(routeAnswerProblem({ base64: 'not base64!' }), 'page.route() received bytes for a body that are not base64.')
-  assert.equal(routeAnswerProblem({ headers: { 'x total': '1' } }), "page.route() takes header names made of letters, digits and !#$%&'*+.^_`|~-, received \"x total\".")
-  assert.equal(routeAnswerProblem({ headers: { 'x-total': 'a\r\nb' } }), 'page.route() takes header values without a line break, received one for "x-total".')
-  assert.equal(routeAnswerProblem({ contentType: '' }), "page.route() takes contentType as a header value, such as 'application/json'.")
-  assert.equal(routeAnswerProblem({ abort: 'timedout' }), undefined)
-  assert.deepEqual(routeRequestProblem({ kind: 'remove', pattern: '' }), { class: 'usage', message: 'page.unroute() takes a pattern of the whole address, received an empty one.' })
+test('both processes refuse what no driver takes: a regular expression JavaScript cannot read, a body given twice, a status that is not whole', () => {
+  assert.equal(routePatternProblem('/api/tasks', 'page.route'), undefined)
+  assert.equal(routePatternProblem('', 'page.unroute'), undefined)
+  assert.equal(routePatternProblem({ urlPattern: { protocol: '*', username: '*', password: '*', hostname: '*', port: '*', pathname: '/api/*', search: '*', hash: '*' } }, 'context.route'), undefined)
+  assert.match(routePatternProblem({ pattern: '(', flags: '' }, 'page.route') ?? '', /^page\.route\(\) takes a regular expression JavaScript can read: /)
+  assert.match(routePatternProblem({ pattern: '(', flags: '' }, 'context.unroute') ?? '', /^context\.unroute\(\) takes a regular expression JavaScript can read: /)
+  assert.equal(routeAnswerProblem({ status: 99 }, 'page.route'), undefined)
+  assert.equal(routeAnswerProblem({ status: 2.5 }, 'page.route'), 'page.route() takes status as a whole number, such as 404, received 2.5.')
+  assert.equal(routeAnswerProblem({ body: 'a', base64: 'YQ==' }, 'page.route'), 'page.route() takes a body as text or as bytes, not both.')
+  assert.equal(routeAnswerProblem({ base64: 'not base64!' }, 'context.route'), 'context.route() received bytes for a body that are not base64.')
+  assert.equal(routeAnswerProblem({ headers: { 'x total': '1' } }, 'page.route'), "page.route() takes header names made of letters, digits and !#$%&'*+.^_`|~-, received \"x total\".")
+  assert.equal(routeAnswerProblem({ headers: { 'x-total': 'a\r\nb' } }, 'page.route'), 'page.route() takes header values without a line break, received one for "x-total".')
+  assert.equal(routeAnswerProblem({ contentType: '' }, 'page.route'), "page.route() takes contentType as a header value, such as 'application/json'.")
+  assert.equal(routeAnswerProblem({ abort: 'timedout' }, 'page.route'), undefined)
+  assert.equal(routeRequestProblem({ kind: 'remove', pattern: '' }), undefined)
+  assert.equal(routeRequestProblem({ kind: 'removeAll', scope: 'context' }), undefined)
+})
+
+// How the runner words what Retest's own Chromium driver never built: the one error of its declaration.
+const refuse = (cannot: string, instead: string) => notSupported(retestChromiumCapabilities, { capability: 'routes', cannot, instead })
+
+test("Retest's own drivers refuse, in the words they always used, a pattern that is not a whole address and a status out of range", () => {
+  const usage = (message: string): unknown => ({ ok: false, failure: { class: 'usage', message } })
+  assert.deepEqual(ownDriverRoute({ kind: 'add', pattern: '/api/tasks', answer: {} }, refuse), usage("page.route() matches the whole address, received '/api/tasks'. Start it with ** or a scheme, such as '**/api/tasks'."))
+  assert.deepEqual(ownDriverRoute({ kind: 'remove', pattern: '' }, refuse), usage('page.unroute() takes a pattern of the whole address, received an empty one.'))
+  assert.deepEqual(ownDriverRoute({ kind: 'add', pattern: '**/api', answer: { status: 99 } }, refuse), usage('page.route() takes status as a whole number from 200 to 599, received 99.'))
+  assert.deepEqual(ownDriverRoute({ kind: 'add', pattern: '**/api', answer: { status: 600 } }, refuse), usage('page.route() takes status as a whole number from 200 to 599, received 600.'))
+  assert.deepEqual(ownDriverRoute({ kind: 'add', pattern: '*.example.com/**', answer: {} }, refuse), { ok: true, request: { kind: 'add', pattern: '*.example.com/**', answer: {} } })
+  assert.deepEqual(ownDriverRoute({ kind: 'remove', pattern: 'https://example.com/api' }, refuse), { ok: true, request: { kind: 'remove', pattern: 'https://example.com/api' } })
+})
+
+test("Retest's own drivers refuse with the one error what only the Playwright driver built: a context's routes, unrouteAll and a URL pattern (C-041, C-042)", () => {
+  const refused = (cannot: string, instead: string): unknown => ({
+    ok: false,
+    failure: { class: 'unsupported', message: `Not supported: routes\nRetest's own Chromium driver cannot ${cannot}.\n${instead}`, details: { capability: 'routes', driver: 'retest', drives: 'chromium', inputSent: false } },
+  })
+  const urlPattern = { protocol: '*', username: '*', password: '*', hostname: '*', port: '*', pathname: '/api/*', search: '*', hash: '*' }
+  assert.deepEqual(
+    ownDriverRoute({ kind: 'add', pattern: '**/api', answer: {}, scope: 'context' }, refuse),
+    refused('run context.route(), which only the Playwright driver runs', 'Use page.route() on each page instead.'),
+  )
+  assert.deepEqual(ownDriverRoute({ kind: 'removeAll' }, refuse), refused('run page.unrouteAll(), which only the Playwright driver runs', 'Take the routes away one pattern at a time with page.unroute().'))
+  assert.deepEqual(
+    ownDriverRoute({ kind: 'add', pattern: { urlPattern }, answer: {} }, refuse),
+    refused('run page.route() with a URL pattern, which only the Playwright driver runs', 'Write the pattern as a glob of the whole address or as a regular expression.'),
+  )
+})
+
+test('a change to the routes is written as the test wrote the call, and a URL pattern by its parts that are not *', () => {
+  const urlPattern = { protocol: 'https', username: '*', password: '*', hostname: 'example.com', port: '', pathname: '/books/:id', search: '*', hash: '*' }
+  assert.equal(describeRoutePattern({ urlPattern }), "new URLPattern({ protocol: 'https', hostname: 'example.com', port: '', pathname: '/books/:id' })")
+  assert.equal(describeRouteRequest({ kind: 'add', pattern: '/api/tasks', answer: {}, scope: 'context' }), "context.route('/api/tasks')")
+  assert.equal(describeRouteRequest({ kind: 'remove', pattern: { pattern: 'tasks$', flags: 'i' } }), 'page.unroute(/tasks$/i)')
+  assert.equal(describeRouteRequest({ kind: 'removeAll', scope: 'context' }), 'context.unrouteAll()')
+  assert.equal(routeMatches({ urlPattern }, 'https://example.com/books/7'), true)
+  assert.equal(samePattern({ urlPattern }, { urlPattern: { ...urlPattern } }), true)
+  assert.equal(samePattern({ urlPattern }, { urlPattern: { ...urlPattern, pathname: '/books' } }), false)
+  assert.equal(samePattern({ urlPattern }, '/books/:id'), false)
 })
 
 test('unroute takes away the routes of the same pattern only: the same glob, or the same source and flags', () => {
@@ -101,6 +148,9 @@ test('a route is written as the test wrote it, and its answer by status, type an
   assert.equal(describeRouteChange({ operation: 'add', pattern: "'**/api/slow'", answer: { abort: 'connectionrefused' } }), "page.route('**/api/slow') refuses requests as connectionrefused")
   assert.equal(describeRouteChange({ operation: 'remove', pattern: "'**/api/tasks'", removed: 2 }), "page.unroute('**/api/tasks') removed 2 routes")
   assert.equal(describeRouteChange({ operation: 'answer', pattern: "'**/api/tasks'", url: 'http://127.0.0.1:4173/api/tasks' }), "page.route('**/api/tasks') could not answer http://127.0.0.1:4173/api/tasks, which Retest failed")
+  assert.equal(describeRouteChange({ operation: 'add', pattern: "'/terms'", scope: 'context', answer: { status: 200, bodyBytes: 3 } }), "context.route('/terms') answers 200, 3 bytes")
+  assert.equal(describeRouteChange({ operation: 'removeAll', pattern: '', scope: 'context', removed: 1 }), 'context.unrouteAll() removed 1 route')
+  assert.equal(describeRouteChange({ operation: 'removeAll', pattern: '', removed: 0 }), 'page.unrouteAll() removed 0 routes')
 })
 
 test('a drag is written as the test wrote it, with its steps only when given, and names its target among its locators', () => {
@@ -120,7 +170,12 @@ test('steps are a whole number from 1 to 100, read with the timeout every action
   assert.deepEqual(readDragOptions({ steps: 10, timeout: 2000 }), { ok: true, steps: { steps: 10 }, call: { timeout: 2000 } })
   assert.deepEqual(readDragOptions(undefined), { ok: true, steps: {}, call: undefined })
   assert.deepEqual(readDragOptions({ steps: '10' }), { ok: false, problem: "dragTo() takes steps as a whole number from 1 to 100, received '10'." })
-  assert.deepEqual(readDragOptions({ force: true }), { ok: false, problem: 'Unknown dragTo() option "force". Its options are steps and timeout.' })
+  assert.deepEqual(readDragOptions({ delay: 10 }), { ok: false, problem: 'Unknown dragTo() option "delay". Its options are steps and timeout.' })
+  assert.deepEqual(readDragOptions({ force: true }), {
+    ok: false,
+    problem: 'dragTo() has no force option: Retest acts only on an element a person could reach (R7 real-input). Wait for it with expect(), or close what covers it first.',
+    rule: 'R7',
+  })
   assert.deepEqual(readDragOptions('fast'), { ok: false, problem: "dragTo() takes options such as { steps: 10, timeout: 2000 }, received 'fast'." })
 })
 

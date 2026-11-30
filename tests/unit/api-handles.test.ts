@@ -178,21 +178,21 @@ describe('locators', () => {
       'locator',
       'locator',
       ['text=Save'],
-      'locator() takes a CSS or XPath selector, received "text=Save". text= is one of Playwright\'s selector engines, which Retest does not take: find with getByText(), getByRole() or another finder instead. Raw Playwright access has them.',
+      'locator() takes a CSS or XPath selector, received "text=Save". text= is one of Playwright\'s selector engines, which Retest does not take: find with getByText(), getByRole() or another finder instead. Raw Playwright access has the text= engine: give the test { raw: true } and call page.raw().',
     ],
     [
       'selectors chained with >>',
       'page',
       'locator',
       ['#list >> li'],
-      'locator() takes a CSS or XPath selector, received "#list >> li". Retest does not chain selectors with >>: chain locators instead, as in locator(\'#list\').locator(\'li\'). Raw Playwright access has >>.',
+      'locator() takes a CSS or XPath selector, received "#list >> li". Retest does not chain selectors with >>: chain locators instead, as in locator(\'#list\').locator(\'li\'). Raw Playwright access has >>: give the test { raw: true } and call page.raw().',
     ],
     [
       "Playwright's text pseudo-class",
       'page',
       'frameLocator',
       ['iframe:has-text("Pay")'],
-      'locator() takes a CSS or XPath selector, received "iframe:has-text(\\"Pay\\")". :has-text is Playwright\'s own, not CSS, and Retest does not take it: use filter({ hasText }) or getByText() instead, which match whole text. Raw Playwright access has it.',
+      'locator() takes a CSS or XPath selector, received "iframe:has-text(\\"Pay\\")". :has-text is Playwright\'s own, not CSS, and Retest does not take it: use filter({ hasText }) or getByText() instead, which match whole text. Raw Playwright access has :has-text: give the test { raw: true } and call page.raw().',
     ],
     ['an empty selector', 'page', 'locator', [''], 'locator() takes a CSS or XPath selector, received an empty one.'],
     [
@@ -200,16 +200,16 @@ describe('locators', () => {
       'page',
       'locator',
       ['_react=Checkout'],
-      'locator() takes a CSS or XPath selector, received "_react=Checkout". _react= is one of Playwright\'s selector engines, which Retest does not take: find with getByText(), getByRole() or another finder instead. Raw Playwright access has them.',
+      'locator() takes a CSS or XPath selector, received "_react=Checkout". _react= is one of Playwright\'s selector engines, which Retest does not take: find with getByText(), getByRole() or another finder instead. Raw Playwright access has the _react= engine: give the test { raw: true } and call page.raw().',
     ],
     [
       "Retest's own look engine, captured",
       'locator',
       'locator',
       ['*retest-look=n'],
-      'locator() takes a CSS or XPath selector, received "*retest-look=n". *retest-look= is one of Playwright\'s selector engines, which Retest does not take: find with getByText(), getByRole() or another finder instead. Raw Playwright access has them.',
+      'locator() takes a CSS or XPath selector, received "*retest-look=n". *retest-look= is one of Playwright\'s selector engines, which Retest does not take: find with getByText(), getByRole() or another finder instead. Raw Playwright access has the *retest-look= engine: give the test { raw: true } and call page.raw().',
     ],
-    ['a filter option Retest leaves out', 'locator', 'filter', [{ visible: true }], 'filter() takes has, hasNot, hasText and hasNotText. Retest does not take visible: find what is shown by its role, or check it with toBeVisible(). Raw Playwright access has it.'],
+    ['a filter option Retest leaves out', 'locator', 'filter', [{ visible: true }], 'filter() takes has, hasNot, hasText and hasNotText. Retest does not take visible: find what is shown by its role, or check it with toBeVisible(). Raw Playwright access has filter({ visible }): give the test { raw: true } and call page.raw().'],
     ['a filter option that is not one', 'page', 'locator', ['li', { hastext: 'Milk' }], "locator() options take has, hasNot, hasText and hasNotText, received { hastext: 'Milk' }."],
     ['a has that is not a locator', 'locator', 'filter', [{ has: 'button' }], "filter({ has }) takes a locator, such as page.getByRole('button'), received 'button'."],
     ['a hasText that is not text', 'locator', 'filter', [{ hasText: 3 }], 'filter() takes hasText as a string or a RegExp, received 3.'],
@@ -281,7 +281,7 @@ describe('locators', () => {
     const nested = inProcessRun(file, page)
     const deep = await nested.runPage(({ page: handle }) => handle.getByRole('listitem').filter({ has: handle.getByRole('button').or(handle.getByText('x')) }))
     assert.equal(deep.failure?.class, 'usage')
-    assert.equal(deep.failure?.message, 'filter({ has }) takes a locator that holds no has, hasNot, and() or or() of its own: Retest nests locators one level deep. Raw Playwright access nests them further.')
+    assert.equal(deep.failure?.message, 'filter({ has }) takes a locator that holds no has, hasNot, and() or or() of its own: Retest nests locators one level deep. Raw Playwright access has locators nested deeper: give the test { raw: true } and call page.raw().')
     const framed = inProcessRun(file, page)
     const other = await framed.runPage(({ page: handle }) => handle.getByRole('button').and(handle.frameLocator('#pay').getByRole('button')))
     assert.equal(other.failure?.message, 'and() takes a locator of the same frame as the locator it is called on.')

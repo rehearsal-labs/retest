@@ -2,9 +2,9 @@ import type { Observation } from '../../src/protocol/commands.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { formatValue } from '../../src/api/format-value.ts'
-import { pollDelay } from '../../src/assertions/poll-locator.ts'
-import { textCheck, visibleCheck } from '../../src/protocol/locator-checks.ts'
-import { normalizeText, quoteText, shorten, textComparison } from '../../src/protocol/text.ts'
+import { pollDelay } from '../../src/assertions/look-until.ts'
+import { locatorCheck, pageCheck, textCheck, visibleCheck } from '../../src/protocol/locator-checks.ts'
+import { checkText, normalizeText, quoteText, shorten, textComparison } from '../../src/protocol/text.ts'
 import { observationOf } from '../support/observation.ts'
 
 describe('text comparison', () => {
@@ -23,7 +23,32 @@ describe('text comparison', () => {
   })
 
   test('the rule is written out for every result', () => {
-    assert.equal(textComparison, 'whole text, ends trimmed, each run of spaces or line breaks read as one space')
+    assert.equal(textComparison, 'whole text, zero-width spaces and soft hyphens dropped, ends trimmed, each run of spaces or line breaks read as one space')
+  })
+})
+
+describe('checkText (C-045)', () => {
+  test('reads text as the checks of Playwright do: invisible characters dropped, ends trimmed, each run of whitespace one space', () => {
+    assert.equal(checkText('  Re\u00adlease\n  check\u200blist '), 'Release checklist')
+    assert.equal(checkText('\u200b'), '')
+    assert.notEqual(checkText('Release Checklist'), checkText('Release checklist'), 'case counts')
+    assert.equal(checkText('Saving\u2026'), 'Saving\u2026')
+  })
+
+  test('a string check meets text that differs only by an invisible character, and a RegExp meets the text as the page has it', () => {
+    const shy = observationOf([{ text: '  Re\u00adlease checklist\n', visible: true }])
+    assert.equal(textCheck('Release checklist').passes(shy), true)
+    assert.equal(locatorCheck({ matcher: 'toContainText', text: 'lease check' }).passes(shy), true)
+    assert.equal(locatorCheck({ matcher: 'toHaveText', pattern: { pattern: '^Release checklist$', flags: '' } }).passes(shy), false)
+    assert.equal(locatorCheck({ matcher: 'toHaveText', pattern: { pattern: 'Re\u00adlease', flags: '' } }).passes(shy), true)
+    assert.equal(locatorCheck({ matcher: 'toHaveText', texts: ['Release checklist'] }).passes(shy), true)
+    assert.equal(locatorCheck({ matcher: 'toHaveText', texts: [{ pattern: '^Release', flags: '' }] }).passes(shy), false)
+  })
+
+  test('a title compares the same way', () => {
+    const look = { url: 'http://127.0.0.1:4173/', title: 'Task\u00adlist' }
+    assert.equal(pageCheck({ matcher: 'toHaveTitle', title: 'Tasklist' }).passes(look), true)
+    assert.equal(pageCheck({ matcher: 'toHaveTitle', pattern: { pattern: '^Tasklist$', flags: '' } }).passes(look), false)
   })
 })
 

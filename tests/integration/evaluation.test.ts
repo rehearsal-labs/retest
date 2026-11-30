@@ -83,6 +83,9 @@ test('AI checks run in the parent against real screenshots, and decide the exit 
     ['screenshot pass', 'screenshot fail', 'caught', 'undecided', 'advisory warning', 'text and the credential variable'].map(outcome),
     [['passed', undefined], ['failed', 'evaluation_failed'], ['failed', 'evaluation_failed'], ['inconclusive', 'evaluation_inconclusive'], ['passed', undefined], ['passed', undefined]],
   )
+  // A passed AI check is no check of the page: the test whose only check it is passes with R2's warning.
+  assert.deepEqual([testNamed(run, 'text and the credential variable').warning?.rule, testNamed(run, 'text and the credential variable').warning?.reason], ['R2', 'page_not_checked'])
+  assert.equal(testNamed(run, 'advisory warning').warning, undefined, 'an advisory AI check keeps its warning in its own record')
 
   // The screenshot the judge saw is the one the run folder keeps, from this attempt's session of web.
   const passed = testNamed(run, 'screenshot pass')

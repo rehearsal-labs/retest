@@ -130,5 +130,12 @@ test('a WebKit page takes a viewport, a pixel ratio and a user agent, and refuse
   assert.deepEqual(webKitScreen(undefined), { ok: true, screen: defaultScreen })
   assert.deepEqual(webKitScreen({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, touch: false, isMobile: false, userAgent: 'Agent' }), { ok: true, screen: { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, userAgent: 'Agent' } })
   const refused = webKitScreen({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, touch: true, isMobile: true })
-  assert.deepEqual(refused, { ok: false, failure: { class: 'unsupported', message: "Retest's WebKit driver cannot emulate a mobile layout or a touch screen. Give this WebKit target a viewport, or a screen with isMobile and touch false." } })
+  assert.deepEqual(refused, {
+    ok: false,
+    failure: {
+      class: 'unsupported',
+      message: "Not supported: touch\nRetest's own WebKit driver cannot emulate a touch screen.\nGive this WebKit target a viewport, or a screen with isMobile and touch false.",
+      details: { capability: 'touch', driver: 'retest', drives: 'webkit', inputSent: false },
+    },
+  })
 })

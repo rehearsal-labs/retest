@@ -9,6 +9,7 @@ import type { Reporter } from '../../src/reporters/reporter.ts'
 import type { CollectOptions, CollectResult, RunOptions } from '../../src/runner/contract.ts'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { retestChromiumCapabilities } from '../../src/browser/capabilities.ts'
 import { createCli, type Cli } from '../../src/cli/cli.ts'
 import { validateConfig } from '../../src/config/validate.ts'
 import { eventsFile, resultFile } from '../../src/protocol/run-folder.ts'
@@ -115,6 +116,7 @@ export function answering(answers: readonly string[]): Prompt & { questions: str
 /** A browser that launches and closes, reporting the product and version given. */
 export function fakeBrowser(executablePath: string, product = 'Chrome', version = '154.0.7195.41'): OwnedBrowser & { closed: number } {
   const browser = {
+    capabilities: retestChromiumCapabilities,
     product,
     version,
     userAgent: `Mozilla/5.0 ${product}/${version}`,

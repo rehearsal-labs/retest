@@ -3,9 +3,10 @@ import { s, type Schema } from './schema.ts'
 
 /**
  * What a test asks of an app's page about the pages it opens: to wait for the next one, or to stop a wait whose action
- * failed before any page opened, naming the wait by its id.
+ * failed before any page opened, naming the wait by its id. A wait with `waitForEvent` was set up by
+ * `page.waitForEvent('popup')`, before an action of its own, which the Playwright driver serves.
  */
-export type PopupRequest = { kind: 'wait' } | { kind: 'stop'; wait: number }
+export type PopupRequest = { kind: 'wait'; waitForEvent?: true } | { kind: 'stop'; wait: number }
 
 /** A page an app's page opened, as the test file's process receives it: the app name its commands and checks go to. */
 export type PopupRecord = { app: string }
@@ -17,7 +18,7 @@ export type PopupRecord = { app: string }
 export type PopupAnswer = { kind: 'armed' } | { kind: 'opened'; popup: PopupRecord } | { kind: 'stopped' } | { kind: 'failed'; failure: Failure }
 
 export const popupRequestSchema: Schema<PopupRequest> = s.discriminatedUnion('kind', [
-  s.object({ kind: s.literal('wait') }),
+  s.object({ kind: s.literal('wait'), waitForEvent: s.optional(s.literal(true)) }),
   s.object({ kind: s.literal('stop'), wait: s.number({ integer: true, min: 0 }) }),
 ])
 

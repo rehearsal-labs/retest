@@ -20,12 +20,13 @@ import type { CheckIdentity, CheckOutcome } from './checks.ts'
 import type { ElementIdentity, KeyedRead } from './identity.ts'
 import type { ElementRef, ServedLook } from './looks.ts'
 import { withPickerAdvice } from '../browser/file-chooser.ts'
+import { locatorFormUndeclared } from '../driver/capabilities.ts'
 import { Deadline, smallestBudget } from '../protocol/deadline.ts'
 import { commandLocators, describeCommand, pageCommandSchema } from '../protocol/commands.ts'
 import { unwaitedDialogMessage, withDialogWords } from '../protocol/dialogs.ts'
 import { errorMessage, failure, failureSchema } from '../protocol/failures.ts'
 import { parseKey } from '../protocol/keys.ts'
-import { describeLocator, locatorProblem, locatorTexts, newerFinderRefused } from '../protocol/locator.ts'
+import { describeLocator, locatorProblem, locatorTexts } from '../protocol/locator.ts'
 import { selectCommandProblem } from '../protocol/option-choices.ts'
 import { isPlainObject, parse } from '../protocol/schema.ts'
 import { scrollProblem } from '../protocol/scroll-delta.ts'
@@ -675,6 +676,8 @@ export class AgentSession {
     if (command.kind === 'close') return { ok: false, failure: failure('unsupported', `An agent session does not send ${describeCommand(command)}: its page stays open for its lease.`) }
     // A screenshot comparison's picture belongs to a test's check, which keeps its baseline; an agent session keeps none.
     if (command.kind === 'observeScreenshot') return { ok: false, failure: failure('unsupported', `An agent session does not send ${describeCommand(command)}.`) }
+    // An agent session's page keeps the screen it opened with.
+    if (command.kind === 'setViewportSize') return { ok: false, failure: failure('unsupported', `An agent session does not send ${describeCommand(command)}.`) }
     // An agent session holds no inbox, so it has no message whose code or link a command could name.
     if (command.kind === 'goto') return typeof command.url === 'string' ? { ok: true, command: { kind: 'goto', url: command.url } } : { ok: false, failure: failure('unsupported', 'An agent session holds no inbox, so Retest opened no link from one.') }
     if (command.kind !== 'fill') return { ok: true, command }
@@ -755,9 +758,9 @@ export class AgentSession {
     return locatorProblem(locator) ?? this.#secretLocatorProblem(locator) ?? this.#newerFinderProblem([locator])
   }
 
-  // A locator form Retest's own drivers do not find never reaches their page; the runner refuses it the same way.
+  // A locator form the page's driver did not declare never reaches its page: the one error, as the runner gives it.
   #newerFinderProblem(locators: readonly LocatorRecipe[]): Failure | undefined {
-    return this.#page.findsEveryLocatorForm === true ? undefined : newerFinderRefused(locators)
+    return locatorFormUndeclared(this.#page.capabilities, locators)
   }
 
   // A locator holding a whole value the host has read could find where a page shows it, so it never reaches the page.

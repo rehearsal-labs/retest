@@ -93,8 +93,8 @@ test.describe.skip('archive', (test) => {
     const report = human(events, result)
     assert.match(report, /○ waits for a fix {2}skipped/)
     assert.match(report, /○ archive › bulk › archives all {2}skipped/)
-    assert.match(report, /Tests +1 passed · 3 skipped/)
-    assert.match(agent(events, result), /^retest: 1 passed, 3 skipped \(4\) in [^,]+, exit 0\n/)
+    assert.match(report, /Tests +1 passed with a warning · 3 skipped/)
+    assert.match(agent(events, result), /^retest: 1 passed with a warning, 3 skipped \(4\) in [^,]+, exit 0\n/)
   })
 
   test('a run whose every selected test is skipped checked nothing, and exits 2 saying so', async () => {
@@ -145,7 +145,7 @@ test.describe.only('block', (test) => {
     assert.ok(report.includes(`! ${warning}`), report)
     assert.match(report, /Exit +0 · narrowed by test\.only/)
     const short = agent(events, result)
-    assert.match(short, /^retest: 2 passed \(2\) in [^,]+, exit 0, narrowed by test\.only\nwarning: test\.only at /)
+    assert.match(short, /^retest: 2 passed with a warning \(2\) in [^,]+, exit 0, narrowed by test\.only\nwarning: 2 tests passed with a warning\. Retest does not accept these tests as proof\.\nwarning: test\.only at /)
     assert.ok(short.includes(`warning: ${warning}\n`))
   })
 
@@ -246,8 +246,9 @@ test('second holder', { locks: ['inbox'] }, async () => {
     const other = held('other lock')
     assert.ok(other.to < first.to, 'a test that holds another lock ran and ended while the first held the inbox')
     const report = human(events, result)
-    assert.match(report, /second holder {2}(\d+ ms|[\d.]+s)\n {6}holds lock inbox, after waiting (\d+ ms|[\d.]+s)\n/, 'the human report shows the wait under the test')
-    assert.match(report, /first holder {2}(\d+ ms|[\d.]+s)\n {6}holds lock inbox\n/, 'a test that did not wait shows only the lock it held')
+    // Each test checks only values, so each passed with R2's warning, which follows the lock it held.
+    assert.match(report, /second holder {2}(\d+ ms|[\d.]+s) {2}passed with a warning\n {6}holds lock inbox, after waiting (\d+ ms|[\d.]+s)\n/, 'the human report shows the wait under the test')
+    assert.match(report, /first holder {2}(\d+ ms|[\d.]+s) {2}passed with a warning\n {6}holds lock inbox\n {6}Warning: R2 must-check\n/, 'a test that did not wait shows only the lock it held')
   })
 
   test('a test is not charged for the time it waits for a lock', async () => {
@@ -285,14 +286,14 @@ test('short budget', { locks: ['inbox'], timeout: ${budgetMs} }, async () => {
 })
 
 describe('per-call timeouts in a run', () => {
-  test('a call that shortens its action budget fails within it, and its event records the time it set', async () => {
+  test('a call that sets its own time fails within it, and its event records the time it set', async () => {
     const files = {
       'retest.config.ts': config,
       'tests/a.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'
 test('gives up early', async ({ page }) => {
   await page.getByTestId('missing').click({ timeout: 150 })
 })
-test('keeps the budget', async ({ page }) => {
+test('lengthens its time', async ({ page }) => {
   await page.getByTestId('save-task').click({ timeout: 60000 })
   await expect(page.getByTestId('save-task')).toBeVisible()
 })
@@ -305,8 +306,10 @@ test('keeps the budget', async ({ page }) => {
     assert.equal(early.failure?.message, "getByTestId('missing') matched no element in 150 ms.")
     const failed = eventsOfType(record.events, 'action.failed')
     assert.deepEqual(failed.map((event) => [event.command, event.timeoutMs]), [['click', 150]])
-    const completed = eventsOfType(record.events, 'action.completed').filter((event) => event.testId === testNamed(record.result, 'keeps the budget').testId)
-    assert.deepEqual(completed.map((event) => [event.command, event.timeoutMs]), [['click', 500]], 'a longer timeout is cut to the action budget')
+    // C-169: a longer timeout is the call's own, cut only to what the test has left.
+    const completed = eventsOfType(record.events, 'action.completed').filter((event) => event.testId === testNamed(record.result, 'lengthens its time').testId)
+    assert.deepEqual(completed.map((event) => [event.command, event.callTimeoutMs]), [['click', 60000]])
+    assert.ok(completed.every((event) => event.timeoutMs !== undefined && event.timeoutMs > 500), 'a longer timeout is given past the action budget')
     assert.match(human(record.events, record.result), /Waited +[\d.]+ (ms|s) for click, limit 150 ms set by the call/)
   })
 })

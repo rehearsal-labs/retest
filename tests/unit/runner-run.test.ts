@@ -176,8 +176,12 @@ describe('work the test did not finish', async () => {
     assert.equal(testNamed(record.result, 'checks two things at once').status, 'passed')
   })
 
-  test('a test without assertions fails', () => {
-    assert.equal(failure('only acts')?.class, 'no_assertions')
+  test('a test without assertions passes with the warning that it has no checks', () => {
+    const acted = testNamed(record.result, 'only acts')
+    assert.equal(acted.status, 'passed')
+    assert.equal(acted.failure, undefined, 'a passed test has no failure')
+    assert.deepEqual([acted.warning?.rule, acted.warning?.reason], ['R2', 'no_checks'])
+    assert.match(acted.warning?.message ?? '', /^Warning: R2 must-check\nThere are no checks in this test\./)
   })
 
   test('test code that throws fails with its error and line', () => {

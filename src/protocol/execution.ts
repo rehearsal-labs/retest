@@ -3,6 +3,7 @@ import type { TestStatus } from './events.ts'
 import type { Failure } from './failures.ts'
 import type { HostCheckResult } from './host-check.ts'
 import type { Timeouts } from './timeouts.ts'
+import { contextRecordSchema, type ContextRecord } from './context-settings.ts'
 import { diagnosticsPolicyRecordSchema, type DiagnosticsPolicyRecord } from './diagnostics.ts'
 import { emulationSchema, type Emulation } from './emulation.ts'
 import { s, type Schema } from './schema.ts'
@@ -44,6 +45,8 @@ export type AppSettings = {
   android?: { device?: string; serial?: string; package: string }
   args?: { count: number; sha256: string }
   environment?: { count: number; sha256: string }
+  /** A browser target's context settings, each secret by its name alone. */
+  context?: ContextRecord
 }
 
 /** A secret by name and where it is read from: the variable an `env` source names, or `function`. Never its value. */
@@ -127,7 +130,19 @@ export type NativeExecutionRecord = {
   xcode?: { version: string; build: string }
 }
 
-export type SessionRecord = { app: string; sessionId: string; engine: string; product: string; version: string; resource?: SessionResource; native?: NativeExecutionRecord }
+/**
+ * A part of R7 or R8 a session's driver does not enforce, since it lacks the capability the part stands on: R8's
+ * `dialog` part (a dialog or, in a native app, an alert nobody waited for fails the action), its `file-picker` and
+ * `window` parts, and R7's `key` part (a key that would land on another element is stopped). `capability` names the
+ * missing capability as the driver contract lists it.
+ */
+export type NotEnforced = { rule: 'R7' | 'R8'; part: 'dialog' | 'file-picker' | 'window' | 'key'; capability: string }
+
+/**
+ * One app's session in an attempt. `notEnforced` lists the parts of R7 and R8 its driver does not enforce, and is
+ * absent when the driver enforces every one.
+ */
+export type SessionRecord = { app: string; sessionId: string; engine: string; product: string; version: string; resource?: SessionResource; native?: NativeExecutionRecord; notEnforced?: NotEnforced[] }
 
 /**
  * One check a host requires, in a requirement version: its id, which never changes within the version, whether it
@@ -255,6 +270,7 @@ const appSettingsSchema: Schema<AppSettings> = s.object({
   android: s.optional(s.object({ device: s.optional(s.string()), serial: s.optional(s.string()), package: s.string() })),
   args: s.optional(s.object({ count: s.number({ integer: true, min: 1 }), sha256: hex })),
   environment: s.optional(s.object({ count: s.number({ integer: true, min: 1 }), sha256: hex })),
+  context: s.optional(contextRecordSchema),
 })
 
 export const executionSettingsSchema: Schema<ExecutionSettings> = s.object({
@@ -307,6 +323,8 @@ export const nativeStartingStateSchema: Schema<NativeStartingState> = s.object({
   appData: s.enum(['reset', 'kept']), keychain: s.enum(['reset', 'kept']), boundary: s.string(), appReset: s.optional(s.literal(true)), notIsolated: names,
 })
 
+export const notEnforcedSchema: Schema<NotEnforced> = s.object({ rule: s.enum(['R7', 'R8']), part: s.enum(['dialog', 'file-picker', 'window', 'key']), capability: s.string() })
+
 export const executionRecordSchema: Schema<ExecutionRecord> = s.object({
   bundle: s.optional(bundleRecordSchema),
   configuration: s.object({ sha256: hex, settings: executionSettingsSchema }),
@@ -321,6 +339,7 @@ export const executionRecordSchema: Schema<ExecutionRecord> = s.object({
       version: s.string(),
       resource: s.optional(s.enum(['browser-context', 'app-launch', 'data-folder', 'desktop', 'device'])),
       native: s.optional(nativeExecutionIdentitySchema),
+      notEnforced: s.optional(s.array(notEnforcedSchema)),
     }),
   ),
   owner: s.optional(s.string()),

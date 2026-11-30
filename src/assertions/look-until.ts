@@ -1,4 +1,4 @@
-import type { TestRun } from '../api/test-run.ts'
+import type { RunTime } from '../api/run-time.ts'
 import type { CommandResult, ObserveAfter } from '../protocol/commands.ts'
 import type { Failure, SourceLocation } from '../protocol/failures.ts'
 import { Deadline, elapsedMs, smallestBudget } from '../protocol/deadline.ts'
@@ -13,7 +13,8 @@ export type Look<Observed> = {
 }
 
 export type LookOptions<Observed> = {
-  run: TestRun
+  /** The clock the looks are timed on, and the waits between them. */
+  time: RunTime
   timeoutMs: number
   location: SourceLocation | undefined
   /** Sends one look, within `timeoutMs`, first waiting for a change after `after` when given. */
@@ -60,8 +61,8 @@ const secondLookFloorMs = 0
  * looking with a failure that says so, whatever an earlier look read of the document being left.
  */
 export async function lookUntil<Observed>(options: LookOptions<Observed>): Promise<Looked<Observed>> {
-  const { run, timeoutMs, location } = options
-  const { now, sleep } = run.time
+  const { time, timeoutMs, location } = options
+  const { now, sleep } = time
   const startedAt = now()
   const deadline = new Deadline(timeoutMs, { startedAt, clock: now })
   let attempts = 0

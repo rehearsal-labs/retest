@@ -1,6 +1,7 @@
 import type { CommandResult, Observation, PageObservation } from '../protocol/commands.ts'
 import type { Failure, FailureDetail } from '../protocol/failures.ts'
 import type { LocatorCheckRecord } from '../protocol/locator-checks.ts'
+import type { ObservedFacts } from '../protocol/look-facts.ts'
 import type { PageFacts } from '../protocol/page-facts.ts'
 import type { Schema } from '../protocol/schema.ts'
 import { isNavigationKind } from '../protocol/commands.ts'
@@ -168,14 +169,27 @@ export class Redactor {
     return mapLocatorCheckText(check, (text) => this.redact(text))
   }
 
-  /** An observation with the page text in it redacted, as the test process receives one. */
+  /** An observation with the page text in it redacted, as the test process receives one, a check's text facts included. */
   redactObservation(observation: Observation): Observation {
-    const { text, value, items } = observation
+    const { text, value, items, facts } = observation
     return {
       ...observation,
       text: text === null ? null : this.redact(text),
       value: value === null ? null : this.redact(value),
       items: items.map((item) => ({ ...item, text: this.redact(item.text) })),
+      ...(facts === undefined ? {} : { facts: this.#redactFacts(facts) }),
+    }
+  }
+
+  // An attribute, a style property, an id or a class attribute can hold what was typed, as any text of the page can.
+  #redactFacts(facts: ObservedFacts): ObservedFacts {
+    const { attribute, css, id, classes } = facts
+    return {
+      ...facts,
+      ...(attribute === undefined || attribute === null ? {} : { attribute: this.redact(attribute) }),
+      ...(css === undefined ? {} : { css: this.redact(css) }),
+      ...(id === undefined ? {} : { id: this.redact(id) }),
+      ...(classes === undefined ? {} : { classes: classes.map((each) => this.redact(each)) }),
     }
   }
 

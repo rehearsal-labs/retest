@@ -1,3 +1,4 @@
+import type { DriverDeclaration } from '../driver/capabilities.ts'
 import type { FrameSource } from '../media/capture.ts'
 import type { RecordIdentity } from '../protocol/identity.ts'
 import type { RequestResult, SessionIdentity } from './contract.ts'
@@ -39,6 +40,7 @@ import { s } from '../protocol/schema.ts'
 import { errorCode } from '../shared/error-code.ts'
 import { describeExit } from '../shared/process-exit.ts'
 import { BrowserError } from './browser-error.ts'
+import { retestElectronCapabilities } from './capabilities.ts'
 import { CdpConnection } from './cdp/connection.ts'
 import { CdpClosedError, CdpDisconnectedError, CdpProtocolError, CdpTimeoutError } from './cdp/errors.ts'
 import { PipeTransport } from './cdp/transport.ts'
@@ -54,12 +56,13 @@ import { Listeners } from './listeners.ts'
 import { browserCommandLocators, framesUnreached } from './frames.ts'
 import { ChromiumPage } from './page.ts'
 import { keepFocus } from './popups.ts'
-import { routesRefused, type RouteRemoval } from './routes.ts'
+import type { RouteRemoval } from './routes.ts'
 import { changeScript } from './page-scripts.ts'
 import { createTemporaryProfile, removeStaleProfiles } from './profiles.ts'
 import { readStartAttempt } from './sandbox-system.ts'
 import { commandLines, explainStartFailure } from './start-failure.ts'
 import { wheelUnits } from './wheel-delta.ts'
+import { notSupported, openingCapabilities, undeclared } from '../driver/capabilities.ts'
 
 // An Electron app driven by the Chromium driver over the debugging pipe of the app's own binary. Electron refuses
 // `Target.createBrowserContext` and `Target.createTarget`, so Retest opens no page of its own: each window the app
@@ -434,6 +437,7 @@ type AppOptions = {
 
 /** An Electron app this run launched and owns. */
 class ElectronApp implements ElectronRuntime {
+  readonly capabilities: DriverDeclaration = retestElectronCapabilities
   readonly product = 'Electron'
   readonly version: string
   readonly userAgent: string
@@ -506,6 +510,8 @@ class ElectronApp implements ElectronRuntime {
     if (this.#disconnectReason !== undefined) {
       throw new BrowserError({ class: 'session_lost', message: `Could not reach the Electron app ${app}, because it is gone: ${this.#disconnectReason}.` })
     }
+    const lacking = undeclared(this.capabilities, openingCapabilities(options))
+    if (lacking !== undefined) throw new BrowserError({ ...lacking, details: { ...lacking.details, app, target: this.#named.target } })
     const refused = electronPageRefusal(options)
     if (refused !== undefined) throw new BrowserError({ class: 'unsupported', message: `The Electron app ${app} ${refused}`, details: { app, target: this.#named.target } })
     if (this.#pageGiven) throw new BrowserError({ class: 'setup_failed', message: `The first window of the Electron app ${app} is already a test's page.` })
@@ -597,6 +603,7 @@ export type ElectronWindowParts = {
  * @example new ElectronWindowSession({ window, app: 'desktop', target: 'electron', targetId, waits, showsPage, firstClosed: () => false, quit: (timeoutMs) => app.close(timeoutMs) })
  */
 export class ElectronWindowSession implements WebSession {
+  readonly capabilities: DriverDeclaration = retestElectronCapabilities
   readonly #window: WebSession
   readonly #app: string
   readonly #target: string
@@ -647,7 +654,7 @@ export class ElectronWindowSession implements WebSession {
   async dispatch(command: BrowserCommand, timeoutMs: number, signal?: AbortSignal, commandToken?: number): Promise<DispatchedCommand> {
     if (command.kind === 'goto') return { result: { ok: false, failure: this.#noAddress() }, input: 'not_sent' }
     // No test has looked inside a frame of an Electron window yet, so a frame there is refused by name.
-    const unreached = framesUnreached(browserCommandLocators(command), `the window of the Electron app ${this.#app}`)
+    const unreached = framesUnreached(browserCommandLocators(command), this.capabilities)
     if (unreached !== undefined) return { result: { ok: false, failure: unreached }, input: 'not_sent' }
     if (acts(command)) this.#waits.acted()
     const answer = await this.#window.dispatch(command, timeoutMs, signal, commandToken)
@@ -676,12 +683,12 @@ export class ElectronWindowSession implements WebSession {
 
   // A dialog in the app's first window is handed over and answered as on a browser's page.
   armDialog(timeoutMs: number, signal?: AbortSignal): DialogArming {
-    return this.#window.armDialog?.(timeoutMs, signal) ?? { ok: false, failure: { class: 'unsupported', message: `The window of the Electron app ${this.#app} cannot hand its dialogs to a test.` } }
+    return this.#window.armDialog?.(timeoutMs, signal) ?? { ok: false, failure: notSupported(this.capabilities, { capability: 'dialogs', cannot: `hand a test the dialogs of the window of the Electron app ${this.#app}` }) }
   }
 
   // An answer is input to the app, which its main process may answer with a window.
   answerDialog(id: string, reply: DialogReply, timeoutMs: number): Promise<RequestResult> {
-    if (this.#window.answerDialog === undefined) return Promise.resolve({ ok: false, failure: { class: 'unsupported', message: `The window of the Electron app ${this.#app} cannot answer a dialog for a test.` } })
+    if (this.#window.answerDialog === undefined) return Promise.resolve({ ok: false, failure: notSupported(this.capabilities, { capability: 'dialogs', cannot: `answer a dialog of the window of the Electron app ${this.#app} for a test` }) })
     this.#waits.acted()
     return this.#window.answerDialog(id, reply, timeoutMs)
   }
@@ -697,11 +704,11 @@ export class ElectronWindowSession implements WebSession {
 
   // The app's window holds no route: Retest has not checked how an app's own requests meet the window's Fetch domain.
   async addRoute(): Promise<RequestResult> {
-    return { ok: false, failure: routesRefused('in an Electron app') }
+    return { ok: false, failure: notSupported(this.capabilities, { capability: 'routes' }) }
   }
 
   async removeRoute(): Promise<RouteRemoval> {
-    return { ok: false, failure: routesRefused('in an Electron app') }
+    return { ok: false, failure: notSupported(this.capabilities, { capability: 'routes' }) }
   }
 
   // The app opens its window as it starts, before any test asks for it, while a browser's page is still blank by then. A
@@ -717,8 +724,8 @@ export class ElectronWindowSession implements WebSession {
   }
 
   async captureState(_timeoutMs: number): Promise<StorageState> {
-    const message = `Retest cannot save a sign-in state from the Electron app ${this.#app}: the app keeps its own storage. Set userDataDir to keep the app's data from one launch to the next.`
-    throw new BrowserError({ class: 'unsupported', message, details: { app: this.#app, target: this.#target } })
+    const refused = notSupported(this.capabilities, { capability: 'savedState' })
+    throw new BrowserError({ ...refused, details: { ...refused.details, app: this.#app, target: this.#target } })
   }
 
   /** Quits the app, which the window belongs to. */
@@ -727,25 +734,24 @@ export class ElectronWindowSession implements WebSession {
   }
 
   #noAddress(): Failure {
-    const message = `goto() is not available on the Electron app ${this.#app} (target ${this.#target}): the app has no address, and the test's page is the first window the app opened.`
-    return { class: 'unsupported', message, details: { app: this.#app, target: this.#target, command: 'goto' } }
+    return notSupported(this.capabilities, {
+      capability: 'navigate',
+      cannot: `open an address in the Electron app ${this.#app} (target ${this.#target}): the app has no address, and the test's page is the first window the app opened`,
+      instead: 'Open the page through the app itself.',
+      details: { app: this.#app, target: this.#target, command: 'goto' },
+    })
   }
 }
 
 /**
- * What an Electron app's page cannot take of the options it was opened with, as the end of a sentence that names the
- * app, or undefined when it takes them all. The app has no address and keeps its own storage, so each is refused by
- * name rather than dropped.
+ * What an Electron app's page cannot take of the options it was opened with that is no capability, as the end of a
+ * sentence that names the app, or undefined when it takes them all: a base URL, since the app has no address. An
+ * emulated screen, a proxy and a saved state are capabilities this driver does not declare, refused with the one error.
  *
  * @example electronPageRefusal({ baseUrl: 'http://127.0.0.1:4173' }) // "has no address, so it takes no base URL: …"
  */
 export function electronPageRefusal(options: NewPageOptions): string | undefined {
   if (options.baseUrl !== undefined) return 'has no address, so it takes no base URL: the test\'s page is the first window the app opened.'
-  if (options.emulation !== undefined) return 'shows its own windows, so Retest emulates no screen in them.'
-  if (options.proxy !== undefined) return 'sends its requests its own way, so Retest gives it no proxy.'
-  if (options.storageState !== undefined) {
-    return 'keeps its own storage, so Retest cannot restore a saved sign-in state into it. Set userDataDir to keep the app\'s data from one launch to the next.'
-  }
   return undefined
 }
 

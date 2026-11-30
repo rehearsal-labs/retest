@@ -128,7 +128,7 @@ function pageStep(step: Exclude<LocatorStep, RoleStep>): PageStep {
     case 'placeholder':
       return { by: step.by, text: step.text, exact: step.exact ?? true, pick }
     default:
-      // The runner and agent sessions refuse each newer form by name before it reaches these drivers (newerFinderRefused).
+      // The runner and agent sessions refuse each newer form by name before it reaches these drivers (locatorFormUndeclared).
       throw new Error(`Retest's own drivers do not find by ${describeStep(step)}.`)
   }
 }

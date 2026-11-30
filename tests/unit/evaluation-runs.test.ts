@@ -210,9 +210,10 @@ describe('required AI checks through the parent', async () => {
     timeouts: { test: 5000 },
   })
 
-  test('a pass passes the test and counts as its assertion', () => {
+  test('a pass passes the test and counts as its assertion, though it is no check of the page', () => {
     const result = named(record, 'required pass')
-    assert.deepEqual([result.status, result.assertionCount, result.failure], ['passed', 1, undefined])
+    assert.deepEqual([result.status, result.assertionCount, result.failure, result.warning?.rule, result.warning?.reason], ['passed', 1, undefined, 'R2', 'page_not_checked'])
+    assert.match(result.warning?.message ?? '', /^Warning: R2 must-check\nNothing in this test checked the page\./)
     const evaluation = onlyEvaluation(result)
     assert.deepEqual([evaluation.verdict, evaluation.mode, evaluation.source, evaluation.judge, evaluation.checkId], ['pass', 'required', 'test', 'fake', 'evaluation-1'])
     assert.deepEqual(evaluation.criteria, [{ id: 'pass', requirement: 'The banner says the task was saved.', verdict: 'pass', citations: ['e1'] }])
@@ -429,15 +430,18 @@ describe('advisory AI checks', async () => {
     assert.match(records[3]?.warning ?? '', /^The advisory AI check evaluation-1 could not run: The judge failed: /)
   })
 
+  // Beside a value check, an AI check never looked at the page, so each test also carries R2's warning.
   test('are shown by both reports though every test passed', () => {
-    assert.match(human.text, /✓ advisory fail .*\n {6}! The advisory AI check evaluation-1 failed/)
+    assert.match(human.text, /! advisory fail .*passed with a warning\n {6}Warning: R2 must-check\n {6}Nothing in this test checked the page\.\n {6}Add an expect\(\) on the page for what the person should see at the end\.\n {6}! The advisory AI check evaluation-1 failed/)
     assert.match(human.text, /\n {2}AI checks +1 advisory passed · 3 warnings\n/)
-    assert.match(agent.text, /^warn tests\/advisory\.retest\.ts:\d+ advisory fail\n {2}The advisory AI check evaluation-1 failed/m)
+    assert.match(agent.text, /^warn tests\/advisory\.retest\.ts:\d+ advisory fail\n {2}Warning: R2 must-check\n {2}Nothing in this test checked the page\.\n {2}Add an expect\(\) on the page for what the person should see at the end\.\n {2}The advisory AI check evaluation-1 failed/m)
   })
 
-  test('alone do not satisfy a test that must make an assertion', () => {
+  test('alone are no check of the page: the test passes with the warning that nothing checked it', () => {
     const [result] = allTests(alone)
-    assert.deepEqual([result?.status, result?.failure?.class, result?.assertionCount], ['failed', 'no_assertions', 0])
+    assert.deepEqual([result?.status, result?.failure, result?.warning?.rule, result?.warning?.reason, result?.assertionCount], ['passed', undefined, 'R2', 'page_not_checked', 0])
+    assert.match(result?.warning?.message ?? '', /^Warning: R2 must-check\nNothing in this test checked the page\./)
+    assert.equal(alone.result.exitCode, 0, whyExit(alone.result))
     assert.equal(onlyEvaluation(result ?? named(alone, 'advisory only')).verdict, 'pass')
   })
 })

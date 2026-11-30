@@ -13,6 +13,7 @@ import { maxTimeout, partialTimeoutsSchema } from '../protocol/timeouts.ts'
 import { variantKey } from '../protocol/variant.ts'
 import { configKey, Problems } from './problems.ts'
 import { readApps } from './read-apps.ts'
+import { checkContextSecrets } from './read-context.ts'
 import { readEvaluation } from './read-evaluation.ts'
 import { readInboxes } from './read-inboxes.ts'
 import { readPixels, readRecording } from './read-recording.ts'
@@ -20,7 +21,7 @@ import { readSecrets } from './read-secrets.ts'
 
 export type ConfigResult = { ok: true; config: LoadedConfig } | { ok: false; failure: Failure }
 
-const configKeys = new Set(['apps', 'defaultApp', 'runs', 'secrets', 'secretOrigins', 'inboxes', 'testIds', 'tags', 'states', 'locks', 'timeouts', 'evaluation', 'diagnostics', 'recording', 'pixels'])
+const configKeys = new Set(['apps', 'defaultApp', 'runs', 'secrets', 'secretOrigins', 'inboxes', 'testIds', 'tags', 'states', 'locks', 'timeouts', 'evaluation', 'diagnostics', 'recording', 'pixels', 'failOnWarnings'])
 const namesSchema = s.array(s.string())
 const runsSchema = s.array(s.record(s.string()))
 const testIdsSchema = s.union([s.record(s.string()), s.array(s.string())])
@@ -53,6 +54,7 @@ function readConfig(value: unknown, file: string, problems: Problems): LoadedCon
   const defaultApp = readDefaultApp(value['defaultApp'], declaredApps, problems)
   const runs = readRuns(value['runs'], { declaredApps, apps, problems })
   const secrets = readSecrets(value['secrets'], value['secretOrigins'], problems, secretDestinations(apps))
+  checkContextSecrets(apps, value['apps'], secrets, problems)
   const inboxes = readInboxes(value['inboxes'], problems)
   if (value['testIds'] !== undefined) problems.check(testIdsSchema, value['testIds'], ['testIds'])
   const tags = readNames(value['tags'], ['tags'], problems)
@@ -66,6 +68,7 @@ function readConfig(value: unknown, file: string, problems: Problems): LoadedCon
   const diagnostics = readDiagnostics(value['diagnostics'], problems)
   const pixels = readPixels(value['pixels'], problems, declaredApps)
   const recording = readRecording(value['recording'], problems, declaredApps, pixels ?? new Map())
+  const failOnWarnings = value['failOnWarnings'] === undefined ? undefined : problems.check(s.boolean(), value['failOnWarnings'], ['failOnWarnings'])
   return {
     file,
     apps,
@@ -81,6 +84,7 @@ function readConfig(value: unknown, file: string, problems: Problems): LoadedCon
     ...(diagnostics === undefined ? {} : { diagnostics }),
     ...(recording === undefined ? {} : { recording }),
     ...(pixels === undefined || pixels.size === 0 ? {} : { pixels }),
+    ...(failOnWarnings === true ? { failOnWarnings } : {}),
   }
 }
 

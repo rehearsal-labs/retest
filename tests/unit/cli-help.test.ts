@@ -53,7 +53,7 @@ describe('help', () => {
     const { stdout } = await call(['help', 'run'])
     for (const option of [
       '--config <path>',
-      '--browser <path>',
+      '--browser <name|path>',
       '--base-url <url>',
       '--grep <text>',
       '--tag <expression>',

@@ -72,11 +72,12 @@ export function canRerun(run: EventOfType<'run.started'>): boolean {
  * @example formatRerunCommand(run, { file: 'tests/a.retest.ts', line: 7, targets: { web: 'beta' } }) // 'npx retest run tests/a.retest.ts:7 --target web=beta'
  */
 export function formatRerunCommand(run: EventOfType<'run.started'>, request: RerunRequest): string {
-  const { browserPath, baseUrl, baseUrls, config, timeouts, commandLineTimeouts } = run.options
+  const { browserPath, browser, baseUrl, baseUrls, config, timeouts, commandLineTimeouts } = run.options
   const { file, line, row } = request
   const where = line === undefined ? file : formatLine({ file, line, row })
   const parts = [retestCommand, 'run', shellQuote(where)]
   if (browserPath !== undefined) parts.push('--browser', shellQuote(browserPath))
+  if (browser !== undefined) parts.push('--browser', shellQuote(browser))
   if (config !== undefined && config !== defaultConfigFile) parts.push('--config', shellQuote(config))
   if (baseUrl !== undefined) parts.push('--base-url', shellQuote(baseUrl))
   for (const [app, url] of Object.entries(baseUrls ?? {})) parts.push('--base-url', shellQuote(`${app}=${url}`))

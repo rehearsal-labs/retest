@@ -14,10 +14,13 @@ test('a Firefox page takes a viewport and pixel ratio, and refuses a proxy, touc
   assert.equal(refusedOptions({}), undefined)
   const proxied = refusedOptions({ proxy: { server: 'http://127.0.0.1:8080', bypass: [] } })
   assert.equal(proxied?.class, 'unsupported')
-  assert.match(proxied?.message ?? '', /ignores the proxy of a user context/)
+  assert.match(proxied?.message ?? '', /^Not supported: proxy\n.*ignores the proxy of a user context/)
+  // A touch screen and a phone's layout are capabilities the driver does not declare; the first is named.
   const phone = refusedOptions({ emulation: { viewport: { width: 412, height: 915 }, deviceScaleFactor: 2.625, touch: true, isMobile: true, userAgent: 'Mozilla/5.0 (Linux; Android 10)' } })
   assert.equal(phone?.class, 'unsupported')
-  assert.equal(phone?.message, 'Firefox cannot emulate a touch screen, a mobile layout, another user agent through WebDriver BiDi in the release Retest drives. A Firefox target takes a viewport, and no device.')
+  assert.equal(phone?.message, "Not supported: touch\nRetest's own Firefox driver cannot emulate a touch screen.\nA Firefox target takes a viewport, and no device.")
+  const agent = refusedOptions({ emulation: { ...viewport, userAgent: 'Mozilla/5.0 (Linux; Android 10)' } })
+  assert.equal(agent?.message, "Not supported: emulation\nRetest's own Firefox driver cannot emulate another user agent through WebDriver BiDi in the release Retest drives.\nA Firefox target takes a viewport, and no device.")
 })
 
 // Firefox answered `browsingContext.create` with `unknown error` once in a conformance run: a window that may or may

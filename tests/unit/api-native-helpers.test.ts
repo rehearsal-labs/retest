@@ -115,7 +115,8 @@ describe('the commands a native helper sends', () => {
       sent.map(({ command, timeoutMs, callTimeoutMs }) => [command, timeoutMs, callTimeoutMs]),
       [
         [{ kind: 'swipe', direction: 'up' }, 500, undefined],
-        [{ kind: 'swipe', locator: { by: 'testId', value: 'task-list' }, direction: 'left' }, 500, 1200],
+        // C-169: a call's own timeout is its time, longer than the action budget too.
+        [{ kind: 'swipe', locator: { by: 'testId', value: 'task-list' }, direction: 'left' }, 1200, 1200],
         [{ kind: 'swipe', locator: { by: 'role', role: 'list' }, direction: 'down' }, 500, undefined],
         [{ kind: 'swipe', direction: 'right' }, 500, undefined],
       ],
@@ -146,7 +147,8 @@ describe('the commands a native helper sends', () => {
       [
         [{ kind: 'nativeKeyboard', operation: 'wait' }, 500],
         [{ kind: 'nativeKeyboard', operation: 'dismissFirstRunCard' }, 500],
-        [{ kind: 'nativeKeyboard', operation: 'dismiss' }, 500],
+        // C-169: its own timeout is its time.
+        [{ kind: 'nativeKeyboard', operation: 'dismiss' }, 1500],
         [{ kind: 'press', key: 'Enter' }, 500],
       ],
     )
@@ -177,20 +179,20 @@ describe('the commands a native helper sends', () => {
 
   // Options other than a timeout are refused under the call's own name: [the call, its owner, the method, the arguments].
   const optionRefusals: [string, (handle: AppPage) => unknown, string, readonly unknown[]][] = [
-    ['swipe', (handle) => handle, 'swipe', ['up', { force: true }]],
-    ['keyboard.wait', (handle) => handle.keyboard, 'wait', [{ force: true }]],
-    ['keyboard.dismiss', (handle) => handle.keyboard, 'dismiss', [{ force: true }]],
-    ['keyboard.dismissFirstRunCard', (handle) => handle.keyboard, 'dismissFirstRunCard', [{ force: true }]],
-    ['alert.accept', (handle) => handle.alert, 'accept', ['Allow', { force: true }]],
-    ['alert.dismiss', (handle) => handle.alert, 'dismiss', ['Not Now', { force: true }]],
-    ['keyboard.press', (handle) => handle.keyboard, 'press', ['Enter', { force: true }]],
+    ['swipe', (handle) => handle, 'swipe', ['up', { delay: 10 }]],
+    ['keyboard.wait', (handle) => handle.keyboard, 'wait', [{ delay: 10 }]],
+    ['keyboard.dismiss', (handle) => handle.keyboard, 'dismiss', [{ delay: 10 }]],
+    ['keyboard.dismissFirstRunCard', (handle) => handle.keyboard, 'dismissFirstRunCard', [{ delay: 10 }]],
+    ['alert.accept', (handle) => handle.alert, 'accept', ['Allow', { delay: 10 }]],
+    ['alert.dismiss', (handle) => handle.alert, 'dismiss', ['Not Now', { delay: 10 }]],
+    ['keyboard.press', (handle) => handle.keyboard, 'press', ['Enter', { delay: 10 }]],
   ]
   for (const [call, on, method, args] of optionRefusals) {
     test(`${call}() with an option other than timeout is refused under its own name before anything is sent`, async () => {
       const { verdict, run } = await sentBy((handle) => callLoosely(on(handle), method, args))
       assert.deepEqual(run.commands, [])
       assert.equal(verdict.failure?.class, 'usage')
-      assert.equal(verdict.failure?.message, `Unknown ${call}() option "force". Its only option is timeout.`)
+      assert.equal(verdict.failure?.message, `Unknown ${call}() option "delay". Its only option is timeout.`)
     })
   }
 
@@ -394,11 +396,13 @@ describe('the parent routes each native helper to the native interaction layer',
     ])
   })
 
-  // What a macOS app refuses though a JavaScript caller can send it: [the call, the message].
+  // What a macOS app refuses though a JavaScript caller can send it: [the call, the message]. The runner refuses each
+  // before it reaches the driver, since the mac2 runner does not declare it.
+  const keyboardRefused = "Not supported: keyboard\nRetest's macOS app driver cannot show or dismiss a software keyboard, which a macOS app does not have.\nRun this test on a target whose driver can show or dismiss the software keyboard."
   const deskRefusals: [string, (desk: AppPage) => Promise<void>, string][] = [
-    ['swipe', (desk) => desk.swipe('up'), 'A macOS app takes no swipe in Retest. Scroll it instead.'],
-    ['keyboard.wait', (desk) => desk.keyboard.wait(), 'A macOS app has no software keyboard.'],
-    ['keyboard.dismiss', (desk) => desk.keyboard.dismiss(), 'A macOS app has no software keyboard.'],
+    ['swipe', (desk) => desk.swipe('up'), "Not supported: swipe\nRetest's macOS app driver cannot swipe in a macOS app.\nUse scroll()."],
+    ['keyboard.wait', (desk) => desk.keyboard.wait(), keyboardRefused],
+    ['keyboard.dismiss', (desk) => desk.keyboard.dismiss(), keyboardRefused],
   ]
   for (const [call, act, message] of deskRefusals) {
     test(`on macOS, ${call}() is refused as unsupported and sends no input`, async (t) => {
@@ -421,9 +425,16 @@ describe('the parent routes each native helper to the native interaction layer',
       { kind: 'nativeKeyboard', operation: 'dismiss' },
       { kind: 'nativeAlert', operation: 'accept', button: 'OK' },
     ] as const
+    // A web page's driver declares none of them, so the runner refuses each by its capability.
+    const refused = [
+      ['swipe', 'The fake browser cannot swipe.\nUse scroll(), or run this test on a phone target.'],
+      ['keyboard', 'The fake browser cannot show or dismiss the software keyboard.\nRun this test on a target whose driver can show or dismiss the software keyboard.'],
+      ['alerts', "The fake browser cannot answer the system's alerts.\nRun this test on a target whose driver can answer the system's alerts."],
+    ] as const
     for (const [index, command] of commands.entries()) {
       const answer = await scripted.command(index + 1, command)
-      assert.deepEqual(answer, { ok: false, failure: { class: 'unsupported', message: `${command.kind} needs a native app session.` } })
+      const [capability, words] = refused[index] ?? ['', '']
+      assert.deepEqual(answer, { ok: false, failure: { class: 'unsupported', message: `Not supported: ${capability}\n${words}`, details: { capability, driver: 'retest', drives: 'chromium', inputSent: false } } })
     }
     assert.deepEqual(scripted.page.commandTokens, [])
     assert.deepEqual((await scripted.finish()).observed?.map((problem) => problem.class), ['unsupported', 'unsupported', 'unsupported'])
