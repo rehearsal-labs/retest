@@ -1,7 +1,7 @@
 import type { WebEngine } from '../../src/browser/contract.ts'
 import type { TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -46,6 +46,12 @@ async function project(t: TestContext, engine: WebEngine, tests: string): Promis
   return { root, url: site.url }
 }
 
+// The folders under /tmp a shared browser's socket lies in while it is shared, as raw.ts names them.
+function rawFolders(): string[] {
+  if (process.platform === 'win32' || !existsSync('/tmp')) return []
+  return readdirSync('/tmp').filter((name) => /^rr-.{6}$/.test(name)).map((name) => join('/tmp', name))
+}
+
 // Every line of the browsers' logs, so a case can read what Retest noted of a shared browser.
 function logLines(output: string): string[] {
   const folder = join(output, 'logs')
@@ -80,6 +86,19 @@ test('leaves an alert to nobody', { raw: true }, async ({ page }) => {
   await expect(page.getByTestId('answer')).toHaveText('alerted')
 })
 
+test('opens a context of its own', { raw: true }, async ({ page }) => {
+  await page.goto('/')
+  const playwrightPage = await page.raw()
+  const browser = playwrightPage.context().browser()
+  if (browser === null) throw new Error('no browser')
+  const context = await browser.newContext()
+  const other = await context.newPage()
+  await other.goto(playwrightPage.url())
+  await other.evaluate(() => alert('From a context of its own'))
+  await context.close()
+  await expect(page.getByRole('heading', { name: 'Shop' })).toBeVisible()
+})
+
 test('types a secret with raw access', { raw: true }, async ({ page }) => {
   await page.goto('/')
   await page.getByLabel('Password').fill(secret('password'))
@@ -95,6 +114,7 @@ test('types the secret without raw access', async ({ page }) => {
 for (const engine of engines) {
   test(`${engine}: a raw test evaluates a script on its own browser and passes stamped, its dialogs reach Retest, and its secret is refused while a plain test types one`, { skip, timeout: 180_000 }, async (t) => {
     const { root } = await project(t, engine, tests)
+    const before = new Set(rawFolders())
     const run = await runProject(t, root, { env: secrets })
     for (const line of logLines(run.output).filter((each) => each.includes('[retest]'))) t.diagnostic(line)
 
@@ -118,6 +138,11 @@ for (const engine of engines) {
     const dialogs = eventsOf(run.events, 'dialog').filter((event) => event.testId === alerted.testId)
     assert.deepEqual(dialogs.map((event) => [event.dialog, event.by, event.answer]), [['alert', 'retest', 'dismissed']], "the alert is in Retest's record")
 
+    const own = testNamed(run, 'opens a context of its own')
+    assert.equal(own.status, 'passed', own.failure?.message)
+    assert.ok(logLines(run.output).some((line) => line.includes('The test opened a browser context of its own')), "Retest's own connection heard the context the test opened")
+    assert.ok(logLines(run.output).some((line) => line.includes("A page in the test's own context showed an alert dialog nobody answered; Retest dismissed it.")), 'an alert nobody answered there never held its page')
+
     const refused = testNamed(run, 'types a secret with raw access')
     assert.equal(refused.status, 'failed')
     assert.equal(refused.failure?.details?.['rule'], 'R1')
@@ -127,10 +152,13 @@ for (const engine of engines) {
     assert.equal(plain.status, 'passed', plain.failure?.message)
     assert.equal(rawAccessUsed(plain), false)
 
-    // Four raw tests, four browsers of their own; the plain test's is the fifth, shared.
+    // Five raw tests, five browsers of their own; the plain test's is the sixth, shared.
     const started = eventsOf(run.events, 'browser.started')
-    assert.equal(new Set(started.map((event) => event.pid)).size, 5, `five browsers started: ${started.map((event) => event.pid).join(', ')}`)
-    assert.equal(logLines(run.output).filter((line) => line.includes("Retest shared the browser with the test's process for raw Playwright access.")).length, 3, 'three browsers were shared, the ones whose tests called page.raw()')
+    assert.equal(new Set(started.map((event) => event.pid)).size, 6, `six browsers started: ${started.map((event) => event.pid).join(', ')}`)
+    assert.equal(logLines(run.output).filter((line) => line.includes("Retest shared the browser with the test's process for raw Playwright access.")).length, 4, 'four browsers were shared, the ones whose tests called page.raw()')
+    // Condition 4: the file bind writes, which names the endpoint and holds the launch options, was found and removed.
+    assert.equal(logLines(run.output).some((line) => line.includes('Retest found no file of the shared browser to remove')), false)
+    assert.deepEqual(rawFolders().filter((folder) => !before.has(folder)), [], 'the folders the sockets lay in are gone with their browsers')
     assert.deepEqual(filesHolding(run.output, password), [], 'no file of the run holds the secret')
     assert.equal(run.stdout.includes(password) || run.stderr.includes(password), false)
   })
@@ -161,11 +189,26 @@ test('holds the page', { raw: true }, async ({ page }) => {
   await new Promise((resolve) => setTimeout(resolve, 30000)) // a test that waits, to be killed
 })
 `)
+    const before = new Set(rawFolders())
     const started = await startRun(t, { cwd: root, browser: false, files: ['tests/raw.retest.ts'], timeouts: budgets({ test: 60_000 }), env: secrets })
     const browser = await started.retest.waitForEvent('browser.started')
     await started.retest.waitForEvent('action.completed', (event) => event.command === 'goto')
     await delay(1500) // the test's process joins its browser once its goto is done, and holds the page a moment later
     assert.ok(groupAlive(browser.pid), 'the raw browser runs while its test holds the page')
+    // Condition 3: on Linux and macOS the socket lies in a folder of Retest's own that only this user can open.
+    if (process.platform !== 'win32') {
+      const folders = rawFolders().filter((folder) => !before.has(folder))
+      // A run killed outright removes nothing; this test removes what it left.
+      t.after(() => {
+        for (const folder of folders) rmSync(folder, { recursive: true, force: true })
+      })
+      assert.equal(folders.length, 1, `one folder for the shared browser's socket: ${folders.join(', ')}`)
+      const folder = folders[0] ?? ''
+      assert.equal(statSync(folder).mode & 0o777, 0o700)
+      assert.equal(readdirSync(join(folder, 'playwright', 'browser')).filter((name) => name.endsWith('.sock')).length, 1)
+    }
+    // Condition 2: no secret in the browser's launch environment, which every program of this user can read on Linux.
+    if (process.platform === 'linux') assert.equal(readFileSync(`/proc/${browser.pid}/environ`).includes(password), false, "the raw browser's environment holds no secret")
     started.retest.killOutright()
     const killed = await readFinishedRun(started)
     assert.deepEqual(killed.exit, killedExit)
