@@ -299,8 +299,8 @@ for (const engine of engines) {
     assertFailed(finished, names.valueFails, 'check_failed', /^Expected a number greater than 5, received 3\.$/)
 
     // What stays out is refused by name, on every driver.
-    assertFailed(finished, names.refusedMatcher, 'unsupported', /^toHaveRole is not in Retest\. Find the element by its role with getByRole\(\)\. Raw Playwright access has it\.$/)
-    assertFailed(finished, names.refusedOption, 'unsupported', /^toHaveText\(…, \{ useInnerText \}\) is not in Retest\. Raw Playwright access has it\.$/)
+    assertFailed(finished, names.refusedMatcher, 'unsupported', /^toHaveRole is not in Retest\. Find the element by its role with getByRole\(\) and check it with toBeVisible\(\)\.$/)
+    assertFailed(finished, names.refusedOption, 'unsupported', /^toHaveText\(…, \{ useInnerText \}\) is not in Retest, which reads the element's text nodes\. Leave it out, or read innerText with page\.evaluate\(\) under raw Playwright access/)
     assertFailed(finished, names.predicate, 'usage', /^toHaveURL\(\) takes no function\./)
 
     if (!onPlaywright) {

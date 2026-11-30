@@ -1,4 +1,4 @@
-import { expect as retestExpect } from '../assertions/expect.ts'
+import { asymmetricMatchers, expect as retestExpect } from '../assertions/expect.ts'
 import { notYet, unguarded } from './not-yet.ts'
 
 /**
@@ -64,6 +64,8 @@ export interface PlaywrightMatchers {
   readonly not: PlaywrightMatchers
 }
 
+const leftOutOfRetest: ReadonlySet<string> = new Set(asymmetricMatchers)
+
 // Retest's own matchers read their arguments and options, and refuse by name an option Retest leaves out; a member
 // Retest does not have at all fails here, by name, where it is read.
 function matchersOf(matchers: unknown): PlaywrightMatchers {
@@ -106,6 +108,8 @@ function poll(read: () => unknown, options?: { timeout?: number; intervals?: num
 export const expect: PlaywrightExpect = new Proxy(Object.assign(check, { soft, poll }), {
   get(object, property) {
     if (typeof property === 'symbol' || property in object) return Reflect.get(object, property, object)
+    // An asymmetric matcher, or `expect.not`, is refused by Retest's own expect, with what to write instead.
+    if (leftOutOfRetest.has(property)) return Reflect.get(retestExpect, property, retestExpect)
     throw notYet(`expect.${property}`)
   },
 })

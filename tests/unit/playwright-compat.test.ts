@@ -145,12 +145,13 @@ describe("expect under Retest's Playwright compatibility", () => {
       const matchers = playwrightExpect(guard(page, 'page').getByTestId('saved-task'))
       return Reflect.apply(Reflect.get(matchers, 'toHaveText'), matchers, ['Saved', { useInnerText: true }])
     })
-    assert.equal(options, 'toHaveText(…, { useInnerText }) is not in Retest. Raw Playwright access has it.')
+    assert.equal(options, "toHaveText(…, { useInnerText }) is not in Retest, which reads the element's text nodes. Leave it out, or read innerText with page.evaluate() under raw Playwright access and check it with toBe(), a check that does not count as a check of the page (R2).")
     assert.equal(
       await failureOf((page) => callLoosely(playwrightExpect(guard(page, 'page').getByTestId('saved-task')), 'toHaveRole', ['heading'])),
-      'toHaveRole is not in Retest. Find the element by its role with getByRole(). Raw Playwright access has it.',
+      'toHaveRole is not in Retest. Find the element by its role with getByRole() and check it with toBeVisible().',
     )
     assert.equal(await failureOf((page) => Reflect.get(playwrightExpect(guard(page, 'page').getByTestId('saved-task')), 'toBeOK')), notYet('expect().toBeOK'))
+    assert.equal(await failureOf(() => callLoosely(playwrightExpect, 'objectContaining', [{}])), 'expect.objectContaining() is not in Retest. Use toMatchObject(), which checks the keys you name and leaves the others alone.')
     assert.equal(await failureOf(() => playwrightExpect(3).not.toBe(4)), undefined)
   })
 

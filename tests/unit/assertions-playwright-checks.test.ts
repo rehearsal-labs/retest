@@ -225,10 +225,10 @@ describe('C-048, C-049: the matchers send what Retest judges, and refuse what st
   })
 
   const refusals: [string, (x: unknown) => unknown, string, string][] = [
-    ['toHaveRole', (x) => callLoosely(x, 'toHaveRole', ['heading']), 'unsupported', 'toHaveRole is not in Retest. Find the element by its role with getByRole(). Raw Playwright access has it.'],
-    ['useInnerText', (x) => callLoosely(x, 'toHaveText', ['a', { useInnerText: true }]), 'unsupported', 'toHaveText(…, { useInnerText }) is not in Retest. Raw Playwright access has it.'],
-    ['indeterminate', (x) => callLoosely(x, 'toBeChecked', [{ indeterminate: true }]), 'unsupported', 'toBeChecked(…, { indeterminate }) is not in Retest. Raw Playwright access has it.'],
-    ['pseudo', (x) => callLoosely(x, 'toHaveCSS', ['color', 'red', { pseudo: 'before' }]), 'unsupported', 'toHaveCSS(…, { pseudo }) is not in Retest. Raw Playwright access has it.'],
+    ['toHaveRole', (x) => callLoosely(x, 'toHaveRole', ['heading']), 'unsupported', 'toHaveRole is not in Retest. Find the element by its role with getByRole() and check it with toBeVisible().'],
+    ['useInnerText', (x) => callLoosely(x, 'toHaveText', ['a', { useInnerText: true }]), 'unsupported', "toHaveText(…, { useInnerText }) is not in Retest, which reads the element's text nodes. Leave it out, or read innerText with page.evaluate() under raw Playwright access and check it with toBe(), a check that does not count as a check of the page (R2)."],
+    ['indeterminate', (x) => callLoosely(x, 'toBeChecked', [{ indeterminate: true }]), 'unsupported', "toBeChecked({ indeterminate }) is not in Retest. Check aria-checked with toHaveAttribute('aria-checked', 'mixed')."],
+    ['pseudo', (x) => callLoosely(x, 'toHaveCSS', ['color', 'red', { pseudo: 'before' }]), 'unsupported', "toHaveCSS(…, { pseudo }) is not in Retest, which reads the element's own style. Read the pseudo-element's style with page.evaluate() under raw Playwright access and check it with toBe(), a check that does not count as a check of the page (R2)."],
     ['a ratio past 1', (x) => callLoosely(x, 'toBeInViewport', [{ ratio: 2 }]), 'usage', 'The ratio option of toBeInViewport() must be a number from 0 to 1, received 2.'],
     ['a visible that is not true or false', (x) => callLoosely(x, 'toBeVisible', [{ visible: 'no' }]), 'usage', "The visible option of toBeVisible() must be true or false, received 'no'."],
   ]
@@ -340,11 +340,30 @@ describe('C-050: the value matchers Playwright Test has', () => {
     assert.equal(verdict.failure?.details?.['rule'], 'R2')
   })
 
+  test('the asymmetric matchers and expect.not are refused by name, each with what to write instead', async () => {
+    const sentences: [string, () => unknown, string][] = [
+      ['expect.any', () => callLoosely(expect, 'any', [Number]), "expect.any() is not in Retest. Check the field on its own, such as expect(typeof task.id).toBe('number') or expect(task.due).toBeInstanceOf(Date)."],
+      ['expect.anything', () => callLoosely(expect, 'anything', []), 'expect.anything() is not in Retest. Leave the field out of the object you check with toMatchObject(), and check it on its own with toBeDefined().'],
+      ['expect.objectContaining', () => callLoosely(expect, 'objectContaining', [{}]), 'expect.objectContaining() is not in Retest. Use toMatchObject(), which checks the keys you name and leaves the others alone.'],
+      ['expect.arrayContaining', () => callLoosely(expect, 'arrayContaining', [[]]), 'expect.arrayContaining() is not in Retest. Check each item with toContain() or toContainEqual().'],
+      ['expect.stringContaining', () => callLoosely(expect, 'stringContaining', ['a']), 'expect.stringContaining() is not in Retest. Check the text on its own with toContain().'],
+      ['expect.stringMatching', () => callLoosely(expect, 'stringMatching', [/a/]), 'expect.stringMatching() is not in Retest. Check the text on its own with toMatch().'],
+      ['expect.closeTo', () => callLoosely(expect, 'closeTo', [0.3]), 'expect.closeTo() is not in Retest. Check the number on its own with toBeCloseTo().'],
+      ['expect.not', () => Reflect.get(expect, 'not'), 'expect.not is not in Retest. Put .not before the value matcher instead, such as expect(task).not.toMatchObject({ done: true }).'],
+    ]
+    for (const [name, body, message] of sentences) {
+      const verdict = await inProcessRun(file, () => undefined).runPage(body)
+      assert.equal(verdict.failure?.class, 'unsupported', name)
+      assert.equal(verdict.failure?.message, message, name)
+      assert.equal(verdict.failure?.details?.['matcher'], name)
+    }
+  })
+
   test('expect.poll keeps its four matchers: the rest and .not are refused by name', async () => {
     const run = inProcessRun(file, () => undefined)
     const verdict = await run.runPage(() => callLoosely(expect.poll(() => 3), 'toBeTruthy', []))
     assert.equal(verdict.failure?.class, 'unsupported')
-    assert.equal(verdict.failure?.message, 'expect.poll().toBeTruthy() is not in Retest, which polls with toBe, toEqual, toContain and toMatch. Raw Playwright access has it.')
+    assert.equal(verdict.failure?.message, 'expect.poll().toBeTruthy() is not in Retest, which polls with toBe, toEqual, toContain and toMatch. Return what you compare, and poll it with one of them, such as toBe(true).')
     const negated = await inProcessRun(file, () => undefined).runPage(() => Reflect.get(expect.poll(() => 3), 'not'))
     assert.equal(negated.failure?.class, 'unsupported')
   })

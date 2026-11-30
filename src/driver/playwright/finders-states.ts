@@ -9,6 +9,11 @@
 // - `valueOf`: `toHaveValue` follows a `<label>` to its control, as Playwright's `to.have.value` does (C-046): an element
 //   that is not a field, a button, a link or a checkable control, and is inside a label with a control, reads that
 //   control. Only `<input>`, `<textarea>` and `<select>` have a value.
+// - `checkedOf`: checked as Playwright's `elementState('checked')` reads it: the element, or the button, checkbox or radio
+//   around it, or the control its label names, is a checkbox or radio `<input>`, read by its own state, or has a role
+//   that takes `aria-checked` (a checkbox, a switch, a radio, an option, a tree item and their menu kinds, implicit
+//   roles included), read as checked only when `aria-checked` is true, so mixed is not checked. Any other element has
+//   no checked state: null.
 // - `enabledOf`: disabled as Playwright's `elementState('disabled')` reads it (C-047): the element, or the button,
 //   checkbox or radio around it, or the control its label names, is a native control that is disabled, on its own, in
 //   a disabled `<optgroup>` or in a disabled `<fieldset>` outside its legend; or its role is one that takes
@@ -221,6 +226,13 @@ export const checkStatesSource: string = String.raw`
   const valueOf = (element) => {
     const target = retarget(element)
     return ['INPUT', 'TEXTAREA', 'SELECT'].includes(tagOf(target)) ? target.value : null
+  }
+  const checkedRoles = ['checkbox', 'menuitemcheckbox', 'option', 'radio', 'switch', 'menuitemradio', 'treeitem']
+  const checkedOf = (element) => {
+    const target = retarget(element)
+    if (tagOf(target) === 'INPUT' && ['checkbox', 'radio'].includes(target.type)) return target.checked
+    if (checkedRoles.includes(roleOf(target) || '')) return (target.getAttribute('aria-checked') || '').toLowerCase() === 'true'
+    return null
   }
   const enabledOf = (element) => !ariaDisabled(retarget(element))
   const editableOf = (element) => {
