@@ -51,7 +51,7 @@ describe('what selectOption sends and resolves with', () => {
   })
 
   test('force, trial and noWaitAfter are refused by name, and nothing is sent', async () => {
-    for (const [option, start] of [['force', 'selectOption() has no force option'], ['noWaitAfter', 'selectOption() takes no noWaitAfter option']] as const) {
+    for (const [option, start] of [['force', 'Refused: R7 real-input\nselectOption() has no force option'], ['noWaitAfter', 'selectOption() takes no noWaitAfter option']] as const) {
       const { runPage, commands } = inProcessRun(file, pageWithText('x'))
       const verdict = await runPage(({ page }) => callLoosely(page.getByLabel('Country'), 'selectOption', ['ca', { [option]: true }]))
       assert.deepEqual(commands, [])

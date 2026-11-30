@@ -14,6 +14,7 @@ import { documentsOf } from '../../src/driver/playwright/network-documents.ts'
 import { RouteTable } from '../../src/driver/playwright/network-routes.ts'
 import { abortReasons, type AbortReason } from '../../src/protocol/routes.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
+import { sendAction } from '../../src/runner/before-action.ts'
 import { assertOk, browserPath, closeMs, goto, observeUntil, scratchFolder, servePages, setupMs, within } from './browser-harness.ts'
 import { drivenByPlaywright } from './engines.ts'
 
@@ -259,10 +260,11 @@ for (const engine of engines) {
     const fill = { kind: 'fill' as const, locator: { by: 'testId' as const, value: 'field' }, value: canary, secret: 'password', allowedOrigins: [site.url] }
 
     assertOk(await goto(page, '/made-up'))
-    const refused = await page.execute(fill, defaultTimeouts.action)
+    // The driver answers the facts of R1's refusal, and the runner words them in the rule's form (lane C4).
+    const refused = await sendAction(page, fill, defaultTimeouts.action)
     assert.equal(refused.ok, false, 'the secret is not typed into a made-up document')
-    assert.deepEqual(refused.ok ? undefined : [refused.failure.class, refused.failure.details], ['not_actionable', { rule: 'R1', madeUp: true, inputSent: false }])
-    assert.match(refused.ok ? '' : refused.failure.message, /the page shows a made-up response/)
+    assert.deepEqual(refused.ok ? undefined : [refused.failure.class, refused.failure.details], ['not_actionable', { rule: 'R1', check: 'made-up-reader', reader: 'field', address: `${site.url}/made-up`, inputSent: false }])
+    assert.match(refused.ok ? '' : refused.failure.message, /^Refused: R1 secret-stays-out\nCould not fill getByTestId\('field'\) with \{\{password\}\}: the field's own document at http:\/\/127\.0\.0\.1:\d+\/made-up shows a made-up response/)
     assert.doesNotMatch(refused.ok ? '' : refused.failure.message, new RegExp(canary))
     assert.equal((await observeUntil(page, 'field', () => true)).value, '', 'nothing was typed')
 

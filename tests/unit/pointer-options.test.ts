@@ -6,6 +6,7 @@ import type { ActionEvent } from '../../src/reporters/actions.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { readActionOptions } from '../../src/api/action-options.ts'
+import { forceRefusal } from '../../src/api/call-options.ts'
 import { heldKeys, inputActionOf } from '../../src/driver/playwright/actions-pointer.ts'
 import { expect } from '../../src/index.ts'
 import { describeCommand, pageCommandSchema } from '../../src/protocol/commands.ts'
@@ -42,7 +43,7 @@ describe('the options a pointer call reads', () => {
   test('force stays refused under R7, and trial, noWaitAfter and signal are refused by name with what to do instead', () => {
     assert.deepEqual(readActionOptions('dblclick', { force: true }, clickOptions), {
       ok: false,
-      problem: 'dblclick() has no force option: Retest acts only on an element a person could reach (R7 real-input). Wait for it with expect(), or close what covers it first.',
+      problem: forceRefusal('dblclick'),
       rule: 'R7',
     })
     const raw = 'give the test { raw: true } and call page.raw().'
@@ -137,7 +138,7 @@ describe('what a pointer call sends', () => {
     ['click({ trial: true })', (handle) => callLoosely(handle.getByTestId('save'), 'click', [{ trial: true }]), 'click() takes no trial option: ', undefined],
     ['dblclick({ noWaitAfter: true })', (handle) => callLoosely(handle.getByTestId('save'), 'dblclick', [{ noWaitAfter: true }]), 'dblclick() takes no noWaitAfter option: ', undefined],
     ['hover({ signal })', (handle) => callLoosely(handle.getByTestId('save'), 'hover', [{ signal: new AbortController().signal }]), 'hover() takes no signal option: ', undefined],
-    ['hover({ force: true })', (handle) => callLoosely(handle.getByTestId('save'), 'hover', [{ force: true }]), 'hover() has no force option: ', 'R7'],
+    ['hover({ force: true })', (handle) => callLoosely(handle.getByTestId('save'), 'hover', [{ force: true }]), 'Refused: R7 real-input\nhover() has no force option: ', 'R7'],
     ['click({ clickCount: 5 })', (handle) => callLoosely(handle.getByTestId('save'), 'click', [{ clickCount: 5 }]), 'The clickCount option of click() is ', undefined],
     ['uncheck({ button: "right" })', (handle) => callLoosely(handle.getByTestId('save'), 'uncheck', [{ button: 'right' }]), 'Unknown uncheck() option "button". ', undefined],
   ]

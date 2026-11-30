@@ -20,6 +20,7 @@ import { recordedTitle } from '../protocol/page-facts.ts'
 import { rawAccessHas, rawTestSecret } from '../protocol/raw-access.ts'
 import { maxTimeout } from '../protocol/timeouts.ts'
 import { isPlainObject } from '../protocol/schema.ts'
+import { ruleRefusal } from '../protocol/rules.ts'
 import { listWords } from '../shared/list-words.ts'
 import { readScrollArgument, readSelectArgument, readSelectOptionArgument } from './action-arguments.ts'
 import { readActionOptions } from './action-options.ts'
@@ -319,8 +320,8 @@ export class AppContext implements BrowserContext {
 // A listener in the test's process could answer a dialog or a file picker with no failure, so the page's events come
 // with raw Playwright access only (R8); one of them is waited for with `page.waitForEvent()`.
 function listenerRefused(call: string, run: TestRun): Error {
-  const message = `${call} is refused, since a listener in the test's process could answer a dialog or a file picker with no failure. Wait for one event with page.waitForEvent() instead. ${rawAccessHas(call)}`
-  return run.fail({ ...failure('unsupported', message, run.location()), details: { rule: 'R8' } })
+  const happened = `${call} is refused, since a listener in the test's process could answer a dialog or a file picker with no failure.`
+  return run.fail(ruleRefusal('R8', { class: 'unsupported', happened, todo: `Wait for one event with page.waitForEvent() instead. ${rawAccessHas(call)}`, location: run.location() }))
 }
 
 /** Where a frame is opened from: the test and app, the frames already on the way to it, and the rules it finds by. */
@@ -774,8 +775,8 @@ function typeText({ run, app }: InputTarget, typed: TypedAs, text: unknown, opti
   const location = run.location()
   const method = `keyboard.${typed === 'keys' ? 'type' : 'insertText'}`
   if (text instanceof Secret || inboxCodeReference(text) !== undefined) {
-    const refused = failure('usage', `${method}() names no field, so Retest never types a secret with it (R1). Use fill() or pressSequentially() on the field.`, location)
-    throw run.fail({ ...refused, details: { rule: 'R1' } })
+    const happened = `${method}() names no field, so Retest never types a secret with it.`
+    throw run.fail(ruleRefusal('R1', { class: 'usage', happened, todo: 'Use fill() or pressSequentially() on the field.', location }))
   }
   if (typeof text !== 'string') throw misuse(`${method}() takes text, received ${formatValue(text)}.`, run)
   if (typed === 'text') return run.action(app, { kind: 'press', key: text, typed }, location, options)

@@ -9,6 +9,7 @@ import type { ExecutorAnswer, ExecutorElements, ExecutorSession, JsonValue, Rect
 import { waitBeforeRead, waitUntilDeadline } from '../assertions/wait-before-read.ts'
 import { describeEmptyStep, describeLocator } from '../protocol/locator.ts'
 import { quoteText } from '../protocol/text.ts'
+import { ruleRefusal } from '../protocol/rules.ts'
 import { alertsOf, blockingAlert, describeAlert } from './alerts.ts'
 import { coveringKeyboard } from './keyboard.ts'
 import { describeElement, enabledReading, identifierOf, locate, platformName, predicateFor, resolutionPlan, visibilityReading } from './locators.ts'
@@ -465,11 +466,23 @@ function unreadyFailure(last: Unready, subject: ActionSubject, needs: ActionNeed
     const detail = last.detail === undefined ? '' : ` ${capitalise(last.detail)}.`
     return { class: 'not_found', message: `Could not ${action}: no element matched within ${waitedMs} ms.${step === undefined ? '' : ` ${step}`}${unverified}${detail}`, details: { waitedMs } }
   }
-  return {
-    class: 'not_actionable',
-    message: `Could not ${action} within ${waitedMs} ms: ${becauseOf[last.check]}: ${last.detail}.`,
-    details: { check: last.check, waitedMs },
-  }
+  const happened = `Could not ${action} within ${waitedMs} ms: ${becauseOf[last.check]}: ${last.detail}.`
+  const details = { check: last.check, waitedMs }
+  // R7: input goes only to an element a person could reach, and R8: an alert nobody waited for stops it, each in the rule's
+  // form (lane C4). Reading the app's tree is neither.
+  if (last.check === 'tree' || last.check === 'resolved') return { class: 'not_actionable', message: happened, details }
+  return ruleRefusal(last.check === 'alert' ? 'R8' : 'R7', { class: 'not_actionable', happened, todo: reachAdvice[last.check], details })
+}
+
+// What to do about an element of an app a person could not reach, by the check it failed.
+const reachAdvice: Readonly<Record<Exclude<Check, 'tree' | 'resolved'>, string>> = {
+  visible: 'Wait until the element is on screen, or act on one a person can see.',
+  enabled: 'Wait until the element is enabled, or check why the app keeps it disabled.',
+  alert: 'If the alert belongs there, answer it first.',
+  keyboard: 'Dismiss the software keyboard, then act on the element.',
+  stable: 'Wait until the element stops moving, then act on it.',
+  hittable: 'Check what lies over the element, and act once a person could tap it.',
+  front: 'Bring the app to the front with nothing over it, then act on it.',
 }
 
 function capitalise(text: string): string {

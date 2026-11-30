@@ -321,8 +321,8 @@ for (const engine of engines) {
     assert.ok(!result.ok, 'the fill did not pass')
     assert.deepEqual(result.failure, {
       class: 'not_actionable',
-      message: `Could not fill getByTestId('field') with {{password}}: the keyboard focus moved to <iframe id="frame"> before Retest typed. Retest did not type {{password}}.`,
-      details: { check: 'focused', focus: '<iframe id="frame">', inputSent: false },
+      message: `Refused: R7 real-input\nCould not fill getByTestId('field') with {{password}}: the keyboard focus moved to <iframe id="frame"> before Retest typed. Retest did not type {{password}}.\nCheck what moves the keyboard focus away from the element.`,
+      details: { check: 'focused', focus: '<iframe id="frame">', inputSent: false, rule: 'R7' },
     })
   })
 }

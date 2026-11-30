@@ -12,6 +12,8 @@ import type { Schema } from '../protocol/schema.ts'
 import { waitBeforeRead } from '../assertions/wait-before-read.ts'
 import { describeEmptyStep, describeLocator, describeStep, emptyStepSchema, locatorSteps } from '../protocol/locator.ts'
 import { s } from '../protocol/schema.ts'
+import { unreachedFailure, unreachedReasons } from '../protocol/real-input.ts'
+import { ruleRefusal } from '../protocol/rules.ts'
 import { BrowserError } from './browser-error.ts'
 import { CdpProtocolError, CdpTimeoutError } from './cdp/errors.ts'
 import { readProtocol, request, sendOptions } from './cdp-results.ts'
@@ -461,7 +463,8 @@ function unready(last: Unready, locator: LocatorRecipe, described: string, waite
       return { class: 'not_found', message: `Could not ${described}: no element matched within ${waitedMs} ms.${step === undefined ? '' : ` ${step}`}`, details: { waitedMs } }
     }
     case 'disabled':
-      return { class: 'not_actionable', message: `Could not ${described} within ${waitedMs} ms: it is disabled.`, details: { check: 'enabled', waitedMs } }
+      // R7's form, in the words every web driver shares (lane C4).
+      return unreachedFailure({ action: described, check: 'enabled', said: unreachedReasons.enabled, covered: false, waitedMs, details: { check: 'enabled', waitedMs } })
     case 'navigating': {
       const parsed = URL.parse(last.url)
       const opening = parsed === null ? last.url : originAndPath(parsed)
@@ -500,7 +503,17 @@ export function pickerBefore(described: string): Failure {
  */
 export function withPickerAdvice(result: CommandResult, advice: string): CommandResult {
   if (result.ok || result.failure.details?.['picker'] !== 'file') return result
-  return { ok: false, failure: { ...result.failure, message: `${result.failure.message} ${advice}` } }
+  return { ok: false, failure: pickerRefusal(result.failure, advice) }
+}
+
+/**
+ * R8's refusal of a file picker nobody waited for, in the rule's form (lane C4): what the page opened and what Retest did,
+ * then `advice`, what the caller can do about such a picker. The class and the facts stay as the page gave them.
+ *
+ * @example pickerRefusal(pickerDuring("click getByTestId('upload')"), 'Wrap the action in page.fileChooser().').details?.['rule'] // 'R8'
+ */
+export function pickerRefusal(failure: Failure, advice: string): Failure {
+  return ruleRefusal('R8', { class: failure.class, happened: failure.message, todo: advice, details: failure.details, location: failure.location })
 }
 
 /**

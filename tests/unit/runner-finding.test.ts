@@ -74,7 +74,10 @@ describe('a CSS step Playwright would read as more than CSS', () => {
       for (const [selector, answer] of answers) {
         assert.ok(!answer.ok, selector)
         assert.equal(answer.failure.class, 'usage', selector)
-        assert.match(answer.failure.message, /^locator\(\) takes a CSS or XPath selector, received /, selector)
+        // Playwright's text forms match part of a text, so R9 refuses them in its form (lane C4).
+        const partial = selector.includes(':has-text') || selector === '"Saved"'
+        assert.match(answer.failure.message, partial ? /^Refused: R9 whole-text\nlocator\(\) takes a CSS or XPath selector, received / : /^locator\(\) takes a CSS or XPath selector, received /, selector)
+        assert.equal(answer.failure.details?.['rule'], partial ? 'R9' : undefined, selector)
       }
       assert.deepEqual(run.page.browser.commands.map((command) => command.kind), ['goto'], 'no such string reached the page')
     }

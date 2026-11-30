@@ -18,6 +18,8 @@ import { pageFactsOf } from '../../browser/document-facts.ts'
 import { describeLocator } from '../../protocol/locator.ts'
 import { pointerOptionsOf, pointerOptionsProblem } from '../../protocol/pointer.ts'
 import { s } from '../../protocol/schema.ts'
+import { reachAdviceFor } from '../../protocol/real-input.ts'
+import { ruleRefusal } from '../../protocol/rules.ts'
 import { lastFailedCheck, notReady, unfit, type Where } from './actions-failures.ts'
 import { labelOf, readInPlaywrightWorld } from './actions-world.ts'
 import { DeadlineReached } from './call.ts'
@@ -101,11 +103,7 @@ const selectTextSchema = s.object({ selected: s.boolean(), focus: s.optional(s.n
 // The failure of a fill whose field no longer held the keyboard focus when its text was to go: nothing was typed.
 function focusLost(action: string, focus: string | null): Failure {
   const moved = focus === null ? 'the field lost the keyboard focus' : `the keyboard focus moved to another element, ${focus},`
-  return {
-    class: 'not_actionable',
-    message: `Could not ${action}: ${moved} before Retest typed. Retest typed nothing.`,
-    details: { check: 'focused', focus },
-  }
+  return ruleRefusal('R7', { class: 'not_actionable', happened: `Could not ${action}: ${moved} before Retest typed. Retest typed nothing.`, todo: reachAdviceFor('focused'), details: { check: 'focused', focus } })
 }
 
 /**

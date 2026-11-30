@@ -111,7 +111,7 @@ test('a Firefox run uploads, catches a picker, keeps downloads and drives a popu
   assert.equal(existsSync(join(run.output, 'uploads')), false, 'the files written for inputs went with their attempts')
 
   const picker = testNamed(run, names.picker)
-  assert.deepEqual([picker.status, picker.failure?.class, picker.failure?.message], ['failed', 'not_actionable', "The page opened a file picker as Retest went to click getByTestId('upload-button'), and nothing was waiting for one. Retest closed the picker. To give a picker files, wrap the action that opens it in page.fileChooser(), or call setInputFiles() on the file input."])
+  assert.deepEqual([picker.status, picker.failure?.class, picker.failure?.message], ['failed', 'not_actionable', "Refused: R8 nothing-unasked\nThe page opened a file picker as Retest went to click getByTestId('upload-button'), and nothing was waiting for one. Retest closed the picker.\nTo give a picker files, wrap the action that opens it in page.fileChooser(), or call setInputFiles() on the file input."])
 
   const broken = testNamed(run, names.broken)
   assert.deepEqual([broken.status, broken.failure?.message], ['failed', 'The browser stopped the download of broken.csv, and says neither why nor how much of it had arrived. Retest saved nothing.'])
