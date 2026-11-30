@@ -19,7 +19,7 @@ import { launchBrowser } from '../../src/browser/launch.ts'
 import { defaultRecordingSettings } from '../../src/config/read-recording.ts'
 import { frameRoute, restartHoldMs } from '../../src/driver/playwright/capture-frames.ts'
 import { launchPlaywright } from '../../src/driver/playwright/index.ts'
-import { microsecondsSince } from '../../src/media/capture.ts'
+import { CaptureSuspension, microsecondsSince } from '../../src/media/capture.ts'
 import { discoverPlaywrightMedia, startPlaywrightMedia } from '../../src/media/playwright-media.ts'
 import { defaultAppPixelRules, PixelCapturePolicy } from '../../src/media/policy.ts'
 import { Deadline } from '../../src/protocol/deadline.ts'
@@ -255,6 +255,95 @@ for (const engine of engines) {
     }
     t.diagnostic(`${engine} ${recording.mode}: ${trials + late} stretches, ${kept.length} kept frames, none red; the stream waits ${restartHoldMs} ms after a stretch`)
     assert.equal(await media.close(), undefined)
+  })
+
+  // Lane B10, finding 3 of the second review: two secrets typed 100 ms apart, the second inside the hold that follows the
+  // first. On the stream the page paints late, so a stream that started again 300 ms after the first stretch, and not
+  // after the second, would keep a red frame; on the loop every picture is asked for after the stretch it follows.
+  test(`${engine}: two secrets typed 100 ms apart keep no frame of either stretch, and the recording goes on after the second`, { skip, timeout: 180_000 }, async (t) => {
+    const site = await servePages(t, {
+      '/': `<body style="margin:0;background:rgb(0,0,255)"><input data-testid="entry" style="position:absolute;left:10px;top:10px" oninput="document.body.style.background = this.value === '' ? 'rgb(0,255,0)' : 'rgb(255,0,0)'">`,
+      '/late': `<body style="margin:0;background:rgb(0,0,255)"><input data-testid="entry" style="position:absolute;left:10px;top:10px" oninput="if (this.value === '') setTimeout(() => { document.body.style.background = 'rgb(0,255,0)' }, 150); else document.body.style.background = 'rgb(255,0,0)'">`,
+    })
+    const restarts: Promise<unknown>[] = []
+    let held: AttemptRecorder | undefined
+    const policy = (clock: () => number): PixelCapturePolicy => new PixelCapturePolicy({ clock, rules: () => defaultAppPixelRules, record: (record) => {
+      if (record.type === 'capture.withheld') held?.withhold(record.sessionId, record.fromUs)
+      if (record.type === 'capture.resumed') restarts.push(held?.resume(record.sessionId) ?? Promise.resolve())
+    } })
+    const { recorder, media, page, clock, runFolder, identity, judge } = await recordingOn(t, engine, site.url, policy)
+    held = recorder
+    assert.ok(judge !== undefined)
+    const openedUs = clock()
+    await goto(page, frameRoute(engine) === 'screencast' ? '/late' : '/')
+    assert.ok(await keptColour(recorder.recording('web'), openedUs, clock, isBlue), 'the recording kept a frame of the page before the secrets')
+    const fact = { kind: 'unread' as const, reason: 'The test reads no field fact.' }
+    const stretch = async (): Promise<number> => {
+      const entry = judge.beginSecretEntry({ identity, secret: 'synthetic', field: 'entry', fact })
+      okResult(await page.execute({ kind: 'fill', locator: { by: 'testId', value: 'entry' }, value: randomUUID() }, defaultTimeouts.action))
+      judge.endSecretEntry(entry, { fact, input: 'sent' })
+      okResult(await page.execute({ kind: 'fill', locator: { by: 'testId', value: 'entry' }, value: '' }, defaultTimeouts.action))
+      judge.fieldChanged(identity, 'entry', 'empty')
+      return clock()
+    }
+    const pairs = 5
+    for (let index = 0; index < pairs; index++) {
+      const firstEndedUs = await stretch()
+      await delay(100) // the second secret is typed 100 ms after the first stretch ends, inside the hold that follows it
+      const secondEndedUs = await stretch()
+      assert.ok(secondEndedUs - firstEndedUs < restartHoldMs * 1000, `pair ${index + 1}: the second stretch ended ${Math.round((secondEndedUs - firstEndedUs) / 1000)} ms after the first, inside its hold`)
+      await Promise.all(restarts.splice(0))
+      assert.ok(await keptColour(recorder.recording('web'), secondEndedUs, clock, isGreen), `pair ${index + 1}: the recording kept a frame once the field was empty again`)
+    }
+    assert.equal(judge.stretches().length, pairs * 2)
+    const kept = await allKept(recorder.recording('web'), clock)
+    assert.deepEqual(kept.filter(isRed).length, 0, `no kept frame shows the secret's red page, of ${kept.length}`)
+    const [recording] = await recorder.finish()
+    assert.ok(recording?.path, JSON.stringify(recording))
+    assert.notEqual(recording.stoppedBy, 'source', `the capture went on through every pair: ${JSON.stringify(recording.gaps)}`)
+    const pixels = decodedVideo(join(runFolder, recording.path))
+    if (pixels === undefined) t.diagnostic('no ffmpeg of the machine to decode the video with; every encoded frame is a kept frame, and none of those was red')
+    else assert.equal(pixels.some(isRed), false, 'no decoded video frame shows the red page')
+    t.diagnostic(`${engine} ${recording.mode}: ${pairs} pairs of stretches 100 ms apart, ${kept.length} kept frames, none red`)
+    assert.equal(await media.close(), undefined)
+  })
+
+  // The same rule where the stream holds itself, as an agent session's live frames do: a stretch that begins and ends
+  // inside the hold after another moves the stream's start to 300 ms after its own end.
+  test(`${engine}: a held stream starts again ${restartHoldMs} ms after the last of two stretches 100 ms apart, not the first`, { skip: skip || (frameRoute(engine) === 'screencast' ? false : 'this engine records here with a loop of screenshots, which asks for no picture during a stretch and has no hold'), timeout: 120_000 }, async (t) => {
+    const site = await servePages(t, { '/': `<body style="margin:0"><div id="moving" style="width:100px;height:100px;background:rgb(0,128,0)"></div><script>let x = 0; setInterval(() => { x = (x + 7) % 400; document.getElementById('moving').style.marginLeft = x + 'px' }, 16)</script>` })
+    const browser = await launchOn(t, engine)
+    const page = await openOn(t, browser, site.url)
+    const identity = { testId: 'hold', attemptId: 'hold1', app: 'web', sessionId: 'hold1:web' }
+    name(page, { sessionId: identity.sessionId, owner: { runId: 'hold-run', ...identity }, runtime: webRuntimeIdentity(browser, engine) })
+    await goto(page, '/')
+    assert.ok(page.frameSource !== undefined)
+    const source = page.frameSource(identity)
+    const clock = microsecondsSince(performance.now())
+    const suspension = new CaptureSuspension()
+    const arrivals: number[] = []
+    const started = await source.start({
+      fps: 10, clock, timeoutMs: setupMs, deliver: (frame) => void arrivals.push(frame.timestampUs), ended: () => undefined,
+      withheld: () => suspension.suspended, onWithholdingChange: (listener) => suspension.listen((suspended) => listener(suspended)),
+    })
+    assert.deepEqual(started, { ok: true, mode: 'screencast' })
+    await delay(500) // the moving page paints for half a second before the first stretch
+    suspension.suspend()
+    await delay(50) // the first stretch lasts 50 ms
+    suspension.resume()
+    const firstEndedUs = clock()
+    await delay(100) // the second stretch begins 100 ms after the first ends, inside the hold that follows it
+    suspension.suspend()
+    await delay(50) // the second stretch lasts 50 ms
+    suspension.resume()
+    const secondEndedUs = clock()
+    await delay(1000) // the stream starts again and the page paints on for a second
+    await source.stop(closeMs)
+    const after = arrivals.filter((us) => us > firstEndedUs)
+    assert.ok(after.length > 0, 'frames came again after the stretches')
+    const [first = 0] = after
+    assert.ok(first >= secondEndedUs + restartHoldMs * 1000, `the first frame came ${Math.round((first - secondEndedUs) / 1000)} ms after the second stretch ended, not ${restartHoldMs}`)
+    t.diagnostic(`${engine}: the first frame came ${Math.round((first - secondEndedUs) / 1000)} ms after the second stretch ended, ${Math.round((first - firstEndedUs) / 1000)} ms after the first`)
   })
 }
 

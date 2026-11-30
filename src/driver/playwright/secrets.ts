@@ -136,7 +136,7 @@ function readerReason(reader: MadeUpReader): string {
   const address = parsed === null || parsed.origin === 'null' ? reader.url : originAndPath(parsed)
   const whose = reader.whose === 'field'
     ? reader.frame.parentFrame() === null ? 'the page' : 'the frame the field is in'
-    : reader.whose === 'frame' ? `a frame of the page at ${address}, which can read the field,` : `the page that opened this one, at ${address}, which can read the field,`
+    : reader.whose === 'frame' ? `a frame of the page at ${address}, which can read the field,` : `a document of the page that opened this one, at ${address}, which can read the field,`
   if (reader.untold === 'served-before') return `a made-up response answered ${address} earlier in this test, and the browser can show it again from its cache, so Retest cannot tell whether ${whose} shows one`
   if (reader.untold === 'unanswered') return `Retest saw no answer for the document ${whose} shows, so it cannot tell whether it is a made-up response`
   return `${whose} shows a made-up response`
