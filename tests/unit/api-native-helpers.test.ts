@@ -76,7 +76,7 @@ describe('the commands a native helper sends', () => {
     ['exact beside a pattern', { by: 'label', text: /Title/, exact: true }, /^getByLabel\(\) takes exact only with text/],
     ['a pick that is not one', { by: 'testId', value: 'task-title', pick: 'middle' }, "A locator step's pick is 'first', 'last' or an index from 0, received 'middle'."],
     ['an index that is not whole', { by: 'testId', value: 'task-title', pick: 1.5 }, /^nth\(\) takes a whole number/],
-    ['a value that is not a step', 42, 'locator() takes a CSS selector as a string, received 42.'],
+    ['a value that is not a step', 42, 'locator() takes a CSS or XPath selector as a string, received 42.'],
   ]
   for (const [what, step, message] of refusals) {
     test(`${what} is refused at the call and never sent`, async () => {
@@ -89,11 +89,16 @@ describe('the commands a native helper sends', () => {
     })
   }
 
-  test('a step that picked a match takes no second pick, as first() after nth() does not', async () => {
-    const { verdict, run } = await sentBy((handle) => handle.locator({ by: 'testId', value: 'task-row', pick: 0 }).first())
-    assert.deepEqual(run.commands, [])
-    assert.equal(verdict.failure?.class, 'usage')
-    assert.match(verdict.failure?.message ?? '', /^first\(\) chooses from a locator's matches, and this locator has chosen one already/)
+  test('a step that picked a match chooses again as a step of its own', async () => {
+    const { verdict, run } = await sentBy(async (handle) => {
+      await handle.locator({ by: 'testId', value: 'task-row', pick: 0 }).first().tap()
+      expect(1).toBe(1)
+    })
+    assert.equal(verdict.status, 'passed', verdict.failure?.message)
+    assert.deepEqual(
+      run.commands.map((command) => ('locator' in command ? command.locator : undefined)),
+      [{ by: 'pick', pick: 'first', within: [{ by: 'testId', value: 'task-row', pick: 0 }] }],
+    )
   })
 
   test('swipe() sends its direction, on the page or on a locator, within the call timeout', async () => {

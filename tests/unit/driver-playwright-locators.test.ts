@@ -1,8 +1,9 @@
 import type { AriaRole } from '../../src/protocol/aria-role.ts'
 import type { LocatorRecipe } from '../../src/protocol/locator.ts'
-import type { Matches } from '../../src/driver/playwright/locators.ts'
+import type { FilterOptions, Matches, RoleFinderOptions } from '../../src/driver/playwright/locators.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
+import { Refusal } from '../../src/driver/playwright/errors.ts'
 import { buildSteps, locateIn } from '../../src/driver/playwright/locators.ts'
 
 // The locator translation followed with no browser: a stand-in with Playwright's finders writes down each call it gets,
@@ -17,7 +18,7 @@ class Written implements Matches<Written> {
     this.calls = calls
   }
 
-  getByRole(role: AriaRole, options?: { name?: string | RegExp; exact?: boolean }): Written {
+  getByRole(role: AriaRole, options?: RoleFinderOptions): Written {
     return this.#then(`getByRole(${shown(role)}${optionsOf(options)})`)
   }
 
@@ -37,8 +38,28 @@ class Written implements Matches<Written> {
     return this.#then(`getByPlaceholder(${shown(text)}${optionsOf(options)})`)
   }
 
+  getByAltText(text: string | RegExp, options?: TextOptions): Written {
+    return this.#then(`getByAltText(${shown(text)}${optionsOf(options)})`)
+  }
+
+  getByTitle(text: string | RegExp, options?: TextOptions): Written {
+    return this.#then(`getByTitle(${shown(text)}${optionsOf(options)})`)
+  }
+
   locator(selector: string): Written {
     return this.#then(`locator(${shown(selector)})`)
+  }
+
+  filter(options: FilterOptions<Written>): Written {
+    return this.#then(`filter(${optionsOf(options).slice(2)})`)
+  }
+
+  and(locator: Written): Written {
+    return this.#then(`and(${locator.calls})`)
+  }
+
+  or(locator: Written): Written {
+    return this.#then(`or(${locator.calls})`)
   }
 
   first(): Written {
@@ -57,14 +78,6 @@ class Written implements Matches<Written> {
     return this.#then('contentFrame()')
   }
 
-  or(other: Written): Written {
-    return this.#then(`or(${other.calls})`)
-  }
-
-  and(other: Written): Written {
-    return this.#then(`and(${other.calls})`)
-  }
-
   #then(call: string): Written {
     return new Written(`${this.calls}.${call}`)
   }
@@ -74,9 +87,10 @@ function shown(value: string | RegExp): string {
   return typeof value === 'string' ? `'${value}'` : String(value)
 }
 
-function optionsOf(options: { name?: string | RegExp; exact?: boolean } | undefined): string {
+// The options as they were passed, key by key in their order: a locator by its calls, text as `shown` writes it.
+function optionsOf(options: object | undefined): string {
   if (options === undefined) return ''
-  const parts = [...(options.name === undefined ? [] : [`name: ${shown(options.name)}`]), ...(options.exact === undefined ? [] : [`exact: ${String(options.exact)}`])]
+  const parts = Object.entries(options).map(([key, value]: [string, unknown]) => `${key}: ${value instanceof Written ? value.calls : typeof value === 'string' || value instanceof RegExp ? shown(value) : String(value)}`)
   return `, { ${parts.join(', ')} }`
 }
 
@@ -164,12 +178,95 @@ describe('a recipe of several steps and picks', () => {
   })
 })
 
+describe('the finders of phase D (lane D1)', () => {
+  test("getByRole's states go to Playwright as they are, after the name, the description and exact", () => {
+    assert.equal(written({ by: 'role', role: 'heading', level: 2 }), "page.getByRole('heading', { level: 2 })")
+    assert.equal(written({ by: 'role', role: 'checkbox', checked: false }), "page.getByRole('checkbox', { checked: false })")
+    assert.equal(
+      written({ by: 'role', role: 'button', name: 'Send', disabled: true, includeHidden: true, pressed: false }),
+      "page.getByRole('button', { name: 'Send', exact: true, disabled: true, includeHidden: true, pressed: false })",
+    )
+    assert.equal(written({ by: 'role', role: 'tab', selected: true, expanded: false }), "page.getByRole('tab', { expanded: false, selected: true })")
+  })
+
+  test('a description is matched whole and case-sensitive unless the recipe says otherwise (R9), as a name is', () => {
+    assert.equal(written({ by: 'role', role: 'button', description: 'Charges your card' }), "page.getByRole('button', { description: 'Charges your card', exact: true })")
+    assert.equal(written({ by: 'role', role: 'button', description: 'charges', exact: false }), "page.getByRole('button', { description: 'charges', exact: false })")
+    assert.equal(written({ by: 'role', role: 'button', name: { pattern: 'pay', flags: 'i' }, description: 'Charges your card' }), "page.getByRole('button', { name: /pay/i, description: 'Charges your card', exact: true })")
+    assert.equal(written({ by: 'role', role: 'button', description: { pattern: 'card$', flags: '' } }), "page.getByRole('button', { description: /card$/ })")
+    assert.equal(written({ by: 'role', role: 'button', description: 'charges', dialect: 'playwright' }), "page.getByRole('button', { description: 'charges', exact: false })")
+  })
+
+  test('alt text and a title go as a pattern that reads the attribute whole, as a placeholder does, since Playwright compares it as written (R9)', () => {
+    assert.equal(written({ by: 'altText', text: ' Company  logo ' }), 'page.getByAltText(/^\\s*Company\\s+logo\\s*$/)')
+    assert.equal(written({ by: 'altText', text: 'logo', exact: false }), 'page.getByAltText(/logo/i)')
+    assert.equal(written({ by: 'altText', text: { pattern: 'mark$', flags: '' } }), 'page.getByAltText(/mark$/)')
+    assert.equal(written({ by: 'title', text: 'Close panel' }), 'page.getByTitle(/^\\s*Close\\s+panel\\s*$/)')
+    assert.equal(written({ by: 'title', text: 'Close', dialect: 'playwright' }), "page.getByTitle('Close', { exact: false })")
+  })
+
+  test('XPath goes to locator() after xpath=, so Playwright never reads it as anything else', () => {
+    assert.equal(written({ by: 'xpath', selector: '//li' }), "page.locator('xpath=//li')")
+    assert.equal(written({ by: 'xpath', selector: '//li', within: [{ by: 'role', role: 'list' }] }), "page.getByRole('list').locator('xpath=//li')")
+  })
+
+  test("a filter's text goes as a pattern that reads the whole text, case and all, since Playwright's filter has no exact (R9)", () => {
+    const items = { by: 'role', role: 'listitem' } as const
+    assert.equal(written({ by: 'filter', hasText: 'Buy milk', within: [items] }), "page.getByRole('listitem').filter({ hasText: /^\\s*Buy\\s+milk\\s*$/ })")
+    assert.equal(written({ by: 'filter', hasNotText: 'Milk', within: [items] }), "page.getByRole('listitem').filter({ hasNotText: /^\\s*Milk\\s*$/ })")
+    assert.equal(written({ by: 'filter', hasText: { pattern: 'milk', flags: 'i' }, within: [items] }), "page.getByRole('listitem').filter({ hasText: /milk/i })")
+    assert.equal(written({ by: 'filter', hasText: 'milk', within: [items], dialect: 'playwright' }), "page.getByRole('listitem').filter({ hasText: 'milk' })")
+  })
+
+  test('has, hasNot, and and or take their locators from the page, whatever frame the recipe finds in', () => {
+    const remove = { by: 'role', role: 'button', name: 'Remove' } as const
+    assert.equal(
+      written({ by: 'filter', has: [remove], hasNot: [{ by: 'css', selector: 'del' }], within: [{ by: 'role', role: 'listitem' }] }),
+      "page.getByRole('listitem').filter({ has: page.getByRole('button', { name: 'Remove', exact: true }), hasNot: page.locator('del') })",
+    )
+    assert.equal(written({ by: 'and', locator: [{ by: 'title', text: 'Join' }], within: [{ by: 'role', role: 'button' }] }), "page.getByRole('button').and(page.getByTitle(/^\\s*Join\\s*$/))")
+    const framed = locateIn(page, { by: 'or', locator: [{ by: 'text', text: 'Empty' }], within: [{ by: 'role', role: 'button' }], frame: [{ by: 'css', selector: 'iframe' }] })
+    assert.ok(framed.ok)
+    assert.equal(framed.locator.calls, "page.locator('iframe').contentFrame().getByRole('button').or(page.getByText('Empty', { exact: true }))")
+  })
+
+  test('a choice made after another chooses from what that one kept, and each step keeps what it chose from', () => {
+    const recipe: LocatorRecipe = { by: 'pick', pick: 1, within: [{ by: 'css', selector: 'li', pick: 'first' }] }
+    assert.equal(written(recipe), "page.locator('li').first().nth(1)")
+    const { steps } = buildSteps(page, recipe)
+    assert.deepEqual(
+      steps.map(({ matched, kept }) => [matched.calls, kept.calls]),
+      [
+        ["page.locator('li')", "page.locator('li').first()"],
+        ["page.locator('li').first()", "page.locator('li').first().nth(1)"],
+      ],
+    )
+    assert.equal(written({ by: 'filter', hasText: { pattern: 'milk', flags: 'i' }, pick: 'last', within: [{ by: 'css', selector: 'li', pick: 2 }] }), "page.locator('li').nth(2).filter({ hasText: /milk/i }).last()")
+  })
+})
+
 describe('a recipe the translation refuses', () => {
   test('one the parent refuses is usage, before any finder is asked', () => {
     const located = locateIn(page, { by: 'css', selector: '//button' })
     assert.equal(located.ok ? 'built' : located.failure.class, 'usage')
     const exact = locateIn(page, { by: 'text', text: { pattern: 'Save', flags: '' }, exact: true })
     assert.equal(exact.ok ? 'built' : exact.failure.class, 'usage')
+  })
+
+  test("a test's string reaches Playwright only as one CSS or one XPath part, checked again where the selector is built (finding 1)", () => {
+    for (const selector of ['_react=Checkout', '*retest-look=n', 'p:has-text("Saved")', 'a>>b', '"Saved"']) {
+      assert.throws(() => buildSteps(page, { by: 'css', selector }), (error: unknown) => error instanceof Refusal, selector)
+    }
+    assert.throws(() => buildSteps(page, { by: 'xpath', selector: '//a>>retest-look=n' }), (error: unknown) => error instanceof Refusal)
+    assert.throws(() => buildSteps(page, { by: 'role', role: 'button', within: [{ by: 'css', selector: 'li', pick: 0 }, { by: 'filter', has: [{ by: 'css', selector: '_vue=Cart' }] }] }), (error: unknown) => error instanceof Refusal)
+    assert.equal(written({ by: 'css', selector: '[title="a >> b"]' }), "page.locator('[title=\"a >> b\"]')")
+  })
+
+  test('a recipe or a held locator that does not start with a finder is usage', () => {
+    const filtered = locateIn(page, { by: 'filter', hasText: 'Milk' })
+    assert.equal(filtered.ok ? 'built' : filtered.failure.class, 'usage')
+    const held = locateIn(page, { by: 'and', locator: [{ by: 'pick', pick: 'first' }], within: [{ by: 'role', role: 'button' }] })
+    assert.equal(held.ok ? 'built' : held.failure.class, 'usage')
   })
 
 })

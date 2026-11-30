@@ -20,6 +20,8 @@ import { Call } from './call.ts'
 import { measurePage } from './capture-measure.ts'
 import { pageFrameSource } from './capture-frames.ts'
 import { connectionEnded, failureFromPlaywright, isBetweenDocuments } from './errors.ts'
+import { noteChanges, waitAfter } from './finders-changes.ts'
+import { changesPart, readAnswer } from './finders-engine.ts'
 import { enterFrames, frameNavigationsOf } from './finders-look.ts'
 import { locate } from './locators.ts'
 
@@ -112,7 +114,9 @@ export async function takePicture(session: PageSession, request: PictureRequest,
 /**
  * `observeLayout`, the measure the layout checks read, on every engine: each locator's box, the boxes around it, its
  * words when asked, and the page's width, in one read in Playwright's utility world, measured by the old Chromium
- * driver's own rules (`measureLayout`), after the wait `after` asks for. Sends no input.
+ * driver's own rules (`measureLayout`), after the wait `after` asks for: until the page's change count passes
+ * `after.changes`, or `after.waitMs`, as every look of the driver waits (finders-changes.ts). It answers with the
+ * page's change count, for the next look's wait. Sends no input.
  */
 export async function observeLayout(session: PageSession, command: Extract<BrowserCommand, { kind: 'observeLayout' }>, call: Call): Promise<CommandResult> {
   const recipes = [command.locator, command.other].filter((recipe): recipe is LocatorRecipe => recipe !== undefined)
@@ -128,7 +132,8 @@ export async function observeLayout(session: PageSession, command: Extract<Brows
     if (!found.ok) return found
     located.push(found)
   }
-  const waitedMs = await waitAfter(command.after, call)
+  const waitedMs = await waitAfter(session, command.after, call)
+  const changes = await countChanges(session, call)
   const framed = first !== undefined && (first.frame ?? []).length > 0 ? first : undefined
   const read = await readSettled(session, located, command.words === true, call, framed)
   if (!read.ok) return read
@@ -137,7 +142,20 @@ export async function observeLayout(session: PageSession, command: Extract<Brows
     const empty = measured.emptySteps[index]
     return target.count === 0 && empty !== undefined ? { ...target, emptyStep: empty } : target
   })
-  return { ok: true, kind: 'observeLayout', observation: { ...look, targets }, page, ...(waitedMs > 0 ? { waitedMs } : {}) }
+  return { ok: true, kind: 'observeLayout', observation: { ...look, targets }, page, ...(changes === undefined ? {} : { changes }), ...(waitedMs > 0 ? { waitedMs } : {}) }
+}
+
+// The page's change count, read in Playwright's own world just before the measure, which is its own read: a change
+// between the two then counts as one after the measure, so the next look's wait never misses it. Undefined while the main
+// frame is between two documents; the next look then waits on its own delays.
+async function countChanges(session: PageSession, call: Call): Promise<number | undefined> {
+  try {
+    const text = await call.within(session.page.locator(changesPart).textContent({ timeout: call.deadline.commandTimeoutMs }))
+    return noteChanges(session, readAnswer(text, 0))
+  } catch (error) {
+    if (isBetweenDocuments(error)) return undefined
+    throw error
+  }
 }
 
 /** A frame source of the page for the session `asked` names; `own` is the session the page was named as. */
@@ -194,15 +212,6 @@ function withoutFrame(measured: MeasuredPage, count: number, empty: EmptyStep, w
 // document cannot tell, so the look says so for it.
 function hiddenTargets(look: LayoutLook): LayoutLook {
   return { ...look, targets: look.targets.map((target) => (target.element === undefined ? target : { ...target, element: { ...target.element, shown: false } })) }
-}
-
-// A layout look that first waits for the page to change. This driver counts no changes yet, so it waits the time
-// `after` gives in full, within the look's own time, and says how long, as the driver's other looks do.
-async function waitAfter(after: { readonly changes: number; readonly waitMs: number } | undefined, call: Call): Promise<number> {
-  if (after === undefined || after.waitMs <= 0) return 0
-  const started = performance.now()
-  await call.pause(after.waitMs)
-  return Math.round(performance.now() - started)
 }
 
 // The smallest box of whole pixels around a box, a thousandth of a pixel of rounding forgiven each way.

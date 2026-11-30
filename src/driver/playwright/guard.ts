@@ -140,7 +140,8 @@ export type Arming = GuardTarget & SecretArming
 /** An arming the guard refused, before anything was sent. */
 export type RefusedArming = Exclude<ArmAnswer, { status: 'armed' } | { status: 'ready' }>
 
-const engineName = 'retestguard'
+// Made once per process, as the bridge's event names are, so no test's string can name the guard's finder.
+const engineName = `retestguard${randomBytes(8).toString('hex')}`
 
 // The bridge's two event names, made once per process and written into both halves. No page script can learn them:
 // they are in no global, no element and no event a page listener can ask for by name.

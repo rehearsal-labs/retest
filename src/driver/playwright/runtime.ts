@@ -8,6 +8,7 @@ import type { Browser, BrowserContext, BrowserContextOptions, BrowserServer, Bro
 import type { ContextEvents } from './page-events.ts'
 import type { UnaskedWindows } from './page-events-windows.ts'
 import type { RawState, SharedEndpoint } from './raw.ts'
+import type { LaunchFolder } from './runtime-folders.ts'
 import type { NavigationState, PageSession } from './session.ts'
 import { appendFileSync } from 'node:fs'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -30,8 +31,9 @@ import { closedReason, connectionEnded, failureFromPlaywright, isTimeout, naviga
 import { loadPlaywright, playwrightVersion, quietPlaywright } from './library.ts'
 import { contextRefusal } from './runtime-context.ts'
 import { firefoxPreferences, firstSaveWaitMs, firstSessionSave } from './runtime-firefox.ts'
+import { holdsProfile, launchingInto, makeLaunchFolder, removeLaunchFolder, sweepLaunchFolders } from './runtime-folders.ts'
 import { giveFixedFont, needsFixedFont } from './runtime-fonts.ts'
-import { rawDialogGraceMs, RawShare } from './raw.ts'
+import { rawDialogGraceMs, RawShare, sweepSocketFolders } from './raw.ts'
 import { keepBrowserOutput } from './runtime-output.ts'
 import { watchGroup } from './runtime-watch.ts'
 import { readPageText, registerPageReading } from './runtime-page-text.ts'
@@ -110,13 +112,26 @@ export async function startBrowser(options: PlaywrightLaunch, timeoutMs: number,
   }
   const library = await loadPlaywright()
   const type: BrowserType = library[options.engine]
+  // Lane B10 (D118): the folders of browsers a run killed outright left go before this one starts, and Playwright makes
+  // this browser's profile and artifacts folders in a folder of this launch's own, which the close removes.
+  for (const problem of await sweepLaunchFolders()) note(problem)
+  // So do the folders a browser shared for raw access put its socket in (raw.ts), whatever the next launch is for.
+  for (const problem of sweepSocketFolders()) note(problem)
+  const folder = await makeLaunchFolder().catch((error: unknown) => {
+    const message = `${named} did not start on the Playwright driver: Retest could not make the folder for its profile: ${errorMessage(error)}`
+    note(message)
+    throw new LaunchError(message, { cause: error })
+  })
+  const leaveFolder = async (): Promise<void> => {
+    for (const problem of await removeLaunchFolder(folder)) note(problem)
+  }
   let server: BrowserServer
   try {
     await registerPageReading(library)
     // On Windows the runner is put in its job before its first launch, so the browser is born there and Windows ends it
     // with the runner however the runner ends; on macOS and Linux this does nothing.
     prepareOwnedLaunch()
-    server = await type.launchServer({
+    const launch = {
       headless: options.headless,
       ...(options.executablePath === undefined ? {} : { executablePath: options.executablePath }),
       // Lane D5: Chrome's and Edge's channels as Playwright finds them where each installs (C-168).
@@ -130,17 +145,23 @@ export async function startBrowser(options: PlaywrightLaunch, timeoutMs: number,
       timeout: budget.commandTimeoutMs,
       // Firefox keeps no history, session or field values of its pages in its profile (R1, runtime-firefox.ts).
       ...(options.engine === 'firefox' ? { firefoxUserPrefs: { ...firefoxPreferences } } : {}),
-    })
+    }
+    server = await launchingInto(folder, () => type.launchServer(launch))
   } catch (error) {
     const message = launchFailure(named, error, timeoutMs, options)
     note(message)
+    await leaveFolder()
     throw new LaunchError(message, { cause: error })
   }
+  // The folder is Playwright's only because it reads the temporary folder through `os.tmpdir()` as it launches: a
+  // Playwright that stops doing so leaves this folder empty and its profile where nothing sweeps it, and the log says so.
+  if (!(await holdsProfile(folder))) note(`Playwright made no profile in Retest's folder for this browser, ${folder.path}, so a run killed outright could leave the browser's profile in the temporary folder, where the next launch does not remove it.`)
   const child = server.process()
   keepBrowserOutput([child.stdout, child.stderr], logLine(options.logFile), options.redact)
   const pid = child.pid
   if (pid === undefined) {
     await server.kill().catch(() => undefined)
+    await leaveFolder()
     throw new LaunchError(`${named} did not start on the Playwright driver: it has no process.`)
   }
   // The browser is held as every launch of Retest's is: on Windows in a job of its own, which the run's end reads for
@@ -148,6 +169,7 @@ export async function startBrowser(options: PlaywrightLaunch, timeoutMs: number,
   const problems = holdLaunch(child).capture()
   if (problems.length > 0) {
     await server.kill().catch(() => undefined)
+    await leaveFolder()
     const message = `${named} did not start on the Playwright driver: Retest could not record the browser's processes. ${problems.join(' ')}`
     note(message)
     throw new LaunchError(message)
@@ -167,9 +189,10 @@ export async function startBrowser(options: PlaywrightLaunch, timeoutMs: number,
     // A channel's program is the one Playwright found and started.
     const executablePath = options.executablePath ?? (options.channel === undefined ? type.executablePath() : child.spawnfile)
     note(`Retest started ${reading.product} ${reading.version} on the Playwright driver, Playwright ${playwrightVersion}, as process ${pid}.`)
-    return new PlaywrightBrowser({ engine: options.engine, server, browser, pid, executablePath, note, opener, ...reading, ...(options.shareable === true ? { shareWith: type } : {}) })
+    return new PlaywrightBrowser({ engine: options.engine, server, browser, pid, executablePath, note, opener, folder, ...reading, ...(options.shareable === true ? { shareWith: type } : {}) })
   } catch (error) {
     await server.kill().catch(() => undefined)
+    await leaveFolder()
     const message = launchFailure(named, error, timeoutMs, { channel: options.channel })
     note(message)
     throw new LaunchError(message, { cause: error })
@@ -186,6 +209,8 @@ type BrowserParts = BrowserReading & {
   readonly executablePath: string
   readonly note: (line: string) => void
   readonly opener: PageOpener
+  /** Lane B10: the folder Playwright made the browser's profile and artifacts folders in, which the close removes. */
+  readonly folder: LaunchFolder
   /** Lane D9: the browser was launched for one raw test alone, and shares itself through this type's `connect`. */
   readonly shareWith?: BrowserType
 }
@@ -208,6 +233,7 @@ export class PlaywrightBrowser implements WebRuntime {
   readonly #browser: Browser
   readonly #note: (line: string) => void
   readonly #opener: PageOpener
+  readonly #folder: LaunchFolder
   readonly #losses: Listeners<string>
   #lostReason: string | undefined
   #closeRequested = false
@@ -229,6 +255,7 @@ export class PlaywrightBrowser implements WebRuntime {
     this.#browser = parts.browser
     this.#note = parts.note
     this.#opener = parts.opener
+    this.#folder = parts.folder
     this.#losses = new Listeners((error) => this.#note(`A listener of the browser's loss failed: ${errorMessage(error)}`))
     const state: RawState | undefined = parts.shareWith === undefined ? undefined : { shared: false, graceMs: rawDialogGraceMs, note: parts.note }
     this.#raw = state === undefined || parts.shareWith === undefined ? undefined : { state, share: new RawShare({ browser: parts.browser, type: parts.shareWith, engine: parts.engine, state }) }
@@ -318,6 +345,8 @@ export class PlaywrightBrowser implements WebRuntime {
     if (closed !== 'done') await settledWithin(this.#server.kill(), closeGraceMs)
     endGroup(this.pid)
     const ended = await groupEnded(this.pid, closeGraceMs)
+    // The browser's profile and artifacts folders go once nothing of it can write there (D118).
+    if (ended) for (const problem of await removeLaunchFolder(this.#folder)) this.#note(problem)
     this.#lost('Retest closed the browser')
     this.#note(ended ? 'Retest closed the browser.' : `Retest closed the browser, and its process group ${this.pid} was still there ${closeGraceMs} ms later.`)
     if (!ended) throw new BrowserError({ class: 'cleanup_failed', message: `The browser's process group ${this.pid} was still there ${closeGraceMs} ms after Retest ended it.` })

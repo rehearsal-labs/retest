@@ -1,6 +1,7 @@
 import type { PageNavigation, ProxyOptions, WebEngine } from '../../browser/contract.ts'
 import type { Deadline } from '../../protocol/deadline.ts'
 import type { BrowserContext, Frame, Page } from './library.ts'
+import type { MadeUpReader } from './network-documents.ts'
 
 // What every lane of the driver is handed for one page: the Playwright page and its context, what the page was opened
 // with, how its navigations stand, and whether it is gone. The thin page class in page.ts builds it once per page and
@@ -62,8 +63,9 @@ export type PageSession = {
   /** Where an error thrown by a listener of the page's goes, so it never reaches the page's own events. */
   readonly onListenerError: (error: unknown) => void
   /**
-   * Whether the document a frame shows now came from a made-up response, a route or a HAR, or from `setContent`: a
-   * secret is never typed into one (R1, secrets.ts). Lane B4 supplies it with its routes; absent, no document is.
+   * The first document that can read a field in the frame `field` and that a made-up response served, or that Retest
+   * cannot tell from one: a secret is never typed where one can read it (R1, D117, secrets.ts). With no frame for the
+   * field, every document of the page and its openers counts. Lane B4 supplies it with its routes; absent, none is.
    */
-  readonly madeUpDocument?: (frame: Frame) => boolean
+  readonly madeUpReader?: (field: Frame | undefined) => Promise<MadeUpReader | undefined>
 }

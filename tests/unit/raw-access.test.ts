@@ -3,12 +3,13 @@ import type { LoadedApp, LoadedTarget } from '../../src/config/loaded.ts'
 import type { Failure } from '../../src/protocol/failures.ts'
 import type { ChildMessage, ParentMessage } from '../../src/protocol/messages.ts'
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { mkdirSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test as check } from 'node:test'
 import { ReceivedMessage } from '../../src/api/inbox.ts'
 import { secret } from '../../src/api/secret.ts'
-import { descriptorFolder, forgetDescriptor } from '../../src/driver/playwright/raw.ts'
+import { descriptorFolder, forgetDescriptor, sweepSocketFolders } from '../../src/driver/playwright/raw.ts'
 import { playwrightCapabilities } from '../../src/driver/playwright/capabilities.ts'
 import { childMessageSchema, parentMessageSchema } from '../../src/protocol/messages.ts'
 import { describeRawAccess, rawAccessHas, rawAccessHowTo, rawAccessRecordSchema, rawAccessStamp, rawAccessUsed } from '../../src/protocol/raw-access.ts'
@@ -138,20 +139,20 @@ describe("the test's process", () => {
 describe('the parent before a raw test starts', () => {
   const web: LoadedTarget = { name: 'chromium', browser: 'chromium', headless: true }
   const app = (name: string, target: LoadedTarget): LoadedApp => ({ name, targets: new Map([[target.name, target]]) })
-  const start = (target: LoadedTarget, overrides: { failOnWarnings?: boolean; playwrightDriver?: boolean; raw?: boolean } = {}): Failure | undefined =>
-    rawRefusal({ raw: overrides.raw ?? true, failOnWarnings: overrides.failOnWarnings ?? false, playwrightDriver: overrides.playwrightDriver ?? true, targets: { web: target.name }, apps: new Map([['web', app('web', target)]]) })
+  const start = (target: LoadedTarget, overrides: { strict?: boolean; playwrightDriver?: boolean; raw?: boolean } = {}): Failure | undefined =>
+    rawRefusal({ raw: overrides.raw ?? true, strict: overrides.strict ?? false, playwrightDriver: overrides.playwrightDriver ?? true, targets: { web: target.name }, apps: new Map([['web', app('web', target)]]) })
 
   check('lets a raw test on a browser of the Playwright driver start, and has nothing to say of a test without it', () => {
     assert.equal(start(web), undefined)
-    assert.equal(start(web, { raw: false, failOnWarnings: true, playwrightDriver: false }), undefined)
+    assert.equal(start(web, { raw: false, strict: true, playwrightDriver: false }), undefined)
   })
 
-  check('refuses it in a run that fails on warnings, before anything else, since it is never a clean pass', () => {
-    const refused = start(web, { failOnWarnings: true, playwrightDriver: false })
+  check('refuses it in a strict run, before anything else, since it is never a clean pass', () => {
+    const refused = start(web, { strict: true, playwrightDriver: false })
     assert.equal(refused?.class, 'unsupported')
     assert.equal(
       refused?.message,
-      'Not run: this test asks for raw Playwright access, and this run fails on warnings, so it refuses the test before it starts. A test with raw access is never a clean pass. Run it without --fail-on-warnings, or take { raw: true } out of the test.',
+      'Not run: this test asks for raw Playwright access, and this run is strict, so it refuses the test before it starts. A test with raw access is never a clean pass. Run it without --strict, or take { raw: true } out of the test.',
     )
   })
 
@@ -273,6 +274,28 @@ describe('the file a bound browser leaves', () => {
     assert.equal(descriptorFolder({ LOCALAPPDATA: 'C:\\Users\\qa\\AppData\\Local' }, 'win32'), join('C:\\Users\\qa\\AppData\\Local', 'ms-playwright', 'b'))
     assert.match(descriptorFolder({}, 'darwin'), /Library[\\/]Caches[\\/]ms-playwright[\\/]b$/)
     assert.equal(descriptorFolder({ PWTEST_SERVER_REGISTRY: '/elsewhere' }, 'darwin'), '/elsewhere')
+  })
+})
+
+describe('the folder a shared socket lay in', () => {
+  check("is removed once its run is gone, and only then, and only when it is Retest's", { skip: process.platform === 'win32' ? 'Windows shares through a pipe, with no folder' : false }, () => {
+    const parent = tempFolder('raw-sockets-')
+    const gone = spawnSync(process.execPath, ['-e', '']).pid
+    assert.ok(gone !== undefined)
+    const owned = (pid: number, name: string): string => {
+      const folder = join(parent, `rr-${pid}-${name}`)
+      mkdirSync(folder)
+      writeFileSync(join(folder, '.retest-raw-owner.json'), JSON.stringify({ version: 1, pid }))
+      return folder
+    }
+    owned(gone, 'abcdef')
+    owned(process.pid, 'ghijkl')
+    mkdirSync(join(parent, `rr-${gone}-noownr`))
+    const other = owned(gone, 'mnopqr')
+    writeFileSync(join(other, '.retest-raw-owner.json'), JSON.stringify({ version: 1, pid: gone + 1 }))
+    mkdirSync(join(parent, 'rr-elsewhere'))
+    assert.deepEqual(sweepSocketFolders(parent), [])
+    assert.deepEqual(readdirSync(parent).sort(), [`rr-${gone}-mnopqr`, `rr-${gone}-noownr`, `rr-${process.pid}-ghijkl`, 'rr-elsewhere'].sort())
   })
 })
 
