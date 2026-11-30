@@ -664,7 +664,7 @@ function viewportRule(ratio: number): SingleRule {
     matcher: 'toBeInViewport',
     expected: ratio === 0 ? 'in viewport' : `in viewport, ${part}`,
     negatedExpected: ratio === 0 ? 'outside the viewport' : `in viewport, less than ${ratio} of it`,
-    comparison: 'the part of the element the viewport shows, as an IntersectionObserver gives it',
+    comparison: "the part of the element the page's viewport shows, through every frame it is in, as an IntersectionObserver gives it",
     holds: (observation) => {
       const shown = factsOf(observation)?.viewportRatio
       return shown === undefined ? undefined : shown > 0 && shown > ratio - 1e-9

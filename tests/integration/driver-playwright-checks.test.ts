@@ -102,6 +102,24 @@ const page = String.raw`<!doctype html>
 </script>
 </body></html>`
 
+// Review finding 5: what a person could see of a button inside frames. Every document's own script makes each box read as
+// the top left corner of its viewport, so a look that asked the page's world would find every button in view.
+const lies = '<script>Element.prototype.getBoundingClientRect = () => ({ left: 0, top: 0, right: 10, bottom: 10, width: 10, height: 10, x: 0, y: 0 })</script>'
+const srcdoc = (html: string): string => html.replaceAll('&', '&amp;').replaceAll('"', '&quot;')
+const at = (top: number, name: string): string => `<button style="position: absolute; left: 0; top: ${top}px; height: 40px">${name}</button>`
+const inner = `<body style="margin: 0">${at(20, 'Inner seen')}${at(200, 'Inner cut')}${lies}</body>`
+const outer = `<body style="margin: 0"><iframe title="Inner" style="position: absolute; top: 300px; left: 0; width: 300px; height: 300px; border: 0" srcdoc="${srcdoc(inner)}"></iframe><div style="height: 2000px"></div>${lies}</body>`
+const framesPage = `<!doctype html>
+<html><head><title>Frames</title>
+<style>body { margin: 0 } iframe { border: 0; display: block; width: 300px; left: 0 }</style></head>
+<body>
+<iframe title="Near the fold" style="position: absolute; top: calc(100vh - 100px); height: 300px" srcdoc="${srcdoc(`<body style="margin: 0">${at(10, 'Seen')}${at(90, 'Quarter')}${at(200, 'Cut')}${lies}</body>`)}"></iframe>
+<iframe title="Below the fold" style="position: absolute; top: calc(100vh + 1500px); left: 320px; height: 100px" srcdoc="${srcdoc(`<body style="margin: 0">${at(0, 'Pay')}${lies}</body>`)}"></iframe>
+<iframe title="Outer" style="position: absolute; top: 0; left: 640px; height: 400px" srcdoc="${srcdoc(outer)}"></iframe>
+<div style="height: 4000px"></div>
+${lies}
+</body></html>`
+
 const names = {
   ambiguous: 'C-043: a check about one element fails ambiguous on its first look',
   hidden: 'C-044: toBeHidden with several matches fails ambiguous',
@@ -127,6 +145,8 @@ const names = {
   aligned: 'toBeMisaligned finds a title out of line, and its negation passes where items line up',
   misalignedFails: 'not.toBeMisaligned fails while a title is out of line',
   alignOne: 'toBeMisaligned needs at least two elements',
+  framesInView: 'toBeInViewport cuts a button by every frame it is in, up to the page's viewport',
+  frameBelowFold: 'toBeInViewport fails for a button in a frame below the fold',
 } as const
 
 const tests = `import { expect, test } from '@rehearsal-labs/retest'
@@ -327,10 +347,30 @@ test(${JSON.stringify(names.alignOne)}, async ({ page }) => {
   await page.goto('/checks')
   await expect(page.getByTestId('red')).toBeMisaligned('top', { timeout: 1000 }) // it passes neither way on purpose, so a short time keeps the run short
 })
+
+test(${JSON.stringify(names.framesInView)}, async ({ page }) => {
+  await page.goto('/frames')
+  const near = page.frame(page.locator('iframe[title="Near the fold"]'))
+  await expect(near.getByRole('button', { name: 'Seen' })).toBeInViewport()
+  await expect(near.getByRole('button', { name: 'Cut' })).not.toBeInViewport()
+  await expect(near.getByRole('button', { name: 'Quarter' })).toBeInViewport({ ratio: 0.2 })
+  await expect(near.getByRole('button', { name: 'Quarter' })).not.toBeInViewport({ ratio: 0.5 })
+  await expect(page.frame(page.locator('iframe[title="Below the fold"]')).getByRole('button', { name: 'Pay' })).not.toBeInViewport()
+  const outer = page.frame(page.locator('iframe[title="Outer"]'))
+  const inner = outer.frame(outer.locator('iframe[title="Inner"]'))
+  await expect(inner.getByRole('button', { name: 'Inner seen' })).toBeInViewport({ ratio: 1 })
+  await expect(inner.getByRole('button', { name: 'Inner cut' })).not.toBeInViewport()
+})
+
+test(${JSON.stringify(names.frameBelowFold)}, async ({ page }) => {
+  await page.goto('/frames')
+  const below = page.frame(page.locator('iframe[title="Below the fold"]'))
+  await expect(below.getByRole('button', { name: 'Pay' })).toBeInViewport({ timeout: 1000 }) // it fails on purpose, so a short time keeps the run short
+})
 `
 
 async function run(t: TestContext, engine: TestEngine): Promise<FinishedRun> {
-  const served = await servePages(t, { '/checks': page })
+  const served = await servePages(t, { '/checks': page, '/frames': framesPage })
   const root = await writeProject(t, {
     'retest.config.ts': configSource(`{ apps: { web: ${engine.target(`baseUrl: ${JSON.stringify(served.url)}`)} } }`),
     'tests/checks.retest.ts': tests,
@@ -398,6 +438,9 @@ for (const engine of engines) {
       for (const name of [names.facts, names.viewport, names.password, names.imagesLoaded, names.imageBroken, names.imageBackground, names.imageInput, names.aligned, names.misalignedFails, names.alignOne]) {
         assertFailed(finished, name, 'unsupported', refusal)
       }
+      for (const name of [names.framesInView, names.frameBelowFold]) {
+        assertFailed(finished, name, 'unsupported', /\)\.toBeInViewport\(\) runs on the Playwright driver, and this page runs on Retest's own driver\. Run the test with RETEST_DRIVER=playwright\.$/)
+      }
       // Retest's own driver reads the match itself for toBeChecked, as 0.5.2 did.
       assertFailed(finished, names.checkedLabel, 'check_failed', /^getByTestId\('agree-label'\) is not a checkbox, a radio button or an element with a checkable role\./)
       return
@@ -412,6 +455,11 @@ for (const engine of engines) {
     // C-049: each fact is read in Playwright's own world, so the page's replaced functions change nothing.
     assertPassed(finished, names.facts)
     assertPassed(finished, names.viewport)
+
+    // Review finding 5: a button inside frames is cut by every frame up to the page's viewport, each read in
+    // Playwright's own world, though every document's script says each box sits at the top left of its viewport.
+    assertPassed(finished, names.framesInView)
+    assertFailed(finished, names.frameBelowFold, 'check_failed', /getByRole\('button', \{ name: 'Pay' \}\) is outside the viewport\. Looked \d+ times? in 1000 ms\.$/)
 
     // toBeChecked follows a label to its box, and reads aria-checked on an option, as Playwright's does.
     assertPassed(finished, names.checkedLabel)
