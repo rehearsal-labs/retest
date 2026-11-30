@@ -44,7 +44,8 @@ const readsPage = `<!doctype html>
     byTestId('title').addEventListener('focus', () => hear('title-focus'))
     byTestId('title').addEventListener('blur', () => hear('title-blur'))
     byTestId('search').addEventListener('input', (event) => hear('search=' + event.target.value))
-    addEventListener('scroll', () => { byTestId('far').dataset.seen = String(scrollY > 0) })
+    let scrolled = false
+    addEventListener('scroll', () => { if (!scrolled && scrollY > 0) { scrolled = true; hear('scrolled') } })
     setTimeout(() => { byTestId('later').hidden = false; byTestId('spinner').remove() }, 400)
   </script>
 </body></html>`

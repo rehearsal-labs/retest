@@ -198,8 +198,7 @@ test(${JSON.stringify(names.clearFocus)}, async ({ page }) => {
   await page.getByTestId('title').blur()
   await expect(page.getByTestId('heard')).toHaveText('search= title-focus title-blur')
   await page.getByTestId('far').scrollIntoViewIfNeeded()
-  expect(await page.getByTestId('far').getAttribute('data-seen')).toBe('true')
-  await expect(page.getByTestId('far')).toBeVisible()
+  await expect(page.getByTestId('heard')).toHaveText('search= title-focus title-blur scrolled')
 })
 
 test(${JSON.stringify(names.focusHidden)}, async ({ page }) => {
