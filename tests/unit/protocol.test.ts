@@ -838,7 +838,7 @@ describe('events', () => {
     assert.deepEqual(issues(retestEventSchema, { ...sample('action.completed'), command: 'drag' }), [
       {
         path: '$.command',
-        message: 'expected one of "goto", "reload", "goBack", "goForward", "fill", "click", "tap", "hover", "press", "select", "check", "uncheck", "scroll", "swipe", "nativeKeyboard", "nativeAlert", "close", "setInputFiles", "setChooserFiles", "dragTo", received "drag"',
+        message: 'expected one of "goto", "reload", "goBack", "goForward", "fill", "click", "tap", "hover", "press", "select", "check", "uncheck", "scroll", "swipe", "nativeKeyboard", "nativeAlert", "close", "setInputFiles", "setChooserFiles", "dragTo", "setViewportSize", received "drag"',
       },
     ])
     assert.deepEqual(issues(retestEventSchema, { ...sample('action.completed'), input: 'keyboard', via: 'control', touch: false }), [
@@ -1062,7 +1062,7 @@ describe('commands', () => {
       {
         path: '$.kind',
         message:
-          'expected one of "goto", "reload", "goBack", "goForward", "fill", "click", "tap", "hover", "press", "select", "check", "uncheck", "scroll", "setInputFiles", "setChooserFiles", "dragTo", "swipe", "nativeKeyboard", "nativeAlert", "close", "observe", "observePage", "observeLayout", "observeScreenshot", received "drag"',
+          'expected one of "goto", "reload", "goBack", "goForward", "fill", "click", "tap", "hover", "press", "select", "check", "uncheck", "scroll", "setInputFiles", "setChooserFiles", "dragTo", "swipe", "nativeKeyboard", "nativeAlert", "close", "setViewportSize", "observe", "observePage", "observeLayout", "observeScreenshot", received "drag"',
       },
     ])
     assert.deepEqual(issues(pageCommandSchema, { kind: 'reload', url: '/' }), [{ path: '$.url', message: 'unknown key' }])
@@ -1136,6 +1136,7 @@ describe('commands', () => {
     assert.equal(describeCommand({ kind: 'tap', locator: quoted }), "getByTestId('it\\'s').tap()")
     assert.equal(describeCommand({ kind: 'press', locator: { by: 'label', text: 'Search' }, key: 'Enter' }), "getByLabel('Search').press('Enter')")
     assert.equal(describeCommand({ kind: 'press', key: 'Enter' }), "page.keyboard.press('Enter')")
+    assert.equal(describeCommand({ kind: 'setViewportSize', width: 390, height: 844 }), 'page.setViewportSize({ width: 390, height: 844 })')
     assert.equal(describeCommand({ kind: 'press', key: "'" }), "page.keyboard.press('\\'')")
     assert.equal(describeCommand({ kind: 'press', key: 'x'.repeat(500) }), `page.keyboard.press('${'x'.repeat(200)}…')`)
     assert.equal(

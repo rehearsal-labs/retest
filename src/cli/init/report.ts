@@ -5,7 +5,7 @@ import type { InitAnswers } from './templates.ts'
 import { defaultConfigFile } from '../../reporters/commands.ts'
 import { visibleLength } from '../../reporters/style.ts'
 import { listWords } from '../../shared/list-words.ts'
-import { exampleTestFile } from './templates.ts'
+import { browserInstallCommand, exampleTestFile } from './templates.ts'
 
 /**
  * Where the install stands once `init` is done: run and finished; to do, because packages were added and the
@@ -83,6 +83,10 @@ function reportNotes(report: InitReport): string[] {
   }
   if (answers?.browser === 'chromium') {
     notes.push("Set RETEST_CHROMIUM to the browser's path, here and in CI: chromium() runs the browser it points to.")
+  }
+  if (answers?.browser === 'firefox' || answers?.browser === 'webkit') {
+    const named = answers.browser === 'firefox' ? 'Firefox' : 'WebKit'
+    notes.push(`${answers.browser}() runs Playwright's ${named} on the Playwright driver. Install it with ${browserInstallCommand(answers.browser)}, and set RETEST_DRIVER=playwright.`)
   }
   return notes
 }

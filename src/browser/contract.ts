@@ -5,6 +5,7 @@ import type { FrameSource } from '../media/capture.ts'
 import type { RecordIdentity } from '../protocol/identity.ts'
 import type { DiagnosticCollection, DiagnosticSink } from '../diagnostics/observations.ts'
 import type { CommandResult, Observation, PageCommand } from '../protocol/commands.ts'
+import type { ContextSettings } from '../protocol/context-settings.ts'
 import type { Emulation } from '../protocol/emulation.ts'
 import type { Failure } from '../protocol/failures.ts'
 import type { TextQuery } from '../protocol/host-check.ts'
@@ -146,9 +147,10 @@ export type ProxyOptions = { server: string; bypass: readonly string[] }
  * test's first command: its cookies in the new context, and each origin's `localStorage` before that origin's
  * own scripts run. `proxy` is a setting of the page's new browser context, so every request of the page goes
  * through it. `downloads` is the absolute folder the context saves the page's downloads in; without it, the browser
- * refuses every download.
+ * refuses every download. `context` holds the context's other settings, with each secret's value read; only the
+ * Playwright driver takes them, and the runner refuses them by name before any other driver is asked.
  */
-export type NewPageOptions = { baseUrl?: string; emulation?: Emulation; storageState?: StorageState; proxy?: ProxyOptions; downloads?: string }
+export type NewPageOptions = { baseUrl?: string; emulation?: Emulation; storageState?: StorageState; proxy?: ProxyOptions; downloads?: string; context?: ContextSettings }
 
 /**
  * What `readPage` saw. `url` is the main frame's origin and path as of its latest commit, and `title` the
@@ -209,7 +211,7 @@ export type ResolvedInputFiles = Extract<PageCommand, { kind: 'setInputFiles' | 
  * among them, is as the test sent it.
  */
 export type BrowserCommand =
-  | Exclude<PageCommand, { kind: 'fill' | 'goto' | 'swipe' | 'nativeKeyboard' | 'nativeAlert' | 'setInputFiles' | 'setChooserFiles' | 'observeScreenshot' }>
+  | Exclude<PageCommand, { kind: 'fill' | 'goto' | 'swipe' | 'nativeKeyboard' | 'nativeAlert' | 'setInputFiles' | 'setChooserFiles' | 'observeScreenshot' | 'setViewportSize' }>
   | ResolvedFill
   | ResolvedGoto
   | ResolvedInputFiles
@@ -408,6 +410,12 @@ export interface OwnedPage extends NavigationCapability, StorageStateCapability 
    * the command that opens it. A page without it is refused such a wait by name.
    */
   readonly waitsForEvents?: true
+  /**
+   * The viewport's size, changed on the open page within `timeoutMs`, a capability of the Playwright driver's pages:
+   * the width and height alone, as Playwright changes them; the pixel ratio and a mobile layout stay as the page opened
+   * with. Answers as `execute` does. A page without the method cannot change its size, and the runner says so by name.
+   */
+  setViewportSize?(size: { readonly width: number; readonly height: number }, timeoutMs: number, signal?: AbortSignal): Promise<CommandResult>
 }
 
 /** A file picker a page caught for a test: the id the page gave it, and whether its input takes several files. */

@@ -155,6 +155,15 @@ export interface Page<Touch extends boolean = boolean> extends Finders<Touch> {
    */
   close(options?: CallOptions): Promise<void>
   /**
+   * Changes the size of the page's viewport, in CSS pixels, and keeps the page open, as Playwright's
+   * `page.setViewportSize` does. Only the width and height change: a pixel ratio, a touch screen or a phone's layout
+   * stays as the page opened with, and needs a target that sets `emulate`. The Playwright driver can; Retest's own
+   * drivers refuse it by name.
+   *
+   * @example await page.setViewportSize({ width: 390, height: 844 })
+   */
+  setViewportSize(size: { readonly width: number; readonly height: number }, options?: CallOptions): Promise<void>
+  /**
    * Runs `action` and gives the file picker it opens, which is never shown, so its input can be given files. The wait
    * for the picker starts before the action, and lasts the action budget or a shorter `{ timeout }`. A picker the test
    * did not wait for fails the action that opened it.
