@@ -13,6 +13,7 @@ import { ruleOf, ruleTitle } from '../../protocol/rules.ts'
 import { nativeExecutorWords, nativePlatformWords } from '../../reporters/native-identity.ts'
 import { secretPlaceholder } from '../../protocol/secret.ts'
 import { formatLocation } from '../../protocol/location.ts'
+import { describeRawAccess, passedWithRawAccess, rawAccessTitle, rawPassMark, rawPassWords } from '../../protocol/raw-access.ts'
 import { isWarned, testWarning } from '../../protocol/warnings.ts'
 import { actionNotes, describeWrittenAction, type ActionEvent } from '../../reporters/actions.ts'
 import { describeDialog, describePopupClosed, describePopupOpened } from '../../reporters/dialogs-popups.ts'
@@ -48,13 +49,15 @@ export function renderTimeline(test: TestResult, events: TimelineEvent[], option
   // A skipped test never ran, so it has no time and no checks to show; the host checks keyed to it are still named. A
   // test that passed with a warning says so, and its warnings follow in one place: its rule's line by line, then its
   // advisory AI checks'.
-  const status = isWarned(test) ? style.yellow('Passed with a warning') : statusLabel(test.status)
+  const status = isWarned(test) ? style.yellow('Passed with a warning') : passedWithRawAccess(test) ? style.yellow('Passed with raw access') : statusLabel(test.status)
   const facts = test.status === 'skipped' ? [status, ...hostChecks] : [status, formatDuration(test.durationMs), plural(test.assertionCount, 'check'), ...hostChecks]
   const summary = `  ${facts.join(' · ')}`
   const rule = isWarned(test) ? testWarning(test) : undefined
   const ruleLines = rule === undefined ? [] : messageLines(rule.message).map((line, index) => `  ${index === 0 ? style.bold(style.yellow(line)) : style.yellow(line)}`)
   const advisory = isWarned(test) ? (test.evaluations ?? []).flatMap((record) => (record.warning === undefined ? [] : [`  ${style.yellow('!')} ${printable(record.warning)}`])) : []
-  const warned = [...ruleLines, ...advisory]
+  // Lane D9: a test that used raw Playwright access, whatever its status, and what it lost.
+  const raw = test.rawAccess === undefined ? [] : [`  ${style.yellow(rawPassMark)} ${style.yellow(rawAccessTitle)}  ${style.dim(describeRawAccess(test.rawAccess))}`]
+  const warned = [...ruleLines, ...advisory, ...raw]
   const start = events[0]?.elapsedMs ?? 0
   const stepNames = new Map<string, string>()
   let depth = 0
@@ -229,7 +232,8 @@ function describe(entry: EventEntry, stepNames: Map<string, string>, options: Ti
       return [style.yellow(`retention removal failed: ${event.kind} ${event.path}`), `${event.reason}, ${event.moment}: ${event.message}`]
     case 'test.finished': {
       const duration = event.status === 'not_run' || event.status === 'skipped' ? '' : `  ${style.dim(formatDuration(event.durationMs))}`
-      const ended = testWarning(event) === undefined ? statusLabel(event.status).toLowerCase() : style.yellow('passed with a warning')
+      const rawPassed = event.status === 'passed' && event.rawAccess !== undefined
+      const ended = testWarning(event) !== undefined ? style.yellow('passed with a warning') : rawPassed ? style.yellow(rawPassWords) : statusLabel(event.status).toLowerCase()
       return [`${ended}${duration}`]
     }
   }

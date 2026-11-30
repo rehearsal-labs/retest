@@ -1,6 +1,7 @@
 import type { AppPage } from '../../src/api/app-page.ts'
 import type { LoadedApp, LoadedTarget } from '../../src/config/loaded.ts'
 import type { Failure } from '../../src/protocol/failures.ts'
+import type { RetestEvent } from '../../src/protocol/events.ts'
 import type { ChildMessage, ParentMessage } from '../../src/protocol/messages.ts'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -15,13 +16,21 @@ import { bindPrivately, descriptorFolder, forgetDescriptor, prepareSocketFolder,
 import { launchingInto } from '../../src/driver/playwright/runtime-folders.ts'
 import { playwrightCapabilities } from '../../src/driver/playwright/capabilities.ts'
 import { childMessageSchema, parentMessageSchema } from '../../src/protocol/messages.ts'
-import { describeRawAccess, rawAccessHas, rawAccessHowTo, rawAccessRecordSchema, rawAccessStamp, rawAccessUsed } from '../../src/protocol/raw-access.ts'
+import { countRawPassed, describeRawAccess, passedWithRawAccess, rawAccessHas, rawAccessHowTo, rawAccessRecordSchema, rawAccessStamp, rawAccessUsed } from '../../src/protocol/raw-access.ts'
+import { mustCheckWarning } from '../../src/protocol/warnings.ts'
+import { createAgentReporter } from '../../src/reporters/agent.ts'
+import { countParts } from '../../src/reporters/format.ts'
+import { buildReport } from '../../src/reporters/html/build-report.ts'
+import { createHumanReporter } from '../../src/reporters/human.ts'
+import { createStyle } from '../../src/reporters/style.ts'
+import { renderTimeline } from '../../src/cli/inspect/test-timeline.ts'
 import { parse } from '../../src/protocol/schema.ts'
 import { AttemptRaw, isShareable, rawRefusal } from '../../src/runner/raw-access.ts'
 import { collectedTest, collectionFailure, collectSource } from '../support/api/collect-source.ts'
 import { inProcessRun, pageWithText } from '../support/api/in-process-run.ts'
 import { FakeBrowser } from '../support/fake-browser.ts'
 import { scriptedTest } from '../support/scripted-process.ts'
+import { capture, passingRun, projectFolder, resultOf } from './reporters-fixtures.ts'
 import { tempFolder } from '../support/temp-folder.ts'
 
 // Lane D9, raw Playwright access, as far as it can be seen without a browser: how a test asks for it, what its process
@@ -256,6 +265,62 @@ describe('the stamp a result carries', () => {
     assert.equal(rawAccessUsed({}), false)
     const finished = { type: 'test.finished', testId: 't', attemptId: 'a', status: 'passed', durationMs: 1, assertionCount: 1, rawAccess: rawAccessStamp() }
     assert.ok(rawAccessUsed(finished))
+  })
+})
+
+describe('a test that passed with raw access, in every report (review of phases C and D, finding 3)', () => {
+  const root = projectFolder()
+  const events = passingRun(root).map((event): RetestEvent => (event.type === 'test.finished' && event.status === 'passed' && event.attemptId === 'attempt-1' ? { ...event, rawAccess: rawAccessStamp() } : event))
+  const result = resultOf(events)
+  const raw = result.files.flatMap((each) => each.tests).find((test) => test.rawAccess !== undefined)
+  const lost = describeRawAccess(rawAccessStamp())
+  const escaped = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+  check('is counted apart from the clean passes and the warned ones, and the run exits 0', () => {
+    assert.ok(raw !== undefined)
+    assert.equal(passedWithRawAccess(raw), true)
+    assert.equal(passedWithRawAccess({ ...raw, warning: mustCheckWarning('page_not_checked') }), false, 'a raw test with a warning is counted with the warned ones')
+    assert.equal(passedWithRawAccess({ ...raw, status: 'failed' }), false)
+    assert.deepEqual(countParts(result.counts, { warned: 0, raw: countRawPassed(result.files.flatMap((each) => each.tests)) }), ['1 passed', '1 passed with raw access'])
+    assert.deepEqual([result.exitCode, result.status], [0, 'passed'])
+  })
+
+  check('the human report marks it ~ and never ticks it, and lists it at the end under its own heading', () => {
+    const stdout = capture()
+    const reporter = createHumanReporter({ stdout, stderr: capture(), color: false, runFolder: 'run' })
+    for (const event of events) reporter.onEvent(event)
+    reporter.onRunEnd(result)
+    const text = stdout.text
+    assert.match(text, new RegExp(`\\n {4}~ saves a task {2}[^\\n]+ {2}passed with raw access\\n {6}~ raw Playwright access used {2}${escaped(lost)}\\n`))
+    assert.doesNotMatch(text, /✓ saves a task/)
+    assert.match(text, new RegExp(`\\n {2}Raw access {2}1 test passed with raw access\\.\\n {4}~ examples/task\\.retest\\.ts › saves a task {2}examples/task\\.retest\\.ts:\\d+\\n {6}${escaped(lost)}\\n`))
+    assert.match(text, /\n {2}Tests +1 passed · 1 passed with raw access\n/)
+    assert.match(text, /\n {2}Exit +0\n/)
+  })
+
+  check('the agent report counts it apart and says it passed with raw access, with what it lost', () => {
+    const stdout = capture()
+    const reporter = createAgentReporter({ stdout, runFolder: 'run' })
+    for (const event of events) reporter.onEvent(event)
+    reporter.onRunEnd(result)
+    assert.match(stdout.text, /^retest: 1 passed, 1 passed with raw access \(2\) in [^\n]+, exit 0\nraw: 1 test passed with raw access\.\n/)
+    assert.match(stdout.text, new RegExp(`\\nraw examples/task\\.retest\\.ts:\\d+ saves a task\\n {2}passed with raw access: ${escaped(lost)}\\n`))
+  })
+
+  check('the HTML report shows it open under its own heading, with its own mark and never the tick', async () => {
+    const page = await buildReport({ directory: tempFolder('raw-report-'), shown: 'run', source: 'result.json', result, events, warnings: [] })
+    assert.match(page, /<h2 id="raw-access">Passed with raw access<\/h2><p>1 test passed with raw access\.<\/p><article class="test raw-passed"/)
+    assert.equal(page.match(/<span class="status status-raw">~ Passed with raw access<\/span>/g)?.length, 2, "in the test's heading and in the table")
+    assert.match(page, /<a href="#raw-access">1 test passed with raw access\.<\/a>/)
+    assert.match(page, /Tests<\/span> 1 passed · 1 passed with raw access/)
+    assert.equal(page.match(/<span class="status status-passed">/g)?.length, 2, 'only the clean pass has the tick, in its heading and in the table')
+  })
+
+  check('retest inspect says it passed with raw access, and what it lost', () => {
+    assert.ok(raw !== undefined)
+    const shown = renderTimeline(raw, [], { style: createStyle(false), runFolder: 'run', targets: { browsers: new Map(), apps: new Map() } })
+    assert.match(shown, /\n {2}Passed with raw access · [^\n]+\n/)
+    assert.ok(shown.includes(`\n  ~ raw Playwright access used  ${lost}\n`))
   })
 })
 

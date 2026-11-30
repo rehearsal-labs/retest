@@ -1,7 +1,10 @@
+import type { EvaluationRecord } from './evaluation.ts'
+import type { TestStatus } from './events.ts'
 import type { Failure } from './failures.ts'
 import { failureSchema } from './failures.ts'
 import { s, type Schema } from './schema.ts'
 import { ruleRefusal, trustRules } from './rules.ts'
+import { isWarned, type TestWarning } from './warnings.ts'
 
 // Raw Playwright access: a test declared with `{ raw: true }` takes Playwright's own page with `page.raw()`. Retest leaves
 // the rare options of Playwright out on purpose (V13), and every refusal of one that raw access has ends with the same
@@ -128,4 +131,47 @@ export function describeRawAccess(record: RawAccessRecord): string {
  */
 export function rawAccessUsed(test: { readonly rawAccess?: RawAccessRecord | undefined }): boolean {
   return test.rawAccess !== undefined
+}
+
+/** A test as the reports read its pass: its status, its warnings and its raw access. */
+type RawPassed = {
+  readonly status: TestStatus
+  readonly rawAccess?: RawAccessRecord | undefined
+  readonly warning?: TestWarning | undefined
+  readonly evaluations?: readonly Pick<EvaluationRecord, 'warning'>[] | undefined
+}
+
+/** What every report says of a test that passed with raw access (D151, ruling 1). */
+export const rawPassWords = 'passed with raw access'
+
+/** The mark every report draws for a test that passed with raw access, in place of a clean pass's tick. */
+export const rawPassMark = '~'
+
+/**
+ * Whether a test passed with raw access, and with no warning: such a test is never a clean pass, and is counted apart.
+ * A test with raw access that passed with a warning is counted with the warned tests, which say more.
+ *
+ * @example passedWithRawAccess({ status: 'passed', rawAccess: rawAccessStamp() }) // true
+ */
+export function passedWithRawAccess(test: RawPassed): boolean {
+  return test.status === 'passed' && test.rawAccess !== undefined && !isWarned(test)
+}
+
+/**
+ * How many of the tests passed with raw access and no warning.
+ *
+ * @example countRawPassed([{ status: 'passed', rawAccess: rawAccessStamp() }, { status: 'passed' }]) // 1
+ */
+export function countRawPassed(tests: readonly RawPassed[]): number {
+  return tests.filter(passedWithRawAccess).length
+}
+
+/**
+ * The sentence the block of tests that passed with raw access starts with. It is no rule's warning and does not say the
+ * tests proved nothing: the line under each says what it did without.
+ *
+ * @example rawPassedSentence(2) // '2 tests passed with raw access.'
+ */
+export function rawPassedSentence(count: number): string {
+  return `${count === 1 ? '1 test' : `${count} tests`} ${rawPassWords}.`
 }
