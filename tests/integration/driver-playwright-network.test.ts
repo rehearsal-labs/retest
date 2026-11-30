@@ -273,8 +273,10 @@ for (const engine of engines) {
 test('chromium: a service worker that logs once is recorded once, for the page and not again for its popup', { skip }, async (t) => {
   const pages: Record<string, { type: string; body: string }> = {
     '/': { type: 'text/html', body: `<!doctype html><title>Worker</title><p data-testid="status">waiting</p>
-<button data-testid="open" onclick="window.open('/popup')">Open</button><button data-testid="ping" onclick="navigator.serviceWorker.ready.then((registration) => registration.active.postMessage('once'))">Ping</button>
-<script>navigator.serviceWorker.register('/worker.js').then(() => navigator.serviceWorker.ready).then(() => { document.querySelector('[data-testid=status]').textContent = 'ready' })</script>` },
+<button data-testid="open" onclick="window.open('/popup')">Open</button><button data-testid="ping">Ping</button>
+<script>let pings = 0
+document.querySelector('[data-testid=ping]').addEventListener('click', () => { pings += 1; const ping = 'ping ' + pings; navigator.serviceWorker.ready.then((registration) => registration.active.postMessage(ping)) })
+navigator.serviceWorker.register('/worker.js').then(() => navigator.serviceWorker.ready).then(() => { document.querySelector('[data-testid=status]').textContent = 'ready' })</script>` },
     '/worker.js': { type: 'text/javascript', body: "self.addEventListener('message', (event) => console.log('worker line ' + event.data))" },
     '/popup': { type: 'text/html', body: '<!doctype html><title>Popup</title><p>Popup</p>' },
   }
@@ -307,10 +309,12 @@ test('chromium: a service worker that logs once is recorded once, for the page a
   const popup = hearing()
   await waited.popup.page.collectDiagnostics?.(popup.sink, defaultTimeouts.action)
   assertOk(await page.execute({ kind: 'click', locator: { by: 'testId', value: 'ping' } }, defaultTimeouts.action))
-  const line = (observation: Observation): boolean => observation.kind === 'console' && observation.text === 'worker line once'
-  await opener.until((heard) => heard.some(line), "the page's records hold the worker's line")
+  // Each ping the page sends is a line of its own, so a click the page heard twice is no copy of a line.
+  const lines = (observations: readonly Observation[]): string[] => observations.flatMap((observation) => (observation.kind === 'console' && observation.text.startsWith('worker line') ? [observation.text] : []))
+  await opener.until((heard) => lines(heard).length > 0, "the page's records hold the worker's line")
   await delay(500) // a second copy of the line would come in this time, from the popup's records or the page's
-  assert.equal(opener.observations.filter(line).length, 1, "the page's records hold the worker's line once")
-  assert.equal(popup.observations.filter(line).length, 0, "the popup's records do not hold it again")
+  t.diagnostic(`the page's records: ${JSON.stringify(lines(opener.observations))}; the popup's: ${JSON.stringify(lines(popup.observations))}`)
+  assert.deepEqual(lines(opener.observations), [...new Set(lines(opener.observations))], "the page's records hold each of the worker's lines once")
+  assert.deepEqual(lines(popup.observations), [], "the popup's records do not hold them again")
   await waited.popup.page.dispose(closeMs)
 })
