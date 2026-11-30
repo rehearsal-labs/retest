@@ -1,3 +1,4 @@
+import type { SessionCall } from '../../src/session/wire.ts'
 import assert from 'node:assert/strict'
 import { chmodSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -70,7 +71,8 @@ describe("where a project's holder listens", () => {
     writeFileSync(config, 'export default {}\n')
     chmodSync(place.folder, 0o777)
     const client = new SessionClient({ config, env: {}, place, start: async () => assert.fail('no holder starts in a folder that is not this user’s alone') })
-    for (const call of [{ call: 'list', args: {} }, { call: 'open', args: {} }, { call: 'run', args: { file: 'a.retest.ts' } }] as const) {
+    const calls: readonly SessionCall[] = [{ call: 'list', args: {} }, { call: 'open', args: {} }, { call: 'run', args: { file: 'a.retest.ts' } }]
+    for (const call of calls) {
       const answer = await client.call(call)
       assert.equal(answer.ok ? undefined : refusedAs(answer.failure), 'holder-folder', `${call.call} is refused before it connects`)
     }

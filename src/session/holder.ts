@@ -489,7 +489,7 @@ export class SessionHolder {
     const callerLeft = (): void => controller.abort(failure('interrupted', 'The command that asked for this run went away, so the run stopped.'))
     if (signal?.aborted === true) callerLeft()
     signal?.addEventListener('abort', callerLeft, { once: true })
-    const work = this.#runPlanned(planned, args)
+    const work = this.#runPlanned(planned, args, signal)
     this.#runningTest = { controller, done: work.then(() => undefined, () => undefined), test: args.line === undefined ? args.file : `${args.file}:${String(args.line)}` }
     try {
       return await work
@@ -499,7 +499,7 @@ export class SessionHolder {
     }
   }
 
-  async #runPlanned(planned: Extract<PlannedRun, { ok: true }>, args: RunArgs): Promise<CallAnswer> {
+  async #runPlanned(planned: Extract<PlannedRun, { ok: true }>, args: RunArgs, signal: AbortSignal | undefined): Promise<CallAnswer> {
     const traced = traceReporter(planned.shownFolder)
     const runTest = this.#options.dependencies.runTest ?? runWithRunner
     let kept: KeptRun
