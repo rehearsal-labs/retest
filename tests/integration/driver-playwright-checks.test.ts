@@ -292,9 +292,10 @@ for (const engine of engines) {
     assertPassed(finished, names.options)
 
     // C-050: value checks are the test's own, so the test passes with R2's warning, on every driver.
-    const values = ending(finished, names.values)
+    const values = testNamed(finished, names.values)
     assert.equal(values.status, 'passed', JSON.stringify(values))
-    assert.equal(values.class, 'no_assertions', JSON.stringify(values))
+    assert.equal(values.failure, undefined, JSON.stringify(values.failure))
+    assert.deepEqual([values.warning?.rule, values.warning?.reason], ['R2', 'page_not_checked'], JSON.stringify(values.warning))
     assertFailed(finished, names.valueFails, 'check_failed', /^Expected a number greater than 5, received 3\.$/)
 
     // What stays out is refused by name, on every driver.
