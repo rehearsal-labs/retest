@@ -4,25 +4,27 @@ import type { DragThrough } from '../../protocol/drag.ts'
 import type { Failure } from '../../protocol/failures.ts'
 import type { LocatorRecipe } from '../../protocol/locator.ts'
 import type { PageFacts } from '../../protocol/page-facts.ts'
-import type { Call } from './call.ts'
+import type { Call, CallLimits } from './call.ts'
+import type { Locator } from './library.ts'
 import type { Located } from './locators.ts'
 import type { PageSession } from './session.ts'
 import { defaultDragSteps, dragProblem } from '../../protocol/drag.ts'
 import { describeLocator } from '../../protocol/locator.ts'
 import { awaitReady, coveringOf, deliver, endWatch, nextPause, startWatch, thrownFailure } from './actions.ts'
-import { lastFailedCheck } from './actions-failures.ts'
 import { DeadlineReached } from './call.ts'
 import { readLook } from './finders.ts'
-import { callLog } from './input-state.ts'
 import { locate } from './locators.ts'
 
-// Drag and drop through Playwright's `dragTo`, on Chromium, Firefox and WebKit (C-027): the mouse pressed on the source,
-// moved through the steps to the target and released there, which drives a page that follows the mouse itself, and an
-// HTML drag the page begins (`draggable`, `dragstart`) is carried by the browser's drag events to the drop. Before the
-// press goes, both ends must match one element each and the target must stand uncovered, so a drag that cannot drop
-// sends nothing. Whether the page began an HTML drag is heard by a watch apart from the page's scripts, which stops
-// nothing. A drag whose time ran out after the press lets the button go, so the page takes input again. A test that
-// gives no steps gets five, as before; C-028 moves the default to Playwright's one in phase D.
+// Drag and drop on Chromium, Firefox and WebKit (C-027), as Retest's own steps with Playwright's mouse (decision D110):
+// Playwright's own wait puts the mouse over the source (`hover`), then the press, the moves through the steps to the
+// target's centre, one fresh read of the target, a last move onto its centre when the page moved it, and the release.
+// Playwright's `dragTo` reads the target once, before its moves, and would release where it stood. The moves drive a
+// page that follows the mouse itself, and an HTML drag the page begins (`draggable`, `dragstart`) is carried by the
+// browser's drag events to the drop, through Playwright's mouse as through `dragTo`. Before the press goes, both ends
+// must match one element each and the target must stand uncovered, so a drag that cannot drop sends nothing. Whether
+// the page began an HTML drag is heard by the guard, and by a watch apart from the page's scripts. A drag whose time ran
+// out after the press lets the button go, so the page takes input again. A test that gives no steps gets five, as
+// before; C-028 moves the default to Playwright's one in phase D.
 
 /** `dragTo`: the source dragged onto the centre of the target. */
 export async function dragTo(session: PageSession, command: Extract<BrowserCommand, { kind: 'dragTo' }>, call: Call): Promise<CommandResult> {
@@ -41,9 +43,17 @@ export async function dragTo(session: PageSession, command: Extract<BrowserComma
   if (!clear.ok) return clear
   const watch = await startWatch(from.locator, call)
   // The guard on input is armed for the source's press and for the release, or the HTML drop, on the target: one that
-  // would land on another element is stopped before the page hears it.
+  // would land on another element is stopped before the page hears it. A press another element took is tried again,
+  // from the hover on. A failure before the press is read from the hover's call log; after it, input may have gone.
   const guarded = { recipe: command.locator, locator: from.locator, action: 'drag', dropTarget: to.locator } as const
-  const sent = await deliver(session, call, guarded, 'dragTo', (limits) => from.locator.dragTo(to.locator, { ...limits, steps: command.steps ?? defaultDragSteps }))
+  const progress = { pressing: false }
+  const steps = command.steps ?? defaultDragSteps
+  const sent = await deliver(session, call, guarded, () => (progress.pressing ? undefined : 'hover'), async (limits) => {
+    progress.pressing = false
+    await from.locator.hover(limits)
+    progress.pressing = true
+    await carry(session, { from: from.locator, to: to.locator, steps, limits }, call)
+  })
   const heard = await endWatch(session, watch)
   // The guard hears a dragstart before the page's own listeners; the watch only after them, where the guard is not in place.
   const through: DragThrough = (sent.ok ? (sent.guard?.dragStarted ?? heard.dragStarted) : heard.dragStarted) ? 'drag-events' : 'mouse'
@@ -51,7 +61,7 @@ export async function dragTo(session: PageSession, command: Extract<BrowserComma
   if ('failure' in sent) return { ok: false, failure: await dropStopped(sent.failure, { action, target, to }) }
   const cancelled = call.inputSent && session.lost() === undefined ? await letGo(session, call, through) : false
   const error = sent.error
-  const after = call.inputSent ? await afterPress(session, error, { action, target, cancelled, through, to }) : undefined
+  const after = progress.pressing && call.inputSent ? await afterPress(session, { action, target, cancelled, through, to }) : undefined
   if (after !== undefined) return { ok: false, failure: after }
   const failure = await thrownFailure(session, call, error, action, from.locator, { role: 'source', named: source })
   return { ok: false, failure: call.inputSent ? { ...failure, details: { ...failure.details, through, inputSent: true } } : failure }
@@ -91,23 +101,50 @@ async function awaitBoth(session: PageSession, { from, to }: Ends, command: { re
   }
 }
 
-// The failure of a drag whose press went and whose drop did not: the target covered, or gone, when Retest was to drop.
-async function afterPress(session: PageSession, error: unknown, { action, target, cancelled, through, to }: { readonly action: string; readonly target: string; readonly cancelled: boolean; readonly through: DragThrough; readonly to: Extract<Located, { ok: true }> }): Promise<Failure | undefined> {
-  const lines = callLog(error)
-  const pressed = lines.lastIndexOf('move and down action done')
-  if (pressed < 0) return undefined
-  const rest = lines.slice(pressed + 1)
-  const letGoSaid = cancelled ? 'Retest cancelled the drag, so nothing was dropped.' : 'Retest released the mouse where the moves ended, and the page may have taken that as a drop.'
-  if (lastFailedCheck(rest) === 'hit-target') {
-    const covering = await coveringOf(to.locator)
-    if (covering !== null) {
-      return {
-        class: 'not_actionable',
-        message: `Could not ${action}: another element, ${covering}, covered the centre of ${target} when Retest was to drop. ${letGoSaid}`,
-        details: { element: 'target', check: 'hit-target', covering, through, inputSent: true },
-      }
-    }
+// The drag itself, once Playwright's wait put the mouse over the source: the press, the moves in `steps` positions along
+// a straight line to the target's centre, as Playwright's own mouse moves them, one fresh read of the target, a last
+// move onto its centre when it moved, and the release. One fresh read and no loop: a target that moves again after it
+// gets the release where it stood, which the guard stops (decision D110). Each step waits within the call's time, and
+// none goes once the time is up.
+async function carry(session: PageSession, { from, to, steps, limits }: { readonly from: Locator; readonly to: Locator; readonly steps: number; readonly limits: CallLimits }, call: Call): Promise<void> {
+  const mouse = session.page.mouse
+  // Where the hover left the mouse: the centre of the source, as Playwright aims a hover.
+  const start = await centreOf(from, call)
+  await step(call, () => mouse.down())
+  await call.within(to.scrollIntoViewIfNeeded({ ...limits, timeout: call.deadline.commandTimeoutMs }))
+  const aim = await centreOf(to, call)
+  if (aim === undefined) throw new Error('The drag target matched nothing once Retest pressed.')
+  const origin = start ?? aim
+  for (let index = 1; index <= steps; index += 1) await step(call, () => mouse.move(origin.x + ((aim.x - origin.x) * index) / steps, origin.y + ((aim.y - origin.y) * index) / steps))
+  const again = await centreOf(to, call)
+  if (again !== undefined && (Math.abs(again.x - aim.x) > 0.5 || Math.abs(again.y - aim.y) > 0.5)) await step(call, () => mouse.move(again.x, again.y))
+  await step(call, () => mouse.up())
+}
+
+// One input of the drag, within the call's time; none goes once the time is up.
+async function step(call: Call, input: () => Promise<void>): Promise<void> {
+  if (call.deadline.reached) throw new DeadlineReached('The time ran out while Retest dragged.')
+  await call.within(input())
+}
+
+// The centre of the one element a locator matches now, in the page's own coordinates, or undefined when it matches none
+// or several, or its box cannot be read within a moment. Nothing waits for the element to come.
+async function centreOf(locator: Locator, call: Call): Promise<{ readonly x: number; readonly y: number } | undefined> {
+  try {
+    if ((await call.within(locator.count())) !== 1) return undefined
+    const box = await call.within(locator.boundingBox({ timeout: Math.min(call.deadline.commandTimeoutMs, centreReadMs) }))
+    return box === null ? undefined : { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+  } catch (error) {
+    if (error instanceof DeadlineReached) throw error
+    return undefined
   }
+}
+
+const centreReadMs = 1000
+
+// The failure of a drag whose press went and whose drop did not, because the target left the page while Retest dragged.
+async function afterPress(session: PageSession, { action, target, cancelled, through, to }: { readonly action: string; readonly target: string; readonly cancelled: boolean; readonly through: DragThrough; readonly to: Extract<Located, { ok: true }> }): Promise<Failure | undefined> {
+  const letGoSaid = cancelled ? 'Retest cancelled the drag, so nothing was dropped.' : 'Retest released the mouse where the moves ended, and the page may have taken that as a drop.'
   if (session.lost() === undefined && (await targetGone(to))) {
     return {
       class: 'not_actionable',

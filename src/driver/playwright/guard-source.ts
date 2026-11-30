@@ -137,7 +137,7 @@ const guardSource = String.raw`function createGuard(P, reportName) {
   const clicking = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'auxclick', 'dblclick', 'contextmenu', 'pointermove', 'mousemove']
   const tapping = ['pointerdown', 'touchstart', 'pointerup', 'touchend', 'touchcancel', 'mousedown', 'mouseup', 'click', 'pointermove', 'mousemove']
   const hovering = ['pointermove', 'mousemove']
-  const dragging = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'dragstart', 'dragenter', 'dragover', 'drop']
+  const dragging = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'dragstart', 'dragenter', 'dragover', 'drop']
   const listened = ['change', 'dragstart', 'dragenter', 'dragover', 'drop', 'keydown', 'keypress', 'beforeinput', 'input', 'keyup', 'compositionstart', 'compositionupdate', 'compositionend', 'pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'auxclick', 'dblclick', 'contextmenu', 'touchstart', 'touchend', 'touchcancel', 'pointermove', 'mousemove']
   const fieldTypes = ['text', 'search', 'email', 'url', 'tel', 'password', 'number']
   const idOf = () => apply(P.slice, apply(P.numberToString, P.random(), [36]), [2])
@@ -362,6 +362,14 @@ const guardSource = String.raw`function createGuard(P, reportName) {
     if (armed.press === 'stopped') {
       stop(event)
       armed.stopped += 1
+      return
+    }
+    // The click a press and its release make goes with them: stopped after a release the guard stopped, let be otherwise.
+    if (type === 'click') {
+      if (armed.partial !== null) {
+        stop(event)
+        armed.stopped += 1
+      }
       return
     }
     // Only the release and the drop land somewhere; the mousedown that follows a pointerdown is the same press.

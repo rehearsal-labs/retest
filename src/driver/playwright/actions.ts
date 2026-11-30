@@ -6,8 +6,7 @@ import type { PageFacts } from '../../protocol/page-facts.ts'
 import type { Schema } from '../../protocol/schema.ts'
 import type { Check } from './actions-failures.ts'
 import type { ActionRead, ReadinessAsk } from './actions-world.ts'
-import type { Call, CallLimits } from './call.ts'
-import type { InputAction } from './input-state.ts'
+import type { Call, CallLimits, InputReadingOf } from './call.ts'
 import type { Locator } from './library.ts'
 import type { GuardRecord, GuardTarget } from './guard.ts'
 import type { Located } from './locators.ts'
@@ -252,7 +251,7 @@ export type Delivered<T> = { readonly ok: true; readonly value: T; readonly guar
  * starts is the command's. `action` is the Playwright action whose call log tells how far input got (R4); without one,
  * input handed over counts as unknown. The guard's record of what it stopped has no place on the step's record yet.
  */
-export async function deliver<T>(session: PageSession, call: Call, target: GuardTarget, action: InputAction | undefined, send: (limits: CallLimits) => Promise<T>): Promise<Delivered<T>> {
+export async function deliver<T>(session: PageSession, call: Call, target: GuardTarget, action: InputReadingOf | undefined, send: (limits: CallLimits) => Promise<T>): Promise<Delivered<T>> {
   const loss = watchLoss(session)
   try {
     const sent = await guardedInput(session, call, target, () => call.handOver((limits) => session.navigation.delivering(call.commandToken, () => loss.sending(send, limits)), action))
@@ -267,7 +266,7 @@ export async function deliver<T>(session: PageSession, call: Call, target: Guard
 /**
  * Hands input that goes through no guard to Playwright, as `deliver` does: files given to an input.
  */
-export async function deliverUnguarded<T>(session: PageSession, call: Call, action: InputAction | undefined, send: (limits: CallLimits) => Promise<T>): Promise<{ readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: unknown }> {
+export async function deliverUnguarded<T>(session: PageSession, call: Call, action: InputReadingOf | undefined, send: (limits: CallLimits) => Promise<T>): Promise<{ readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: unknown }> {
   const loss = watchLoss(session)
   try {
     return { ok: true, value: await call.handOver((limits) => session.navigation.delivering(call.commandToken, () => loss.sending(send, limits)), action) }

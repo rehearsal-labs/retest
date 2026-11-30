@@ -173,6 +173,17 @@ The actions lane's own rules, beside the conventions above:
   sends the real input (decision D47).
 - Firefox drops input that arrives while a page holds a synchronous request open, and Playwright reports the click as
   done (decision D49). No rule of Retest's notices it; an app that does this loses the click on Firefox.
+- A drag is Retest's own steps with Playwright's mouse, not Playwright's `dragTo` (decision D110): Playwright's `hover`
+  over the source, with its own wait, then the press, the moves to the target's centre, one fresh read of the target, a
+  last move onto its centre when the page moved it, and the release (`actions-drag.ts`). Playwright's `dragTo` reads the
+  target once, before its moves, and releases where it stood, so a sortable list that moves the slot aside as the drag
+  begins would get no drop. One fresh read and no loop: a target that moves again after it gets the release where it
+  stood, and the guard stops that release. An HTML drag goes through Playwright's own handling of the mouse, as it does
+  in `dragTo`.
+- On Chromium, Playwright hears that the page began an HTML drag through a `dragstart` listener of its own, and throws
+  the drag away when it hears none. A page whose own listener stops every `dragstart` first therefore gets no drop, and
+  the drag fails by name: the guard heard the drag begin, and no drag event reached the target (decision D111). Retest
+  0.5.2 carried such a drag to its drop.
 
 ### Network and records (lane B4)
 
