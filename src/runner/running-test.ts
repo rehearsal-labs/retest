@@ -514,10 +514,9 @@ export class RunningTest {
     } else if (this.#looking?.app === message.app) this.#looking = undefined
     if (message.location !== undefined) this.#lastLocation = message.location
     const deadline = this.#deadline
-    // A command's time is the parent's to keep, whatever the test process claims: the run's budget for its kind, cut
-    // by the call's own timeout and by what the test has left, never lengthened by either.
-    const own = message.callTimeoutMs === undefined ? [] : [message.callTimeoutMs]
-    const asked = smallestBudget(message.timeoutMs, this.#budgetOf(message.command), ...own)
+    // A command's time is the parent's to keep, whatever the test process claims: the time the call gave itself, longer
+    // or shorter than the run's budget for its kind (C-169), or else that budget; either is cut to what the test has left.
+    const asked = message.callTimeoutMs ?? smallestBudget(message.timeoutMs, this.#budgetOf(message.command))
     const testBound = deadline !== undefined && deadline.remainingMs <= asked
     const timeoutMs = deadline === undefined ? asked : smallestBudget(asked, deadline.remainingMs)
     this.#stepId = message.stepId

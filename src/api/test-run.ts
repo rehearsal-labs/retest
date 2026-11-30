@@ -116,6 +116,8 @@ type Ending = { kind: 'returned' } | { kind: 'threw'; error: unknown } | { kind:
 type HookKind = 'beforeEach' | 'afterEach'
 /** A command's budget, where the test sent it from, and the time the call gave itself, when it gave one. */
 type Sending = { readonly timeoutMs: number; readonly location: SourceLocation | undefined; readonly callTimeoutMs?: number }
+/** The times an app's page gives calls that name none: every call's, and the navigations' own. */
+type DefaultTimes = { readonly all?: number; readonly navigation?: number }
 
 // Commands that open a document, which the navigation budget times; the parent applies the same rule.
 const navigationKinds: ReadonlySet<string> = new Set(['goto', 'reload', 'goBack', 'goForward'])
@@ -148,6 +150,9 @@ export class TestRun {
   readonly #filesRequests = new Map<number, (answer: FilesAnswer) => void>()
   readonly #routeChanges = new Map<number, (answer: RouteReply) => void>()
   readonly #lanes = new CommandLanes()
+  // The time each app's page gives a call that names none, as `page.setDefaultTimeout()` and
+  // `page.setDefaultNavigationTimeout()` set it (C-169).
+  readonly #defaultTimes = new Map<string, DefaultTimes>()
   readonly #aborted = Promise.withResolvers<void>()
   // Work created since the last function the test ran returned; each function answers for its own.
   #tracked: Tracked[] = []
@@ -384,7 +389,7 @@ export class TestRun {
       if (acted === undefined) fail(answer.failure)
       else acted.then(() => fail(answer.failure), (error: unknown) => operation.reject(error))
     })
-    this.#sendWait(kind, id, { kind: 'wait' }, this.assertionBudget(timeoutMs ?? this.timeouts.action), sending)
+    this.#sendWait(kind, id, { kind: 'wait' }, this.assertionBudget(timeoutMs ?? this.defaultTime(app, 'action') ?? this.timeouts.action), sending)
     return operation
   }
 
@@ -541,9 +546,30 @@ export class TestRun {
   }
 
   /**
+   * Sets the time an app's page gives each call that names no `{ timeout }` of its own: every action, every wait for
+   * what the page opens and, unless a navigation time is set, every `goto`, `reload`, `goBack` and `goForward`; or,
+   * for `navigation`, those four alone. Longer or shorter than the config's budget, and always inside the test's time
+   * (C-169). The page checked `timeoutMs` is a whole number of milliseconds Retest takes.
+   */
+  setDefaultTime(app: string, kind: 'all' | 'navigation', timeoutMs: number): void {
+    const set = this.#defaultTimes.get(app) ?? {}
+    this.#defaultTimes.set(app, kind === 'all' ? { ...set, all: timeoutMs } : { ...set, navigation: timeoutMs })
+  }
+
+  /**
+   * The time a call on an app takes when it named none of its own: what the test set for the app's page, for a
+   * navigation its navigation time first, or undefined when the test set none and the config's budget applies.
+   */
+  defaultTime(app: string, kind: 'action' | 'navigation'): number | undefined {
+    const set = this.#defaultTimes.get(app)
+    if (set === undefined) return undefined
+    return kind === 'navigation' ? (set.navigation ?? set.all) : set.all
+  }
+
+  /**
    * Starts an action on an app at once. It fails straight away if anything else is running on that app. `options`
-   * are what the test passed the action, such as `{ timeout: 2000 }`, which may shorten its budget and never
-   * lengthen it.
+   * are what the test passed the action, such as `{ timeout: 2000 }`, which sets its time, longer or shorter than the
+   * config's budget, inside the test's time (C-169); without one, the page's default time does, when the test set one.
    */
   action(app: string, command: ActionCommand, location: SourceLocation | undefined, options?: unknown): Operation<void> {
     const work = { label: describeCommand(command), location }
@@ -559,9 +585,11 @@ export class TestRun {
       return operation
     }
     this.#lanes.startAction(app, work)
-    const budget = navigationKinds.has(command.kind) ? this.timeouts.navigation : this.timeouts.action
-    const own = read.timeoutMs === undefined ? {} : { callTimeoutMs: read.timeoutMs }
-    const timeoutMs = read.timeoutMs === undefined ? budget : smallestBudget(read.timeoutMs, budget)
+    const navigation = navigationKinds.has(command.kind)
+    const budget = navigation ? this.timeouts.navigation : this.timeouts.action
+    const asked = read.timeoutMs ?? this.defaultTime(app, navigation ? 'navigation' : 'action')
+    const own = asked === undefined ? {} : { callTimeoutMs: asked }
+    const timeoutMs = asked ?? budget
     void this.#send(app, command, { timeoutMs, location, ...own }).then((result) => {
       this.#lanes.endAction(app, work)
       if (result.ok) operation.resolve()

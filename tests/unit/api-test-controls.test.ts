@@ -111,14 +111,68 @@ describe('per-call timeouts', () => {
     )
   })
 
-  check('a longer timeout never lengthens the budget the run set', async () => {
+  // C-169: a call's own timeout sets its time, as Playwright's does; the parent still cuts it to what the test has left.
+  check('a longer timeout lengthens the time of that call past the budget the run set', async () => {
     const { runPage, messages } = inProcessRun('a.retest.ts', pageWithText('Saved'), { timeouts: { action: 500 } })
     const verdict = await runPage(async ({ page }) => {
       await page.getByTestId('save-task').click({ timeout: 60_000 })
       expect(1).toBe(1)
     })
     assert.equal(verdict.status, 'passed')
-    assert.deepEqual(commandsOf(messages).map(({ timeoutMs, callTimeoutMs }) => [timeoutMs, callTimeoutMs]), [[500, 60_000]])
+    assert.deepEqual(commandsOf(messages).map(({ timeoutMs, callTimeoutMs }) => [timeoutMs, callTimeoutMs]), [[60_000, 60_000]])
+  })
+
+  check("page.setDefaultTimeout() sets the time of every call on that page that names none, a navigation's included", async () => {
+    const { runPage, messages } = inProcessRun('a.retest.ts', pageWithText('Saved'), { timeouts: { action: 500, navigation: 1000 } })
+    const verdict = await runPage(async ({ page }) => {
+      page.setDefaultTimeout(3000)
+      await page.goto('/')
+      await page.getByTestId('save-task').click()
+      await page.getByTestId('save-task').click({ timeout: 200 })
+      expect(1).toBe(1)
+    })
+    assert.equal(verdict.status, 'passed', JSON.stringify(verdict.failure))
+    assert.deepEqual(
+      commandsOf(messages).map(({ command, timeoutMs, callTimeoutMs }) => [command.kind, timeoutMs, callTimeoutMs]),
+      [
+        ['goto', 3000, 3000],
+        ['click', 3000, 3000],
+        ['click', 200, 200],
+      ],
+    )
+  })
+
+  check('page.setDefaultNavigationTimeout() sets the time of goto, reload, goBack and goForward alone, ahead of setDefaultTimeout()', async () => {
+    const { runPage, messages } = inProcessRun('a.retest.ts', pageWithText('Saved'), { timeouts: { action: 500, navigation: 1000 } })
+    const verdict = await runPage(async ({ page }) => {
+      page.setDefaultNavigationTimeout(4000)
+      await page.goto('/')
+      await page.getByTestId('save-task').click()
+      page.setDefaultTimeout(250)
+      await page.reload()
+      await page.getByTestId('save-task').click()
+      expect(1).toBe(1)
+    })
+    assert.equal(verdict.status, 'passed', JSON.stringify(verdict.failure))
+    assert.deepEqual(
+      commandsOf(messages).map(({ command, timeoutMs, callTimeoutMs }) => [command.kind, timeoutMs, callTimeoutMs]),
+      [
+        ['goto', 4000, 4000],
+        ['click', 500, undefined],
+        ['reload', 4000, 4000],
+        ['click', 250, 250],
+      ],
+    )
+  })
+
+  check('a default time that is not a whole number of milliseconds fails the test as a usage failure', async () => {
+    const { runPage } = inProcessRun('a.retest.ts', pageWithText('Saved'))
+    const verdict = await runPage(async ({ page }) => {
+      page.setDefaultTimeout(0)
+    })
+    assert.equal(verdict.status, 'failed')
+    assert.equal(verdict.failure?.class, 'usage')
+    assert.equal(verdict.failure?.message, 'page.setDefaultTimeout() takes a whole number of milliseconds from 1 to 2147483647, received 0. Every call stays inside the test\'s time.')
   })
 
   check('an option the action does not take fails the test as a usage failure and sends nothing', async () => {

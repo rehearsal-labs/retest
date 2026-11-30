@@ -2,8 +2,9 @@ import { maxTimeout } from '../protocol/timeouts.ts'
 import { formatValue } from './format-value.ts'
 
 /**
- * Options an action or `goto` takes. `timeout` is the most milliseconds the call may take. It can only shorten the
- * action or navigation budget the config and the command line set: a longer one is cut to that budget.
+ * Options an action or `goto` takes. `timeout` is the most milliseconds the call may take. It sets that call's time,
+ * shorter or longer than the action or navigation budget the config and the command line set, and the call still ends
+ * when the test's own time does (C-169).
  */
 export type CallOptions = { readonly timeout?: number | undefined }
 

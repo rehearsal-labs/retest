@@ -163,7 +163,7 @@ test('with CI set, a run containing test.only fails before any test runs, naming
   assert.deepEqual(resultOf(allowed).narrowed?.kept, 2)
 })
 
-test('a per-call timeout shortens the action and navigation budgets for that call only, and its event records it', async (t) => {
+test('a per-call timeout sets the time of that call only, shorter or longer than the action and navigation budgets, and its event records it', async (t) => {
   const root = await project(t, {
     'tests/timeouts.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'
 
@@ -174,7 +174,7 @@ test('a click gives up at its own timeout', async ({ page }) => {
   })
 })
 
-test('a longer timeout keeps the budget', async ({ page }) => {
+test('a longer timeout lengthens the time of that call', async ({ page }) => {
   await page.goto('/')
   await page.getByLabel('Title').fill('Groceries', { timeout: 60000 })
   await page.getByRole('button', { name: 'Save' }).click()
@@ -214,10 +214,12 @@ test('goto gives up at its own timeout', async ({ page }) => {
   const firstGoto = eventsOf(run.events, 'action.completed').find((event) => event.testId === click.testId)
   assert.deepEqual([firstGoto?.command, firstGoto?.timeoutMs], ['goto', 4000])
 
-  const longer = testNamed(run, 'a longer timeout keeps the budget')
+  // C-169: a timeout longer than the action budget is the call's own, cut only to what the test has left.
+  const longer = testNamed(run, 'a longer timeout lengthens the time of that call')
   assert.equal(longer.status, 'passed')
   const fill = eventsOf(run.events, 'action.completed').find((event) => event.testId === longer.testId && event.command === 'fill')
-  assert.equal(fill?.timeoutMs, 2000, 'a timeout longer than the action budget is cut to it')
+  assert.equal(fill?.callTimeoutMs, 60000)
+  assert.ok(fill?.timeoutMs !== undefined && fill.timeoutMs > 2000 && fill.timeoutMs <= 60000, `the fill was given ${fill?.timeoutMs} ms, more than the 2000 ms action budget`)
   const plain = eventsOf(run.events, 'action.completed').find((event) => event.testId === longer.testId && event.command === 'click')
   assert.equal(plain?.timeoutMs, undefined, 'a call that sets no timeout records none')
 
@@ -228,4 +230,40 @@ test('goto gives up at its own timeout', async ({ page }) => {
   const failedGoto = eventsOf(run.events, 'action.failed').find((event) => event.testId === hang.testId)
   assert.deepEqual([failedGoto?.command, failedGoto?.timeoutMs], ['goto', 400])
   assert.ok(failedGoto !== undefined && failedGoto.durationMs < 3000, `goto gave up after ${failedGoto?.durationMs} ms, before the 5000 ms navigation budget`)
+})
+
+// C-169: Playwright's two page setters, held by Retest's own parent to the test's time.
+test('page.setDefaultTimeout() and setDefaultNavigationTimeout() set the time of later calls on that page, and the events record it', async (t) => {
+  const root = await project(t, {
+    'tests/defaults.retest.ts': `import { test } from '@rehearsal-labs/retest'
+
+test('a click gives up at the page default', async ({ page }) => {
+  await page.goto('/')
+  page.setDefaultTimeout(300)
+  await page.getByRole('button', { name: 'Publish' }).click()
+})
+
+test('goto gives up at the page navigation default', async ({ page }) => {
+  page.setDefaultTimeout(300)
+  page.setDefaultNavigationTimeout(400)
+  await page.goto('/hang')
+})
+`,
+  })
+  const run = await runProject(t, root, { env: notCi, timeouts: budgets({ action: 2000, navigation: 5000 }) })
+  assert.equal(run.exit.code, 1, run.stderr)
+
+  const click = testNamed(run, 'a click gives up at the page default')
+  assert.equal(click.status, 'failed')
+  const failedClick = eventsOf(run.events, 'action.failed').find((event) => event.testId === click.testId)
+  assert.deepEqual([failedClick?.command, failedClick?.timeoutMs, failedClick?.callTimeoutMs], ['click', 300, 300])
+  assert.ok(failedClick !== undefined && failedClick.durationMs < 1500, `the click gave up after ${failedClick?.durationMs} ms, before the 2000 ms action budget`)
+  const firstGoto = eventsOf(run.events, 'action.completed').find((event) => event.testId === click.testId)
+  assert.deepEqual([firstGoto?.command, firstGoto?.timeoutMs], ['goto', undefined], 'a call before the setter keeps the budget')
+
+  const hang = testNamed(run, 'goto gives up at the page navigation default')
+  assert.equal(hang.status, 'failed')
+  assert.equal(hang.failure?.class, 'timeout')
+  const failedGoto = eventsOf(run.events, 'action.failed').find((event) => event.testId === hang.testId)
+  assert.deepEqual([failedGoto?.command, failedGoto?.timeoutMs, failedGoto?.callTimeoutMs], ['goto', 400, 400])
 })
