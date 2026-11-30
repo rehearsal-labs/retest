@@ -283,6 +283,8 @@ export class RunningTest {
   #looking: CommandMessage | undefined
   /** Where in the test the last command the parent accepted was sent from. */
   #lastLocation: SourceLocation | undefined
+  /** Where in the test the last action the parent accepted was sent from: what a page opened after it is placed at. */
+  #lastAction: SourceLocation | undefined
   /** The look the browser was lost during, or between whose looks it was lost, until its check is recorded. */
   #lostLook: LostLook | undefined
   /** Settles once the check that was looking when the browser was lost has reported, or the test is over. */
@@ -515,6 +517,7 @@ export class RunningTest {
       if (message.command.check === true) this.#looking = message
     } else if (this.#looking?.app === message.app) this.#looking = undefined
     if (message.location !== undefined) this.#lastLocation = message.location
+    if (message.location !== undefined && !isLook(message.command)) this.#lastAction = message.location
     const deadline = this.#deadline
     // A command's time is the parent's to keep, whatever the test process claims: the time the call gave itself, longer
     // or shorter than the run's budget for its kind (C-169), or else that budget; either is cut to what the test has left.
@@ -1186,7 +1189,7 @@ export class RunningTest {
       const pages = [...this.#options.pages, ...this.#popupPages]
       const timeoutMs = Math.max(1, Math.min(unaskedAskMs, this.#deadline?.remainingMs ?? unaskedAskMs))
       const advice = this.#options.playwright === true ? playwrightPickerAdvice : testPickerAdvice
-      for (const found of await askUnasked(pages, { several: pages.length > 1, location: this.#lastLocation, timeoutMs })) {
+      for (const found of await askUnasked(pages, { several: pages.length > 1, location: this.#lastAction, timeoutMs })) {
         if (this.#revocation === undefined && this.#report === undefined) this.#observed.push({ ...found, message: `${found.message} ${advice}` })
       }
     }

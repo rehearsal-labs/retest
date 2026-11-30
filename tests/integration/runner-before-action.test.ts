@@ -1,0 +1,165 @@
+import type { FinishedRun } from './cli-harness.ts'
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { EDIT_HEADING } from '../../fixtures/task-app/leaving-page.ts'
+import { openApp, servePages } from './browser-harness.ts'
+import { configSource, hostScript, runHost, runProject, testNamed, writeProject } from './cli-harness.ts'
+import { drivenByPlaywright, engineUnderTest } from './engines.ts'
+
+// Lane C2: the rules the runner judges before and after an action, through whole runs on the engine under test. On the
+// Playwright driver the runner looks before every action and words each refusal, with the rule's id in its details; on
+// Retest's own drivers, which still look for themselves, the same cases hold with their own words. Each case is named
+// for the rule it proves, so the gate of phase C can list it by browser. The Firefox and WebKit files run this suite on
+// those engines.
+
+const engine = engineUnderTest()
+const playwright = drivenByPlaywright()
+
+const names = {
+  several: 'one match: an action whose locator matches several elements is refused, and the page hears no click',
+  hidden: 'R7: a key on a hidden element is refused, and the page hears no key',
+  disabled: 'R7: a key on a disabled element is refused, and the page hears no key',
+  picker: 'R8: a file picker the page opens on a timer after the last click fails the test',
+  row: 'a table row is found by its name where the driver names rows',
+} as const
+
+const page = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Rules</title><link rel="icon" href="data:,"></head>
+<body>
+<button type="button" class="save">Save</button>
+<button type="button" class="save">Save</button>
+<input aria-label="Hidden" data-testid="hidden" style="visibility: hidden">
+<input aria-label="Disabled" data-testid="disabled" disabled>
+<input type="file" data-testid="upload" style="display: none">
+<button type="button" data-testid="late-picker">Open the picker later</button>
+<p data-testid="late-status"></p>
+<table><tbody><tr><td>Grace Hopper</td><td>1906</td></tr><tr><td>Ada Lovelace</td><td>1815</td></tr></tbody></table>
+<script>
+const byTestId = (id) => document.querySelector('[data-testid="' + id + '"]')
+for (const button of document.querySelectorAll('.save')) button.addEventListener('click', () => fetch('/clicked', { method: 'POST' }))
+addEventListener('keydown', () => fetch('/key', { method: 'POST' }), true)
+byTestId('late-picker').addEventListener('click', () => setTimeout(() => {
+  byTestId('upload').click()
+  setTimeout(() => { byTestId('late-status').textContent = 'Picker opened' }, 200)
+}, 300))
+</script>
+</body>
+</html>`
+
+const tests = `import { expect, test } from '@rehearsal-labs/retest'
+
+test(${JSON.stringify(names.several)}, async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Save' }).click()
+})
+
+test(${JSON.stringify(names.hidden)}, async ({ page }) => {
+  await page.goto('/')
+  await page.getByTestId('hidden').press('Enter', { timeout: 500 }) // the key is refused; a short time keeps the run quick
+})
+
+test(${JSON.stringify(names.disabled)}, async ({ page }) => {
+  await page.goto('/')
+  await page.getByTestId('disabled').press('Enter', { timeout: 500 }) // the key is refused; a short time keeps the run quick
+})
+
+test(${JSON.stringify(names.picker)}, async ({ page }) => {
+  await page.goto('/')
+  await page.getByTestId('late-picker').click()
+  await expect(page.getByTestId('late-status')).toHaveText('Picker opened')
+})
+
+test(${JSON.stringify(names.row)}, async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByRole('row', { name: 'Grace Hopper 1906' })).toBeVisible()
+})
+`
+
+function failureOf(run: FinishedRun, name: string): { readonly class: string; readonly message: string; readonly details: Readonly<Record<string, unknown>> } {
+  const found = testNamed(run, name)
+  assert.equal(found.status, 'failed', `${name} ${found.status}`)
+  const failure = found.failure
+  assert.ok(failure !== undefined, `${name} has a failure`)
+  return { class: failure.class, message: failure.message, details: failure.details ?? {} }
+}
+
+test(`the rules before and after an action hold through a whole run on ${engine.label}`, async (t) => {
+  const site = await servePages(t, { '/': page })
+  const root = await writeProject(t, {
+    'retest.config.ts': configSource(`{ apps: { web: ${engine.target(`baseUrl: ${JSON.stringify(site.url)}`)} } }`),
+    'tests/rules.retest.ts': tests,
+  })
+  const run = await runProject(t, root, { env: engine.environment })
+  assert.equal(run.exit.code, 1, run.stderr)
+
+  await t.test(names.several, () => {
+    const refused = failureOf(run, names.several)
+    assert.equal(refused.class, 'ambiguous')
+    assert.equal(refused.details['count'], 2)
+    if (playwright) assert.equal(refused.message, "Could not click getByRole('button', { name: 'Save' }): it matches 2 elements, and a locator must match exactly one. Retest did not click any of them.")
+    assert.equal(site.posts('/clicked'), 0, 'no click reached the page')
+  })
+
+  for (const [name, check, reason] of [
+    [names.hidden, 'visible', 'it is not visible'],
+    [names.disabled, 'enabled', 'it is disabled'],
+  ] as const) {
+    await t.test(name, () => {
+      const refused = failureOf(run, name)
+      assert.equal(refused.class, 'not_actionable')
+      assert.equal(refused.details['check'], check)
+      // The runner words R7's refusal on the Playwright driver and names the rule; Retest's own drivers word their own.
+      if (playwright) {
+        assert.equal(refused.message, `Could not press Enter on getByTestId('${check === 'visible' ? 'hidden' : 'disabled'}') within 500 ms: ${reason}.`)
+        assert.equal(refused.details['rule'], 'R7')
+      }
+    })
+  }
+  await t.test('R7: neither refused key reached the page', () => assert.equal(site.posts('/key'), 0))
+
+  await t.test(names.picker, () => {
+    const refused = failureOf(run, names.picker)
+    assert.equal(refused.class, 'not_actionable')
+    assert.deepEqual([refused.details['rule'], refused.details['picker'], refused.details['pickers']], ['R8', 'file', 1])
+    assert.equal(
+      refused.message,
+      "The page opened a file picker after the test's last action, and nothing was waiting for one. Retest closed the picker. To give a picker files, wrap the action that opens it in page.fileChooser(), or call setInputFiles() on the file input.",
+    )
+    assert.equal(testNamed(run, names.picker).failure?.location?.line, 20, "placed at the test's last action")
+  })
+
+  await t.test(names.row, () => {
+    // Playwright's role finder names a row from its cells (lane B1), so the runner no longer refuses it there. Retest's
+    // own drivers still refuse it, since their accessibility trees give a row no name.
+    if (playwright) return assert.equal(testNamed(run, names.row).status, 'passed')
+    assert.equal(failureOf(run, names.row).class, 'unsupported')
+  })
+})
+
+// C-054 and D97: a host check right after a click that posts a form reads the page the server answers, never the form
+// it is leaving. The save answers after 600 ms with an error page that does not show the edit page's heading, so a check
+// for that heading passes only on the page being left.
+test(`a host check right after a click that posts a form reads the page the server answers, on ${engine.label}`, async (t) => {
+  const app = await openApp(t)
+  const file = 'tests/leaving.retest.ts'
+  const source = `import { test } from '@rehearsal-labs/retest'
+
+test('saves the form', async ({ page }) => {
+  await page.goto('/leaving/edit')
+  await page.getByTestId('save').click()
+})
+`
+  const script = hostScript({
+    config: `{ apps: { web: ${engine.target(`baseUrl: ${JSON.stringify(app.url)}`)} } }`,
+    files: [file],
+    options: `hostChecks: { '${file} > saves the form': [{ kind: 'text', text: ${JSON.stringify(EDIT_HEADING)} }] },`,
+  })
+  const root = await writeProject(t, { 'package.json': '{ "type": "module" }\n', 'host.ts': script, [file]: source })
+  const run = await runHost(t, { cwd: root, command: [process.execPath, '--conditions=retest-source', 'host.ts'], env: engine.environment })
+  const saved = testNamed(run, 'saves the form')
+  assert.equal(saved.status, 'failed', 'the host check read the page the server answered')
+  assert.deepEqual((saved.hostChecks ?? []).map((entry) => entry.status), ['failed'])
+  assert.equal(saved.failure?.class, 'host_check_failed')
+  assert.match(saved.failure?.message ?? '', /the page does not show "Editing: Release checklist"/)
+})

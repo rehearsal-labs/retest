@@ -13,11 +13,11 @@ export const unaskedAskMs = 1000
 /**
  * Asks each page once what it opened that nobody waited for since the last action took it, within `timeoutMs`, and
  * gives the failure for each page that opened a file picker: R8's refusal, in the runner's words, placed at `location`,
- * the test's last command. A page that cannot say, or does not answer in time, gives none.
+ * the test's last action. A page that cannot say, or does not answer in time, gives none.
  *
  * @example const failures = await askUnasked([['web', page]], { several: false, location, timeoutMs: 1000 })
  */
-export async function askUnasked(pages: Iterable<readonly [string, OwnedPage]>, { several, location, timeoutMs }: { readonly several: boolean; readonly location: SourceLocation | undefined; readonly timeoutMs: number }): Promise<Failure[]> {
+export async function askUnasked(pages: Iterable<readonly [string, Pick<OwnedPage, 'files'>]>, { several, location, timeoutMs }: { readonly several: boolean; readonly location: SourceLocation | undefined; readonly timeoutMs: number }): Promise<Failure[]> {
   const asked = [...pages].map(async ([app, page]): Promise<Failure | undefined> => {
     const unasked = page.files?.unasked
     if (unasked === undefined) return undefined
