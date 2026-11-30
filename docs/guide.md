@@ -232,7 +232,7 @@ The type check helps TypeScript callers only. Retest checks the same things agai
 | `timeouts` | Budgets that replace the defaults. `--timeouts` replaces these in turn |
 | `evaluation` | The AI judges, the default judge, their time and limits; see [AI checks](#ai-checks) |
 | `diagnostics` | Console and network capture, its strict and required policies and its limits; see [Console and network diagnostics](#console-and-network-diagnostics) |
-| `failOnWarnings` | `true` makes a run exit 2 when a test passed with a warning. `--fail-on-warnings` does the same; see [Passes, failures and warnings](#passes-failures-and-warnings) |
+| `failOnWarnings` | `true` makes a run exit 2 when a test passed with a rule's warning. `--fail-on-warnings` does the same; see [Passes, failures and warnings](#passes-failures-and-warnings) |
 
 Names of apps, targets, secrets, inboxes, tags, states and locks hold letters, digits, `_` and `-`, and start with a letter. A tag cannot be `and`, `or` or `not`. `executablePath`, `appPath` and `start.cwd` are relative to the config's folder. `baseUrl` and `start.ready` are http or https addresses. A key set to `undefined` counts as absent. An unknown key is an error.
 
@@ -1475,11 +1475,27 @@ Add an expect() on the page for what the person should see at the end.
 
 Retest decides this from what its own process wrote down. It never takes the test file's word that a test passed, or how many checks it made.
 
-The human report prints the warning under the test, and again in one block at the end, and counts warned tests apart, as in `Tests  3 passed · 1 passed with a warning`. The agent report, `inspect` and the HTML report show it too. In `result.json` and in the `test.finished` event, the test keeps the status `passed`, and its `failure` holds the warning: the class `no_assertions`, the three lines as its message, and `details.rule` set to `R2`. A passed test's `failure` is always a warning, and `testWarning(test)` from `@rehearsal-labs/retest/protocol` reads it.
+In `result.json` and in the `test.finished` event, the test keeps the status `passed` and has no `failure`. Its `warning` says why Retest does not accept it as proof: the rule, the reason as a word a program reads (`no_checks` or `page_not_checked`), the three lines the reports print, and the test's place.
 
-A run with warnings and no failure passes, with exit code 0. To stop such a run, pass `--fail-on-warnings`, or set `failOnWarnings: true` in the config or in `runFiles`. The run then exits 2 with a failure of its own, `no_assertions` with `details.rule` set to `R2`, and every test keeps its status.
+```json
+{
+  "name": "saves without checking the result",
+  "status": "passed",
+  "assertionCount": 0,
+  "warning": {
+    "rule": "R2",
+    "reason": "no_checks",
+    "message": "Warning: R2 must-check\nThere are no checks in this test.\nAdd an expect() on the page for what the person should see at the end.",
+    "location": { "file": "tests/save.retest.ts", "line": 3, "column": 1 }
+  }
+}
+```
 
-An advisory AI check that did not pass prints a warning of its own under its test. It changes nothing else, and `--fail-on-warnings` does not count it.
+`rule` and `reason` are words, not a fixed list, so a reader of today also reads a later kind of warning. A later kind may add `details`, as a failure's are. `testWarning(test)` and `isWarned(test)` from `@rehearsal-labs/retest/protocol` read it.
+
+An advisory [AI check](#ai-checks) that did not pass is a warning too, kept in its own record. The reports show both kinds in one place under the test, the rule's first, and count a test with either as passed with a warning. The human report prints them under the test and again in one block at the end, as in `Tests  3 passed · 1 passed with a warning`, and says which of those tests Retest does not accept as proof: those with a rule's warning. The agent report, `inspect` and the HTML report show them too.
+
+A run with warnings and no failure passes, with exit code 0. To stop a run in which a test passed with a rule's warning, pass `--fail-on-warnings`, or set `failOnWarnings: true` in the config or in `runFiles`. The run then exits 2 with a failure of its own, `no_assertions` with `details.rule` naming the rules, such as `R2`, and every test keeps its status. An advisory AI check's warning stays advisory: it never stops a run.
 
 ### TypeScript and imports
 
@@ -1595,6 +1611,7 @@ Once a required check has not passed, a failure comes first, then an undecided c
 - A required check that does not pass throws, as a failed `expect` does. Catching the error changes nothing: Retest's process recorded the verdict and fails the test whatever the test does with the promise.
 - An earlier failure stays the test's failure. A later passing check clears nothing.
 - An AI check never looks at the page for the test. A test whose only checks are AI checks, advisory or required, passes with the warning that nothing checked the page; see [Passes, failures and warnings](#passes-failures-and-warnings).
+- An advisory check that did not pass makes its test pass with a warning in the reports, beside any rule's warning, and never stops a run.
 - A check still running when its test ends, or when the run stops, ends `cancelled`. Retest stops waiting at once, aborts the request's signal and never reads an answer that comes later. A check stopped before it is sent spends no call. Stopping cannot prove the provider stopped working on a request already sent.
 
 ### What the judge receives
@@ -1948,7 +1965,7 @@ A test declared with `test.skip` counts as chosen but does not run. A run whose 
 - `--browsers <n>` sets how many browsers a target's tests are spread over, each worker keeping to one. The default is one browser for each worker that has a file to run. A target that runs a share of the run's tests, as each target of a matrix does, gets that share of the browsers, at least one, and never more than the files that use it. One browser serves all its pages from a single process, which two workers already saturate; the human report says how many a target has, as in `started web=chromium  Chrome 154 · 3 browsers`, each further browser is a `browser.started` event with its `instance`, and its log is `logs/browser-…-2.log` and so on.
 - `--allow-only` runs the tests marked only when `CI` is set, which otherwise refuses them.
 - `--update-screenshots` writes every [screenshot baseline](#screenshots) the run's checks compare against, from the picture each settled on, and passes those checks. The reports say how many baselines it wrote.
-- `--fail-on-warnings` makes the run exit 2 when a test passed with a warning, such as a test that checked nothing on the page. Without it, such a run exits 0 and prints the warnings. See [Passes, failures and warnings](#passes-failures-and-warnings).
+- `--fail-on-warnings` makes the run exit 2 when a test passed with a rule's warning, such as a test that checked nothing on the page. Without it, such a run exits 0 and prints the warnings. See [Passes, failures and warnings](#passes-failures-and-warnings).
 - `--headed` shows every browser window. On the Playwright driver Retest's suite runs one shown test on each engine, on Linux, macOS and Windows. On Linux a shown browser needs a display: run Retest under `xvfb-run`, or set `DISPLAY` to one.
 - `--agent` and `--no-agent`. Retest prints the short agent report when `CLAUDECODE`, `CODEX_THREAD_ID`, `CODEX_SANDBOX`, `CURSOR_AGENT`, `GEMINI_CLI`, `AGENT` or `AI_AGENT` is set, unless you pick `--reporter` or `--no-agent`.
 
@@ -2341,7 +2358,7 @@ Native secret entry keeps pixels by default: secure fields rely on the platform'
 A program can run tests itself, with no command line. This guide calls such a program a host. A host runs Retest on its own machines, often for apps it did not write. The root export stays the authoring API, and a host uses two subpaths:
 
 - `@rehearsal-labs/retest/runner` exports `runFiles`, `runLine`, `collectFiles`, `validateConfig`, `resolveSecrets`, `readRunFolder`, `defaultTimeouts`, `mergeTimeouts`, `RunFolderError`, `RunFolderReadError` and `LaunchError`, and the types a caller needs: `RunOptions`, `StopReason`, `HostCheck`, `RunFolder`, `CollectOptions`, `CollectResult`, `LoadedConfig`, `ResolvedSecret`, `ResolvedSecrets`, `Reporter`, `ChildOutput`, `LaunchBrowser` and the browser contract a custom launcher implements, `PageNavigation` included. It also exports the session contract's types, which a driver implements. A `WebRuntime` names what it runs on in `identity`, and a `WebSession` answers `dispatch(command, timeoutMs, signal?, token?)` with the result `execute` gives and how far the command's input got: `not_sent`, `sent` or `unknown`. A launcher a host passes still returns an `OwnedBrowser`, and a run does not record how far an input got yet. `SessionBudget` counts browser sessions across runs, and `HostPreparation`, `PreparationAnswer`, `PreparationContext`, `CleanupContext`, `SessionOptions` and `Requirement` type the options below. `LoadedInbox`, `InboxSource`, `InboxReader`, `InboxMessage`, `InboxMessageLink` and `InboxContext` type an inbox a host reads for a run. `KeepPages`, `KeepingRunOptions`, `KeptRun`, `HeldPage`, `HeldRoute`, `HeldBrowser`, `LinePage`, `LineOptions`, `LineAnswer`, `LineStep`, `LineLook` and `Redactor` type a page a run keeps open and the lines run on it.
-- `@rehearsal-labs/retest/protocol` exports the event, result, command and failure types, their schemas, `parse`, `testId` and `testTitle`, `defaultTimeouts` and `mergeTimeouts`, `eventSchemaUrl` and `resultSchemaUrl`, the file URLs of the JSON Schema files, and `eventsFile`, `resultFile` and `logsFolder`, the names of a run folder's files, `formatSessionId`, which writes a session's id, and `testWarning` and `mustCheckRule`, which read a test's warning and name its rule. `PageFacts`, `NavigationCause`, `OptionChoiceRecord` and `EvidenceReference` are among its types, and so are `ExecutionRecord`, `PreparationRecord`, `CleanupRecord` and `Ending`, with their schemas.
+- `@rehearsal-labs/retest/protocol` exports the event, result, command and failure types, their schemas, `parse`, `testId` and `testTitle`, `defaultTimeouts` and `mergeTimeouts`, `eventSchemaUrl` and `resultSchemaUrl`, the file URLs of the JSON Schema files, and `eventsFile`, `resultFile` and `logsFolder`, the names of a run folder's files, `formatSessionId`, which writes a session's id, `testWarning`, `isWarned`, `mustCheckRule` and `testWarningSchema`, which read a test's warning, name its rule and check its shape, and the type `TestWarning`. `PageFacts`, `NavigationCause`, `OptionChoiceRecord` and `EvidenceReference` are among its types, and so are `ExecutionRecord`, `PreparationRecord`, `CleanupRecord` and `Ending`, with their schemas.
 
 The root export adds `OptionChoice`, `ScrollDelta` and `SecretContext` for code that passes options, distances or a secret's context on, and `InboxContext` and `InboxMessage` for code that reads a mailbox.
 
@@ -2709,7 +2726,7 @@ The first two commands run from this repository. The app refuses every request w
 
 - 0: every selected test passed and cleaned up. Tests declared with `test.skip` do not count against it, and a run narrowed by `test.only` says so beside its exit code. A test that passed with a warning counts as passed, and the reports print the warning.
 - 1: tests ran and at least one failed its checks, a host check, a required AI check or a strict diagnostics policy included, even if others hit problems.
-- 2: nothing trustworthy came out, or a test could not be checked. This covers a required AI check that was inconclusive or could not run, a required diagnostics capture that was not complete, usage errors, an invalid config, a missing secret, missing files, collection and setup failures, a lost browser, tests that did not run, cleanup failures, results that could not be written, a selection that kept nothing or only skipped tests, a check a host required of a skipped test, `test.only` when `CI` is set without `--allow-only`, and a test that passed with a warning in a run with `--fail-on-warnings`.
+- 2: nothing trustworthy came out, or a test could not be checked. This covers a required AI check that was inconclusive or could not run, a required diagnostics capture that was not complete, usage errors, an invalid config, a missing secret, missing files, collection and setup failures, a lost browser, tests that did not run, cleanup failures, results that could not be written, a selection that kept nothing or only skipped tests, a check a host required of a skipped test, `test.only` when `CI` is set without `--allow-only`, and a test that passed with a rule's warning in a run with `--fail-on-warnings`.
 - 130: interrupted with Ctrl+C, or stopped by a program with a `Failure` as the reason.
 - 143: stopped by SIGTERM, as a CI runner does on cancel.
 
