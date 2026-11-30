@@ -250,7 +250,7 @@ test('goto gives up at the page navigation default', async ({ page }) => {
 })
 `,
   })
-  const run = await runProject(t, root, { env: notCi, timeouts: budgets({ action: 2000, navigation: 5000 }) })
+  const run = await runProject(t, root, { env: notCi, timeouts: budgets({ action: 2000, navigation: 5000 }) }) // shorter than a user's, so the page's own default is seen to win against it
   assert.equal(run.exit.code, 1, run.stderr)
 
   const click = testNamed(run, 'a click gives up at the page default')
