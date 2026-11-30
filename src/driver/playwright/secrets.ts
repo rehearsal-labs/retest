@@ -11,11 +11,13 @@ import { originAndPath } from '../../browser/page-url.ts'
 import { describeLocator } from '../../protocol/locator.ts'
 import { reachAdviceFor, unreachedFailure, unreachedReasons } from '../../protocol/real-input.ts'
 import { ruleRefusal } from '../../protocol/rules.ts'
+import { codePlaceholderName } from '../../protocol/inbox.ts'
 import { madeUpReaderCheck, secretPlaceholder, type MadeUpReaderKind } from '../../protocol/secret.ts'
 import { stillOneMatch } from './actions.ts'
 import { DeadlineReached } from './call.ts'
 import { armingFailure, runGuarded } from './guard.ts'
 import { locate } from './locators.ts'
+import { documentsOf } from './network-documents.ts'
 import { foundField, readFields } from './pictures-fields.ts'
 
 // Lane B6, secrets (R1): a fill that carries a secret, or that is bound to the origins it may be typed on. The runner
@@ -74,19 +76,40 @@ export async function fillSecret(session: PageSession, command: ResolvedFill, ca
     const madeUp = await madeUpRefusal(session, command, located.locator, call)
     if (madeUp !== undefined) return { ok: false, failure: madeUp }
     const typed = await runGuarded(session, call, armingOf(command, located.locator), async () => {
+      const frame = await fieldFrame(session, command.locator, located.locator, call)
+      // Lane D7, D150: from this moment no route serves a made-up document of the field's site to this page's group of
+      // windows, and the made-up check is asked again, at the moment of typing, as the origin check is.
+      const withdraw = await documentsOf(session.context, session.onListenerError).secretTyped(session.page, frame, command.secret ?? codePlaceholderName)
+      const late = await madeUpRefusal(session, command, located.locator, call)
+      if (late !== undefined) {
+        withdraw()
+        throw new RefusedAtTyping(late)
+      }
       // Lane D7 (C-063): the field the guard armed is read for the pixel policy just before the first key, and from the
       // last key on, read again and again while the policy asks.
-      const watched = await foundField(session, { locator: located.locator, frame: () => fieldFrame(session, command.locator, located.locator, call) }, call)
+      const watched = await foundField(session, { locator: located.locator, frame: async () => frame }, call)
       try {
         return await call.handOver(() => session.navigation.delivering(call.commandToken, () => call.within(session.page.keyboard.insertText(command.value))))
       } finally {
         if (watched !== undefined) readFields(session, watched)
       }
+    }).catch((error: unknown) => {
+      if (error instanceof RefusedAtTyping) return { ok: false as const, failure: error.failure }
+      throw error
     })
     if (typed.ok) return { ok: true, kind: 'fill', page: typed.page ?? found.page }
     // A field the page removed between the look and the arming is looked for again while time is left.
     if (typed.failure.details?.['guard'] !== 'unreached' || call.deadline.reached) return typed
     await call.pause(Math.min(firstPauseMs * 2 ** attempt, longestPauseMs))
+  }
+}
+
+// A made-up document that could read the field, found by the check asked again at the moment of typing (D150).
+class RefusedAtTyping extends Error {
+  readonly failure: Failure
+  constructor(failure: Failure) {
+    super(failure.message)
+    this.failure = failure
   }
 }
 
@@ -145,6 +168,7 @@ async function fieldFrame(session: PageSession, recipe: LocatorRecipe, field: Lo
 function readerKind(reader: MadeUpReader): MadeUpReaderKind {
   if (reader.untold === 'served-before') return 'served-before'
   if (reader.untold === 'unanswered') return 'untold'
+  if (reader.untold === 'service-worker' || reader.untold === 'created') return reader.untold
   const kinds = { field: 'field', frame: 'frame', opener: 'opener', opened: 'popup', related: 'by-name' } as const
   return kinds[reader.whose]
 }
