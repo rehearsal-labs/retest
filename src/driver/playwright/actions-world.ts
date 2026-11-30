@@ -144,12 +144,13 @@ const engineSource = String.raw`(() => {
     }
     return { ok: true, point, scale: visualViewport.scale }
   }
-  const fitFill = (control, multiline) => {
+  const fitFill = (control) => {
     if (named(control, 'textarea')) return { status: 'ok' }
     if (named(control, 'input')) {
-      if (scriptedTypes.includes(control.type)) return { status: 'unsupported', reason: 'scripted', element: describeField(control) }
+      // Lane D3 (C-014): a date, time, range or colour field is set by script (actions-script.ts), and a line break in a
+      // one-line field goes in as the browser takes it, as Playwright's fill puts it in.
+      if (scriptedTypes.includes(control.type)) return { status: 'script', type: control.type }
       if (!fieldTypes.includes(control.type)) return { status: 'unsupported', reason: 'field', element: describeField(control) }
-      if (multiline) return { status: 'unsupported', reason: 'multiline', element: describeField(control) }
       return { status: 'ok' }
     }
     if (control.isContentEditable) return { status: 'ok' }
@@ -384,7 +385,7 @@ const engineSource = String.raw`(() => {
   const read = (root, request) => {
     switch (request.read) {
       case 'fit-fill':
-        return fitFill(withLabel(element(root)), request.multiline === true)
+        return fitFill(withLabel(element(root)))
       case 'fit-check':
         return fitCheck(element(root), request.checked === true)
       case 'checked':
@@ -445,7 +446,7 @@ export function registerActionEngine(library: Playwright): Promise<void> {
 
 /** A read the engine answers, as the actions ask it. */
 export type ActionRead =
-  | { readonly read: 'fit-fill'; readonly multiline: boolean }
+  | { readonly read: 'fit-fill' }
   | { readonly read: 'fit-check'; readonly checked: boolean }
   | { readonly read: 'checked' }
   | { readonly read: 'ready'; readonly ask: ReadinessAsk }
@@ -473,7 +474,7 @@ export type ReadScope = { readonly locator: Locator } | { readonly page: Page }
  * the scope's locator matches, so the read takes `timeoutMs`, at least one millisecond. A locator that matches several
  * elements fails as Playwright's strict mode fails it.
  *
- * @example const fit = await readInPlaywrightWorld({ locator }, { read: 'fit-fill', multiline: false }, fitFillSchema, 500)
+ * @example const fit = await readInPlaywrightWorld({ locator }, { read: 'fit-fill' }, fitFillSchema, 500)
  */
 export async function readInPlaywrightWorld<T>(scope: ReadScope, request: ActionRead, schema: Schema<T>, timeoutMs: number): Promise<T> {
   const selector = `${actionEngineName}=${encodeURIComponent(JSON.stringify(request))}`

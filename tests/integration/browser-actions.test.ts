@@ -423,6 +423,13 @@ test('fill refuses an element that is not a field', async (t) => {
 test('fill refuses a line break for an input at once and leaves the input unchanged', async (t) => {
   const { page } = await taskPage(t)
   assertOk(await fill(page, 'task-title', 'Before'))
+  if (drivenByPlaywright()) {
+    // C-014: the Playwright driver puts a line break into a one-line field as the browser takes it, as Playwright's fill
+    // does, and an input holds no line break. The case of driver-playwright-actions-fill.test.ts says what it keeps.
+    assertOk(await fill(page, 'task-title', 'one\ntwo'))
+    assert.doesNotMatch((await observe(page, 'task-title')).value ?? '', /[\n\r]/)
+    return
+  }
   for (const value of ['one\ntwo', 'one\rtwo']) {
     const { value: result, ms } = await timed(fill(page, 'task-title', value, 5000))
     const failure = failureOf(result)

@@ -22,6 +22,7 @@ import { labelOf, readInPlaywrightWorld } from './actions-world.ts'
 import { DeadlineReached } from './call.ts'
 import { connectionEnded, failureFromPlaywright, isTimeout } from './errors.ts'
 import { heldKeys, inputActionOf, sendPointer, type PointerCall } from './actions-pointer.ts'
+import { scriptedTypes, setByScript } from './actions-script.ts'
 import { readLook } from './finders.ts'
 import { guardedInput } from './guard.ts'
 import { callLog, InputMayHaveGone } from './input-state.ts'
@@ -89,10 +90,10 @@ export async function hover(session: PageSession, command: Extract<BrowserComman
 
 const unfitSchema = s.object({
   status: s.literal('unsupported'),
-  reason: s.enum(['field', 'multiline', 'scripted', 'checkable', 'radio', 'select', 'multiple', 'unreachable']),
+  reason: s.enum(['field', 'checkable', 'radio', 'select', 'multiple', 'unreachable']),
   element: s.string(),
 })
-const fitFillSchema = s.union([s.object({ status: s.literal('ok') }), unfitSchema])
+const fitFillSchema = s.union([s.object({ status: s.literal('ok') }), s.object({ status: s.literal('script'), type: s.enum(scriptedTypes) }), unfitSchema])
 
 const selectTextSchema = s.object({ selected: s.boolean(), focus: s.optional(s.nullable(s.string())) })
 
@@ -112,15 +113,17 @@ function focusLost(action: string, focus: string | null): Failure {
  * a person type into, or an input of a text kind, holding one line, and visible, enabled, editable and uncovered (R7);
  * Playwright's own fill checks no cover. Retest focuses it, and once the page's own listeners of that focus have run,
  * checks that it kept the focus and selects its whole text, so the text replaces it whatever the page did to the caret.
- * Then the text goes in through Playwright's keyboard, or Delete for an empty value. A date, time, range or colour
- * field, which Playwright sets by script, is refused by name until the step's record can say "set by script".
+ * Then the text goes in through Playwright's keyboard, or Delete for an empty value. A line break in a one-line field
+ * goes in as the browser takes it. A date, time, range or colour field is set by script (actions-script.ts).
  */
 export async function fill(session: PageSession, command: ResolvedFill, call: Call): Promise<CommandResult> {
-  const found = await findOneAndRead(session, command.locator, call, { read: 'fit-fill', multiline: /[\n\r]/.test(command.value) }, fitFillSchema)
+  const found = await findOneAndRead(session, command.locator, call, { read: 'fit-fill' }, fitFillSchema)
   if (!found.ok) return found
   const action = `fill ${describeLocator(command.locator)}`
   const fit = found.read
   if (fit.status === 'unsupported') return { ok: false, failure: unfit(action, 'fill', fit, playwrightCapabilities(session.engine)) }
+  // Lane D3 (C-014): R7's named exception, set by script and read back.
+  if (fit.status === 'script') return setByScript(session, command, { located: found.locator, type: fit.type, page: found.page }, call)
   const ready = await awaitReady(session, found.locator, action, { enabled: true, editable: true, hit: true, focus: true }, call)
   if (!ready.ok) return ready
   // The field is selected whole just before the text goes. A field that gave the keyboard focus up once Retest focused

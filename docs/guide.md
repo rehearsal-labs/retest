@@ -954,7 +954,7 @@ Frames:
 - `page.reload()` reloads the page and waits for its `load`.
 - `page.goBack()` and `page.goForward()` move one entry through the page's history, as the browser's buttons do, and wait for that page, or for a move within the document. A page with no entry that way fails `not_actionable`, and nothing is sent.
 - When the browser gives up the navigation of a `reload`, `goBack` or `goForward` without opening a document, as it does for a response with no content (204), which was run, or a download, which was not, the action fails `not_actionable` at once, naming the address it gave up, with `details.inputSent: true`. The page stays where it was.
-- `locator.fill(value)` focuses a text-like `input` or a `textarea`, selects its value and types the new one. `value` is text or a `secret()`.
+- `locator.fill(value)` focuses a text-like `input` or a `textarea`, selects its value and types the new one. `value` is text or a `secret()`. On the Playwright driver it also fills an element the page lets a person type into (`contenteditable`), puts a line break into a one-line field as the browser takes it, and sets a date, time, month, week, range or colour field by script, as [Fields set by script](#fields-set-by-script) says.
 - `locator.click()` presses the mouse at the element's centre once it is visible, stable, enabled and not covered. On a touch screen it taps. On the Playwright driver it takes Playwright's options, as [Click options](#click-options) says.
 - `locator.dblclick()` clicks the element twice in a row, which the page hears as two clicks and a `dblclick`. It takes the options of `click()` but `clickCount`.
 - `locator.hover()` moves the mouse to the element's centre once it is visible, stable and not covered. A disabled element can be hovered. It takes `position` and `modifiers`.
@@ -986,6 +986,14 @@ A check never reads the page an action is leaving, on every driver that tells Re
 Retest knows of a navigation only once the page asks for it. A click whose listener submits the form from a `setTimeout` has answered before then, so a check on the next line can still read the page the click leaves. A page that navigates later on a timer of its own is the same: check something that only the new page shows. Firefox and WebKit pages read the document they hold while another is on its way.
 
 The guard covers press, release, click, touch and typing events, the wheel while a scroll is on its way, and the mouse's arrival while a hover is. A hover's `pointerover` or `pointermove` must reach the element. If another element takes it, Retest stops the event before the page's listeners hear it, and the hover fails `not_actionable`, naming that element; the browser's own `:hover` style may already show on it. The mouse's move before a click is not guarded, so hover events such as `pointerover` still reach the page then, and so do the `input` and `change` events a checkbox fires after a click. On Chrome and Chromium, the run folder keeps every download, as [Files](#files) says.
+
+#### Fields set by script
+
+A date, `time`, `datetime-local`, `month`, `week`, `range` or `color` field has no keyboard route that works alike in every browser, so on the Playwright driver `fill` sets its value by script, as Playwright's fill does, and the page hears an `input` and a `change` event the script sends. This is one of R7's two named exceptions. The field must be visible, enabled, editable and not covered first, as for any fill. The step says so: its record has `input: 'script'`, and every report adds "set by script" to the step.
+
+Retest then reads the field back. Playwright reports such a fill done whatever the field kept, so a value the field does not take, as `'tomorrow'` for a date or `'150'` for a range up to 100, fails `not_actionable` with `details.check: 'value'`, naming what the field holds: "Could not fill getByTestId('date'): Retest set it to 'tomorrow' by script, and it is empty. A date field takes a value such as 2026-12-01." A colour is compared in any case, since the field keeps `#ff8800` for `#FF8800`. A `secret()` is never set by script: its fill refuses a field that is not one a person types into.
+
+A line break in a one-line field goes in as the browser takes it, as Playwright's fill puts it in, and an `<input>` holds no line break. A `textarea` keeps it. A secret with a line break is still refused for a one-line field, since the field would keep another value than the secret.
 
 #### Click options
 

@@ -98,7 +98,7 @@ export function stillOpening(action: string, verb: string, opening: string, wait
 }
 
 /** What a fit read refuses before any input, as the engine names it. */
-export type Unfit = { readonly reason: 'field' | 'multiline' | 'scripted' | 'checkable' | 'radio' | 'select' | 'multiple' | 'unreachable' | 'split'; readonly element: string }
+export type Unfit = { readonly reason: 'field' | 'checkable' | 'radio' | 'select' | 'multiple' | 'unreachable' | 'split'; readonly element: string }
 
 const fieldKinds = 'a textarea, an element the page lets a person type into (contenteditable), or an input of type text, search, email, url, tel, password or number'
 const checkableKinds = 'a checkbox, a radio button, or an element whose role is checkbox, radio, switch, menuitemcheckbox or menuitemradio'
@@ -112,21 +112,8 @@ const checkableKinds = 'a checkbox, a radio button, or an element whose role is 
  */
 export function unfit(action: string, verb: string, { reason, element }: Unfit, driver: DriverIdentity): Failure {
   switch (reason) {
-    case 'multiline':
-      return {
-        class: 'unsupported',
-        message: `Could not ${action} with a line break: it is ${element}, which holds one line. Use a textarea for text with \\n or \\r.`,
-        details: { field: element },
-      }
     case 'field':
       return { class: 'unsupported', message: `Could not ${action}: it is ${element}, and fill supports ${fieldKinds}.`, details: { field: element } }
-    case 'scripted':
-      return notSupported(driver, {
-        capability: 'fill',
-        cannot: `${action}, which is ${element}: Retest sets a date, time, range or colour field by script, and the step's record cannot say so yet`,
-        instead: "Run this test on Retest's own Chromium driver, or fill the field once the record can say it was set by script.",
-        details: { field: element },
-      })
     case 'checkable':
       return { class: 'unsupported', message: `Could not ${action}: it is ${element}, and ${verb}() works on ${checkableKinds}.`, details: { element } }
     case 'radio':
