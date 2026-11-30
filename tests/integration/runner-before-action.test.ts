@@ -141,6 +141,8 @@ test(`the rules before and after an action hold through a whole run on ${engine.
 // it is leaving. The save answers after 600 ms with an error page that does not show the edit page's heading, so a check
 // for that heading passes only on the page being left.
 test(`a host check right after a click that posts a form reads the page the server answers, on ${engine.label}`, async (t) => {
+  // C-054: Retest's own Firefox and WebKit drivers never say a document is on its way, so nothing holds their looks.
+  if (!playwright && engine.name !== 'chromium') return t.skip("Retest's own Firefox and WebKit drivers read the document they hold while another is on its way (C-054)")
   const app = await openApp(t)
   const file = 'tests/leaving.retest.ts'
   const source = `import { test } from '@rehearsal-labs/retest'
