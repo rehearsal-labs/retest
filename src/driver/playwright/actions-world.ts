@@ -130,7 +130,7 @@ const engineSource = String.raw`(() => {
     if (ask.focus) {
       element.focus({ preventScroll: true })
       if (!keepsFocus(element)) return blocked('focused')
-      typing().set(element, performance.now())
+      watchKeys(element)
     }
     return { ok: true, point, scale: visualViewport.scale }
   }
@@ -157,11 +157,21 @@ const engineSource = String.raw`(() => {
     const kind = checkable(control)
     return { checked: kind === null ? null : isChecked(control, kind) }
   }
-  // When Retest last focused each element for a key, kept in this world for the document's life. A select forgets the
-  // keys typed into it a second after the last one, so its type-ahead waits until its own second is up.
+  // When the last key reached each element Retest focused for keys, kept in this world for the document's life. A
+  // select forgets the keys typed into it a second after the last one, so its next type-ahead waits until that second is
+  // up, counted from the last key that arrived: a key a busy page took late is counted when it landed, not from the
+  // focus before it (lane C2's reading of Firefox's select case under load).
   const typing = () => {
     if (globalThis.retestTyped === undefined) globalThis.retestTyped = new WeakMap()
     return globalThis.retestTyped
+  }
+  const watchKeys = (element) => {
+    if (globalThis.retestKeysWatched === undefined) globalThis.retestKeysWatched = new WeakSet()
+    if (globalThis.retestKeysWatched.has(element)) return
+    globalThis.retestKeysWatched.add(element)
+    element.addEventListener('keydown', (event) => {
+      if (event.isTrusted) typing().set(element, performance.now())
+    }, true)
   }
   const quietFor = (element) => {
     const at = typing().get(element)
