@@ -4,6 +4,7 @@ import type { FileResult } from '../protocol/result.ts'
 import type { StopReason, StopSignal } from './contract.ts'
 import { failure, failureSchema, withAlso } from '../protocol/failures.ts'
 import { parse } from '../protocol/schema.ts'
+import { countWarned, mustCheckRule, warnedTestsNote } from '../protocol/warnings.ts'
 
 // Our own infrastructure, or something the test could not decide, rather than the application failing a check.
 const errorClasses: ReadonlySet<FailureClass> = new Set<FailureClass>([
@@ -58,6 +59,11 @@ export type RunFacts = {
    * does not pass, and says why in its own failure.
    */
   evidenceFailure?: Failure
+  /**
+   * A test that passed with a warning stops the run: the run does not pass, and says why in its own failure, while every
+   * test keeps its status. Absent: a run with warnings and no failure passes.
+   */
+  failOnWarnings?: true
   files: readonly FileResult[]
 }
 
@@ -67,8 +73,9 @@ export type RunOutcome = { status: RunStatus; exitCode: ExitCode; complete: bool
 /**
  * Decides the run's status and exit code, in this order: 130 or 143 when interrupted, 130 for a `Failure` its
  * caller stopped it with; 2 when nothing trustworthy came out, a host's check among it; 1 when a test failed its checks; 2 when anything
- * else did not finish cleanly, including a file whose process failed outside its tests and evidence the run required
- * that is missing or incomplete; otherwise 0.
+ * else did not finish cleanly, including a file whose process failed outside its tests, evidence the run required
+ * that is missing or incomplete, and a test that passed with a warning in a run that fails on warnings; otherwise 0.
+ * A test that passed with a warning counts as passed.
  *
  * @example runOutcome({ stoppedBy: undefined, runFailures: [], outputFailures: [], files }).exitCode
  */
@@ -144,7 +151,17 @@ function decideExitCode(facts: RunFacts, counts: Counts): ExitCode {
   if (testsRan(counts) === 0 || facts.outputFailures.length > 0 || facts.runFailures.length > 0 || (facts.hostFailures?.length ?? 0) > 0) return 2
   if (counts.failed > 0) return 1
   if (counts.error > 0 || counts.notRun > 0 || counts.inconclusive > 0 || hasUnfinishedWork(facts.files) || facts.evidenceFailure !== undefined) return 2
-  return 0
+  return warningsFailure(facts) === undefined ? 0 : 2
+}
+
+// The run's own failure when a test passed with a warning and the run fails on warnings. It keeps the class a test with
+// no assertion had, so a reader that knows nothing of warnings reads a failed check, never a pass.
+function warningsFailure(facts: RunFacts): Failure | undefined {
+  if (facts.failOnWarnings !== true) return undefined
+  const warned = countWarned(facts.files.flatMap((file) => file.tests))
+  if (warned === 0) return undefined
+  const tests = warned === 1 ? '1 test passed with a warning' : `${warned} tests passed with a warning`
+  return { ...failure('no_assertions', `${tests}, and this run fails on warnings. ${warnedTestsNote}`), details: { rule: mustCheckRule, warned } }
 }
 
 // The Failure the run was stopped with, what stopped the run before its tests, lost output, a file's process that
@@ -153,7 +170,8 @@ function runFailure(facts: RunFacts, counts: Counts): Failure | undefined {
   const { stoppedBy } = facts
   const stopped = stoppedBy === undefined || typeof stoppedBy === 'string' ? [] : [stoppedBy]
   const evidence = facts.evidenceFailure === undefined ? [] : [facts.evidenceFailure]
-  const [first, ...rest] = [...stopped, ...facts.runFailures, ...(facts.hostFailures ?? []), ...facts.outputFailures, ...processFailures(facts.files), ...evidence]
+  const warnings = warningsFailure(facts)
+  const [first, ...rest] = [...stopped, ...facts.runFailures, ...(facts.hostFailures ?? []), ...facts.outputFailures, ...processFailures(facts.files), ...evidence, ...(warnings === undefined ? [] : [warnings])]
   if (first !== undefined) return withAlso(first, rest)
   if (facts.stoppedBy !== undefined || testsRan(counts) > 0) return undefined
   return whyNothingRan(facts.files)

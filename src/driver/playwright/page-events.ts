@@ -6,6 +6,7 @@ import type { DialogType } from '../../protocol/dialogs.ts'
 import type { Failure } from '../../protocol/failures.ts'
 import type { Call } from './call.ts'
 import type { Dialog, Download, FileChooser, Page } from './library.ts'
+import type { UnaskedWindows } from './page-events-windows.ts'
 import type { PageSession } from './session.ts'
 import { heldByDialog, keptByBeforeunload, unwaitedDialogFailure, withKeptPage, withUnwaitedDialog } from '../../browser/dialogs.ts'
 import { Listeners } from '../../browser/listeners.ts'
@@ -29,7 +30,8 @@ import { sendsGesture, WindowAllowance } from './page-events-windows.ts'
 // - A download is saved into the page's downloads folder, for the runner to keep, name and read for secrets.
 // - A window is kept only on the back of a click, a tap or a key press Retest sent to the page in the last five seconds,
 //   one window each, and any other is closed at once as blocked (page-events-windows.ts). A kept one is a page of its
-//   own (page-events-popups.ts).
+//   own (page-events-popups.ts). This part asks the kind of target: an Electron app's window keeps every window its
+//   document opens, since a person's Electron app blocks none (`UnaskedWindows`, lane B8).
 
 // How long one read that lets the browser's word of a picker arrive may take; past it, the action answers as it is.
 const heardOutReadMs = 250
@@ -76,6 +78,8 @@ export type PageEventsOptions = {
   readonly note: ((line: string) => void) | undefined
   readonly onBrowserLost: (listener: (reason: string) => void) => () => void
   readonly context: ContextEvents
+  /** Lane B8: what becomes of a window the page opens with no input of Retest's behind it (`UnaskedWindows`). */
+  readonly unasked: UnaskedWindows
 }
 
 /**
@@ -128,6 +132,7 @@ export class PageEvents {
       browserLost: () => this.#browserLost,
       note: options.note,
       onListenerError: session.onListenerError,
+      unasked: options.unasked,
     })
     const lose = (reason: string): void => this.#lost(reason)
     const closed = (): void => lose('the page was closed')

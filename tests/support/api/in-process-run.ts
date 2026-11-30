@@ -4,9 +4,11 @@ import type { Hook, RunnableTest, RuntimeBody, RuntimeContext } from '../../../s
 import type { Verdict } from '../../../src/api/test-run.ts'
 import type { CommandResult, PageCommand } from '../../../src/protocol/commands.ts'
 import type { ChildEvent } from '../../../src/protocol/events.ts'
-import type { ChildMessage } from '../../../src/protocol/messages.ts'
+import type { CheckAnswer, ChildMessage } from '../../../src/protocol/messages.ts'
 import type { Timeouts } from '../../../src/protocol/timeouts.ts'
+import { hostTime } from '../../../src/api/run-time.ts'
 import { TestRun } from '../../../src/api/test-run.ts'
+import { runCheck } from '../../../src/assertions/check-loop.ts'
 import { childMessageSchema, singleAppName } from '../../../src/protocol/messages.ts'
 import { parse } from '../../../src/protocol/schema.ts'
 import { observationOf } from '../observation.ts'
@@ -43,7 +45,9 @@ export type InProcessRun = {
 
 /**
  * A test run in this process, as the child would hold it. Every message it sends is validated as the parent
- * would, and commands are answered after a turn of the event loop, as over IPC.
+ * would, and commands are answered after a turn of the event loop, as over IPC. A check is made as the parent makes it,
+ * with the same loop, its looks answered by `respond` and timed on the run's clock; its assertion is kept among the
+ * messages as an event, where the parent would write it, and the run hears how it ended.
  */
 export function inProcessRun(file: string, respond: Responder, options: InProcessOptions = {}): InProcessRun {
   const messages: ChildMessage[] = []
@@ -56,7 +60,6 @@ export function inProcessRun(file: string, respond: Responder, options: InProces
     name: 'in process',
     file,
     rootDir: options.rootDir ?? rootDir,
-    location: { file, line: 1, column: 1 },
     timeouts: { ...quickTimeouts, ...options.timeouts },
     apps: options.apps ?? [singleAppName],
     nextCommandId: () => ++lastCommandId,
@@ -65,6 +68,7 @@ export function inProcessRun(file: string, respond: Responder, options: InProces
       const parsed = parse(childMessageSchema, message)
       if (!parsed.ok) throw new Error(`The run sent an invalid message: ${JSON.stringify(parsed.issues)}`)
       messages.push(message)
+      if (message.type === 'check') return void check(message)
       if (message.type !== 'command') return
       sent.push({ app: message.app, command: message.command })
       commands.push(message.command)
@@ -74,6 +78,25 @@ export function inProcessRun(file: string, respond: Responder, options: InProces
       })
     },
   })
+  // A look is answered after a turn of the event loop, as a command is; one `respond` leaves unanswered never ends.
+  const look = (command: PageCommand, app: string): Promise<CommandResult> => {
+    sent.push({ app, command })
+    commands.push(command)
+    return new Promise((resolve) => {
+      setImmediate(async () => {
+        const result = await respond(command, app)
+        if (result !== undefined) resolve(result)
+      })
+    })
+  }
+  const check = async (message: Extract<ChildMessage, { type: 'check' }>): Promise<void> => {
+    const { testId, attemptId, id, app, check: record, locator, timeoutMs, location, stepId } = message
+    const request = { testId, attemptId, stepId, app, check: record, locator, timeoutMs, location, soft: message.soft === true }
+    const outcome = await runCheck(request, { look: (command) => look(command, app), time: options.time ?? hostTime })
+    messages.push({ type: 'event', event: outcome.assertion })
+    const answer: CheckAnswer = outcome.failure === undefined ? { ok: true } : { ok: false, failure: outcome.failure, ...(outcome.soft ? { soft: true as const } : {}) }
+    run.resolveCheck(id, answer)
+  }
   const runTest = ({ body, apps, beforeEach = [], afterEach = [] }: TestParts): Promise<Verdict> => {
     const test: RunnableTest = { body, hooks: { beforeEach, afterEach }, ...(apps === undefined ? {} : { apps }) }
     return run.execute(test)

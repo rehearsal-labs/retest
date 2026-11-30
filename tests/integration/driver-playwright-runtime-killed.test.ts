@@ -1,8 +1,10 @@
 import type { WebEngine } from '../../src/browser/contract.ts'
 import type { OwnedProcessIdentity } from '../../src/shared/process-ownership.ts'
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
-import { dirname } from 'node:path'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { connect } from 'node:net'
+import { homedir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { playwrightExecutable } from '../../src/driver/playwright/index.ts'
@@ -10,7 +12,7 @@ import { OwnedProcessGroup } from '../../src/shared/process-ownership.ts'
 import { jobSystem } from '../../src/shared/process-supervisor.ts'
 import { heldLaunches, launchesHeldByJob } from '../../src/shared/process-system.ts'
 import { browserPath, openApp } from './browser-harness.ts'
-import { budgets, configSource, killedExit, readFinishedRun, startRun, writeProject } from './cli-harness.ts'
+import { budgets, configSource, killedExit, readFinishedRun, startRun, writeFiles, writeProject } from './cli-harness.ts'
 import { drivenByPlaywright } from './engines.ts'
 import { builtMediaBinary, recordingSkip } from './recording-harness.ts'
 
@@ -68,6 +70,94 @@ for (const engine of engines) {
       await delay(100) // a process ends on its own time, which nothing here can be told of
     }
     assert.deepEqual(left, [], `${engine}: the browser's processes still running 15 s after the run was killed`)
+  })
+}
+
+// Lane B8: an Electron app outlives nothing either. Killed outright with the app open, the run leaves no process of the
+// app, and Chromium's debugging port, which any local program can reach while the app runs, answers nobody. The app is
+// held as a browser is: on macOS by the watcher of its process group, on Windows by the runner's job.
+const electronBinary = process.env['RETEST_TEST_ELECTRON'] ?? join(homedir(), 'Library/Caches/retest-proofs/electron/44.5.1/dist/Electron.app/Contents/MacOS/Electron')
+const noElectron =
+  process.platform === 'linux'
+    ? 'unverified: Electron on Linux is not part of 0.6.0 (C-099), so no Electron app was run'
+    : process.platform !== 'darwin' && process.env['RETEST_TEST_ELECTRON'] === undefined
+      ? 'unverified: RETEST_TEST_ELECTRON is not set, and Retest has no route yet to an Electron build here'
+      : false
+const deskMain = `import { app, BrowserWindow } from 'electron'
+import { fileURLToPath } from 'node:url'
+app.whenReady().then(() => {
+  const window = new BrowserWindow({ width: 640, height: 480 })
+  void window.loadFile(fileURLToPath(new URL('./index.html', import.meta.url)))
+})
+app.on('window-all-closed', () => app.quit())
+`
+const waitingInElectron = `import { test } from '@rehearsal-labs/retest'; test('waits', async ({ page }) => { await page.getByTestId('status').click(); await new Promise((resolve) => setTimeout(resolve, 20000)) })` // a test that waits, to be killed
+
+test('electron: a run killed outright with an Electron app open leaves none of its processes, and its ports answer nobody', { skip: skip || noElectron, timeout: 120_000 }, async (t) => {
+  const root = await writeProject(t, {
+    'app/package.json': JSON.stringify({ name: 'retest-killed-desk', private: true, main: 'main.mjs' }),
+    'app/main.mjs': deskMain,
+    'app/index.html': '<!doctype html><meta charset="utf-8"><title>Desk</title><p data-testid="status">Ready</p>',
+    [file]: waitingInElectron,
+  })
+  await writeFiles(root, { 'retest.config.ts': `import { defineConfig, electron } from '@rehearsal-labs/retest'\n\nexport default defineConfig({ apps: { desk: electron({ executablePath: ${JSON.stringify(electronBinary)}, appPath: ${JSON.stringify(join(root, 'app'))} }) } })\n` })
+  if (launchesHeldByJob) heldLaunches()?.prepare()
+  const started = await startRun(t, { cwd: root, browser: false, files: [file], timeouts: budgets({ test: 60_000 }) })
+  const run = hold(started.retest.pid)
+  const app = await started.retest.waitForEvent('browser.started')
+  await started.retest.waitForEvent('action.completed', (event) => event.command === 'click')
+  for (let reading = 0; reading < 5; reading++) {
+    assert.deepEqual(await run.captureAsync(), [])
+    await delay(200) // Chromium starts its helpers for the window a moment after it loads, and each reading records those running then
+  }
+  const tree = run.stillThere
+  // On Windows Playwright starts the app through cmd.exe, which belongs to the app as much as its main process does.
+  const parent = tree.find((entry) => entry.pid === app.pid)?.parentPid
+  const shell = tree.find((entry) => entry.pid === parent && /\bcmd\.exe\b/i.test(entry.command))
+  const ofApp = beneath(tree, shell?.pid ?? app.pid)
+  t.diagnostic(`electron: the app ${app.pid} and ${ofApp.size - 1} processes with it are recorded, of ${tree.length} the run started`)
+  assert.ok(ofApp.size > 1, 'the app and its helpers are recorded beneath the run')
+  const ports = listeningPorts(app.pid)
+  t.diagnostic(`electron: the app listens on ${JSON.stringify(ports)}`)
+  assert.equal(ports.length, 2, "Chromium's debugging port and the Node inspector listen while the app runs")
+  for (const port of ports) assert.equal(await answers(port), true, `port ${port} answers while the app runs`)
+  started.retest.killOutright()
+  const killed = await readFinishedRun(started)
+  assert.deepEqual(killed.exit, killedExit)
+  const asked = performance.now()
+  let left: string[] = []
+  for (;;) {
+    const running = (await run.remainsAsync()) && run.lastLook !== undefined && 'running' in run.lastLook ? run.lastLook.running : []
+    left = running.filter((entry) => ofApp.has(entry.pid)).map((entry) => `${entry.pid} ${entry.command.slice(0, 120)}`)
+    if (left.length === 0) {
+      t.diagnostic(`electron: nothing of the app left ${Math.round(performance.now() - asked)} ms after the kill`)
+      break
+    }
+    if (performance.now() - asked > 15_000) break
+    await delay(100) // a process ends on its own time, which nothing here can be told of
+  }
+  assert.deepEqual(left, [], "electron: the app's processes still running 15 s after the run was killed")
+  for (const port of ports) assert.equal(await answers(port), false, `the app's port ${port} answers nobody once the run was killed`)
+})
+
+// Every TCP port a process listens on, on macOS and Windows, as driver-playwright-electron reads them.
+function listeningPorts(pid: number): number[] {
+  const printed =
+    process.platform === 'win32'
+      ? execFileSync('powershell', ['-NoProfile', '-Command', `Get-NetTCPConnection -State Listen -OwningProcess ${pid} | ForEach-Object { "$($_.LocalAddress):$($_.LocalPort)" }`], { encoding: 'utf8' }).split(/\r?\n/)
+      : spawnSync('lsof', ['-nP', '-a', '-p', String(pid), '-iTCP', '-sTCP:LISTEN', '-Fn'], { encoding: 'utf8' }).stdout.split('\n').flatMap((line) => (line.startsWith('n') ? [line.slice(1)] : []))
+  return [...new Set(printed.filter((line) => line.trim() !== '').map((line) => Number(line.trim().slice(line.trim().lastIndexOf(':') + 1))))]
+}
+
+// Whether a program on this machine reaches the port on the loopback address.
+function answers(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = connect(port, '127.0.0.1')
+    socket.once('connect', () => {
+      socket.destroy()
+      resolve(true)
+    })
+    socket.once('error', () => resolve(false))
   })
 }
 

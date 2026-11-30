@@ -181,9 +181,13 @@ export type NetworkResponseRecord = DiagnosticIdentity & NativeNetworkProvenance
   serviceWorker?: boolean
   protocol?: string
   redirectedTo?: string
-  /** The response was the test's own: a route of the page gave it in the network's place. `route` is its pattern. */
+  /**
+   * The response was the test's own: a route of the page gave it in the network's place. `route` is its pattern, and
+   * `routeScope` is `context` for a route of the page's browser context.
+   */
   mocked?: true
   route?: string
+  routeScope?: 'context'
 }
 
 /**
@@ -214,11 +218,13 @@ export type NetworkFailedRecord = DiagnosticIdentity & NativeNetworkProvenance &
   canceled?: true
   blocked?: string
   /**
-   * The failure was the test's own: a route of the page refused the request. `route` is its pattern, and
-   * `routeRefused` Chrome's reason when Chrome refused the route's answer, so Retest failed the request in its place.
+   * The failure was the test's own: a route of the page refused the request. `route` is its pattern, `routeScope` is
+   * `context` for a route of the page's browser context, and `routeRefused` the browser's reason when it refused the
+   * route's answer, so Retest failed the request in its place.
    */
   mocked?: true
   route?: string
+  routeScope?: 'context'
   routeRefused?: string
 }
 
@@ -477,6 +483,7 @@ const responseShape = {
   redirectedTo: s.optional(s.string()),
   mocked: s.optional(s.literal(true)),
   route: s.optional(s.string()),
+  routeScope: s.optional(s.literal('context')),
 }
 const finishedShape = {
   ...nativeNetworkProvenance,
@@ -499,6 +506,7 @@ const failedShape = {
   blocked: s.optional(s.string()),
   mocked: s.optional(s.literal(true)),
   route: s.optional(s.string()),
+  routeScope: s.optional(s.literal('context')),
   routeRefused: s.optional(s.string()),
 }
 const pendingShape = {
