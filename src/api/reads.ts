@@ -62,7 +62,7 @@ export function waitForElement(target: ReadTarget, options: unknown): Operation<
   const state = elementStates.find((each) => each === asked)
   if (state === undefined) throw misuse(`waitFor() takes state as ${listWords(elementStates.map((each) => `'${each}'`), 'or')}, received ${formatValue(asked)}.`, run)
   const timeoutMs = ownTime(run, app, 'waitFor', definedTimeout(given), 'action')
-  return send(run, app, { kind: 'waitFor', locator: recipe, state }, timeoutMs, () => undefined)
+  return send<void>(run, app, { kind: 'waitFor', locator: recipe, state }, timeoutMs, () => undefined)
 }
 
 /**
@@ -82,7 +82,7 @@ export function waitForURL({ run, app }: Omit<ReadTarget, 'recipe'>, url: unknow
   const given = optionsOf(run, 'waitForURL', options, ['waitUntil', 'timeout'])
   const waitUntil = loadStateOf(run, 'waitForURL', given['waitUntil'], loadStates) ?? 'load'
   const timeoutMs = ownTime(run, app, 'waitForURL', definedTimeout(given), 'navigation')
-  return send(run, app, { kind: 'waitForURL', url: pattern, waitUntil }, timeoutMs, () => undefined)
+  return send<void>(run, app, { kind: 'waitForURL', url: pattern, waitUntil }, timeoutMs, () => undefined)
 }
 
 /**
@@ -96,7 +96,7 @@ export function waitForLoadState({ run, app }: Omit<ReadTarget, 'recipe'>, state
   const read = loadStateOf(run, 'waitForLoadState', state, pageStates) ?? 'load'
   const given = optionsOf(run, 'waitForLoadState', options, ['timeout'])
   const timeoutMs = ownTime(run, app, 'waitForLoadState', definedTimeout(given), 'navigation')
-  return send(run, app, { kind: 'waitForLoadState', state: read }, timeoutMs, () => undefined)
+  return send<void>(run, app, { kind: 'waitForLoadState', state: read }, timeoutMs, () => undefined)
 }
 
 /**
@@ -107,7 +107,7 @@ export function waitForLoadState({ run, app }: Omit<ReadTarget, 'recipe'>, state
  */
 export function waitForTimeout({ run, app }: Omit<ReadTarget, 'recipe'>, ms: unknown): Operation<void> {
   if (typeof ms !== 'number' || !Number.isInteger(ms) || ms < 0 || ms > maxTimeout) throw misuse(`page.waitForTimeout() takes a whole number of milliseconds from 0 to ${maxTimeout}, received ${formatValue(ms)}.`, run)
-  return send(run, app, { kind: 'waitForTimeout', ms }, ms, () => undefined)
+  return send<void>(run, app, { kind: 'waitForTimeout', ms }, ms, () => undefined)
 }
 
 /**

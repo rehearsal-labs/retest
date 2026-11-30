@@ -398,7 +398,7 @@ export class RunningTest {
 
   // A check whose look the stop answers or refuses is cut short by the stop, whatever its process then says of it.
   #noteStoppedLook({ app, command, location }: CommandMessage): void {
-    if (isLook(command) && command.check === true) this.#stoppedLooks.push({ app, location })
+    if (isCheckLook(command)) this.#stoppedLooks.push({ app, location })
   }
 
   #abort(reason: Failure, graceMs: number): void {
@@ -532,7 +532,7 @@ export class RunningTest {
     if (running !== undefined) return this.#refuseConcurrent(message, running, respond)
     // Only a check's look waits for its assertion after a loss: a plain read reports nothing, so nothing is waited for.
     if (isLook(message.command)) {
-      if (message.command.check === true) this.#looking = message
+      if (isCheckLook(message.command)) this.#looking = message
     } else if (this.#looking?.app === message.app) this.#looking = undefined
     if (message.location !== undefined) this.#lastLocation = message.location
     if (message.location !== undefined && !isLook(message.command)) this.#lastAction = message.location
@@ -1703,6 +1703,11 @@ function concurrentFailure(asked: string, running: Busy, location: SourceLocatio
 // A look reads its app's page and changes nothing there; every other command is an action.
 function isLook(command: PageCommand): command is Extract<PageCommand, { kind: 'observe' | 'observePage' | 'observeLayout' | 'observeScreenshot' | 'observeLoadState' }> {
   return command.kind === 'observe' || command.kind === 'observePage' || command.kind === 'observeLayout' || command.kind === 'observeScreenshot' || command.kind === 'observeLoadState'
+}
+
+// A look a check sent while it polls, which reports an assertion once it ends; a wait for a load state is no check's.
+function isCheckLook(command: PageCommand): boolean {
+  return isLook(command) && command.kind !== 'observeLoadState' && command.check === true
 }
 
 // The commands a driver takes through `executeAdded` alone (lane D6).
