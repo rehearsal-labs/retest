@@ -101,4 +101,3 @@ On Retest's own drivers, which go in this release, F4.1-text, F5.1-text, F7.1-te
 - The comparison fails, whatever the cases, when Retest's run fails outside any test, when either runner is ended by a signal, or when the two exit with different codes.
 - A member or option Retest refuses as unsupported is never equivalent to an intended failure, wherever it stops the test.
 - Playwright's operations come from its reporter's steps (`pw:api`, `expect` and `test.step`, with hooks looked into and fixtures left out); Retest's from its events (`action.*`, `assertion.*` and `step.started`).
-
