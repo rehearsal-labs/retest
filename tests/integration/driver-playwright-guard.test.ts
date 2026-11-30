@@ -229,8 +229,8 @@ for (const engine of engines) {
     assert.equal(await shareable.page.locator('#f').inputValue(), '', 'before the share the field is empty, as in any browser')
     assert.deepEqual(await heardIn(shareable.page), [], 'before the share no listener of the page heard the typing')
 
-    assert.deepEqual(await letStraysPass(shareable.context, 5000), { passing: 2, guarded: 0 }, 'the page and its frame took the command')
-    assert.deepEqual(await letStraysPass(plain.context, 5000), { passing: 0, guarded: 2 }, 'a guard not made shareable refuses it')
+    assert.deepEqual(await letStraysPass(shareable.context, 5000), { passing: 2, unanswered: [] }, 'the page and its frame took the command')
+    assert.deepEqual(await letStraysPass(plain.context, 5000), { passing: 0, unanswered: [`${site.url}/`, 'about:srcdoc'] }, 'a guard not made shareable refuses it')
     for (const session of [shareable, plain]) await session.page.keyboard.type('after')
     await delay(100) // as above
     assert.equal(await shareable.page.locator('#f').inputValue(), 'after', 'after the share the typing reached the field')

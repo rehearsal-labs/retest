@@ -45,6 +45,9 @@ import { outsideLaunches } from './runtime-folders.ts'
  */
 export type RawState = { shared: boolean; readonly graceMs: number; readonly note: (line: string) => void }
 
+// The least time each step of a share after the bind has, since the bind waits for the launches before it.
+const shareStepMs = 1000
+
 /** How long a dialog is left to the test's own listener before Retest answers it. */
 export const rawDialogGraceMs = 1000
 
@@ -127,8 +130,9 @@ export class RawShare {
     const endpoint = await bindPrivately(browser)
     const forgotten = forgetDescriptor(endpoint)
     if (!forgotten) state.note('Retest found no file of the shared browser to remove in Playwright\'s folder of bound browsers; the browser started with no secret in its environment.')
-    // Retest's own connection hears every context the test opens before the test can open one (condition 5).
-    const observer = await type.connect(endpoint, { timeout: Math.max(1, deadline - performance.now()) })
+    // Retest's own connection hears every context the test opens before the test can open one (condition 5). The bind may
+    // have waited for other tests' launches, so what follows has a second of its own at least.
+    const observer = await type.connect(endpoint, { timeout: Math.max(shareStepMs, deadline - performance.now()) })
     this.#observer = observer
     const ownContexts = new Set(observer.contexts())
     observer.on('context', (context) => {
@@ -138,8 +142,8 @@ export class RawShare {
     // those opened later, and the page's dialogs and windows are the test's to answer too. Until now the guard stopped
     // typing nothing armed, so a raw test that never calls page.raw() loses nothing of R7.
     for (const context of browser.contexts()) {
-      const { guarded } = await letStraysPass(context, Math.max(1, deadline - performance.now()))
-      if (guarded > 0) state.note(`${guarded} ${guarded === 1 ? 'document' : 'documents'} of the page did not answer Retest's guard; typing there that nothing of Retest's armed is still stopped.`)
+      const { unanswered } = await letStraysPass(context, Math.max(shareStepMs, deadline - performance.now()))
+      for (const address of unanswered) state.note(`The document at ${address} did not answer Retest's guard; typing there that nothing of Retest's armed is still stopped.`)
     }
     state.shared = true
     state.note(`Retest shared the browser with the test's process for raw Playwright access.`)

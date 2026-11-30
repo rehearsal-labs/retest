@@ -191,8 +191,11 @@ async function install(context: BrowserContext, shareable: boolean): Promise<voi
   await context.addInitScript({ content: guardInitSource(names, shareable) })
 }
 
-/** How many documents of a context let typing nothing armed go on after `letStraysPass`, and how many did not answer so. */
-export type StraysPassing = { readonly passing: number; readonly guarded: number }
+/**
+ * How many documents of a context let typing nothing armed go on after `letStraysPass`, and the address of each that did
+ * not answer so, as its origin and path.
+ */
+export type StraysPassing = { readonly passing: number; readonly unanswered: readonly string[] }
 
 /**
  * Lane D9: from now on, in every document of `context` and every one it opens later, a key or text no arming of
@@ -200,16 +203,26 @@ export type StraysPassing = { readonly passing: number; readonly guarded: number
  * `shareable` takes it; any other answers as to a command it does not know and keeps stopping such typing. Called when
  * the browser is shared with the test's process, before the test can reach it. Says how many documents open now took it.
  *
- * @example await letStraysPass(context, 2000) // { passing: 1, guarded: 0 }
+ * @example await letStraysPass(context, 2000) // { passing: 1, unanswered: [] }
  */
 export async function letStraysPass(context: BrowserContext, timeoutMs: number): Promise<StraysPassing> {
   await installed.get(context)
   // Documents made from now on run this after the guard's own script, before the page's scripts.
   await context.addInitScript({ content: guardStraysPassSource(names) })
   const frames = context.pages().flatMap((page) => page.frames())
-  const answers = await Promise.all(frames.map((frame) => passStrays(frame, timeoutMs)))
-  const passing = answers.filter((answer) => answer).length
-  return { passing, guarded: answers.length - passing }
+  const answers = await Promise.all(frames.map(async (frame) => ({ frame, passing: await passStrays(frame, timeoutMs) })))
+  const unanswered = answers.filter((answer) => !answer.passing).map((answer) => documentAddress(answer.frame.url()))
+  return { passing: answers.length - unanswered.length, unanswered }
+}
+
+// A document's address as a log names it: its origin and path, never its query or fragment.
+function documentAddress(url: string): string {
+  try {
+    const parsed = new URL(url)
+    return parsed.origin === 'null' ? `${parsed.protocol}${parsed.pathname}` : `${parsed.origin}${parsed.pathname}`
+  } catch {
+    return 'a document with no address'
+  }
 }
 
 const passingSchema = s.object({ status: s.literal('passing') })

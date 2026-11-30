@@ -190,6 +190,7 @@ for (const engine of engines) {
     assert.equal(logLines(run.output).filter((line) => line.includes("Retest shared the browser with the test's process for raw Playwright access.")).length, 5, 'five browsers were shared, the ones whose tests called page.raw()')
     // Condition 4: the file bind writes, which names the endpoint and holds the launch options, was found and removed.
     assert.equal(logLines(run.output).some((line) => line.includes('Retest found no file of the shared browser to remove')), false)
+    assert.deepEqual(logLines(run.output).filter((line) => line.includes("did not answer Retest's guard")), [], 'every document of a shared page let the test type')
     assert.deepEqual(filesHolding(run.output, password), [], 'no file of the run holds the secret')
     assert.equal(run.stdout.includes(password) || run.stderr.includes(password), false)
   })
@@ -299,6 +300,7 @@ test('asks for the raw page of a window', { apps: ['owner'], raw: true }, async 
     assert.equal(logLines(run.output).filter((line) => line.includes("Retest shared the browser with the test's process for raw Playwright access.")).length, 3)
     assert.ok(logLines(run.output).some((line) => line.includes("with no input of Retest's behind it; the test has raw Playwright access, so Retest kept it")), 'Retest kept the window the test opened')
     assert.ok(logLines(run.output).some((line) => line.includes("The page opened a file picker nothing of Retest's waited for; the test has raw Playwright access, so Retest left it to the test.")), 'Retest left the picker to the test')
+    assert.deepEqual(logLines(run.output).filter((line) => line.includes("did not answer Retest's guard")), [], 'every document of a shared page let the test type')
   })
 }
 
