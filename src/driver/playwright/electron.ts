@@ -42,6 +42,7 @@ import { loadPlaywright, playwrightVersion } from './library.ts'
 import { contextEvents } from './page-events.ts'
 import { registerFilesFinder } from './page-events-files.ts'
 import { endGroup, groupAlive } from './runtime.ts'
+import { notSupported, openingCapabilities, undeclared } from '../capabilities.ts'
 
 // Lane B8, Electron (V2): an Electron app on Playwright's Electron support, `_electron.launch` with the app's own
 // binary, in place of Retest's own Chromium driver over a private debugging pipe. What Playwright leaves out when it is
@@ -347,6 +348,8 @@ class PlaywrightElectronApp implements ElectronRuntime {
   async newPage(options: NewPageOptions, timeoutMs: number): Promise<WebSession> {
     const { app, target } = this.#named
     if (this.#lostReason !== undefined) throw new BrowserError({ class: 'session_lost', message: `Could not reach the Electron app ${app}, because it is gone: ${this.#lostReason}.` })
+    const lacking = undeclared(this.capabilities, openingCapabilities(options))
+    if (lacking !== undefined) throw new BrowserError({ ...lacking, details: { ...lacking.details, app, target } })
     const refused = electronPageRefusal(options)
     if (refused !== undefined) throw new BrowserError({ class: 'unsupported', message: `The Electron app ${app} ${refused}`, details: { app, target } })
     if (this.#pageGiven) throw new BrowserError({ class: 'setup_failed', message: `The first window of the Electron app ${app} is already a test's page.` })
@@ -444,8 +447,13 @@ class PlaywrightElectronApp implements ElectronRuntime {
     try {
       await within(this.#context.setStorageState({ cookies: state.cookies.map((cookie) => ({ ...cookie, sameSite: cookie.sameSite ?? 'Lax' })), origins: state.origins }), deadline.commandTimeoutMs, 'restoring the state took too long')
     } catch (error) {
-      const message = `Retest could not restore the saved sign-in state into the Electron app ${app}: ${playwrightErrorText(error)}. Set userDataDir to keep the app's data from one launch to the next.`
-      throw new BrowserError({ class: 'unsupported', message, details: { app, target } }, { cause: error })
+      const refused = notSupported(this.capabilities, {
+        capability: 'savedState',
+        cannot: `restore the saved sign-in state into the Electron app ${app}: ${playwrightErrorText(error)}`,
+        instead: "Set userDataDir to keep the app's data from one launch to the next.",
+        details: { app, target },
+      })
+      throw new BrowserError(refused, { cause: error })
     }
   }
 
@@ -459,10 +467,10 @@ class PlaywrightElectronApp implements ElectronRuntime {
     if (inDefault === true) return undefined
     if (inDefault === false) {
       this.#windows.note("the first window is not in the app's default session, so Retest neither saves nor refuses its downloads: they go the app's own way")
-      return { class: 'unsupported', message: `${named} is in a session of its own, as a partition makes, and Retest sets where downloads go only in the app's default session, so it waited for none.`, details }
+      return notSupported(this.capabilities, { capability: 'downloads', cannot: `save the downloads of ${lowerFirst(named)}, which is in a session of its own, as a partition makes, since Retest sets where downloads go only in the app's default session`, details })
     }
     this.#windows.note('Retest could not read which session the first window is in, so it saves none of its downloads')
-    return { class: 'unsupported', message: `${named} may be in a session of its own: Retest could not read which session it is in, so it waited for none of its downloads.`, details }
+    return notSupported(this.capabilities, { capability: 'downloads', cannot: `save the downloads of ${lowerFirst(named)}, which may be in a session of its own: Retest could not read which session it is in`, details })
   }
 
   async #inDefaultSession(page: Page, deadline: Deadline): Promise<boolean | undefined> {
@@ -498,15 +506,14 @@ class PlaywrightElectronApp implements ElectronRuntime {
 }
 
 /**
- * What an Electron app's page cannot take of the options it was opened with, as the end of a sentence that names the
- * app, or undefined when it takes them all. Each is refused by name rather than dropped.
+ * What an Electron app's page cannot take of the options it was opened with that is no capability, as the end of a
+ * sentence that names the app, or undefined when it takes them all: a base URL, since the app has no address. An
+ * emulated screen and a proxy are capabilities this driver does not declare, refused with the one error.
  *
  * @example electronPageRefusal({ baseUrl: 'http://127.0.0.1:4173' }) // "has no address of its own, so it takes no base URL: …"
  */
 export function electronPageRefusal(options: NewPageOptions): string | undefined {
   if (options.baseUrl !== undefined) return "has no address of its own, so it takes no base URL: the test's page is the first window the app opened."
-  if (options.emulation !== undefined) return 'shows its own windows, so Retest emulates no screen in them.'
-  if (options.proxy !== undefined) return 'sends its requests its own way, so Retest gives it no proxy.'
   return undefined
 }
 
@@ -514,6 +521,10 @@ export function electronPageRefusal(options: NewPageOptions): string | undefined
 const sameSessionAsDefaultSource = String.raw`
   return window === null || window === undefined ? undefined : window.webContents.session === electron.session.defaultSession
 `
+function lowerFirst(text: string): string {
+  return text.startsWith('The ') ? `the ${text.slice(4)}` : text
+}
+
 const sameSessionAsDefault = new Function('electron', 'window', sameSessionAsDefaultSource) as (electron: unknown, window: unknown) => unknown
 
 /**

@@ -40,7 +40,7 @@ orchestrator.
 | `errors.ts` | How a Playwright error becomes a Retest failure. |
 | `locators.ts` | The entry point from a locator recipe to Playwright locators (`locate`). |
 | `input-state.ts` | How far input got when Playwright failed after the hand-over (R4): probe A2's rule, read from Playwright's call log. Lane B2 owns it since probe A2 reported. |
-| `not-built.ts` | The failure for a member no lane has built yet. |
+| `capabilities.ts` | What the driver declares, per engine and for Electron (lane C1). The runner reads it before it calls. |
 
 ## What the foundation built
 
@@ -49,10 +49,21 @@ Working, end to end: launch and close; a page in a browser context of its own wi
 for any locator outside a frame; `observePage`; `click`; `fill` of plain text; the screenshot; the page's text for host
 checks; the loss of a page or a browser.
 
-Everything else answers `unsupported`, with a sentence that names the member and says it is not built yet on the
-Playwright driver (`notBuilt`). A member the contract lets a driver leave out, and whose absence the runner reports by
-name, is left off the page class until its lane builds it: `frameSource` and `capture`. Element identity, `readElements` and
+The lanes have since built every member; `notBuilt` is gone. A member the contract lets a driver leave out, and whose
+absence the runner reports by name, is left off the page class: `capture`. Element identity, `readElements` and
 `dispatchTo`, is built (lane B1).
+
+## What the driver declares (lane C1)
+
+The driver exports what it can do, as `src/driver/capabilities.ts` names capabilities, in `capabilities.ts`: one
+declaration per engine and system, and one for Electron. Every page and browser of the driver gives its declaration as
+`capabilities`, and the runner reads it before it calls: a command or a request whose capability is not declared never
+reaches the driver and fails with the one error, `notSupported`, "Not supported: <capability>", who cannot, and what to
+do instead. Firefox declares no phone layout, since Playwright takes `isMobile` there and does nothing with it; WebKit
+on macOS declares no proxy (decision D85); Electron declares no emulated screen, touch screen, tap, proxy or popup
+blocker. Where the driver declares a capability and cannot do it for one element or one case, such as a date field it
+would set by script, a made-up redirect on WebKit, or a second proxy in one WebKit browser on Windows, it answers with
+the same error, naming the capability. Its answers to an action are read as the closed list of `src/driver/answers.ts`.
 
 ## Conventions
 

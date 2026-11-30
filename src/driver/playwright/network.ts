@@ -12,6 +12,8 @@ import { Call } from './call.ts'
 import { connectionEnded, failureFromPlaywright } from './errors.ts'
 import { PlaywrightRecords } from './network-records.ts'
 import { PageRoutes } from './network-routes.ts'
+import { notSupported, undeclared } from '../capabilities.ts'
+import { playwrightCapabilities } from './capabilities.ts'
 
 // Lane B4, the network: made-up responses (routes), the proxy, and the console and network records, on Chromium,
 // Firefox and WebKit. Each page's routes and records are kept here, by the Playwright page, and reached through the page
@@ -40,22 +42,21 @@ const windowsWebKitProxies = new WeakMap<Browser, Map<BrowserContext, string>>()
  */
 export function networkRefusal(options: NewPageOptions, where: { readonly engine: WebEngine; readonly browser: Browser }, platform: NodeJS.Platform = process.platform): Failure | undefined {
   if (where.engine !== 'webkit') return undefined
-  if (platform === 'darwin' && options.proxy !== undefined) {
-    return {
-      class: 'unsupported',
-      message: `WebKit on macOS puts a page's proxy in place only after the page's first requests have gone, so they would go around ${withoutCredentials(options.proxy.server)}. Run this target on Chromium or Firefox, or on WebKit on Linux or Windows, or leave out its proxy.`,
-      details: { capability: 'proxy', driver: 'playwright', engine: 'webkit', platform },
-    }
+  const declared = playwrightCapabilities('webkit', platform)
+  if (options.proxy !== undefined) {
+    const lacking = undeclared(declared, ['proxy'])
+    if (lacking !== undefined) return { ...lacking, details: { ...lacking.details, platform } }
   }
   if (platform !== 'win32') return undefined
   const asked = proxyKey(options.proxy)
   const other = [...(windowsWebKitProxies.get(where.browser)?.values() ?? [])].find((setting) => setting !== asked)
   if (other === undefined) return undefined
-  return {
-    class: 'unsupported',
-    message: `WebKit on Windows sends every page of one browser through the same proxy, and a page of this browser is open ${describeProxyKey(other)}. Open this page ${describeProxyKey(asked)} in a browser of its own, or give every WebKit target on Windows the same proxy.`,
-    details: { capability: 'proxy', driver: 'playwright', engine: 'webkit', platform },
-  }
+  return notSupported(declared, {
+    capability: 'proxy',
+    cannot: `open this page ${describeProxyKey(asked)} on Windows, where WebKit sends every page of one browser through the same proxy, and a page of this browser is open ${describeProxyKey(other)}`,
+    instead: 'Open this page in a browser of its own, or give every WebKit target on Windows the same proxy.',
+    details: { platform },
+  })
 }
 
 /**
@@ -120,11 +121,11 @@ const redirectStatuses: ReadonlySet<number> = new Set([301, 302, 303, 307, 308])
 export function routeRefusal(session: Pick<PageSession, 'engine'>, answer: RouteAnswerRecord): Failure | undefined {
   if (session.engine !== 'webkit' || 'abort' in answer || !redirectStatuses.has(answer.status ?? 200)) return undefined
   if (!Object.keys(answer.headers ?? {}).some((name) => name.toLowerCase() === 'location')) return undefined
-  return {
-    class: 'unsupported',
-    message: `page.route() cannot answer with a redirect on WebKit: Playwright's WebKit never follows a made-up ${answer.status} and leaves the request waiting. Answer with the page the redirect leads to, or run this test on Chromium or Firefox.`,
-    details: { capability: 'routes', driver: 'playwright', engine: 'webkit' },
-  }
+  return notSupported(playwrightCapabilities('webkit'), {
+    capability: 'routes',
+    cannot: `answer a request with a made-up redirect: Playwright's WebKit never follows a made-up ${answer.status} and leaves the request waiting`,
+    instead: 'Answer with the page the redirect leads to, or run this test on Chromium or Firefox.',
+  })
 }
 
 /** `page.unroute()`: takes away every route added with `pattern`, within `timeoutMs`, and says how many went. */
