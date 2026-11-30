@@ -144,7 +144,7 @@ function assertMadeUp(failure: { readonly message: string; readonly details?: Re
   assert.deepEqual({ rule, check, reader: named, inputSent, rest }, { rule: 'R1', check: 'made-up-reader', reader, inputSent: false, rest: {} }, failure?.message)
   assert.match(String(address), /^http:\/\/127\.0\.0\.1:\d+\//, failure?.message)
   assert.match(String(address), path, failure?.message)
-  assert.match(failure?.message ?? '', /^Refused: R1 secret-stays-out\nCould not fill getByLabel\('Password'\) with \{\{password\}\}: /)
+  assert.match(failure?.message ?? '', /^Refused: R1 secret-stays-out\nCould not fill (?:frame\(locator\('iframe'\)\)\.)?getByLabel\('Password'\) with \{\{password\}\}: /)
 }
 
 // Every form a value could be written in, and every run of ten characters of it.
