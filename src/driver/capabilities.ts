@@ -1,4 +1,4 @@
-import type { NativeKind, WebEngine } from '../browser/contract.ts'
+import type { NativeKind, NewPageOptions, WebEngine } from '../browser/contract.ts'
 import type { PageCommand } from '../protocol/commands.ts'
 import type { Failure, FailureDetail } from '../protocol/failures.ts'
 import { commandLocators } from '../protocol/commands.ts'
@@ -52,11 +52,19 @@ export type DriverId = 'retest' | 'playwright' | 'webdriveragent' | 'mac2' | 'ag
 /** What a driver drives: a web engine, an Electron app, or a kind of native app. */
 export type Driven = WebEngine | 'electron' | NativeKind
 
+/** What a driver says of a capability it lacks, in place of the list's own words: why it cannot, and what to do instead. */
+export type CapabilityAdvice = { readonly cannot?: string; readonly instead?: string }
+
 /**
- * A driver as the one error names it: its id, what it drives, and the subject of the error's second sentence, such as
- * "The Playwright driver on Firefox".
+ * A driver as the one error names it: its id, what it drives, the subject of the error's second sentence, such as
+ * "The Playwright driver on Firefox", and its own words for capabilities it lacks, where it knows better than the list.
  */
-export type DriverIdentity = { readonly driver: DriverId; readonly drives: Driven; readonly who: string }
+export type DriverIdentity = {
+  readonly driver: DriverId
+  readonly drives: Driven
+  readonly who: string
+  readonly advice?: Readonly<Partial<Record<Capability, CapabilityAdvice>>>
+}
 
 /** What a driver declares: who it is, and the capabilities it has. */
 export type DriverDeclaration = DriverIdentity & { readonly capabilities: ReadonlySet<Capability> }
@@ -67,7 +75,8 @@ export type DriverDeclaration = DriverIdentity & { readonly capabilities: Readon
  * @example declareDriver({ driver: 'playwright', drives: 'firefox', who: 'The Playwright driver on Firefox' }, ['click', 'fill']).capabilities.has('swipe') // false
  */
 export function declareDriver(identity: DriverIdentity, capabilities: readonly Capability[]): DriverDeclaration {
-  return Object.freeze({ driver: identity.driver, drives: identity.drives, who: identity.who, capabilities: new Set(capabilities) })
+  const { driver, drives, who, advice } = identity
+  return Object.freeze({ driver, drives, who, ...(advice === undefined ? {} : { advice }), capabilities: new Set(capabilities) })
 }
 
 /** Whether a driver declared a capability. */
@@ -96,8 +105,9 @@ export type NotSupported = {
 export function notSupported(driver: DriverIdentity, unsupported: NotSupported): Failure {
   const { capability } = unsupported
   const words = wordsOf(capability)
-  const cannot = unsupported.cannot ?? words.cannot
-  const instead = unsupported.instead ?? words.instead ?? `Run this test on a target whose driver can ${cannot}.`
+  const own = driver.advice?.[capability]
+  const cannot = unsupported.cannot ?? own?.cannot ?? words.cannot
+  const instead = unsupported.instead ?? own?.instead ?? words.instead ?? `Run this test on a target whose driver can ${words.cannot}.`
   return {
     class: 'unsupported',
     message: `Not supported: ${capability}\n${driver.who} cannot ${cannot}.\n${instead}`,
@@ -174,6 +184,18 @@ function ownCapabilities(command: PageCommand): readonly Capability[] {
     case 'observeScreenshot':
       return command.locator === undefined ? [] : ['elementPicture']
   }
+}
+
+/**
+ * The capabilities opening a page with these options needs from the browser's driver: an emulated screen, a touch
+ * screen, a phone's layout, a proxy and a saved state, each only when the options ask for it.
+ *
+ * @example openingCapabilities({ emulation: { viewport: { width: 412, height: 915 }, deviceScaleFactor: 2.6, touch: true, isMobile: true } }) // ['emulation', 'touch', 'mobileLayout']
+ */
+export function openingCapabilities(options: NewPageOptions): readonly Capability[] {
+  const { emulation, proxy, storageState } = options
+  const screen: readonly Capability[] = emulation === undefined ? [] : ['emulation', ...(emulation.touch ? ['touch' as const] : []), ...(emulation.isMobile ? ['mobileLayout' as const] : [])]
+  return [...screen, ...(proxy === undefined ? [] : ['proxy' as const]), ...(storageState === undefined ? [] : ['savedState' as const])]
 }
 
 /** A part of a trust rule that stands on a capability, and the rule it belongs to. */

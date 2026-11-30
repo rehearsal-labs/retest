@@ -6,11 +6,11 @@ import type { EventBody } from '../protocol/events.ts'
 import type { Failure, SourceLocation } from '../protocol/failures.ts'
 import type { ChildMessage, ParentMessage } from '../protocol/messages.ts'
 import type { Timeouts } from '../protocol/timeouts.ts'
+import { notSupported, undeclared } from '../driver/capabilities.ts'
 import { smallestBudget } from '../protocol/deadline.ts'
 import { dialogTextLimit, unwaitedDialogMessage, withDialogWords } from '../protocol/dialogs.ts'
 import { formatSessionId } from '../protocol/evidence.ts'
 import { errorMessage, failure, truncateText, withLocation } from '../protocol/failures.ts'
-import { NativePageAdapter } from './native-pool.ts'
 
 /**
  * What the parent's handling of a test's dialogs and popups needs of the running test: its pages, its own and the
@@ -103,7 +103,10 @@ export class TestDialogs {
     if (refusal !== undefined) return this.#reply(id, { kind: 'failed', failure: withLocation(refusal, location) })
     const page = this.#host.page(app)
     if (page === undefined) return this.#host.violation(`sent a dialog request for the app ${JSON.stringify(app)}, which this test does not use`)
-    if (page.armDialog === undefined) return this.#refuse(id, failure('unsupported', noDialogs(app, page), location))
+    // A page whose driver did not declare dialogs is never asked; one that declared them and has no way to hand one over
+    // gives the same error.
+    const refused = undeclared(page.capabilities, ['dialogs'])
+    if (refused !== undefined || page.armDialog === undefined) return this.#refuse(id, withLocation(refused ?? notSupported(page.capabilities, { capability: 'dialogs' }), location))
     const stop = new AbortController()
     const remaining = this.#host.remainingMs()
     const arming = page.armDialog(remaining === undefined ? message.timeoutMs : Math.max(1, smallestBudget(message.timeoutMs, remaining)), stop.signal)
@@ -232,8 +235,3 @@ export function withDialogText(result: CommandResult, redact: (text: string) => 
   return failure === result.failure ? result : { ok: false, failure }
 }
 
-// A native app shows no JavaScript dialog; any other page without dialogs belongs to an engine that refuses them.
-function noDialogs(app: string, page: OwnedPage): string {
-  if (page instanceof NativePageAdapter) return `${app} is a native app, which shows no JavaScript dialog. Answer its alerts with page.alert.`
-  return `The page of ${app} cannot hand its dialogs to a test.`
-}

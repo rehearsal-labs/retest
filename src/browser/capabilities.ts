@@ -1,4 +1,4 @@
-import type { Capability, DriverDeclaration } from '../driver/capabilities.ts'
+import type { Capability, CapabilityAdvice, DriverDeclaration } from '../driver/capabilities.ts'
 import { declareDriver } from '../driver/capabilities.ts'
 
 // What Retest's own web drivers declare, as measured in their code on 30 November 2026. These drivers are deleted at
@@ -45,11 +45,31 @@ const electron: readonly Capability[] = [
 /** What Retest's own Chromium driver declares. */
 export const retestChromiumCapabilities: DriverDeclaration = declareDriver({ driver: 'retest', drives: 'chromium', who: "Retest's own Chromium driver" }, chromium)
 
+// What to do on Firefox and WebKit instead: Retest's own Chromium driver has each of these.
+const onChromium: CapabilityAdvice = { instead: 'Run this test on Chromium, Chrome or Edge.' }
+const firefoxAdvice: Readonly<Partial<Record<Capability, CapabilityAdvice>>> = {
+  dialogs: onChromium, routes: onChromium, dragTo: onChromium, frames: onChromium, layout: onChromium, elementPicture: { instead: 'Compare the whole page instead.' },
+  proxy: { cannot: "send one page's requests through a proxy: the Firefox release Retest drives ignores the proxy of a user context", instead: 'Leave out proxy for a Firefox target.' },
+  touch: { instead: 'A Firefox target takes a viewport, and no device.' },
+  mobileLayout: { instead: 'A Firefox target takes a viewport, and no device.' },
+}
+const webKitAdvice: Readonly<Partial<Record<Capability, CapabilityAdvice>>> = {
+  dialogs: onChromium, routes: onChromium, dragTo: onChromium, frames: onChromium, layout: onChromium, elementPicture: { instead: 'Compare the whole page instead.' },
+  proxy: { instead: 'Remove the proxy from this WebKit target.' },
+  touch: { instead: 'Give this WebKit target a viewport, or a screen with isMobile and touch false.' },
+  mobileLayout: { instead: 'Give this WebKit target a viewport, or a screen with isMobile and touch false.' },
+}
+const electronAdvice: Readonly<Partial<Record<Capability, CapabilityAdvice>>> = {
+  emulation: { cannot: 'emulate a screen in an app that shows its own windows' },
+  proxy: { cannot: 'send an app that sends its requests its own way through a proxy' },
+  savedState: { cannot: 'save a sign-in state from an app that keeps its own storage', instead: "Set userDataDir to keep the app's data from one launch to the next." },
+}
+
 /** What Retest's own Firefox driver declares. */
-export const retestFirefoxCapabilities: DriverDeclaration = declareDriver({ driver: 'retest', drives: 'firefox', who: "Retest's own Firefox driver" }, firefoxAndWebKit)
+export const retestFirefoxCapabilities: DriverDeclaration = declareDriver({ driver: 'retest', drives: 'firefox', who: "Retest's own Firefox driver", advice: firefoxAdvice }, firefoxAndWebKit)
 
 /** What Retest's own WebKit driver declares. */
-export const retestWebKitCapabilities: DriverDeclaration = declareDriver({ driver: 'retest', drives: 'webkit', who: "Retest's own WebKit driver" }, firefoxAndWebKit)
+export const retestWebKitCapabilities: DriverDeclaration = declareDriver({ driver: 'retest', drives: 'webkit', who: "Retest's own WebKit driver", advice: webKitAdvice }, firefoxAndWebKit)
 
 /** What Retest's own Chromium driver declares in the windows of an Electron app. */
-export const retestElectronCapabilities: DriverDeclaration = declareDriver({ driver: 'retest', drives: 'electron', who: "Retest's own driver of an Electron app" }, electron)
+export const retestElectronCapabilities: DriverDeclaration = declareDriver({ driver: 'retest', drives: 'electron', who: "Retest's own driver of an Electron app", advice: electronAdvice }, electron)

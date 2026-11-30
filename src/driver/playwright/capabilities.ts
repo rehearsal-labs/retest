@@ -1,5 +1,5 @@
 import type { WebEngine } from '../../browser/contract.ts'
-import type { Capability, DriverDeclaration } from '../capabilities.ts'
+import type { Capability, CapabilityAdvice, DriverDeclaration } from '../capabilities.ts'
 import { declareDriver } from '../capabilities.ts'
 
 // What the Playwright driver declares, as measured in its code (SURFACE.md part 5, "The drivers after step 2"). A
@@ -27,6 +27,15 @@ const everyEngine: readonly Capability[] = [
 // Each engine and system's declaration, made once.
 const declared = new Map<string, DriverDeclaration>()
 
+// Why an engine lacks what Playwright offers on the others, and what to do instead.
+const advice: Readonly<Partial<Record<Capability, CapabilityAdvice>>> = {
+  mobileLayout: { cannot: 'lay a page out as a phone does, which Playwright does not support on Firefox', instead: 'Give this Firefox target a screen with isMobile false, or run it on Chromium or WebKit.' },
+  proxy: {
+    cannot: "send a page through a proxy on macOS, where WebKit puts a page's proxy in place only after the page's first requests have gone",
+    instead: 'Run this target on Chromium or Firefox, or on WebKit on Linux or Windows, or leave out its proxy.',
+  },
+}
+
 /**
  * What the Playwright driver declares for pages of `engine`, on the system `platform` runs: everything it does on every
  * engine, a phone's layout on Chromium and WebKit, and a proxy wherever the engine puts it in place before a page's
@@ -40,7 +49,7 @@ export function playwrightCapabilities(engine: WebEngine, platform: NodeJS.Platf
   if (known !== undefined) return known
   const mobileLayout: readonly Capability[] = engine === 'firefox' ? [] : ['mobileLayout']
   const proxy: readonly Capability[] = engine === 'webkit' && platform === 'darwin' ? [] : ['proxy']
-  const declaration = declareDriver({ driver: 'playwright', drives: engine, who: `The Playwright driver on ${engineNames[engine]}` }, [...everyEngine, ...mobileLayout, ...proxy])
+  const declaration = declareDriver({ driver: 'playwright', drives: engine, who: `The Playwright driver on ${engineNames[engine]}`, advice }, [...everyEngine, ...mobileLayout, ...proxy])
   declared.set(key, declaration)
   return declaration
 }

@@ -1,5 +1,6 @@
 import type { Capability, DriverDeclaration } from '../../src/driver/capabilities.ts'
 import type { PageCommand } from '../../src/protocol/commands.ts'
+import type { LocatorRecipe } from '../../src/protocol/locator.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { retestChromiumCapabilities, retestElectronCapabilities, retestFirefoxCapabilities, retestWebKitCapabilities } from '../../src/browser/capabilities.ts'
@@ -78,7 +79,7 @@ test('undeclared names the first capability a call needs that the driver did not
 })
 
 test('a command needs the capability of its action, frames for a locator in a frame, and secretFill for a secret', () => {
-  const framed = { ...button, frame: [{ by: 'css', selector: 'iframe' }] } as const
+  const framed: LocatorRecipe = { ...button, frame: [{ by: 'css', selector: 'iframe' }] }
   const cases: readonly [PageCommand, readonly Capability[]][] = [
     [{ kind: 'goto', url: '/' }, ['navigate']],
     [{ kind: 'goBack' }, ['navigate']],

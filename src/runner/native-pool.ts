@@ -31,6 +31,7 @@ import { endHolder, holdKernelLock } from '../native/desktop-lock.ts'
 import { readAppBundle } from '../native/identity.ts'
 import { ensureExecutorBuild } from '../native/executors.ts'
 import { IosSimulatorRuntime } from '../native/ios-simulator.ts'
+import { commandCapabilities, declares, notSupported } from '../driver/capabilities.ts'
 import { nativeCapabilities } from '../native/capabilities.ts'
 import { NativeInteractionSession } from '../native/interaction-session.ts'
 import { launchLoggedNativeApp } from '../native/logs.ts'
@@ -303,7 +304,7 @@ export class NativeBrowserAdapter implements OwnedBrowser {
     const opened = await this.#options.interact(this.#options.runtime, { ...this.#options.options, launcher }, timeoutMs, this.#options.signal, this.#options.tools)
     if (!opened.ok) throw new NativeError(opened.failure)
     this.#page = new NativePageAdapter(opened.value)
-    if (this.target.platform === 'ios-simulator' || this.target.platform === 'android') {
+    if (declares(this.capabilities, 'install')) {
       const installed = await opened.value.install({ appPath: this.target.appPath }, timeoutMs, this.#options.signal)
       if (!installed.result.ok) throw new NativeError(installed.result.failure)
     }
@@ -427,7 +428,7 @@ export class NativePageAdapter implements OwnedPage {
     if (command.kind === 'nativeKeyboard') {
       // The first-run keyboard card is an iOS screen. The types keep it off a macOS page; a caller that reaches it anyway
       // is refused here, before anything is read or pressed.
-      if (command.operation === 'dismissFirstRunCard' && this.native.platform === 'macos') return unsupported('The first-run keyboard card is an iOS screen, and a macOS app has none, so Retest sent nothing.')
+      if (command.operation === 'dismissFirstRunCard' && this.native.platform === 'macos') return { ok: false, failure: notSupported(this.capabilities, { capability: 'keyboard', cannot: 'dismiss the first-run keyboard card, an iOS screen a macOS app does not have' }) }
       if (command.operation === 'wait') {
         const read = await this.native.waitForKeyboard(timeoutMs, signal)
         return read.ok ? { ok: true, kind: 'nativeKeyboard' } : read
@@ -445,8 +446,8 @@ export class NativePageAdapter implements OwnedPage {
       if (command.kind === 'fill' && command.secret !== undefined && command.allowedOrigins?.includes(this.bundleId) !== true) return unsupported(`Retest typed no secret into ${this.bundleId}: a secret reaches a native app only after Retest has checked that secretOrigins names its bundle id.`)
       return (await this.native.dispatch(command, timeoutMs, signal)).result
     }
-    if (command.kind === 'observeLayout') return unsupported('Layout matchers measure a web page, and a native app has no page layout to measure, so Retest measured nothing.')
-    return unsupported(`${command.kind} is a web capability and is not available on a native app.`)
+    // The runner refuses what the driver did not declare before it calls, so these answer only a caller that skipped it.
+    return { ok: false, failure: notSupported(this.capabilities, { capability: commandCapabilities(command)[0] ?? 'navigate' }) }
   }
   capture(timeoutMs: number): Promise<{ readonly ok: true; readonly capture: NativeCapture } | { readonly ok: false; readonly failure: Failure }> { return this.native.capture(timeoutMs) }
   frameSource(identity: RecordIdentity): FrameSource { return this.native.frameSource(identity) }
