@@ -727,7 +727,7 @@ export class TestRun {
    * modifiers, position, click count and delay beside its time (C-017); a refusal rejects the action as `action` does.
    */
   actionRead(app: string, command: ActionCommand, location: SourceLocation | undefined, read: ReadCallOptions): Operation<void> {
-    return this.actionAnswered(app, command, { location, read }, () => undefined)
+    return this.actionAnswered<void>(app, command, { location, read }, () => undefined)
   }
 
   /**
