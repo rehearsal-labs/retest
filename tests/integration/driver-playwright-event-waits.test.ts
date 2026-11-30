@@ -149,10 +149,10 @@ for (const engine of engines) {
 
     const unwaited = ending(finished, names.unwaited)
     assert.equal(unwaited.class, 'not_actionable', JSON.stringify(unwaited))
-    assert.match(unwaited.message ?? '', /^The page opened an alert dialog that says "Saved the task" while Retest tried to click getByRole\('button', \{ name: 'Save' \}\)\. Retest dismissed it\./)
+    assert.match(unwaited.message ?? '', /^Refused: R8 nothing-unasked\nThe page opened an alert dialog that says "Saved the task" while Retest tried to click getByRole\('button', \{ name: 'Save' \}\)\. Retest dismissed it\./)
 
     assert.deepEqual(ending(finished, names.unawaited).class, 'not_awaited')
-    assert.match(ending(finished, names.unawaited).message ?? '', /^page\.waitForEvent\('dialog'\) on line \d+ was never awaited\. Add await before it\./)
+    assert.match(ending(finished, names.unawaited).message ?? '', /^Refused: R2 must-check\npage\.waitForEvent\('dialog'\) on line \d+ was never awaited\.\nAdd await before it\./)
 
     const nothing = ending(finished, names.nothing)
     assert.equal(nothing.class, 'timeout', JSON.stringify(nothing))
