@@ -9,6 +9,7 @@ import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { readPng } from '../../src/shared/png.ts'
 import { assertOk, byTestId, goto, openApp, openPage, scroll, sharedBrowser } from './browser-harness.ts'
+import { drivenByPlaywright } from './engines.ts'
 
 // The pictures a screenshot comparison takes on a Chromium page, against the driver: the viewport, one element clipped
 // to its box at the page's own scale, an element scrolled into view, whose clip is measured from the document, and
@@ -86,9 +87,14 @@ test('an element is pictured clipped to its box, and at twice the pixels on a sc
   const sharp = await stablePage(t, 2)
   if (sharp === undefined) return
   assertOk(await goto(sharp, '/stable'))
-  const doubled = pictureOf(await take(sharp, { locator: byTestId('swatch') }))
+  // Retest's own drivers take every picture at the device's scale; the Playwright driver takes one when asked (C-060).
+  const doubled = pictureOf(await take(sharp, { locator: byTestId('swatch'), scale: 'device' }))
   assert.deepEqual([doubled.image.width, doubled.image.height, doubled.taken.scale], [240, 160, 2])
   assert.ok(allOf(doubled.image, swatch), 'every pixel is the swatch')
+  if (!drivenByPlaywright()) return
+  // C-060: left to its defaults, the Playwright driver takes it at CSS scale, as Playwright's toHaveScreenshot does.
+  const css = pictureOf(await take(sharp, { locator: byTestId('swatch') }))
+  assert.deepEqual([css.image.width, css.image.height, css.taken.scale], [120, 80, 1])
 })
 
 test('an element scrolled into view is pictured where it now is, measured from the document', async (t) => {
@@ -96,6 +102,15 @@ test('an element scrolled into view is pictured where it now is, measured from t
   if (page === undefined) return
   assertOk(await goto(page, '/stable?tall=1'))
   const below = await take(page, { locator: byTestId('far') })
+  if (drivenByPlaywright()) {
+    // C-059: the Playwright driver scrolls the element into view first, as Playwright's locator.screenshot() does.
+    const scrolled = pictureOf(below)
+    assert.equal(scrolled.taken.scrolled, true)
+    assert.deepEqual([scrolled.image.width, scrolled.image.height], [100, 60])
+    assert.ok(scrolled.taken.clip !== undefined && scrolled.taken.clip.top < 300 && scrolled.taken.clip.top >= 0, JSON.stringify(scrolled.taken.clip))
+    assert.ok(allOf(scrolled.image, far), 'every pixel is the box, not what lies above or below it in the document')
+    return
+  }
   assert.ok(below.ok && 'target' in below, JSON.stringify(below))
   assert.deepEqual(below.target, { count: 1, refused: 'outside' }, 'a picture never scrolls the page to the element')
   assertOk(await scroll(page, undefined, { y: 750 }))
