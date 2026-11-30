@@ -26,6 +26,6 @@ test('refuses what a locator does not take', async ({ page }) => {
   await page.getByTestId('menu').hover('slowly') // type-error TS2559 Type '"slowly"' has no properties in common with type 'CallOptions'.
   const url: string = page.url()
   expect(url).toContain('/')
-  await page.reload('/tasks') // type-error TS2559 Type '"/tasks"' has no properties in common with type 'CallOptions'.
+  await page.reload('/tasks') // type-error TS2559 Type '"/tasks"' has no properties in common with type 'HistoryOptions'.
   await expect(page.getByRole('listitem').first()).toBeVisible()
 })

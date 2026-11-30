@@ -147,7 +147,7 @@ test(${JSON.stringify(names.ambiguous)}, async ({ page }) => {
 
 test(${JSON.stringify(names.notFound)}, async ({ page }) => {
   await page.goto('/reads')
-  await page.getByTestId('nothing-here').textContent({ timeout: 500 })
+  await page.getByTestId('nothing-here').textContent({ timeout: 500 }) // nothing matches, so the read only has to run out
 })
 
 test(${JSON.stringify(names.notHtml)}, async ({ page }) => {
@@ -182,7 +182,7 @@ test(${JSON.stringify(names.waits)}, async ({ page }) => {
 
 test(${JSON.stringify(names.waitHidden)}, async ({ page }) => {
   await page.goto('/reads')
-  await page.getByTestId('status').waitFor({ state: 'hidden', timeout: 500 })
+  await page.getByTestId('status').waitFor({ state: 'hidden', timeout: 500 }) // the status stays shown, so the wait only has to run out
 })
 
 test(${JSON.stringify(names.predicate)}, async ({ page }) => {
@@ -203,17 +203,17 @@ test(${JSON.stringify(names.clearFocus)}, async ({ page }) => {
 
 test(${JSON.stringify(names.focusHidden)}, async ({ page }) => {
   await page.goto('/reads')
-  await page.getByTestId('hidden-field').focus({ timeout: 500 })
+  await page.getByTestId('hidden-field').focus({ timeout: 500 }) // the field stays hidden, so the focus only has to run out
 })
 
 test(${JSON.stringify(names.focusCovered)}, async ({ page }) => {
   await page.goto('/reads')
-  await page.getByTestId('covered').focus({ timeout: 500 })
+  await page.getByTestId('covered').focus({ timeout: 500 }) // the cover stays, so the focus only has to run out
 })
 
 test(${JSON.stringify(names.focusPlain)}, async ({ page }) => {
   await page.goto('/reads')
-  await page.getByTestId('plain').focus({ timeout: 500 })
+  await page.getByTestId('plain').focus({ timeout: 500 }) // the text never takes the focus, so the focus only has to run out
 })
 
 test(${JSON.stringify(names.content)}, async ({ page }) => {
