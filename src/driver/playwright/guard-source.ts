@@ -113,10 +113,13 @@ const captureSource = String.raw`function capturePrimordials() {
  * and an arming that stopped input holds it until Retest has read what it stopped. `document.open()` erases every
  * listener of the window; the guard notices, counts it, and listens again. `command(json, target)` runs one command.
  */
-const guardSource = String.raw`function createGuard(P, reportName, straysPass) {
+const guardSource = String.raw`function createGuard(P, reportName, shareable) {
   // Strict mode keeps every function of the guard off a stack a page can read: V8 hands a page that asks for them
   // (Error.prepareStackTrace and getFunction) only the functions of frames that are not strict.
   'use strict'
+  // Lane D9: in a browser launched for a raw test, typing nothing armed goes on once the browser is shared with the
+  // test's process, since it is the test's own typing through Playwright. Until then it is stopped as anywhere else.
+  let straysPass = false
   const apply = P.apply
   const blank = () => P.create(null)
   const field = (object, name) => (object !== null && typeof object === 'object' && P.hasOwn(object, name) ? object[name] : undefined)
@@ -696,6 +699,10 @@ const guardSource = String.raw`function createGuard(P, reportName, straysPass) {
     else if (op === 'aim') result = aim(target)
     else if (op === 'verdict') result = verdict(request)
     else if (op === 'stray') result = make([['status', 'stray'], ['documentId', documentId], ['strays', strayAnswer()]])
+    else if (op === 'strays-pass' && shareable === true) {
+      straysPass = true
+      result = make([['status', 'passing']])
+    }
     else if (op === 'disarm') {
       // A disarm that names an arming ends that one only, so one sent in the background for a command that ended
       // cannot end the next command's arming (review of phase B, finding 12). The finder's own disarm names none.
@@ -710,17 +717,18 @@ const guardSource = String.raw`function createGuard(P, reportName, straysPass) {
 
 /**
  * The init script: makes the guard of each document and frame before its own scripts run, and answers the bridge's
- * request event, which it stops before any other listener can hear it. It puts nothing on the window. With `straysPass`,
- * a key or text that reaches a document nothing armed goes on, as in a browser shared with a raw test, whose own typing
- * Retest never arms (lane D9); armed input is guarded as ever.
+ * request event, which it stops before any other listener can hear it. It puts nothing on the window. With `shareable`,
+ * the browser may be shared with a raw test (lane D9): the guard then takes one more command, `strays-pass`, after which
+ * a key or text that reaches the document with nothing armed goes on, since it is the test's own typing, which Retest
+ * never arms. Until that command, and in every other browser, such typing is stopped; armed input is guarded as ever.
  */
-export function guardInitSource(names: BridgeNames, straysPass = false): string {
+export function guardInitSource(names: BridgeNames, shareable = false): string {
   return String.raw`(() => {
   'use strict'
   const capture = ${captureSource}
   const createGuard = ${guardSource}
   const P = capture()
-  const guard = createGuard(P, ${JSON.stringify(names.report)}, ${straysPass ? 'true' : 'false'})
+  const guard = createGuard(P, ${JSON.stringify(names.report)}, ${shareable ? 'true' : 'false'})
   const options = P.create(null)
   options.capture = true
   const onRequest = (event) => {
@@ -744,6 +752,21 @@ export function guardInitSource(names: BridgeNames, straysPass = false): string 
   const observerOptions = P.create(null)
   observerOptions.childList = true
   P.apply(P.observe, new P.MutationObserverConstructor(listen), [P.document, observerOptions])
+})()`
+}
+
+/**
+ * The script that tells the guard of each document opened from now on that typing nothing armed goes on, added to the
+ * context of a browser launched for a raw test once it is shared with the test's process (lane D9). It runs after the
+ * guard's own init script, as Playwright runs a context's scripts in the order they were added, and sends the guard its
+ * command as the finder does, by the bridge's request event, so it puts nothing on the window either. A guard that was
+ * not made shareable answers it as a command it does not know, and stays as it was.
+ */
+export function guardStraysPassSource(names: BridgeNames): string {
+  return String.raw`(() => {
+  const init = Object.create(null)
+  init.detail = '{"op":"strays-pass"}'
+  window.dispatchEvent(new CustomEvent(${JSON.stringify(names.request)}, init))
 })()`
 }
 

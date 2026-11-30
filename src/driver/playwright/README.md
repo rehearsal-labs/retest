@@ -434,8 +434,11 @@ where each is held.
   answers goes through, one nobody answers is dismissed and fails the test as an unwaited dialog (R8). A window with no
   input of Retest's behind it is kept, and a file picker nothing of Retest's armed is left to the test. A dialog that
   opens during a command of Retest's still fails that command.
-- The guard on input is installed with strays passing in such a browser's context (`installGuard(context, true)`): a key
-  or text no arming of Retest's is behind goes on, since it is the test's own typing. Armed input is guarded as ever.
+- The guard on input is installed shareable in such a browser's context (`installGuard(context, true)`), and is as
+  strict as anywhere until the share. `shareRaw` then calls `letStraysPass` on each of Retest's contexts before the
+  endpoint leaves the process: a script added to the context and a command through the bridge to every open document
+  tell the guard that a key or text no arming of Retest's is behind goes on, since it is the test's own typing. A raw
+  test that never calls `page.raw()` keeps R7 whole. Armed input is guarded as ever.
 - The driver declares `raw` on Chromium, Firefox and WebKit on every system; its Electron declaration does not.
 
 ## Running it

@@ -224,7 +224,7 @@ To do: name the whole text, or pass a `RegExp` to match a part.
 A test that asks for Playwright's own page with `{ raw: true }` gives up part of the rules. Its result carries
 `rawAccess`, with what it loses: `{ "loses": ["R7", "R8", "calls", "secrets"] }`.
 
-- R7: the guard on input lets the test's own typing through Playwright.
+- R7: from the moment the test calls `page.raw()`, the guard on input lets the test's own typing through Playwright.
 - R8: the dialogs, windows and file pickers the test takes itself are not held to R8.
 - `calls`: Retest records what the page did, not each call the test made through Playwright.
 - `secrets`: no secret is typed. `secret()`, an inbox message's code and its link fail with R1.

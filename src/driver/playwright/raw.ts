@@ -9,6 +9,7 @@ import { isDialogType } from '../../protocol/dialogs.ts'
 import { errorMessage } from '../../protocol/failures.ts'
 import { errorCode } from '../../shared/error-code.ts'
 import { playwrightErrorText } from './errors.ts'
+import { letStraysPass } from './guard.ts'
 
 // Lane D9, raw Playwright access on the driver, by the route probe A5 measured on Chromium, Firefox and WebKit, on Linux,
 // macOS and Windows (D31): a browser launched for one raw test alone is bound with `browser.bind()` in Retest's process,
@@ -136,7 +137,13 @@ export class RawShare {
     observer.on('context', (context) => {
       if (!ownContexts.has(context)) watchContext(context, state)
     })
-    // From here the page's dialogs and windows are the test's to answer too.
+    // From here the test's own typing through Playwright goes on in every document of Retest's contexts, the open ones and
+    // those opened later, and the page's dialogs and windows are the test's to answer too. Until now the guard stopped
+    // typing nothing armed, so a raw test that never calls page.raw() loses nothing of R7.
+    for (const context of browser.contexts()) {
+      const { guarded } = await letStraysPass(context, Math.max(1, deadline - performance.now()))
+      if (guarded > 0) state.note(`${guarded} ${guarded === 1 ? 'document' : 'documents'} of the page did not answer Retest's guard; typing there that nothing of Retest's armed is still stopped.`)
+    }
     state.shared = true
     state.note(`Retest shared the browser with the test's process for raw Playwright access.`)
     return { endpoint, engine }

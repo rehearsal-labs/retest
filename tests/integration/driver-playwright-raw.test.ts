@@ -29,6 +29,7 @@ const secrets = { RETEST_RAW_PASSWORD: password }
 
 const shop = `<!doctype html><meta charset="utf-8"><title>Shop</title>
 <h1>Shop</h1>
+<label>Name <input id="name"></label>
 <label>Password <input type="password" id="password" oninput="document.getElementById('typed').textContent = this.value === '' ? '' : 'typed'"></label>
 <p id="typed" data-testid="typed"></p>
 <button id="ask" onclick="document.getElementById('answer').textContent = confirm('Pay now?') ? 'yes' : 'no'">Ask</button>
@@ -106,6 +107,19 @@ test('opens a context of its own', { raw: true }, async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Shop' })).toBeVisible()
 })
 
+test('types through raw access', { raw: true }, async ({ page }) => {
+  await page.goto('/')
+  const playwrightPage = await page.raw()
+  await playwrightPage.locator('#name').pressSequentially('Ada')
+  await expect(page.getByLabel('Name')).toHaveValue('Ada')
+})
+
+test('never calls page.raw()', { raw: true }, async ({ page }) => {
+  await page.goto('/')
+  await page.getByLabel('Name').fill('Ada')
+  await expect(page.getByLabel('Name')).toHaveValue('Ada')
+})
+
 test('types a secret with raw access', { raw: true }, async ({ page }) => {
   await page.goto('/')
   await page.getByLabel('Password').fill(secret('password'))
@@ -150,6 +164,14 @@ for (const engine of engines) {
     assert.ok(logLines(run.output).some((line) => line.includes('The test opened a browser context of its own')), "Retest's own connection heard the context the test opened")
     assert.ok(logLines(run.output).some((line) => line.includes("A page in the test's own context showed an alert dialog nobody answered; Retest dismissed it.")), 'an alert nobody answered there never held its page')
 
+    // Finding 8 of the review of phases C and D: the guard lets the test's own typing through only once it holds the page.
+    const typed = testNamed(run, 'types through raw access')
+    assert.equal(typed.status, 'passed', typed.failure?.message)
+    assert.ok(rawAccessUsed(typed))
+    const kept = testNamed(run, 'never calls page.raw()')
+    assert.equal(kept.status, 'passed', kept.failure?.message)
+    assert.equal(rawAccessUsed(kept), false, 'a raw test that never took the page loses nothing, and its result says nothing of raw access')
+
     const refused = testNamed(run, 'types a secret with raw access')
     assert.equal(refused.status, 'failed')
     assert.equal(refused.failure?.details?.['rule'], 'R1')
@@ -159,11 +181,11 @@ for (const engine of engines) {
     assert.equal(plain.status, 'passed', plain.failure?.message)
     assert.equal(rawAccessUsed(plain), false)
 
-    // Five raw tests, five browsers of their own; the plain test's is the sixth, shared. Each launch is told once; their
+    // Seven raw tests, seven browsers of their own; the plain test's is the eighth, shared. Each launch is told once; their
     // process ids are not counted, since Windows hands an ended process's id to the next one soon.
     const started = eventsOf(run.events, 'browser.started')
-    assert.equal(started.length, 6, `six browsers started: ${started.map((event) => event.pid).join(', ')}`)
-    assert.equal(logLines(run.output).filter((line) => line.includes("Retest shared the browser with the test's process for raw Playwright access.")).length, 4, 'four browsers were shared, the ones whose tests called page.raw()')
+    assert.equal(started.length, 8, `eight browsers started: ${started.map((event) => event.pid).join(', ')}`)
+    assert.equal(logLines(run.output).filter((line) => line.includes("Retest shared the browser with the test's process for raw Playwright access.")).length, 5, 'five browsers were shared, the ones whose tests called page.raw()')
     // Condition 4: the file bind writes, which names the endpoint and holds the launch options, was found and removed.
     assert.equal(logLines(run.output).some((line) => line.includes('Retest found no file of the shared browser to remove')), false)
     assert.deepEqual(rawFolders().filter((folder) => !before.has(folder)), [], 'the folders the sockets lay in are gone with their browsers')

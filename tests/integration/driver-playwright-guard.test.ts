@@ -9,7 +9,7 @@ import { createServer } from 'node:http'
 import { after, test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { Call } from '../../src/driver/playwright/call.ts'
-import { guardedInput, installGuard } from '../../src/driver/playwright/guard.ts'
+import { guardedInput, installGuard, letStraysPass } from '../../src/driver/playwright/guard.ts'
 import { guardInitSource } from '../../src/driver/playwright/guard-source.ts'
 import { loadPlaywright } from '../../src/driver/playwright/library.ts'
 import { browserEnvironment, NavigationTracker } from '../../src/driver/playwright/runtime.ts'
@@ -39,11 +39,12 @@ function browserOf(engine: WebEngine): Promise<Browser> {
   return opening
 }
 
-// A page of the driver, as page.ts builds it, with the guard in its context before its first document.
-async function opened(t: TestContext, engine: WebEngine): Promise<PageSession> {
+// A page of the driver, as page.ts builds it, with the guard in its context before its first document; `shareable` as in
+// a browser launched for a raw test.
+async function opened(t: TestContext, engine: WebEngine, shareable = false): Promise<PageSession> {
   const context = await (await browserOf(engine)).newContext()
   t.after(() => context.close())
-  await installGuard(context)
+  await installGuard(context, shareable)
   const page = await context.newPage()
   const navigation = new NavigationTracker(page, () => undefined)
   t.after(() => navigation.stop())
@@ -215,6 +216,37 @@ for (const engine of engines) {
     await delay(100) // typing the browser has taken may reach the field a moment later; none is due
     assert.equal(await session.page.locator('#f').inputValue(), '', 'the field is empty')
     assert.deepEqual(await heardIn(session.page), [], 'no listener of the page heard the typing')
+  })
+
+  test(`${engine}: in a browser that may be shared with a raw test, typing nothing armed is stopped until the share, and goes on after it in open documents, frames and later pages (review of phases C and D, finding 8)`, async (t) => {
+    const field = `<!doctype html><meta charset="utf-8">${heard}<input id="f"><script>document.getElementById('f').focus()</script>`
+    const site = await serve(t, { '/': `${field}<iframe id="inner" srcdoc='<input id="g">'></iframe>`, '/later': field })
+    const shareable = await opened(t, engine, true)
+    const plain = await opened(t, engine)
+    for (const session of [shareable, plain]) await session.page.goto(`${site.url}/`)
+    await shareable.page.keyboard.type('before')
+    await delay(100) // typing the browser has taken may reach the field a moment later; none is due
+    assert.equal(await shareable.page.locator('#f').inputValue(), '', 'before the share the field is empty, as in any browser')
+    assert.deepEqual(await heardIn(shareable.page), [], 'before the share no listener of the page heard the typing')
+
+    assert.deepEqual(await letStraysPass(shareable.context, 5000), { passing: 2, guarded: 0 }, 'the page and its frame took the command')
+    assert.deepEqual(await letStraysPass(plain.context, 5000), { passing: 0, guarded: 2 }, 'a guard not made shareable refuses it')
+    for (const session of [shareable, plain]) await session.page.keyboard.type('after')
+    await delay(100) // as above
+    assert.equal(await shareable.page.locator('#f').inputValue(), 'after', 'after the share the typing reached the field')
+    assert.equal(await plain.page.locator('#f').inputValue(), '', 'in any other browser it is still stopped')
+    const inner = shareable.page.frameLocator('#inner').locator('#g')
+    await inner.focus()
+    await shareable.page.keyboard.type('framed')
+    assert.equal(await inner.inputValue(), 'framed', 'a frame open at the share lets it through')
+
+    await shareable.page.goto(`${site.url}/later`)
+    await shareable.page.keyboard.type('later')
+    assert.equal(await shareable.page.locator('#f').inputValue(), 'later', 'a document opened after the share lets it through')
+    const popup = await shareable.context.newPage()
+    await popup.goto(`${site.url}/later`)
+    await popup.keyboard.type('opened')
+    assert.equal(await popup.locator('#f').inputValue(), 'opened', 'a page opened after the share lets it through')
   })
 
   test(`${engine}: a page that rewrites itself with document.open() is typed into only with the guard's answer saying it was not in place, and never a secret`, async (t) => {
