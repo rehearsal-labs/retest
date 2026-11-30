@@ -272,11 +272,11 @@ describe('matchers in a test', () => {
 
   test('page and negated matchers refuse what they cannot compare, and look at nothing', async () => {
     const cases: [string, (handle: Parameters<Parameters<ReturnType<typeof inProcessRun>['runPage']>[0]>[0]['page']) => unknown, string][] = [
-      ['an empty URL', (handle) => expect(handle).toHaveURL(' '), "toHaveURL() takes the address as a string, such as '/tasks', or a RegExp, received ' '."],
+      ['an empty URL', (handle) => expect(handle).toHaveURL(' '), "toHaveURL() takes the address as a string, such as '/tasks', a RegExp or a URLPattern, received ' '."],
       ['a title that is a number', (handle) => callLoosely(expect(handle), 'toHaveTitle', [3]), 'toHaveTitle() takes the title as a string or a RegExp, received 3.'],
-      ['options with more than a timeout', (handle) => callLoosely(expect(handle.getByRole('dialog')), 'toBeVisible', [{ timeout: 10, ignoreCase: true }]), "toBeVisible() takes options such as { timeout: 2000 }, in milliseconds, received { timeout: 10, ignoreCase: true }. Its only option is timeout."],
+      ['options with more than a timeout', (handle) => callLoosely(expect(handle.getByRole('dialog')), 'toBeVisible', [{ timeout: 10, ignoreCase: true }]), "toBeVisible() takes options such as { timeout: 2000 }, in milliseconds, received { timeout: 10, ignoreCase: true }. Its options are timeout and visible."],
       ['a timeout that is not whole', (handle) => callLoosely(expect(handle.getByRole('dialog')), 'toBeVisible', [{ timeout: 1.5 }]), 'The timeout option of toBeVisible() must be a whole number of milliseconds from 1 to 2147483647, received 1.5.'],
-      ['not on a value', (handle) => Reflect.get(expect(handle.url), 'not'), '.not is for locator and page matchers. Write the value matcher that says what you expect.'],
+      ['not twice on a value', (handle) => Reflect.get(Reflect.get(expect(handle.url), 'not'), 'not'), '.not is written once.'],
     ]
     for (const [what, call, message] of cases) {
       const run = inProcessRun(file, page([]))

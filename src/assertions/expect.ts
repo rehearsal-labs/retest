@@ -439,15 +439,16 @@ export interface ValueMatchers<Actual, Result> {
    */
   toEqual(expected: NoInfer<Actual>): Result
   /**
-   * Checks that a string holds the text, case-sensitive, or that an array holds the item, by SameValueZero.
+   * Checks that a string holds the text, case-sensitive, or that an array, a set or another iterable holds the item,
+   * by SameValueZero.
    *
    * @example expect(tags).toContain('smoke')
    */
   readonly toContain: [Actual] extends [string]
     ? (text: string) => Result
-    : [Actual] extends [readonly (infer Item)[]]
+    : [Actual] extends [Iterable<infer Item>]
       ? (item: Item) => Result
-      : RetestTypeError<'toContain looks in a string or an array.'>
+      : RetestTypeError<'toContain looks in a string, an array or another iterable.'>
   /**
    * Checks that the text matches the pattern anywhere, with the pattern's own flags, or holds a string, case-sensitive.
    *

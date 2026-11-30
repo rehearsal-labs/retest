@@ -1,4 +1,3 @@
-import type { OwnedPage } from '../browser/contract.ts'
 import type { Failure } from '../protocol/failures.ts'
 import type { CheckRecord } from '../protocol/locator-checks.ts'
 import type { LocatorRecipe } from '../protocol/locator.ts'
@@ -16,7 +15,7 @@ import { NativePageAdapter } from './native-pool.ts'
  *
  * @example lookFactsRefusal({ matcher: 'toBeFocused' }, { by: 'testId', value: 'title' }, ownDriverPage)?.class // 'unsupported'
  */
-export function lookFactsRefusal(check: CheckRecord, locator: LocatorRecipe | undefined, page: OwnedPage | undefined): Failure | undefined {
+export function lookFactsRefusal(check: CheckRecord, locator: LocatorRecipe | undefined, page: { readonly readsLookFacts?: true } | undefined): Failure | undefined {
   if (lookFactsFor(check) === undefined || page === undefined || page.readsLookFacts === true) return undefined
   const call = `expect(${locator === undefined ? 'page' : describeLocator(locator)}).${check.matcher}()`
   if (page instanceof NativePageAdapter) {

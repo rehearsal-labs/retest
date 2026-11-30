@@ -141,7 +141,7 @@ describe('locator matchers in a test', () => {
 
   const misuses: [string, string, unknown, string][] = [
     ['toHaveText with a number', 'toHaveText', 3, 'toHaveText() takes the expected text as a string or a RegExp, or a list of them, received 3.'],
-    ['toContainText with a list', 'toContainText', ['x'], "toContainText() takes the text to look for as a string or a RegExp, received [ 'x' ]."],
+    ['toContainText with a number', 'toContainText', 3, 'toContainText() takes the text to look for as a string or a RegExp, or a list of them, received 3.'],
     ['toHaveCount with text', 'toHaveCount', '2', "toHaveCount() takes a whole number of elements, received '2'."],
     ['toHaveCount below zero', 'toHaveCount', -1, 'toHaveCount() takes a whole number of elements, received -1.'],
     ['toHaveValue with a number', 'toHaveValue', 3, 'toHaveValue() takes the expected value as a string or a RegExp, received 3.'],
@@ -220,10 +220,10 @@ describe('value matchers in a test', () => {
   })
 
   const misuses: [string, unknown, string, unknown, string][] = [
-    ['toContain on a number', 3, 'toContain', 3, 'toContain looks in a string or an array, received 3.'],
+    ['toContain on a number', 3, 'toContain', 3, 'toContain looks in a string, an array or another iterable, received 3.'],
     ['toContain on text with a number', '3', 'toContain', 3, 'toContain() on a string takes the text to look for, received 3.'],
     ['toMatch on a number', 3, 'toMatch', /3/, 'toMatch is for strings, received 3.'],
-    ['toMatch with text', '3', 'toMatch', '3', "toMatch() takes a RegExp such as /saved/i, received '3'."],
+    ['toMatch with a number', '3', 'toMatch', 3, 'toMatch() takes a RegExp such as /saved/i, or a string, received 3.'],
     ['toHaveCount on a value', 3, 'toHaveCount', 3, 'toHaveCount is for locators. Use toBe on a value.'],
   ]
   for (const [what, actual, matcher, argument, message] of misuses) {
