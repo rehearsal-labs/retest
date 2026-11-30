@@ -24,6 +24,7 @@ const pages: Record<string, string> = {
   '/with-widget': `<!doctype html><title>With a widget</title>${field}<iframe src="/widget"></iframe>`,
   '/framed': '<!doctype html><title>Framed</title><p>Framed</p><iframe src="/form"></iframe>',
   '/a': `<!doctype html><title>A</title><p>Server A</p>${field}`,
+  '/signed': `<!doctype html><title>Sign in</title>${field}`,
   '/b': '<!doctype html><title>B</title><p>Server B</p>',
   // The frame is on the same server under another name, so it is of another site.
   '/scripted': `<!doctype html><title>Scripted</title><p data-testid="ran">Waiting</p>${field}<script>document.write('<iframe src="' + location.href.replace('127.0.0.1', 'localhost').replace('/scripted', '/cross') + '"></iframe>')</script><script src="/app.js"></script>`,
@@ -35,6 +36,14 @@ test('a popup a made-up page wrote', async ({ page }) => {
   await page.route('**/opener', { contentType: 'text/html', body: '<!doctype html><button onclick="const w = open(\'about:blank\'); w.document.write(\'<label>Password <input type=password></label>\'); w.document.close()">Write</button>' })
   await page.goto('/opener')
   const popup = await page.popup(() => page.getByRole('button', { name: 'Write' }).click())
+  await expect(popup.getByLabel('Password')).toBeVisible()
+  await popup.getByLabel('Password').fill(secret('password'))
+})
+
+test('a page from the server that a made-up page opened', async ({ page }) => {
+  await page.route('**/opener', { contentType: 'text/html', body: '<!doctype html><button onclick="open(\'/signed\')">Sign in</button>' })
+  await page.goto('/opener')
+  const popup = await page.popup(() => page.getByRole('button', { name: 'Sign in' }).click())
   await expect(popup.getByLabel('Password')).toBeVisible()
   await popup.getByLabel('Password').fill(secret('password'))
 })
@@ -78,6 +87,7 @@ test('a real page with a made-up script and a made-up frame of another site', as
 /** Each refused case, and the words its refusal must have. */
 const refused: Readonly<Record<string, RegExp>> = {
   'a popup a made-up page wrote': /the page shows a made-up response/,
+  'a page from the server that a made-up page opened': /the page that opened this one, at http:\/\/127\.0\.0\.1:\d+\/opener, which can read the field, shows a made-up response/,
   "a made-up frame of the page's own site beside a real field": /a frame of the page at http:\/\/127\.0\.0\.1:\d+\/widget, which can read the field, shows a made-up response/,
   'a field inside a made-up frame': /the frame the field is in shows a made-up response/,
   'a page a route served, gone back to after the route went': /a made-up response answered http:\/\/127\.0\.0\.1:\d+\/a earlier in this test/,
