@@ -4,7 +4,7 @@ import type { DragThrough } from '../../protocol/drag.ts'
 import type { Failure } from '../../protocol/failures.ts'
 import type { LocatorRecipe } from '../../protocol/locator.ts'
 import type { PageFacts } from '../../protocol/page-facts.ts'
-import type { Call, CallLimits } from './call.ts'
+import type { CallLimits } from './call.ts'
 import type { Locator } from './library.ts'
 import type { Located } from './locators.ts'
 import type { PageSession } from './session.ts'
@@ -12,7 +12,7 @@ import { defaultDragSteps, dragProblem } from '../../protocol/drag.ts'
 import { describeLocator } from '../../protocol/locator.ts'
 import { awaitReady, coveringOf, deliver, endWatch, nextPause, startWatch, thrownFailure } from './actions.ts'
 import { lastFailedCheck, notReady } from './actions-failures.ts'
-import { DeadlineReached } from './call.ts'
+import { Call, DeadlineReached } from './call.ts'
 import { isTimeout } from './errors.ts'
 import { readLook } from './finders.ts'
 import { callLog } from './input-state.ts'
@@ -73,9 +73,12 @@ export async function dragTo(session: PageSession, command: Extract<BrowserComma
       return { ok: false, failure: notReady(action, failed, covering, call.deadline.budgetMs, { role: 'source', named: source }) }
     }
   }
-  const cancelled = call.inputSent && session.lost() === undefined ? await letGo(session, call, through) : false
-  const after = progress.pressing && call.inputSent ? await afterPress(session, { action, target, cancelled, through, to }) : undefined
+  const letGone = call.inputSent && session.lost() === undefined ? await letGo(session, through) : false
+  const after = progress.pressing && call.inputSent ? await afterPress(session, { action, target, letGone, through, to }) : undefined
   if (after !== undefined) return { ok: false, failure: after }
+  // A drag the time cut short between its press and its drop was let go with nothing dropped; what the page made of its
+  // moves cannot be told.
+  if (progress.pressing && call.inputSent && isTimeout(error) && session.lost() === undefined) return { ok: false, failure: cutShort(action, letGone, through) }
   const failure = await thrownFailure(session, call, error, action, from.locator, { role: 'source', named: source })
   return { ok: false, failure: call.inputSent ? { ...failure, details: { ...failure.details, through, inputSent: true } } : failure }
 }
@@ -156,8 +159,8 @@ async function centreOf(locator: Locator, call: Call): Promise<{ readonly x: num
 const centreReadMs = 1000
 
 // The failure of a drag whose press went and whose drop did not, because the target left the page while Retest dragged.
-async function afterPress(session: PageSession, { action, target, cancelled, through, to }: { readonly action: string; readonly target: string; readonly cancelled: boolean; readonly through: DragThrough; readonly to: Extract<Located, { ok: true }> }): Promise<Failure | undefined> {
-  const letGoSaid = cancelled ? 'Retest cancelled the drag, so nothing was dropped.' : 'Retest released the mouse where the moves ended, and the page may have taken that as a drop.'
+async function afterPress(session: PageSession, { action, target, letGone, through, to }: { readonly action: string; readonly target: string; readonly letGone: boolean; readonly through: DragThrough; readonly to: Extract<Located, { ok: true }> }): Promise<Failure | undefined> {
+  const letGoSaid = letGoWords(letGone)
   if (session.lost() === undefined && (await targetGone(to))) {
     return {
       class: 'not_actionable',
@@ -166,6 +169,20 @@ async function afterPress(session: PageSession, { action, target, cancelled, thr
     }
   }
   return undefined
+}
+
+// What letting a drag go did: through the guard, which stopped every release and drop, or not.
+function letGoWords(letGone: boolean): string {
+  return letGone ? 'Retest let the button go and stopped its release before the page received it, so nothing was dropped.' : 'Retest released the mouse where the moves ended, and the page may have taken that as a drop.'
+}
+
+// The failure of a drag whose time ran out between its press and its drop.
+function cutShort(action: string, letGone: boolean, through: DragThrough): Failure {
+  return {
+    class: 'outcome_unknown',
+    message: `Retest began to ${action}, but the time ran out before the drop. ${letGoWords(letGone)} What the page made of the moves cannot be told.`,
+    details: { inputSent: true, through, dropped: letGone ? 'none' : 'unknown' },
+  }
 }
 
 // A drag the guard stopped, in the words of a drag: a release, or an HTML drop, another element would have taken, which
@@ -224,19 +241,21 @@ async function targetGone(to: Extract<Located, { ok: true }>): Promise<boolean> 
   }
 }
 
-// Lets the mouse button go after a drag that pressed and did not drop, so the page takes input again: an HTML drag is
-// cancelled first with Escape, a key for the page's keyboard sent through the guard on input, so it drops nothing, then
-// the button is let go where the mouse stands. Both are input of their own. A page that does not answer is let be.
-// Says whether the drag was cancelled.
-async function letGo(session: PageSession, call: Call, through: DragThrough): Promise<boolean> {
-  let cancelled = false
-  const release = async (): Promise<void> => {
-    if (through === 'drag-events') {
-      const sent = await deliver(session, call, { recipe: undefined, locator: undefined, action: 'press' }, undefined, () => session.page.keyboard.press('Escape'))
-      cancelled = sent.ok
-    }
-    await session.page.mouse.up()
+// Lets a drag go whose press went and whose drop did not, so the page takes input again. Each step has a short time of
+// its own, since the command's may be spent: an HTML drag is cancelled with Escape, a key for the page's keyboard sent
+// through the guard on input; then the button is let go through the guard armed to stop every release and every drop,
+// wherever it lands, so the page hears no drop (review of phase B, finding 4). Both are input of their own. Says
+// whether the release went through the guard, which only a guard not in place or a release that could not go denies.
+async function letGo(session: PageSession, through: DragThrough): Promise<boolean> {
+  if (through === 'drag-events') {
+    const escaping = new Call({ timeoutMs: letGoMs })
+    await deliver(session, escaping, { recipe: undefined, locator: undefined, action: 'press' }, undefined, () => escaping.within(session.page.keyboard.press('Escape')))
   }
-  await Promise.race([release().catch(() => undefined), new Promise((resolve) => setTimeout(resolve, 1000).unref())])
-  return cancelled
+  const releasing = new Call({ timeoutMs: letGoMs })
+  const released = await deliver(session, releasing, { recipe: undefined, locator: undefined, action: 'drag', cancelDrop: true }, undefined, () => releasing.within(session.page.mouse.up()))
+  if (released.ok) return released.guard.inPlace
+  return !('error' in released)
 }
+
+// How long each step of letting a drag go may take: the page that held the drag up may still be busy.
+const letGoMs = 2000

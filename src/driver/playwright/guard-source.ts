@@ -377,6 +377,13 @@ const guardSource = String.raw`function createGuard(P, reportName) {
     }
     // Only the release and the drop land somewhere; the mousedown that follows a pointerdown is the same press.
     const lands = type === 'pointerup' || type === 'mouseup' || type === 'drop'
+    // A release that lets a drag go once its time ran out lands nowhere the page may take as a drop.
+    if (lands && armed.cancel) {
+      stop(event)
+      armed.stopped += 1
+      if (armed.partial === null) armed.partial = make([['event', type], ['by', describe(target)]])
+      return
+    }
     if (!lands || armed.dropTarget === null) return
     if (inside(armed.dropTarget, target)) {
       // An HTML drag reaches its target by its drop; a drag by the mouse alone, or one whose dragstart the page
@@ -592,6 +599,7 @@ const guardSource = String.raw`function createGuard(P, reportName) {
       stopped: 0,
       erasedAtArm: state.erased,
       report: typeof field(request, 'report') === 'string' ? field(request, 'report') : null,
+      cancel: field(request, 'cancel') === true,
       reportedEvent: null,
     }
     state.armed = armed

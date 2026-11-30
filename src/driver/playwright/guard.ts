@@ -59,6 +59,11 @@ export type GuardTarget = {
   readonly reportChoice?: string
   /** For a drag: the element it drops on, whose release, or HTML drop, must land on it (lane B2). */
   readonly dropTarget?: Locator
+  /**
+   * For the release that lets a drag go once its time ran out: every release and every drop is stopped, wherever it
+   * lands, so the page hears no drop (review of phase B, finding 4).
+   */
+  readonly cancelDrop?: true
 }
 
 /** What the guard did on the way, for the step's record. */
@@ -383,8 +388,8 @@ class GuardedRun {
   // One query of the element's own document checks the element is the one the locator finds now, checks the origin and
   // the focus where asked, and arms the guard for it, in one task.
   async #arm(): Promise<ArmAnswer> {
-    const { locator, recipe, action, focus, origins, secret, multiline, reportChoice } = this.#arming
-    const command = { op: 'arm', action, whole: locator === undefined, focus, origins: origins ?? null, secret: secret !== undefined, multiline, report: reportChoice ?? null }
+    const { locator, recipe, action, focus, origins, secret, multiline, reportChoice, cancelDrop } = this.#arming
+    const command = { op: 'arm', action, whole: locator === undefined, focus, origins: origins ?? null, secret: secret !== undefined, multiline, report: reportChoice ?? null, cancel: cancelDrop === true }
     const scope: Scope = locator ?? this.#documentScope(recipe)
     const call = this.#call
     try {
