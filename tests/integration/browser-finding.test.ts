@@ -1,0 +1,178 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { FINDING_FRAME, FINDING_PAGE } from '../../fixtures/task-app/finding-page.ts'
+import { servePages } from './browser-harness.ts'
+import { budgets, configSource, eventsOf, resultOf, runProject, writeProject } from './cli-harness.ts'
+import { engineExpectations } from './engine-expectations.ts'
+import { drivenByPlaywright, engineUnderTest } from './engines.ts'
+
+// The finders of phase D (lane D1: SURFACE C-002, C-006, C-007, C-008 and C-036), through test files run by the command
+// line on the engine under test, against `fixtures/task-app/finding-page.ts`. Each test proves its finder through looks
+// and checks. Text matches whole and case-sensitive unless the test says otherwise (R9), so each check sits beside a near
+// miss a looser match would count. On the Playwright driver every test passes. On Retest's own drivers each new member
+// fails at once, by name, as `unsupported`, and sends nothing; frameLocator() is the name of frame(locator()), so it
+// passes wherever Retest's own driver looks inside frames, Chrome and Chromium, and is left out on its Firefox and WebKit,
+// which look inside none (guide, Limits).
+
+const engineCase = engineExpectations('browser-finding')
+const playwright = drivenByPlaywright()
+const framesLooked = playwright || engineUnderTest().name === 'chromium'
+
+/** One test of the file: its name, its body, and the member that fails it first on Retest's own drivers. */
+type Case = { readonly name: string; readonly body: string; readonly member?: string }
+
+const cases: readonly Case[] = [
+  {
+    name: 'getByRole asks for a level and for states (C-002)',
+    member: 'getByRole() with level',
+    body: `  await expect(page.getByRole('heading', { level: 2 })).toHaveText('Level two')
+  await expect(page.getByRole('heading', { level: 3 })).toHaveText('Level three')
+  await expect(page.getByRole('checkbox', { checked: true })).toHaveCount(1)
+  await expect(page.getByRole('checkbox', { name: 'Remember me', checked: true })).toBeChecked()
+  await expect(page.getByRole('checkbox', { name: 'Newsletter', checked: false })).toHaveCount(1)
+  await expect(page.getByRole('button', { pressed: true })).toHaveText('Bold')
+  await expect(page.getByRole('button', { expanded: true })).toHaveText('Menu')
+  await expect(page.getByRole('button', { expanded: false })).toHaveText('More')
+  await expect(page.getByRole('button', { name: 'Send' })).toHaveCount(2)
+  await expect(page.getByRole('button', { name: 'Send', disabled: true })).toBeDisabled()
+  await expect(page.getByRole('button', { name: 'Send', disabled: false })).toBeEnabled()
+  await expect(page.getByRole('tab', { selected: true })).toHaveText('One')
+  await expect(page.getByRole('button', { name: 'Hidden action' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Hidden action', includeHidden: true })).toHaveCount(1)`,
+  },
+  {
+    name: 'getByRole matches a description whole and case-sensitive unless exact is false (C-002, R9)',
+    member: 'getByRole() with description',
+    body: `  await expect(page.getByRole('button', { description: 'Charges your card' })).toHaveText('Pay')
+  await expect(page.getByRole('button', { description: 'Charges' })).toHaveCount(0)
+  await expect(page.getByRole('button', { description: 'charges your card' })).toHaveCount(0)
+  await expect(page.getByRole('button', { description: 'charges your card', exact: false })).toHaveText(['Pay', 'Refund'])
+  await expect(page.getByRole('button', { description: /again$/ })).toHaveText('Refund')
+  await expect(page.getByRole('button', { name: /^pay$/i, description: 'Charges your card' })).toHaveCount(1)`,
+  },
+  {
+    name: 'getByAltText and getByTitle read the attribute whole, case and all, unless exact is false (C-007, R9)',
+    member: 'getByAltText()',
+    body: `  await expect(page.getByAltText('Company logo')).toHaveCount(2)
+  await expect(page.getByAltText('Company')).toHaveCount(0)
+  await expect(page.getByAltText('company LOGO', { exact: false })).toHaveCount(4)
+  await expect(page.getByAltText(/mark$/)).toHaveCount(1)
+  await expect(page.getByAltText('Company logo').first()).toBeVisible()
+  await expect(page.getByTitle('Close panel')).toHaveText('×')
+  await expect(page.getByTitle('Close')).toHaveCount(0)
+  await expect(page.getByTitle('close PANEL', { exact: false })).toHaveCount(3)
+  await expect(page.getByTitle(/now$/)).toHaveText('⨯')`,
+  },
+  {
+    name: 'XPath finds from the page, and from each element a locator keeps (C-006)',
+    member: 'XPath',
+    body: `  await expect(page.locator('//ul[@aria-label="Groceries"]/li')).toHaveCount(6)
+  await expect(page.locator('xpath=//ul[@aria-label="Groceries"]/li[1]')).toHaveText('Milk')
+  await expect(page.locator('(//ul[@aria-label="Groceries"]/li)[last()]')).toHaveText('Eggs Gone')
+  await expect(page.getByRole('list', { name: 'Groceries' }).locator('//li')).toHaveCount(6)
+  await expect(page.getByRole('list', { name: 'Groceries' }).locator('xpath=./li[2]')).toHaveText('Not milk')
+  await expect(page.getByText('Bread').locator('..')).toHaveText('Bread Remove')`,
+  },
+  {
+    name: 'filter keeps matches by has, hasNot, hasText and hasNotText, its text whole and case-sensitive (C-006, C-007, R9)',
+    member: 'filter()',
+    body: `  const items = page.getByRole('list', { name: 'Groceries' }).getByRole('listitem')
+  await expect(items.filter({ hasText: 'Milk' })).toHaveText('Milk')
+  await expect(items.filter({ hasText: 'milk' })).toHaveText('milk')
+  await expect(items.filter({ hasText: 'Oat milk' })).toHaveCount(1)
+  await expect(items.filter({ hasText: 'Bread' })).toHaveCount(0)
+  await expect(items.filter({ hasText: /milk/i })).toHaveCount(4)
+  await expect(items.filter({ hasNotText: 'Milk' })).toHaveCount(5)
+  await expect(items.filter({ hasNotText: /milk/i })).toHaveText(['Bread Remove', 'Eggs Gone'])
+  await expect(items.filter({ has: page.getByRole('button', { name: 'Remove' }) })).toHaveText('Bread Remove')
+  await expect(items.filter({ hasNot: page.getByRole('button') })).toHaveCount(5)
+  await expect(items.filter({ has: page.locator('del') })).toHaveText('Eggs Gone')
+  await expect(items.filter({ has: page.getByText('Bread'), hasText: /remove/i })).toHaveCount(1)
+  await expect(items.filter({ has: page.getByText('Bread'), hasNotText: /remove/i })).toHaveCount(0)`,
+  },
+  {
+    name: 'locator takes the options filter takes (C-006)',
+    member: 'filter()',
+    body: `  await expect(page.locator('ul[aria-label="Groceries"] li', { hasText: 'Milk' })).toHaveText('Milk')
+  await expect(page.locator('ul[aria-label="Groceries"] li', { has: page.locator('button') })).toHaveText('Bread Remove')
+  await expect(page.locator('//ul[@aria-label="Groceries"]/li', { hasNotText: /milk/i })).toHaveCount(2)`,
+  },
+  {
+    name: 'and keeps what both find, and or adds what either finds, in the order the page shows them (C-007)',
+    member: 'and()',
+    body: `  await expect(page.getByRole('button').and(page.getByTitle('Subscribe'))).toHaveText('Join')
+  await expect(page.getByRole('button', { name: 'Accept' }).or(page.getByText('Nothing to accept'))).toHaveText('Nothing to accept')
+  await expect(page.getByRole('button', { name: 'Subscribe' }).or(page.getByRole('button', { name: 'Join' }))).toHaveText(['Join', 'Subscribe'])
+  await expect(page.getByRole('button', { name: 'Join' }).and(page.getByText('Subscribe'))).toHaveCount(0)`,
+  },
+  {
+    name: 'first, last and nth choose again from what the choice before kept (C-008)',
+    member: 'nth(0) after another choice',
+    body: `  const items = page.getByRole('list', { name: 'Groceries' }).getByRole('listitem')
+  await expect(items.first().nth(0)).toHaveText('Milk')
+  await expect(items.first().nth(1)).toHaveCount(0)
+  await expect(items.nth(4).last()).toHaveText('Bread Remove')
+  await expect(items.last().first()).toHaveText('Eggs Gone')
+  await expect(items.filter({ hasText: /milk/i }).nth(1)).toHaveText('Not milk')
+  await expect(items.filter({ hasText: /milk/i }).last().nth(-1)).toHaveText('Oat milk')`,
+  },
+  {
+    name: 'frameLocator finds a frame as frame(locator()) does (C-036)',
+    body: `  await expect(page.frameLocator('iframe[title="Card"]').getByRole('button', { name: 'Pay now' })).toHaveText('Pay now')
+  await expect(page.frame(page.locator('iframe[title="Card"]')).getByText('Total $42.00')).toBeVisible()
+  await expect(page.getByRole('main').frameLocator('iframe').getByText('Total $42.00')).toBeVisible()`,
+  },
+]
+
+const included = cases.filter((each) => each.member !== undefined || framesLooked)
+
+const findingTests = `import { expect, test } from '@rehearsal-labs/retest'
+
+test.beforeEach(async ({ page }) => {
+  await page.goto('/finding')
+})
+${included.map((each) => `\ntest(${JSON.stringify(each.name)}, async ({ page }) => {\n${each.body}\n})\n`).join('')}`
+
+test("phase D's finders find on the Playwright driver, and fail by name on Retest's own drivers", async (t) => {
+  const pages = await servePages(t, { '/finding': FINDING_PAGE, '/finding-frame': FINDING_FRAME })
+  const root = await writeProject(t, {
+    'retest.config.ts': configSource(`{ apps: { web: ${engineUnderTest().target(`baseUrl: ${JSON.stringify(pages.url)}`)} } }`),
+    'tests/finding.retest.ts': findingTests,
+  })
+  const run = await runProject(t, root, { timeouts: budgets({ assertion: 3000 }) })
+  const results = resultOf(run).files.flatMap((file) => file.tests)
+  assert.deepEqual(
+    results.map((each) => each.name),
+    included.map((each) => each.name),
+  )
+  for (const each of included) {
+    const result = results.find((found) => found.name === each.name)
+    assert.ok(result !== undefined, each.name)
+    await t.test(each.name, (sub) => {
+      const observed: Record<string, string> = result.failure === undefined ? { status: result.status } : { status: result.status, failure: result.failure.class }
+      const refused = !playwright && each.member !== undefined
+      const expected: Record<string, string> = refused ? { status: 'error', failure: 'unsupported' } : { status: 'passed' }
+      engineCase.assertOutcome(sub, observed, expected)
+      if (refused) assert.match(result.failure?.message ?? '', new RegExp(`^${escaped(each.member ?? '')} needs the Playwright driver, and Retest's own drivers do not have it, so Retest sent nothing for `))
+      else assert.equal(result.failure, undefined, result.failure?.message)
+    })
+  }
+  assert.equal(run.exit.code, playwright ? 0 : 2, run.stderr)
+  if (!playwright) return
+  // An action needs one match, and first(), last() and nth() are how a test chooses one: the step's record keeps each
+  // choice in its locator, a choice after a choice as a step of its own.
+  const passed = eventsOf(run.events, 'assertion.passed')
+  const chosen = passed.find((event) => event.locator?.by === 'pick')
+  assert.deepEqual(chosen?.locator, {
+    by: 'pick',
+    pick: 0,
+    within: [
+      { by: 'role', role: 'list', name: 'Groceries' },
+      { by: 'role', role: 'listitem', pick: 'first' },
+    ],
+  })
+})
+
+function escaped(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
