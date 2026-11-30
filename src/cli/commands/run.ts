@@ -285,7 +285,8 @@ const connectClient: ConnectSession = async (clientOptions) => new (await import
 
 // What a run that keeps its screen goes with: it runs one test, in the session holder, as the holder prints it. Every
 // other option of `run` is refused by name, so an option added to `run` later is never dropped in silence.
-const withKeep: readonly string[] = ['keep', 'config', 'target', 'fail-on-warnings']
+// Typed by `run`'s own options, so an option renamed there (D134: --fail-on-warnings becomes --strict) is named here too.
+const withKeep: readonly (keyof typeof options)[] = ['keep', 'config', 'target', 'fail-on-warnings']
 
 /**
  * Runs `retest run <file>[:line] --keep` through `connect`: the run call for its arguments, its answer printed, and the
@@ -313,7 +314,7 @@ export async function runKept(args: readonly string[], dependencies: CliDependen
 // The run call `--keep` makes: the one file named, as a path from the config's folder, the line and row after it, the
 // targets `--target` names, and whether warnings fail the run. Nothing else goes with it.
 function keptRunCall(parsed: Parsed, cwd: string, project: string): SessionCall {
-  const given = parsed.given.filter((name) => !withKeep.includes(name))
+  const given = parsed.given.filter((name) => !withKeep.some((allowed) => allowed === name))
   if (given.length > 0) {
     const allowed = listWords(withKeep.filter((name) => name !== 'keep').map((name) => `--${name}`), 'and')
     throw new UsageError(`--keep runs one test in the session holder, and goes only with ${allowed}, so it cannot go with ${listWords(given.map((name) => `--${name}`))}.`)

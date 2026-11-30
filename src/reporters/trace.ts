@@ -505,7 +505,7 @@ function failureOf(call: FailedCall | undefined, failure: Failure | undefined): 
 // What a check expected: a regular expression as the test wrote it, /^Order #\d+ is paid\.$/, since quoting it as text
 // doubles each of its backslashes; any other value quoted.
 function expectedShown(expected: TruncatedText, comparison: string | undefined): string {
-  return comparison?.startsWith('compared a RegExp') === true && !expected.truncated ? printable(expected.text) : quoteRecorded(expected)
+  return comparison?.startsWith('a RegExp') === true && !expected.truncated ? printable(expected.text) : quoteRecorded(expected)
 }
 
 function ruleOf(failure: Failure | undefined): string | undefined {

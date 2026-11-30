@@ -1,5 +1,5 @@
 import type { JsonSchema, Schema } from '../protocol/schema.ts'
-import type { CloseArgs, OpenArgs, SessionCall } from '../session/wire.ts'
+import type { CloseArgs, OpenArgs, RunArgs as SessionRunArgs, SessionCall } from '../session/wire.ts'
 import { parse, s, toJsonSchema } from '../protocol/schema.ts'
 
 // The five tools of `retest mcp`, one session call each. A tool reads its arguments into the call the command line
@@ -28,7 +28,7 @@ export type ReadTool = { readonly ok: true; readonly call: SessionCall } | { rea
 /** A tool: how `tools/list` shows it, and how its arguments become a call. */
 export type Tool = { readonly definition: ToolDefinition; read(args: unknown): ReadTool }
 
-type RunArgs = { file: string; line?: number; failOnWarnings?: boolean; keep?: 'on-failure' }
+type RunArgs = Pick<SessionRunArgs, 'file' | 'line' | 'failOnWarnings' | 'keep'>
 type LookArgs = { session?: string; in?: string; trace?: boolean }
 type TryArgs = { session?: string; line: string }
 
