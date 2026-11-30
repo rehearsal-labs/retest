@@ -80,11 +80,61 @@ export async function lookBeforeAction({ page, command, deadline, signal, touch 
 export async function sendAction(page: LookingPage, command: BrowserCommand, timeoutMs: number, options: { readonly signal?: AbortSignal; readonly commandToken?: number; readonly touch?: boolean } = {}): Promise<CommandResult> {
   const deadline = new Deadline(timeoutMs)
   const signal = options.signal ?? new AbortController().signal
-  const looked = await lookBeforeAction({ page, command, deadline, signal, touch: options.touch === true })
+  const touch = options.touch === true
+  const looked = await lookBeforeAction({ page, command, deadline, signal, touch })
   if (!looked.ok) return { ok: false, failure: looked.failure }
-  if (!looked.looked) return page.execute(command, timeoutMs, options.signal, options.commandToken)
-  const handedMs = deadline.commandTimeoutMs
-  return inWholeTime(await page.execute(command, handedMs, options.signal, options.commandToken), handedMs, timeoutMs)
+  const told = toldInput(page, command, touch)
+  if (!looked.looked) return page.execute(told, timeoutMs, options.signal, options.commandToken)
+  return sendLooked({ page, command, deadline, signal, touch }, (handedMs) => page.execute(told, handedMs, options.signal, options.commandToken))
+}
+
+/**
+ * The action as the runner tells the page to send it (R7, lane C2): on a page whose driver leaves the look to the
+ * runner, a click on an app whose target emulates a touch screen is a tap, and a check or an uncheck taps. Any other
+ * page or action goes as it is; Retest's own drivers decide a tap themselves until they are deleted.
+ *
+ * @example toldInput(page, { kind: 'click', locator }, true) // { kind: 'tap', locator }
+ */
+export function toldInput(page: Pick<OwnedPage, 'runnerLooks'>, command: BrowserCommand, touch: boolean): BrowserCommand {
+  if (page.runnerLooks !== true || !touch) return command
+  if (command.kind === 'click') return { kind: 'tap', locator: command.locator }
+  if (command.kind === 'check' || command.kind === 'uncheck') return { ...command, tap: true }
+  return command
+}
+
+/**
+ * Sends an action the runner looked before, `send` handing the page what is left of the action's time, and while the
+ * page answers that the element changed since the runner's look (`stale`, nothing sent; SURFACE part 5), looks again and
+ * sends again within that time. The page's answer names the action's whole time. Once the time is up after a stale
+ * answer, the runner's own last look says what it found: several elements, none, or one that kept changing.
+ *
+ * @example const result = await sendLooked({ page, command, deadline, signal, touch: false }, (ms) => page.execute(command, ms))
+ */
+export async function sendLooked({ page, command, deadline, signal, touch }: ActionLook, send: (handedMs: number) => Promise<CommandResult>): Promise<CommandResult> {
+  for (;;) {
+    const handedMs = deadline.commandTimeoutMs
+    const result = inWholeTime(await send(handedMs), handedMs, deadline.budgetMs)
+    if (!isStale(result) || signal.aborted) return result
+    const again = await lookBeforeAction({ page, command, deadline, signal, touch })
+    if (!again.ok) return { ok: false, failure: again.failure }
+    if (deadline.reached) return { ok: false, failure: keptChanging(actionPhrase(command, touch), deadline.budgetMs) }
+  }
+}
+
+/**
+ * Whether a page's answer says the element changed since the runner's look, with nothing sent: `stale` (part 5).
+ *
+ * @example isStale({ ok: false, failure: { class: 'not_actionable', message: '…', details: { stale: true, inputSent: false } } }) // true
+ */
+export function isStale(result: CommandResult): boolean {
+  if (result.ok) return false
+  const details = result.failure.details
+  return details?.['stale'] === true && details['inputSent'] === false
+}
+
+// The failure for an action whose element changed after each of the runner's looks until the time ran out: nothing went.
+function keptChanging(phrase: ActionPhrase, waitedMs: number): Failure {
+  return { class: 'timeout', message: `Could not ${phrase.described} within ${waitedMs} ms: the element changed each time Retest came to act, so Retest sent nothing.`, details: { inputSent: false, waitedMs } }
 }
 
 /**
