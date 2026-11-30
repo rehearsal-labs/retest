@@ -56,7 +56,6 @@ export function inProcessRun(file: string, respond: Responder, options: InProces
     name: 'in process',
     file,
     rootDir: options.rootDir ?? rootDir,
-    location: { file, line: 1, column: 1 },
     timeouts: { ...quickTimeouts, ...options.timeouts },
     apps: options.apps ?? [singleAppName],
     nextCommandId: () => ++lastCommandId,

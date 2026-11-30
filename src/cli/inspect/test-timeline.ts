@@ -11,10 +11,11 @@ import { describeLocator } from '../../protocol/locator.ts'
 import { nativeExecutorWords, nativePlatformWords } from '../../reporters/native-identity.ts'
 import { secretPlaceholder } from '../../protocol/secret.ts'
 import { formatLocation } from '../../protocol/location.ts'
+import { testWarning } from '../../protocol/warnings.ts'
 import { actionNotes, describeWrittenAction, type ActionEvent } from '../../reporters/actions.ts'
 import { describeDialog, describePopupClosed, describePopupOpened } from '../../reporters/dialogs-popups.ts'
 import { describeRouteChange } from '../../reporters/routes.ts'
-import { describeCleanup, describeDownload, describeInboxRead, describeLeaseExpired, describeLocks, describePage, describePreparation, describeResources, describeSessions, describeSessionsReleased, describeStateEvent, formatDuration, plural, printable, statusLabel, testTitle } from '../../reporters/format.ts'
+import { describeCleanup, describeDownload, describeInboxRead, describeLeaseExpired, describeLocks, describePage, describePreparation, describeResources, describeSessions, describeSessionsReleased, describeStateEvent, formatDuration, messageLines, plural, printable, statusLabel, testTitle } from '../../reporters/format.ts'
 import { describeLeaseParts } from '../../runner/resources.ts'
 import { describeHostCheck, hostCheckPage } from '../../reporters/host-checks.ts'
 import { visibleLength } from '../../reporters/style.ts'
@@ -42,13 +43,17 @@ export function renderTimeline(test: TestResult, events: TimelineEvent[], option
   const variant = label === undefined ? '' : `  ${style.cyan(label)}`
   const heading = `  ${style.bold(testTitle(test.file, test.name, test.describePath))}${variant}  ${style.dim(formatLocation(test.location))}`
   const hostChecks = test.hostChecks === undefined || test.hostChecks.length === 0 ? [] : [plural(test.hostChecks.length, 'host check')]
-  // A skipped test never ran, so it has no time and no checks to show; the host checks keyed to it are still named.
-  const facts = test.status === 'skipped' ? [statusLabel(test.status), ...hostChecks] : [statusLabel(test.status), formatDuration(test.durationMs), plural(test.assertionCount, 'check'), ...hostChecks]
+  // A skipped test never ran, so it has no time and no checks to show; the host checks keyed to it are still named. A
+  // test that passed with a warning says so, and its warning follows, line by line.
+  const warning = testWarning(test)
+  const status = warning === undefined ? statusLabel(test.status) : style.yellow('Passed with a warning')
+  const facts = test.status === 'skipped' ? [status, ...hostChecks] : [status, formatDuration(test.durationMs), plural(test.assertionCount, 'check'), ...hostChecks]
   const summary = `  ${facts.join(' · ')}`
+  const warned = warning === undefined ? [] : messageLines(warning.message).map((line, index) => `  ${index === 0 ? style.bold(style.yellow(line)) : style.yellow(line)}`)
   const start = events[0]?.elapsedMs ?? 0
   const stepNames = new Map<string, string>()
   let depth = 0
-  const lines = [heading, summary, '']
+  const lines = [heading, summary, ...warned, '']
   // A popup's steps are the popup's own, so a test that was given one names the app of every line, as a variant does.
   const popups = events.some((event) => event.type === 'popup.opened')
   for (const entry of timelineEntries(events)) {
@@ -219,7 +224,8 @@ function describe(entry: EventEntry, stepNames: Map<string, string>, options: Ti
       return [style.yellow(`retention removal failed: ${event.kind} ${event.path}`), `${event.reason}, ${event.moment}: ${event.message}`]
     case 'test.finished': {
       const duration = event.status === 'not_run' || event.status === 'skipped' ? '' : `  ${style.dim(formatDuration(event.durationMs))}`
-      return [`${statusLabel(event.status).toLowerCase()}${duration}`]
+      const ended = testWarning(event) === undefined ? statusLabel(event.status).toLowerCase() : style.yellow('passed with a warning')
+      return [`${ended}${duration}`]
     }
   }
 }

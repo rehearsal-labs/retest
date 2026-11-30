@@ -21,6 +21,7 @@ import type { PageFields } from './observations.ts'
 import type { NavigationStamp, NotedNavigation, PageDocument } from './page-navigations.ts'
 import type { Redactor } from './redactor.ts'
 import type { KeptPicture, ScreenshotAccess } from './screenshot-baselines.ts'
+import type { BodyChecks } from './must-check.ts'
 import type { InboxCodeFill, InboxRead, InboxReadBudget, LinkResolution } from './inbox.ts'
 import type { PopupRegistry } from './popups.ts'
 import type { FillResolution, SecretFill } from './secrets.ts'
@@ -124,10 +125,14 @@ export type SecretEntryEnd = (input: 'not_sent' | 'sent' | 'unknown') => void
  */
 export type SecretFillContext = { app: string; pageUrl: string | undefined; currentUrl?: () => string | undefined; bundleId?: string; timeoutMs: number; signal: AbortSignal }
 
-/** What the parent knows once the test body is over. */
+/**
+ * What the parent knows once the test body is over. `assertionCount` is how many assertions the parent wrote, passed or
+ * failed, whatever count the test file's process sent with its verdict; `checks` the ones that passed, by who judged them.
+ */
 export type BodyReport = {
   failure?: Failure
   assertionCount: number
+  checks: BodyChecks
   /** How the file's process had ended before the body was due. The body never started. */
   endedBeforeStart?: ProcessExit
   /** How the file's process ended during the test; later tests in the file cannot run. */
@@ -275,6 +280,8 @@ export class RunningTest {
   readonly #observed: Failure[] = []
   #report: BodyReport | undefined
   #assertionsSeen = 0
+  /** The passed assertions the parent wrote, by who judged them: itself on a look it served, or the process on a value. */
+  #checks = { page: 0, value: 0 }
   #graceExpired = false
   #timedOut = false
   #stopNavigation: (() => void)[] = []
@@ -827,6 +834,7 @@ export class RunningTest {
     // A class the parent did not see, and that would make the test ours rather than the app's, stays the process's claim.
     if (recorded.type === 'assertion.failed' && (seen || !isOurs(recorded.failure))) this.#observed.push(recorded.failure)
     this.#assertionsSeen++
+    if (recorded.type === 'assertion.passed') this.#checks[recorded.judgedBy === 'parent' ? 'page' : 'value']++
     this.#looking = undefined
     this.#options.emit(recorded, origin)
     this.#checkReported?.resolve()
@@ -1038,10 +1046,12 @@ export class RunningTest {
     })
   }
 
+  // The count of assertions is the parent's own, since a process can claim checks it never sent; whether the pass proved
+  // anything is decided from the checks the parent wrote, once the parent's own checks after the body are in.
   #childFinished(message: Extract<TestFileMessage, { type: 'test-finished' }>): void {
     if (!this.#isOwn(message)) return this.#violation('finished an inactive test attempt')
     const modules = message.modules === undefined ? {} : { modules: message.modules }
-    this.#finish({ ...this.#verdict(message), assertionCount: message.assertionCount, ...modules })
+    this.#finish({ ...this.#verdict(message), assertionCount: this.#assertionsSeen, ...modules })
   }
 
   #isOwn(scope: TestScope): boolean {
@@ -1135,9 +1145,9 @@ export class RunningTest {
 
   // A timed-out test's process is asked to close; the kill timer from `revoke` ends it if it does not. The body is
   // over, so a navigation told from now on, as during the host checks, belongs to no step.
-  #finish(report: Omit<BodyReport, 'timedOut' | 'observed'>): void {
+  #finish(report: Omit<BodyReport, 'timedOut' | 'observed' | 'checks'>): void {
     if (this.#report !== undefined) return
-    this.#report = { ...report, timedOut: this.#timedOut, ...(this.#killSent ? { processKilled: true as const } : {}), ...(this.#observed.length === 0 ? {} : { observed: [...this.#observed] }) }
+    this.#report = { ...report, checks: { ...this.#checks }, timedOut: this.#timedOut, ...(this.#killSent ? { processKilled: true as const } : {}), ...(this.#observed.length === 0 ? {} : { observed: [...this.#observed] }) }
     this.#stepId = undefined
     clearTimeout(this.#testTimer)
     this.#options.evaluations?.cancel(failure('evaluation_error', 'The test ended before the answer came.'))

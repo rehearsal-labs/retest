@@ -111,13 +111,12 @@ describe('TestRun', () => {
     assert.equal(verdict.assertionCount, 2)
   })
 
-  check('a test with no assertion fails with no_assertions at its own location', async () => {
+  check('a test with no assertion is not failed by its own process: the runner decides what its pass proved', async () => {
     const { runPage } = inProcessRun(file, visible)
     const verdict = await runPage(async ({ page }) => {
       await page.getByTestId('save-task').click()
     })
-    assert.equal(verdict.failure?.class, 'no_assertions')
-    assert.deepEqual(verdict.failure?.location, { file, line: 1, column: 1 })
+    assert.deepEqual([verdict.status, verdict.failure, verdict.assertionCount], ['passed', undefined, 0])
   })
 
   check('errors thrown by test code become test_error with their location, and a recorded one is not repeated', async () => {

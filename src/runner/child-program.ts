@@ -112,7 +112,6 @@ async function run({ testId, attemptId, timeouts, apps }: RunMessage): Promise<v
     name: found.test.name,
     file: found.file,
     rootDir: found.rootDir,
-    location: found.test.location,
     timeouts,
     apps,
     send,

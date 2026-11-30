@@ -37,7 +37,6 @@ export type TestRunOptions = {
   /** The test's file, POSIX and relative to `rootDir`. */
   file: string
   rootDir: string
-  location: SourceLocation
   timeouts: Timeouts
   /** The apps the parent opened for the test, from the `run` message: its declared apps, or its default app. */
   apps: readonly string[]
@@ -768,15 +767,13 @@ export class TestRun {
     return this.fail({ ...failure('concurrent_commands', message, next.location), details })
   }
 
+  // A test that made no check is not failed here: the runner counts the checks it judged and decides whether a pass
+  // proved anything, so this process's word that it passed is never the last one.
   #finish(aborted: boolean): Verdict {
     const durationMs = elapsedMs(this.#startedAt, this.time.now)
     const assertionCount = this.#assertionCount
-    const problems = [...this.#failures]
-    if (!aborted && problems.length === 0 && assertionCount === 0) {
-      problems.push(failure('no_assertions', 'The test made no assertions. Check the outcome with expect().', this.#options.location))
-    }
     this.#state = 'finished'
-    const [first, ...rest] = problems
+    const [first, ...rest] = this.#failures
     if (first !== undefined) return { status: 'failed', failure: withAlso(first, rest), assertionCount, durationMs }
     return { status: aborted ? 'failed' : 'passed', assertionCount, durationMs }
   }
