@@ -5,9 +5,19 @@ import type { ConformanceDifference, SuiteDifference } from './engine-expectatio
 // Chrome declares nothing. A declaration that stops holding fails its case: remove it then, with its item on that page
 // and its line in the guide's section for the engine.
 
-const firefoxPhone = 'Firefox cannot emulate a touch screen, a mobile layout through WebDriver BiDi in the release Retest drives. A Firefox target takes a viewport, and no device.'
-const webKitPhone = "Retest's WebKit driver cannot emulate a mobile layout or a touch screen. Give this WebKit target a viewport, or a screen with isMobile and touch false."
-const firefoxToggle = 'Firefox cannot verify the native option holding keyboard focus before toggling it. A move can leave that focus unchanged, so Retest refuses multiple-select keyboard input before an unrequested option could be selected. Retest sent no input.'
+// A phone's screen asks for a touch screen first, which neither of Retest's own Firefox and WebKit drivers declares.
+const firefoxPhone = {
+  class: 'unsupported',
+  message: "Not supported: touch\nRetest's own Firefox driver cannot emulate a touch screen.\nA Firefox target takes a viewport, and no device.",
+  details: { capability: 'touch', driver: 'retest', drives: 'firefox', inputSent: false },
+}
+const webKitPhone = {
+  class: 'unsupported',
+  message: "Not supported: touch\nRetest's own WebKit driver cannot emulate a touch screen.\nGive this WebKit target a viewport, or a screen with isMobile and touch false.",
+  details: { capability: 'touch', driver: 'retest', drives: 'webkit', inputSent: false },
+}
+const firefoxToggle = 'Firefox cannot verify the native option holding keyboard focus before toggling it. A move can leave that focus unchanged, so Retest refuses multiple-select keyboard input before an unrequested option could be selected'
+const toggleInstead = 'Choose one option at a time, or run this test on Chromium.'
 const titleWithEscape = '\u009bBell tab \u001b[2J'
 
 // The failure of a command an alert nothing waited for holds the page during, on an engine that does not answer it.
@@ -16,7 +26,8 @@ function heldDialog(command: string): string {
 }
 
 function refusedToggle(choice: string) {
-  return { ok: false, failure: { class: 'unsupported', message: `Could not select ${choice} in getByTestId('toppings'): ${firefoxToggle}`, details: { inputSent: false } } }
+  const message = `Not supported: selectOption\nRetest's own Firefox driver cannot select ${choice} in getByTestId('toppings') with keys: ${firefoxToggle}.\n${toggleInstead}`
+  return { ok: false, failure: { class: 'unsupported', message, details: { capability: 'selectOption', driver: 'retest', drives: 'firefox', inputSent: false } } }
 }
 
 // A role or label lookup refused on an engine whose tree, as Retest reads it, stops at shadow roots, naming the host of
@@ -24,7 +35,7 @@ function refusedToggle(choice: string) {
 function shadowRefusal(engine: string, command: string, host = '<checkout-panel>') {
   return {
     class: 'unsupported',
-    message: `Could not ${command}: on ${engine}, Retest finds by role or label outside shadow roots only, and the open shadow root of ${host} could hold a match. Find the element by test id, text or CSS.`,
+    message: `Not supported: shadowRoots\nRetest's own ${engine} driver cannot ${command}, since it finds by role or label outside shadow roots only, and the open shadow root of ${host} could hold a match.\nFind the element by test id, text or CSS.`,
   }
 }
 
@@ -132,7 +143,7 @@ export const suiteDifferences: readonly SuiteDifference[] = [
     case: ['a scroll delta is in CSS pixels, also on a phone page zoomed out to fit, where the wheel still scrolls'],
     reason: 'WebDriver BiDi in Firefox 158 offers no touch screen and no mobile layout, so a page asked to emulate a phone is refused as it opens.',
     documented: { item: 5, title: 'No phone or touch screen.' },
-    observed: { plain: 'moved by 60', phone: { refused: { class: 'unsupported', message: firefoxPhone } } },
+    observed: { plain: 'moved by 60', phone: { refused: firefoxPhone } },
   },
   {
     engine: 'webkit',
@@ -140,7 +151,7 @@ export const suiteDifferences: readonly SuiteDifference[] = [
     case: ['a scroll delta is in CSS pixels, also on a phone page zoomed out to fit, where the wheel still scrolls'],
     reason: "Retest's WebKit driver has no mobile layout and no touch screen, so a page asked to emulate a phone is refused as it opens.",
     documented: { item: 6, title: 'No phone or touch screen.' },
-    observed: { plain: 'moved by 60', phone: { refused: { class: 'unsupported', message: webKitPhone } } },
+    observed: { plain: 'moved by 60', phone: { refused: webKitPhone } },
   },
   {
     engine: 'firefox',
@@ -572,7 +583,7 @@ export const conformanceDifferences: readonly ConformanceDifference[] = [
       class: 'unsupported',
       operation: 'select',
       at: { holding: "getByLabel('Toppings').select(['Olives', 'Basil'])" },
-      message: `Could not select ['Olives', 'Basil'] in getByLabel('Toppings'): ${firefoxToggle}`,
+      message: `Not supported: selectOption\nRetest's own Firefox driver cannot select ['Olives', 'Basil'] in getByLabel('Toppings') with keys: ${firefoxToggle}.\n${toggleInstead}`,
     },
     facts: [
       { kind: 'detail', key: 'inputSent', value: false },

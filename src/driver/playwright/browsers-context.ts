@@ -8,6 +8,8 @@ import { suggest } from '../../cli/suggest.ts'
 import { Call } from './call.ts'
 import { connectionEnded, failureFromPlaywright, playwrightErrorText } from './errors.ts'
 import { loadPlaywright } from './library.ts'
+import { notSupported } from '../capabilities.ts'
+import { playwrightCapabilities } from './capabilities.ts'
 
 // Lane D5, browsers and targets: a page's browser context settings beside its screen, proxy and saved state, by
 // Playwright's names (C-082); Playwright's devices by name (C-076); and a new viewport size on an open page (C-163). A
@@ -45,7 +47,7 @@ export function browsersContextOptions(options: NewPageOptions): BrowserContextO
  * of them: an unknown permission, a language tag or a time zone the engine does not know. The message names the
  * setting, the engine and what to do.
  *
- * @example browsersOpenFailure(new Error('browser.newContext: Unknown permission: midi'), { permissions: ['midi'] }, 'webkit')?.details // { capability: 'permissions', ... }
+ * @example browsersOpenFailure(new Error('browser.newContext: Unknown permission: midi'), { permissions: ['midi'] }, 'webkit')?.details // { setting: 'permissions', capability: 'emulation', ... }
  */
 export function browsersOpenFailure(error: unknown, settings: ContextSettings | undefined, engine: WebEngine): Failure | undefined {
   if (settings === undefined) return undefined
@@ -53,13 +55,13 @@ export function browsersOpenFailure(error: unknown, settings: ContextSettings | 
   const named = engineNames[engine]
   const permission = /Unknown permission: (\S+)/i.exec(said)?.[1]
   if (permission !== undefined && settings.permissions !== undefined) {
-    return refusal(`${named} on the Playwright driver does not know the permission ${JSON.stringify(permission)}, so the page did not open. Leave it out of permissions for this target: ${said}`, 'permissions', engine)
+    return refusal(engine, 'permissions', `open the page with the permission ${JSON.stringify(permission)}, which ${named} does not know: ${said}`, 'Leave it out of permissions for this target.')
   }
   if (settings.timezoneId !== undefined && /time ?zone/i.test(said)) {
-    return refusal(`${named} on the Playwright driver could not set the time zone ${JSON.stringify(settings.timezoneId)}, so the page did not open. Use a time zone from the IANA list, such as "Europe/Berlin": ${said}`, 'timezoneId', engine)
+    return refusal(engine, 'timezoneId', `open the page in the time zone ${JSON.stringify(settings.timezoneId)}: ${said}`, 'Use a time zone from the IANA list, such as "Europe/Berlin".')
   }
   if (settings.locale !== undefined && /locale/i.test(said)) {
-    return refusal(`${named} on the Playwright driver could not set the language ${JSON.stringify(settings.locale)}, so the page did not open. Use a language tag such as "de-DE": ${said}`, 'locale', engine)
+    return refusal(engine, 'locale', `open the page in the language ${JSON.stringify(settings.locale)}: ${said}`, 'Use a language tag such as "de-DE".')
   }
   return undefined
 }
@@ -125,8 +127,10 @@ export async function setViewportSize(session: PageSession, size: { readonly wid
 
 const engineNames: Readonly<Record<WebEngine, string>> = { chromium: 'Chromium', firefox: 'Firefox', webkit: 'WebKit' }
 
-function refusal(message: string, capability: string, engine: WebEngine): Failure {
-  return { class: 'unsupported', message, details: { capability, driver: 'playwright', engine } }
+// A context setting the engine refused: the one error of `emulation`, which the list files a page's settings under,
+// naming the setting.
+function refusal(engine: WebEngine, setting: string, cannot: string, instead: string): Failure {
+  return notSupported(playwrightCapabilities(engine), { capability: 'emulation', cannot, instead, details: { setting } })
 }
 
 // Playwright sends the credentials to the one origin given, once a site there asks, and to no other site that asks.

@@ -7,6 +7,8 @@ import { BrowserError } from '../../browser/browser-error.ts'
 import { playwrightDatabases, storedDatabases } from './browsers-state.ts'
 import { Call } from './call.ts'
 import { connectionEnded, failureFromPlaywright } from './errors.ts'
+import { openingCapabilities, undeclared } from '../capabilities.ts'
+import { playwrightCapabilities } from './capabilities.ts'
 
 // Lane B7, a page's browser context: the screen it emulates and the sign-in state it starts from, as Playwright's
 // context options, what of either the driver refuses, and saving the state again. Playwright applies both before the
@@ -70,14 +72,10 @@ function screenOptions(emulation: Emulation | undefined): BrowserContextOptions 
 }
 
 // Playwright lays a page out as a phone's on Chromium and WebKit; on Firefox it takes the option and does nothing with
-// it, so a phone's layout there would be a screen that only looks emulated.
+// it, so a phone's layout there would be a screen that only looks emulated. The engine's declaration leaves it out, and
+// the runner refuses it before it gets here; this answers a caller that did not ask first.
 function screenRefusal(emulation: Emulation | undefined, engine: WebEngine): Failure | undefined {
-  if (emulation?.isMobile !== true || engine !== 'firefox') return undefined
-  return {
-    class: 'unsupported',
-    message: 'The Playwright driver cannot lay a page out as a phone does on Firefox, which Playwright does not support there. Give this Firefox target a screen with isMobile false, or run it on Chromium or WebKit.',
-    details: { capability: 'mobileLayout', driver: 'playwright', engine },
-  }
+  return emulation === undefined ? undefined : undeclared(playwrightCapabilities(engine), openingCapabilities({ emulation }))
 }
 
 /**

@@ -1673,7 +1673,7 @@ export class RunSession {
       : runtime.engine === 'firefox' ? 'on Firefox'
       : runtime.engine === 'webkit' ? 'on WebKit'
       : 'on this browser'
-    return { files: page.files, where, sessionId: session.sessionId, ...(downloads === undefined ? {} : { downloads }), ...(electron ? { electron: true as const } : {}) }
+    return { capabilities: page.capabilities, files: page.files, where, sessionId: session.sessionId, ...(downloads === undefined ? {} : { downloads }), ...(electron ? { electron: true as const } : {}) }
   }
 
   // An interrupted run waits for nothing more.

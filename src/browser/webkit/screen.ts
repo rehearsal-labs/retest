@@ -1,5 +1,7 @@
 import type { Emulation } from '../../protocol/emulation.ts'
 import type { Failure } from '../../protocol/failures.ts'
+import { retestWebKitCapabilities } from '../capabilities.ts'
+import { openingCapabilities, undeclared } from '../../driver/capabilities.ts'
 
 /** The screen a WebKit page shows: its viewport in CSS pixels, its pixel ratio, and a user agent in place of the build's. */
 export type WebKitScreen = { readonly viewport: { readonly width: number; readonly height: number }; readonly deviceScaleFactor: number; readonly userAgent?: string }
@@ -20,11 +22,8 @@ export const defaultScreen: WebKitScreen = { viewport: { width: 756, height: 469
  */
 export function webKitScreen(emulation: Emulation | undefined): { ok: true; screen: WebKitScreen } | { ok: false; failure: Failure } {
   if (emulation === undefined) return { ok: true, screen: defaultScreen }
-  const asked = [...(emulation.isMobile ? ['a mobile layout'] : []), ...(emulation.touch ? ['a touch screen'] : [])]
-  if (asked.length > 0) {
-    const message = `Retest's WebKit driver cannot emulate ${asked.join(' or ')}. Give this WebKit target a viewport, or a screen with isMobile and touch false.`
-    return { ok: false, failure: { class: 'unsupported', message } }
-  }
+  const lacking = undeclared(retestWebKitCapabilities, openingCapabilities({ emulation }))
+  if (lacking !== undefined) return { ok: false, failure: lacking }
   const { viewport, deviceScaleFactor, userAgent } = emulation
   return { ok: true, screen: { viewport: { width: viewport.width, height: viewport.height }, deviceScaleFactor, ...(userAgent === undefined ? {} : { userAgent }) } }
 }

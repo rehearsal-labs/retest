@@ -173,10 +173,11 @@ test('Firefox and WebKit refuse dragTo by name, and send nothing', async (t) => 
         return
       }
       const page = await openPage(t, owned)
+      // Retest's own Firefox and WebKit drivers declare no drag: the one error, naming the capability.
       assert.deepEqual(failureOf(await drag(page, byTestId('card-notes'), byTestId('done-column'), { timeoutMs: 1000 })), {
         class: 'unsupported',
-        message: `dragTo() is not available on ${label} yet. Retest drags on Chrome, Chromium, Edge and Electron.`,
-        details: { inputSent: false },
+        message: `Not supported: dragTo\nRetest's own ${label} driver cannot drag.\nRun this test on Chromium, Chrome or Edge.`,
+        details: { capability: 'dragTo', driver: 'retest', drives: engine, inputSent: false },
       })
     })
   }

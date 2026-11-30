@@ -137,9 +137,11 @@ for (const engine of engines) {
       // of the test's that followed it, such as the click left running, leads the result, and the refusal is among its lines.
       for (const [name, event] of [[names.dialog, 'dialog'], [names.unwaited, 'popup'], [names.popup, 'popup'], [names.together, 'popup'], [names.chooser, 'filechooser'], [names.download, 'download'], [names.nothing, 'popup']] as const) {
         const failure = testNamed(finished, name).failure
-        const lines = [`${failure?.class ?? ''}: ${failure?.message ?? ''}`, ...String(failure?.details?.['also'] ?? '').split('\n')]
-        const refusal = `unsupported: page.waitForEvent('${event}') runs on the Playwright driver, and this page runs on Retest's own driver. Wrap the action that opens it instead: `
-        assert.ok(lines.some((line) => line.startsWith(refusal)), `${name}: ${JSON.stringify(failure)}`)
+        // The one error is three lines, and may follow the test's own failure in `also`: look for it in the whole text.
+        const text = `${failure?.class ?? ''}: ${failure?.message ?? ''}\n${String(failure?.details?.['also'] ?? '')}`
+        const capability = { dialog: 'dialogs', popup: 'windows', filechooser: 'filePicker', download: 'downloads' }[event]
+        const refusal = `unsupported: Not supported: ${capability}\nRetest's own Chromium driver cannot wait for one with page.waitForEvent('${event}'), set up before its action.\nWrap the action that opens it instead: `
+        assert.ok(text.includes(refusal), `${name}: ${JSON.stringify(failure)}`)
       }
       return
     }

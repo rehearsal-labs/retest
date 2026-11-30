@@ -24,6 +24,8 @@ import {
 import { describeRouteChange } from '../../src/reporters/routes.ts'
 import { Redactor } from '../../src/runner/redactor.ts'
 import { never, protocolError, scriptedSession } from './browser-fixtures.ts'
+import { retestChromiumCapabilities } from '../../src/browser/capabilities.ts'
+import { notSupported } from '../../src/driver/capabilities.ts'
 
 // The pure parts of routes and drags: which addresses a glob or an expression matches, what both processes refuse, how
 // a route and a drag are written in steps and reports, and the positions a drag's moves go through.
@@ -84,27 +86,33 @@ test('both processes refuse what no driver takes: a regular expression JavaScrip
   assert.equal(routeRequestProblem({ kind: 'removeAll', scope: 'context' }), undefined)
 })
 
+// How the runner words what Retest's own Chromium driver never built: the one error of its declaration.
+const refuse = (cannot: string, instead: string) => notSupported(retestChromiumCapabilities, { capability: 'routes', cannot, instead })
+
 test("Retest's own drivers refuse, in the words they always used, a pattern that is not a whole address and a status out of range", () => {
   const usage = (message: string): unknown => ({ ok: false, failure: { class: 'usage', message } })
-  assert.deepEqual(ownDriverRoute({ kind: 'add', pattern: '/api/tasks', answer: {} }), usage("page.route() matches the whole address, received '/api/tasks'. Start it with ** or a scheme, such as '**/api/tasks'."))
-  assert.deepEqual(ownDriverRoute({ kind: 'remove', pattern: '' }), usage('page.unroute() takes a pattern of the whole address, received an empty one.'))
-  assert.deepEqual(ownDriverRoute({ kind: 'add', pattern: '**/api', answer: { status: 99 } }), usage('page.route() takes status as a whole number from 200 to 599, received 99.'))
-  assert.deepEqual(ownDriverRoute({ kind: 'add', pattern: '**/api', answer: { status: 600 } }), usage('page.route() takes status as a whole number from 200 to 599, received 600.'))
-  assert.deepEqual(ownDriverRoute({ kind: 'add', pattern: '*.example.com/**', answer: {} }), { ok: true, request: { kind: 'add', pattern: '*.example.com/**', answer: {} } })
-  assert.deepEqual(ownDriverRoute({ kind: 'remove', pattern: 'https://example.com/api' }), { ok: true, request: { kind: 'remove', pattern: 'https://example.com/api' } })
+  assert.deepEqual(ownDriverRoute({ kind: 'add', pattern: '/api/tasks', answer: {} }, refuse), usage("page.route() matches the whole address, received '/api/tasks'. Start it with ** or a scheme, such as '**/api/tasks'."))
+  assert.deepEqual(ownDriverRoute({ kind: 'remove', pattern: '' }, refuse), usage('page.unroute() takes a pattern of the whole address, received an empty one.'))
+  assert.deepEqual(ownDriverRoute({ kind: 'add', pattern: '**/api', answer: { status: 99 } }, refuse), usage('page.route() takes status as a whole number from 200 to 599, received 99.'))
+  assert.deepEqual(ownDriverRoute({ kind: 'add', pattern: '**/api', answer: { status: 600 } }, refuse), usage('page.route() takes status as a whole number from 200 to 599, received 600.'))
+  assert.deepEqual(ownDriverRoute({ kind: 'add', pattern: '*.example.com/**', answer: {} }, refuse), { ok: true, request: { kind: 'add', pattern: '*.example.com/**', answer: {} } })
+  assert.deepEqual(ownDriverRoute({ kind: 'remove', pattern: 'https://example.com/api' }, refuse), { ok: true, request: { kind: 'remove', pattern: 'https://example.com/api' } })
 })
 
-test("Retest's own drivers refuse by name what only the Playwright driver built: a context's routes, unrouteAll and a URL pattern (C-041, C-042)", () => {
-  const refused = (message: string): unknown => ({ ok: false, failure: { class: 'unsupported', message, details: { capability: 'routes', driver: 'retest' } } })
+test("Retest's own drivers refuse with the one error what only the Playwright driver built: a context's routes, unrouteAll and a URL pattern (C-041, C-042)", () => {
+  const refused = (cannot: string, instead: string): unknown => ({
+    ok: false,
+    failure: { class: 'unsupported', message: `Not supported: routes\nRetest's own Chromium driver cannot ${cannot}.\n${instead}`, details: { capability: 'routes', driver: 'retest', drives: 'chromium', inputSent: false } },
+  })
   const urlPattern = { protocol: '*', username: '*', password: '*', hostname: '*', port: '*', pathname: '/api/*', search: '*', hash: '*' }
   assert.deepEqual(
-    ownDriverRoute({ kind: 'add', pattern: '**/api', answer: {}, scope: 'context' }),
-    refused("context.route() runs on the Playwright driver, and this page runs on Retest's own driver. Use page.route() on each page instead."),
+    ownDriverRoute({ kind: 'add', pattern: '**/api', answer: {}, scope: 'context' }, refuse),
+    refused('run context.route(), which only the Playwright driver runs', 'Use page.route() on each page instead.'),
   )
-  assert.deepEqual(ownDriverRoute({ kind: 'removeAll' }), refused("page.unrouteAll() runs on the Playwright driver, and this page runs on Retest's own driver. Take the routes away one pattern at a time with page.unroute()."))
+  assert.deepEqual(ownDriverRoute({ kind: 'removeAll' }, refuse), refused('run page.unrouteAll(), which only the Playwright driver runs', 'Take the routes away one pattern at a time with page.unroute().'))
   assert.deepEqual(
-    ownDriverRoute({ kind: 'add', pattern: { urlPattern }, answer: {} }),
-    refused("page.route() with a URL pattern runs on the Playwright driver, and this page runs on Retest's own driver. Write the pattern as a glob of the whole address or as a regular expression."),
+    ownDriverRoute({ kind: 'add', pattern: { urlPattern }, answer: {} }, refuse),
+    refused('run page.route() with a URL pattern, which only the Playwright driver runs', 'Write the pattern as a glob of the whole address or as a regular expression.'),
   )
 })
 

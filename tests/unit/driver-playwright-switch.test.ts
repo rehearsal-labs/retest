@@ -5,7 +5,6 @@ import { webDriverChoice } from '../../src/driver/choice.ts'
 import { Call, DeadlineReached } from '../../src/driver/playwright/call.ts'
 import { inputAfterFailure } from '../../src/driver/playwright/input-state.ts'
 import { quietPlaywright, withoutPlaywrightDebug } from '../../src/driver/playwright/library.ts'
-import { notBuilt } from '../../src/driver/playwright/not-built.ts'
 import { describeCommand } from '../../src/driver/playwright/page.ts'
 import { browserEnvironment } from '../../src/driver/playwright/runtime.ts'
 
@@ -110,13 +109,5 @@ describe('a command as failures name it', () => {
   test('never names the text a fill types, and names a secret by its placeholder', () => {
     assert.equal(describeCommand({ kind: 'fill', locator: { by: 'testId', value: 'title' }, value: 'Release checklist' }, undefined), "fill getByTestId('title')")
     assert.equal(describeCommand({ kind: 'fill', locator: { by: 'testId', value: 'password' }, value: 'hunter2', secret: 'password' }, undefined), "fill getByTestId('password') with {{password}}")
-  })
-})
-
-test('a member no lane has built yet answers unsupported, naming the member and the driver', () => {
-  assert.deepEqual(notBuilt('dragTo()'), {
-    class: 'unsupported',
-    message: 'dragTo() is not built yet on the Playwright driver.',
-    details: { member: 'dragTo()', driver: 'playwright' },
   })
 })

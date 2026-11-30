@@ -113,10 +113,12 @@ for (const engine of engines) {
     if (!onPlaywright) {
       // Retest's own driver refuses by name what it never built, and checks a relative glob in the words it always used.
       const refused = (name: string): string => testNamed(finished, name).failure?.message ?? ''
-      assert.equal(refused(names.secret), "context.route() runs on the Playwright driver, and this page runs on Retest's own driver. Use page.route() on each page instead.")
+      // The one error, naming routes, which Retest's own Chromium driver declares and cannot do for a context.
+      const contextRefused = "Not supported: routes\nRetest's own Chromium driver cannot run context.route(), which only the Playwright driver runs.\nUse page.route() on each page instead."
+      assert.equal(refused(names.secret), contextRefused)
       assert.equal(refused(names.popups), "page.route() matches the whole address, received '/popups/help'. Start it with ** or a scheme, such as '**/popups/help'.")
-      assert.equal(refused(names.order), "context.route() runs on the Playwright driver, and this page runs on Retest's own driver. Use page.route() on each page instead.")
-      assert.equal(refused(names.patterns), "context.route() runs on the Playwright driver, and this page runs on Retest's own driver. Use page.route() on each page instead.")
+      assert.equal(refused(names.order), contextRefused)
+      assert.equal(refused(names.patterns), contextRefused)
       return
     }
 

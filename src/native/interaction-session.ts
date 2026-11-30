@@ -1,3 +1,4 @@
+import type { DriverDeclaration } from '../driver/capabilities.ts'
 import type { AppBuild, AppStateReading, DispatchedCommand, DispatchedRequest, Gesture, InputDispatch, NativeKind, NativeSession, ResetPolicy } from '../browser/contract.ts'
 import type { CommandResult } from '../protocol/commands.ts'
 import type { FrameSource } from '../media/capture.ts'
@@ -24,6 +25,7 @@ import { pollNative, observeTree } from './assertions.ts'
 import { clickOnce, nativeSecretField, performAction, secureFieldPixels } from './input.ts'
 import { dismissFirstRunCard, dismissKeyboard, keyboardOf, readKeyboard, waitForKeyboard } from './keyboard.ts'
 import { identifierOf, locate, parseNativeTree, valueReading } from './locators.ts'
+import { nativeCapabilities } from './capabilities.ts'
 import { automationOverlayPids, coveringWindows, readWindowsOnScreen, windowsOnScreen } from './macos-app.ts'
 import { listProcesses, ProcessListUnread } from './processes.ts'
 import { redactNativeFailure } from './output.ts'
@@ -113,6 +115,8 @@ export type SecretEntryObserver = {
 export interface NativeInteraction {
   readonly sessionId: string
   readonly platform: NativeKind
+  /** What the session's driver declares it can do, which the runner reads before it calls. */
+  readonly capabilities: DriverDeclaration
   /** The bundle id, or an Android app's package, read from the app this session installed: the one destination a secret may reach. */
   readonly bundleId: string
   readonly unknownOutcomes: readonly NativeUnknownOutcome[]
@@ -150,6 +154,7 @@ const windowServer = '/System/Library/PrivateFrameworks/SkyLight.framework/Resou
 export class NativeInteractionSession implements NativeSession<NativeCommand>, NativeInteraction {
   readonly sessionId: string
   readonly platform: NativeKind
+  readonly capabilities: DriverDeclaration
   readonly #session: NativeAppSession
   readonly #options: NativeInteractionOptions
   readonly #elements: ExecutorElements
@@ -172,6 +177,7 @@ export class NativeInteractionSession implements NativeSession<NativeCommand>, N
     this.#options = options
     this.sessionId = options.session.sessionId
     this.platform = platform
+    this.capabilities = nativeCapabilities(platform, false)
     this.#elements = new ExecutorElements(options.client, options.executor)
     this.#port = this.#makePort()
   }

@@ -49,8 +49,9 @@ describe('context options', () => {
   test('a context the browser would not open for an unknown permission names it and the engine', () => {
     const failure = browsersOpenFailure(new Error('browser.newContext: Unknown permission: clipboard-read'), { permissions: ['clipboard-read'] }, 'firefox')
     assert.equal(failure?.class, 'unsupported')
-    assert.deepEqual(failure?.details, { capability: 'permissions', driver: 'playwright', engine: 'firefox' })
-    assert.match(failure?.message ?? '', /^Firefox on the Playwright driver does not know the permission "clipboard-read", so the page did not open\. Leave it out of permissions for this target: Unknown permission: clipboard-read$/)
+    // The one error of `emulation`, under which the list files a page's settings, naming the setting.
+    assert.deepEqual(failure?.details, { setting: 'permissions', capability: 'emulation', driver: 'playwright', drives: 'firefox', inputSent: false })
+    assert.equal(failure?.message, 'Not supported: emulation\nThe Playwright driver on Firefox cannot open the page with the permission "clipboard-read", which Firefox does not know: Unknown permission: clipboard-read.\nLeave it out of permissions for this target.')
     assert.equal(browsersOpenFailure(new Error('browser.newContext: something else'), { locale: 'de-DE' }, 'chromium'), undefined)
     assert.equal(browsersOpenFailure(new Error('browser.newContext: Unknown permission: x'), undefined, 'chromium'), undefined)
   })
@@ -70,17 +71,17 @@ describe("what Retest's own drivers refuse", () => {
   test('a context setting is refused by its name before anything starts', () => {
     assert.deepEqual(ownDriverRefusal('web', { ...target, context: { timezoneId: 'Europe/Berlin' } }), {
       class: 'unsupported',
-      message: 'The target chrome of the app web sets timezoneId, which only the Playwright driver takes. Run with RETEST_DRIVER=playwright, or leave out timezoneId.',
-      details: { app: 'web', target: 'chrome', capability: 'timezoneId' },
+      message: "Not supported: emulation\nRetest's own Chromium driver cannot take timezoneId for the target chrome of the app web, which only the Playwright driver takes.\nRun with RETEST_DRIVER=playwright, or leave out timezoneId.",
+      details: { app: 'web', target: 'chrome', setting: 'timezoneId', capability: 'emulation', driver: 'retest', drives: 'chromium', inputSent: false },
     })
-    assert.equal(ownDriverRefusal('web', { ...target, context: { httpCredentials: { username: 'a', password: { secret: 'b' } } } })?.details?.['capability'], 'httpCredentials')
+    assert.equal(ownDriverRefusal('web', { ...target, context: { httpCredentials: { username: 'a', password: { secret: 'b' } } } })?.details?.['setting'], 'httpCredentials')
   })
 
   test("a device outside Retest's own table is refused by name, and one of its four is not", () => {
     assert.deepEqual(ownDriverRefusal('web', { ...target, emulate: 'Pixel 7' }), {
       class: 'unsupported',
-      message: 'The target chrome of the app web emulates "Pixel 7", one of Playwright\'s devices, which only the Playwright driver takes. Run with RETEST_DRIVER=playwright, or name one of Retest\'s own devices.',
-      details: { app: 'web', target: 'chrome', capability: 'emulate' },
+      message: 'Not supported: emulation\nRetest\'s own Chromium driver cannot emulate "Pixel 7", one of Playwright\'s devices, for the target chrome of the app web, which only the Playwright driver takes.\nRun with RETEST_DRIVER=playwright, or name one of Retest\'s own devices.',
+      details: { app: 'web', target: 'chrome', setting: 'emulate', capability: 'emulation', driver: 'retest', drives: 'chromium', inputSent: false },
     })
     assert.equal(ownDriverRefusal('web', { ...target, emulate: 'Pixel 9' }), undefined)
     assert.equal(ownDriverRefusal('web', target), undefined)

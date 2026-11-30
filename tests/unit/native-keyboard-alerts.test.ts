@@ -231,6 +231,6 @@ test('a macOS app has no first-run card either: dismissing it is refused by name
   const result = await interaction.dismissFirstRunCard(1000)
   assert.equal(result.input, 'not_sent')
   assert.equal(!result.result.ok && result.result.failure.class, 'unsupported')
-  assert.equal(!result.result.ok && result.result.failure.message, 'A macOS app has no software keyboard.')
+  assert.equal(!result.result.ok && result.result.failure.message, "Not supported: keyboard\nRetest's macOS app driver cannot show or dismiss a software keyboard, which a macOS app does not have.\nRun this test on a target whose driver can show or dismiss the software keyboard.")
   assert.equal(app.requests.length, 0)
 })
