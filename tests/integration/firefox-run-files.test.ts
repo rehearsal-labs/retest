@@ -115,7 +115,13 @@ test('a Firefox run uploads, catches a picker, keeps downloads and drives a popu
   assert.deepEqual([picker.status, picker.failure?.class, picker.failure?.message], ['failed', 'not_actionable', "The page opened a file picker as Retest went to click getByTestId('upload-button'), and nothing was waiting for one. Retest closed the picker. To give a picker files, wrap the action that opens it in page.fileChooser(), or call setInputFiles() on the file input."])
 
   const broken = testNamed(run, names.broken)
-  assert.deepEqual([broken.status, broken.failure?.message], ['failed', 'The browser stopped the download of broken.csv, and says neither why nor how much of it had arrived. Retest saved nothing.'])
+  // Retest's own Firefox driver hears no reason for a stopped download. Playwright's Firefox gives one on Windows
+  // (NS_ERROR_NET_PARTIAL_TRANSFER) and none on Linux, and the failure quotes it where given (C-085, download bytes).
+  const stoppedWords = drivenByPlaywright()
+    ? /^The browser stopped the download of broken\.csv(?:, and says neither why nor how much of it had arrived|: .+\. It does not say how much of it had arrived)\. Retest saved nothing\.$/
+    : /^The browser stopped the download of broken\.csv, and says neither why nor how much of it had arrived\. Retest saved nothing\.$/
+  assert.equal(broken.status, 'failed')
+  assert.match(broken.failure?.message ?? '', stoppedWords)
   const stopped = downloads.find((event) => event.testId === broken.testId)
   assert.deepEqual([stopped?.state, stopped?.receivedBytes, stopped?.totalBytes], ['canceled', undefined, undefined])
 
