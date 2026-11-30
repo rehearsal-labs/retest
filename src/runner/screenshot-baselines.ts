@@ -19,6 +19,7 @@ import { monotonicClock } from '../protocol/deadline.ts'
 import { formatSessionId } from '../protocol/evidence.ts'
 import { errorMessage, failure } from '../protocol/failures.ts'
 import { baselineFile, baselineHoldMs, defaultScreenshotThreshold, screenshotCheck, screenshotRequestProblem, settleGapMs } from '../protocol/screenshot.ts'
+import { refusedNow, settleWaitMs } from '../media/policy.ts'
 import { comparePixels, differencePicture, samePixels } from '../shared/image-diff.ts'
 import { readPng, writePng } from '../shared/png.ts'
 import { sha256Hex } from '../shared/sha256.ts'
@@ -209,8 +210,9 @@ export class AttemptScreenshots implements ScreenshotAccess {
     const baseline = this.#baselines.path(this.#testFile, command.name, engine)
     const looked = taken.page === undefined ? {} : { page: taken.page }
     if (!('png' in taken)) return { ok: true, look: { baseline, target: taken.target, settled: false }, ...looked }
-    // A picture asked for before a secret's stretch began and back after it may show the secret, so it is asked about again.
-    const after = askedUs === undefined ? undefined : this.#withheld(identity, source, { earliestUs: askedUs, arrivedUs: this.#context.pixels?.clock() ?? askedUs })
+    // A picture asked for before a secret's stretch began and back after it may show the secret, so it is asked about
+    // again, once a field a secret is in has been read since it was taken (C-063).
+    const after = askedUs === undefined ? undefined : await this.#settled(identity, source, { earliestUs: askedUs, arrivedUs: this.#context.pixels?.clock() ?? askedUs }, timeoutMs)
     if (after !== undefined) return { ok: false, refused: true, failure: after }
     const elementTarget = command.locator === undefined ? {} : { target: { count: 1 } }
     let decoded: PngPicture
@@ -330,11 +332,21 @@ export class AttemptScreenshots implements ScreenshotAccess {
     return { kind: 'compared', expected, differentPixels: comparePixels(read.picture, decoded, threshold).differentPixels }
   }
 
-  #withheld(identity: RecordIdentity, source: CaptureSourceName | undefined, span?: { earliestUs: number; arrivedUs: number }): Failure | undefined {
+  // The policy's refusal of a picture about to be asked for. One that waits for the next read of a field a secret is in
+  // is taken, and that read decides it (#settled).
+  #withheld(identity: RecordIdentity, source: CaptureSourceName | undefined): Failure | undefined {
     const { pixels } = this.#context
     if (pixels === undefined) return undefined
     if (source === undefined) return failure('unsupported', `Retest does not know what takes a picture of ${identity.app}, so its capture policy withheld it.`)
-    const decision = pixels.decide({ identity, use: 'comparison', source, ...(span === undefined ? {} : { span }) })
+    const decision = pixels.decide({ identity, use: 'comparison', source })
+    return refusedNow(decision) ? failure('unsupported', this.#context.redact(decision.message)) : undefined
+  }
+
+  async #settled(identity: RecordIdentity, source: CaptureSourceName | undefined, span: { earliestUs: number; arrivedUs: number }, timeoutMs: number): Promise<Failure | undefined> {
+    const { pixels } = this.#context
+    if (pixels === undefined) return undefined
+    if (source === undefined) return failure('unsupported', `Retest does not know what takes a picture of ${identity.app}, so its capture policy withheld it.`)
+    const decision = await pixels.settle({ identity, use: 'comparison', source, span }, Math.min(timeoutMs, settleWaitMs))
     return decision.capture ? undefined : failure('unsupported', this.#context.redact(decision.message))
   }
 

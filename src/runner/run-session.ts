@@ -1933,6 +1933,19 @@ export class RunSession {
       })
       return () => undefined
     }
+    // Lane D7 (C-063, C-064): a driver that reads the field a secret goes into says what it is just before the first key
+    // and reads it again after the last, so a password field's pictures are kept and a stretch ends when the field is
+    // gone, empty or masked. Until the driver has read it, every capture of the session waits.
+    const watched = page.page.watchSecretFill
+    if (watched !== undefined && page.page.capabilities.capabilities.has('secretFieldMask')) {
+      const entry = policy.watchSecretEntry({ identity, secret, field })
+      watched.call(page.page, {
+        clock: this.#clockUs,
+        found: (found, readUs) => policy.fieldFound(entry, found, readUs),
+        read: (read) => policy.fieldRead(entry, read),
+      })
+      return (input) => policy.endSecretEntry(entry, { fact, input })
+    }
     const entry = policy.beginSecretEntry({ identity, secret, field, fact })
     return (input) => policy.endSecretEntry(entry, { fact, input })
   }
@@ -2027,7 +2040,7 @@ export class RunSession {
   #pagesContext(described: Described): PagesContext {
     const policy = this.#policy
     return {
-      ...(policy === undefined ? {} : { pixels: { decide: (request: PixelRequest) => policy.decide(request), clock: this.#clockUs } }),
+      ...(policy === undefined ? {} : { pixels: { decide: (request: PixelRequest) => policy.decide(request), settle: (request: PixelRequest, timeoutMs: number) => policy.settle(request, timeoutMs), clock: this.#clockUs } }),
       store: this.#store,
       timeouts: this.#options.timeouts,
       stopped: this.#stopped.promise,

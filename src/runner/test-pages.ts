@@ -13,6 +13,7 @@ import type { Opened } from './browser-pool.ts'
 import { BrowserError } from '../browser/browser-error.ts'
 import { openingCapabilities, undeclared } from '../driver/capabilities.ts'
 import { errorMessage, failure } from '../protocol/failures.ts'
+import { settleWaitMs } from '../media/policy.ts'
 import { failureScreenshotFile, stateFile } from '../protocol/run-folder.ts'
 import { PrivateFolderError } from '../shared/private-file.ts'
 import { bounded } from './bounded.ts'
@@ -51,8 +52,11 @@ export type PagesContext = {
   pixels?: PixelJudge
 }
 
-/** What a screenshot asks of the pixel capture policy. `PixelCapturePolicy` decides; `clock` is the run's, in microseconds. */
-export type PixelJudge = { decide(request: PixelRequest): PixelDecision; clock(): number }
+/**
+ * What a screenshot asks of the pixel capture policy. `PixelCapturePolicy` decides, and settles a capture that waits for
+ * the next read of a field a secret is in, within `timeoutMs`; `clock` is the run's, in microseconds.
+ */
+export type PixelJudge = { decide(request: PixelRequest): PixelDecision; settle(request: PixelRequest, timeoutMs: number): Promise<PixelDecision>; clock(): number }
 
 /** Opens a page within the setup budget; one the run gave up on is disposed when it arrives. */
 export async function openPage(context: PagesContext, browser: OwnedBrowser, options: NewPageOptions): Promise<Opened<OwnedPage>> {
@@ -169,7 +173,7 @@ async function screenshot(context: PagesContext, { app, page, browser, session, 
   if (!context.connected(browser)) return unavailable(`The ${page instanceof NativePageAdapter ? 'native target' : 'browser'} was gone, so Retest took no screenshot.`)
   const askedUs = context.pixels?.clock()
   const before = withheldBy(context, { testId, attemptId, app, sessionId }, source)
-  if (before !== undefined) return withheld(before)
+  if (before !== undefined && before.pending !== true) return withheld(before)
   // A page on its way to another document may have no picture to give: on a fresh macOS machine in CI, a capture asked
   // for then went unanswered for 9999 ms, though the next document had painted a second in (17 November 2026). A test
   // out of time waits for that picture only the second its stopped process gets to answer, and keeps it when it comes.
@@ -185,7 +189,8 @@ async function screenshot(context: PagesContext, { app, page, browser, session, 
   if (shot.status === 'timed_out') return unavailable(`Taking a screenshot took longer than ${cleanup} ms.`)
   if (shot.status === 'failed') return unavailable(`Retest could not take a screenshot: ${errorMessage(shot.error)}`)
   // A screenshot asked for before a stretch began and back after it may show the secret, so it is asked about again.
-  const after = askedUs === undefined ? undefined : withheldBy(context, { testId, attemptId, app, sessionId }, source, { earliestUs: askedUs, arrivedUs: context.pixels?.clock() ?? askedUs })
+  const span = askedUs === undefined ? undefined : { earliestUs: askedUs, arrivedUs: context.pixels?.clock() ?? askedUs }
+  const after = span === undefined ? undefined : await settledBy(context, { testId, attemptId, app, sessionId }, source, span, cleanup)
   if (after !== undefined) return withheld(after)
   const capturedAt = nativeCapture?.ok === true ? nativeCapture.capture.capturedAt : new Date().toISOString()
   const capturedElapsedMs = context.store.elapsedMs()
@@ -210,6 +215,15 @@ function withheldBy(context: PagesContext, identity: { testId: string; attemptId
   if (pixels === undefined) return undefined
   if (source === undefined) return { capture: false, withheld: 'app_rules', message: `Retest does not know what takes a screenshot of ${identity.app}, so its capture policy withheld it.` }
   const decision = pixels.decide({ identity, use: 'failure', source, ...(span === undefined ? {} : { span }) })
+  return decision.capture ? undefined : decision
+}
+
+// The policy's decision on a failure screenshot that came back, once a field a secret is in has been read since it was
+// taken (C-063), within `timeoutMs`; undefined when it is kept.
+async function settledBy(context: PagesContext, identity: { testId: string; attemptId: string; app: string; sessionId: string }, source: CaptureSourceName | undefined, span: CaptureSpan, timeoutMs: number): Promise<Extract<PixelDecision, { capture: false }> | undefined> {
+  const { pixels } = context
+  if (pixels === undefined || source === undefined) return withheldBy(context, identity, source, span)
+  const decision = await pixels.settle({ identity, use: 'failure', source, span }, Math.min(timeoutMs, settleWaitMs))
   return decision.capture ? undefined : decision
 }
 
