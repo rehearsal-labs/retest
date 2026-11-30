@@ -74,6 +74,8 @@ Retest did not type the secret "password": the page is on http://localhost:3000,
 Add the origin to secretOrigins if it belongs there.
 ```
 
+A screenshot check while a typed secret may still show on screen is refused under R1 too, and no picture is kept.
+
 Retest also refuses a secret where a document a made-up response served can read the field, such as a page a route
 answered. `details.check` is then `made-up-reader`, `details.reader` says which document, and `details.address` is its
 address. `reader` is one of these:
