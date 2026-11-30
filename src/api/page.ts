@@ -451,6 +451,8 @@ export type RouteAnswer = RouteFulfil | RouteAbort
  */
 export type ElectronPage = Omit<Page<false>, 'goto' | 'popup' | 'route' | 'unroute' | 'unrouteAll' | 'context' | 'waitForEvent' | 'raw'> & {
   readonly goto: RetestTypeError<'An Electron app has no address. Its page is the first window the app opens.'>
+  /** Refused: Playwright has no way to share an Electron app with the test's process. */
+  readonly raw: RetestTypeError<'Raw Playwright access is refused in an Electron app: Playwright has no way to share one.'>
   /**
    * Runs `action` and gives the window it makes the app open, as a page of its own: a window this window's document
    * opens, by `window.open` or a link with a target, or a `BrowserWindow` the app's main process makes once the action's
