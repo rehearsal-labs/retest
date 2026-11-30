@@ -232,7 +232,7 @@ export function routeRequestProblem(request: RouteRequest): Failure | undefined 
 }
 
 /** A change to the routes as Retest's own drivers take it: a route of the page, with a glob or a regular expression. */
-export type OwnDriverRouteRequest = { kind: 'add'; pattern: string | TextPattern; answer: RouteAnswerRecord; scope?: undefined } | { kind: 'remove'; pattern: string | TextPattern; scope?: undefined }
+export type OwnDriverRouteRequest = { kind: 'add'; pattern: string | TextPattern; answer: RouteAnswerRecord } | { kind: 'remove'; pattern: string | TextPattern }
 
 /**
  * A change to the routes as Retest's own drivers take it, or what they refuse in it, which the Playwright driver takes

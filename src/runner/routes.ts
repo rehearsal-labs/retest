@@ -2,7 +2,7 @@ import type { OwnedPage } from '../browser/contract.ts'
 import type { RouteRefusal, RouteRemoval } from '../browser/routes.ts'
 import type { Failure } from '../protocol/failures.ts'
 import type { ChildMessage } from '../protocol/messages.ts'
-import type { OwnDriverRouteRequest, RouteAnswerSummary, RouteReply, RouteRequest } from '../protocol/routes.ts'
+import type { RouteAnswerSummary, RouteReply, RouteRequest } from '../protocol/routes.ts'
 import type { TestHost } from './dialogs.ts'
 import { originAndPath } from '../browser/page-url.ts'
 import { smallestBudget } from '../protocol/deadline.ts'
@@ -68,7 +68,7 @@ export class TestRoutes {
       return added.ok ? { ok: true, kind: 'added' } : added
     }
     const removed = await page.removeRoute(own.request.pattern, budget)
-    return removedReply(own.request, removed)
+    return removedReply({ kind: 'remove', pattern: own.request.pattern }, removed)
   }
 
   // A change is written down whether it was made or refused, then answered, its failure redacted, if anyone still waits.
@@ -150,7 +150,7 @@ async function byPlaywright(routes: PlaywrightRoutes, request: RouteRequest, bud
 
 // `unroute` of a pattern no route was added with fails, as it always has; `unrouteAll` of none takes nothing away, as
 // in Playwright.
-function removedReply(request: Exclude<RouteRequest, { kind: 'add' }> | Extract<OwnDriverRouteRequest, { kind: 'remove' }>, removed: RouteRemoval): RouteReply {
+function removedReply(request: Exclude<RouteRequest, { kind: 'add' }>, removed: RouteRemoval): RouteReply {
   if (!removed.ok) return removed
   if (removed.removed > 0 || request.kind === 'removeAll') return { ok: true, kind: 'removed', removed: removed.removed }
   const whose = request.scope === 'context' ? "this page's browser context" : 'this page'
