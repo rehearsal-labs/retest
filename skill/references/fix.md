@@ -29,9 +29,9 @@ Never change a check to get green. Do not edit, weaken, skip or delete a check, 
 
    The kept screen shows the app as it fails, so a line that passes there tells you about the app, never what the test should check. Retest does not offer it for keeping.
 5. Fix the cause in the app's code. Here `cart.js:88` sends no total, so `POST /orders` fails.
-6. Run the same `retest run` again. It closes the screen the last run kept. Repeat from step 2 until the test is green.
-7. Close the screen: `retest session close s1`. With one session open, every session call may leave out its id.
+6. Run the same `retest run ... --keep` again. It closes the screen the last run kept. Repeat from step 2 until green. A green run keeps no screen, so nothing is left to close. If its answer never came, `retest session look s1 --trace` prints the trace again.
+7. To stop before green, close the screen: `retest session close s1`. With one session open, a call may leave out its id.
 
 A green `retest session try` is not a pass. Only `retest run` decides whether the test passed.
 
-You are done when `retest run` is green, `git diff` shows no change to the test, and the screen is closed.
+You are done when `retest run` is green and `git diff` shows no change to the test.

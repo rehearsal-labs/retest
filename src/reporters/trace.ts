@@ -22,7 +22,7 @@ import { recordEvents } from './run-record.ts'
  *     step 6   pay                           passed
  *     step 7   see the paid order            failed after 5.0s
  *              expect testId "notice" toHaveText
- *              expected: "/^Order #\\d+ is paid\\.$/"
+ *              expected: /^Order #\d+ is paid\.$/
  *              saw: "Card declined"
  *     console  1 error   Payment failed: POST /orders answered 500: Something went
  *                        wrong. (checkout.js:57)
@@ -498,8 +498,14 @@ function failureOf(call: FailedCall | undefined, failure: Failure | undefined): 
   const problem = shown === undefined ? undefined : `${shown.class}: ${printable(shown.message.split('\n')[0] ?? '')}`
   if (call === undefined) return problem === undefined ? {} : { problem }
   const label = callLabel(call)
-  if (call.type === 'assertion.failed' && call.expected !== null && call.actual !== null) return { call: label, expected: quoteRecorded(call.expected), saw: quoteRecorded(call.actual) }
+  if (call.type === 'assertion.failed' && call.expected !== null && call.actual !== null) return { call: label, expected: expectedShown(call.expected, call.comparison), saw: quoteRecorded(call.actual) }
   return problem === undefined ? { call: label } : { call: label, problem }
+}
+
+// What a check expected: a regular expression as the test wrote it, /^Order #\d+ is paid\.$/, since quoting it as text
+// doubles each of its backslashes; any other value quoted.
+function expectedShown(expected: TruncatedText, comparison: string | undefined): string {
+  return comparison?.startsWith('compared a RegExp') === true && !expected.truncated ? printable(expected.text) : quoteRecorded(expected)
 }
 
 function ruleOf(failure: Failure | undefined): string | undefined {

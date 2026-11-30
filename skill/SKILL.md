@@ -31,6 +31,6 @@ Print a topic in the terminal with `retest guide <topic>`, such as `retest guide
 
 ## Calls
 
-Retest names each next step as a call, such as `look s1`, so it reads the same in a terminal and over MCP. In a terminal, `run` is `retest run` and every other call is `retest session <call>`: `look s1` is `retest session look s1`. Over MCP, each call is the tool of the same name: `look s1` is the `look` tool with `session: "s1"`. The topics write the terminal's form.
+Retest names each next step as a call, such as `look s1`, so it reads the same in a terminal and over MCP. In a terminal, `run` is `retest run` and every other call is `retest session <call>`: `look s1` is `retest session look s1`. Where Retest is a dev dependency and `retest` is not found, write `npx retest`. Over MCP, each call is the tool of the same name: `look s1` is the `look` tool with `session: "s1"`. The topics write the terminal's form.
 
-An MCP client's settings must pass on the variables the config's secrets read, `PATH`, and the temporary folder (`TMPDIR`, or `TEMP` and `TMP` on Windows) as the terminal has it, or the server reaches another session holder and types no secret. A run can take minutes: Codex needs `tool_timeout_sec = 600`.
+An MCP client must pass on the variables the config's secrets read, `PATH`, and the terminal's temporary folder (`TMPDIR`, or `TEMP` and `TMP`), or the server reaches another session holder. Codex needs `tool_timeout_sec = 600`.
