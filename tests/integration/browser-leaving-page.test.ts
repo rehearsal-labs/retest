@@ -188,10 +188,14 @@ test("a picture of the heading right after the form's click is looked for on the
 })
 
 test("a host check's read right after the form's click reads nothing, and says the page is opening another document", async (t) => {
-  const { page } = await openEdit(t, browser())
+  const { url, page } = await openEdit(t, browser())
   assertOk(await click(page, 'save'))
   const reading = await page.readPage([{ text: EDIT_HEADING, ignoreCase: false }], defaultTimeouts.assertion)
-  assert.deepEqual([reading.navigating, reading.found], [true, []])
+  // Retest's own driver ends the click once its input went, so the read meets the page on its way. On the Playwright
+  // driver the click's call ends once the browser has the page the server answered, as Chrome holds a call into a
+  // document that has set off for another, so the read may read that page instead. Either way it never reads the form.
+  if (drivenByPlaywright() && !reading.navigating) assert.deepEqual([reading.url, reading.found], [`${url}/leaving/save`, [false]])
+  else assert.deepEqual([reading.navigating, reading.found], [true, []])
 })
 
 // A navigation the browser gives up, and a move within the document, leave the page where it was: the look after

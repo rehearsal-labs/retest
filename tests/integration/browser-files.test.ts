@@ -359,8 +359,11 @@ test('a download nobody waits for is still saved and written down, and one still
   assertOk(await click(page, 'export-broken'))
   await delay(100)
   files.close()
+  // The server breaks this download 50 ms in. Chrome still holds it when the test ends; Playwright's Firefox and WebKit
+  // may have given it up by then, and the record then says it was stopped. Neither is ever a saved file.
+  const ended = drivenByPlaywright() && engineUnderTest().name !== 'chromium' ? ['unfinished', 'canceled'] : ['unfinished']
   const unfinished = events.at(-1)
-  assert.ok(unfinished?.type === 'download' && unfinished.state === 'unfinished', JSON.stringify(unfinished))
+  assert.ok(unfinished?.type === 'download' && ended.includes(unfinished.state), JSON.stringify(unfinished))
   assert.equal(unfinished.suggestedFilename, 'broken.csv')
   assert.equal(events.length, 2)
 })

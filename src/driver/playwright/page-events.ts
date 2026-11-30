@@ -196,6 +196,11 @@ export class PageEvents {
     return result
   }
 
+  /** The kind of the dialog the test was given and has not answered, which holds the page, or undefined. */
+  heldDialog(): DialogType | undefined {
+    return this.#dialogs.held?.type
+  }
+
   armDialog(timeoutMs: number, signal?: AbortSignal): DialogArming {
     return this.#dialogs.arm(timeoutMs, signal)
   }

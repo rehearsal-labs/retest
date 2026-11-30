@@ -134,7 +134,11 @@ test('a run uploads, catches a picker and keeps downloads, and its events and re
 
   const broken = testNamed(run, names.broken)
   assert.equal(broken.status, 'failed')
-  assert.match(broken.failure?.message ?? '', /^The browser stopped the download of broken\.csv after \d+ of 100000 bytes had arrived, and gives no reason\. Retest saved nothing\.$/)
+  // Playwright tells no bytes of a download, so on its driver the failure says it does not know how much arrived.
+  const stoppedWords = drivenByPlaywright()
+    ? /^The browser stopped the download of broken\.csv(?:, and says neither why nor how much of it had arrived|: .+\. It does not say how much of it had arrived)\. Retest saved nothing\.$/
+    : /^The browser stopped the download of broken\.csv after \d+ of 100000 bytes had arrived, and gives no reason\. Retest saved nothing\.$/
+  assert.match(broken.failure?.message ?? '', stoppedWords)
   assert.ok(downloads.some((event) => event.testId === broken.testId && event.state === 'canceled'))
 
   const missing = testNamed(run, names.missing)
@@ -158,7 +162,7 @@ test('a run uploads, catches a picker and keeps downloads, and its events and re
   const html = readFileSync(join(run.output, 'report.html'), 'utf8')
   assert.ok(html.includes(`<a href="${flowDownload.path}" download><code>${flowDownload.path}</code></a> · download tasks.csv, ${Buffer.byteLength(TASKS_CSV)} bytes`), 'the report links the download a passing test kept')
   assert.ok(html.includes(`<a href="${kept.path}" download><code>${kept.path}</code></a> · download tasks report.csv`), 'the report of a failing test still links what it downloaded')
-  assert.match(html, /download broken\.csv stopped after \d+ of 100000 bytes/)
+  assert.match(html, drivenByPlaywright() ? /download broken\.csv stopped/ : /download broken\.csv stopped after \d+ of 100000 bytes/)
 })
 
 const engineTests = `import { expect, test } from '@rehearsal-labs/retest'

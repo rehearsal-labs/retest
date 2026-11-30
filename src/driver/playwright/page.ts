@@ -13,6 +13,8 @@ import type { StorageState } from '../../protocol/storage-state.ts'
 import type { ContextEvents } from './page-events.ts'
 import type { OpenedPage, PageOpener } from './runtime.ts'
 import type { PageSession } from './session.ts'
+import { BrowserError } from '../../browser/browser-error.ts'
+import { heldByDialog } from '../../browser/dialogs.ts'
 import { originAndPath } from '../../browser/page-url.ts'
 import { Deadline } from '../../protocol/deadline.ts'
 import { formatSessionId } from '../../protocol/evidence.ts'
@@ -149,6 +151,9 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
   }
 
   readPage(queries: readonly TextQuery[], timeoutMs: number): Promise<PageReading> {
+    // A dialog the test was given and has not answered holds the page, as it holds every command (lane B3).
+    const held = this.#events.heldDialog()
+    if (held !== undefined) return Promise.reject(new BrowserError(heldByDialog('read the page', held, false)))
     return readPage(this.#session, queries, timeoutMs)
   }
 

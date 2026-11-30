@@ -13,7 +13,7 @@ import type { Located } from './locators.ts'
 import type { PageSession } from './session.ts'
 import { randomUUID } from 'node:crypto'
 import { pageFactsOf } from '../../browser/document-facts.ts'
-import { describeEmptyStep, describeLocator } from '../../protocol/locator.ts'
+import { describeEmptyStep, describeLocator, frameLocator } from '../../protocol/locator.ts'
 import { s } from '../../protocol/schema.ts'
 import { lastFailedCheck, notReady, unfit } from './actions-failures.ts'
 import { labelOf, readInPlaywrightWorld } from './actions-world.ts'
@@ -22,7 +22,7 @@ import { connectionEnded, failureFromPlaywright, isTimeout } from './errors.ts'
 import { readLook } from './finders.ts'
 import { guardedInput } from './guard.ts'
 import { callLog, InputMayHaveGone } from './input-state.ts'
-import { locate } from './locators.ts'
+import { buildSteps, locate } from './locators.ts'
 
 // Lane B2, actions: every input a test sends to an element. This file holds the look for one match before an action,
 // the hand-over to Playwright, and the pointer actions and fill; keys and select are in actions-keys.ts, scroll in
@@ -52,6 +52,8 @@ export async function click(session: PageSession, command: Extract<BrowserComman
   const action = touch ? 'tap' : 'click'
   const found = await findOne(session, command.locator, action, call)
   if (!found.ok) return found
+  const hidden = await awaitShownInFrames(session, command.locator, `${action} ${describeLocator(command.locator)}`, call)
+  if (hidden !== undefined) return { ok: false, failure: hidden }
   const failure = await pointerInput(session, call, { action, locator: found.locator, recipe: command.locator })
   return failure === undefined ? { ok: true, kind: action, page: found.page } : { ok: false, failure }
 }
@@ -63,6 +65,8 @@ export async function tap(session: PageSession, command: Extract<BrowserCommand,
   }
   const found = await findOne(session, command.locator, 'tap', call)
   if (!found.ok) return found
+  const hidden = await awaitShownInFrames(session, command.locator, `tap ${describeLocator(command.locator)}`, call)
+  if (hidden !== undefined) return { ok: false, failure: hidden }
   const failure = await pointerInput(session, call, { action: 'tap', locator: found.locator, recipe: command.locator })
   return failure === undefined ? { ok: true, kind: 'tap', page: found.page } : { ok: false, failure }
 }
@@ -71,6 +75,8 @@ export async function tap(session: PageSession, command: Extract<BrowserCommand,
 export async function hover(session: PageSession, command: Extract<BrowserCommand, { kind: 'hover' }>, call: Call): Promise<CommandResult> {
   const found = await findOne(session, command.locator, 'hover', call)
   if (!found.ok) return found
+  const hidden = await awaitShownInFrames(session, command.locator, `hover ${describeLocator(command.locator)}`, call)
+  if (hidden !== undefined) return { ok: false, failure: hidden }
   const failure = await pointerInput(session, call, { action: 'hover', locator: found.locator, recipe: command.locator })
   return failure === undefined ? { ok: true, kind: 'hover', page: found.page } : { ok: false, failure }
 }
@@ -131,6 +137,10 @@ export async function check(session: PageSession, command: Extract<BrowserComman
   if (fit.status === 'unsupported') return { ok: false, failure: unfit(action, kind, fit) }
   if (fit.status === 'unchanged') return { ok: true, kind, changed: false, page: found.page }
   const via = fit.via
+  if (via === undefined) {
+    const hidden = await awaitShownInFrames(session, command.locator, action, call)
+    if (hidden !== undefined) return { ok: false, failure: hidden }
+  }
   const touch = await touchScreen(session, call)
   const clicked = via === 'label' ? labelOf(found.locator) : found.locator
   const failure = await pointerInput(session, call, { action: touch ? 'tap' : 'click', locator: clicked, recipe: command.locator, described: action })
@@ -221,6 +231,32 @@ function notFound(described: string, recipe: LocatorRecipe, empty: EmptyStep | u
   return { ok: false, failure: { class: 'not_found', message: `Could not ${described}: no element matched within ${waitedMs} ms.${step === undefined ? '' : ` ${step}`}`, details: { waitedMs } } }
 }
 
+/**
+ * Waits, within the call's time, until a look reads the element as shown, for an element inside a frame, and gives the
+ * failure of one still hidden once the time is up, having sent nothing. A frame the page hides hides what is inside it,
+ * which the frame's own document cannot tell Playwright's wait; the look knows the frames on its way (lane B1). An
+ * element of the page's own document goes on at once, to Playwright's own wait.
+ */
+async function awaitShownInFrames(session: PageSession, recipe: LocatorRecipe, action: string, call: Call): Promise<Failure | undefined> {
+  if ((recipe.frame ?? []).length === 0) return undefined
+  const located = locate(session.page, recipe)
+  if (!located.ok) return located.failure
+  for (let attempt = 0; ; attempt += 1) {
+    const finalLook = call.deadline.reached
+    let read: Awaited<ReturnType<typeof readLook>>
+    try {
+      read = await readLook(session, located, recipe, call)
+    } catch (error) {
+      if (error instanceof DeadlineReached) return notReady(action, 'visible', null, call.deadline.budgetMs)
+      throw error
+    }
+    if (!read.ok) return read.failure
+    if (read.look.observation.visible !== false) return undefined
+    if (finalLook) return notReady(action, 'visible', null, call.deadline.budgetMs)
+    await call.pause(Math.min(firstPauseMs * 2 ** attempt, longestPauseMs))
+  }
+}
+
 /** A pointer input: the Playwright action, the element it goes to, and how the failure names the command. */
 type PointerInput = {
   readonly action: 'click' | 'tap' | 'hover'
@@ -239,7 +275,19 @@ export async function pointerInput(session: PageSession, call: Call, { action, l
   const named = described ?? own
   const renamed: readonly (readonly [string, string])[] = named === own ? [] : [[own, named]]
   const sent = await deliver(session, call, { recipe, locator, action }, action, (limits) => (action === 'click' ? locator.click(limits) : action === 'tap' ? locator.tap(limits) : locator.hover(limits)))
-  return sentFailure(session, call, sent, { action: named, located: locator, renamed })
+  const failure = await sentFailure(session, call, sent, { action: named, located: locator, renamed })
+  return failure === undefined ? undefined : coverOverFrame(session, recipe, named, failure)
+}
+
+// A cover the page puts over a frame is no element of the frame's own document, where Playwright's wait and the read
+// that names a cover both look, so a failure in a frame that found no cover asks again at the frame's element in the
+// page, and names the page's element on top of it.
+async function coverOverFrame(session: PageSession, recipe: LocatorRecipe, action: string, failure: Failure): Promise<Failure> {
+  const [outer] = recipe.frame ?? []
+  const waitedMs = failure.details?.['waitedMs']
+  if (outer === undefined || failure.details?.['check'] !== 'hit-target' || failure.details['covering'] !== null || typeof waitedMs !== 'number') return failure
+  const covering = await coveringOf(buildSteps(session.page, frameLocator(outer, recipe)).locator)
+  return covering === null ? failure : notReady(action, 'hit-target', covering, waitedMs)
 }
 
 /** How one input went: done, refused by the guard with the command's failure, or thrown by Playwright. */
