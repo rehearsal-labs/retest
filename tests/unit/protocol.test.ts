@@ -813,8 +813,8 @@ describe('events', () => {
     assert.deepEqual(issues(retestEventSchema, { ...sample('action.completed'), value: 'Release checklist' }), [
       { path: '$.value', message: 'unknown key' },
     ])
-    assert.deepEqual(issues(retestEventSchema, { ...sample('action.failed'), locator: { by: 'xpath', value: '//button' } }), [
-      { path: '$.locator.by', message: 'expected one of "testId", "role", "label", "text", "placeholder", "css", received "xpath"' },
+    assert.deepEqual(issues(retestEventSchema, { ...sample('action.failed'), locator: { by: 'sizzle', value: '//button' } }), [
+      { path: '$.locator.by', message: 'expected one of "testId", "role", "label", "text", "placeholder", "altText", "title", "css", "xpath", "pick", "filter", "and", "or", received "sizzle"' },
     ])
     assert.deepEqual(issues(retestEventSchema, { ...sample('action.failed'), locator: { by: 'css', selector: 'li', within: [{ by: 'css', selector: 'ul', within: [] }] } }), [
       { path: '$.locator.within[0].within', message: 'unknown key' },

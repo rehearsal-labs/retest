@@ -4,7 +4,7 @@ import type { FrameSource } from '../../media/capture.ts'
 import type { CommandResult } from '../../protocol/commands.ts'
 import type { Failure } from '../../protocol/failures.ts'
 import type { RecordIdentity } from '../../protocol/identity.ts'
-import type { LayoutBox, LayoutLook } from '../../protocol/layout.ts'
+import type { LayoutBox, LayoutLook, MeasuredElement } from '../../protocol/layout.ts'
 import type { LocatorRecipe } from '../../protocol/locator.ts'
 import type { PageFacts } from '../../protocol/page-facts.ts'
 import type { MeasuredPage, MeasuredTarget } from './capture-measure.ts'
@@ -20,6 +20,8 @@ import { Call } from './call.ts'
 import { measurePage } from './capture-measure.ts'
 import { pageFrameSource } from './capture-frames.ts'
 import { connectionEnded, failureFromPlaywright, isBetweenDocuments } from './errors.ts'
+import { noteChanges, waitAfter } from './finders-changes.ts'
+import { changesPart, readAnswer } from './finders-engine.ts'
 import { locate } from './locators.ts'
 
 // Lane B5, pictures and layout: the screenshot, the picture a screenshot check compares, the layout measure, and frame
@@ -77,14 +79,14 @@ export async function takePicture(session: PageSession, request: PictureRequest,
   if (lost !== undefined) return { ok: false, failure: connectionEnded(described, false, lost) }
   try {
     if (locator === undefined) {
-      const read = await readSettled(session, [], false, call)
+      const read = await readSettled(session, [], { words: false, every: false }, call)
       if (!read.ok) return read
       const png = await session.page.screenshot({ type: 'png', ...asShown, timeout: call.deadline.commandTimeoutMs })
       return { ok: true, png, scale: read.measured.viewport.scale }
     }
     const located = locate(session.page, locator)
     if (!located.ok) return located
-    const read = await readSettled(session, [located], false, call)
+    const read = await readSettled(session, [located], { words: false, every: false }, call)
     if (!read.ok) return read
     const { look, measured, page } = read
     const [found] = look.targets
@@ -107,25 +109,53 @@ export async function takePicture(session: PageSession, request: PictureRequest,
 /**
  * `observeLayout`, the measure the layout checks read, on every engine: each locator's box, the boxes around it, its
  * words when asked, and the page's width, in one read in Playwright's utility world, measured by the old Chromium
- * driver's own rules (`measureLayout`), after the wait `after` asks for. Sends no input.
+ * driver's own rules (`measureLayout`), after the wait `after` asks for: until the page's change count passes
+ * `after.changes`, or `after.waitMs`, as every look of the driver waits (finders-changes.ts). It answers with the
+ * page's change count, for the next look's wait. Sends no input.
  */
 export async function observeLayout(session: PageSession, command: Extract<BrowserCommand, { kind: 'observeLayout' }>, call: Call): Promise<CommandResult> {
-  const recipes = [command.locator, command.other].filter((recipe): recipe is LocatorRecipe => recipe !== undefined)
+  const recipes = [command.locator, command.other, ...(command.also ?? [])].filter((recipe): recipe is LocatorRecipe => recipe !== undefined)
   const located: MeasuredTarget[] = []
   for (const recipe of recipes) {
     const found = locate(session.page, recipe)
     if (!found.ok) return found
     located.push(found)
   }
-  const waitedMs = await waitAfter(command.after, call)
-  const read = await readSettled(session, located, command.words === true, call)
+  const waitedMs = await waitAfter(session, command.after, call)
+  const changes = await countChanges(session, call)
+  const read = await readSettled(session, located, { words: command.words === true, every: command.every === true }, call)
   if (!read.ok) return read
   const { look, measured, page } = read
-  const targets = look.targets.map((target, index) => {
+  const targets = look.targets.slice(0, recipes.length).map((target, index) => {
     const empty = measured.emptySteps[index]
-    return target.count === 0 && empty !== undefined ? { ...target, emptyStep: empty } : target
+    const counted = target.count === 0 && empty !== undefined ? { ...target, emptyStep: empty } : target
+    return measured.each === undefined ? counted : { ...counted, elements: eachOf(look, measured.each[index] ?? []) }
   })
-  return { ok: true, kind: 'observeLayout', observation: { ...look, targets }, page, ...(waitedMs > 0 ? { waitedMs } : {}) }
+  // A look at every match measures each one alone after the targets, so which holds which says nothing: it is left out.
+  const { nesting: _nesting, ...measuredLook } = look
+  const observation = measured.each === undefined ? { ...look, targets } : { ...measuredLook, targets }
+  return { ok: true, kind: 'observeLayout', observation, page, ...(changes === undefined ? {} : { changes }), ...(waitedMs > 0 ? { waitedMs } : {}) }
+}
+
+// Lane D2: each match of a target, as the read measured it alone, in document order.
+function eachOf(look: LayoutLook, places: readonly number[]): MeasuredElement[] {
+  return places.flatMap((place) => {
+    const element = look.targets[place]?.element
+    return element === undefined ? [] : [element]
+  })
+}
+
+// The page's change count, read in Playwright's own world just before the measure, which is its own read: a change
+// between the two then counts as one after the measure, so the next look's wait never misses it. Undefined while the main
+// frame is between two documents; the next look then waits on its own delays.
+async function countChanges(session: PageSession, call: Call): Promise<number | undefined> {
+  try {
+    const text = await call.within(session.page.locator(changesPart).textContent({ timeout: call.deadline.commandTimeoutMs }))
+    return noteChanges(session, readAnswer(text, 0))
+  } catch (error) {
+    if (isBetweenDocuments(error)) return undefined
+    throw error
+  }
 }
 
 /** A frame source of the page for the session `asked` names; `own` is the session the page was named as. */
@@ -137,7 +167,7 @@ type Read = { readonly ok: true; readonly look: LayoutLook; readonly measured: M
 
 // One read of the page, taken once the main frame is not between two documents, again when a document commits as it
 // runs, within the call's time.
-async function readSettled(session: PageSession, targets: readonly MeasuredTarget[], words: boolean, call: Call): Promise<Read | { readonly ok: false; readonly failure: Failure }> {
+async function readSettled(session: PageSession, targets: readonly MeasuredTarget[], { words, every }: { readonly words: boolean; readonly every: boolean }, call: Call): Promise<Read | { readonly ok: false; readonly failure: Failure }> {
   for (;;) {
     const opening = session.navigation.opening()
     if (opening !== undefined) {
@@ -146,7 +176,7 @@ async function readSettled(session: PageSession, targets: readonly MeasuredTarge
       continue
     }
     try {
-      const measured = await measurePage(session.page, targets, { words, limit: layoutLimits.descendants }, call)
+      const measured = await measurePage(session.page, targets, { words, limit: layoutLimits.descendants, ...(every ? { eachMost: layoutLimits.eachMost } : {}) }, call)
       return { ok: true, look: measureLayout(measured.reading, words), measured, page: pageFactsOf(measured.page) }
     } catch (error) {
       // A document that commits as the read runs takes the page's worlds with it; the read is taken again in the new one.
@@ -154,15 +184,6 @@ async function readSettled(session: PageSession, targets: readonly MeasuredTarge
       await call.pause(retryPauseMs)
     }
   }
-}
-
-// A layout look that first waits for the page to change. This driver counts no changes yet, so it waits the time
-// `after` gives in full, within the look's own time, and says how long, as the driver's other looks do.
-async function waitAfter(after: { readonly changes: number; readonly waitMs: number } | undefined, call: Call): Promise<number> {
-  if (after === undefined || after.waitMs <= 0) return 0
-  const started = performance.now()
-  await call.pause(after.waitMs)
-  return Math.round(performance.now() - started)
 }
 
 // The smallest box of whole pixels around a box, a thousandth of a pixel of rounding forgiven each way.

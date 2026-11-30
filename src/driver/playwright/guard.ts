@@ -142,7 +142,8 @@ export type Arming = GuardTarget & SecretArming
 /** An arming the guard refused, before anything was sent. */
 export type RefusedArming = Exclude<ArmAnswer, { status: 'armed' } | { status: 'ready' }>
 
-const engineName = 'retestguard'
+// Made once per process, as the bridge's event names are, so no test's string can name the guard's finder.
+const engineName = `retestguard${randomBytes(8).toString('hex')}`
 
 // The bridge's two event names, made once per process and written into both halves. No page script can learn them:
 // they are in no global, no element and no event a page listener can ask for by name.
@@ -793,14 +794,16 @@ function unknownOutcome(arming: Pick<Arming, 'action'>, target: string, reason: 
  * The failure for an arming the guard refused, before anything was sent, for any input but a secret fill, whose
  * refusals secrets.ts words.
  *
- * @example armingFailure({ status: 'ambiguous' }, arming).class // 'ambiguous'
+ * @example armingFailure({ status: 'ambiguous' }, arming).details?.['stale'] // true
  */
 export function armingFailure(refused: RefusedArming, arming: Arming): Failure {
   const target = arming.recipe === undefined ? 'the page' : describeLocator(arming.recipe)
   const verb = arming.action === 'press' ? 'press a key on' : arming.action
   switch (refused.status) {
     case 'ambiguous':
-      return { class: 'ambiguous', message: `Could not ${verb} ${target}: it matches more than one element, and a locator must match exactly one. Retest did not ${arming.action} any of them.` }
+      // The runner's look found one element (lane C2); several as the guard arms is the page changing since, which the
+      // runner looks at again and words.
+      return { class: 'not_actionable', message: `${target} matched more than one element as Retest armed its guard on input, not the one element the look before it found, so Retest sent nothing.`, details: { stale: true, inputSent: false } }
     case 'unfocused':
       return { class: 'not_actionable', message: `Could not ${verb} ${target}: the keyboard focus went to ${refused.focus} when Retest focused it, and Retest sent nothing.`, details: { check: 'focused', focus: refused.focus, inputSent: false } }
     case 'refused':

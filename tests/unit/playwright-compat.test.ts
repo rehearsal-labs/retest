@@ -5,6 +5,7 @@ import { RetestError } from '../../src/api/failure.ts'
 import { expect as playwrightExpect, test as playwrightTest } from '../../src/playwright/index.ts'
 import { guard, unguarded } from '../../src/playwright/not-yet.ts'
 import { fixturesOf } from '../../src/playwright/test.ts'
+import { rawAccessHas } from '../../src/protocol/raw-access.ts'
 import { callLoosely } from '../support/api/call-loosely.ts'
 import { inProcessRun, pageWithText } from '../support/api/in-process-run.ts'
 
@@ -37,18 +38,15 @@ describe("a page under Retest's Playwright compatibility", () => {
   check('a member Retest does not have fails the test by name, as unsupported, at the line that used it', async () => {
     const { runPage } = inProcessRun(file, saved)
     const verdict = await runPage(({ page }) => {
-      Reflect.get(guard(page, 'page'), 'getByAltText')
+      Reflect.get(guard(page, 'page'), 'dragAndDrop')
     })
     assert.equal(verdict.failure?.class, 'unsupported')
-    assert.equal(verdict.failure?.message, notYet('page.getByAltText'))
+    assert.equal(verdict.failure?.message, notYet('page.dragAndDrop'))
     assert.equal(verdict.failure?.location?.file, file)
   })
 
   check('says what to use instead where Retest has an answer', async () => {
-    assert.equal(
-      await failureOf((page) => Reflect.get(guard(page, 'page').getByTestId('saved-task'), 'filter')),
-      `${notYet('locator.filter')} Find inside a locator with getByRole, getByText or locator(), or keep one match with first(), last() or nth().`,
-    )
+    assert.equal(await failureOf((page) => Reflect.get(guard(page, 'page').getByTestId('saved-task'), 'type')), `${notYet('locator.type')} Use fill().`)
     assert.equal(
       await failureOf((page) => Reflect.get(guard(page, 'page'), 'url')),
       `${notYet('page.url')} Playwright reads it at once, and Retest has to ask the page. Check it with expect(page).toHaveURL().`,
@@ -56,6 +54,32 @@ describe("a page under Retest's Playwright compatibility", () => {
     assert.equal(
       await failureOf((page) => Reflect.get(guard(page, 'page'), 'waitForTimeout')),
       `${notYet('page.waitForTimeout')} Wait for what the page shows instead, with an assertion such as toBeVisible().`,
+    )
+  })
+
+  check("phase D's finders take Playwright's options and its rules, a locator inside an option included", async () => {
+    const { runPage, commands } = inProcessRun(file, saved)
+    const verdict = await runPage(async ({ page }) => {
+      const guarded = guard(page, 'page')
+      const items = guarded.getByRole('listitem')
+      await playwrightExpect(items.filter({ hasText: 'milk', has: guarded.getByRole('button', { name: 'Remove' }) })).toHaveCount(1)
+      await playwrightExpect(guarded.getByAltText('logo')).toHaveCount(1)
+      await playwrightExpect(guarded.getByRole('heading', { level: 2, description: 'Intro' })).toHaveCount(1)
+      await playwrightExpect(guarded.getByRole('button').and(guarded.getByTitle('Join', { exact: true })).first().nth(0)).toHaveCount(1)
+      await playwrightExpect(guarded.locator('//li', { hasNotText: /done/ })).toHaveCount(1)
+      await playwrightExpect(guarded.getByTestId('save').filter({ visible: true })).toHaveCount(1)
+    })
+    assert.equal(verdict.failure, undefined)
+    assert.deepEqual(
+      commands.map((command) => ('locator' in command ? command.locator : undefined)),
+      [
+        { by: 'filter', has: [{ by: 'role', role: 'button', name: 'Remove', exact: false }], hasText: 'milk', within: [{ by: 'role', role: 'listitem' }] },
+        { by: 'altText', text: 'logo', exact: false },
+        { by: 'role', role: 'heading', description: 'Intro', exact: false, level: 2 },
+        { by: 'pick', pick: 0, within: [{ by: 'role', role: 'button' }, { by: 'and', locator: [{ by: 'title', text: 'Join', exact: true }], pick: 'first' }] },
+        { by: 'filter', hasNotText: { pattern: 'done', flags: '' }, within: [{ by: 'xpath', selector: '//li' }] },
+        { by: 'filter', visible: true, within: [{ by: 'testId', value: 'save' }] },
+      ],
     )
   })
 
@@ -78,8 +102,8 @@ describe("a page under Retest's Playwright compatibility", () => {
       ['locator.fill(value, { noWaitAfter })', (page) => callLoosely(page.getByTestId('title'), 'fill', ['x', { noWaitAfter: true }])],
       ['locator.press(key, { delay })', (page) => callLoosely(page.getByTestId('title'), 'press', ['Enter', { delay: 10 }])],
       ['page.keyboard.press(key, { delay })', (page) => callLoosely(page.keyboard, 'press', ['Enter', { delay: 10 }])],
-      ['page.getByRole(role, { level })', (page) => callLoosely(page, 'getByRole', ['heading', { level: 2 }])],
-      ['page.locator(selector, { hasText })', (page) => callLoosely(page, 'locator', ['li', { hasText: 'x' }])],
+      ['page.getByText(text, { ignoreCase })', (page) => callLoosely(page, 'getByText', ['Saved', { ignoreCase: true }])],
+      ['page.locator(selector, { visible })', (page) => callLoosely(page, 'locator', ['li', { visible: true }])],
       ['page.goto(url, options, …)', (page) => Reflect.apply(Reflect.get(page, 'goto'), page, ['/', {}, 'extra'])],
     ]
     for (const [member, use] of cases) {
@@ -146,12 +170,13 @@ describe("expect under Retest's Playwright compatibility", () => {
       const matchers = playwrightExpect(guard(page, 'page').getByTestId('saved-task'))
       return Reflect.apply(Reflect.get(matchers, 'toHaveText'), matchers, ['Saved', { useInnerText: true }])
     })
-    assert.equal(options, 'toHaveText(…, { useInnerText }) is not in Retest. Raw Playwright access has it.')
+    assert.equal(options, `toHaveText(…, { useInnerText }) is not in Retest, which reads the element's text nodes. Leave it out, or read innerText with page.evaluate() and check it with toBe(), a check that does not count as a check of the page (R2). ${rawAccessHas('page.evaluate()')}`)
     assert.equal(
       await failureOf((page) => callLoosely(playwrightExpect(guard(page, 'page').getByTestId('saved-task')), 'toHaveRole', ['heading'])),
-      'toHaveRole is not in Retest. Find the element by its role with getByRole(). Raw Playwright access has it.',
+      'toHaveRole is not in Retest. Find the element by its role with getByRole() and check it with toBeVisible().',
     )
     assert.equal(await failureOf((page) => Reflect.get(playwrightExpect(guard(page, 'page').getByTestId('saved-task')), 'toBeOK')), notYet('expect().toBeOK'))
+    assert.equal(await failureOf(() => callLoosely(playwrightExpect, 'objectContaining', [{}])), 'expect.objectContaining() is not in Retest. Use toMatchObject(), which checks the keys you name and leaves the others alone.')
     assert.equal(await failureOf(() => playwrightExpect(3).not.toBe(4)), undefined)
   })
 
@@ -232,7 +257,10 @@ describe("test under Retest's Playwright compatibility", () => {
       const inside: unknown = callLoosely(callLoosely(page, 'getByTestId', ['list']), 'getByPlaceholder', ['Name'])
       await callLoosely(callLoosely(inside, 'first', []), 'click', [])
       await callLoosely(callLoosely(page, 'locator', ['.task']), 'click', [])
-      playwrightExpect(sent.length).toBe(6)
+      const remove: unknown = callLoosely(page, 'getByRole', ['button', { name: 'Remove' }])
+      await callLoosely(callLoosely(callLoosely(page, 'getByRole', ['listitem']), 'filter', [{ hasText: 'milk', has: remove }]), 'click', [])
+      await callLoosely(callLoosely(page, 'getByTitle', ['close']), 'click', [])
+      playwrightExpect(sent.length).toBe(8)
     })
     assert.equal(verdict.status, 'passed', verdict.failure?.message)
     assert.deepEqual(
@@ -244,6 +272,8 @@ describe("test under Retest's Playwright compatibility", () => {
         { by: 'role', role: 'listitem', dialect: 'playwright' },
         { by: 'placeholder', text: 'Name', exact: false, pick: 'first', within: [{ by: 'testId', value: 'list' }], dialect: 'playwright' },
         { by: 'css', selector: '.task', dialect: 'playwright' },
+        { by: 'filter', has: [{ by: 'role', role: 'button', name: 'Remove', exact: false }], hasText: 'milk', within: [{ by: 'role', role: 'listitem' }], dialect: 'playwright' },
+        { by: 'title', text: 'close', exact: false, dialect: 'playwright' },
       ],
     )
   })

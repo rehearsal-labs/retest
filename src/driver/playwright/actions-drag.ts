@@ -10,7 +10,7 @@ import type { Located } from './locators.ts'
 import type { PageSession } from './session.ts'
 import { defaultDragSteps, dragProblem } from '../../protocol/drag.ts'
 import { describeLocator } from '../../protocol/locator.ts'
-import { awaitReady, coveringOf, deliver, endWatch, nextPause, startWatch, thrownFailure } from './actions.ts'
+import { awaitReady, coveringOf, deliver, endWatch, staleMatch, startWatch, thrownFailure } from './actions.ts'
 import { lastFailedCheck, notReady } from './actions-failures.ts'
 import { Call, DeadlineReached } from './call.ts'
 import { isTimeout } from './errors.ts'
@@ -40,7 +40,7 @@ export async function dragTo(session: PageSession, command: Extract<BrowserComma
   if (!from.ok) return from
   const to = locate(session.page, command.target)
   if (!to.ok) return to
-  const ends = await awaitBoth(session, { from, to }, command, action, call)
+  const ends = await bothStill(session, { from, to }, command, call)
   if (!ends.ok) return ends
   const clear = await awaitReady(session, to.locator, action, { enabled: false, editable: false, hit: true, focus: false }, call, { role: 'target', named: target })
   if (!clear.ok) return clear
@@ -90,36 +90,16 @@ export async function dragTo(session: PageSession, command: Extract<BrowserComma
 
 type Ends = { readonly from: Extract<Located, { ok: true }>; readonly to: Extract<Located, { ok: true }> }
 
-// Looks until each end matches exactly one element, and answers with the page the source's look read; or fails, having
-// sent nothing: at once for several matches of either, and once the time is up for none.
-async function awaitBoth(session: PageSession, { from, to }: Ends, command: { readonly locator: LocatorRecipe; readonly target: LocatorRecipe }, action: string, call: Call): Promise<{ readonly ok: true; readonly page: PageFacts } | { readonly ok: false; readonly failure: Failure }> {
-  let missing: 'source' | 'target' = 'source'
-  for (let attempt = 0; ; attempt += 1) {
-    const finalLook = call.deadline.reached
-    let counted: { readonly source: number; readonly target: number; readonly page: PageFacts } | undefined
-    try {
-      const sourceLook = await readLook(session, from, command.locator, call)
-      if (!sourceLook.ok) return sourceLook
-      const targetLook = await readLook(session, to, command.target, call)
-      if (!targetLook.ok) return targetLook
-      counted = { source: sourceLook.look.observation.count, target: targetLook.look.observation.count, page: sourceLook.look.page }
-    } catch (error) {
-      if (!(error instanceof DeadlineReached) || attempt === 0) throw error
-    }
-    if (counted !== undefined) {
-      for (const [role, count, recipe] of [['source', counted.source, command.locator], ['target', counted.target, command.target]] as const) {
-        if (count > 1) return { ok: false, failure: { class: 'ambiguous', message: `Could not ${action}: ${describeLocator(recipe)} matches ${count} elements, and a locator must match exactly one. Retest did not drag.`, details: { element: role, count } } }
-      }
-      if (counted.source === 1 && counted.target === 1) return { ok: true, page: counted.page }
-      missing = counted.source === 0 ? 'source' : 'target'
-    }
-    if (finalLook || call.deadline.reached) {
-      const waitedMs = call.deadline.budgetMs
-      const named = describeLocator(missing === 'source' ? command.locator : command.target)
-      return { ok: false, failure: { class: 'not_found', message: `Could not ${action}: no element matched ${named} within ${waitedMs} ms.`, details: { element: missing, waitedMs } } }
-    }
-    await call.pause(nextPause(attempt))
-  }
+// Checks once, at the hand-over, that each end is still the one element the runner's look found (lane C2), and answers
+// with the page the source's look read; an end the page changed since answers `stale`, naming it, and nothing is sent.
+async function bothStill(session: PageSession, { from, to }: Ends, command: { readonly locator: LocatorRecipe; readonly target: LocatorRecipe }, call: Call): Promise<{ readonly ok: true; readonly page: PageFacts } | { readonly ok: false; readonly failure: Failure }> {
+  const sourceLook = await readLook(session, from, command.locator, call)
+  if (!sourceLook.ok) return sourceLook
+  if (sourceLook.look.observation.count !== 1) return { ok: false, failure: staleMatch(command.locator, sourceLook.look.observation.count, 'source') }
+  const targetLook = await readLook(session, to, command.target, call)
+  if (!targetLook.ok) return targetLook
+  if (targetLook.look.observation.count !== 1) return { ok: false, failure: staleMatch(command.target, targetLook.look.observation.count, 'target') }
+  return { ok: true, page: sourceLook.look.page }
 }
 
 // The drag itself, once Playwright's wait put the mouse over the source: the press, the moves in `steps` positions along

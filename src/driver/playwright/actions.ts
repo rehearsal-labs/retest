@@ -1,7 +1,7 @@
 import type { BrowserCommand, ResolvedFill } from '../../browser/contract.ts'
 import type { CommandResult } from '../../protocol/commands.ts'
 import type { Failure } from '../../protocol/failures.ts'
-import type { EmptyStep, LocatorRecipe } from '../../protocol/locator.ts'
+import type { LocatorRecipe } from '../../protocol/locator.ts'
 import type { PageFacts } from '../../protocol/page-facts.ts'
 import type { Schema } from '../../protocol/schema.ts'
 import type { Check } from './actions-failures.ts'
@@ -14,14 +14,14 @@ import type { ElementPoint } from '../../protocol/pointer.ts'
 import type { PageSession } from './session.ts'
 import { randomUUID } from 'node:crypto'
 import { pageFactsOf } from '../../browser/document-facts.ts'
-import { describeEmptyStep, describeLocator } from '../../protocol/locator.ts'
-import { pointerOptionsOf } from '../../protocol/pointer.ts'
+import { describeLocator } from '../../protocol/locator.ts'
+import { pointerOptionsOf, pointerOptionsProblem } from '../../protocol/pointer.ts'
 import { s } from '../../protocol/schema.ts'
 import { lastFailedCheck, notReady, unfit, type Where } from './actions-failures.ts'
 import { labelOf, readInPlaywrightWorld } from './actions-world.ts'
 import { DeadlineReached } from './call.ts'
 import { connectionEnded, failureFromPlaywright, isTimeout } from './errors.ts'
-import { heldKeys, inputActionOf, pointerRefused, sendPointer, type PointerCall } from './actions-pointer.ts'
+import { heldKeys, inputActionOf, sendPointer, type PointerCall } from './actions-pointer.ts'
 import { readLook } from './finders.ts'
 import { guardedInput } from './guard.ts'
 import { callLog, InputMayHaveGone } from './input-state.ts'
@@ -29,15 +29,16 @@ import { locate } from './locators.ts'
 import { notSupported } from '../capabilities.ts'
 import { playwrightCapabilities } from './capabilities.ts'
 
-// Lane B2, actions: every input a test sends to an element. This file holds the look for one match before an action,
-// the hand-over to Playwright, and the pointer actions and fill; keys and select are in actions-keys.ts, scroll in
+// Lane B2, actions: every input a test sends to an element. This file holds the check at the hand-over that the
+// runner's element is still the one, the hand-over to Playwright, and the pointer actions and fill; keys and select are in actions-keys.ts, scroll in
 // actions-scroll.ts, drag in actions-drag.ts and files in actions-files.ts.
 //
-// How an action runs (V5): Retest looks, once and then again until its time runs out, until the locator matches exactly
-// one element, and sends nothing while it does not; several matches fail at once. What the action asks of the element
+// How an action runs (V5): the runner looks before the action, again until its time runs out, until the locator matches
+// exactly one element, and words every refusal of that look (lane C2, src/runner/before-action.ts). The driver looks once
+// more at the hand-over, only to answer `stale` when the page changed since. What the action asks of the element
 // that Playwright does not check, Retest checks itself, apart from the page's scripts (actions-world.ts): that fill
-// gets a field a person could type into and that nothing covers it (R7), that press gets an element that is visible,
-// enabled and keeps the focus (R7), and the kind of element check and select take. Then it hands the action to
+// gets a field a person could type into and that nothing covers it (R7), that press gets an element that keeps the focus
+// (R7; the runner judged it visible and enabled), and the kind of element check and select take. Then it hands the action to
 // Playwright with no `force`, the time that is left as Playwright's `timeout`, and a signal that fires when the runner
 // stops the command or the page is lost, and Playwright's own wait for the element runs inside that time. Every input
 // goes through `guardedInput`, lane B6's guard on input (guard.ts), but a drag, a wheel and files, which it does not
@@ -51,19 +52,20 @@ const longestPauseMs = 200
 // How long a read that only explains a failure may take once the action's own time is up.
 const explainingMs = 250
 
-/** `click`: one click of the element the locator finds, as the browser's own input; a tap on a touch screen (R7). */
+/**
+ * `click`: one click of the element the locator finds, as the browser's own input. On a touch screen the runner sends a
+ * tap in its place (R7, lane C2), so a click is always the mouse's.
+ */
 export async function click(session: PageSession, command: Extract<BrowserCommand, { kind: 'click' }>, call: Call): Promise<CommandResult> {
-  const touch = await touchScreen(session, call)
-  const action = touch ? 'tap' : 'click'
   // Lane D3: the pointer options and a double click go with it (actions-pointer.ts).
-  const pointer = { action, options: pointerOptionsOf(command), method: command.method } as const
-  const refused = pointerRefused(session, command.locator, pointer)
-  if (refused !== undefined) return { ok: false, failure: refused }
-  const found = await findOne(session, command.locator, action, call)
+  const pointer = { action: 'click', options: pointerOptionsOf(command), method: command.method } as const
+  const problem = pointerOptionsProblem(command.method ?? 'click', pointer.options)
+  if (problem !== undefined) return { ok: false, failure: problem }
+  const found = await findOne(session, command.locator, call)
   if (!found.ok) return found
   const described = command.method === 'dblclick' ? { described: `dblclick ${describeLocator(command.locator)}` } : {}
-  const failure = await pointerInput(session, call, { action, locator: found.locator, recipe: command.locator, pointer, ...described })
-  return failure === undefined ? { ok: true, kind: action, page: found.page } : { ok: false, failure }
+  const failure = await pointerInput(session, call, { action: 'click', locator: found.locator, recipe: command.locator, pointer, ...described })
+  return failure === undefined ? { ok: true, kind: 'click', page: found.page } : { ok: false, failure }
 }
 
 /** `tap`: one tap of the element, on a page that emulates a touch screen. */
@@ -71,7 +73,7 @@ export async function tap(session: PageSession, command: Extract<BrowserCommand,
   if (!(await touchScreen(session, call))) {
     return { ok: false, failure: notSupported(playwrightCapabilities(session.engine), { capability: 'tap', cannot: `tap ${describeLocator(command.locator)} on a page that does not emulate a touch screen`, instead: 'Give this target a screen with touch true, or use click().' }) }
   }
-  const found = await findOne(session, command.locator, 'tap', call)
+  const found = await findOne(session, command.locator, call)
   if (!found.ok) return found
   const failure = await pointerInput(session, call, { action: 'tap', locator: found.locator, recipe: command.locator, pointer: { action: 'tap', options: pointerOptionsOf(command) } })
   return failure === undefined ? { ok: true, kind: 'tap', page: found.page } : { ok: false, failure }
@@ -79,7 +81,7 @@ export async function tap(session: PageSession, command: Extract<BrowserCommand,
 
 /** `hover`: the mouse moved onto the element, which may be disabled. */
 export async function hover(session: PageSession, command: Extract<BrowserCommand, { kind: 'hover' }>, call: Call): Promise<CommandResult> {
-  const found = await findOne(session, command.locator, 'hover', call)
+  const found = await findOne(session, command.locator, call)
   if (!found.ok) return found
   const failure = await pointerInput(session, call, { action: 'hover', locator: found.locator, recipe: command.locator, pointer: { action: 'hover', options: pointerOptionsOf(command) } })
   return failure === undefined ? { ok: true, kind: 'hover', page: found.page } : { ok: false, failure }
@@ -114,7 +116,7 @@ function focusLost(action: string, focus: string | null): Failure {
  * field, which Playwright sets by script, is refused by name until the step's record can say "set by script".
  */
 export async function fill(session: PageSession, command: ResolvedFill, call: Call): Promise<CommandResult> {
-  const found = await findOneAndRead(session, command.locator, 'fill', call, { read: 'fit-fill', multiline: /[\n\r]/.test(command.value) }, fitFillSchema)
+  const found = await findOneAndRead(session, command.locator, call, { read: 'fit-fill', multiline: /[\n\r]/.test(command.value) }, fitFillSchema)
   if (!found.ok) return found
   const action = `fill ${describeLocator(command.locator)}`
   const fit = found.read
@@ -140,19 +142,20 @@ const checkedSchema = s.object({ checked: s.nullable(s.boolean()) })
  * `check` and `uncheck`: one click of the control, or of its one visible label when the control is a hidden native
  * one, and then the control read until it is as asked or the time runs out. Retest never clicks again (C-018), and
  * never hands the control to Playwright's `check()`, which clicks again by itself when the page replaces the box
- * (decision D47). A control already as asked gets no input. On a touch screen the click is a tap (R7).
+ * (decision D47). A control already as asked gets no input. On a touch screen the runner tells it to tap (R7).
  */
 export async function check(session: PageSession, command: Extract<BrowserCommand, { kind: 'check' | 'uncheck' }>, call: Call): Promise<CommandResult> {
   const { kind } = command
   const wanted = kind === 'check'
-  const found = await findOneAndRead(session, command.locator, kind, call, { read: 'fit-check', checked: wanted }, fitCheckSchema)
+  const found = await findOneAndRead(session, command.locator, call, { read: 'fit-check', checked: wanted }, fitCheckSchema)
   if (!found.ok) return found
   const action = `${kind} ${describeLocator(command.locator)}`
   const fit = found.read
   if (fit.status === 'unsupported') return { ok: false, failure: unfit(action, kind, fit, playwrightCapabilities(session.engine)) }
   if (fit.status === 'unchanged') return { ok: true, kind, changed: false, page: found.page }
   const via = fit.via
-  const touch = await touchScreen(session, call)
+  // R7: the runner tells a tick on a touch screen to tap (lane C2).
+  const touch = command.tap === true
   const clicked = via === 'label' ? labelOf(found.locator) : found.locator
   // Lane D3: a point of the control; a hidden control is clicked through its label, where that point means nothing.
   if (via === 'label' && command.position !== undefined) return { ok: false, failure: notSupported(playwrightCapabilities(session.engine), { capability: 'clickAt', cannot: `${action} at a point: it is a hidden control, which Retest clicks through its label`, instead: 'Leave out position, or click the label at a point of its own.' }) }
@@ -186,13 +189,13 @@ async function awaitChecked(locator: Locator, wanted: boolean, call: Call): Prom
 export type FoundOne = { readonly ok: true; readonly locator: Locator; readonly page: PageFacts }
 
 /**
- * Builds the locator and looks until it matches exactly one element: the found element, or the failure, having sent
- * nothing. `action` names the action in the failure, as "click" or "set the files of".
+ * Builds the locator of the element the runner's look found, and checks once that it is still the one element (lane
+ * C2): the found element, or `stale`, having sent nothing.
  */
-export async function findOne(session: PageSession, recipe: LocatorRecipe, action: string, call: Call): Promise<FoundOne | { readonly ok: false; readonly failure: Failure }> {
+export async function findOne(session: PageSession, recipe: LocatorRecipe, call: Call): Promise<FoundOne | { readonly ok: false; readonly failure: Failure }> {
   const located = locate(session.page, recipe)
   if (!located.ok) return located
-  const target = await awaitOneMatch(session, located, recipe, action, call)
+  const target = await stillOneMatch(session, located, recipe, call)
   if (!target.ok) return target
   return { ok: true, locator: located.locator, page: target.page }
 }
@@ -201,48 +204,47 @@ export async function findOne(session: PageSession, recipe: LocatorRecipe, actio
  * `findOne`, with one read of the element the action needs at once, sent beside the look rather than after it, which
  * saves a round trip to the page on every check and fill. A read that came before the element did is sent again.
  */
-export async function findOneAndRead<T>(session: PageSession, recipe: LocatorRecipe, action: string, call: Call, request: ActionRead, schema: Schema<T>): Promise<(FoundOne & { readonly read: T }) | { readonly ok: false; readonly failure: Failure }> {
+export async function findOneAndRead<T>(session: PageSession, recipe: LocatorRecipe, call: Call, request: ActionRead, schema: Schema<T>): Promise<(FoundOne & { readonly read: T }) | { readonly ok: false; readonly failure: Failure }> {
   const located = locate(session.page, recipe)
   if (!located.ok) return located
-  const [target, early] = await Promise.all([awaitOneMatch(session, located, recipe, action, call), readOrNothing(located.locator, request, schema, call)])
+  const [target, early] = await Promise.all([stillOneMatch(session, located, recipe, call), readOrNothing(located.locator, request, schema, call)])
   if (!target.ok) return target
   const read = early ?? (await readOnce(located.locator, request, schema, call))
   return { ok: true, locator: located.locator, page: target.page, read }
 }
 
 /**
- * Looks until the locator matches exactly one element, and answers with the page that look read; or fails, having sent
- * nothing: at once for several matches, and once the time is up for none.
+ * Looks once, at the hand-over, whether the locator still matches exactly one element, as the runner's look before the
+ * action found (lane C2, SURFACE part 5): the runner looked, held the locator to one match and waited for it, so the
+ * driver neither waits for an element nor picks one of several nor refuses several. One match answers with the page
+ * the look read. None or several is the page changing since the runner's look, and answers `stale` with what this look
+ * saw and nothing sent; the runner looks again within the action's time and words what it finds.
  */
-export async function awaitOneMatch(session: PageSession, located: Extract<Located, { ok: true }>, recipe: LocatorRecipe, action: string, call: Call): Promise<{ readonly ok: true; readonly page: PageFacts } | { readonly ok: false; readonly failure: Failure }> {
-  const described = `${action} ${describeLocator(recipe)}`
-  let empty: EmptyStep | undefined
-  for (let attempt = 0; ; attempt += 1) {
-    const finalLook = call.deadline.reached
-    let read: Awaited<ReturnType<typeof readLook>>
-    try {
-      read = await readLook(session, located, recipe, call)
-    } catch (error) {
-      // A look the time cut short at the end keeps what the looks before it saw, which matched nothing.
-      if (error instanceof DeadlineReached && attempt > 0) return notFound(described, recipe, empty, call)
-      throw error
-    }
-    if (!read.ok) return read
-    const { count, emptyStep } = read.look.observation
-    if (count === 1) return { ok: true, page: read.look.page }
-    if (count > 1) {
-      return { ok: false, failure: { class: 'ambiguous', message: `Could not ${described}: it matches ${count} elements, and a locator must match exactly one. Retest did not ${action} any of them.`, details: { count } } }
-    }
-    empty = emptyStep
-    if (finalLook) return notFound(described, recipe, empty, call)
-    await call.pause(Math.min(firstPauseMs * 2 ** attempt, longestPauseMs))
-  }
+export async function stillOneMatch(session: PageSession, located: Extract<Located, { ok: true }>, recipe: LocatorRecipe, call: Call): Promise<{ readonly ok: true; readonly page: PageFacts } | { readonly ok: false; readonly failure: Failure }> {
+  const read = await readLook(session, located, recipe, call)
+  // A frame on the way that matches several elements now matched one at the runner's look, so the page changed since.
+  if (!read.ok && read.failure.class === 'ambiguous') return { ok: false, failure: staleFrame(recipe, read.failure) }
+  if (!read.ok) return read
+  const { count } = read.look.observation
+  if (count === 1) return { ok: true, page: read.look.page }
+  return { ok: false, failure: staleMatch(recipe, count) }
 }
 
-function notFound(described: string, recipe: LocatorRecipe, empty: EmptyStep | undefined, call: Call): { readonly ok: false; readonly failure: Failure } {
-  const waitedMs = call.deadline.budgetMs
-  const step = empty === undefined ? undefined : describeEmptyStep(recipe, empty)
-  return { ok: false, failure: { class: 'not_found', message: `Could not ${described}: no element matched within ${waitedMs} ms.${step === undefined ? '' : ` ${step}`}`, details: { waitedMs } } }
+/**
+ * The answer for an element that is no longer the one the runner's look found: `stale`, with how many the locator
+ * matched at the hand-over and, for a drag, which end. Nothing was sent.
+ *
+ * @example staleMatch({ by: 'testId', value: 'save' }, 2).details // { stale: true, count: 2, inputSent: false }
+ */
+export function staleMatch(recipe: LocatorRecipe, count: number, end?: 'source' | 'target'): Failure {
+  const message = `${describeLocator(recipe)} matched ${count === 1 ? 'one element' : `${count} elements`} as Retest came to act, not the one element the look before it found, so Retest sent nothing.`
+  return { class: 'not_actionable', message, details: { stale: true, count, ...(end === undefined ? {} : { element: end }), inputSent: false } }
+}
+
+// `stale` for a frame on the way to the element that matched several elements at the hand-over, with the frame's place.
+function staleFrame(recipe: LocatorRecipe, ambiguous: Failure): Failure {
+  const message = `A frame on the way to ${describeLocator(recipe)} matched more than one element as Retest came to act, not the one the look before it found, so Retest sent nothing.`
+  return { class: 'not_actionable', message, details: { stale: true, frame: ambiguous.details?.['frame'] ?? null, count: ambiguous.details?.['count'] ?? null, inputSent: false } }
 }
 
 /** A pointer input: the Playwright action, the element it goes to, and how the failure names the command. */

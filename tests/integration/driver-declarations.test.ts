@@ -168,6 +168,8 @@ const probes: Readonly<Partial<Record<NamedCapability, (context: Context) => Pro
     assert.equal(taken.ok, true, JSON.stringify(taken.ok ? 'taken' : taken.failure))
   },
   layout: ({ page }) => ok(run(page, { kind: 'observeLayout', locator: byTestId('button') }), 'observeLayout'),
+  // Lane D1: a locator form only a driver that declares locatorForms finds, such as a filter; browser-finding holds the rest.
+  locatorForms: ({ page }) => ok(run(page, { kind: 'observe', locator: { by: 'filter', hasNotText: 'Nothing', within: [byTestId('button')] } }), 'a filter'),
   elementIdentity: async ({ page }) => {
     assert.ok('readElements' in page && typeof page.readElements === 'function', 'the page reads elements by key')
   },

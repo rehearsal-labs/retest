@@ -1,4 +1,7 @@
-import { expect as retestExpect } from '../assertions/expect.ts'
+import type { AlignEdge } from '../protocol/layout-checks.ts'
+import { asymmetricMatchers, expect as retestExpect } from '../assertions/expect.ts'
+import { misaligned } from '../protocol/layout-checks.ts'
+import { imageLoaded } from '../protocol/locator-checks.ts'
 import { notYet, unguarded } from './not-yet.ts'
 
 /**
@@ -35,6 +38,10 @@ export interface PlaywrightMatchers {
   toHaveClass(expected: string | RegExp | readonly (string | RegExp)[], options?: PlaywrightMatcherOptions): Promise<void>
   toHaveCSS(name: string, value: string | RegExp, options?: PlaywrightMatcherOptions): Promise<void>
   toHaveId(id: string | RegExp, options?: PlaywrightMatcherOptions): Promise<void>
+  /** Retest's own check that an image loaded, which Playwright does not have (`imageLoaded`). */
+  [imageLoaded](options?: PlaywrightMatcherOptions): Promise<void>
+  /** Retest's own layout check that elements are out of line, which Playwright does not have (`misaligned`). */
+  [misaligned](edge: AlignEdge, options?: PlaywrightMatcherOptions & { with?: unknown }): Promise<void>
   toHaveURL(url: string | RegExp | URLPattern, options?: PlaywrightMatcherOptions & { ignoreCase?: boolean }): Promise<void>
   toHaveTitle(title: string | RegExp, options?: PlaywrightMatcherOptions): Promise<void>
   toBe(expected: unknown): void
@@ -63,6 +70,8 @@ export interface PlaywrightMatchers {
   /** The same matchers, each passing only on what shows the opposite. */
   readonly not: PlaywrightMatchers
 }
+
+const leftOutOfRetest: ReadonlySet<string> = new Set(asymmetricMatchers)
 
 // Retest's own matchers read their arguments and options, and refuse by name an option Retest leaves out; a member
 // Retest does not have at all fails here, by name, where it is read.
@@ -106,6 +115,8 @@ function poll(read: () => unknown, options?: { timeout?: number; intervals?: num
 export const expect: PlaywrightExpect = new Proxy(Object.assign(check, { soft, poll }), {
   get(object, property) {
     if (typeof property === 'symbol' || property in object) return Reflect.get(object, property, object)
+    // An asymmetric matcher, or `expect.not`, is refused by Retest's own expect, with what to write instead.
+    if (leftOutOfRetest.has(property)) return Reflect.get(retestExpect, property, retestExpect)
     throw notYet(`expect.${property}`)
   },
 })

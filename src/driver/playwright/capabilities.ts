@@ -20,6 +20,7 @@ const everyEngine: readonly Capability[] = [
   // Phase D (lane D3): two fast clicks, a click at a point, another button, held modifiers, a delay, and every key.
   'doubleClick', 'clickAt', mouseButtonCapability, clickModifiersCapability, inputDelayCapability, everyKeyCapability, 'holdKeys', 'typeKeys', selectOptionFormsCapability,
   'navigate', 'address', 'title',
+  'locatorForms',
   'dialogs', 'filePicker', 'downloads', 'windows', 'popupBlocker', 'frames', 'shadowRoots',
   'routes', 'consoleRecords', 'networkRecords',
   'emulation', 'touch', 'savedState',

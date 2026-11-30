@@ -24,6 +24,11 @@ export type LocatorCheck = {
   actual(observation: Observation): string | null
   /** Why the elements that matched did not pass, as a sentence. */
   mismatch(observation: Observation, locator: string): string
+  /**
+   * Why the check is not made on the one element that matched at all, as `toBeLoaded` on an element that is not an
+   * image: it fails at once, as `unsupported`, either way. Absent on a check that is made on any element.
+   */
+  refused?(observation: Observation, locator: string): string | undefined
 }
 
 /** A text, or a pattern searched for in it, as a list given to `toHaveText` holds them. */
@@ -31,6 +36,12 @@ export type ExpectedText = string | TextPattern
 
 /** Marks a check the test negated with `.not`. */
 type Negation = { not?: true }
+
+/**
+ * The name of the matcher that checks an image loaded, kept here alone so it can change in one place: the records, the
+ * runner, `expect` and the Playwright dialect read it from here.
+ */
+export const imageLoaded = 'toBeLoaded'
 
 /** `ignoreCase` as the test gave it: true compares in any case; false takes the `i` flag off a `RegExp` (C-048). */
 type CaseOption = { ignoreCase?: boolean }
@@ -42,7 +53,7 @@ type CaseOption = { ignoreCase?: boolean }
  */
 export type LocatorCheckRecord = Negation &
   (
-    | { matcher: 'toBeHidden' | 'toBeSelected' | 'toBeDisabled' | 'toBeEmpty' | 'toBeFocused' }
+    | { matcher: 'toBeHidden' | 'toBeSelected' | 'toBeDisabled' | 'toBeEmpty' | 'toBeFocused' | typeof imageLoaded }
     | { matcher: 'toBeVisible'; visible?: false }
     | { matcher: 'toBeChecked'; checked?: false }
     | { matcher: 'toBeEnabled'; enabled?: false }
@@ -92,7 +103,7 @@ const ignoreCase = s.optional(s.boolean())
 const expectedText = s.union([s.string(), textPatternSchema])
 
 export const locatorCheckRecordSchema: Schema<LocatorCheckRecord> = s.union([
-  s.object({ matcher: s.enum(['toBeHidden', 'toBeSelected', 'toBeDisabled', 'toBeEmpty', 'toBeFocused']), not }),
+  s.object({ matcher: s.enum(['toBeHidden', 'toBeSelected', 'toBeDisabled', 'toBeEmpty', 'toBeFocused', imageLoaded]), not }),
   s.object({ matcher: s.literal('toBeVisible'), visible: off, not }),
   s.object({ matcher: s.literal('toBeChecked'), checked: off, not }),
   s.object({ matcher: s.literal('toBeEnabled'), enabled: off, not }),
@@ -169,6 +180,7 @@ const lookMatchers: ReadonlySet<string> = new Set([
   'toBeFocused',
   'toBeAttached',
   'toBeInViewport',
+  imageLoaded,
   'toHaveText',
   'toContainText',
   'toHaveCount',
@@ -274,6 +286,8 @@ export function locatorCheck(record: LocatorCheckRecord): LocatorCheck {
       return single(focusedRule, negated)
     case 'toBeInViewport':
       return single(viewportRule(record.ratio ?? 0), negated)
+    case imageLoaded:
+      return single(loadedRule, negated)
     case 'toHaveText':
       if ('texts' in record) return textsCheck(record.texts, negated, record.ignoreCase)
       return single('pattern' in record ? patternRule('toHaveText', record.pattern, record.ignoreCase) : textRule(record.text, record.ignoreCase === true), negated)
@@ -321,6 +335,8 @@ export function lookFactsFor(record: CheckRecord): LookFacts | undefined {
       return { id: true }
     case 'toHaveClass':
       return { classes: true }
+    case imageLoaded:
+      return { image: true }
     default:
       return undefined
   }
@@ -384,6 +400,8 @@ type SingleRule = {
   unmet(observation: Observation, locator: string): string
   met(observation: Observation, locator: string): string
   absentIsFalse?: true
+  /** Why the check is not made on this element at all, which no later look changes. */
+  refused?(observation: Observation, locator: string): string | undefined
 }
 
 /**
@@ -403,6 +421,7 @@ function single(rule: SingleRule, negated: boolean): LocatorCheck {
     },
     actual: rule.actual,
     mismatch: (observation, locator) => (negated && rule.holds(observation) === true ? rule.met(observation, locator) : rule.unmet(observation, locator)),
+    ...(rule.refused === undefined ? {} : { refused: rule.refused }),
   }
 }
 
@@ -666,6 +685,79 @@ function viewportRule(ratio: number): SingleRule {
 
 function roundRatio(ratio: number): string {
   return String(Math.round(ratio * 1000) / 1000)
+}
+
+const imageShown = 'an <img>, or the <img> of a <picture>'
+
+// Why an element is not an image `toBeLoaded` reads: an input or an SVG image draws its picture another way, and a CSS
+// background image is a style, not an element's own picture.
+function notAnImage(image: Extract<NonNullable<ObservedFacts['image']>, { kind: 'other' }>, locator: string): string {
+  if (image.what === 'input-image') return `${locator} is an <input type="image">, which ${imageLoaded} does not read. It reads ${imageShown}.`
+  if (image.what === 'svg-image') return `${locator} is an SVG <image>, which ${imageLoaded} does not read. It reads ${imageShown}.`
+  if (image.background) return `${locator} shows its picture as a CSS background image, which ${imageLoaded} does not read. It reads ${imageShown}.`
+  return `${locator} is a <${image.tag}>, not an image. ${imageLoaded} reads ${imageShown}.`
+}
+
+// The picture of an <img> as the check reads it: loaded with a size and shown, broken, asking for nothing, still
+// loading, or loaded but not shown; undefined for a look that read no image.
+function pictureOf(observation: Observation): { state: 'loaded' | 'broken' | 'none' | 'loading' | 'unseen'; image: Extract<NonNullable<ObservedFacts['image']>, { kind: 'image' }> } | undefined {
+  const image = factsOf(observation)?.image
+  if (image === undefined || image.kind !== 'image') return undefined
+  if (!image.asked) return { state: 'none', image }
+  if (!image.complete) return { state: 'loading', image }
+  if (image.naturalWidth === 0 || image.naturalHeight === 0) return { state: 'broken', image }
+  return { state: observation.visible === true && image.width > 0 && image.height > 0 ? 'loaded' : 'unseen', image }
+}
+
+// An image loaded as a person sees it: its request ended with a picture of some size, and the page shows it. A broken
+// one, or one that asks for no picture, has not; one still loading, or loaded but not shown, passes neither way.
+const loadedRule: SingleRule = {
+  matcher: imageLoaded,
+  expected: 'loaded',
+  negatedExpected: 'not loaded',
+  comparison: "the image's own size once its request ended, and the element shown, each read where the page's scripts cannot reach",
+  holds: (observation) => {
+    const picture = pictureOf(observation)
+    if (picture === undefined || picture.state === 'loading' || picture.state === 'unseen') return undefined
+    return picture.state === 'loaded'
+  },
+  actual: (observation) => {
+    const picture = pictureOf(observation)
+    if (picture === undefined) return null
+    const { image } = picture
+    if (picture.state === 'loaded') return `loaded, ${image.naturalWidth} by ${image.naturalHeight} pixels`
+    return { broken: 'broken', none: 'no source', loading: 'loading', unseen: 'not shown' }[picture.state]
+  },
+  unmet: (observation, locator) => {
+    const picture = pictureOf(observation)
+    if (picture === undefined) return unread('picture', locator)
+    switch (picture.state) {
+      case 'none':
+        return `${locator} asks for no picture: it has no source.`
+      case 'loading':
+        return picture.image.lazy
+          ? `${locator} is still loading its picture. It loads lazily, once it is near the viewport: scroll to it first.`
+          : `${locator} is still loading its picture.`
+      case 'broken':
+        return `${locator} is broken: its picture's request ended with nothing to draw.`
+      case 'unseen':
+        return `${locator} is not shown, so Retest cannot tell that a person sees its picture.`
+      case 'loaded':
+        return `${locator} has loaded its picture.`
+    }
+  },
+  met: (observation, locator) => {
+    const image = pictureOf(observation)?.image
+    return image === undefined ? `${locator} has loaded its picture.` : `${locator} has loaded its picture, ${image.naturalWidth} by ${image.naturalHeight} pixels, shown at ${roundSize(image.width)} by ${roundSize(image.height)}.`
+  },
+  refused: (observation, locator) => {
+    const image = factsOf(observation)?.image
+    return image?.kind === 'other' ? notAnImage(image, locator) : undefined
+  },
+}
+
+function roundSize(pixels: number): string {
+  return String(Math.round(pixels * 10) / 10)
 }
 
 const withheldValue = 'Retest does not read the value attribute of a password field, since a page can keep what was typed there (R1).'

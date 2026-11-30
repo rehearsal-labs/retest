@@ -1,5 +1,5 @@
 import type { DriverDeclaration } from '../capabilities.ts'
-import type { BrowserCommand, DispatchedCommand, ElementIdentity, FilesCapability, KeyedReading, PageNavigation, PageReading, RequestResult, SessionIdentity, SessionOwner, TextQuery, WebSession } from '../../browser/contract.ts'
+import type { BrowserCommand, DispatchedCommand, ElementIdentity, FilesCapability, InputGuardFacts, KeyedReading, PageNavigation, PageReading, RequestResult, SessionIdentity, SessionOwner, TextQuery, WebSession } from '../../browser/contract.ts'
 import type { DialogArming, DialogReply, UnwaitedDialog } from '../../browser/dialogs.ts'
 import type { PopupArming, PopupWaitOptions } from '../../browser/popups.ts'
 import type { RouteRefusal, RouteRemoval } from '../../browser/routes.ts'
@@ -34,8 +34,8 @@ import { frameSource, observeLayout, screenshot, takePicture } from './capture.t
 import { connectionEnded, failureFromPlaywright } from './errors.ts'
 import { dispatchPinned } from './finders-identity.ts'
 import { observe, observePage, readElements } from './finders.ts'
-import { installGuard } from './guard.ts'
-import { addRoute, addRouteIn, collectDiagnostics, followProxy, madeUpDocumentOf, networkContextOptions, networkRefusal, onRouteRefused, removeRoute, removeRoutesIn, throughProxy } from './network.ts'
+import { inputGuardFactsOf, installGuard } from './guard.ts'
+import { addRoute, addRouteIn, collectDiagnostics, followProxy, madeUpReaderOf, networkContextOptions, networkRefusal, onRouteRefused, removeRoute, removeRoutesIn, throughProxy } from './network.ts'
 import { contextEvents, eventContextOptions, PageEvents } from './page-events.ts'
 import { browserWindows } from './page-events-windows.ts'
 import { captureState, contextOptionsFor, disposePage, goto, history, NavigationTracker, PageLoss, readPage, runtimeRefusal } from './runtime.ts'
@@ -75,6 +75,11 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
   readonly #guarded: Promise<void>
   // Lane C2: the runner looks before every action and holds it to one match (src/runner/before-action.ts).
   readonly runnerLooks = true as const
+
+  /** Lane C2 and B2: what the guard on input did for the command whose answer `result` is, for the step's record. */
+  inputGuardOf(result: CommandResult): InputGuardFacts | undefined {
+    return inputGuardFactsOf(result)
+  }
   /** Lane D4: a wait set up before its action, as `page.waitForEvent()` sets it up, is armed the moment it arrives (C-032). */
   readonly waitsForEvents = true
 
@@ -93,7 +98,7 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
       navigation,
       lost: () => loss.reason,
       onListenerError: opened.onListenerError,
-      madeUpDocument: madeUpDocumentOf(opened),
+      madeUpReader: madeUpReaderOf(opened),
     }
     followProxy(opened.context, opened.proxy)
     // Lane B3: a popup is set up as a page of its own, in its opener's context, the moment Playwright tells of it.

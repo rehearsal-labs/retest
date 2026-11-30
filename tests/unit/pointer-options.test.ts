@@ -10,6 +10,9 @@ import { heldKeys, inputActionOf } from '../../src/driver/playwright/actions-poi
 import { expect } from '../../src/index.ts'
 import { describeCommand, pageCommandSchema } from '../../src/protocol/commands.ts'
 import { describePointerOptions, pointerOptionsProblem, pointerRecordOf } from '../../src/protocol/pointer.ts'
+import { playwrightCapabilities } from '../../src/driver/playwright/capabilities.ts'
+import { toldInput } from '../../src/runner/before-action.ts'
+import { tapOf, tapRefusal } from '../../src/runner/touch-pointer.ts'
 import { parse } from '../../src/protocol/schema.ts'
 import { actionNotes, describeWrittenAction } from '../../src/reporters/actions.ts'
 import { callLoosely } from '../support/api/call-loosely.ts'
@@ -223,6 +226,33 @@ describe('the Playwright driver sends each option to its own call', () => {
     assert.deepEqual(heldKeys({}), [])
     assert.deepEqual(heldKeys({ modifiers: ['Shift'] }), ['Shift'])
     assert.deepEqual(heldKeys({ modifiers: ['ControlOrMeta', 'Control', 'Alt'] }), ['Control', 'Meta', 'Alt'])
+  })
+})
+
+describe('on a touch screen the runner sends a click as a tap (R7, lane C2)', () => {
+  const driver = playwrightCapabilities('chromium', 'linux')
+  const instead = 'On a touch screen a click is a tap: give this target a screen with touch false, or leave the option out.'
+
+  test('a tap keeps the click's point and the keys it holds', () => {
+    assert.deepEqual(tapOf({ kind: 'click', locator: save, position: { x: 4, y: 2 }, modifiers: ['Shift'] }), { kind: 'tap', locator: save, position: { x: 4, y: 2 }, modifiers: ['Shift'] })
+    assert.deepEqual(toldInput({ runnerLooks: true }, { kind: 'click', locator: save, position: { x: 4, y: 2 } }, true), { kind: 'tap', locator: save, position: { x: 4, y: 2 } })
+    assert.deepEqual(toldInput({ runnerLooks: true }, { kind: 'click', locator: save }, true), { kind: 'tap', locator: save })
+    assert.equal(tapRefusal(driver, { kind: 'click', locator: save, position: { x: 4, y: 2 }, modifiers: ['Shift'], button: 'left', clickCount: 1 }), undefined)
+  })
+
+  test('a click a tap cannot be, of two presses, another button or a delay, is refused by name', () => {
+    const cases: readonly [PageCommand & { kind: 'click' }, string, string][] = [
+      [{ kind: 'click', locator: save, method: 'dblclick', clickCount: 2 }, 'doubleClick', "send getByTestId('save').dblclick() on a touch screen, where a person taps"],
+      [{ kind: 'click', locator: save, clickCount: 3 }, 'doubleClick', "send getByTestId('save').click({ clickCount: 3 }) on a touch screen, where a person taps"],
+      [{ kind: 'click', locator: save, button: 'right' }, 'extra.mouseButton', "send getByTestId('save').click({ button: 'right' }) on a touch screen, which has no mouse buttons"],
+      [{ kind: 'click', locator: save, delay: 100 }, 'extra.inputDelay', "send getByTestId('save').click({ delay: 100 }) on a touch screen, where a tap is not held"],
+    ]
+    for (const [command, capability, cannot] of cases) {
+      const failure = tapRefusal(driver, command)
+      assert.equal(failure?.class, 'unsupported')
+      assert.equal(failure?.message, `Not supported: ${capability}\nThe Playwright driver on Chromium cannot ${cannot}.\n${instead}`)
+      assert.equal(failure?.details?.['inputSent'], false)
+    }
   })
 })
 

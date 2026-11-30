@@ -59,6 +59,28 @@ const page = String.raw`<!doctype html>
 <input type="password" data-testid="password" value="typed-value-9f3a">
 <input type="checkbox" data-testid="agree">
 <p data-testid="red" class="red">Red</p>
+<label data-testid="agree-label"><input type="checkbox" checked> I agree</label>
+<div role="option" aria-checked="true" data-testid="picked">Picked</div>
+<img data-testid="loaded-image" alt="Linen napkins" width="40" height="30" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==">
+<img data-testid="broken-image" alt="Cotton towels" width="40" height="30" src="/missing.png">
+<img data-testid="no-source" alt="Nothing" width="40" height="30">
+<picture data-testid="picture"><img alt="Pictured" width="40" height="30" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="></picture>
+<input type="image" data-testid="image-input" alt="Go" width="40" height="30" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==">
+<div data-testid="hero" style="width: 40px; height: 30px; background-image: url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==)"></div>
+<div style="display: flex; gap: 10px">
+  <div><div data-testid="crooked-title">Alpha</div></div>
+  <div><div data-testid="crooked-title">Beta</div></div>
+  <div style="padding-top: 8px"><div data-testid="crooked-title">Gamma</div></div>
+</div>
+<div style="display: flex; gap: 10px">
+  <div><div data-testid="straight-title">One</div></div>
+  <div><div data-testid="straight-title">Two</div></div>
+  <div><div data-testid="straight-title">Three</div></div>
+</div>
+<div style="display: flex; flex-direction: column; align-items: center">
+  <span data-testid="centred" style="display: block; width: 200px">Wide</span>
+  <span data-testid="centred" style="display: block; width: 100px">Narrow</span>
+</div>
 <div class="scroller"><div class="spacer"></div><p data-testid="scrolled-away">Inside, scrolled away</p></div>
 <div class="tall"></div>
 <p data-testid="far">Far below</p>
@@ -72,6 +94,11 @@ const page = String.raw`<!doctype html>
   Object.defineProperty(HTMLInputElement.prototype, 'value', { get: () => '' })
   Object.defineProperty(Element.prototype, 'id', { get: () => 'faked' })
   Object.defineProperty(DOMTokenList.prototype, 'toString', { value: () => 'faked' })
+  Object.defineProperty(HTMLInputElement.prototype, 'checked', { get: () => false })
+  Object.defineProperty(HTMLImageElement.prototype, 'complete', { get: () => true })
+  Object.defineProperty(HTMLImageElement.prototype, 'naturalWidth', { get: () => 640 })
+  Object.defineProperty(HTMLImageElement.prototype, 'naturalHeight', { get: () => 480 })
+  Object.defineProperty(HTMLImageElement.prototype, 'currentSrc', { get: () => 'https://example.com/picture.png' })
 </script>
 </body></html>`
 
@@ -92,6 +119,14 @@ const names = {
   predicate: 'C-048: toHaveURL with a function is refused under R6',
   values: 'C-050: value matchers and their negations',
   valueFails: 'C-050: a value matcher that does not pass fails at once',
+  checkedLabel: 'toBeChecked follows a label to its box and reads aria-checked on an option',
+  imagesLoaded: 'toBeLoaded passes on a loaded image and a picture, and its negation on a broken one',
+  imageBroken: 'toBeLoaded fails on a broken image',
+  imageBackground: 'toBeLoaded refuses a CSS background image at once',
+  imageInput: 'toBeLoaded refuses an input of type image at once',
+  aligned: 'toBeMisaligned finds a title out of line, and its negation passes where items line up',
+  misalignedFails: 'not.toBeMisaligned fails while a title is out of line',
+  alignOne: 'toBeMisaligned needs at least two elements',
 } as const
 
 const tests = `import { expect, test } from '@rehearsal-labs/retest'
@@ -243,6 +278,55 @@ test(${JSON.stringify(names.values)}, async () => {
 test(${JSON.stringify(names.valueFails)}, async () => {
   expect(3).toBeGreaterThan(5)
 })
+
+test(${JSON.stringify(names.checkedLabel)}, async ({ page }) => {
+  await page.goto('/checks')
+  await expect(page.getByTestId('agree-label')).toBeChecked({ timeout: 1000 }) // on Retest's own driver it fails on purpose, so a short time keeps the run short
+  await expect(page.getByTestId('picked')).toBeChecked()
+})
+
+test(${JSON.stringify(names.imagesLoaded)}, async ({ page }) => {
+  await page.goto('/checks')
+  await expect(page.getByTestId('loaded-image')).toBeLoaded()
+  await expect(page.getByTestId('picture')).toBeLoaded()
+  await expect(page.getByTestId('broken-image')).not.toBeLoaded()
+  await expect(page.getByTestId('no-source')).not.toBeLoaded()
+})
+
+test(${JSON.stringify(names.imageBroken)}, async ({ page }) => {
+  await page.goto('/checks')
+  await expect(page.getByTestId('broken-image')).toBeLoaded({ timeout: 1000 }) // it fails on purpose, so a short time keeps the run short
+})
+
+test(${JSON.stringify(names.imageBackground)}, async ({ page }) => {
+  await page.goto('/checks')
+  await expect(page.getByTestId('hero')).toBeLoaded()
+})
+
+test(${JSON.stringify(names.imageInput)}, async ({ page }) => {
+  await page.goto('/checks')
+  await expect(page.getByTestId('image-input')).toBeLoaded()
+})
+
+test(${JSON.stringify(names.aligned)}, async ({ page }) => {
+  await page.goto('/checks')
+  await expect(page.getByTestId('crooked-title')).toBeMisaligned('top')
+  await expect(page.getByTestId('straight-title')).not.toBeMisaligned('top')
+  await expect(page.getByText('Alpha')).toBeMisaligned('top', { with: page.getByText('Gamma') })
+  await expect(page.getByText('Alpha')).not.toBeMisaligned('top', { with: [page.getByText('Beta')] })
+  await expect(page.getByTestId('centred')).not.toBeMisaligned('center')
+  await expect(page.getByTestId('centred')).toBeMisaligned('left')
+})
+
+test(${JSON.stringify(names.misalignedFails)}, async ({ page }) => {
+  await page.goto('/checks')
+  await expect(page.getByTestId('crooked-title')).not.toBeMisaligned('top', { timeout: 1000 }) // it fails on purpose, so a short time keeps the run short
+})
+
+test(${JSON.stringify(names.alignOne)}, async ({ page }) => {
+  await page.goto('/checks')
+  await expect(page.getByTestId('red')).toBeMisaligned('top', { timeout: 1000 }) // it passes neither way on purpose, so a short time keeps the run short
+})
 `
 
 async function run(t: TestContext, engine: TestEngine): Promise<FinishedRun> {
@@ -299,8 +383,8 @@ for (const engine of engines) {
     assertFailed(finished, names.valueFails, 'check_failed', /^Expected a number greater than 5, received 3\.$/)
 
     // What stays out is refused by name, on every driver.
-    assertFailed(finished, names.refusedMatcher, 'unsupported', /^toHaveRole is not in Retest\. Find the element by its role with getByRole\(\)\. Raw Playwright access has it\.$/)
-    assertFailed(finished, names.refusedOption, 'unsupported', /^toHaveText\(…, \{ useInnerText \}\) is not in Retest\. Raw Playwright access has it\.$/)
+    assertFailed(finished, names.refusedMatcher, 'unsupported', /^toHaveRole is not in Retest\. Find the element by its role with getByRole\(\) and check it with toBeVisible\(\)\.$/)
+    assertFailed(finished, names.refusedOption, 'unsupported', /^toHaveText\(…, \{ useInnerText \}\) is not in Retest, which reads the element's text nodes\. Leave it out, or read innerText with page\.evaluate\(\) and check it with toBe\(\), a check that does not count as a check of the page \(R2\)\. Raw Playwright access has page\.evaluate\(\): give the test \{ raw: true \} and call page\.raw\(\)\.$/)
     assertFailed(finished, names.predicate, 'usage', /^toHaveURL\(\) takes no function\./)
 
     if (!onPlaywright) {
@@ -311,7 +395,11 @@ for (const engine of engines) {
       assertPassed(finished, names.roleInside)
       assertFailed(finished, names.insideButton, 'check_failed', /is enabled\./)
       const refusal = /^expect\(getBy[A-Za-z]+\('[a-z-]+'\)\)\.to[A-Za-z]+\(\) runs on the Playwright driver, and this page runs on Retest's own driver\. Run the test with RETEST_DRIVER=playwright\.$/
-      for (const name of [names.facts, names.viewport, names.password]) assertFailed(finished, name, 'unsupported', refusal)
+      for (const name of [names.facts, names.viewport, names.password, names.imagesLoaded, names.imageBroken, names.imageBackground, names.imageInput, names.aligned, names.misalignedFails, names.alignOne]) {
+        assertFailed(finished, name, 'unsupported', refusal)
+      }
+      // Retest's own driver reads the match itself for toBeChecked, as 0.5.2 did.
+      assertFailed(finished, names.checkedLabel, 'check_failed', /^getByTestId\('agree-label'\) is not a checkbox, a radio button or an element with a checkable role\./)
       return
     }
 
@@ -324,6 +412,27 @@ for (const engine of engines) {
     // C-049: each fact is read in Playwright's own world, so the page's replaced functions change nothing.
     assertPassed(finished, names.facts)
     assertPassed(finished, names.viewport)
+
+    // toBeChecked follows a label to its box, and reads aria-checked on an option, as Playwright's does.
+    assertPassed(finished, names.checkedLabel)
+
+    // toBeLoaded reads the image where the page's scripts cannot reach: they claim every image loaded at 640 by 480.
+    assertPassed(finished, names.imagesLoaded)
+    assertFailed(finished, names.imageBroken, 'check_failed', /^getByTestId\('broken-image'\) is broken: its picture's request ended with nothing to draw\. Looked \d+ times? in 1000 ms\.$/)
+    const background = assertFailed(finished, names.imageBackground, 'unsupported', /^getByTestId\('hero'\) shows its picture as a CSS background image, which toBeLoaded does not read\. It reads an <img>, or the <img> of a <picture>\.$/)
+    assert.ok(background.durationMs < 10_000, `the refusal came at once: ${background.durationMs} ms`)
+    assertFailed(finished, names.imageInput, 'unsupported', /^getByTestId\('image-input'\) is an <input type="image">, which toBeLoaded does not read\./)
+
+    // toBeMisaligned measures with the layout look, where the page's own getBoundingClientRect, which says every box is
+    // the same, is not used; and its negation fails while a title is out of line, as a test of a layout bug does.
+    assertPassed(finished, names.aligned)
+    assertFailed(
+      finished,
+      names.misalignedFails,
+      'check_failed',
+      /^The 3 matches of getByTestId\('crooked-title'\) are out of line: their tops spread over 8 pixels, and match 3 of getByTestId\('crooked-title'\) sits \d+(\.\d)? pixels below the middle of them at \d+ pixels wide\. Looked \d+ times? in 1000 ms\.$/,
+    )
+    assertFailed(finished, names.alignOne, 'check_failed', /^getByTestId\('red'\) matched 1 element, and toBeMisaligned compares at least two\./)
 
     // R1: the value attribute of a password field is never read, so a check on it passes neither way.
     assertFailed(finished, names.password, 'check_failed', /^Retest does not read the value attribute of a password field, since a page can keep what was typed there \(R1\)\. Looked \d+ times? in 1000 ms\.$/)

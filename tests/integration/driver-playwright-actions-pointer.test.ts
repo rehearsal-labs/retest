@@ -191,23 +191,14 @@ test('a check at a point of a hidden box, which Retest clicks through its label,
   assert.deepEqual(await heardOf(page), [])
 })
 
-test('on a touch screen, where a click is a tap, a double click, another button and a delay are refused by name before anything goes', { skip }, async (t) => {
+test('a tap at a point presses that point on a touch screen, as the tap the runner sends for a click there', { skip }, async (t) => {
+  // On a touch screen the runner sends a click as a tap, with the click's point and keys, and refuses a click a tap
+  // cannot be (src/runner/touch-pointer.ts, tests/unit/pointer-options.test.ts).
   const touchScreen = { viewport: { width: 412, height: 915 }, deviceScaleFactor: 2, touch: true, isMobile: false }
   const page = await pageWith(t, button, touchScreen)
-  const cases: readonly [BrowserCommand, string, string][] = [
-    [{ kind: 'click', locator: target, method: 'dblclick', clickCount: 2 }, 'doubleClick', "send getByTestId('target').dblclick() on a touch screen, where a person taps"],
-    [{ kind: 'click', locator: target, clickCount: 2 }, 'doubleClick', "send getByTestId('target').click({ clickCount: 2 }) on a touch screen, where a person taps"],
-    [{ kind: 'click', locator: target, button: 'right' }, 'extra.mouseButton', "send getByTestId('target').click({ button: 'right' }) on a touch screen, which has no mouse buttons"],
-    [{ kind: 'click', locator: target, delay: 100 }, 'extra.inputDelay', "send getByTestId('target').click({ delay: 100 }) on a touch screen, where a tap is not held"],
-  ]
-  for (const [command, capability, cannot] of cases) {
-    const failure = failureOf(await run(page, command))
-    assert.equal(failure.class, 'unsupported', JSON.stringify(failure))
-    assert.equal(failure.message, `Not supported: ${capability}\n${driverWho()} cannot ${cannot}.\nOn a touch screen a click is a tap: give this target a screen with touch false, or leave the option out.`)
-    assert.equal(failure.details?.['capability'], capability)
-  }
-  assert.deepEqual(await heardOf(page), [])
-  // A tap at a point, holding a key, goes.
-  assertOk(await run(page, { kind: 'click', locator: target, position: { x: 150, y: 10 } }))
-  assert.deepEqual(await clicksOf(page), ['click@target:b0:d1'])
+  assertOk(await run(page, { kind: 'tap', locator: target, position: { x: 150, y: 10 } }))
+  const at = (await heardOf(page)).find((note) => note.startsWith('click@target'))
+  t.diagnostic(`${engineUnderTest().label}: ${at ?? 'no click'}`)
+  const point = /:at(\d+),(\d+)$/.exec(at ?? '')
+  assert.ok(point !== null && Math.abs(Number(point[1]) - 150) <= 1 && Math.abs(Number(point[2]) - 10) <= 1, at)
 })

@@ -2,33 +2,37 @@ import type { BrowserCommand, KeyedRead, KeyedReading } from '../../browser/cont
 import type { CommandResult, Observation, PageLookPart, PageObservation } from '../../protocol/commands.ts'
 import type { Failure } from '../../protocol/failures.ts'
 import type { LookFacts } from '../../protocol/look-facts.ts'
-import type { LocatorDialect, LocatorRecipe, LocatorStep, TextMatch } from '../../protocol/locator.ts'
+import type { FinderStep, InnerStep, LocatorDialect, LocatorRecipe, LocatorStep, TextMatch } from '../../protocol/locator.ts'
 import type { PageFacts } from '../../protocol/page-facts.ts'
 import type { EngineAnswer, EngineRead } from './finders-engine.ts'
 import type { LookTarget } from './finders-look.ts'
 import type { Locator } from './library.ts'
-import type { FinderScope, Located, LocatedStep, Matches } from './locators.ts'
+import type { FilterOptions, FinderScope, Located, LocatedStep, Matches, RoleFinderOptions, StepContext } from './locators.ts'
 import type { PageSession } from './session.ts'
 import { originAndPath } from '../../browser/page-url.ts'
 import { observedItemLimit } from '../../protocol/commands.ts'
 import { errorMessage } from '../../protocol/failures.ts'
-import { describeLocator, frameLocator, sameFramePath } from '../../protocol/locator.ts'
+import { cssSelectorProblem, describeLocator, frameLocator, roleStateKeys, sameFramePath, xpathProblem } from '../../protocol/locator.ts'
 import { noLookFacts } from '../../protocol/look-facts.ts'
 import { titleReadLimit } from '../../protocol/page-facts.ts'
 import { isWebUrl } from '../../protocol/url.ts'
 import { Call } from './call.ts'
 import { connectionEnded, failureFromPlaywright, isBetweenDocuments, Refusal } from './errors.ts'
 import { changeCountOf, noteChanges, waitAfter } from './finders-changes.ts'
+import { visiblePart } from './finders-engine.ts'
 import { movedRefusal, pinnedKey } from './finders-identity.ts'
 import { enterFrames, firstEmptyStep, frameNavigationsOf, lookOnce, pageOfAnswer, unreadableSelector } from './finders-look.ts'
-import { buildSteps, locate } from './locators.ts'
+import { buildStepList, buildSteps, locate } from './locators.ts'
 
 // Lane B1, looks and finders: how one step of a recipe becomes a Playwright finder, frames, shadow roots, whole-text
 // matching (R9), element identity, and the looks themselves.
 //
 // Finding is Playwright's: each step is one of Playwright's own finders, which look through open shadow roots on every
-// engine, and a frame on a recipe's path is Playwright's `contentFrame()`. Names and text match whole and case-sensitive
-// unless the recipe says `exact: false` (R9), so every finder that takes text is given `exact`.
+// engine but XPath, Playwright's `filter()`, `and()`, `or()` or a pick, and a frame on a recipe's path is Playwright's
+// `contentFrame()`. Names and text match whole and case-sensitive unless the recipe says `exact: false` (R9), so every
+// finder that takes text is given `exact`. Where Playwright has no `exact`, as for a filter's text, or compares an
+// attribute as written, as for a placeholder, alt text or title, the text goes to Playwright as a pattern that reads it
+// whole, case and all, with the ends trimmed and each run of spaces read as one (`spacedPattern`).
 //
 // A look reads the page once, in Playwright's own world, through Retest's look engine (finders-engine.ts): the count,
 // each match's text and visibility, the one match's state and the page's address and title all come from one task of
@@ -46,16 +50,16 @@ const retryPauseMs = 20
  *
  * @example stepFinder(page, { by: 'text', text: 'Saved' }, undefined) // page.getByText('Saved', { exact: true })
  */
-export function stepFinder<L>(scope: FinderScope<L>, step: LocatorStep, dialect: LocatorDialect | undefined): L {
+export function stepFinder<L>(scope: FinderScope<L>, step: FinderStep, dialect: LocatorDialect | undefined): L {
   switch (step.by) {
     case 'testId':
       return scope.getByTestId(step.value)
     case 'css':
-      return scope.locator(step.selector)
+    case 'xpath':
+      return scope.locator(selectorOf(step))
     case 'role': {
-      if (step.name === undefined) return scope.getByRole(step.role)
-      const name = textOf(step.name)
-      return typeof name === 'string' ? scope.getByRole(step.role, { name, exact: exactOf(step.exact, dialect) }) : scope.getByRole(step.role, { name })
+      const options = roleOptions(step, dialect)
+      return options === undefined ? scope.getByRole(step.role) : scope.getByRole(step.role, options)
     }
     case 'label':
       return withText(step.text, step.exact, dialect, (text, exact) => (exact === undefined ? scope.getByLabel(text) : scope.getByLabel(text, { exact })))
@@ -64,7 +68,110 @@ export function stepFinder<L>(scope: FinderScope<L>, step: LocatorStep, dialect:
     case 'placeholder':
       if (dialect !== 'playwright' && typeof step.text === 'string') return scope.getByPlaceholder(spacedPattern(step.text, step.exact !== false))
       return withText(step.text, step.exact, dialect, (text, exact) => (exact === undefined ? scope.getByPlaceholder(text) : scope.getByPlaceholder(text, { exact })))
+    case 'altText':
+      if (dialect !== 'playwright' && typeof step.text === 'string') return scope.getByAltText(spacedPattern(step.text, step.exact !== false))
+      return withText(step.text, step.exact, dialect, (text, exact) => (exact === undefined ? scope.getByAltText(text) : scope.getByAltText(text, { exact })))
+    case 'title':
+      if (dialect !== 'playwright' && typeof step.text === 'string') return scope.getByTitle(spacedPattern(step.text, step.exact !== false))
+      return withText(step.text, step.exact, dialect, (text, exact) => (exact === undefined ? scope.getByTitle(text) : scope.getByTitle(text, { exact })))
   }
+}
+
+/**
+ * The Playwright locator one step makes, before its pick: a finder inside `within`, what the step before kept, and any
+ * other step on those matches themselves, `previous`. A pick step keeps them as they are, for its pick to choose from;
+ * a filter, `and` and `or` work on them through Playwright's own calls, with the locators they hold built from
+ * `context.root`.
+ *
+ * @example stepIn(page, undefined, { by: 'role', role: 'listitem' }, { dialect: undefined, root: page }) // page.getByRole('listitem')
+ * @example stepIn(items, items, { by: 'filter', hasText: 'Milk' }, { dialect: undefined, root: page }) // items.filter({ hasText: /^\s*Milk\s*$/ })
+ */
+export function stepIn<L extends Matches<L>>(within: FinderScope<L>, previous: L | undefined, step: LocatorStep, context: StepContext<L>): L {
+  switch (step.by) {
+    case 'pick':
+      return matchesOf(previous, step)
+    case 'filter': {
+      const options = filterOptions(step, context)
+      const matches = matchesOf(previous, step)
+      const filtered = Object.keys(options).length === 0 ? matches : matches.filter(options)
+      return step.visible === undefined ? filtered : filtered.locator(visiblePart(step.visible))
+    }
+    case 'and':
+      return matchesOf(previous, step).and(heldLocator(step.locator, context))
+    case 'or':
+      return matchesOf(previous, step).or(heldLocator(step.locator, context))
+    default:
+      return stepFinder(within, step, context.dialect)
+  }
+}
+
+// A step that works on matches follows one that found them; `locatorProblem` refuses a recipe that starts otherwise.
+function matchesOf<L>(previous: L | undefined, step: LocatorStep): L {
+  if (previous === undefined) throw new Error(`A locator's ${step.by} step follows a step that found elements`)
+  return previous
+}
+
+// The locator a step holds, built from the page: Playwright reads `has` and `hasNot` from each match, and `and` and `or`
+// from the document the recipe finds in, so neither carries the frames on the recipe's path.
+function heldLocator<L extends Matches<L>>(steps: readonly InnerStep[], context: StepContext<L>): L {
+  return buildStepList(context.root, steps, context).locator
+}
+
+/**
+ * What a filter step asks of Playwright's `filter()`. Playwright matches `hasText` and `hasNotText` as any part in any
+ * case and has no `exact` for them, so under Retest's rules a string goes as `spacedPattern`, which reads the whole text,
+ * case and all (R9); a pattern goes as it is, and under Playwright's dialect a string does too. `visible` is not
+ * Playwright's to judge: `stepIn` keeps what the look engine reads as shown, or hidden (`visiblePart`), the fact
+ * `toBeVisible` reads.
+ *
+ * @example filterOptions({ by: 'filter', hasText: 'Buy milk' }, { dialect: undefined, root: page }) // { hasText: /^\s*Buy\s+milk\s*$/ }
+ */
+export function filterOptions<L extends Matches<L>>(step: Extract<LocatorStep, { by: 'filter' }>, context: StepContext<L>): FilterOptions<L> {
+  const text = (match: TextMatch): string | RegExp => {
+    const read = textOf(match)
+    return typeof read === 'string' && context.dialect !== 'playwright' ? spacedPattern(read, true) : read
+  }
+  return {
+    ...(step.has === undefined ? {} : { has: heldLocator(step.has, context) }),
+    ...(step.hasNot === undefined ? {} : { hasNot: heldLocator(step.hasNot, context) }),
+    ...(step.hasText === undefined ? {} : { hasText: text(step.hasText) }),
+    ...(step.hasNotText === undefined ? {} : { hasNotText: text(step.hasNotText) }),
+  }
+}
+
+// A role's name and description, `exact` beside either that is text, and every state it asks for; none when it asks
+// for nothing but its role.
+function roleOptions(step: Extract<FinderStep, { by: 'role' }>, dialect: LocatorDialect | undefined): RoleFinderOptions | undefined {
+  const name = step.name === undefined ? undefined : textOf(step.name)
+  const description = step.description === undefined ? undefined : textOf(step.description)
+  const options: RoleFinderOptions = {
+    ...(name === undefined ? {} : { name }),
+    ...(description === undefined ? {} : { description }),
+    ...(typeof name === 'string' || typeof description === 'string' ? { exact: exactOf(step.exact, dialect) } : {}),
+  }
+  for (const key of roleStateKeys) {
+    const value = step[key]
+    if (key === 'level') {
+      if (typeof value === 'number') options.level = value
+      continue
+    }
+    if (typeof value === 'boolean') options[key] = value
+  }
+  return Object.keys(options).length === 0 ? undefined : options
+}
+
+/**
+ * The Playwright selector a CSS or XPath step goes as: the test's own string, as the one CSS part or the one XPath part
+ * the recipe's check read it as. This is the one place a test's string becomes a Playwright selector, so it is checked
+ * again here: a string Playwright would read as anything more, such as another engine, Retest's own included, `>>` or
+ * one of its own pseudo-classes, is refused by name and reaches no engine (phase review, finding 1).
+ *
+ * @example selectorOf({ by: 'xpath', selector: '//li' }) // 'xpath=//li'
+ */
+export function selectorOf(step: Extract<FinderStep, { by: 'css' | 'xpath' }>): string {
+  const problem = step.by === 'css' ? cssSelectorProblem(step.selector) : xpathProblem(step.selector)
+  if (problem !== undefined) throw new Refusal('A selector Playwright would read as more than CSS or XPath', ({ command }): Failure => ({ class: 'usage', message: `Could not ${command}: ${problem}` }))
+  return step.by === 'css' ? step.selector : `xpath=${step.selector}`
 }
 
 /**
@@ -89,7 +196,7 @@ export function spacedPattern(text: string, exact: boolean): RegExp {
  */
 export function frameScope<L extends Matches<L>>(scope: FinderScope<L>, recipe: LocatorRecipe): { readonly ok: true; readonly scope: FinderScope<L> } | { readonly ok: false; readonly failure: Failure } {
   let within = scope
-  for (const frame of recipe.frame ?? []) within = buildSteps(within, frameLocator(frame, recipe)).locator.contentFrame()
+  for (const frame of recipe.frame ?? []) within = buildSteps(within, frameLocator(frame, recipe), scope).locator.contentFrame()
   return { ok: true, scope: within }
 }
 
@@ -158,9 +265,9 @@ async function lookAt(session: PageSession, reads: readonly Read[], keyed: boole
       await call.pause(retryPauseMs)
       continue
     }
-    let navigated = false
-    const stopListening = session.navigation.onNavigation(() => {
-      navigated = true
+    let navigated: string | undefined
+    const stopListening = session.navigation.onNavigation((navigation) => {
+      navigated = navigation.url
     })
     let value: Looked
     try {
@@ -176,9 +283,13 @@ async function lookAt(session: PageSession, reads: readonly Read[], keyed: boole
       continue
     }
     stopListening()
-    // A navigation that began or committed while the look ran may have let it read the document being left.
+    // A navigation that began or committed while the look ran may have let it read the document being left, so the look
+    // is never returned: it reads again while time is left, and once the time is up it reads nothing.
     if (session.navigation.opening() !== undefined) continue
-    if (navigated && !call.deadline.reached) continue
+    if (navigated !== undefined) {
+      if (call.deadline.reached) return { ok: false, failure: unreadWhileOpening(described, navigated, call) }
+      continue
+    }
     // A frame on the path that is on its way to another document holds the look as the main frame does.
     const leaving = value.documents === undefined ? undefined : frameNavigationsOf(session).openingIn(value.documents)
     if (leaving !== undefined) {

@@ -43,6 +43,19 @@ test("each driver answer is read as one of the list, with how far its input got"
   for (const [command, result, expected] of cases) assert.deepEqual(answerOf(command, result, { stopped: false }), expected, JSON.stringify(result))
 })
 
+test('after the runner looked, no match and several matches are the runner\'s to say, and a driver that says them is at fault (lane C2)', () => {
+  const looked = { stopped: false, lookedFirst: true }
+  assert.deepEqual(answerOf(click, failed({ class: 'not_found', message: 'none' }), looked), { answer: 'fault', answered: 'not_found' })
+  assert.deepEqual(answerOf(click, failed({ class: 'ambiguous', message: 'two' }), looked), { answer: 'fault', answered: 'ambiguous' })
+  const changed = failed({ class: 'not_actionable', message: 'matched 2 elements as Retest came to act', details: { stale: true, count: 2, inputSent: false } })
+  assert.deepEqual(answerOf(click, changed, looked), { answer: 'stale', input: 'not_sent' })
+  // What the element holds stays the driver's to read: a select's option, and a request the element cannot take.
+  const select: PageCommand = { kind: 'select', locator: save, choices: [{ label: 'Two' }] }
+  assert.deepEqual(answerOf(select, failed({ class: 'not_found', message: 'no option', details: { choice: 'Two' } }), looked), { answer: 'not_found', input: 'not_sent' })
+  assert.deepEqual(answerOf(select, failed({ class: 'ambiguous', message: 'two options', details: { choice: 'Two' } }), looked), { answer: 'ambiguous', input: 'not_sent' })
+  assert.deepEqual(answerOf(click, failed({ class: 'usage', message: 'two files for one' }), looked), { answer: 'usage', input: 'not_sent' })
+})
+
 test('a command the runner stopped answers cancelled, whatever class its stop gave it', () => {
   const stopped = failed({ class: 'check_failed', message: 'Another check failed. Retest stopped before it could click.', details: { inputSent: false } })
   assert.deepEqual(answerOf(click, stopped, { stopped: true }), { answer: 'cancelled', input: 'not_sent' })

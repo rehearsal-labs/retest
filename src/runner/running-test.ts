@@ -1,6 +1,7 @@
 import type { NativeLook } from '../native/assertions.ts'
 import { textCheckNote, unsupportedCheck } from '../native/assertions.ts'
 import { describeElement } from '../native/locators.ts'
+import { layoutRequestOf } from '../protocol/layout-checks.ts'
 import { checkRecordProblem, isLayoutCheck, isPageCheck, isScreenshotCheck, locatorCheck } from '../protocol/locator-checks.ts'
 import { lookFactsRefusal } from './check-facts.ts'
 import { NativePageAdapter } from './native-pool.ts'
@@ -10,7 +11,6 @@ import type { ActionKind, CommandResult, FillValue, PageCommand } from '../proto
 import type { ChildEvent, EventBody, EventOrigin } from '../protocol/events.ts'
 import type { Failure, FailureClass, SourceLocation } from '../protocol/failures.ts'
 import type { CheckRecord } from '../protocol/locator-checks.ts'
-import type { LocatorRecipe, TextMatch } from '../protocol/locator.ts'
 import type { InboxCodeRef, InboxLinkRef, InboxRequest } from '../protocol/inbox.ts'
 import type { FilesAnswer } from '../protocol/files.ts'
 import type { CheckAnswer, ChildMessage, ParentMessage } from '../protocol/messages.ts'
@@ -19,6 +19,7 @@ import type { CheckOutcome, LookCommand } from '../assertions/check-loop.ts'
 import type { SecretRef } from '../protocol/secret.ts'
 import type { Timeouts } from '../protocol/timeouts.ts'
 import type { Variant } from '../protocol/variant.ts'
+import type { LocatorRecipe } from '../protocol/locator.ts'
 import type { ProcessExit } from '../shared/process-exit.ts'
 import type { PointerOptions, PointerRecord } from '../protocol/pointer.ts'
 import type { PageFields } from './observations.ts'
@@ -43,19 +44,20 @@ import { errorMessage, failure, withAlso, withLocation } from '../protocol/failu
 import { inputFilesProblem } from '../protocol/files.ts'
 import { withPickerAdvice } from '../browser/file-chooser.ts'
 import { answerOf, driverFault } from '../driver/answers.ts'
-import { commandCapabilities, notSupported, undeclared } from '../driver/capabilities.ts'
+import { commandCapabilities, locatorFormUndeclared, notSupported, undeclared } from '../driver/capabilities.ts'
 import { pressProblem } from '../protocol/press-keys.ts'
+import { tapRefusal } from './touch-pointer.ts'
 import { pointerRecordOf } from '../protocol/pointer.ts'
 import { codePlaceholderName, linkName } from '../protocol/inbox.ts'
 import { formatLine } from '../protocol/location.ts'
 import { rawNotDeclared, rawTestSecret } from '../protocol/raw-access.ts'
-import { describeLocator, locatorProblem, locatorSteps } from '../protocol/locator.ts'
+import { describeLocator, locatorProblem, locatorSteps, locatorTexts } from '../protocol/locator.ts'
 import { observedRecord } from '../protocol/observation-record.ts'
 import { selectCommandProblem } from '../protocol/option-choices.ts'
 import { screenshotRequestProblem } from '../protocol/screenshot.ts'
 import { scrollProblem } from '../protocol/scroll-delta.ts'
 import { describeExit } from '../shared/process-exit.ts'
-import { awaitDocument, inWholeTime, lookBeforeAction } from './before-action.ts'
+import { awaitDocument, lookBeforeAction, sendLooked, toldInput } from './before-action.ts'
 import { bounded } from './bounded.ts'
 import { eventWaitRefused } from './event-waits.ts'
 import { cleanedLook, pageFields, ServedObservations } from './observations.ts'
@@ -657,8 +659,10 @@ export class RunningTest {
     const { command } = message
     // A driver whose finder names a table row from its cells, as Playwright's does, takes a row by name (lane B1).
     const rows = page instanceof NativePageAdapter || page.runnerLooks === true ? undefined : namedRowProblem(command)
-    // A command whose capability the page's driver did not declare never reaches the page (src/driver/capabilities.ts).
-    const problem = this.#popups.refusal(message.app, command) ?? commandProblem(command) ?? undeclared(page.capabilities, commandCapabilities(command)) ?? secretLocatorProblem(command, this.#options.redactor) ?? rows
+    // A command whose capability the page's driver did not declare never reaches the page (src/driver/capabilities.ts);
+    // a locator form it lacks is named by the member that needs it (lane D1).
+    const forms = locatorFormUndeclared(page.capabilities, commandLocators(command))
+    const problem = this.#popups.refusal(message.app, command) ?? commandProblem(command) ?? forms ?? undeclared(page.capabilities, commandCapabilities(command)) ?? secretLocatorProblem(command, this.#options.redactor) ?? rows
     if (problem !== undefined) {
       // A look the parent refuses is refused every time, so no check on it can pass: the refusal is the parent's own
       // failure, as an action's is through its event.
@@ -676,13 +680,17 @@ export class RunningTest {
     // looked before goes with what is left, and the page's failure then names the action's whole time (inWholeTime).
     const timeoutMs = held || looked.looked ? deadline.commandTimeoutMs : budgetMs
     const answered = (asking: Promise<CommandResult>): Promise<CommandResult> => this.#answered(command, page, stop.signal, asking)
-    const act = async (sent: BrowserCommand, handedMs: number): Promise<CommandResult> => {
+    // An action goes to the page with the time it is handed; the guard's facts travel with the answer the page gave, and
+    // go on the step's record (D28, D46, D127). One the parent looked before goes through `sendLooked`, which looks again
+    // while the page answers that the element changed since (`stale`), and names the action's whole time.
+    const once = async (sent: BrowserCommand, handedMs: number): Promise<CommandResult> => {
       const raw = await page.execute(sent, handedMs, stop.signal, commandToken)
-      // The guard's facts travel with the answer the page gave, and go on the step's record (D28, D46, D127).
       entry.guard = page.inputGuardOf?.(raw)
-      const result = await answered(Promise.resolve(raw))
-      return looked.looked ? inWholeTime(result, handedMs, budgetMs) : result
+      return this.#answered(command, page, stop.signal, Promise.resolve(raw), looked.looked)
     }
+    const touch = this.#options.touch?.has(message.app) === true
+    const act = (sent: BrowserCommand, handedMs: number): Promise<CommandResult> =>
+      looked.looked ? sendLooked({ page, command, deadline, signal: stop.signal, touch }, (ms) => once(sent, ms)) : once(sent, handedMs)
     if (command.kind === 'close') return this.#popups.close(message.app, message.location, () => answered(page.execute(command, timeoutMs, stop.signal, commandToken)))
     if (command.kind === 'observeScreenshot') return this.#takePicture(message, command, timeoutMs, stop.signal)
     if (command.kind === 'setViewportSize') return resizeViewport(page, command, { timeoutMs, signal: stop.signal })
@@ -697,7 +705,11 @@ export class RunningTest {
       return opened.ok ? answered(page.execute({ kind: 'goto', url: opened.url }, timeoutMs, stop.signal, commandToken)) : { ok: false, failure: opened.failure }
     }
     if (command.kind === 'setInputFiles' || command.kind === 'setChooserFiles') return this.#giveFiles(command, (resolved) => act(resolved, timeoutMs))
-    if (command.kind !== 'fill') return act(command, timeoutMs)
+    // R7: on a touch screen a click is a tap, decided here from the app's target, and the page sends what it is told. A
+    // click a tap cannot be, of several presses, another button or a delay, is refused by name (lane D3).
+    const untappable = page.runnerLooks === true && touch ? tapRefusal(page.capabilities, command) : undefined
+    if (untappable !== undefined) return { ok: false, failure: untappable }
+    if (command.kind !== 'fill') return act(toldInput(page, command, touch), timeoutMs)
     const { locator, value } = command
     // Lane D3: typed key by key at the caret, as pressSequentially types it, a secret through the same checks (C-023).
     const typing = { ...(command.sequentially === true ? { sequentially: true as const } : {}), ...(command.delay === undefined ? {} : { delay: command.delay }) }
@@ -716,9 +728,9 @@ export class RunningTest {
 
   // A driver's answer to an action is one of the closed list of the contract; any other is a fault of the driver, and the
   // test ends as Retest's own failure, never as the app's (src/driver/answers.ts). A look keeps its answer as it is.
-  async #answered(command: PageCommand, page: OwnedPage, signal: AbortSignal, asking: Promise<CommandResult>): Promise<CommandResult> {
+  async #answered(command: PageCommand, page: OwnedPage, signal: AbortSignal, asking: Promise<CommandResult>, lookedFirst = false): Promise<CommandResult> {
     const result = await asking
-    if (isLook(command) || answerOf(command, result, { stopped: signal.aborted }).answer !== 'fault') return result
+    if (isLook(command) || answerOf(command, result, { stopped: signal.aborted, lookedFirst }).answer !== 'fault') return result
     return { ok: false, failure: driverFault(describeCommand(command), result, page.capabilities) }
   }
 
@@ -861,8 +873,7 @@ export class RunningTest {
     const { app } = entry.message
     const sessionId = formatSessionId(this.#options.attemptId, app)
     const page = commandPage(entry, result, this.#documents.get(app))
-    const { locator, other, words } = command
-    const request = { ...(locator === undefined ? {} : { locator }), ...(other === undefined ? {} : { other }), ...(words === undefined ? {} : { words }) }
+    const request = layoutRequestOf(command)
     const observationId = this.#observations.serve({ app, sessionId, request, layout: result.observation, ...page })
     return { ...result, observationId, sessionId }
   }
@@ -1486,7 +1497,7 @@ function commandProblem(command: PageCommand): Failure | undefined {
  */
 function secretLocatorProblem(command: PageCommand, redactor: Redactor | undefined): Failure | undefined {
   if (redactor === undefined) return undefined
-  const held = commandLocators(command).flatMap(matchedTexts).find((matched) => redactor.holdsValue(matched.text, matched.exact))
+  const held = commandLocators(command).flatMap(locatorTexts).find((matched) => redactor.holdsValue(matched.text, matched.exact))
   if (held === undefined) return undefined
   const message = `Retest did not send this command to the page: its locator's ${held.named} holds the value of a secret. Find the element by its test id, or by text that holds no secret.`
   return failure('usage', message)
@@ -1503,29 +1514,6 @@ function namedRowProblem(command: PageCommand): Failure | undefined {
   if (!named) return undefined
   const message = "getByRole('row', { name }) finds no row on a web page: the browser's accessibility tree gives a table row no name from its cells, so the lookup would match nothing and a check that the row is hidden would pass while it is on screen. Find the row by its test id, or find the cell by its own text, such as getByText('Grace Hopper') or getByRole('cell', { name: 'Grace Hopper' })."
   return failure('unsupported', message)
-}
-
-type MatchedText = { text: string; exact: boolean; named: 'text' | 'name' | 'pattern' | 'selector' }
-
-// What each step of a locator matches against the page, and how: a text, label or placeholder's text, a role's name,
-// a pattern's source, which may ignore case, and a CSS selector, which matches attributes as written.
-function matchedTexts(locator: LocatorRecipe): MatchedText[] {
-  return locatorSteps(locator).flatMap((step): MatchedText[] => {
-    switch (step.by) {
-      case 'testId':
-        return []
-      case 'css':
-        return [{ text: step.selector, exact: true, named: 'selector' }]
-      case 'role':
-        return step.name === undefined ? [] : [textOf(step.name, step.exact, 'name')]
-      default:
-        return [textOf(step.text, step.exact, 'text')]
-    }
-  })
-}
-
-function textOf(text: TextMatch, exact: boolean | undefined, named: 'text' | 'name'): MatchedText {
-  return typeof text === 'string' ? { text, exact: exact !== false, named } : { text: text.pattern, exact: false, named: 'pattern' }
 }
 
 type ActionDetails = Pick<

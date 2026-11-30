@@ -19,7 +19,7 @@ import { awaitReady, deliver, findOne, sentFailure, settleAfterInput } from './a
 export async function typeSequentially(session: PageSession, command: ResolvedFill, call: Call): Promise<CommandResult> {
   const named = describeLocator(command.locator)
   const action = `type into ${named}`
-  const found = await findOne(session, command.locator, 'type into', call)
+  const found = await findOne(session, command.locator, call)
   if (!found.ok) return found
   const ready = await awaitReady(session, found.locator, action, { enabled: true, editable: false, hit: false, focus: true }, call)
   if (!ready.ok) return ready

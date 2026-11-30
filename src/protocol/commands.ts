@@ -96,7 +96,8 @@ export type PageCommand =
   /** `facts` names what the look reads besides what every look reads, for a check that needs it (`LookFacts`). */
   | { kind: 'observe'; locator: LocatorRecipe; after?: ObserveAfter; check?: true; facts?: LookFacts }
   | { kind: 'observePage'; after?: ObserveAfter; check?: true }
-  | { kind: 'observeLayout'; locator?: LocatorRecipe; other?: LocatorRecipe; words?: true; after?: ObserveAfter; check?: true }
+  /** `every` measures each match of `locator` and of each locator in `also`, as `toBeMisaligned` compares them. */
+  | { kind: 'observeLayout'; locator?: LocatorRecipe; other?: LocatorRecipe; words?: true; every?: true; also?: LocatorRecipe[]; after?: ObserveAfter; check?: true }
   /**
    * Takes a picture of the page's viewport, or of the one element `locator` finds, for `toHaveScreenshot`, and says how
    * it stands against the baseline `name`, counting pixels further apart than `threshold`. `previous` names the look
@@ -284,6 +285,8 @@ export const pageCommandSchema: Schema<PageCommand> = s.discriminatedUnion('kind
     locator: s.optional(locatorRecipeSchema),
     other: s.optional(locatorRecipeSchema),
     words: s.optional(s.literal(true)),
+    every: s.optional(s.literal(true)),
+    also: s.optional(s.array(locatorRecipeSchema)),
     after,
     check: s.optional(s.literal(true)),
   }),
@@ -478,12 +481,16 @@ function describeFillValue(value: FillValue): string {
 
 /**
  * Every locator a command names: the one an action or a look acts on, the other element a layout look measures, the
- * element a drag drops on, and the element of each frame either is inside, before it.
+ * element a drag drops on, and the element of each frame either is inside, before it. A new command that carries a
+ * locator names it here: the runner and the agent session check each locator this lists, its selectors
+ * (`locatorProblem`), its texts against the secrets (`locatorTexts`) and the forms its driver declares
+ * (`locatorFormUndeclared`), and check no other.
  *
  * @example commandLocators({ kind: 'observeLayout', locator: save, other: help }) // [save, help]
  */
 export function commandLocators(command: PageCommand): LocatorRecipe[] {
   const own = 'locator' in command && command.locator !== undefined ? [command.locator] : []
-  const named = command.kind === 'observeLayout' && command.other !== undefined ? [...own, command.other] : command.kind === 'dragTo' ? [...own, command.target] : own
+  const layout = command.kind === 'observeLayout' ? [...(command.other === undefined ? [] : [command.other]), ...(command.also ?? [])] : []
+  const named = command.kind === 'observeLayout' ? [...own, ...layout] : command.kind === 'dragTo' ? [...own, command.target] : own
   return named.flatMap((locator) => [...(locator.frame ?? []), locator])
 }
