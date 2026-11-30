@@ -72,9 +72,15 @@ test('zero assertions: a test that only acts passes with a warning, which fails 
 
   assert.equal(run.exit.code, 0, 'a run with warnings and no failure stays green')
   const acted = onlyTest(run)
-  assert.deepEqual([acted.status, acted.assertionCount, acted.failure?.class, acted.failure?.details], ['passed', 0, 'no_assertions', { rule: 'R2' }])
-  assert.equal(acted.failure?.message, 'Warning: R2 must-check\nThere are no checks in this test.\nAdd an expect() on the page for what the person should see at the end.')
-  assert.equal(onlyEvent(run.events, 'test.finished').failure?.message, acted.failure?.message, 'the event carries the warning the result does')
+  assert.deepEqual([acted.status, acted.assertionCount, acted.failure], ['passed', 0, undefined])
+  assert.deepEqual(acted.warning, {
+    rule: 'R2',
+    reason: 'no_checks',
+    message: 'Warning: R2 must-check\nThere are no checks in this test.\nAdd an expect() on the page for what the person should see at the end.',
+    location: acted.location,
+  })
+  const finished = onlyEvent(run.events, 'test.finished')
+  assert.deepEqual([finished.failure, finished.warning], [undefined, acted.warning], 'the event carries the warning the result does')
   assert.deepEqual(resultOf(run).counts, { passed: 1, failed: 0, error: 0, notRun: 0, inconclusive: 0 })
   assert.equal(resultOf(run).failure, undefined)
   assert.equal(eventsOf(run.events, 'action.completed').length, 3, 'every action still ran')

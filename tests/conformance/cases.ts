@@ -407,7 +407,8 @@ const locators: TestCase[] = inFile('Locators', 'web', 'locators.retest.ts', 'L'
       { kind: 'afterwards', reads: [['last-deleted', 'none']] },
     ],
   },
-  { test: 'a check that needs one element fails as ambiguous on several matches', outcome: fails('toBeChecked', 'ambiguous'), facts: [{ kind: 'deadline', ms: 1500 }] },
+  // C-043: several matches end the check on the look that found them, as Playwright's checks do, not when its time runs out.
+  { test: 'a check that needs one element fails as ambiguous on several matches', outcome: fails('toBeChecked', 'ambiguous'), facts: [{ kind: 'at-once', withinMs: 1000 }] },
   {
     test: 'an action on a locator that matches nothing fails as not found when its time runs out',
     outcome: fails('click', 'not_found'),

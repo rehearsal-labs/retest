@@ -15,6 +15,7 @@ import { dialogTypeSchema, type DialogType } from './dialogs.ts'
 import { dragRecordSchema, type DragRecord } from './drag.ts'
 import { emulationSchema, type Emulation } from './emulation.ts'
 import { evaluationRecordSchema, hostEvaluationRecordSchema, type EvaluationRecord, type HostEvaluationRecord } from './evaluation.ts'
+import { testWarningSchema, type TestWarning } from './warnings.ts'
 import {
   bundleRecordSchema,
   cleanupRecordSchema,
@@ -64,6 +65,7 @@ import {
   type RecordingRecord,
   type RunEvidenceStatus,
 } from './recording.ts'
+import { rawAccessRecordSchema, type RawAccessRecord } from './raw-access.ts'
 import { routeAnswerSummarySchema, type RouteAnswerSummary } from './routes.ts'
 import { s, type Schema } from './schema.ts'
 import { attachmentSchema, screenshotRecordSchema, type Attachment, type ScreenshotRecord } from './screenshot.ts'
@@ -199,8 +201,18 @@ type ActionFields = StepScope & {
   changed?: boolean
   /** The wheel's delta a `scroll` sent, in CSS pixels. */
   scroll?: { x: number; y: number }
-  /** How the input reached the page when it was not real input: a `select` sets the choice from Retest's world. */
+  /**
+   * How the input reached the page when it was not real input: a `fill` of a date, time, range or colour field that the
+   * driver set by script, R7's named exception.
+   */
   input?: 'script'
+  /**
+   * How many input events the guard on input stopped before any listener of the page heard them, as a press another
+   * element took, which was then sent again until it landed (D46, D70). Absent when it stopped none.
+   */
+  stoppedEvents?: number
+  /** A document the input went to had no guard on input in place, as after `document.open()`, so it went unguarded (D28). */
+  unguarded?: true
   /** A `check` or `uncheck` that clicked the control's own label, because the control is hidden. */
   via?: 'label'
   /** A `check` or `uncheck` that tapped, on a page that emulates a touch screen. */
@@ -361,9 +373,13 @@ export type EventBody =
             rootDir: string
             files: string[]
             options: {
-              /** Milestone 1's mode: the base URL and the browser given on the command line. */
+              /**
+               * Milestone 1's mode: the base URL and the browser given on the command line, the Chromium at a path, or
+               * the engine `browser` names: `chromium`, `firefox` or `webkit`.
+               */
               baseUrl?: string
               browserPath?: string
+              browser?: string
               /** A run from a config: its path relative to the root, and the base URLs the command line replaced, by app. */
               config?: string
               baseUrls?: Record<string, string>
@@ -747,6 +763,8 @@ export type EventBody =
             durationMs: number
             assertionCount: number
             failure?: Failure
+            /** Why a test that passed is not accepted as proof, as the result's `warning` says it. Only on a test that passed. */
+            warning?: TestWarning
             cleanupFailures?: Failure[]
             /** What ended the attempt. Absent in runs recorded before endings were. */
             ending?: Ending
@@ -760,6 +778,8 @@ export type EventBody =
             hostChecksNotRun?: { check: HostCheckRecord; app: string }[]
             /** The attempt's evidence, apart from its status. Absent in a run that records nothing, and in runs recorded before it. */
             evidenceStatus?: EvidenceStatus
+            /** Lane D9: the test used raw Playwright access, and this is what it lost. Absent otherwise, and in runs recorded before it. */
+            rawAccess?: RawAccessRecord
           })
         | {
             type: 'run.finished'
@@ -868,6 +888,8 @@ const actionFields = {
   changed: s.optional(s.boolean()),
   scroll: s.optional(s.object({ x: s.number(), y: s.number() })),
   input: s.optional(s.literal('script')),
+  stoppedEvents: s.optional(s.number({ integer: true, min: 1 })),
+  unguarded: s.optional(s.literal(true)),
   via: s.optional(s.literal('label')),
   touch: s.optional(s.literal(true)),
   direction: s.optional(s.enum(['up', 'down', 'left', 'right'])),
@@ -963,6 +985,7 @@ export const retestEventSchema: Schema<RetestEvent> = s.discriminatedUnion('type
     options: s.object({
       baseUrl: s.optional(s.string()),
       browserPath: s.optional(s.string()),
+      browser: s.optional(s.string()),
       config: s.optional(s.string()),
       baseUrls: s.optional(s.record(s.string())),
       timeouts: timeoutsSchema,
@@ -1270,11 +1293,13 @@ export const retestEventSchema: Schema<RetestEvent> = s.discriminatedUnion('type
     durationMs: duration,
     assertionCount: count,
     failure: s.optional(failureSchema),
+    warning: s.optional(testWarningSchema),
     cleanupFailures: s.optional(s.array(failureSchema)),
     ending: s.optional(endingSchema),
     bundle: s.optional(bundleRecordSchema),
     hostChecksNotRun: s.optional(s.array(s.object({ check: hostCheckRecordSchema, app: s.string() }))),
     evidenceStatus: s.optional(evidenceStatusSchema),
+    rawAccess: s.optional(rawAccessRecordSchema),
   }),
   s.object({
     ...envelope,

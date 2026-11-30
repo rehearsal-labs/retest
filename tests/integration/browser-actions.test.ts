@@ -349,6 +349,14 @@ test('fill stops the typing when the focus moves after Retest focused the field,
     await t.test(value === '' ? 'the empty value' : value, async (each) => {
       const failure = failureOf(await fill(page, 'field', value))
       assert.equal(failure.class, 'not_actionable')
+      if (drivenByPlaywright()) {
+        // On the Playwright driver the field is found without the focus just before the text would go, so nothing is
+        // typed and no event is stopped: the failure names where the focus went.
+        assert.equal(failure.message, `Could not fill getByTestId('field'): the keyboard focus moved to another element, <input data-testid="other">, before Retest typed. Retest typed nothing.`)
+        assert.deepEqual(failure.details, { check: 'focused', focus: '<input data-testid="other">' })
+        assert.equal((await observe(page, 'values')).text, 'Old|Other')
+        return
+      }
       assert.equal(
         failure.message,
         `Could not fill getByTestId('field'): the keyboard focus moved to another element, <input data-testid="other">, before Retest typed. Retest stopped the typing before the page received it.`,
@@ -728,10 +736,13 @@ test('a key is not pressed on an element that is hidden, disabled or cannot take
     ['plain', 'focused', 'it did not keep the keyboard focus'],
   ] as const
   for (const [testId, check, reason] of cases) {
+    // Lane C2: on the Playwright driver the runner judges what R7 asks of a key's element before the driver is asked,
+    // in the same words, and names the rule; keeping the focus is the driver's guard's, at the moment of input.
+    const rule = drivenByPlaywright() && check !== 'focused' ? { rule: 'R7' } : {}
     assert.deepEqual(failureOf(await press(page, testId, 'Enter', 300)), {
       class: 'not_actionable',
       message: `Could not press Enter on getByTestId('${testId}') within 300 ms: ${reason}.`,
-      details: { check, covering: null, waitedMs: 300 },
+      details: { check, covering: null, waitedMs: 300, ...rule },
     })
   }
 })

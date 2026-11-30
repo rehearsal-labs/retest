@@ -2,6 +2,7 @@ import type { InputAction } from '../../src/driver/playwright/input-state.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { lastFailedCheck, mobileWheel } from '../../src/driver/playwright/actions-failures.ts'
+import { playwrightCapabilities } from '../../src/driver/playwright/capabilities.ts'
 import { callLog, inputAfterFailure, readInputState } from '../../src/driver/playwright/input-state.ts'
 
 // How far an action's input got, read from the call log Playwright 1.65.1 attaches to its errors, by the rule probe A2
@@ -78,6 +79,16 @@ test('press and setInputFiles may have acted once they found their element, and 
   assert.equal(inputAfterFailure(playwrightError('locator.setInputFiles: Timeout 1500ms exceeded.', resolved, 'TimeoutError'), 'setInputFiles'), 'unknown')
 })
 
+test('a log line the rule does not know, as a later release would word one, reads unknown, never not sent (review of phase B, finding 6)', () => {
+  const reworded = [...resolved, '  - attempting tap action', '    - dispatching tap action']
+  assert.equal(readInputState('tap', playwrightError('locator.tap: Timeout 1500ms exceeded.', reworded, 'TimeoutError')).state, 'unknown')
+  assert.equal(readInputState('click', playwrightError('locator.click: Target crashed ', [...resolved, '  - clicking at the element'])).state, 'unknown')
+  assert.equal(readInputState('setInputFiles', playwrightError('locator.setInputFiles: Timeout 1500ms exceeded.', ["  - waiting for locator('#file')", '    - found <input id="file" type="file">'], 'TimeoutError')).state, 'unknown')
+  assert.equal(readInputState('press', playwrightError('locator.press: Timeout 1500ms exceeded.', [...resolved, '  - pressing the key'], 'TimeoutError')).state, 'unknown')
+  // The lines Playwright logs before any input still read not sent.
+  assert.equal(readInputState('tap', playwrightError('locator.tap: Timeout 1500ms exceeded.', [...resolved, '  - attempting tap action', '    - waiting for element to be visible, enabled and stable', '    - element is not visible', '  - retrying tap action, attempt #2', '    - waiting 20ms'], 'TimeoutError')).state, 'not_sent')
+})
+
 test('a failure with no call log never ran in Playwright, and one of no named action counts as unknown', () => {
   const actions: readonly InputAction[] = ['click', 'dblclick', 'hover', 'tap', 'check', 'dragTo', 'press', 'fill', 'setInputFiles']
   for (const action of actions) assert.equal(inputAfterFailure(new Error('locator.click: Target closed'), action), 'not_sent', action)
@@ -104,9 +115,13 @@ test('each check Playwright names in its log is the check Retest names, the last
   assert.equal(lastFailedCheck(['attempting click action', 'performing click action']), undefined)
 })
 
-test("Playwright's WebKit refusing the wheel on a page laid out as a phone is refused by name, in the words of release 1.65.1", () => {
-  const refused = mobileWheel('Mouse wheel is not supported in mobile WebKit', "scroll getByTestId('terms')", true)
-  assert.deepEqual(refused?.details, { capability: 'mobileWheel', driver: 'playwright', engine: 'webkit', inputSent: true })
-  assert.equal(refused?.class, 'unsupported')
-  assert.equal(mobileWheel('Target page, context or browser has been closed', "scroll getByTestId('terms')", true), undefined)
+test("Playwright's WebKit refusing the wheel on a page laid out as a phone is the one error for scroll, in the words of release 1.65.1", () => {
+  const webkit = playwrightCapabilities('webkit')
+  assert.deepEqual(mobileWheel('Mouse wheel is not supported in mobile WebKit', "scroll getByTestId('terms')", webkit, true), {
+    class: 'unsupported',
+    message: "Not supported: scroll\nThe Playwright driver on WebKit cannot scroll getByTestId('terms') with the mouse wheel on a page laid out as a phone, which Playwright does not support on WebKit.\nScroll with keys there, give this WebKit target a screen with isMobile false, or run it on Chromium.",
+    // The mouse moved onto the element before the wheel was refused, so the call says it sent input.
+    details: { capability: 'scroll', driver: 'playwright', drives: 'webkit', inputSent: true },
+  })
+  assert.equal(mobileWheel('Target page, context or browser has been closed', "scroll getByTestId('terms')", webkit, true), undefined)
 })

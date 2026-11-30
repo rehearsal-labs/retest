@@ -4,20 +4,46 @@ import type { ElectronPage, Locator, NativeLocator, Page } from '../api/page.ts'
 import type { RetestTypeError } from '../config/register.ts'
 import type { LayoutCheckRecord } from '../protocol/layout-checks.ts'
 import type { ExpectedText, LocatorCheckRecord, PageCheckRecord } from '../protocol/locator-checks.ts'
-import type { ValueCheck } from './value-checks.ts'
+import type { UrlPatternObject } from '../protocol/routes.ts'
+import type { Called, OrderMatcher, ThrownExpectation, ValueCheck } from './value-checks.ts'
 import { locatorTarget, pageTarget } from '../api/app-page.ts'
 import { requireScope } from '../api/context.ts'
+import { RetestError } from '../api/failure.ts'
 import { formatValue } from '../api/format-value.ts'
 import { misuse } from '../api/misuse.ts'
 import { isThenable } from '../api/operation.ts'
+import { urlPatternParts } from '../api/route.ts'
 import { Secret } from '../api/secret.ts'
+import { failure } from '../protocol/failures.ts'
 import { describeLocator, textPatternOf } from '../protocol/locator.ts'
+import { isPlainObject } from '../protocol/schema.ts'
 import { maxTimeout } from '../protocol/timeouts.ts'
 import { askCheck } from './ask-check.ts'
 import { pollValue } from './poll-value.ts'
 import { readScreenshotCall } from './screenshot.ts'
 import { assertValue } from './value.ts'
-import { containCheck, equalCheck, matchCheck, sameCheck } from './value-checks.ts'
+import {
+  closeToCheck,
+  containCheck,
+  containEqualCheck,
+  definedCheck,
+  equalCheck,
+  falsyCheck,
+  instanceCheck,
+  lengthCheck,
+  matchCheck,
+  matchObjectCheck,
+  nanCheck,
+  negatedCheck,
+  nullCheck,
+  orderCheck,
+  propertyCheck,
+  sameCheck,
+  strictEqualCheck,
+  throwCheck,
+  truthyCheck,
+  undefinedCheck,
+} from './value-checks.ts'
 
 // The type checker and JavaScript callers get the same sentence for a matcher used on the wrong kind of thing.
 const misplaced = {
@@ -45,23 +71,61 @@ const misplaced = {
   toHaveScreenshot: 'toHaveScreenshot is for locators and pages. Use toEqual on a value.',
   screenshotNot: 'toHaveScreenshot has no .not. Save a baseline of the picture you expect instead.',
   screenshotNative: 'toHaveScreenshot compares web pages. Retest compares no picture of a native app yet.',
-  not: '.not is for locator and page matchers. Write the value matcher that says what you expect.',
   twice: '.not is written once.',
+  webOnly: "This matcher reads a state of a web page's element. A native app's elements have none Retest reads.",
+  toContainClass: 'toContainClass is not in Retest. Check the whole class attribute with toHaveClass(/name/). Raw Playwright access has it.',
+  toHaveJSProperty: "toHaveJSProperty is not in Retest: it reads the page's own objects, which its scripts can set. Raw Playwright access has it.",
+  toHaveRole: 'toHaveRole is not in Retest. Find the element by its role with getByRole(). Raw Playwright access has it.',
+  toHaveAccessibleName: 'toHaveAccessibleName is not in Retest. Find the element by its name with getByRole(role, { name }). Raw Playwright access has it.',
+  toHaveAccessibleDescription: 'toHaveAccessibleDescription is not in Retest. Raw Playwright access has it.',
+  toHaveAccessibleErrorMessage: 'toHaveAccessibleErrorMessage is not in Retest. Raw Playwright access has it.',
+  toHaveValues: 'toHaveValues is not in Retest. Raw Playwright access has it.',
+  toMatchAriaSnapshot: 'toMatchAriaSnapshot is not in Retest. Raw Playwright access has it.',
 } as const
 
 type Misplaced = typeof misplaced
 
 /**
- * A matcher's own options: `timeout`, in milliseconds, shortens the assertion budget for that call and never
- * lengthens it.
+ * A matcher's own options: `timeout`, in milliseconds, sets that check's time, shorter or longer than the assertion
+ * budget, never more than the test has left (C-169).
  */
 export type AssertionOptions = { readonly timeout?: number | undefined }
+
+/** Why an option of Playwright's that Retest leaves out fails the type check, and what to do instead. */
+type NotInRetest<Option extends string> = RetestTypeError<`${Option} is not in Retest. Raw Playwright access has it.`>
+
+/**
+ * A text matcher's options: `ignoreCase: true` compares in any case, and `false` takes the `i` flag off a `RegExp`.
+ * Text is read from the element's text nodes, so Playwright's `useInnerText` is not taken.
+ */
+export type TextAssertionOptions = AssertionOptions & { readonly ignoreCase?: boolean | undefined; readonly useInnerText?: NotInRetest<'useInnerText'> }
+
+/** `toBeVisible`'s options: `visible: false` checks the element is hidden, as `toBeHidden()` does. */
+export type VisibleOptions = AssertionOptions & { readonly visible?: boolean | undefined }
+
+/** `toBeChecked`'s options: `checked: false` checks the element is unchecked. */
+export type CheckedOptions = AssertionOptions & { readonly checked?: boolean | undefined; readonly indeterminate?: NotInRetest<'toBeChecked({ indeterminate })'> }
+
+/** `toBeEnabled`'s options: `enabled: false` checks the element is disabled. */
+export type EnabledOptions = AssertionOptions & { readonly enabled?: boolean | undefined }
+
+/** `toBeEditable`'s options: `editable: false` checks the element is disabled or read only. */
+export type EditableOptions = AssertionOptions & { readonly editable?: boolean | undefined }
+
+/** `toBeAttached`'s options: `attached: false` checks no element matches. */
+export type AttachedOptions = AssertionOptions & { readonly attached?: boolean | undefined }
+
+/** `toBeInViewport`'s options: `ratio`, from 0 to 1, is how much of the element the viewport must show at least. */
+export type ViewportOptions = AssertionOptions & { readonly ratio?: number | undefined }
+
+/** `toHaveCSS`'s options. Playwright's `pseudo` is not taken. */
+export type CSSOptions = AssertionOptions & { readonly pseudo?: NotInRetest<'toHaveCSS(…, { pseudo })'> }
 
 /**
  * `toHaveScreenshot`'s options. `threshold` is the colour distance, from 0 to 1, above which a pixel counts as
  * different: 0.2 when left out. `maxDiffPixels` is how many pixels may differ, and `maxDiffPixelRatio` what part of
- * them, from 0 to 1; with both, each must hold, and with neither, no pixel may differ. `timeout` shortens the assertion
- * budget for the call, in milliseconds, and never lengthens it.
+ * them, from 0 to 1; with both, each must hold, and with neither, no pixel may differ. `timeout` sets the check's time,
+ * in milliseconds, shorter or longer than the assertion budget, never more than the test has left.
  */
 export type ScreenshotOptions = {
   readonly threshold?: number | undefined
@@ -70,34 +134,38 @@ export type ScreenshotOptions = {
   readonly timeout?: number | undefined
 }
 
-/** A locator's matchers, as they are and after `.not`. Each looks at the page again until it passes or time runs out. */
+/**
+ * A locator's matchers, as they are and after `.not`. Each looks at the page again until it passes or time runs out. A
+ * matcher about one element fails at once as ambiguous when several match.
+ */
 export interface LocatorMatchers {
   /**
-   * Waits until exactly one element matches and it is visible. Negated, it passes once that one element is hidden,
-   * or nothing matches.
+   * Waits until exactly one element matches and it is visible. Negated, or with `visible: false`, it passes once that
+   * one element is hidden, or nothing matches.
    *
    * @example await expect(page.getByTestId('saved-task')).toBeVisible()
    */
-  toBeVisible(options?: AssertionOptions): Promise<void>
+  toBeVisible(options?: VisibleOptions): Promise<void>
   /**
-   * Waits until no element matches, or none that matches is visible. Negated, it passes once a match is visible.
+   * Waits until no element matches, or the one that matches is hidden. Several matches fail at once as ambiguous.
+   * Negated, it passes once the one match is visible.
    *
    * @example await expect(page.getByRole('dialog')).toBeHidden()
    */
   toBeHidden(options?: AssertionOptions): Promise<void>
   /**
    * Waits until exactly one element matches, it is a checkbox, a radio button or has a checkable role, and it is
-   * checked. Negated, it passes once that element is unchecked.
+   * checked. Negated, or with `checked: false`, it passes once that element is unchecked.
    *
    * @example await expect(page.getByLabel('I agree')).toBeChecked()
    */
-  toBeChecked(options?: AssertionOptions): Promise<void>
+  toBeChecked(options?: CheckedOptions): Promise<void>
   /**
-   * Waits until exactly one element matches and it is enabled.
+   * Waits until exactly one element matches and it is enabled. With `enabled: false`, until it is disabled.
    *
    * @example await expect(page.getByRole('button', { name: 'Save' })).toBeEnabled()
    */
-  toBeEnabled(options?: AssertionOptions): Promise<void>
+  toBeEnabled(options?: EnabledOptions): Promise<void>
   /**
    * Waits until exactly one element matches and it is disabled: a native control that is disabled, on its own or in
    * a disabled fieldset, or one whose nearest `aria-disabled`, on it or an ancestor, is true.
@@ -107,20 +175,31 @@ export interface LocatorMatchers {
   toBeDisabled(options?: AssertionOptions): Promise<void>
   /**
    * Waits until exactly one element matches and its whole text equals `expected`, or matches a `RegExp`, or, given a
-   * list, until the matches have exactly those texts in order. Both ends are trimmed and each run of spaces or line
-   * breaks reads as one space; nothing else is loosened.
+   * list, until the matches have exactly those texts in order. A string is compared with zero-width spaces and soft
+   * hyphens dropped, both ends trimmed and each run of spaces or line breaks read as one space; case counts. A `RegExp`
+   * meets the text as the page has it.
    *
    * @example
    * await expect(page.getByTestId('saved-task')).toHaveText('Release checklist')
    * await expect(page.getByRole('listitem')).toHaveText(['One', /^Two/])
    */
-  toHaveText(expected: string | RegExp | readonly (string | RegExp)[], options?: AssertionOptions): Promise<void>
+  toHaveText(expected: string | RegExp | readonly (string | RegExp)[], options?: TextAssertionOptions): Promise<void>
   /**
-   * Waits until exactly one element matches and its text holds `expected`, case-sensitive, or matches a `RegExp`.
+   * Waits until exactly one element matches and its text holds `expected`, case-sensitive unless `ignoreCase`, or
+   * matches a `RegExp`; or, given a list, until each text is held by a match, in order, each in a later match than the
+   * one before, as Playwright's does.
    *
-   * @example await expect(page.getByRole('status')).toContainText('saved')
+   * @example
+   * await expect(page.getByRole('status')).toContainText('saved')
+   * await expect(page.getByRole('listitem')).toContainText(['Milk', 'Bread'])
    */
-  toContainText(expected: string | RegExp, options?: AssertionOptions): Promise<void>
+  toContainText(expected: string | RegExp | readonly (string | RegExp)[], options?: TextAssertionOptions): Promise<void>
+  /**
+   * Waits until exactly one element matches. With `attached: false`, until nothing matches.
+   *
+   * @example await expect(page.getByRole('dialog')).toBeAttached({ attached: false })
+   */
+  toBeAttached(options?: AttachedOptions): Promise<void>
   /**
    * Waits until exactly `count` elements match, visible or not.
    *
@@ -137,6 +216,79 @@ export interface LocatorMatchers {
   readonly toEqual: RetestTypeError<Misplaced['toEqual']>
   readonly toContain: RetestTypeError<Misplaced['toContain']>
   readonly toMatch: RetestTypeError<Misplaced['toMatch']>
+}
+
+/**
+ * Matchers of a web page's element, as they are and after `.not`, each reading a state Playwright's checks read, in a
+ * place the page's own scripts cannot reach. They run on the Playwright driver.
+ */
+export interface WebLocatorMatchers {
+  /**
+   * Waits until exactly one element matches and it takes typing: not disabled, and not read only. With
+   * `editable: false`, until it is disabled or read only. An element that is neither a field nor editable content
+   * passes neither way.
+   *
+   * @example await expect(page.getByLabel('Title')).toBeEditable()
+   */
+  toBeEditable(options?: EditableOptions): Promise<void>
+  /**
+   * Waits until exactly one element matches and it is empty: a field with no value, or an element with no text.
+   *
+   * @example await expect(page.getByRole('list')).toBeEmpty()
+   */
+  toBeEmpty(options?: AssertionOptions): Promise<void>
+  /**
+   * Waits until exactly one element matches and it holds the focus.
+   *
+   * @example await expect(page.getByLabel('Search')).toBeFocused()
+   */
+  toBeFocused(options?: AssertionOptions): Promise<void>
+  /**
+   * Waits until exactly one element matches and the viewport shows some of it, or at least `ratio` of it. Negated, it
+   * passes once none of it shows, or nothing matches.
+   *
+   * @example await expect(page.getByRole('button', { name: 'Load more' })).toBeInViewport({ ratio: 0.5 })
+   */
+  toBeInViewport(options?: ViewportOptions): Promise<void>
+  /**
+   * Waits until exactly one element matches and it has the attribute `name`, or the attribute's whole value is
+   * `value`, exactly unless `ignoreCase`, or matches a `RegExp`. Negated with a value, it passes on an element that
+   * lacks the attribute. A password field's `value` attribute is never read.
+   *
+   * @example
+   * await expect(page.getByRole('link', { name: 'Docs' })).toHaveAttribute('href', '/docs')
+   * await expect(page.getByLabel('Email')).toHaveAttribute('required')
+   */
+  toHaveAttribute(name: string, options?: AssertionOptions): Promise<void>
+  toHaveAttribute(name: string, value: string | RegExp, options?: TextAssertionOptions): Promise<void>
+  /**
+   * Waits until exactly one element matches and its whole class attribute is exactly `expected`, or matches a
+   * `RegExp`; or, given a list, until the matches have exactly those class attributes, in order.
+   *
+   * @example await expect(page.getByRole('tab', { name: 'Open' })).toHaveClass(/selected/)
+   */
+  toHaveClass(expected: string | RegExp | readonly (string | RegExp)[], options?: AssertionOptions): Promise<void>
+  /**
+   * Waits until exactly one element matches and the computed value of its CSS property `name` is exactly `value`, or
+   * matches a `RegExp`.
+   *
+   * @example await expect(page.getByRole('alert')).toHaveCSS('color', 'rgb(185, 28, 28)')
+   */
+  toHaveCSS(name: string, value: string | RegExp, options?: CSSOptions): Promise<void>
+  /**
+   * Waits until exactly one element matches and its id is exactly `id`, or matches a `RegExp`.
+   *
+   * @example await expect(page.getByRole('dialog')).toHaveId('settings')
+   */
+  toHaveId(id: string | RegExp, options?: AssertionOptions): Promise<void>
+  readonly toContainClass: RetestTypeError<Misplaced['toContainClass']>
+  readonly toHaveJSProperty: RetestTypeError<Misplaced['toHaveJSProperty']>
+  readonly toHaveRole: RetestTypeError<Misplaced['toHaveRole']>
+  readonly toHaveAccessibleName: RetestTypeError<Misplaced['toHaveAccessibleName']>
+  readonly toHaveAccessibleDescription: RetestTypeError<Misplaced['toHaveAccessibleDescription']>
+  readonly toHaveAccessibleErrorMessage: RetestTypeError<Misplaced['toHaveAccessibleErrorMessage']>
+  readonly toHaveValues: RetestTypeError<Misplaced['toHaveValues']>
+  readonly toMatchAriaSnapshot: RetestTypeError<Misplaced['toMatchAriaSnapshot']>
 }
 
 /**
@@ -171,7 +323,7 @@ export interface LayoutMatchers {
 }
 
 /** Matchers for a locator. They look at the page again until they pass or time runs out, so await them. */
-export interface LocatorAssertions extends LocatorMatchers, LayoutMatchers {
+export interface LocatorAssertions extends LocatorMatchers, WebLocatorMatchers, LayoutMatchers {
   /**
    * The same matchers, each passing only on a look that shows the opposite. A missing element passes only
    * `.not.toBeVisible()`, `.not.toHaveCount()` and `.not.toHaveText([...])`.
@@ -190,8 +342,11 @@ export interface LocatorAssertions extends LocatorMatchers, LayoutMatchers {
   toHaveScreenshot(name: string, options?: ScreenshotOptions): Promise<void>
 }
 
+/** The matchers of a web page's element, refused on a native app's locator. */
+type NativeRefusals = { readonly [Matcher in keyof WebLocatorMatchers]: RetestTypeError<Misplaced['webOnly']> }
+
 /** A locator's matchers after `.not`. */
-export interface NativeLocatorAssertions extends LocatorMatchers {
+export interface NativeLocatorAssertions extends LocatorMatchers, NativeRefusals {
   toBeSelected(options?: AssertionOptions): Promise<void>
   readonly toOverlap: RetestTypeError<Misplaced['layout']>
   readonly toOverflowViewport: RetestTypeError<Misplaced['layout']>
@@ -199,7 +354,7 @@ export interface NativeLocatorAssertions extends LocatorMatchers {
   readonly not: NativeNegatedLocatorAssertions
   readonly toHaveScreenshot: RetestTypeError<Misplaced['screenshotNative']>
 }
-export interface NativeNegatedLocatorAssertions extends LocatorMatchers {
+export interface NativeNegatedLocatorAssertions extends LocatorMatchers, NativeRefusals {
   toBeSelected(options?: AssertionOptions): Promise<void>
   readonly toOverlap: RetestTypeError<Misplaced['layout']>
   readonly toOverflowViewport: RetestTypeError<Misplaced['layout']>
@@ -208,7 +363,7 @@ export interface NativeNegatedLocatorAssertions extends LocatorMatchers {
   readonly toHaveScreenshot: RetestTypeError<Misplaced['screenshotNative']>
 }
 
-export interface NegatedLocatorAssertions extends LocatorMatchers, LayoutMatchers {
+export interface NegatedLocatorAssertions extends LocatorMatchers, WebLocatorMatchers, LayoutMatchers {
   readonly not: RetestTypeError<Misplaced['twice']>
   readonly toHaveScreenshot: RetestTypeError<Misplaced['screenshotNot']>
 }
@@ -216,15 +371,19 @@ export interface NegatedLocatorAssertions extends LocatorMatchers, LayoutMatcher
 /** A page's matchers, as they are and after `.not`. Each looks at the page again until it passes or time runs out. */
 export interface PageMatchers {
   /**
-   * Waits until the page's whole address, query and fragment included, equals `url`, or matches a `RegExp` anywhere.
-   * A relative URL resolves against the app's base URL.
+   * Waits until the page's whole address, query and fragment included, equals `url`, in any case with `ignoreCase`,
+   * or matches a `RegExp` anywhere, or a `URLPattern`. A relative URL resolves against the app's base URL. A function
+   * is not taken: only Retest's own process judges the page (R6).
    *
-   * @example await expect(page).toHaveURL('/tasks?filter=open')
+   * @example
+   * await expect(page).toHaveURL('/tasks?filter=open')
+   * await expect(page).toHaveURL(new URLPattern({ pathname: '/tasks/:id' }))
    */
-  toHaveURL(url: string | RegExp, options?: AssertionOptions): Promise<void>
+  toHaveURL(url: string | RegExp, options?: TextAssertionOptions): Promise<void>
+  toHaveURL(url: UrlPatternObject, options?: AssertionOptions): Promise<void>
   /**
-   * Waits until the page's title equals `title`, or matches a `RegExp`, with both ends trimmed and each run of spaces
-   * read as one.
+   * Waits until the page's title equals `title`, compared as `toHaveText` compares a string, or matches a `RegExp`
+   * anywhere in the title as the page has it.
    *
    * @example await expect(page).toHaveTitle('Tasks')
    */
@@ -281,25 +440,137 @@ export interface ValueMatchers<Actual, Result> {
    */
   toEqual(expected: NoInfer<Actual>): Result
   /**
-   * Checks that a string holds the text, case-sensitive, or that an array holds the item, by SameValueZero.
+   * Checks that a string holds the text, case-sensitive, or that an array, a set or another iterable holds the item,
+   * by SameValueZero.
    *
    * @example expect(tags).toContain('smoke')
    */
   readonly toContain: [Actual] extends [string]
     ? (text: string) => Result
-    : [Actual] extends [readonly (infer Item)[]]
+    : [Actual] extends [Iterable<infer Item>]
       ? (item: Item) => Result
-      : RetestTypeError<'toContain looks in a string or an array.'>
+      : RetestTypeError<'toContain looks in a string, an array or another iterable.'>
   /**
-   * Checks that the text matches the pattern anywhere, with the pattern's own flags.
+   * Checks that the text matches the pattern anywhere, with the pattern's own flags, or holds a string, case-sensitive.
    *
    * @example expect(message).toMatch(/saved/i)
    */
-  readonly toMatch: [Actual] extends [string] ? (pattern: RegExp) => Result : RetestTypeError<'toMatch is for strings.'>
+  readonly toMatch: [Actual] extends [string] ? (pattern: RegExp | string) => Result : RetestTypeError<'toMatch is for strings.'>
+}
+
+/** `toThrow` as it is called: with nothing, part of the message, a `RegExp`, an error or an error class. */
+type ThrowCall = (expected?: string | RegExp | Error | (abstract new (...args: never[]) => unknown)) => void
+
+/**
+ * A function `toThrow` may call: one that returns a promise is refused, since it ends later (R2). One that only throws
+ * returns never, and one typed any may return anything; both are taken.
+ */
+type Thrower<Actual> = [Actual] extends [(...args: never[]) => infer Returned]
+  ? IsAny<Returned> extends true
+    ? ThrowCall
+    : [Returned] extends [never]
+      ? ThrowCall
+      : [Returned] extends [PromiseLike<unknown>]
+        ? RetestTypeError<'toThrow calls the function at once, and this one returns a promise. Await the call inside a try block instead.'>
+        : ThrowCall
+  : RetestTypeError<'toThrow calls a function. Pass the function itself, such as () => parse(text).'>
+
+/** A matcher that compares numbers, refused on anything else. */
+type NumberMatcher<Actual, Name extends string> = [Actual] extends [number | bigint] ? (bound: number | bigint) => void : RetestTypeError<`${Name} compares numbers.`>
+
+/**
+ * The rest of Playwright Test's value matchers, which `expect` checks at once (C-050). A value check is the test's
+ * own: it never counts as a check of the page.
+ */
+export interface MoreValueMatchers<Actual> {
+  /**
+   * Checks that the value equals `expected` deeply and strictly, as Playwright Test's: the same constructor, own keys
+   * set to undefined included, the same holes in arrays.
+   *
+   * @example expect(new Task('Release')).toStrictEqual(new Task('Release'))
+   */
+  toStrictEqual(expected: NoInfer<Actual>): void
+  /**
+   * Checks that an array or another iterable holds an item equal to `item`, as `toEqual` compares.
+   *
+   * @example expect(tasks).toContainEqual({ title: 'Release', done: false })
+   */
+  readonly toContainEqual: [Actual] extends [Iterable<infer Item>] ? (item: Item) => void : RetestTypeError<'toContainEqual looks in an array or another iterable.'>
+  /**
+   * Checks that the object holds every key of `expected`, each with a value that matches in turn.
+   *
+   * @example expect(task).toMatchObject({ title: 'Release' })
+   */
+  readonly toMatchObject: [Actual] extends [object] ? (expected: object) => void : RetestTypeError<'toMatchObject is for objects and arrays.'>
+  /**
+   * Checks the value's `length`.
+   *
+   * @example expect(tags).toHaveLength(2)
+   */
+  readonly toHaveLength: [Actual] extends [{ readonly length: number }] ? (length: number) => void : RetestTypeError<'toHaveLength reads a length, such as a string\'s or an array\'s.'>
+  /**
+   * Checks that the value has a property at `path`, own or inherited, equal to `value` when given.
+   *
+   * @example expect(task).toHaveProperty('owner.name', 'Ada')
+   */
+  toHaveProperty(path: string | readonly (string | number)[], value?: unknown): void
+  /** Checks that the value is true in a condition. */
+  toBeTruthy(): void
+  /** Checks that the value is false in a condition: false, 0, -0, 0n, '', null, undefined or NaN. */
+  toBeFalsy(): void
+  /** Checks that the value is null. */
+  toBeNull(): void
+  /** Checks that the value is undefined. */
+  toBeUndefined(): void
+  /** Checks that the value is anything but undefined. */
+  toBeDefined(): void
+  /** Checks that the value is NaN. */
+  toBeNaN(): void
+  /** Checks that a number is greater than `bound`. */
+  readonly toBeGreaterThan: NumberMatcher<Actual, 'toBeGreaterThan'>
+  /** Checks that a number is greater than or equal to `bound`. */
+  readonly toBeGreaterThanOrEqual: NumberMatcher<Actual, 'toBeGreaterThanOrEqual'>
+  /** Checks that a number is less than `bound`. */
+  readonly toBeLessThan: NumberMatcher<Actual, 'toBeLessThan'>
+  /** Checks that a number is less than or equal to `bound`. */
+  readonly toBeLessThanOrEqual: NumberMatcher<Actual, 'toBeLessThanOrEqual'>
+  /**
+   * Checks that a number is within half a unit of the `digits`th decimal place of `expected`, 2 when left out.
+   *
+   * @example expect(0.1 + 0.2).toBeCloseTo(0.3)
+   */
+  readonly toBeCloseTo: [Actual] extends [number] ? (expected: number, digits?: number) => void : RetestTypeError<'toBeCloseTo compares numbers.'>
+  /** Checks that the value is an instance of `type`, as `instanceof` reads it. */
+  toBeInstanceOf(type: abstract new (...args: never[]) => unknown): void
+  /**
+   * Calls the function once, at once, and checks that it threw: anything, an error whose message holds a string or
+   * matches a `RegExp`, one with an error's message, or an instance of a class.
+   *
+   * @example expect(() => parsePrice('ten')).toThrow(/not a number/)
+   */
+  readonly toThrow: Thrower<Actual>
+  /** The same as `toThrow`. */
+  readonly toThrowError: Thrower<Actual>
+}
+
+/** The matchers of a web page's element, refused on a value. */
+type ValueRefusals = { readonly [Matcher in keyof WebLocatorMatchers]: RetestTypeError<'This matcher is for locators. Use toBe on a value.'> }
+
+/** A value's matchers after `.not`. */
+export interface NegatedValueAssertions<Actual> extends ValueMatchers<Actual, void>, MoreValueMatchers<Actual> {
+  readonly not: RetestTypeError<Misplaced['twice']>
 }
 
 /** Matchers for a value. They check at once. */
-export interface ValueAssertions<Actual> extends ValueMatchers<Actual, void> {
+export interface ValueAssertions<Actual> extends ValueMatchers<Actual, void>, MoreValueMatchers<Actual>, ValueRefusals {
+  /**
+   * The same matchers, each passing only on a value that shows the opposite.
+   *
+   * @example expect(items).not.toContain('Archived')
+   */
+  readonly not: NegatedValueAssertions<Actual>
+  readonly resolves: RetestTypeError<'A value matcher checks a value, never a promise. Await the promise, then check its value.'>
+  readonly rejects: RetestTypeError<'A value matcher checks a value, never a promise. Await the call inside a try block, then check what it threw.'>
   readonly toBeVisible: RetestTypeError<Misplaced['toBeVisible']>
   readonly toBeHidden: RetestTypeError<Misplaced['toBeHidden']>
   readonly toBeChecked: RetestTypeError<Misplaced['toBeChecked']>
@@ -316,7 +587,6 @@ export interface ValueAssertions<Actual> extends ValueMatchers<Actual, void> {
   readonly toHaveClippedText: RetestTypeError<Misplaced['toHaveClippedText']>
   readonly toScrollHorizontally: RetestTypeError<Misplaced['toScrollHorizontally']>
   readonly toHaveScreenshot: RetestTypeError<Misplaced['toHaveScreenshot']>
-  readonly not: RetestTypeError<Misplaced['not']>
 }
 
 /** Matchers for `expect.poll`. Each calls the function again until its value passes, so await them. */
@@ -436,50 +706,162 @@ class LocatorExpectation {
   }
 
   toBeVisible(options?: unknown): Promise<void> {
-    return this.#assert({ matcher: 'toBeVisible' }, options)
+    const { timeoutMs, values } = this.#read('toBeVisible', options, { visible: 'boolean' })
+    return this.#assert(values['visible'] === false ? { matcher: 'toBeVisible', visible: false } : { matcher: 'toBeVisible' }, timeoutMs)
   }
 
   toBeHidden(options?: unknown): Promise<void> {
-    return this.#assert({ matcher: 'toBeHidden' }, options)
+    return this.#assert({ matcher: 'toBeHidden' }, this.#read('toBeHidden', options).timeoutMs)
   }
 
-  toBeSelected(options?: unknown): Promise<void> { return this.#assert({ matcher: 'toBeSelected' }, options) }
+  toBeSelected(options?: unknown): Promise<void> {
+    return this.#assert({ matcher: 'toBeSelected' }, this.#read('toBeSelected', options).timeoutMs)
+  }
 
   toBeChecked(options?: unknown): Promise<void> {
-    return this.#assert({ matcher: 'toBeChecked' }, options)
+    const { timeoutMs, values } = this.#read('toBeChecked', options, { checked: 'boolean' })
+    return this.#assert(values['checked'] === false ? { matcher: 'toBeChecked', checked: false } : { matcher: 'toBeChecked' }, timeoutMs)
   }
 
   toBeEnabled(options?: unknown): Promise<void> {
-    return this.#assert({ matcher: 'toBeEnabled' }, options)
+    const { timeoutMs, values } = this.#read('toBeEnabled', options, { enabled: 'boolean' })
+    return this.#assert(values['enabled'] === false ? { matcher: 'toBeEnabled', enabled: false } : { matcher: 'toBeEnabled' }, timeoutMs)
   }
 
   toBeDisabled(options?: unknown): Promise<void> {
-    return this.#assert({ matcher: 'toBeDisabled' }, options)
+    return this.#assert({ matcher: 'toBeDisabled' }, this.#read('toBeDisabled', options).timeoutMs)
+  }
+
+  toBeEditable(options?: unknown): Promise<void> {
+    const { timeoutMs, values } = this.#read('toBeEditable', options, { editable: 'boolean' })
+    return this.#assert(values['editable'] === false ? { matcher: 'toBeEditable', editable: false } : { matcher: 'toBeEditable' }, timeoutMs)
+  }
+
+  toBeEmpty(options?: unknown): Promise<void> {
+    return this.#assert({ matcher: 'toBeEmpty' }, this.#read('toBeEmpty', options).timeoutMs)
+  }
+
+  toBeFocused(options?: unknown): Promise<void> {
+    return this.#assert({ matcher: 'toBeFocused' }, this.#read('toBeFocused', options).timeoutMs)
+  }
+
+  toBeAttached(options?: unknown): Promise<void> {
+    const { timeoutMs, values } = this.#read('toBeAttached', options, { attached: 'boolean' })
+    return this.#assert(values['attached'] === false ? { matcher: 'toBeAttached', attached: false } : { matcher: 'toBeAttached' }, timeoutMs)
+  }
+
+  toBeInViewport(options?: unknown): Promise<void> {
+    const { timeoutMs, values } = this.#read('toBeInViewport', options, { ratio: 'ratio' })
+    const ratio = values['ratio']
+    return this.#assert(typeof ratio === 'number' ? { matcher: 'toBeInViewport', ratio } : { matcher: 'toBeInViewport' }, timeoutMs)
   }
 
   toHaveText(expected: unknown, options?: unknown): Promise<void> {
-    if (typeof expected === 'string') return this.#assert({ matcher: 'toHaveText', text: expected }, options)
-    if (expected instanceof RegExp) return this.#assert({ matcher: 'toHaveText', pattern: textPatternOf(expected) }, options)
+    const { timeoutMs, values } = this.#read('toHaveText', options, { ignoreCase: 'boolean' })
+    const inCase = caseOption(values)
+    if (typeof expected === 'string') return this.#assert({ matcher: 'toHaveText', text: expected, ...inCase }, timeoutMs)
+    if (expected instanceof RegExp) return this.#assert({ matcher: 'toHaveText', pattern: textPatternOf(expected), ...inCase }, timeoutMs)
     // A copy, so the list the event sends is the one the assertion compared, whatever the test does to its own.
-    if (isTextList(expected)) return this.#assert({ matcher: 'toHaveText', texts: expected.map(expectedText) }, options)
+    if (isTextList(expected)) return this.#assert({ matcher: 'toHaveText', texts: expected.map(expectedText), ...inCase }, timeoutMs)
     throw misuse(`toHaveText() takes the expected text as a string or a RegExp, or a list of them, received ${formatValue(expected)}.`, this.#scope.run)
   }
 
   toContainText(expected: unknown, options?: unknown): Promise<void> {
-    if (typeof expected === 'string') return this.#assert({ matcher: 'toContainText', text: expected }, options)
-    if (expected instanceof RegExp) return this.#assert({ matcher: 'toContainText', pattern: textPatternOf(expected) }, options)
-    throw misuse(`toContainText() takes the text to look for as a string or a RegExp, received ${formatValue(expected)}.`, this.#scope.run)
+    const { timeoutMs, values } = this.#read('toContainText', options, { ignoreCase: 'boolean' })
+    const inCase = caseOption(values)
+    if (typeof expected === 'string') return this.#assert({ matcher: 'toContainText', text: expected, ...inCase }, timeoutMs)
+    if (expected instanceof RegExp) return this.#assert({ matcher: 'toContainText', pattern: textPatternOf(expected), ...inCase }, timeoutMs)
+    if (isTextList(expected)) return this.#assert({ matcher: 'toContainText', texts: expected.map(expectedText), ...inCase }, timeoutMs)
+    throw misuse(`toContainText() takes the text to look for as a string or a RegExp, or a list of them, received ${formatValue(expected)}.`, this.#scope.run)
   }
 
   toHaveCount(count: unknown, options?: unknown): Promise<void> {
-    if (typeof count === 'number' && Number.isSafeInteger(count) && count >= 0) return this.#assert({ matcher: 'toHaveCount', count }, options)
+    if (typeof count === 'number' && Number.isSafeInteger(count) && count >= 0) return this.#assert({ matcher: 'toHaveCount', count }, this.#read('toHaveCount', options).timeoutMs)
     throw misuse(`toHaveCount() takes a whole number of elements, received ${formatValue(count)}.`, this.#scope.run)
   }
 
   toHaveValue(value: unknown, options?: unknown): Promise<void> {
-    if (typeof value === 'string') return this.#assert({ matcher: 'toHaveValue', value }, options)
-    if (value instanceof RegExp) return this.#assert({ matcher: 'toHaveValue', pattern: textPatternOf(value) }, options)
+    const { timeoutMs } = this.#read('toHaveValue', options)
+    if (typeof value === 'string') return this.#assert({ matcher: 'toHaveValue', value }, timeoutMs)
+    if (value instanceof RegExp) return this.#assert({ matcher: 'toHaveValue', pattern: textPatternOf(value) }, timeoutMs)
     throw misuse(`toHaveValue() takes the expected value as a string or a RegExp, received ${formatValue(value)}.`, this.#scope.run)
+  }
+
+  // As Playwright's: an object where the value would be, and no options after it, is the options.
+  toHaveAttribute(name: unknown, value?: unknown, options?: unknown): Promise<void> {
+    const { run } = this.#scope
+    if (typeof name !== 'string' || name === '') throw misuse(`toHaveAttribute() takes the attribute's name, such as 'href', received ${formatValue(name)}.`, run)
+    if (options === undefined && isPlainObject(value)) return this.#assert({ matcher: 'toHaveAttribute', name }, this.#read('toHaveAttribute', value).timeoutMs)
+    if (value === undefined) return this.#assert({ matcher: 'toHaveAttribute', name }, this.#read('toHaveAttribute', options).timeoutMs)
+    const { timeoutMs, values } = this.#read('toHaveAttribute', options, { ignoreCase: 'boolean' })
+    const inCase = caseOption(values)
+    if (typeof value === 'string') return this.#assert({ matcher: 'toHaveAttribute', name, value, ...inCase }, timeoutMs)
+    if (value instanceof RegExp) return this.#assert({ matcher: 'toHaveAttribute', name, pattern: textPatternOf(value), ...inCase }, timeoutMs)
+    throw misuse(`toHaveAttribute() takes the attribute's value as a string or a RegExp, received ${formatValue(value)}.`, run)
+  }
+
+  toHaveClass(expected: unknown, options?: unknown): Promise<void> {
+    const { timeoutMs } = this.#read('toHaveClass', options)
+    if (typeof expected === 'string') return this.#assert({ matcher: 'toHaveClass', value: expected }, timeoutMs)
+    if (expected instanceof RegExp) return this.#assert({ matcher: 'toHaveClass', pattern: textPatternOf(expected) }, timeoutMs)
+    if (isTextList(expected)) return this.#assert({ matcher: 'toHaveClass', texts: expected.map(expectedText) }, timeoutMs)
+    throw misuse(`toHaveClass() takes the class attribute as a string or a RegExp, or a list of them, received ${formatValue(expected)}.`, this.#scope.run)
+  }
+
+  toHaveCSS(name: unknown, value: unknown, options?: unknown): Promise<void> {
+    const { run } = this.#scope
+    if (typeof name !== 'string' || name === '') throw misuse(`toHaveCSS() takes the CSS property's name, such as 'color', received ${formatValue(name)}.`, run)
+    const { timeoutMs } = this.#read('toHaveCSS', options)
+    if (typeof value === 'string') return this.#assert({ matcher: 'toHaveCSS', name, value }, timeoutMs)
+    if (value instanceof RegExp) return this.#assert({ matcher: 'toHaveCSS', name, pattern: textPatternOf(value) }, timeoutMs)
+    throw misuse(`toHaveCSS() takes the property's value as a string or a RegExp, received ${formatValue(value)}.`, run)
+  }
+
+  toHaveId(id: unknown, options?: unknown): Promise<void> {
+    const { timeoutMs } = this.#read('toHaveId', options)
+    if (typeof id === 'string') return this.#assert({ matcher: 'toHaveId', value: id }, timeoutMs)
+    if (id instanceof RegExp) return this.#assert({ matcher: 'toHaveId', pattern: textPatternOf(id) }, timeoutMs)
+    throw misuse(`toHaveId() takes the id as a string or a RegExp, received ${formatValue(id)}.`, this.#scope.run)
+  }
+
+  // It takes Playwright's arguments, so the Playwright dialect hands them on and the refusal reads the same.
+  toContainClass(_expected?: unknown, _options?: unknown): never {
+    throw notInRetest('toContainClass', misplaced.toContainClass, this.#scope)
+  }
+
+  // It takes Playwright's arguments, so the Playwright dialect hands them on and the refusal reads the same.
+  toHaveJSProperty(_name?: unknown, _value?: unknown, _options?: unknown): never {
+    throw notInRetest('toHaveJSProperty', misplaced.toHaveJSProperty, this.#scope)
+  }
+
+  // It takes Playwright's arguments, so the Playwright dialect hands them on and the refusal reads the same.
+  toHaveRole(_role?: unknown, _options?: unknown): never {
+    throw notInRetest('toHaveRole', misplaced.toHaveRole, this.#scope)
+  }
+
+  // It takes Playwright's arguments, so the Playwright dialect hands them on and the refusal reads the same.
+  toHaveAccessibleName(_name?: unknown, _options?: unknown): never {
+    throw notInRetest('toHaveAccessibleName', misplaced.toHaveAccessibleName, this.#scope)
+  }
+
+  // It takes Playwright's arguments, so the Playwright dialect hands them on and the refusal reads the same.
+  toHaveAccessibleDescription(_description?: unknown, _options?: unknown): never {
+    throw notInRetest('toHaveAccessibleDescription', misplaced.toHaveAccessibleDescription, this.#scope)
+  }
+
+  // It takes Playwright's arguments, so the Playwright dialect hands them on and the refusal reads the same.
+  toHaveAccessibleErrorMessage(_message?: unknown, _options?: unknown): never {
+    throw notInRetest('toHaveAccessibleErrorMessage', misplaced.toHaveAccessibleErrorMessage, this.#scope)
+  }
+
+  // It takes Playwright's arguments, so the Playwright dialect hands them on and the refusal reads the same.
+  toHaveValues(_values?: unknown, _options?: unknown): never {
+    throw notInRetest('toHaveValues', misplaced.toHaveValues, this.#scope)
+  }
+
+  // It takes Playwright's arguments, so the Playwright dialect hands them on and the refusal reads the same.
+  toMatchAriaSnapshot(_expected?: unknown, _options?: unknown): never {
+    throw notInRetest('toMatchAriaSnapshot', misplaced.toMatchAriaSnapshot, this.#scope)
   }
 
   toOverlap(other: unknown, options?: unknown): Promise<void> {
@@ -531,13 +913,17 @@ class LocatorExpectation {
     throw misuse(misplaced.toMatch, this.#scope.run)
   }
 
-  #assert(matched: LocatorCheckRecord, options: unknown): Promise<void> {
+  #read(matcher: string, options: unknown, allowed: Readonly<Record<string, OptionKind>> = {}): MatcherOptions {
+    if (this.#target.run !== this.#scope.run) throw misuse('This locator belongs to another test. Find it again with its page.', this.#scope.run)
+    return readMatcherOptions(matcher, options, this.#scope, allowed)
+  }
+
+  #assert(matched: LocatorCheckRecord, timeoutMs: number | undefined): Promise<void> {
     const { run, stepId } = this.#scope
     const { app, recipe } = this.#target
     const { soft, negated } = this.#sense
     const location = run.location()
     if (this.#target.run !== run) throw misuse('This locator belongs to another test. Find it again with its page.', run)
-    const timeoutMs = readAssertionOptions(matched.matcher, options, this.#scope)
     const record: LocatorCheckRecord = negated ? { ...matched, not: true } : matched
     const label = `${soft ? 'expect.soft' : 'expect'}(${describeLocator(recipe)})${negated ? '.not' : ''}.${matched.matcher}()`
     return run.assertion(label, location, () => askCheck({ run, stepId, app, recipe, record, location, soft, timeoutMs }), app)
@@ -573,16 +959,26 @@ class PageExpectation {
   }
 
   toHaveURL(url: unknown, options?: unknown): Promise<void> {
-    if (url instanceof RegExp) return this.#assert({ matcher: 'toHaveURL', pattern: textPatternOf(url) }, options)
-    if (typeof url !== 'string' || url.trim() === '') {
-      throw misuse(`toHaveURL() takes the address as a string, such as '/tasks', or a RegExp, received ${formatValue(url)}.`, this.#scope.run)
+    const { run } = this.#scope
+    // A function in the test would judge the page, which only Retest's own process does (R6).
+    if (typeof url === 'function') {
+      const message = "toHaveURL() takes no function. Only Retest's own process judges the page, on an address it read itself. Pass the address as a string, a RegExp or a URLPattern."
+      throw run.fail({ ...failure('usage', message, run.location()), details: { rule: 'R6' } })
     }
-    return this.#assert({ matcher: 'toHaveURL', url }, options)
+    if (url instanceof URLPattern) return this.#assert({ matcher: 'toHaveURL', urlPattern: urlPatternParts(url) }, readMatcherOptions('toHaveURL', options, this.#scope).timeoutMs)
+    const { timeoutMs, values } = readMatcherOptions('toHaveURL', options, this.#scope, { ignoreCase: 'boolean' })
+    const inCase = caseOption(values)
+    if (url instanceof RegExp) return this.#assert({ matcher: 'toHaveURL', pattern: textPatternOf(url), ...inCase }, timeoutMs)
+    if (typeof url !== 'string' || url.trim() === '') {
+      throw misuse(`toHaveURL() takes the address as a string, such as '/tasks', a RegExp or a URLPattern, received ${formatValue(url)}.`, run)
+    }
+    return this.#assert({ matcher: 'toHaveURL', url, ...inCase }, timeoutMs)
   }
 
   toHaveTitle(title: unknown, options?: unknown): Promise<void> {
-    if (typeof title === 'string') return this.#assert({ matcher: 'toHaveTitle', title }, options)
-    if (title instanceof RegExp) return this.#assert({ matcher: 'toHaveTitle', pattern: textPatternOf(title) }, options)
+    const { timeoutMs } = readMatcherOptions('toHaveTitle', options, this.#scope)
+    if (typeof title === 'string') return this.#assert({ matcher: 'toHaveTitle', title }, timeoutMs)
+    if (title instanceof RegExp) return this.#assert({ matcher: 'toHaveTitle', pattern: textPatternOf(title) }, timeoutMs)
     throw misuse(`toHaveTitle() takes the title as a string or a RegExp, received ${formatValue(title)}.`, this.#scope.run)
   }
 
@@ -619,28 +1015,50 @@ class PageExpectation {
     throw misuse(misplaced.toEqual, this.#scope.run)
   }
 
-  #assert(matched: PageCheckRecord, options: unknown): Promise<void> {
+  #assert(matched: PageCheckRecord, timeoutMs: number | undefined): Promise<void> {
     const { run, stepId } = this.#scope
     const { app } = this.#target
     const { soft, negated } = this.#sense
     const location = run.location()
     if (this.#target.run !== run) throw misuse('This page belongs to another test. Use the page this test was given.', run)
-    const timeoutMs = readAssertionOptions(matched.matcher, options, this.#scope)
     const record: PageCheckRecord = negated ? { ...matched, not: true } : matched
     const label = `${soft ? 'expect.soft' : 'expect'}(page)${negated ? '.not' : ''}.${matched.matcher}()`
     return run.assertion(label, location, () => askCheck({ run, stepId, app, recipe: undefined, record, location, soft, timeoutMs }), app)
   }
 }
 
+// The value matchers `expect.poll` does not take, refused there by name (C-052 stays a gap).
+const pollLeavesOut = [
+  'toStrictEqual', 'toContainEqual', 'toMatchObject', 'toHaveLength', 'toHaveProperty', 'toBeTruthy', 'toBeFalsy', 'toBeNull', 'toBeUndefined',
+  'toBeDefined', 'toBeNaN', 'toBeGreaterThan', 'toBeGreaterThanOrEqual', 'toBeLessThan', 'toBeLessThanOrEqual', 'toBeCloseTo', 'toBeInstanceOf',
+  'toThrow', 'toThrowError',
+] as const
+
 class ValueExpectation {
   readonly #scope: Scope
   readonly #actual: unknown
   readonly #soft: boolean
+  readonly #negated: boolean
 
-  constructor(scope: Scope, actual: unknown, soft: boolean) {
+  constructor(scope: Scope, actual: unknown, soft: boolean, negated = false) {
     this.#scope = scope
     this.#actual = actual
     this.#soft = soft
+    this.#negated = negated
+  }
+
+  get not(): ValueExpectation {
+    if (this.#negated) throw misuse(misplaced.twice, this.#scope.run)
+    return new ValueExpectation(this.#scope, this.#actual, this.#soft, true)
+  }
+
+  // A promise handed to a value matcher would be checked before it settles, or never (R2).
+  get resolves(): never {
+    throw this.#promiseRefused('resolves')
+  }
+
+  get rejects(): never {
+    throw this.#promiseRefused('rejects')
   }
 
   toBe(expected: unknown): void {
@@ -651,21 +1069,99 @@ class ValueExpectation {
     this.#assert(equalCheck(expected))
   }
 
+  toStrictEqual(expected: unknown): void {
+    this.#assert(strictEqualCheck(expected))
+  }
+
   toContain(expected: unknown): void {
-    const actual = this.#actual
-    if (typeof actual === 'string' && typeof expected !== 'string') {
-      throw misuse(`toContain() on a string takes the text to look for, received ${formatValue(expected)}.`, this.#scope.run)
-    }
-    if (typeof actual !== 'string' && !Array.isArray(actual)) {
-      throw misuse(`toContain looks in a string or an array, received ${formatValue(actual)}.`, this.#scope.run)
-    }
     this.#assert(containCheck(expected))
   }
 
+  toContainEqual(expected: unknown): void {
+    this.#assert(containEqualCheck(expected))
+  }
+
   toMatch(pattern: unknown): void {
-    if (typeof this.#actual !== 'string') throw misuse(`toMatch is for strings, received ${formatValue(this.#actual)}.`, this.#scope.run)
-    if (!(pattern instanceof RegExp)) throw misuse(`toMatch() takes a RegExp such as /saved/i, received ${formatValue(pattern)}.`, this.#scope.run)
+    if (!(pattern instanceof RegExp) && typeof pattern !== 'string') throw misuse(`toMatch() takes a RegExp such as /saved/i, or a string, received ${formatValue(pattern)}.`, this.#scope.run)
     this.#assert(matchCheck(pattern))
+  }
+
+  toMatchObject(expected: unknown): void {
+    if (typeof expected !== 'object' || expected === null) throw misuse(`toMatchObject() takes an object or an array to match, received ${formatValue(expected)}.`, this.#scope.run)
+    this.#assert(matchObjectCheck(expected))
+  }
+
+  toHaveLength(length: unknown): void {
+    if (typeof length !== 'number' || !Number.isSafeInteger(length) || length < 0) throw misuse(`toHaveLength() takes a whole number from 0, received ${formatValue(length)}.`, this.#scope.run)
+    this.#assert(lengthCheck(length))
+  }
+
+  toHaveProperty(path: unknown, ...value: unknown[]): void {
+    const { run } = this.#scope
+    const valid = typeof path === 'string' || (Array.isArray(path) && path.every((key) => typeof key === 'string' || typeof key === 'number'))
+    if (!valid) throw misuse(`toHaveProperty() takes a path such as 'address.city' or ['address', 'city'], received ${formatValue(path)}.`, run)
+    if (value.length > 1) throw misuse(`toHaveProperty() takes a path and at most one value, received ${value.length} values.`, run)
+    this.#assert(value.length === 0 ? propertyCheck(path) : propertyCheck(path, value[0]))
+  }
+
+  toBeTruthy(): void {
+    this.#assert(truthyCheck())
+  }
+
+  toBeFalsy(): void {
+    this.#assert(falsyCheck())
+  }
+
+  toBeNull(): void {
+    this.#assert(nullCheck())
+  }
+
+  toBeUndefined(): void {
+    this.#assert(undefinedCheck())
+  }
+
+  toBeDefined(): void {
+    this.#assert(definedCheck())
+  }
+
+  toBeNaN(): void {
+    this.#assert(nanCheck())
+  }
+
+  toBeGreaterThan(bound: unknown): void {
+    this.#order('toBeGreaterThan', bound)
+  }
+
+  toBeGreaterThanOrEqual(bound: unknown): void {
+    this.#order('toBeGreaterThanOrEqual', bound)
+  }
+
+  toBeLessThan(bound: unknown): void {
+    this.#order('toBeLessThan', bound)
+  }
+
+  toBeLessThanOrEqual(bound: unknown): void {
+    this.#order('toBeLessThanOrEqual', bound)
+  }
+
+  toBeCloseTo(expected: unknown, digits?: unknown): void {
+    const { run } = this.#scope
+    if (typeof expected !== 'number') throw misuse(`toBeCloseTo() takes the number to be close to, received ${formatValue(expected)}.`, run)
+    if (digits !== undefined && (typeof digits !== 'number' || !Number.isSafeInteger(digits) || digits < 0)) throw misuse(`toBeCloseTo() takes the decimal places as a whole number from 0, received ${formatValue(digits)}.`, run)
+    this.#assert(closeToCheck(expected, digits ?? 2))
+  }
+
+  toBeInstanceOf(type: unknown): void {
+    if (!isClass(type)) throw misuse(`toBeInstanceOf() takes a class, such as Date or Error, received ${formatValue(type)}.`, this.#scope.run)
+    this.#assert(instanceCheck(type))
+  }
+
+  toThrow(expected?: unknown): void {
+    this.#throws('toThrow', expected)
+  }
+
+  toThrowError(expected?: unknown): void {
+    this.#throws('toThrowError', expected)
   }
 
   toBeVisible(): never {
@@ -676,7 +1172,9 @@ class ValueExpectation {
     throw misuse(misplaced.toBeHidden, this.#scope.run)
   }
 
-  toBeSelected(): never { throw misuse(misplaced.toBeSelected, this.#scope.run) }
+  toBeSelected(): never {
+    throw misuse(misplaced.toBeSelected, this.#scope.run)
+  }
 
   toBeChecked(): never {
     throw misuse(misplaced.toBeChecked, this.#scope.run)
@@ -688,6 +1186,26 @@ class ValueExpectation {
 
   toBeDisabled(): never {
     throw misuse(misplaced.toBeDisabled, this.#scope.run)
+  }
+
+  toBeEditable(): never {
+    throw misuse(forLocators('toBeEditable'), this.#scope.run)
+  }
+
+  toBeEmpty(): never {
+    throw misuse(forLocators('toBeEmpty'), this.#scope.run)
+  }
+
+  toBeFocused(): never {
+    throw misuse(forLocators('toBeFocused'), this.#scope.run)
+  }
+
+  toBeAttached(): never {
+    throw misuse(forLocators('toBeAttached'), this.#scope.run)
+  }
+
+  toBeInViewport(): never {
+    throw misuse(forLocators('toBeInViewport'), this.#scope.run)
   }
 
   toHaveText(): never {
@@ -704,6 +1222,22 @@ class ValueExpectation {
 
   toHaveValue(): never {
     throw misuse(misplaced.toHaveValue, this.#scope.run)
+  }
+
+  toHaveAttribute(): never {
+    throw misuse(forLocators('toHaveAttribute'), this.#scope.run)
+  }
+
+  toHaveClass(): never {
+    throw misuse(forLocators('toHaveClass'), this.#scope.run)
+  }
+
+  toHaveCSS(): never {
+    throw misuse(forLocators('toHaveCSS'), this.#scope.run)
+  }
+
+  toHaveId(): never {
+    throw misuse(forLocators('toHaveId'), this.#scope.run)
   }
 
   toHaveURL(): never {
@@ -734,13 +1268,62 @@ class ValueExpectation {
     throw misuse(misplaced.toHaveScreenshot, this.#scope.run)
   }
 
-  get not(): never {
-    throw misuse(misplaced.not, this.#scope.run)
+  #order(matcher: OrderMatcher, bound: unknown): void {
+    if (typeof bound !== 'number' && typeof bound !== 'bigint') throw misuse(`${matcher}() takes a number or a bigint, received ${formatValue(bound)}.`, this.#scope.run)
+    this.#assert(orderCheck(matcher, bound))
   }
 
-  #assert(check: ValueCheck): void {
-    assertValue({ scope: this.#scope, check, actual: this.#actual, location: this.#scope.run.location(), soft: this.#soft })
+  // The function is called once, now, in the test's own scope. A Retest error from inside it, as an action refused,
+  // stops the test as it would anywhere; a promise it returns cannot be judged now (R2).
+  #throws(matcher: 'toThrow' | 'toThrowError', expected: unknown): void {
+    const { run } = this.#scope
+    if (!isThrownExpectation(expected)) {
+      throw misuse(`${matcher}() takes nothing, part of the message, a RegExp, an error or an error class, received ${formatValue(expected)}.`, run)
+    }
+    const call = this.#actual
+    if (typeof call !== 'function') throw misuse(`${matcher}() calls a function, received ${formatValue(call)}. Pass the function itself, such as () => parse(text).`, run)
+    let called: Called
+    try {
+      const returned: unknown = Reflect.apply(call, undefined, [])
+      if (isThenable(returned)) {
+        // Settled quietly, so its own end is never an unhandled rejection; the test fails here, by name.
+        Promise.resolve(returned).catch(() => undefined)
+        const message = `${matcher}() calls the function at once, and this one returned a promise, which ends later. Await the call inside a try block instead, and check what it threw.`
+        throw run.fail({ ...failure('usage', message, run.location()), details: { rule: 'R2' } })
+      }
+      called = { threw: false }
+    } catch (error) {
+      if (error instanceof RetestError) throw error
+      called = { threw: true, error }
+    }
+    this.#assert(throwCheck(matcher, expected, called), called.threw ? called.error : undefined)
   }
+
+  #promiseRefused(member: 'resolves' | 'rejects'): RetestError {
+    const { run } = this.#scope
+    const message = `expect().${member} is not in Retest: a value matcher checks a value, never a promise (R2). Await the promise first, then check its value, or what the page shows.`
+    return run.fail({ ...failure('usage', message, run.location()), details: { rule: 'R2' } })
+  }
+
+  #assert(check: ValueCheck, shownActual: unknown = this.#actual): void {
+    const refused = check.refusal?.(this.#actual)
+    if (refused !== undefined) throw misuse(refused, this.#scope.run)
+    const judged = this.#negated ? negatedCheck(check) : check
+    assertValue({ scope: this.#scope, check: judged, actual: this.#actual, shownActual, location: this.#scope.run.location(), soft: this.#soft })
+  }
+}
+
+function isClass(value: unknown): value is abstract new (...args: never[]) => unknown {
+  return typeof value === 'function'
+}
+
+// A matcher of a web page's element called on a value, with the sentence the type check gives.
+function forLocators(matcher: string): string {
+  return `${matcher} is for locators. Use toBe on a value.`
+}
+
+function isThrownExpectation(value: unknown): value is ThrownExpectation {
+  return value === undefined || typeof value === 'string' || value instanceof RegExp || value instanceof Error || isClass(value)
 }
 
 type PollSettings = { readonly timeoutMs?: number; readonly intervals?: readonly number[] }
@@ -769,8 +1352,24 @@ class PollExpectation {
   }
 
   toMatch(pattern: unknown): Promise<void> {
-    if (!(pattern instanceof RegExp)) throw misuse(`toMatch() takes a RegExp such as /saved/i, received ${formatValue(pattern)}.`, this.#scope.run)
+    if (!(pattern instanceof RegExp) && typeof pattern !== 'string') throw misuse(`toMatch() takes a RegExp such as /saved/i, or a string, received ${formatValue(pattern)}.`, this.#scope.run)
     return this.#poll(matchCheck(pattern))
+  }
+
+  // `.not` and the value matchers beyond these four stay out of expect.poll (C-052), each refused by name.
+  get not(): never {
+    throw notInRetest('expect.poll().not', 'expect.poll().not is not in Retest, which polls with toBe, toEqual, toContain and toMatch. Raw Playwright access has it.', this.#scope)
+  }
+
+  static {
+    for (const matcher of pollLeavesOut) {
+      Object.defineProperty(PollExpectation.prototype, matcher, {
+        value(this: PollExpectation): never {
+          const message = `expect.poll().${matcher}() is not in Retest, which polls with toBe, toEqual, toContain and toMatch. Raw Playwright access has it.`
+          throw notInRetest(`expect.poll().${matcher}`, message, requireScope('expect.poll()'))
+        },
+      })
+    }
   }
 
   #poll(check: ValueCheck): Promise<void> {
@@ -820,18 +1419,61 @@ function expectedText(item: string | RegExp): ExpectedText {
   return typeof item === 'string' ? item : textPatternOf(item)
 }
 
+/** What a matcher's option is: true or false, or a ratio from 0 to 1. */
+type OptionKind = 'boolean' | 'ratio'
+
+/** A matcher's options as read: its own timeout, and each other option it takes, by name. */
+type MatcherOptions = { readonly timeoutMs: number | undefined; readonly values: Readonly<Record<string, boolean | number>> }
+
+// Options of Playwright's that Retest leaves out on purpose: each is refused by name, with where to find it.
+const optionsNotInRetest: ReadonlySet<string> = new Set(['useInnerText', 'indeterminate', 'pseudo'])
+
 /**
- * Reads a locator or page matcher's options: none, or `{ timeout }` in whole milliseconds. The timeout is returned
- * as given; the poll cuts it to the assertion budget.
+ * Reads a locator or page matcher's options: `{ timeout }` in whole milliseconds, and the options `allowed` names. The
+ * timeout is returned as given; the check holds it to what the test has left. An option Retest leaves out on purpose fails
+ * as `unsupported`, by name; any other unknown one as `usage`.
  */
-function readAssertionOptions(matcher: string, options: unknown, scope: Scope): number | undefined {
-  if (options === undefined) return undefined
+function readMatcherOptions(matcher: string, options: unknown, scope: Scope, allowed: Readonly<Record<string, OptionKind>> = {}): MatcherOptions {
+  if (options === undefined) return { timeoutMs: undefined, values: {} }
+  const names = ['timeout', ...Object.keys(allowed)]
   const shape = `${matcher}() takes options such as { timeout: 2000 }, in milliseconds, received ${formatValue(options)}.`
   if (typeof options !== 'object' || options === null || Array.isArray(options)) throw misuse(shape, scope.run)
   const given = Object.entries(options).filter(([, value]) => value !== undefined)
-  if (given.some(([key]) => key !== 'timeout')) throw misuse(`${shape} Its only option is timeout.`, scope.run)
-  const timeout = 'timeout' in options ? options.timeout : undefined
-  if (timeout === undefined) return undefined
-  if (isWholeMilliseconds(timeout, 1)) return timeout
-  throw misuse(`The timeout option of ${matcher}() must be a whole number of milliseconds from 1 to ${maxTimeout}, received ${formatValue(timeout)}.`, scope.run)
+  const left = given.find(([key]) => optionsNotInRetest.has(key))
+  if (left !== undefined) throw notInRetest(`${matcher}({ ${left[0]} })`, `${matcher}(…, { ${left[0]} }) is not in Retest. Raw Playwright access has it.`, scope)
+  if (given.some(([key]) => !names.includes(key))) {
+    throw misuse(`${shape} ${names.length === 1 ? 'Its only option is timeout.' : `Its options are ${names.slice(0, -1).join(', ')} and ${names.at(-1)}.`}`, scope.run)
+  }
+  const values: Record<string, boolean | number> = {}
+  let timeoutMs: number | undefined
+  for (const [key, value] of given) {
+    if (key === 'timeout') {
+      if (!isWholeMilliseconds(value, 1)) throw misuse(`The timeout option of ${matcher}() must be a whole number of milliseconds from 1 to ${maxTimeout}, received ${formatValue(value)}.`, scope.run)
+      timeoutMs = value
+    } else if (allowed[key] === 'ratio') {
+      if (typeof value !== 'number' || !(value >= 0 && value <= 1)) throw misuse(`The ${key} option of ${matcher}() must be a number from 0 to 1, received ${formatValue(value)}.`, scope.run)
+      values[key] = value
+    } else {
+      if (typeof value !== 'boolean') throw misuse(`The ${key} option of ${matcher}() must be true or false, received ${formatValue(value)}.`, scope.run)
+      values[key] = value
+    }
+  }
+  return { timeoutMs, values }
+}
+
+/** A layout or screenshot matcher's options: `{ timeout }` alone. */
+function readAssertionOptions(matcher: string, options: unknown, scope: Scope): number | undefined {
+  return readMatcherOptions(matcher, options, scope).timeoutMs
+}
+
+// `ignoreCase` as the record carries it, when the test gave it.
+function caseOption(values: Readonly<Record<string, boolean | number>>): { ignoreCase?: boolean } {
+  const ignoreCase = values['ignoreCase']
+  return typeof ignoreCase === 'boolean' ? { ignoreCase } : {}
+}
+
+// A matcher or an option of Playwright's that Retest leaves out on purpose (C-048, C-049): `unsupported`, by name.
+function notInRetest(matcher: string, message: string, scope: Scope): RetestError {
+  const { run } = scope
+  return run.fail({ ...failure('unsupported', message, run.location()), details: { matcher } })
 }

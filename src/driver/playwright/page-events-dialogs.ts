@@ -3,12 +3,14 @@ import type { ClosedDialog, DialogArming, DialogReply, DialogWait, DuringCommand
 import type { DialogType } from '../../protocol/dialogs.ts'
 import type { Failure } from '../../protocol/failures.ts'
 import type { Dialog } from './library.ts'
+import type { RawState } from './raw.ts'
 import { Listeners } from '../../browser/listeners.ts'
 import { Deadline } from '../../protocol/deadline.ts'
 import { isDialogType } from '../../protocol/dialogs.ts'
 import { failureSchema } from '../../protocol/failures.ts'
 import { parse } from '../../protocol/schema.ts'
 import { closedReason, playwrightErrorText } from './errors.ts'
+import { answerWhenLeft } from './raw.ts'
 
 // The JavaScript dialogs of one page on the Playwright driver, on Chromium, Firefox and WebKit alike (R8). Playwright
 // answers a dialog nobody listens for by itself, dismissing it, and lets the action pass; Retest listens from the moment
@@ -37,11 +39,14 @@ export class PageDialogs {
   #opened = 0
   #running = 0
   #lostReason: string | undefined
+  // Lane D9: how the page's browser stands with raw access, when it was launched for one raw test alone.
+  readonly #raw: RawState | undefined
 
-  constructor(onListenerError: (error: unknown) => void) {
+  constructor(onListenerError: (error: unknown) => void, raw?: RawState) {
     this.#unwaited = new Listeners(onListenerError)
     this.#closed = new Listeners(onListenerError)
     this.#kept = new Listeners(onListenerError)
+    this.#raw = raw
   }
 
   /** Hears each `beforeunload` dialog the test dismisses, which keeps the page where it was. Returns a stop. */
@@ -171,6 +176,8 @@ export class PageDialogs {
       waiter.settle({ ok: true, dialog: opened })
       return
     }
+    // Lane D9: while a raw test holds the page and no command of Retest's runs, the dialog may be the test's own to answer.
+    if (this.#raw?.shared === true && this.#running === 0) return this.#leaveToTest(dialog, opened)
     const accept = kind === 'beforeunload'
     const open: Open = { ...opened, dialog, by: 'retest', answering: true }
     this.#open = open
@@ -185,6 +192,30 @@ export class PageDialogs {
       },
     )
     this.#unwaited.emit(unwaited)
+  }
+
+  // Lane D9: a dialog that opened while a raw test held the page and no command of Retest's ran is left to the test's own
+  // listener for a moment. One it answered is noted, never failed: R8 is not enforced for it, and the stamp says so. One
+  // nobody answered is answered by Retest, as Playwright answers one no listener takes, and fails the test as any
+  // dialog nothing waited for does.
+  #leaveToTest(dialog: Dialog, opened: OpenedDialog): void {
+    const raw = this.#raw
+    if (raw === undefined) return
+    const open: Open = { ...opened, dialog, by: 'retest', answering: true }
+    this.#open = open
+    const accept = opened.type === 'beforeunload'
+    raw.note(`The page showed ${article(opened.type)} ${opened.type} dialog while the test held the page through raw Playwright access; Retest leaves it to the test for ${raw.graceMs} ms.`)
+    void answerWhenLeft(dialog, raw.graceMs).then((answered) => {
+      if (answered === 'gone' || answered === 'test') {
+        if (this.#open === open) this.#open = undefined
+        if (answered === 'test') raw.note(`The page showed ${article(opened.type)} ${opened.type} dialog, and the test answered it itself through raw Playwright access.`)
+        return
+      }
+      const unwaited: UnwaitedDialog = { type: opened.type, message: opened.message, answered: accept ? 'accepted' : 'dismissed', during: this.#running > 0 }
+      this.#answeredByRetest.push(unwaited)
+      this.#close(open, accept)
+      this.#unwaited.emit(unwaited)
+    })
   }
 
   /** The page went away: a wait fails with the reason, and no dialog is open any more. */

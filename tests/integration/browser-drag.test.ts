@@ -173,10 +173,11 @@ test('Firefox and WebKit refuse dragTo by name, and send nothing', async (t) => 
         return
       }
       const page = await openPage(t, owned)
+      // Retest's own Firefox and WebKit drivers declare no drag: the one error, naming the capability.
       assert.deepEqual(failureOf(await drag(page, byTestId('card-notes'), byTestId('done-column'), { timeoutMs: 1000 })), {
         class: 'unsupported',
-        message: `dragTo() is not available on ${label} yet. Retest drags on Chrome, Chromium, Edge and Electron.`,
-        details: { inputSent: false },
+        message: `Not supported: dragTo\nRetest's own ${label} driver cannot drag.\nRun this test on Chromium, Chrome or Edge.`,
+        details: { capability: 'dragTo', driver: 'retest', drives: engine, inputSent: false },
       })
     })
   }
@@ -308,7 +309,9 @@ test('a page that stops every dragstart from going further still has its HTML dr
 test('an HTML drag whose time runs out on a busy page is cancelled, so the page takes input again', async (t) => {
   const { page } = await dragPage(t)
   const failure = failureOf(await drag(page, byTestId('busy-card'), byTestId('busy-zone'), { timeoutMs: 700 }))
-  assert.equal(failure.class, 'timeout')
+  // On the Playwright driver a drag cut short between its press and its drop is let go with nothing dropped, and what
+  // the page made of its moves cannot be told (review of phase B, finding 4).
+  assert.equal(failure.class, drivenByPlaywright() ? 'outcome_unknown' : 'timeout')
   assert.equal(failure.details?.['inputSent'], true)
   await observeUntil(page, 'busy-status', (seen) => seen.text === 'ended')
   assertOk(await click(page, 'after'))

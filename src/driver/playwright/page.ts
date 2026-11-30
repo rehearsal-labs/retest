@@ -1,3 +1,4 @@
+import type { DriverDeclaration } from '../capabilities.ts'
 import type { BrowserCommand, DispatchedCommand, ElementIdentity, FilesCapability, KeyedReading, PageNavigation, PageReading, RequestResult, SessionIdentity, SessionOwner, TextQuery, WebSession } from '../../browser/contract.ts'
 import type { DialogArming, DialogReply, UnwaitedDialog } from '../../browser/dialogs.ts'
 import type { PopupArming, PopupWaitOptions } from '../../browser/popups.ts'
@@ -29,7 +30,9 @@ import { dragTo } from './actions-drag.ts'
 import { setInputFiles } from './actions-files.ts'
 import { press, select } from './actions-keys.ts'
 import { scroll } from './actions-scroll.ts'
+import { browsersContextOptions, browsersOpenFailure, setViewportSize } from './browsers-context.ts'
 import { Call } from './call.ts'
+import { playwrightCapabilities } from './capabilities.ts'
 import { frameSource, observeLayout, screenshot, takePicture } from './capture.ts'
 import { connectionEnded, failureFromPlaywright } from './errors.ts'
 import { dispatchPinned } from './finders-identity.ts'
@@ -50,7 +53,9 @@ import { fillSecret, isSecretFill } from './secrets.ts'
 /** How the browser opens a page of this driver: each lane's refusals and context options, and this class. */
 export const pageOpener: PageOpener = {
   refusal: (options, where) => runtimeRefusal(options, where.engine) ?? networkRefusal(options, where),
-  contextOptions: (options) => ({ ...contextOptionsFor(options), ...eventContextOptions(options), ...networkContextOptions(options) }),
+  contextOptions: (options) => ({ ...contextOptionsFor(options), ...eventContextOptions(options), ...networkContextOptions(options), ...browsersContextOptions(options) }),
+  // Lane D5: a context the browser would not open for one of the page's settings says which.
+  openFailure: (error, options, engine) => browsersOpenFailure(error, options.context, engine),
   open: (opened) => new PlaywrightPage(opened),
 }
 
@@ -70,6 +75,8 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
   // Lane B6: the guard on input goes into the page's context before its first command, so it is in every document the
   // page opens, before that document's own scripts (guard.ts).
   readonly #guarded: Promise<void>
+  // Lane C2: the runner looks before every action and holds it to one match (src/runner/before-action.ts).
+  readonly runnerLooks = true as const
   /** Lane D4: a wait set up before its action, as `page.waitForEvent()` sets it up, is armed the moment it arrives (C-032). */
   readonly waitsForEvents = true
 
@@ -104,14 +111,22 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
       openPopup: (popup) => this.popupPage({ ...opened, page: popup }, context),
       // Lane B8: R8's window part asks the kind of target; a browser's page blocks a window no input opened.
       unasked: opened.unaskedWindows ?? browserWindows,
+      // Lane D9: once the browser is shared with a raw test, its dialogs, windows and pickers are the test's to take too.
+      raw: opened.raw,
     })
-    this.#guarded = installGuard(opened.context)
+    // Lane D9: in a browser launched for a raw test, the test's own typing through Playwright reaches its page.
+    this.#guarded = installGuard(opened.context, opened.raw !== undefined)
     this.#guarded.catch(() => undefined)
   }
 
   /** Lane B8: the page a popup of this page becomes. A window of an Electron app makes a window of the same app. */
   popupPage(opened: OpenedPage, context: ContextEvents): WebSession {
     return new PlaywrightPage(opened, context)
+  }
+
+  /** What the Playwright driver declares on this page's engine. */
+  get capabilities(): DriverDeclaration {
+    return playwrightCapabilities(this.#session.engine)
   }
 
   get url(): string | undefined {
@@ -184,6 +199,11 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
 
   captureState(timeoutMs: number): Promise<StorageState> {
     return captureState(this.#session, timeoutMs)
+  }
+
+  /** Lane D5: the viewport's width and height, changed on the open page. */
+  setViewportSize(size: { readonly width: number; readonly height: number }, timeoutMs: number, signal?: AbortSignal): Promise<CommandResult> {
+    return setViewportSize(this.#session, size, timeoutMs, signal)
   }
 
   takePicture(request: PictureRequest, timeoutMs: number, signal?: AbortSignal): Promise<TakenPicture> {

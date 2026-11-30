@@ -308,14 +308,17 @@ test('each failure of a select names the choice it was about', async () => {
 test("a select refused for the toggle it needs is refused at once, in the engine's own words, with no input sent", async () => {
   const intent = { ...intentOf([{ label: 'Olives' }, { value: 'basil' }], true), toggleRefusal }
   const { value: refused, ms } = await timed(failureFor({ status: 'unsupported', reason: 'toggle', element: '<select id="toppings">' }, intent, 5000))
+  // The one error: Firefox's driver declares selectOption and cannot do it for a list that needs a toggle.
   assert.deepEqual(refused, {
     class: 'unsupported',
-    message: `Could not select ['Olives', { value: 'basil' }] in getByLabel('Country'): ${toggleRefusal} Retest sent no input.`,
-    details: { inputSent: false },
+    message: `Not supported: selectOption\nRetest's own Firefox driver cannot select ['Olives', { value: 'basil' }] in getByLabel('Country') with keys: ${toggleRefusal.replace(/\.$/, '')}.\nChoose one option at a time, or run this test on Chromium.`,
+    details: { capability: 'selectOption', driver: 'retest', drives: 'firefox', inputSent: false },
   })
   assert.ok(ms < 1000, 'the refusal fails at once')
   // Firefox refuses a toggling plan before its first key in the same words, so the refusal reads alike wherever it is made.
-  assert.equal(refused.message, `Could not select ${describeChoices(intent)} in ${describeLocator(country)}: ${selectionProblem(toggled('Home', 'Space'))} Retest sent no input.`)
+  const problem = selectionProblem(toggled('Home', 'Space'))
+  assert.ok(problem !== undefined)
+  assert.ok(refused.message.includes(`cannot select ${describeChoices(intent)} in ${describeLocator(country)} with keys: ${problem.replace(/\.$/, '')}.`), refused.message)
 })
 
 const formPage = { href: 'http://app.test/form', title: 'Form' }

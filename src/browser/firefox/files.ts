@@ -15,6 +15,8 @@ import { giveFiles, oneFileOnly, pickerBefore, pickerDuring } from '../file-choo
 import { worldName } from '../isolated-world.ts'
 import { Listeners } from '../listeners.ts'
 import { readBidi } from './bidi-client.ts'
+import { retestFirefoxCapabilities } from '../capabilities.ts'
+import { notSupported } from '../../driver/capabilities.ts'
 
 // File pickers and downloads on a Firefox page, over WebDriver BiDi. Retest's session asks Firefox to dismiss every
 // file picker a page opens (`unhandledPromptBehavior.file`, in `launch.ts`), so no picker is ever shown, and Firefox
@@ -62,7 +64,7 @@ export class FirefoxFileChoosers {
     }
     this.#arm = undefined
     if (sharedId === undefined) {
-      arm.reject(new BrowserError({ class: 'unsupported', message: 'The page opened a file picker that belongs to no <input type="file">, and Retest gives files only to an input.' }))
+      arm.reject(new BrowserError(notSupported(retestFirefoxCapabilities, { capability: 'filePicker', cannot: 'give files to a file picker that belongs to no <input type="file">, since it gives files only to an input', instead: 'Give the files to the file input with setInputFiles().' })))
       return
     }
     this.#count += 1
@@ -134,6 +136,15 @@ export class FirefoxFileChoosers {
     }
     if (!placed) return gone
     return giveFiles({ session, objectId: caught.sharedId, command, deadline, dispatch })
+  }
+
+  /**
+   * How many file pickers the page opened that nobody waited for since an action last took them, each closed
+   * unanswered, and takes them, so the next action does not fail for them too. The runner asks once as a test's body
+   * ends, for pickers opened after its last action (R8, finding 5 of the phase B review).
+   */
+  takeUnexpected(): number {
+    return this.#take()
   }
 
   #take(): number {

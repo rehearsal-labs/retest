@@ -16,6 +16,7 @@ import { shorten } from '../../protocol/text.ts'
 import { awaitReady, deliver, findOne, nextPause, pageFactsNow, readOrNothing, readPageView, sentFailure, settleAfterInput } from './actions.ts'
 import { notReady, stillOpening, unfit } from './actions-failures.ts'
 import { choiceReportPrefix } from './guard.ts'
+import { playwrightCapabilities } from './capabilities.ts'
 
 // Keys and select. A key goes to an element only once it is visible and enabled and has kept the keyboard focus
 // Retest moved to it (R7, C-016): Playwright's own press focuses by script and checks nothing. The key itself goes
@@ -301,10 +302,10 @@ async function awaitPlan(session: PageSession, locator: Locator, choices: readon
         case 'unchanged':
           return { ok: true, ready: undefined }
         case 'unsupported':
-          return { ok: false, failure: unfit(action, 'select', { reason: read.reason, element: read.element }) }
+          return { ok: false, failure: unfit(action, 'select', { reason: read.reason, element: read.element }, playwrightCapabilities(session.engine)) }
         case 'unreachable':
         case 'split':
-          return { ok: false, failure: unfit(action, 'select', { reason: read.status, element: read.element }) }
+          return { ok: false, failure: unfit(action, 'select', { reason: read.status, element: read.element }, playwrightCapabilities(session.engine)) }
         case 'option':
           if (read.problem === 'ambiguous') return { ok: false, failure: ambiguousOption(action, choiceOf(choices, read.choice), read.count) }
           last = read

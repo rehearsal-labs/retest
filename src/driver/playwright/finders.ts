@@ -1,6 +1,7 @@
 import type { BrowserCommand, KeyedRead, KeyedReading } from '../../browser/contract.ts'
 import type { CommandResult, Observation, PageLookPart, PageObservation } from '../../protocol/commands.ts'
 import type { Failure } from '../../protocol/failures.ts'
+import type { LookFacts } from '../../protocol/look-facts.ts'
 import type { LocatorDialect, LocatorRecipe, LocatorStep, TextMatch } from '../../protocol/locator.ts'
 import type { PageFacts } from '../../protocol/page-facts.ts'
 import type { EngineAnswer, EngineRead } from './finders-engine.ts'
@@ -12,6 +13,7 @@ import { originAndPath } from '../../browser/page-url.ts'
 import { observedItemLimit } from '../../protocol/commands.ts'
 import { errorMessage } from '../../protocol/failures.ts'
 import { describeLocator, frameLocator, sameFramePath } from '../../protocol/locator.ts'
+import { noLookFacts } from '../../protocol/look-facts.ts'
 import { titleReadLimit } from '../../protocol/page-facts.ts'
 import { isWebUrl } from '../../protocol/url.ts'
 import { Call } from './call.ts'
@@ -135,7 +137,7 @@ function exactOf(exact: boolean | undefined, dialect: LocatorDialect | undefined
 export type Look = { readonly observation: Observation; readonly page: PageFacts; readonly changes?: number }
 
 /** One recipe a look reads, located. */
-type Read = { readonly located: Extract<Located, { ok: true }>; readonly recipe: LocatorRecipe }
+type Read = { readonly located: Extract<Located, { ok: true }>; readonly recipe: LocatorRecipe; readonly facts?: LookFacts | undefined }
 
 /**
  * What one look at several recipes read: an observation and keys for each, the page, its change count, and for a look
@@ -155,9 +157,9 @@ type Looked = {
  * node refuses the command at once (`dispatchPinned`). A frame's element that matches several elements or holds no
  * frame, and a CSS selector the page cannot read, refuse the command at once, through the error it throws.
  */
-export async function readLook(session: PageSession, located: { readonly locator: Locator; readonly steps: readonly LocatedStep[] }, recipe: LocatorRecipe, call: Call): Promise<{ readonly ok: true; readonly look: Look } | { readonly ok: false; readonly failure: Failure }> {
+export async function readLook(session: PageSession, located: { readonly locator: Locator; readonly steps: readonly LocatedStep[] }, recipe: LocatorRecipe, call: Call, facts?: LookFacts): Promise<{ readonly ok: true; readonly look: Look } | { readonly ok: false; readonly failure: Failure }> {
   const pinned = pinnedKey(recipe)
-  const looked = await lookAt(session, [{ located: { ok: true, ...located }, recipe }], pinned !== undefined, `read ${describeLocator(recipe)}`, call)
+  const looked = await lookAt(session, [{ located: { ok: true, ...located }, recipe, facts }], pinned !== undefined, `read ${describeLocator(recipe)}`, call)
   if (!looked.ok) return looked
   const [read] = looked.value.reads
   if (read === undefined) throw new Error('A look answered no read for its locator')
@@ -231,7 +233,7 @@ async function readOnce(session: PageSession, reads: readonly Read[], framed: bo
     documents = [...path.documents]
   }
   const targets: LookTarget[] = reads.map(({ located }) => ({ kept: located.steps.at(-1)?.kept ?? located.locator, steps: located.steps }))
-  const answer = await lookOnce(scope, targets, { keyed, frameHidden: hidden }, call)
+  const answer = await lookOnce(scope, targets, { keyed, frameHidden: hidden, facts: noLookFacts(first.facts) ? undefined : first.facts }, call)
   const observed: { observation: Observation; keys: readonly string[] }[] = []
   for (const [index, read] of answer.reads.entries()) {
     const target = targets[index]
@@ -245,6 +247,8 @@ async function readOnce(session: PageSession, reads: readonly Read[], framed: bo
 
 function observationOf(read: EngineRead, empty: Pick<Observation, 'emptyStep'>): Observation {
   const { count, items, single } = read
+  // Lane D2: the facts a check asked for, the one match's and each listed match's class attribute.
+  const facts = { ...single?.facts, ...(read.classes === undefined ? {} : { classes: read.classes }) }
   return {
     count,
     visible: single?.visible ?? null,
@@ -255,6 +259,7 @@ function observationOf(read: EngineRead, empty: Pick<Observation, 'emptyStep'>):
     items,
     itemsTruncated: count > observedItemLimit,
     ...empty,
+    ...(Object.keys(facts).length === 0 ? {} : { facts }),
   }
 }
 
@@ -276,7 +281,7 @@ export async function observe(session: PageSession, command: Extract<BrowserComm
   const located = locate(session.page, command.locator)
   if (!located.ok) return located
   const waitedMs = await waitAfter(session, command.after, call)
-  const read = await readLook(session, located, command.locator, call)
+  const read = await readLook(session, located, command.locator, call, command.facts)
   if (!read.ok) return read
   const { observation, page, changes } = read.look
   return { ok: true, kind: 'observe', observation, page, ...(changes === undefined ? {} : { changes }), ...(waitedMs > 0 ? { waitedMs } : {}) }

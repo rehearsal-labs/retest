@@ -2,6 +2,7 @@ import type { AppPage } from './app-page.ts'
 import type { Download, FileChooser } from './page.ts'
 import type { TestRun } from './test-run.ts'
 import { failure } from '../protocol/failures.ts'
+import { rawAccessHas } from '../protocol/raw-access.ts'
 import { isPlainObject } from '../protocol/schema.ts'
 import { listWords } from '../shared/list-words.ts'
 import { readCallOptions } from './call-options.ts'
@@ -26,8 +27,8 @@ export type EventWaitTarget = { readonly run: TestRun; readonly app: string; rea
 
 /**
  * Sets up a wait for the next `event` the app's page opens, before its action, and resolves with it once it opens:
- * a dialog, a popup as a page of its own, a file picker or a download. The wait lasts the action budget, or a shorter
- * `{ timeout }`, from the moment it is set up.
+ * a dialog, a popup as a page of its own, a file picker or a download. The wait lasts its own `{ timeout }`, or the
+ * page's default time, or else the action budget, from the moment it is set up (C-169).
  *
  * @example const dialog = await waitForEvent(target, 'dialog', undefined)
  */
@@ -36,7 +37,7 @@ export function waitForEvent(target: EventWaitTarget, event: unknown, options: u
   const location = run.location()
   const named = waitedEvent(event, run)
   const label = `page.waitForEvent('${named}')`
-  const timeoutMs = readWaitOptions(named, options, run)
+  const timeoutMs = readWaitOptions(named, options, run) ?? run.defaultTime(app, 'action') ?? run.timeouts.action
   switch (named) {
     case 'dialog':
       return run.waitForDialogAhead({ app, label, location, timeoutMs }, (record, acted) => new AppDialog(run, app, record, acted))
@@ -56,21 +57,21 @@ function waitedEvent(event: unknown, run: TestRun): WaitedEvent {
   const listed = listWords(waitedEvents.map((each) => `'${each}'`), 'and')
   if (typeof event !== 'string') throw misuse(`page.waitForEvent() takes the event to wait for, one of ${listed}, received ${formatValue(event)}.`, run)
   throw run.fail({
-    ...failure('unsupported', `page.waitForEvent(${JSON.stringify(event)}) is not in Retest, which waits for ${listed}. The page's other events come with raw Playwright access.`, run.location()),
+    ...failure('unsupported', `page.waitForEvent(${JSON.stringify(event)}) is not in Retest, which waits for ${listed}. ${rawAccessHas("the page's other events")}`, run.location()),
     details: { capability: 'waitForEvent', event },
   })
 }
 
-// The wait's time: the action budget, or a shorter `{ timeout }`. A predicate would let the test's own function choose
-// what counts, which is the runner's to judge (R6), so it is refused by name, as a function or as an option.
-function readWaitOptions(event: WaitedEvent, options: unknown, run: TestRun): number {
+// The wait's own `{ timeout }`, when it gave one. A predicate would let the test's own function choose what counts, which
+// is the runner's to judge (R6), so it is refused by name, as a function or as an option.
+function readWaitOptions(event: WaitedEvent, options: unknown, run: TestRun): number | undefined {
   if (typeof options === 'function' || (isPlainObject(options) && options['predicate'] !== undefined)) {
-    const message = `page.waitForEvent() takes no predicate. Retest hands over the next ${describeEvent(event)} the page opens, and only a check on the page decides the test. Wait for it as it is, then check what the page shows with expect().`
+    const message = `page.waitForEvent() takes no predicate. Retest hands over the next ${describeEvent(event)} the page opens, and only a check on the page decides the test. Wait for it as it is, then check what the page shows with expect(). ${rawAccessHas('a predicate')}`
     throw run.fail({ ...failure('usage', message, run.location()), details: { rule: 'R6' } })
   }
   const read = readCallOptions('waitForEvent', options)
   if (!read.ok) throw misuse(read.problem, run)
-  return Math.min(read.timeoutMs ?? run.timeouts.action, run.timeouts.action)
+  return read.timeoutMs
 }
 
 function describeEvent(event: WaitedEvent): string {

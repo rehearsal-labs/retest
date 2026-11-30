@@ -16,6 +16,8 @@ import { armDocument, describeAction, prepare } from './element-queries.ts'
 import { engineShortOfShadowRoots } from './locate.ts'
 import { originRefusal } from './origin-refusal.ts'
 import { originAndPath } from './page-url.ts'
+import { retestCapabilitiesNamed, retestFirefoxCapabilities } from './capabilities.ts'
+import { notSupported } from '../driver/capabilities.ts'
 
 /**
  * An element, or the document, that passed every check. `point` is where to act, or null for a key, which goes to
@@ -206,12 +208,12 @@ export function invalidSelector({ step, message }: { step: number; message: stri
  */
 export function shadowRefused(host: string, locator: LocatorRecipe, intent: ActionIntent | undefined): Failure {
   const action = intent === undefined ? `read ${describeLocator(locator)}` : describeAction(intent, locator)
-  const engine = engineShortOfShadowRoots() ?? 'this browser'
-  return {
-    class: 'unsupported',
-    message: `Could not ${action}: on ${engine}, Retest finds by role or label outside shadow roots only, and the open shadow root of ${host} could hold a match. Find the element by test id, text or CSS.`,
+  return notSupported(retestCapabilitiesNamed(engineShortOfShadowRoots()), {
+    capability: 'shadowRoots',
+    cannot: `${action}, since it finds by role or label outside shadow roots only, and the open shadow root of ${host} could hold a match`,
+    instead: 'Find the element by test id, text or CSS.',
     details: { host },
-  }
+  })
 }
 
 function unreachable(element: string, locator: LocatorRecipe, intent: ActionIntent): Failure {
@@ -290,7 +292,8 @@ function unsupported(readiness: Extract<Readiness, { status: 'unsupported' }>, l
     case 'toggle': {
       // Only an intent that carries the engine's reason asks the page to refuse a toggle.
       if (intent.action !== 'select' || intent.toggleRefusal === undefined) throw new Error("Retest's page script refused a toggle its engine sends")
-      return { class: 'unsupported', message: `Could not ${action}: ${intent.toggleRefusal} Retest sent no input.`, details: { inputSent: false } }
+      // Only Firefox's driver carries a toggle's refusal.
+      return notSupported(retestFirefoxCapabilities, { capability: 'selectOption', cannot: `${action} with keys: ${intent.toggleRefusal.replace(/\.$/, '')}`, instead: 'Choose one option at a time, or run this test on Chromium.' })
     }
   }
 }

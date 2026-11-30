@@ -8,6 +8,7 @@ import { inboxAnswerSchema, inboxRequestSchema, type InboxAnswer, type InboxRequ
 import { checkRecordSchema, type CheckRecord } from './locator-checks.ts'
 import { locatorRecipeSchema, type LocatorRecipe } from './locator.ts'
 import { popupAnswerSchema, popupRequestSchema, type PopupAnswer, type PopupRequest } from './popups.ts'
+import { rawAnswerSchema, type RawAnswer } from './raw-access.ts'
 import { routeReplySchema, routeRequestSchema, type RouteReply, type RouteRequest } from './routes.ts'
 import { s, type Schema } from './schema.ts'
 import { timeoutsSchema, type Timeouts } from './timeouts.ts'
@@ -41,6 +42,8 @@ export type RegisteredTest = {
   skip?: true
   only?: true
   locks?: string[]
+  /** Lane D9: the test asked for raw Playwright access with `{ raw: true }`. */
+  raw?: true
 }
 
 /**
@@ -65,13 +68,15 @@ export type ParentMessage =
   | { type: 'popup-result'; id: number; answer: PopupAnswer }
   | { type: 'files-result'; id: number; answer: FilesAnswer }
   | { type: 'route-result'; id: number; answer: RouteReply }
+  | { type: 'raw-result'; id: number; answer: RawAnswer }
   | { type: 'abort'; reason: string }
   | { type: 'close' }
 
 /**
  * A message from the child to the parent. A command names the app whose page takes it, and carries the step
- * the test code was in when it sent it. `callTimeoutMs` is the time an action gave itself with `{ timeout }`, which
- * the parent cuts to its own budget for the action. `process-error` is an error thrown while no test was running,
+ * the test code was in when it sent it. `callTimeoutMs` is the time an action gave itself with `{ timeout }`, or its
+ * page's default time, which the parent gives it in place of its own budget for the action, cut to what the test has
+ * left (C-169). `process-error` is an error thrown while no test was running,
  * sent just before the process ends. `finished` answers the parent's `close`: everything the process had queued has
  * run, and it is about to exit with code 0. `modules` on `collected` and `test-finished` names every project module the
  * process has loaded so far, by its path from the root; the parent reads and hashes each file itself.
@@ -122,6 +127,11 @@ export type ChildMessage =
    * holds the change, so the next command to the page meets it, or once `timeoutMs` runs out.
    */
   | { type: 'route'; testId: string; attemptId: string; id: number; app: string; request: RouteRequest; timeoutMs: number; location?: SourceLocation; stepId?: string }
+  /**
+   * Lane D9: `page.raw()`, in a test with raw Playwright access. The parent shares the browser it launched for the test
+   * alone, and answers with where the test's process connects to it, or why it refused, within `timeoutMs`.
+   */
+  | { type: 'raw'; testId: string; attemptId: string; id: number; app: string; timeoutMs: number; location?: SourceLocation; stepId?: string }
   | {
       type: 'test-finished'
       testId: string
@@ -151,6 +161,7 @@ const registeredTestSchema: Schema<RegisteredTest> = s.object({
   skip: s.optional(s.literal(true)),
   only: s.optional(s.literal(true)),
   locks: names,
+  raw: s.optional(s.literal(true)),
 })
 
 export const parentMessageSchema: Schema<ParentMessage> = s.discriminatedUnion('type', [
@@ -171,6 +182,7 @@ export const parentMessageSchema: Schema<ParentMessage> = s.discriminatedUnion('
   s.object({ type: s.literal('popup-result'), id: count, answer: popupAnswerSchema }),
   s.object({ type: s.literal('files-result'), id: count, answer: filesAnswerSchema }),
   s.object({ type: s.literal('route-result'), id: count, answer: routeReplySchema }),
+  s.object({ type: s.literal('raw-result'), id: count, answer: rawAnswerSchema }),
   s.object({ type: s.literal('abort'), reason: s.string() }),
   s.object({ type: s.literal('close') }),
 ])
@@ -254,6 +266,16 @@ export const childMessageSchema: Schema<ChildMessage> = s.discriminatedUnion('ty
     id: count,
     app: s.string(),
     request: routeRequestSchema,
+    timeoutMs: s.number({ integer: true, min: 1 }),
+    location: s.optional(sourceLocationSchema),
+    stepId: s.optional(s.string()),
+  }),
+  s.object({
+    type: s.literal('raw'),
+    testId: s.string(),
+    attemptId: s.string(),
+    id: count,
+    app: s.string(),
     timeoutMs: s.number({ integer: true, min: 1 }),
     location: s.optional(sourceLocationSchema),
     stepId: s.optional(s.string()),

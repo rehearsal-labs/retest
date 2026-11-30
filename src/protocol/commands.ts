@@ -3,6 +3,7 @@ import { failureSchema, type Failure } from './failures.ts'
 import { describeInputFiles, fileRecordSchema, inputFileRecordSchema, type FileRecord, type InputFileRecord } from './files.ts'
 import { describeInboxReference, inboxCodeRefSchema, inboxLinkRefSchema, type InboxCodeRef, type InboxLinkRef } from './inbox.ts'
 import { layoutLookSchema, type LayoutLook } from './layout.ts'
+import { lookFactsSchema, observedFactsSchema, type LookFacts, type ObservedFacts } from './look-facts.ts'
 import { describeLocator, emptyStepSchema, locatorRecipeSchema, stringLiteral, type EmptyStep, type LocatorRecipe } from './locator.ts'
 import { describeOptionChoice, describeOptionChoices, optionChoiceRecordSchema, type OptionChoiceRecord } from './option-choices.ts'
 import { pageFactsSchema, type PageFacts } from './page-facts.ts'
@@ -65,7 +66,10 @@ export type PageCommand =
   | { kind: 'nativeAlert'; operation: 'accept' | 'dismiss'; button?: string }
   /** Closes a page the app opened, running its `beforeunload` handlers, and waits for it to go. */
   | { kind: 'close' }
-  | { kind: 'observe'; locator: LocatorRecipe; after?: ObserveAfter; check?: true }
+  /** Changes the size of the open page's viewport, in CSS pixels, as Playwright's `page.setViewportSize` does. */
+  | { kind: 'setViewportSize'; width: number; height: number }
+  /** `facts` names what the look reads besides what every look reads, for a check that needs it (`LookFacts`). */
+  | { kind: 'observe'; locator: LocatorRecipe; after?: ObserveAfter; check?: true; facts?: LookFacts }
   | { kind: 'observePage'; after?: ObserveAfter; check?: true }
   | { kind: 'observeLayout'; locator?: LocatorRecipe; other?: LocatorRecipe; words?: true; after?: ObserveAfter; check?: true }
   /**
@@ -108,7 +112,8 @@ export type ObservedItem = { text: string; visible: boolean }
  * button or an element with a checkable role. `enabled` is false for a disabled native control, and for an element
  * whose nearest `aria-disabled`, on it or an ancestor, is true. `items` lists the first `observedItemLimit` matches
  * in document order, and `itemsTruncated` says when more matched than it lists. When nothing matched, `emptyStep`
- * names the first step of the locator that kept nothing.
+ * names the first step of the locator that kept nothing. `facts` holds what a look read for a check that asked for
+ * more (`ObservedFacts`), on a page that reads them; no `observation` event carries it.
  */
 export type Observation = {
   count: number
@@ -121,6 +126,7 @@ export type Observation = {
   items: ObservedItem[]
   itemsTruncated: boolean
   emptyStep?: EmptyStep
+  facts?: ObservedFacts
 }
 
 /** A part of a look at the page: its address or its title. */
@@ -147,7 +153,11 @@ export type PageObservation = { url: string | null; title: string | null; cut?: 
  */
 export type CommandResult =
   | { ok: true; kind: NavigationKind; url: string; page?: PageFacts }
-  | { ok: true; kind: 'fill' | 'click' | 'tap' | 'hover' | 'press' | 'scroll' | 'swipe' | 'nativeKeyboard' | 'nativeAlert'; page?: PageFacts }
+  /**
+   * `input: 'script'` says the driver set a `fill`'s value by script, R7's named exception for a date, time, range or
+   * colour field, which the step's record then says; on any other action the runner refuses it as no real input.
+   */
+  | { ok: true; kind: 'fill' | 'click' | 'tap' | 'hover' | 'press' | 'scroll' | 'swipe' | 'nativeKeyboard' | 'nativeAlert' | 'setViewportSize'; input?: 'script'; page?: PageFacts }
   | { ok: true; kind: 'select'; changed: boolean; page?: PageFacts }
   | { ok: true; kind: 'check' | 'uncheck'; changed: boolean; via?: 'label'; page?: PageFacts }
   /** The page closed, so it names no page. */
@@ -224,7 +234,8 @@ export const pageCommandSchema: Schema<PageCommand> = s.discriminatedUnion('kind
   s.object({ kind: s.literal('nativeKeyboard'), operation: s.enum(['dismiss', 'dismissFirstRunCard', 'wait']) }),
   s.object({ kind: s.literal('nativeAlert'), operation: s.enum(['accept', 'dismiss']), button: s.optional(s.string()) }),
   s.object({ kind: s.literal('close') }),
-  s.object({ kind: s.literal('observe'), locator: locatorRecipeSchema, after, check: s.optional(s.literal(true)) }),
+  s.object({ kind: s.literal('setViewportSize'), width: s.number({ integer: true, min: 1 }), height: s.number({ integer: true, min: 1 }) }),
+  s.object({ kind: s.literal('observe'), locator: locatorRecipeSchema, after, check: s.optional(s.literal(true)), facts: s.optional(lookFactsSchema) }),
   s.object({ kind: s.literal('observePage'), after, check: s.optional(s.literal(true)) }),
   s.object({
     kind: s.literal('observeLayout'),
@@ -265,6 +276,7 @@ export const actionKindSchema: Schema<ActionKind> = s.enum([
   'setInputFiles',
   'setChooserFiles',
   'dragTo',
+  'setViewportSize',
 ])
 
 export const observationSchema: Schema<Observation> = s.object({
@@ -278,6 +290,7 @@ export const observationSchema: Schema<Observation> = s.object({
   items: s.array(s.object({ text: s.string(), visible: s.boolean() })),
   itemsTruncated: s.boolean(),
   emptyStep: s.optional(emptyStepSchema),
+  facts: s.optional(observedFactsSchema),
 })
 
 const pageLookPartSchema: Schema<PageLookPart> = s.enum(['url', 'title'])
@@ -293,7 +306,7 @@ const page = s.optional(pageFactsSchema)
 
 export const commandResultSchema: Schema<CommandResult> = s.union([
   s.object({ ok: s.literal(true), kind: s.enum(['goto', 'reload', 'goBack', 'goForward']), url: s.string(), page }),
-  s.object({ ok: s.literal(true), kind: s.enum(['fill', 'click', 'tap', 'hover', 'press', 'scroll', 'swipe', 'nativeKeyboard', 'nativeAlert']), page }),
+  s.object({ ok: s.literal(true), kind: s.enum(['fill', 'click', 'tap', 'hover', 'press', 'scroll', 'swipe', 'nativeKeyboard', 'nativeAlert', 'setViewportSize']), input: s.optional(s.literal('script')), page }),
   s.object({ ok: s.literal(true), kind: s.literal('select'), changed: s.boolean(), page }),
   s.object({ ok: s.literal(true), kind: s.enum(['check', 'uncheck']), changed: s.boolean(), via: s.optional(s.literal('label')), page }),
   s.object({ ok: s.literal(true), kind: s.literal('close'), page }),
@@ -390,6 +403,8 @@ export function describeCommand(command: PageCommand): string {
       return `page.alert.${command.operation}(${command.button === undefined ? '' : stringLiteral(command.button)})`
     case 'close':
       return 'page.close()'
+    case 'setViewportSize':
+      return `page.setViewportSize({ width: ${command.width}, height: ${command.height} })`
     case 'observe':
       return `a look at ${describeLocator(command.locator)}`
     case 'observePage':

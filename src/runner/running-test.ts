@@ -2,8 +2,9 @@ import type { NativeLook } from '../native/assertions.ts'
 import { textCheckNote, unsupportedCheck } from '../native/assertions.ts'
 import { describeElement } from '../native/locators.ts'
 import { checkRecordProblem, isLayoutCheck, isPageCheck, isScreenshotCheck, locatorCheck } from '../protocol/locator-checks.ts'
+import { lookFactsRefusal } from './check-facts.ts'
 import { NativePageAdapter } from './native-pool.ts'
-import type { OwnedPage, PageNavigation, ResolvedInputFiles } from '../browser/contract.ts'
+import type { BrowserCommand, InputGuardFacts, OwnedPage, PageNavigation, ResolvedInputFiles } from '../browser/contract.ts'
 import type { EvaluationRequests } from '../evaluation/attempt.ts'
 import type { ActionKind, CommandResult, FillValue, PageCommand } from '../protocol/commands.ts'
 import type { ChildEvent, EventBody, EventOrigin } from '../protocol/events.ts'
@@ -13,6 +14,7 @@ import type { LocatorRecipe, TextMatch } from '../protocol/locator.ts'
 import type { InboxCodeRef, InboxLinkRef, InboxRequest } from '../protocol/inbox.ts'
 import type { FilesAnswer } from '../protocol/files.ts'
 import type { CheckAnswer, ChildMessage, ParentMessage } from '../protocol/messages.ts'
+import type { RawAnswer } from '../protocol/raw-access.ts'
 import type { CheckOutcome, LookCommand } from '../assertions/check-loop.ts'
 import type { SecretRef } from '../protocol/secret.ts'
 import type { Timeouts } from '../protocol/timeouts.ts'
@@ -26,6 +28,7 @@ import type { BodyChecks } from './must-check.ts'
 import type { InboxCodeFill, InboxRead, InboxReadBudget, LinkResolution } from './inbox.ts'
 import type { PopupRegistry } from './popups.ts'
 import type { FillResolution, SecretFill } from './secrets.ts'
+import type { AttemptRaw } from './raw-access.ts'
 import type { AttemptFiles } from './files.ts'
 import type { ProcessEvent, TestFileMessage, TestFileProcess } from './test-file-process.ts'
 import { hostTime } from '../api/run-time.ts'
@@ -38,16 +41,19 @@ import { formatSessionId } from '../protocol/evidence.ts'
 import { errorMessage, failure, withAlso, withLocation } from '../protocol/failures.ts'
 import { inputFilesProblem } from '../protocol/files.ts'
 import { withPickerAdvice } from '../browser/file-chooser.ts'
-import { noFramesInApp } from '../browser/frames.ts'
+import { answerOf, driverFault } from '../driver/answers.ts'
+import { commandCapabilities, notSupported, undeclared } from '../driver/capabilities.ts'
 import { parseKey } from '../protocol/keys.ts'
 import { codePlaceholderName, linkName } from '../protocol/inbox.ts'
 import { formatLine } from '../protocol/location.ts'
+import { rawNotDeclared, rawTestSecret } from '../protocol/raw-access.ts'
 import { describeLocator, locatorProblem, locatorSteps } from '../protocol/locator.ts'
 import { observedRecord } from '../protocol/observation-record.ts'
 import { selectCommandProblem } from '../protocol/option-choices.ts'
 import { screenshotRequestProblem } from '../protocol/screenshot.ts'
 import { scrollProblem } from '../protocol/scroll-delta.ts'
 import { describeExit } from '../shared/process-exit.ts'
+import { awaitDocument, inWholeTime, lookBeforeAction } from './before-action.ts'
 import { bounded } from './bounded.ts'
 import { eventWaitRefused } from './event-waits.ts'
 import { cleanedLook, pageFields, ServedObservations } from './observations.ts'
@@ -56,6 +62,7 @@ import { PageNavigations } from './page-navigations.ts'
 import { TestDialogs, withDialogText } from './dialogs.ts'
 import { TestPopups } from './popups.ts'
 import { TestRoutes } from './routes.ts'
+import { askUnasked, unaskedAskMs } from './unasked.ts'
 
 /** How long a stopped test's process has to answer, and a page that lost its browser has to say so. */
 export const abortGraceMs = 1000
@@ -107,6 +114,12 @@ export type RunningTestOptions = {
    * the run folder or the baseline. Without it, every screenshot check is refused.
    */
   screenshots?: ScreenshotAccess
+  /**
+   * Lane D9: the browsers launched for a test with raw Playwright access alone, which `page.raw()` shares with its
+   * process. Present only for such a test, which is then typed no secret, no inbox code and no link that carries a token.
+   * Without it, `page.raw()` is refused by name.
+   */
+  raw?: AttemptRaw
 }
 
 /**
@@ -176,6 +189,7 @@ type Busy = { label: string; location: SourceLocation | undefined }
 type Evaluating = { apps: readonly string[]; location: SourceLocation | undefined }
 type EvaluateMessage = Extract<ChildMessage, { type: 'evaluate' }>
 type InboxReadMessage = Extract<ChildMessage, { type: 'inbox' }>
+type RawMessage = Extract<ChildMessage, { type: 'raw' }>
 type FilesMessage = Extract<ChildMessage, { type: 'files' }>
 /** What a running test needs of its attempt's files. */
 export type FilesAccess = Pick<AttemptFiles, 'stage' | 'chooser' | 'download' | 'saved' | 'close'>
@@ -205,6 +219,8 @@ type InFlight = {
   reported: boolean
   /** Takes the answer to a look the parent sent for its own check, which never goes to the test process. */
   respond: ((result: CommandResult) => void) | undefined
+  /** What the page's guard on input did for the command, as its driver tells it with the answer, for the step's record. */
+  guard: InputGuardFacts | undefined
 }
 
 // What a test file can do about a file picker nobody waited for, which the picker's failure ends with.
@@ -282,6 +298,8 @@ export class RunningTest {
   #looking: CommandMessage | undefined
   /** Where in the test the last command the parent accepted was sent from. */
   #lastLocation: SourceLocation | undefined
+  /** Where in the test the last action the parent accepted was sent from: what a page opened after it is placed at. */
+  #lastAction: SourceLocation | undefined
   /** The look the browser was lost during, or between whose looks it was lost, until its check is recorded. */
   #lostLook: LostLook | undefined
   /** Settles once the check that was looking when the browser was lost has reported, or the test is over. */
@@ -487,6 +505,8 @@ export class RunningTest {
         return this.#filesRequest(message)
       case 'route':
         return this.#routes.receive(message)
+      case 'raw':
+        return this.#rawRequest(message)
       case 'test-finished':
         return this.#childFinished(message)
       default:
@@ -514,11 +534,11 @@ export class RunningTest {
       if (message.command.check === true) this.#looking = message
     } else if (this.#looking?.app === message.app) this.#looking = undefined
     if (message.location !== undefined) this.#lastLocation = message.location
+    if (message.location !== undefined && !isLook(message.command)) this.#lastAction = message.location
     const deadline = this.#deadline
-    // A command's time is the parent's to keep, whatever the test process claims: the run's budget for its kind, cut
-    // by the call's own timeout and by what the test has left, never lengthened by either.
-    const own = message.callTimeoutMs === undefined ? [] : [message.callTimeoutMs]
-    const asked = smallestBudget(message.timeoutMs, this.#budgetOf(message.command), ...own)
+    // A command's time is the parent's to keep, whatever the test process claims: the time the call gave itself, longer
+    // or shorter than the run's budget for its kind (C-169), or else that budget; either is cut to what the test has left.
+    const asked = message.callTimeoutMs ?? smallestBudget(message.timeoutMs, this.#budgetOf(message.command))
     const testBound = deadline !== undefined && deadline.remainingMs <= asked
     const timeoutMs = deadline === undefined ? asked : smallestBudget(asked, deadline.remainingMs)
     this.#stepId = message.stepId
@@ -539,6 +559,7 @@ export class RunningTest {
       answered: false,
       reported: false,
       respond,
+      guard: undefined,
     }
     this.#inFlight.set(message.id, entry)
     void this.#execute(entry, timeoutMs).finally(() => entry.done.resolve())
@@ -588,6 +609,8 @@ export class RunningTest {
     // its own timeout, as its timer stops it, before the page's answer goes anywhere. The two clocks end together, and
     // the page's can answer first; the failure must not depend on which.
     if (entry.testBound && !result.ok && result.failure.class === 'timeout') await this.#testTimeUp()
+    // R7: only a fill may be set by script, and only as its named exception; any other action said so is no real input.
+    result = scriptedOutsideFill(command, result)
     // A picker nobody waited for is answered by what this test file can call.
     result = withPickerAdvice(result, this.#options.playwright === true ? playwrightPickerAdvice : testPickerAdvice)
     // A dialog the page answered while the command ran is named in the failure, its text hidden as page text is.
@@ -627,28 +650,54 @@ export class RunningTest {
   // bundle id, may take it. What the test process's own checks refuse is refused again here, since it may send what
   // those checks never saw. A locator that holds a secret's value never reaches the page, which matches it against
   // its own unredacted text.
-  async #run({ message, page, stop, commandToken }: InFlight, timeoutMs: number): Promise<CommandResult> {
+  async #run(entry: InFlight, budgetMs: number): Promise<CommandResult> {
+    const { message, page, stop, commandToken } = entry
     const { command } = message
-    const problem = this.#popups.refusal(message.app, command) ?? commandProblem(command) ?? secretLocatorProblem(command, this.#options.redactor) ?? (page instanceof NativePageAdapter ? noFramesInApp(commandLocators(command)) : namedRowProblem(command))
+    // A driver whose finder names a table row from its cells, as Playwright's does, takes a row by name (lane B1).
+    const rows = page instanceof NativePageAdapter || page.runnerLooks === true ? undefined : namedRowProblem(command)
+    // A command whose capability the page's driver did not declare never reaches the page (src/driver/capabilities.ts).
+    const problem = this.#popups.refusal(message.app, command) ?? commandProblem(command) ?? undeclared(page.capabilities, commandCapabilities(command)) ?? secretLocatorProblem(command, this.#options.redactor) ?? rows
     if (problem !== undefined) {
       // A look the parent refuses is refused every time, so no check on it can pass: the refusal is the parent's own
       // failure, as an action's is through its event.
       if (isLook(command) && this.#revocation === undefined) this.#observed.push(withLocation(problem, message.location))
       return { ok: false, failure: problem }
     }
-    if (command.kind === 'close') return this.#popups.close(message.app, message.location, () => page.execute(command, timeoutMs, stop.signal, commandToken))
+    // The parent holds every look while the page is on its way to another document (C-054), and looks itself before an
+    // action on a driver that leaves it the look, holding it to one match and to R7 (lane C2, before-action.ts). What is
+    // left of the command's time then goes to the page.
+    const deadline = new Deadline(budgetMs)
+    const held = isLook(command) && (await awaitDocument(page, deadline, stop.signal))
+    const looked = await lookBeforeAction({ page, command, deadline, signal: stop.signal, touch: this.#options.touch?.has(message.app) === true })
+    if (!looked.ok) return { ok: false, failure: looked.failure }
+    // A command the parent did not hold goes with its whole time, as it did before the parent looked first. An action it
+    // looked before goes with what is left, and the page's failure then names the action's whole time (inWholeTime).
+    const timeoutMs = held || looked.looked ? deadline.commandTimeoutMs : budgetMs
+    const answered = (asking: Promise<CommandResult>): Promise<CommandResult> => this.#answered(command, page, stop.signal, asking)
+    const act = async (sent: BrowserCommand, handedMs: number): Promise<CommandResult> => {
+      const raw = await page.execute(sent, handedMs, stop.signal, commandToken)
+      // The guard's facts travel with the answer the page gave, and go on the step's record (D28, D46, D127).
+      entry.guard = page.inputGuardOf?.(raw)
+      const result = await answered(Promise.resolve(raw))
+      return looked.looked ? inWholeTime(result, handedMs, budgetMs) : result
+    }
+    if (command.kind === 'close') return this.#popups.close(message.app, message.location, () => answered(page.execute(command, timeoutMs, stop.signal, commandToken)))
     if (command.kind === 'observeScreenshot') return this.#takePicture(message, command, timeoutMs, stop.signal)
-    if (command.kind === 'swipe' || command.kind === 'nativeKeyboard' || command.kind === 'nativeAlert') return page instanceof NativePageAdapter ? page.execute(command, timeoutMs, stop.signal) : { ok: false, failure: failure('unsupported', `${command.kind} needs a native app session.`) }
+    if (command.kind === 'setViewportSize') return resizeViewport(page, command, { timeoutMs, signal: stop.signal })
+    if (command.kind === 'swipe' || command.kind === 'nativeKeyboard' || command.kind === 'nativeAlert') {
+      // Only a native app's driver declares these, so a page that reaches here is one: the page itself, not the runner's
+      // types, says it takes them.
+      return page instanceof NativePageAdapter ? answered(page.execute(command, timeoutMs, stop.signal)) : { ok: false, failure: notSupported(page.capabilities, { capability: commandCapabilities(command)[0] ?? 'swipe' }) }
+    }
     if (command.kind === 'goto') {
       // A link from an inbox opens only once its origin is one it may open on; the page is given the address alone.
       const opened = typeof command.url === 'string' ? { ok: true as const, url: command.url } : this.#openLink(command.url)
-      return opened.ok ? page.execute({ kind: 'goto', url: opened.url }, timeoutMs, stop.signal, commandToken) : { ok: false, failure: opened.failure }
+      return opened.ok ? answered(page.execute({ kind: 'goto', url: opened.url }, timeoutMs, stop.signal, commandToken)) : { ok: false, failure: opened.failure }
     }
-    if (command.kind === 'setInputFiles' || command.kind === 'setChooserFiles') return this.#giveFiles(command, page, { timeoutMs, signal: stop.signal, commandToken })
-    if (command.kind !== 'fill') return page.execute(command, timeoutMs, stop.signal, commandToken)
+    if (command.kind === 'setInputFiles' || command.kind === 'setChooserFiles') return this.#giveFiles(command, (resolved) => act(resolved, timeoutMs))
+    if (command.kind !== 'fill') return act(command, timeoutMs)
     const { locator, value } = command
-    if (typeof value === 'string') return page.execute({ kind: 'fill', locator, value }, timeoutMs, stop.signal, commandToken)
-    const deadline = new Deadline(timeoutMs)
+    if (typeof value === 'string') return act({ kind: 'fill', locator, value }, timeoutMs)
     // A native app has no address: the bundle id read from its installed app is where the secret would go. A page can be
     // read again, so a fill that finds it on no address yet can wait for its first.
     const destination = page instanceof NativePageAdapter ? { pageUrl: undefined, bundleId: page.bundleId } : { pageUrl: page.url, currentUrl: () => page.url }
@@ -656,9 +705,17 @@ export class RunningTest {
     const resolved = await this.#resolveFill(locator, value, context)
     if (!resolved.ok) return { ok: false, failure: resolved.failure }
     const ended = this.#options.secretEntry?.(message.app, 'secret' in value ? value.secret : codePlaceholderName)
-    const result = await page.execute(resolved.command, deadline.commandTimeoutMs, stop.signal, commandToken)
+    const result = await act(resolved.command, deadline.commandTimeoutMs)
     ended?.(result.ok ? 'sent' : result.failure.details?.['inputSent'] === false ? 'not_sent' : 'unknown')
     return result
+  }
+
+  // A driver's answer to an action is one of the closed list of the contract; any other is a fault of the driver, and the
+  // test ends as Retest's own failure, never as the app's (src/driver/answers.ts). A look keeps its answer as it is.
+  async #answered(command: PageCommand, page: OwnedPage, signal: AbortSignal, asking: Promise<CommandResult>): Promise<CommandResult> {
+    const result = await asking
+    if (isLook(command) || answerOf(command, result, { stopped: signal.aborted }).answer !== 'fault') return result
+    return { ok: false, failure: driverFault(describeCommand(command), result, page.capabilities) }
   }
 
   // A screenshot look's picture stays in this process: the page takes it, it is kept until the look is served, and the
@@ -675,15 +732,19 @@ export class RunningTest {
     return { ok: true, kind: 'observeScreenshot', observation: taken.look, ...(taken.page === undefined ? {} : { page: taken.page }) }
   }
 
-  // A secret is read by the run's secrets, and a code by the run's inboxes; either says why it may not be typed.
+  // A secret is read by the run's secrets, and a code by the run's inboxes; either says why it may not be typed. A test
+  // with raw access is typed neither, before anything is read (lane D9): its process holds the page and can read any field.
   #resolveFill(locator: LocatorRecipe, value: SecretRef | InboxCodeRef, context: SecretFillContext): Promise<FillResolution> {
-    const { fillSecret, inbox } = this.#options
+    const { fillSecret, inbox, raw } = this.#options
+    if (raw !== undefined) return Promise.resolve({ ok: false, failure: rawTestSecret('secret' in value ? `fill() of secret(${JSON.stringify(value.secret)})` : "fill() of an inbox message's code") })
     if ('secret' in value) return fillSecret === undefined ? Promise.resolve(noSecrets(value.secret)) : fillSecret({ kind: 'fill', locator, value }, context)
     return inbox === undefined ? Promise.resolve({ ok: false, failure: noInboxes(value.inbox) }) : inbox.fillCode({ kind: 'fill', locator, value }, context)
   }
 
   #openLink(reference: InboxLinkRef): LinkResolution {
-    const { inbox } = this.#options
+    const { inbox, raw } = this.#options
+    // Lane D9: a link can carry a token in its address, which a test with raw access could read from the page.
+    if (raw !== undefined) return { ok: false, failure: rawTestSecret('goto() of a link from an inbox') }
     return inbox === undefined ? { ok: false, failure: noInboxes(reference.inbox) } : inbox.openLink(reference)
   }
 
@@ -695,10 +756,10 @@ export class RunningTest {
     // A command answered after the parent stopped the test failed because of that stop, which is already observed.
     if (!result.ok && this.#revocation === undefined) this.#observed.push(result.failure)
     const timing = callTimeoutMs === undefined ? {} : { timeoutMs: entry.timeoutMs, callTimeoutMs }
-    this.#writeAction(entry.message, result, page, { durationMs: elapsedMs(entry.startedAt), ...timing })
+    this.#writeAction(entry.message, result, page, { durationMs: elapsedMs(entry.startedAt), ...timing }, entry.guard)
   }
 
-  #writeAction(message: CommandMessage, result: CommandResult, page: PageFields, timing: { durationMs: number; timeoutMs?: number; callTimeoutMs?: number }): void {
+  #writeAction(message: CommandMessage, result: CommandResult, page: PageFields, timing: { durationMs: number; timeoutMs?: number; callTimeoutMs?: number }, guard?: InputGuardFacts): void {
     const { command, location, stepId, app } = message
     if (isLook(command)) return
     const touch = this.#options.touch?.has(app) === true
@@ -715,6 +776,7 @@ export class RunningTest {
       ...(location === undefined ? {} : { location }),
       ...actionDetails(command, result, touch),
       ...(timing.timeoutMs === undefined || timing.callTimeoutMs === undefined ? {} : { timeoutMs: timing.timeoutMs, callTimeoutMs: timing.callTimeoutMs }),
+      ...guardFields(guard),
     }
     this.#options.emit(result.ok ? { type: 'action.completed', ...fields } : { type: 'action.failed', ...fields, failure: result.failure })
   }
@@ -854,6 +916,13 @@ export class RunningTest {
     if (this.#deadline?.reached === true) this.#runOutOfTime()
     const refusal = this.#report === undefined ? this.#revocation : failure('usage', 'No test is running, so Retest checked nothing.')
     if (refusal !== undefined) return this.#answerCheck(id, { ok: false, failure: withLocation(refusal, location) })
+    // Lane D2: a check whose look needs a fact this page does not read is refused by name before any look (C-049).
+    const unread = lookFactsRefusal(check, locator, (this.#options.pages.get(app) ?? this.#popupPages.get(app))?.capabilities)
+    if (unread !== undefined) {
+      const refused = withLocation(unread, location)
+      this.#observed.push(refused)
+      return this.#answerCheck(id, { ok: false, failure: refused })
+    }
     const label = `expect(${locator === undefined ? 'page' : describeLocator(locator)}).${check.matcher}()`
     const running = this.#busyWith(app, true)
     if (running !== undefined) {
@@ -1104,19 +1173,19 @@ export class RunningTest {
   }
 
   // A file input takes paths on this machine: the parent checks each path the test gave, and writes each file given by
-  // content to the run's folder, before the page sees the command. A native app takes no files, and nothing is written.
-  #giveFiles(command: Extract<PageCommand, { kind: 'setInputFiles' | 'setChooserFiles' }>, page: OwnedPage, sending: { timeoutMs: number; signal: AbortSignal; commandToken: number }): Promise<CommandResult> {
+  // content to the run's folder, before `send` hands the command to the page. A native app takes no files, and its
+  // driver declares none, so the parent's gate refuses it before anything is written.
+  #giveFiles(command: Extract<PageCommand, { kind: 'setInputFiles' | 'setChooserFiles' }>, send: (resolved: ResolvedInputFiles) => Promise<CommandResult>): Promise<CommandResult> {
     const method = command.kind === 'setInputFiles' ? 'setInputFiles' : 'setFiles'
     const refused = (problem: Failure): Promise<CommandResult> => Promise.resolve({ ok: false, failure: problem })
     const problem = inputFilesProblem(command.files, method)
     if (problem !== undefined) return refused(problem)
-    if (page instanceof NativePageAdapter) return refused(failure('unsupported', `${method}() gives files to a web page's file input, and a native app has none, so Retest gave none.`))
     const { files } = this.#options
     if (files === undefined) return refused(failure('unsupported', `${method}() needs a run that keeps files, and this one keeps none, so Retest gave none.`))
     const staged = files.stage(command.files, method)
     if (!staged.ok) return refused(staged.failure)
     const resolved: ResolvedInputFiles = { ...command, paths: staged.paths, mimeTypes: staged.mimeTypes }
-    return page.execute(resolved, sending.timeoutMs, sending.signal, sending.commandToken)
+    return send(resolved)
   }
 
   // The parent arms the page and waits itself; the test file's process only names the app or the download, and its own
@@ -1142,8 +1211,9 @@ export class RunningTest {
     const refusal = this.#report === undefined ? this.#revocation : failure('usage', 'No test is running, so Retest waited for nothing.')
     if (refusal !== undefined) return answer({ ok: false, failure: withLocation(refusal, location) })
     // A wait set up before its action is the Playwright driver's; Retest's own drivers refuse it by name (C-032).
-    if (request.kind !== 'saved' && request.waitForEvent === true && this.#options.pages.get(request.app)?.waitsForEvents !== true) {
-      const refused = withLocation(eventWaitRefused(request.kind === 'chooser' ? 'filechooser' : 'download'), location)
+    const waited = request.kind === 'saved' ? undefined : this.#options.pages.get(request.app)
+    if (request.kind !== 'saved' && request.waitForEvent === true && waited !== undefined && waited.waitsForEvents !== true) {
+      const refused = withLocation(eventWaitRefused(request.kind === 'chooser' ? 'filechooser' : 'download', waited.capabilities), location)
       this.#observed.push(refused)
       return answer({ ok: false, failure: refused })
     }
@@ -1171,12 +1241,56 @@ export class RunningTest {
   // anything is decided from the checks the parent wrote, once the parent's own checks after the body are in.
   #childFinished(message: Extract<TestFileMessage, { type: 'test-finished' }>): void {
     if (!this.#isOwn(message)) return this.#violation('finished an inactive test attempt')
+    void this.#endBody(message)
+  }
+
+  // As the body ends, the parent asks each page once what it opened that nobody waited for since the last action, so a
+  // file picker the last action opened late, as on a timer, fails the test (R8); a dialog the page shows meanwhile is
+  // heard as during the body. A test that sent no command, or was stopped, asks nothing.
+  async #endBody(message: Extract<TestFileMessage, { type: 'test-finished' }>): Promise<void> {
+    if (this.#sent.size > 0 && this.#revocation === undefined && this.#report === undefined) {
+      const pages = [...this.#options.pages, ...this.#popupPages]
+      const timeoutMs = Math.max(1, Math.min(unaskedAskMs, this.#deadline?.remainingMs ?? unaskedAskMs))
+      const advice = this.#options.playwright === true ? playwrightPickerAdvice : testPickerAdvice
+      for (const found of await askUnasked(pages, { several: pages.length > 1, location: this.#lastAction, timeoutMs })) {
+        if (this.#revocation === undefined && this.#report === undefined) this.#observed.push({ ...found, message: `${found.message} ${advice}` })
+      }
+    }
     const modules = message.modules === undefined ? {} : { modules: message.modules }
     this.#finish({ ...this.#verdict(message), assertionCount: this.#assertionsSeen, ...modules })
   }
 
   #isOwn(scope: TestScope): boolean {
     return scope.testId === this.#options.testId && scope.attemptId === this.#options.attemptId
+  }
+
+  /** Lane D9: whether the test's process was given its browser to join through raw access, which its result then says. */
+  get rawUsed(): boolean {
+    return this.#options.raw?.used === true
+  }
+
+  // Lane D9: `page.raw()`. Only a test with raw access has a browser of its own to share; the process is answered once
+  // the browser listens for it, or with why it could not, within the test's own time. A refusal or a share that failed
+  // fails the test whatever the process does with it.
+  #rawRequest(message: RawMessage): void {
+    if (!this.#isOwn(message)) return this.#violation('sent page.raw() for an inactive test attempt')
+    if (this.#deadline?.reached === true) this.#runOutOfTime()
+    const { raw, process } = this.#options
+    const refusal = this.#report === undefined ? this.#revocation : failure('usage', 'No test is running, so Retest shared no browser.')
+    if (refusal !== undefined) return process.send({ type: 'raw-result', id: message.id, answer: { ok: false, failure: withLocation(refusal, message.location) } })
+    if (!this.#options.pages.has(message.app)) return this.#violation(`asked for the raw page of the app ${JSON.stringify(message.app)}, which this test does not use`)
+    const answer = (given: RawAnswer): void => {
+      const located: RawAnswer = given.ok ? given : { ok: false, failure: withLocation(given.failure, message.location) }
+      if (!located.ok && this.#revocation === undefined && this.#report === undefined) this.#observed.push(located.failure)
+      if (this.#report === undefined && this.#revocation === undefined) process.send({ type: 'raw-result', id: message.id, answer: located })
+    }
+    if (raw === undefined) return answer({ ok: false, failure: rawNotDeclared() })
+    // Lane D9: only a driver that declares raw access hands a test its own object; any other refuses with the one error.
+    const page = this.#options.pages.get(message.app)
+    const undeclaredRaw = page === undefined ? undefined : undeclared(page.capabilities, ['raw'])
+    if (undeclaredRaw !== undefined) return answer({ ok: false, failure: undeclaredRaw })
+    const timeoutMs = this.#deadline === undefined ? message.timeoutMs : smallestBudget(message.timeoutMs, this.#deadline.remainingMs)
+    void raw.share(message.app, timeoutMs).then(answer)
   }
 
   // A test the parent stopped has failed for that reason, unless the child recorded an earlier failure. A child whose
@@ -1321,6 +1435,20 @@ function openedDocument(result: Extract<CommandResult, { url: string }>): PageDo
   return title === undefined ? { url: result.url } : { url: result.url, title }
 }
 
+// A page changes its viewport's size only on a driver that can: the Playwright driver's pages. A native app declares no
+// emulation, so the runner refused it before; a page of Retest's own drivers declares it and keeps the size it opened
+// with, so it says so with the one error and sends nothing.
+function resizeViewport(page: OwnedPage, command: Extract<PageCommand, { kind: 'setViewportSize' }>, call: { timeoutMs: number; signal: AbortSignal }): Promise<CommandResult> {
+  const size = { width: command.width, height: command.height }
+  if (page.setViewportSize !== undefined) return page.setViewportSize(size, call.timeoutMs, call.signal)
+  const failure = notSupported(page.capabilities, {
+    capability: 'emulation',
+    cannot: `run ${describeCommand(command)}, since it keeps the size a page opened with`,
+    instead: 'Run on the Playwright driver with RETEST_DRIVER=playwright, or give the target a viewport.',
+  })
+  return Promise.resolve({ ok: false, failure })
+}
+
 // What the test process's own checks refuse, which the parent refuses again before the page sees the command.
 function commandProblem(command: PageCommand): Failure | undefined {
   const located = commandLocators(command).map(locatorProblem).find((problem) => problem !== undefined)
@@ -1403,6 +1531,7 @@ type ActionDetails = Pick<
 
 const listed = { multiple: true } as const
 const tapped = { touch: true } as const
+const scripted = { input: 'script' } as const
 
 /**
  * What an action's event says besides its kind, locator and page, each only when it says something: how much a
@@ -1415,7 +1544,8 @@ const tapped = { touch: true } as const
 function actionDetails(command: PageCommand, result: CommandResult, touch: boolean): ActionDetails {
   switch (command.kind) {
     case 'fill':
-      return typedValue(command.value)
+      // R7's named exception: a date, time, range or colour field the driver set by script, which the step says (D91).
+      return { ...typedValue(command.value), ...(result.ok && result.kind === 'fill' && result.input === 'script' ? scripted : {}) }
     case 'goto':
       return typeof command.url === 'string' ? {} : { secret: linkName(command.url.default === true ? undefined : command.url.link), inbox: command.url.inbox }
     case 'press':
@@ -1444,6 +1574,26 @@ function actionDetails(command: PageCommand, result: CommandResult, touch: boole
     default:
       return {}
   }
+}
+
+/**
+ * R7: a driver that answers it set an action other than a `fill` by script sent no real input, which R7 never allows, so
+ * the step fails as one whose outcome Retest cannot tell, naming the rule. A fill's script is R7's named exception for a
+ * date, time, range or colour field, and its step says so (`input: 'script'`).
+ */
+function scriptedOutsideFill(command: PageCommand, result: CommandResult): CommandResult {
+  if (!result.ok || command.kind === 'fill' || !('input' in result) || result.input !== 'script') return result
+  const message = `Retest's driver answered that it did ${describeCommand(command)} by script, and R7 lets a script set only a date, time, range or colour field. Retest cannot tell what reached the page.`
+  return { ok: false, failure: { ...failure('outcome_unknown', message), details: { rule: 'R7', input: 'script' } } }
+}
+
+/**
+ * What the guard on input did, as the step's record says it (D127): the input events it stopped, when it stopped any,
+ * and `unguarded` when a document the input went to had no guard in place.
+ */
+function guardFields(guard: InputGuardFacts | undefined): { stoppedEvents?: number; unguarded?: true } {
+  if (guard === undefined) return {}
+  return { ...(guard.stoppedEvents > 0 ? { stoppedEvents: guard.stoppedEvents } : {}), ...(guard.inPlace ? {} : { unguarded: true as const }) }
 }
 
 function changedOf(result: CommandResult): { changed?: boolean } {

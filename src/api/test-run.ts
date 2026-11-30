@@ -11,7 +11,9 @@ import type { CheckAnswer, ChildMessage } from '../protocol/messages.ts'
 import type { CheckRecord } from '../protocol/locator-checks.ts'
 import type { Timeouts } from '../protocol/timeouts.ts'
 import type { PopupAnswer, PopupRecord } from '../protocol/popups.ts'
+import type { RawAnswer } from '../protocol/raw-access.ts'
 import type { Work } from './command-lanes.ts'
+import type { JoinedRaw, PlaywrightPage } from './raw-page.ts'
 import type { RunTime } from './run-time.ts'
 import type { Hook, RunnableTest, RuntimeContext } from './test-body.ts'
 import { dirname, join } from 'node:path'
@@ -19,6 +21,7 @@ import { describeCommand } from '../protocol/commands.ts'
 import { Deadline, elapsedMs, smallestBudget } from '../protocol/deadline.ts'
 import { failure, withAlso, withLocation } from '../protocol/failures.ts'
 import { formatLine } from '../protocol/location.ts'
+import { rawNotDeclared } from '../protocol/raw-access.ts'
 import { readCallOptions } from './call-options.ts'
 import { CommandLanes } from './command-lanes.ts'
 import { callInScope, currentScope, type Scope } from './context.ts'
@@ -44,6 +47,8 @@ export type TestRunOptions = {
   nextCommandId: () => number
   /** The clock the test's budgets and durations count on, and the waits assertions poll with. The host's by default. */
   time?: RunTime
+  /** Lane D9: the test asked for raw Playwright access with `{ raw: true }`. */
+  raw?: boolean
 }
 
 /**
@@ -131,6 +136,8 @@ type Ending = { kind: 'returned' } | { kind: 'threw'; error: unknown } | { kind:
 type HookKind = 'beforeEach' | 'afterEach'
 /** A command's budget, where the test sent it from, and the time the call gave itself, when it gave one. */
 type Sending = { readonly timeoutMs: number; readonly location: SourceLocation | undefined; readonly callTimeoutMs?: number }
+/** The times an app's page gives calls that name none: every call's, and the navigations' own. */
+type DefaultTimes = { readonly all?: number; readonly navigation?: number }
 
 // Commands that open a document, which the navigation budget times; the parent applies the same rule.
 const navigationKinds: ReadonlySet<string> = new Set(['goto', 'reload', 'goBack', 'goForward'])
@@ -165,7 +172,13 @@ export class TestRun {
   readonly #acting = new Map<string, Promise<void>>()
   readonly #filesRequests = new Map<number, (answer: FilesAnswer) => void>()
   readonly #routeChanges = new Map<number, (answer: RouteReply) => void>()
+  // Lane D9: each app's share of the browser launched for this test alone, by app, joined once; and the parent's answers.
+  readonly #rawJoins = new Map<string, Promise<JoinedRaw>>()
+  readonly #rawAnswers = new Map<number, (answer: RawAnswer) => void>()
   readonly #lanes = new CommandLanes()
+  // The time each app's page gives a call that names none, as `page.setDefaultTimeout()` and
+  // `page.setDefaultNavigationTimeout()` set it (C-169).
+  readonly #defaultTimes = new Map<string, DefaultTimes>()
   readonly #aborted = Promise.withResolvers<void>()
   // Work created since the last function the test ran returned; each function answers for its own.
   #tracked: Tracked[] = []
@@ -187,6 +200,11 @@ export class TestRun {
   /** The apps the parent opened for the test, in order: its declared apps, or its default app. */
   get apps(): readonly string[] {
     return this.#options.apps
+  }
+
+  /** Lane D9: whether the test asked for raw Playwright access, and so is typed no secret. */
+  get raw(): boolean {
+    return this.#options.raw === true
   }
 
   /** Where the test code that called into Retest sits. */
@@ -429,7 +447,7 @@ export class TestRun {
       if (acted === undefined) fail(answer.failure)
       else acted.then(() => fail(answer.failure), (error: unknown) => operation.reject(error))
     })
-    this.#sendWait(kind, id, { kind: 'wait' }, this.assertionBudget(timeoutMs ?? this.timeouts.action), sending)
+    this.#sendWait(kind, id, { kind: 'wait' }, this.assertionBudget(timeoutMs ?? this.defaultTime(app, 'action') ?? this.timeouts.action), sending)
     return operation
   }
 
@@ -546,6 +564,64 @@ export class TestRun {
   }
 
   /**
+   * Lane D9: Playwright's own page for an app's page, in a test with raw Playwright access. The parent shares the browser
+   * it launched for this test alone, and this process joins it, once for each app: every later call gives the same page.
+   * It sends nothing to the page, and needs no action running on the app, as a read does.
+   */
+  rawPage(app: string, location: SourceLocation | undefined): Operation<PlaywrightPage> {
+    return this.read(app, 'page.raw()', location, async () => {
+      if (!this.raw) throw this.fail(withLocation(rawNotDeclared(), location))
+      let joining = this.#rawJoins.get(app)
+      if (joining === undefined) {
+        joining = this.#joinRaw(app, location)
+        this.#rawJoins.set(app, joining)
+      }
+      const joined = await joining
+      if (!joined.ok) throw this.fail(withLocation(joined.failure, location))
+      return joined.page
+    })
+  }
+
+  resolveRaw(id: number, answer: RawAnswer): void {
+    const resolve = this.#rawAnswers.get(id)
+    if (resolve === undefined) return
+    this.#rawAnswers.delete(id)
+    resolve(answer)
+  }
+
+  /**
+   * Lane D9: ends this process's connections to the browsers it joined, within `timeoutMs`. The browsers go on for the
+   * parent, which ends them with the test.
+   */
+  async leaveRaw(timeoutMs: number): Promise<void> {
+    const joins = [...this.#rawJoins.values()]
+    this.#rawJoins.clear()
+    if (joins.length === 0) return
+    const { leaveRaw } = await import('./raw-page.ts')
+    const leaving = Promise.all(joins.map(async (joining) => {
+      const joined = await joining
+      if (joined.ok) await leaveRaw(joined.browser)
+    }))
+    const stop = new AbortController()
+    await Promise.race([leaving.catch(() => undefined), this.time.sleep(timeoutMs, stop.signal).catch(() => undefined)])
+    stop.abort()
+  }
+
+  // Asks the parent for the browser's share, then joins it in this process within the action budget.
+  async #joinRaw(app: string, location: SourceLocation | undefined): Promise<JoinedRaw> {
+    const id = this.#options.nextCommandId()
+    const stepId = currentScope()?.stepId
+    const { promise, resolve } = Promise.withResolvers<RawAnswer>()
+    this.#rawAnswers.set(id, resolve)
+    const deadline = new Deadline(this.assertionBudget(this.timeouts.action))
+    this.#options.send({ type: 'raw', testId: this.testId, attemptId: this.attemptId, id, app, timeoutMs: deadline.commandTimeoutMs, ...(location === undefined ? {} : { location }), ...(stepId === undefined ? {} : { stepId }) })
+    const answer = await promise
+    if (!answer.ok) return answer
+    const { joinRaw } = await import('./raw-page.ts')
+    return joinRaw(answer.endpoint, answer.engine, deadline.commandTimeoutMs)
+  }
+
+  /**
    * The folder a path a test wrote is read against, as an import's is: that of the file the call came from, or the
    * test's own file when the call's place is unknown.
    */
@@ -616,16 +692,38 @@ export class TestRun {
   }
 
   /**
+   * Sets the time an app's page gives each call that names no `{ timeout }` of its own: every action, every wait for
+   * what the page opens and, unless a navigation time is set, every `goto`, `reload`, `goBack` and `goForward`; or,
+   * for `navigation`, those four alone. Longer or shorter than the config's budget, and always inside the test's time
+   * (C-169). The page checked `timeoutMs` is a whole number of milliseconds Retest takes.
+   */
+  setDefaultTime(app: string, kind: 'all' | 'navigation', timeoutMs: number): void {
+    const set = this.#defaultTimes.get(app) ?? {}
+    this.#defaultTimes.set(app, kind === 'all' ? { ...set, all: timeoutMs } : { ...set, navigation: timeoutMs })
+  }
+
+  /**
+   * The time a call on an app takes when it named none of its own: what the test set for the app's page, for a
+   * navigation its navigation time first, or undefined when the test set none and the config's budget applies.
+   */
+  defaultTime(app: string, kind: 'action' | 'navigation'): number | undefined {
+    const set = this.#defaultTimes.get(app)
+    if (set === undefined) return undefined
+    return kind === 'navigation' ? (set.navigation ?? set.all) : set.all
+  }
+
+  /**
    * Starts an action on an app at once. It fails straight away if anything else is running on that app. `options`
-   * are what the test passed the action, such as `{ timeout: 2000 }`, which may shorten its budget and never
-   * lengthen it.
+   * are what the test passed the action, such as `{ timeout: 2000 }`, which sets its time, longer or shorter than the
+   * config's budget, inside the test's time (C-169); without one, the page's default time does, when the test set one.
    */
   action(app: string, command: ActionCommand, location: SourceLocation | undefined, options?: unknown): Operation<void> {
     const work = { label: describeCommand(command), location }
     const operation = this.#track<void>('action', work)
     const read = readCallOptions(calledMethod(command), options)
     if (!read.ok) {
-      operation.reject(this.#refusal() ?? this.fail(failure('usage', read.problem, location)))
+      const refused = failure('usage', read.problem, location)
+      operation.reject(this.#refusal() ?? this.fail(read.rule === undefined ? refused : { ...refused, details: { rule: read.rule } }))
       return operation
     }
     const refusal = this.#refusal() ?? this.#whileReading(work) ?? this.#clash(app, work, 'action')
@@ -634,9 +732,11 @@ export class TestRun {
       return operation
     }
     this.#lanes.startAction(app, work)
-    const budget = navigationKinds.has(command.kind) ? this.timeouts.navigation : this.timeouts.action
-    const own = read.timeoutMs === undefined ? {} : { callTimeoutMs: read.timeoutMs }
-    const timeoutMs = read.timeoutMs === undefined ? budget : smallestBudget(read.timeoutMs, budget)
+    const navigation = navigationKinds.has(command.kind)
+    const budget = navigation ? this.timeouts.navigation : this.timeouts.action
+    const asked = read.timeoutMs ?? this.defaultTime(app, navigation ? 'navigation' : 'action')
+    const own = asked === undefined ? {} : { callTimeoutMs: asked }
+    const timeoutMs = asked ?? budget
     const acting = this.#startActing(app)
     void this.#send(app, command, { timeoutMs, location, ...own }).then((result) => {
       this.#lanes.endAction(app, work)

@@ -7,7 +7,7 @@ import type { Schema } from '../../protocol/schema.ts'
 import type { Check } from './actions-failures.ts'
 import type { ActionRead, ReadinessAsk } from './actions-world.ts'
 import type { Call, CallLimits, InputReadingOf } from './call.ts'
-import type { Locator } from './library.ts'
+import type { BrowserContext, Locator } from './library.ts'
 import type { GuardRecord, GuardTarget } from './guard.ts'
 import type { Located } from './locators.ts'
 import type { PageSession } from './session.ts'
@@ -23,6 +23,8 @@ import { readLook } from './finders.ts'
 import { guardedInput } from './guard.ts'
 import { callLog, InputMayHaveGone } from './input-state.ts'
 import { buildSteps, locate } from './locators.ts'
+import { notSupported } from '../capabilities.ts'
+import { playwrightCapabilities } from './capabilities.ts'
 
 // Lane B2, actions: every input a test sends to an element. This file holds the look for one match before an action,
 // the hand-over to Playwright, and the pointer actions and fill; keys and select are in actions-keys.ts, scroll in
@@ -61,7 +63,7 @@ export async function click(session: PageSession, command: Extract<BrowserComman
 /** `tap`: one tap of the element, on a page that emulates a touch screen. */
 export async function tap(session: PageSession, command: Extract<BrowserCommand, { kind: 'tap' }>, call: Call): Promise<CommandResult> {
   if (!(await touchScreen(session, call))) {
-    return { ok: false, failure: { class: 'unsupported', message: `Could not tap ${describeLocator(command.locator)}: the page does not emulate a touch screen, and tap() needs one.` } }
+    return { ok: false, failure: notSupported(playwrightCapabilities(session.engine), { capability: 'tap', cannot: `tap ${describeLocator(command.locator)} on a page that does not emulate a touch screen`, instead: 'Give this target a screen with touch true, or use click().' }) }
   }
   const found = await findOne(session, command.locator, 'tap', call)
   if (!found.ok) return found
@@ -88,7 +90,17 @@ const unfitSchema = s.object({
 })
 const fitFillSchema = s.union([s.object({ status: s.literal('ok') }), unfitSchema])
 
-const selectTextSchema = s.object({ selected: s.boolean() })
+const selectTextSchema = s.object({ selected: s.boolean(), focus: s.optional(s.nullable(s.string())) })
+
+// The failure of a fill whose field no longer held the keyboard focus when its text was to go: nothing was typed.
+function focusLost(action: string, focus: string | null): Failure {
+  const moved = focus === null ? 'the field lost the keyboard focus' : `the keyboard focus moved to another element, ${focus},`
+  return {
+    class: 'not_actionable',
+    message: `Could not ${action}: ${moved} before Retest typed. Retest typed nothing.`,
+    details: { check: 'focused', focus },
+  }
+}
 
 /**
  * `fill` of plain text: the field's text replaced with the value, put in at once by the browser's own input, as
@@ -104,13 +116,14 @@ export async function fill(session: PageSession, command: ResolvedFill, call: Ca
   if (!found.ok) return found
   const action = `fill ${describeLocator(command.locator)}`
   const fit = found.read
-  if (fit.status === 'unsupported') return { ok: false, failure: unfit(action, 'fill', fit) }
+  if (fit.status === 'unsupported') return { ok: false, failure: unfit(action, 'fill', fit, playwrightCapabilities(session.engine)) }
   const ready = await awaitReady(session, found.locator, action, { enabled: true, editable: true, hit: true, focus: true }, call)
   if (!ready.ok) return ready
-  // A field the page took the focus from as it took it is left as it is: the guard stops the text that would land on
-  // the element that holds the focus now.
+  // The field is selected whole just before the text goes. A field that gave the keyboard focus up once Retest focused
+  // it, as one that blurs itself or moves the focus elsewhere does, fails its focus check here, and nothing is typed.
   const selected = await readAnswered(found.locator, { read: 'select-text' }, selectTextSchema, call)
   if (selected === undefined) return { ok: false, failure: notReady(action, 'attached', null, call.deadline.budgetMs) }
+  if (!selected.selected) return { ok: false, failure: focusLost(action, selected.focus ?? null) }
   const keyboard = session.page.keyboard
   const target: GuardTarget = { recipe: command.locator, locator: found.locator, action: 'fill' }
   const sent = await deliver(session, call, target, undefined, () => call.within(command.value === '' ? keyboard.press('Delete') : keyboard.insertText(command.value)))
@@ -134,7 +147,7 @@ export async function check(session: PageSession, command: Extract<BrowserComman
   if (!found.ok) return found
   const action = `${kind} ${describeLocator(command.locator)}`
   const fit = found.read
-  if (fit.status === 'unsupported') return { ok: false, failure: unfit(action, kind, fit) }
+  if (fit.status === 'unsupported') return { ok: false, failure: unfit(action, kind, fit, playwrightCapabilities(session.engine)) }
   if (fit.status === 'unchanged') return { ok: true, kind, changed: false, page: found.page }
   const via = fit.via
   if (via === undefined) {
@@ -297,13 +310,16 @@ export type Delivered<T> = { readonly ok: true; readonly value: T; readonly guar
  * Hands one input to Playwright through the guard on input (`guardedInput`, lane B6): within the time left, with a
  * signal that fires when the runner stops the command or the page is lost, and inside `delivering`, so a navigation it
  * starts is the command's. `action` is the Playwright action whose call log tells how far input got (R4); without one,
- * input handed over counts as unknown. The guard's record of what it stopped has no place on the step's record yet.
+ * input handed over counts as unknown. What the guard did is noted on the call, which hands it out with the command's
+ * result (`guardRecordOf`).
  */
 export async function deliver<T>(session: PageSession, call: Call, target: GuardTarget, action: InputReadingOf | undefined, send: (limits: CallLimits) => Promise<T>): Promise<Delivered<T>> {
   const loss = watchLoss(session)
   try {
     const sent = await guardedInput(session, call, target, () => call.handOver((limits) => session.navigation.delivering(call.commandToken, () => loss.sending(send, limits)), action))
-    return sent.ok ? { ok: true, value: sent.value, guard: sent.guard } : { ok: false, failure: sent.failure }
+    if (!sent.ok) return { ok: false, failure: sent.failure }
+    call.noteGuard(sent.guard)
+    return { ok: true, value: sent.value, guard: sent.guard }
   } catch (error) {
     return { ok: false, error }
   } finally {
@@ -556,13 +572,30 @@ export function readPageView(session: PageSession, call: Call): Promise<PageView
 // Whether each page emulates a touch screen, read once, since a page keeps its emulation for its life.
 const touchOfPage = new WeakMap<object, boolean>()
 
-/** Whether the page emulates a touch screen, as the browser tells the page's own world. */
+/**
+ * Whether the page emulates a touch screen: what Retest opened its context with. Playwright's Firefox and WebKit report
+ * no touch points to a page even when its context has a touch screen, so what the page reports cannot tell. Only when
+ * Playwright no longer keeps the options it was given is the page asked.
+ */
 export async function touchScreen(session: PageSession, call: Call): Promise<boolean> {
   const known = touchOfPage.get(session.page)
   if (known !== undefined) return known
-  const view = await readPageView(session, call)
-  touchOfPage.set(session.page, view.touch)
-  return view.touch
+  const touch = openedWithTouch(session.context) ?? (await readPageView(session, call)).touch
+  touchOfPage.set(session.page, touch)
+  return touch
+}
+
+/**
+ * Whether Retest opened a browser context with a touch screen, from the options Playwright keeps on the context as it
+ * was given them (`_options`, as Playwright 1.65.1 keeps them; `tests/integration/driver-playwright-actions-touch` pins
+ * it on every engine). Undefined when Playwright keeps no such options.
+ */
+export function openedWithTouch(context: BrowserContext): boolean | undefined {
+  const options: unknown = Reflect.get(context, '_options')
+  if (typeof options !== 'object' || options === null) return undefined
+  const touch: unknown = Reflect.get(options, 'hasTouch')
+  if (touch === undefined) return false
+  return typeof touch === 'boolean' ? touch : undefined
 }
 
 /** The pause before the next look, as every looking loop of this lane pauses. */

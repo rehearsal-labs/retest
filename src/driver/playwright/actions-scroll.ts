@@ -8,6 +8,7 @@ import { describeLocator } from '../../protocol/locator.ts'
 import { scrollProblem } from '../../protocol/scroll-delta.ts'
 import { deliver, deliverUnguarded, findOne, nextPause, pageFactsNow, readPageView, sentFailure } from './actions.ts'
 import { mobileWheel, stillOpening } from './actions-failures.ts'
+import { playwrightCapabilities } from './capabilities.ts'
 import { playwrightErrorText } from './errors.ts'
 
 // Scroll: one turn of the mouse wheel, at the centre of the element, or of the viewport without one. The mouse first
@@ -61,7 +62,7 @@ async function turnWheel(session: PageSession, command: { readonly x: number; re
   const sent = await deliverUnguarded(session, call, undefined, () => call.within(session.page.mouse.wheel(delta.x, delta.y)))
   // Playwright's WebKit refuses the wheel itself on a page laid out as a phone, so that is refused by name; the mouse
   // that moved onto the element before it went.
-  const refused = !sent.ok && session.engine === 'webkit' ? mobileWheel(playwrightErrorText(sent.error), action, call.inputSent) : undefined
+  const refused = !sent.ok && session.engine === 'webkit' ? mobileWheel(playwrightErrorText(sent.error), action, playwrightCapabilities(session.engine), call.inputSent) : undefined
   return refused ?? sentFailure(session, call, sent, { action, located: undefined })
 }
 

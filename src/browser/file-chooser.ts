@@ -20,6 +20,8 @@ import { isGoneContext, worldName } from './isolated-world.ts'
 import { locatorArguments } from './locate.ts'
 import { originAndPath } from './page-url.ts'
 import { locatorHelpers, pageFactsFunction } from './page-scripts.ts'
+import { retestChromiumCapabilities } from './capabilities.ts'
+import { notSupported } from '../driver/capabilities.ts'
 
 // File inputs, and the operating system's file picker, on a Chromium page. Files reach an input through
 // DOM.setFileInputFiles, which sets them as a person's choice in the picker would and fires the input's own `input` and
@@ -184,7 +186,7 @@ export class FileChoosers {
     // A refused arm's promise is read only by the caller, which may give up on it first.
     arm.promise.catch(() => undefined)
     if (!this.#enabled) {
-      arm.reject(new BrowserError({ class: 'unsupported', message: 'This browser does not let Retest catch a file picker, so Retest waited for none.' }))
+      arm.reject(new BrowserError(notSupported(retestChromiumCapabilities, { capability: 'filePicker', cannot: 'catch a file picker in this browser, which refused to hand them over, so it waited for none' })))
       return { opened: arm.promise, release: () => undefined }
     }
     if (this.#arm !== undefined) {
@@ -274,14 +276,22 @@ export class FileChoosers {
     this.#arm = undefined
     this.#cancelling(true)
     if (backendNodeId === undefined) {
-      const message = 'The page opened a file picker that belongs to no <input type="file">, as showOpenFilePicker() opens, and Retest gives files only to an input.'
-      arm.reject(new BrowserError({ class: 'unsupported', message }))
+      arm.reject(new BrowserError(notSupported(retestChromiumCapabilities, { capability: 'filePicker', cannot: 'give files to a file picker that belongs to no <input type="file">, as showOpenFilePicker() opens, since it gives files only to an input', instead: 'Give the files to the file input with setInputFiles().' })))
       return
     }
     const id = `chooser-${this.#caught.size + 1}`
     const multiple = mode === 'selectMultiple'
     this.#caught.set(id, { node: backendNodeId, frameId, session, multiple })
     arm.resolve({ id, multiple })
+  }
+
+  /**
+   * How many file pickers the page opened that nobody waited for since an action last took them, each closed
+   * unanswered, and takes them, so the next action does not fail for them too. The runner asks once as a test's body
+   * ends, for pickers opened after its last action (R8, finding 5 of the phase B review).
+   */
+  takeUnexpected(): number {
+    return this.#take()
   }
 
   #take(): number {

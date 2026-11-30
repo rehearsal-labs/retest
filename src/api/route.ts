@@ -1,4 +1,4 @@
-import type { RouteAnswerRecord, RouteCall, RoutePattern as RoutePatternRecord, RouteScope, UrlPatternParts } from '../protocol/routes.ts'
+import type { RouteAnswerRecord, RouteCall, RoutePattern as RoutePatternRecord, RouteScope, UrlPatternObject, UrlPatternParts } from '../protocol/routes.ts'
 import type { TestRun } from './test-run.ts'
 import { textPatternOf } from '../protocol/locator.ts'
 import { abortReasons, describeRoutePattern, routeAnswerProblem, routePatternProblem } from '../protocol/routes.ts'
@@ -81,7 +81,12 @@ function readPattern(pattern: unknown, call: RouteCall, run: TestRun): RoutePatt
   return read
 }
 
-function urlPatternParts(pattern: URLPattern): UrlPatternParts {
+/**
+ * A `URLPattern`'s parts, as they cross to Retest's own process.
+ *
+ * @example urlPatternParts(new URLPattern({ pathname: '/tasks/:id' })).pathname // '/tasks/:id'
+ */
+export function urlPatternParts(pattern: UrlPatternObject): UrlPatternParts {
   return { protocol: pattern.protocol, username: pattern.username, password: pattern.password, hostname: pattern.hostname, port: pattern.port, pathname: pattern.pathname, search: pattern.search, hash: pattern.hash }
 }
 

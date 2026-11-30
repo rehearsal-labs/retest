@@ -321,7 +321,9 @@ test('a scroll in a frame on a phone page zoomed out to fit moves by the CSS pix
   assertOk(await goto(page, `/frames?payment=${encodeURIComponent(other.url.replace('127.0.0.1', 'localhost'))}`))
   const scrolled = await scroll(page, inFrame(order, byTestId('list')), { y: 60 })
   if (drivenByPlaywright() && engine === 'webkit') {
-    assert.equal(failureOf(scrolled).details?.['capability'], 'mobileWheel', JSON.stringify(scrolled))
+    const refused = failureOf(scrolled)
+    assert.equal(refused.details?.['capability'], 'scroll', JSON.stringify(scrolled))
+    assert.match(refused.message, /^Not supported: scroll\nThe Playwright driver on WebKit cannot scroll .+ with the mouse wheel on a page laid out as a phone/)
     return
   }
   assertOk(scrolled)

@@ -1,3 +1,4 @@
+import type { DriverDeclaration } from '../../driver/capabilities.ts'
 import type { PipeStreams, Transport } from '../cdp/transport.ts'
 import type { NewPageOptions, OutputRedactor, WebRuntime, WebRuntimeIdentity, WebSession } from '../contract.ts'
 import type { Deadline } from '../../protocol/deadline.ts'
@@ -11,6 +12,7 @@ import { errorMessage } from '../../protocol/failures.ts'
 import { s } from '../../protocol/schema.ts'
 import { describeExit } from '../../shared/process-exit.ts'
 import { BrowserError } from '../browser-error.ts'
+import { retestWebKitCapabilities } from '../capabilities.ts'
 import { CdpClosedError, CdpDisconnectedError, CdpTimeoutError } from '../cdp/errors.ts'
 import { PipeTransport } from '../cdp/transport.ts'
 import { readProtocol } from '../cdp-results.ts'
@@ -26,6 +28,7 @@ import { WebKitProcess } from './process.ts'
 import { defaultScreen, webKitScreen } from './screen.ts'
 import { restoreCookies, restoreOrigins } from './storage.ts'
 import { sweepWebKitHomes } from './sweep.ts'
+import { openingCapabilities, undeclared } from '../../driver/capabilities.ts'
 
 /**
  * How to launch a WebKit build: the path a target or `RETEST_WEBKIT_BUILD` gives, and what named it, the log, whether to
@@ -107,6 +110,7 @@ type BrowserParts = { process: WebKitProcess; connection: WebKitConnection; buil
 
 /** A WebKit build this run launched and owns: a web runtime whose every session opens in a context of its own. */
 export class WebKitBrowser implements WebRuntime {
+  readonly capabilities: DriverDeclaration = retestWebKitCapabilities
   readonly product: string = 'WebKit'
   readonly version: string
   readonly pid: number
@@ -207,9 +211,8 @@ export class WebKitBrowser implements WebRuntime {
 
   async newPage(options: NewPageOptions, timeoutMs: number): Promise<WebSession> {
     if (this.#disconnectReason !== undefined) throw this.#lost(this.#disconnectReason)
-    if (options.proxy !== undefined) {
-      throw new BrowserError({ class: 'unsupported', message: "Retest's WebKit driver sends no page through a proxy. Remove the proxy from this WebKit target." })
-    }
+    const lacking = undeclared(this.capabilities, openingCapabilities(options))
+    if (lacking !== undefined) throw new BrowserError(lacking)
     const screen = webKitScreen(options.emulation)
     if (!screen.ok) throw new BrowserError(screen.failure)
     const deadline = new Budget(timeoutMs)

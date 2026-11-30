@@ -75,7 +75,7 @@ test('state matchers and their negations pass on what the page shows', async ({ 
   await expect(page.getByTestId('enabled-again')).toBeEnabled()
   await expect(page.getByTestId('enabled-later')).toBeEnabled()
   await expect(page.getByTestId('status')).toContainText('3 tasks')
-  await expect(page.getByTestId('status')).toHaveText(/^Saved \d tasks$/)
+  await expect(page.getByTestId('status')).toHaveText(/^Saved\s+\d tasks$/) // a RegExp meets the text as the page has it, its three spaces included (C-045)
   await expect(page.getByTestId('status')).not.toHaveText('Saved')
   await expect(page.getByTestId('release')).toHaveValue(/^Release \d$/)
   await expect(page.getByTestId('missing')).not.toBeVisible()

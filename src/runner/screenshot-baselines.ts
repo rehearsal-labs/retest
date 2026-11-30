@@ -14,6 +14,7 @@ import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } 
 import { dirname, join, posix } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { BrowserError } from '../browser/browser-error.ts'
+import { notSupported, undeclared } from '../driver/capabilities.ts'
 import { monotonicClock } from '../protocol/deadline.ts'
 import { formatSessionId } from '../protocol/evidence.ts'
 import { errorMessage, failure } from '../protocol/failures.ts'
@@ -193,8 +194,10 @@ export class AttemptScreenshots implements ScreenshotAccess {
     if (target.refusal !== undefined) return { ok: false, refused: true, failure: failure('unsupported', target.refusal) }
     const { page, engine, source } = target
     if (engine === undefined) return { ok: false, refused: true, failure: failure('unsupported', `Retest compares pictures of web pages, and ${app} is not one, so it took no picture.`) }
-    if (command.locator !== undefined && page.takePicture === undefined) {
-      return { ok: false, refused: true, failure: failure('unsupported', `Retest takes a picture of one element on Chrome and Chromium only, and not on ${engineName(engine)} yet, so it took none. Compare the whole page instead.`) }
+    // A picture of one element needs a driver that declared it, and a page that can take one.
+    if (command.locator !== undefined) {
+      const refused = undeclared(page.capabilities, ['elementPicture']) ?? (page.takePicture === undefined ? notSupported(page.capabilities, { capability: 'elementPicture' }) : undefined)
+      if (refused !== undefined) return { ok: false, refused: true, failure: refused }
     }
     const identity = this.#identity(app)
     const askedUs = this.#context.pixels?.clock()
@@ -387,10 +390,6 @@ function exists(file: string): boolean {
 
 function isMissing(error: unknown): boolean {
   return error instanceof Error && 'code' in error && (error.code === 'ENOENT' || error.code === 'ENOTDIR')
-}
-
-function engineName(engine: WebEngine): string {
-  return engine === 'chromium' ? 'Chromium' : engine === 'firefox' ? 'Firefox' : 'WebKit'
 }
 
 /**

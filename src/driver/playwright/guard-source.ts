@@ -113,7 +113,10 @@ const captureSource = String.raw`function capturePrimordials() {
  * and an arming that stopped input holds it until Retest has read what it stopped. `document.open()` erases every
  * listener of the window; the guard notices, counts it, and listens again. `command(json, target)` runs one command.
  */
-const guardSource = String.raw`function createGuard(P, reportName) {
+const guardSource = String.raw`function createGuard(P, reportName, straysPass) {
+  // Strict mode keeps every function of the guard off a stack a page can read: V8 hands a page that asks for them
+  // (Error.prepareStackTrace and getFunction) only the functions of frames that are not strict.
+  'use strict'
   const apply = P.apply
   const blank = () => P.create(null)
   const field = (object, name) => (object !== null && typeof object === 'object' && P.hasOwn(object, name) ? object[name] : undefined)
@@ -377,6 +380,13 @@ const guardSource = String.raw`function createGuard(P, reportName) {
     }
     // Only the release and the drop land somewhere; the mousedown that follows a pointerdown is the same press.
     const lands = type === 'pointerup' || type === 'mouseup' || type === 'drop'
+    // A release that lets a drag go once its time ran out lands nowhere the page may take as a drop.
+    if (lands && armed.cancel) {
+      stop(event)
+      armed.stopped += 1
+      if (armed.partial === null) armed.partial = make([['event', type], ['by', describe(target)]])
+      return
+    }
     if (!lands || armed.dropTarget === null) return
     if (inside(armed.dropTarget, target)) {
       // An HTML drag reaches its target by its drop; a drag by the mouse alone, or one whose dragstart the page
@@ -464,7 +474,7 @@ const guardSource = String.raw`function createGuard(P, reportName) {
     const armed = state.armed
     if (armed !== null && armed.report !== null && (type === 'input' || type === 'change') && target === armed.element) reportChoice(armed, type, event)
     if (armed === null || !has(armed.events, type)) {
-      if (!isTyping(event, type)) return
+      if (!isTyping(event, type) || straysPass === true) return
       stop(event)
       blurIfComposing(type, target)
       state.strayCount += 1
@@ -600,6 +610,8 @@ const guardSource = String.raw`function createGuard(P, reportName) {
       navigated: null,
       navigatedTo: null,
       report: typeof field(request, 'report') === 'string' ? field(request, 'report') : null,
+      cancel: field(request, 'cancel') === true,
+      id: idOf() + idOf(),
       reportedEvent: null,
     }
     state.armed = armed
@@ -624,6 +636,7 @@ const guardSource = String.raw`function createGuard(P, reportName) {
     return make([
       ['status', 'armed'],
       ['documentId', documentId],
+      ['arming', armed.id],
       ['origin', origin],
       ['facts', facts()],
       ['erased', state.erased],
@@ -634,7 +647,8 @@ const guardSource = String.raw`function createGuard(P, reportName) {
     keepListening()
     if (field(request, 'documentId') !== documentId) return make([['status', 'replaced'], ['documentId', documentId], ['strays', strayAnswer()]])
     const armed = state.armed
-    if (armed === null) return make([['status', 'none'], ['documentId', documentId], ['strays', strayAnswer()]])
+    const asked = field(request, 'arming')
+    if (armed === null || (typeof asked === 'string' && armed.id !== asked)) return make([['status', 'none'], ['documentId', documentId], ['strays', strayAnswer()]])
     settle()
     return make([
       ['status', 'seen'],
@@ -695,7 +709,10 @@ const guardSource = String.raw`function createGuard(P, reportName) {
     else if (op === 'verdict') result = verdict(request)
     else if (op === 'stray') result = make([['status', 'stray'], ['documentId', documentId], ['strays', strayAnswer()]])
     else if (op === 'disarm') {
-      settle()
+      // A disarm that names an arming ends that one only, so one sent in the background for a command that ended
+      // cannot end the next command's arming (review of phase B, finding 12). The finder's own disarm names none.
+      const asked = field(request, 'arming')
+      if (typeof asked !== 'string' || (state.armed !== null && state.armed.id === asked)) settle()
       result = make([['status', 'disarmed']])
     } else result = make([['status', 'unknown']])
     return P.stringify(result)
@@ -705,14 +722,17 @@ const guardSource = String.raw`function createGuard(P, reportName) {
 
 /**
  * The init script: makes the guard of each document and frame before its own scripts run, and answers the bridge's
- * request event, which it stops before any other listener can hear it. It puts nothing on the window.
+ * request event, which it stops before any other listener can hear it. It puts nothing on the window. With `straysPass`,
+ * a key or text that reaches a document nothing armed goes on, as in a browser shared with a raw test, whose own typing
+ * Retest never arms (lane D9); armed input is guarded as ever.
  */
-export function guardInitSource(names: BridgeNames): string {
+export function guardInitSource(names: BridgeNames, straysPass = false): string {
   return String.raw`(() => {
+  'use strict'
   const capture = ${captureSource}
   const createGuard = ${guardSource}
   const P = capture()
-  const guard = createGuard(P, ${JSON.stringify(names.report)})
+  const guard = createGuard(P, ${JSON.stringify(names.report)}, ${straysPass ? 'true' : 'false'})
   const options = P.create(null)
   options.capture = true
   const onRequest = (event) => {

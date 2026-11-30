@@ -2,9 +2,11 @@ import type { NativeExecutionIdentity } from '../native/identity.ts'
 import type { NativeAppSession, NativeSessionOptions, NativeCapture, UnknownOutcome } from '../native/session.ts'
 import type { NativeUnknownOutcome } from '../native/interaction-session.ts'
 import type { FrameSource } from '../media/capture.ts'
+import type { DriverDeclaration } from '../driver/capabilities.ts'
 import type { RecordIdentity } from '../protocol/identity.ts'
 import type { DiagnosticCollection, DiagnosticSink } from '../diagnostics/observations.ts'
 import type { CommandResult, Observation, PageCommand } from '../protocol/commands.ts'
+import type { ContextSettings } from '../protocol/context-settings.ts'
 import type { Emulation } from '../protocol/emulation.ts'
 import type { Failure } from '../protocol/failures.ts'
 import type { TextQuery } from '../protocol/host-check.ts'
@@ -146,9 +148,10 @@ export type ProxyOptions = { server: string; bypass: readonly string[] }
  * test's first command: its cookies in the new context, and each origin's `localStorage` before that origin's
  * own scripts run. `proxy` is a setting of the page's new browser context, so every request of the page goes
  * through it. `downloads` is the absolute folder the context saves the page's downloads in; without it, the browser
- * refuses every download.
+ * refuses every download. `context` holds the context's other settings, with each secret's value read; only the
+ * Playwright driver takes them, and the runner refuses them by name before any other driver is asked.
  */
-export type NewPageOptions = { baseUrl?: string; emulation?: Emulation; storageState?: StorageState; proxy?: ProxyOptions; downloads?: string }
+export type NewPageOptions = { baseUrl?: string; emulation?: Emulation; storageState?: StorageState; proxy?: ProxyOptions; downloads?: string; context?: ContextSettings }
 
 /**
  * What `readPage` saw. `url` is the main frame's origin and path as of its latest commit, and `title` the
@@ -209,7 +212,7 @@ export type ResolvedInputFiles = Extract<PageCommand, { kind: 'setInputFiles' | 
  * among them, is as the test sent it.
  */
 export type BrowserCommand =
-  | Exclude<PageCommand, { kind: 'fill' | 'goto' | 'swipe' | 'nativeKeyboard' | 'nativeAlert' | 'setInputFiles' | 'setChooserFiles' | 'observeScreenshot' }>
+  | Exclude<PageCommand, { kind: 'fill' | 'goto' | 'swipe' | 'nativeKeyboard' | 'nativeAlert' | 'setInputFiles' | 'setChooserFiles' | 'observeScreenshot' | 'setViewportSize' }>
   | ResolvedFill
   | ResolvedGoto
   | ResolvedInputFiles
@@ -298,6 +301,11 @@ export interface ContextCapability {
 
 /** A browser this run launched, with its own process group and temporary profile. */
 export interface OwnedBrowser {
+  /**
+   * What the driver that launched it declares it can do, which the runner reads before it opens a page with an emulated
+   * screen, a proxy or a saved state (`src/driver/capabilities.ts`).
+   */
+  readonly capabilities: DriverDeclaration
   readonly product: string
   readonly version: string
   readonly userAgent: string
@@ -324,6 +332,11 @@ export interface OwnedBrowser {
 
 /** A web page as the runner holds it: its commands, navigation, storage state, a screenshot and disposal. */
 export interface OwnedPage extends NavigationCapability, StorageStateCapability {
+  /**
+   * What the page's driver declares it can do. The runner reads it before it calls: a command or a request whose
+   * capability is not declared never reaches the page, and fails with the one error (`src/driver/capabilities.ts`).
+   */
+  readonly capabilities: DriverDeclaration
   identify?(session: SessionIdentity): void
   /**
    * Runs a command within `timeoutMs`, and answers as `Session.dispatch` does, without saying how far the input got.
@@ -342,9 +355,26 @@ export interface OwnedPage extends NavigationCapability, StorageStateCapability 
   /**
    * Whether the main frame is on its way to another document, as `readPage` reports `navigating`: from the moment the
    * page asks for one, or the browser begins one, until it commits or the browser gives it up. A capability of Chromium
-   * pages, answered at once from what the page has been told, with no call to the browser.
+   * pages, answered at once from what the page has been told, with no call to the browser. The runner holds every look
+   * while it is true (C-054).
    */
   openingDocument?(): boolean
+  /**
+   * Set by a driver that leaves the look before an action to the runner (SURFACE part 5, "Who does what"; lane C2). The
+   * runner looks once and again through `execute({ kind: 'observe' })` until each element the action names matches
+   * exactly one, judges what R7 asks of it, words every refusal, and only then hands the action over with what is left of
+   * its time. Such a driver's look returns every match and never picks one, and its finder names a table row from its
+   * cells. Absent on Retest's own web drivers until they are deleted, and on the phone and Mac drivers, which keep their
+   * own looks this round.
+   */
+  readonly runnerLooks?: true
+  /**
+   * What the driver's guard on input did for the command whose answer `result` is, read in the same process as the
+   * answer arrives: how many input events it stopped before the page heard them, and whether it was in place in every
+   * document the input went to (D28, D46). Undefined for a command that sent no input through a guard. The runner writes
+   * it on the step's record (`stoppedEvents`, `unguarded`).
+   */
+  inputGuardOf?(result: CommandResult): InputGuardFacts | undefined
   /**
    * A picture for a screenshot comparison, a capability of Chromium pages: the viewport, or the one shown element
    * `request.locator` finds, clipped to its box, with the device scale factor it was taken at, within `timeoutMs`. Sends
@@ -408,7 +438,16 @@ export interface OwnedPage extends NavigationCapability, StorageStateCapability 
    * the command that opens it. A page without it is refused such a wait by name.
    */
   readonly waitsForEvents?: true
+  /**
+   * The viewport's size, changed on the open page within `timeoutMs`, a capability of the Playwright driver's pages:
+   * the width and height alone, as Playwright changes them; the pixel ratio and a mobile layout stay as the page opened
+   * with. Answers as `execute` does. A page without the method cannot change its size, and the runner says so by name.
+   */
+  setViewportSize?(size: { readonly width: number; readonly height: number }, timeoutMs: number, signal?: AbortSignal): Promise<CommandResult>
 }
+
+/** What a guard on input did for one command: the input events it stopped, and whether it was in place throughout. */
+export type InputGuardFacts = { readonly stoppedEvents: number; readonly inPlace: boolean }
 
 /** A file picker a page caught for a test: the id the page gave it, and whether its input takes several files. */
 export type CaughtChooser = { readonly id: string; readonly multiple: boolean }
@@ -457,6 +496,12 @@ export interface FilesCapability {
   armFileChooser(): ChooserArm
   onDownload?(listener: (download: PageDownload) => void): () => void
   readonly downloadsRefused?: Failure
+  /**
+   * How many file pickers the page opened that nobody waited for since an action last took them, each closed unanswered,
+   * once the browser's word of any picker already opened has been heard, within `timeoutMs`; taking them counts each
+   * once. The runner asks once as a test's body ends, so a picker opened after the last action fails the test (R8).
+   */
+  unasked?(timeoutMs: number): Promise<number>
 }
 
 /**

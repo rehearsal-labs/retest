@@ -1,7 +1,7 @@
 import type { LoadedConfig } from '../../config/loaded.ts'
 import type { RunResult } from '../../protocol/result.ts'
 import type { Reporter } from '../../reporters/reporter.ts'
-import type { ChildOutput, RunApps, RunOptions } from '../../runner/contract.ts'
+import type { ChildOutput, RunApps, RunOptions, SingleBrowserName } from '../../runner/contract.ts'
 import { defaultBrowsers, defaultWorkers } from '../../runner/workers.ts'
 import type { CliDependencies, Command } from '../command.ts'
 import { readdirSync } from 'node:fs'
@@ -32,8 +32,8 @@ const timeoutList = formatTimeouts(defaultTimeouts)
 const options = {
   config: value({ placeholder: '<path>', description: `Config file. Default: ${defaultConfigFile}` }),
   browser: value({
-    placeholder: '<path>',
-    description: 'Run without a config, in this Chromium or Chrome executable.\nNot allowed when a config exists',
+    placeholder: '<name|path>',
+    description: 'Run without a config, in chromium, firefox or webkit,\nor in the Chromium or Chrome at a path. Not allowed when a config exists',
   }),
   'base-url': list({
     placeholder: '<url>',
@@ -61,7 +61,7 @@ const options = {
   playwright: flag('Run Playwright test files: @playwright/test resolves to Retest,\nas far as its compatibility goes. With no files, every .spec file under this folder'),
   'allow-only': flag('Run the tests marked only even when CI is set, which otherwise refuses them'),
   'update-screenshots': flag('Write every screenshot baseline the run compares against\nfrom the picture it took, and pass those checks'),
-  'fail-on-warnings': flag('Fail the run with exit 2 when a test passed with a warning,\nsuch as a test that checked nothing on the page'),
+  'fail-on-warnings': flag('Fail the run with exit 2 when a test passed with a rule\'s warning,\nsuch as a test that checked nothing on the page'),
   headed: flag('Show every browser window'),
   agent: flag('Print the short report for coding agents'),
   'no-agent': flag('Print the report for people, even when a coding agent is detected'),
@@ -75,7 +75,7 @@ export const runCommand: Command = {
     `Runs the tests with the apps and browsers in ${defaultConfigFile}, up to --workers files at once.`,
     'With no files, it runs every .retest.ts file under this folder. Add :line to a file to run the test on that line.',
     'Add #row after the line to run one row of a test.for, counted from 1, such as a.retest.ts:12#2.',
-    'Without a config, --browser runs the named files in one browser.',
+    'Without a config, --browser runs the named files in one browser: chromium, firefox, webkit, or a path.',
     'The run folder keeps events.jsonl, result.json, logs and screenshots.',
     'When a coding agent is detected, the short agent report is printed unless you pick --reporter or --no-agent.',
     'test.only keeps only the tests it marks, and the report warns. When CI is set, a run with test.only fails before any test runs, unless --allow-only is given.',
@@ -83,7 +83,7 @@ export const runCommand: Command = {
   options,
   notes: [
     'Exit codes: 0 every test passed, 1 a test failed its checks, 2 the run could not check everything, 130 interrupted, 143 stopped by SIGTERM.',
-    'A test that passed with a warning, such as one that checked nothing on the page, still exits 0. Retest prints the warning and does not accept the test as proof. --fail-on-warnings, or failOnWarnings: true in the config, makes it exit 2.',
+    'A test that passed with a warning, such as one that checked nothing on the page, still exits 0. Retest prints the warning, and does not accept a test with a rule\'s warning as proof. --fail-on-warnings, or failOnWarnings: true in the config, makes such a run exit 2. An advisory AI check\'s warning never does.',
   ].join('\n'),
   async run(args, dependencies) {
     const plan = await planRun(parseArguments(options, args), dependencies)
@@ -179,7 +179,7 @@ async function chooseMode(parsed: Parsed, dependencies: CliDependencies): Promis
     const config = await findConfig({ cwd: dependencies.cwd, given }, dependencies)
     if (config !== undefined) return { kind: 'config', config }
     throw new UsageError(
-      `No ${defaultConfigFile} here. Run ${retestCommand} init to write one, or pass --browser <path> to run without a config.`,
+      `No ${defaultConfigFile} here. Run ${retestCommand} init to write one, or pass --browser chromium, firefox, webkit or a path to run without a config.`,
     )
   }
   if (given !== undefined) throw new UsageError('--browser runs without a config, so it cannot go with --config.')
@@ -189,10 +189,16 @@ async function chooseMode(parsed: Parsed, dependencies: CliDependencies): Promis
   return { kind: 'browser', browser }
 }
 
+// Lane D5: chromium, firefox and webkit name an engine (C-128); anything else is a Chromium's path, so a program named
+// chromium in this folder is written ./chromium.
 function browserApps(parsed: Parsed, browser: string, cwd: string): RunApps {
   const baseUrl = singleBaseUrl(parsed.list('base-url'))
-  return { kind: 'browser', browserPath: resolve(cwd, browser), ...(baseUrl === undefined ? {} : { baseUrl }) }
+  const url = baseUrl === undefined ? {} : { baseUrl }
+  const engine = singleBrowserNames.find((name) => name === browser)
+  return engine === undefined ? { kind: 'browser', browserPath: resolve(cwd, browser), ...url } : { kind: 'browser', browserName: engine, ...url }
 }
+
+const singleBrowserNames: readonly SingleBrowserName[] = ['chromium', 'firefox', 'webkit']
 
 function configApps(parsed: Parsed, config: LoadedConfig, dependencies: CliDependencies): RunApps {
   const baseUrls = configBaseUrls(parsed.list('base-url'), config)

@@ -286,14 +286,14 @@ test('short budget', { locks: ['inbox'], timeout: ${budgetMs} }, async () => {
 })
 
 describe('per-call timeouts in a run', () => {
-  test('a call that shortens its action budget fails within it, and its event records the time it set', async () => {
+  test('a call that sets its own time fails within it, and its event records the time it set', async () => {
     const files = {
       'retest.config.ts': config,
       'tests/a.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'
 test('gives up early', async ({ page }) => {
   await page.getByTestId('missing').click({ timeout: 150 })
 })
-test('keeps the budget', async ({ page }) => {
+test('lengthens its time', async ({ page }) => {
   await page.getByTestId('save-task').click({ timeout: 60000 })
   await expect(page.getByTestId('save-task')).toBeVisible()
 })
@@ -306,8 +306,10 @@ test('keeps the budget', async ({ page }) => {
     assert.equal(early.failure?.message, "getByTestId('missing') matched no element in 150 ms.")
     const failed = eventsOfType(record.events, 'action.failed')
     assert.deepEqual(failed.map((event) => [event.command, event.timeoutMs]), [['click', 150]])
-    const completed = eventsOfType(record.events, 'action.completed').filter((event) => event.testId === testNamed(record.result, 'keeps the budget').testId)
-    assert.deepEqual(completed.map((event) => [event.command, event.timeoutMs]), [['click', 500]], 'a longer timeout is cut to the action budget')
+    // C-169: a longer timeout is the call's own, cut only to what the test has left.
+    const completed = eventsOfType(record.events, 'action.completed').filter((event) => event.testId === testNamed(record.result, 'lengthens its time').testId)
+    assert.deepEqual(completed.map((event) => [event.command, event.callTimeoutMs]), [['click', 60000]])
+    assert.ok(completed.every((event) => event.timeoutMs !== undefined && event.timeoutMs > 500), 'a longer timeout is given past the action budget')
     assert.match(human(record.events, record.result), /Waited +[\d.]+ (ms|s) for click, limit 150 ms set by the call/)
   })
 })

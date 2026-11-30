@@ -1,9 +1,10 @@
 import type { Counts } from '../protocol/events.ts'
+import type { NotEnforced } from '../protocol/execution.ts'
 import type { BrowserInfo, NativeInfo, RunResult } from '../protocol/result.ts'
 import type { RunRecord } from './run-record.ts'
 import { withoutCredentials } from '../protocol/url.ts'
 import { variantKey, variantPairs, type Variant } from '../protocol/variant.ts'
-import { testWarning } from '../protocol/warnings.ts'
+import { isWarned } from '../protocol/warnings.ts'
 import { addToCounts } from '../runner/outcome.ts'
 import { printable } from './format.ts'
 import { nativePlatformWords } from './native-identity.ts'
@@ -139,7 +140,7 @@ export function targetSummaries(result: RunResult, targets: RunTargets): TargetS
     const key = variantKey(test.variant)
     const summary = summaries.get(key) ?? { label: key, browser: variantBrowser(test.variant, targets), counts: noCounts(), warned: 0, durationMs: 0 }
     addToCounts(summary.counts, test.status)
-    if (testWarning(test) !== undefined) summary.warned += 1
+    if (isWarned(test)) summary.warned += 1
     summary.durationMs += test.durationMs
     summaries.set(key, summary)
   }
@@ -165,6 +166,54 @@ function variantBrowser(variant: Variant, targets: RunTargets): string {
     return [pairs.length === 1 ? describeBrowser(browser) : `${pair.slice(0, pair.indexOf('='))}: ${describeBrowser(browser)}`]
   })
   return described.join(', ')
+}
+
+/** A target whose driver does not enforce every part of R7 and R8, with those parts, as a report names it once. */
+export type UnenforcedTarget = { readonly target: string; readonly parts: readonly NotEnforced[] }
+
+/**
+ * Each target whose sessions name a part of R7 or R8 their driver does not enforce, in the order the run first met it,
+ * each part once. Empty when every driver enforced every part, so such a run reports nothing new.
+ *
+ * @example unenforcedTargets(result)[0] // { target: 'phone=pixel', parts: [{ rule: 'R8', part: 'dialog', capability: 'alerts' }] }
+ */
+export function unenforcedTargets(result: RunResult): UnenforcedTarget[] {
+  const found = new Map<string, Map<string, NotEnforced>>()
+  for (const test of result.files.flatMap((file) => file.tests)) {
+    for (const session of test.execution?.sessions ?? []) {
+      if (session.notEnforced === undefined) continue
+      const target = test.variant?.[session.app]
+      const key = target === undefined ? session.app : variantKey({ [session.app]: target })
+      const parts = found.get(key) ?? new Map<string, NotEnforced>()
+      for (const part of session.notEnforced) parts.set(`${part.rule} ${part.part}`, part)
+      found.set(key, parts)
+    }
+  }
+  return [...found].map(([target, parts]) => ({ target, parts: [...parts.values()] }))
+}
+
+const ruleNames: Readonly<Record<NotEnforced['rule'], string>> = { R7: 'R7 real-input', R8: 'R8 nothing-unasked' }
+
+/**
+ * A part of R7 or R8 a target's driver does not enforce, in plain words: the rule, then what Retest does not do there.
+ *
+ * @example describeNotEnforced({ rule: 'R8', part: 'dialog', capability: 'alerts' }) // 'R8 nothing-unasked: Retest does not fail an action on an alert nobody waited for.'
+ */
+export function describeNotEnforced(entry: NotEnforced): string {
+  return `${ruleNames[entry.rule]}: Retest does not ${notDone(entry)}.`
+}
+
+function notDone(entry: NotEnforced): string {
+  switch (entry.part) {
+    case 'dialog':
+      return `fail an action on ${entry.capability === 'alerts' ? 'an alert' : 'a dialog'} nobody waited for`
+    case 'file-picker':
+      return 'fail an action on a file picker nobody waited for'
+    case 'window':
+      return 'block a window the page opens with no click'
+    case 'key':
+      return 'stop a key that would land on another element'
+  }
 }
 
 function noCounts(): Counts {

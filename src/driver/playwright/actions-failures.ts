@@ -1,5 +1,7 @@
+import type { DriverIdentity } from '../capabilities.ts'
 import type { Failure } from '../../protocol/failures.ts'
 import { originAndPath } from '../../browser/page-url.ts'
+import { notSupported } from '../capabilities.ts'
 
 // The failures of the actions lane, in the words Retest's own drivers use, so a test reads the same failure whichever
 // driver ran it. A check Playwright's wait gave up on is read from its call log; one Retest checks itself is read from
@@ -38,18 +40,20 @@ const checkLines: readonly (readonly [RegExp, Check])[] = [
 const mobileWheelRefusal = /^Mouse wheel is not supported in mobile WebKit$/
 
 /**
- * The failure for a wheel Playwright's WebKit refused on a page laid out as a phone, which sent nothing of the wheel, or
- * undefined for any other error's first line.
+ * The failure for a wheel Playwright's WebKit refused on a page laid out as a phone, or undefined for any other error's
+ * first line. The driver declares `scroll` and cannot do it there, so it is the one error for `scroll`; the mouse moved
+ * onto the element before the wheel was refused, so `inputSent` says what the call sent.
  *
- * @example mobileWheel('Mouse wheel is not supported in mobile WebKit', "scroll getByTestId('terms')", true)?.class // 'unsupported'
+ * @example mobileWheel('Mouse wheel is not supported in mobile WebKit', "scroll getByTestId('terms')", playwrightCapabilities('webkit'), true)?.class // 'unsupported'
  */
-export function mobileWheel(said: string, action: string, inputSent: boolean): Failure | undefined {
+export function mobileWheel(said: string, action: string, driver: DriverIdentity, inputSent: boolean): Failure | undefined {
   if (!mobileWheelRefusal.test(said)) return undefined
-  return {
-    class: 'unsupported',
-    message: `Could not ${action}: the Playwright driver cannot turn the mouse wheel on WebKit on a page laid out as a phone, which Playwright does not support there. Give this WebKit target a screen with isMobile false, or run it on Chromium.`,
-    details: { capability: 'mobileWheel', driver: 'playwright', engine: 'webkit', inputSent },
-  }
+  const refused = notSupported(driver, {
+    capability: 'scroll',
+    cannot: `${action} with the mouse wheel on a page laid out as a phone, which Playwright does not support on WebKit`,
+    instead: 'Scroll with keys there, give this WebKit target a screen with isMobile false, or run it on Chromium.',
+  })
+  return { ...refused, details: { ...refused.details, inputSent } }
 }
 
 /**
@@ -104,11 +108,12 @@ const checkableKinds = 'a checkbox, a radio button, or an element whose role is 
 
 /**
  * The failure for an element the action does not take, which fails at once: `action` as failures name it, such as
- * "fill getByTestId('agree')", and `verb`, the method the test called.
+ * "fill getByTestId('agree')", and `verb`, the method the test called. Where the driver, not the element, is short, as
+ * for a field Retest would set by script or a list WebKit's keys cannot choose from, it is the one error, naming `driver`.
  *
- * @example unfit("fill getByTestId('agree')", 'fill', { reason: 'field', element: '<input type="checkbox">' }).class // 'unsupported'
+ * @example unfit("fill getByTestId('agree')", 'fill', { reason: 'field', element: '<input type="checkbox">' }, playwrightCapabilities('chromium')).class // 'unsupported'
  */
-export function unfit(action: string, verb: string, { reason, element }: Unfit): Failure {
+export function unfit(action: string, verb: string, { reason, element }: Unfit, driver: DriverIdentity): Failure {
   switch (reason) {
     case 'multiline':
       return {
@@ -119,11 +124,12 @@ export function unfit(action: string, verb: string, { reason, element }: Unfit):
     case 'field':
       return { class: 'unsupported', message: `Could not ${action}: it is ${element}, and fill supports ${fieldKinds}.`, details: { field: element } }
     case 'scripted':
-      return {
-        class: 'unsupported',
-        message: `Could not ${action}: it is ${element}. Retest sets a date, time, range or colour field by script, and on the Playwright driver the step's record cannot say so yet, so Retest does not fill it.`,
-        details: { field: element, driver: 'playwright' },
-      }
+      return notSupported(driver, {
+        capability: 'fill',
+        cannot: `${action}, which is ${element}: Retest sets a date, time, range or colour field by script, and the step's record cannot say so yet`,
+        instead: "Run this test on Retest's own Chromium driver, or fill the field once the record can say it was set by script.",
+        details: { field: element },
+      })
     case 'checkable':
       return { class: 'unsupported', message: `Could not ${action}: it is ${element}, and ${verb}() works on ${checkableKinds}.`, details: { element } }
     case 'radio':
@@ -141,11 +147,12 @@ export function unfit(action: string, verb: string, { reason, element }: Unfit):
     case 'multiple':
       return { class: 'usage', message: `Could not ${action}: it is ${element}, which takes one option, and select() was given a list. Pass one option, not a list.`, details: { element } }
     case 'split':
-      return {
-        class: 'unsupported',
-        message: `Could not ${action}: it is ${element}, and on WebKit a person chooses several options of a list with keys only as one unbroken run, which these options are not. Retest typed nothing.`,
-        details: { element, engine: 'webkit' },
-      }
+      return notSupported(driver, {
+        capability: 'selectOption',
+        cannot: `${action}, which is ${element}: on WebKit a person chooses several options of a list with keys only as one unbroken run, which these options are not`,
+        instead: 'Choose options next to each other, or run this test on Chromium or Firefox.',
+        details: { element },
+      })
     case 'unreachable':
       return {
         class: 'unsupported',

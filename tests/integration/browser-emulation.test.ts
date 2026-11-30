@@ -115,10 +115,12 @@ test('tap on a page without a touch screen fails at once as unsupported and send
   const { page } = await emulatedPage(t, undefined)
   assertOk(await goto(page, '/device'))
   const { value: result, ms } = await timed(tap(page, 'touch-target', 5000))
-  assert.deepEqual(failureOf(result), {
-    class: 'unsupported',
-    message: "Could not tap getByTestId('touch-target'): the page does not emulate a touch screen, and tap() needs one.",
-  })
+  // The one error for a capability a driver lacks, or lacks on this page: its wording names the driver that refused.
+  const refused = failureOf(result)
+  assert.equal(refused.class, 'unsupported')
+  assert.match(refused.message, /^Not supported: tap\n/)
+  assert.equal(refused.details?.['capability'], 'tap')
+  assert.equal(refused.details?.['inputSent'], false)
   assert.ok(ms < 500, `took ${ms} ms`)
   assert.equal((await observe(page, 'touch-events')).text, '')
 })

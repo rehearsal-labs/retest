@@ -5,11 +5,31 @@ import type { ConformanceDifference, SuiteDifference } from './engine-expectatio
 // Chrome declares nothing. A declaration that stops holding fails its case: remove it then, with its item on that page
 // and its line in the guide's section for the engine.
 
-const firefoxPhone = 'Firefox cannot emulate a touch screen, a mobile layout through WebDriver BiDi in the release Retest drives. A Firefox target takes a viewport, and no device.'
-const webKitPhone = "Retest's WebKit driver cannot emulate a mobile layout or a touch screen. Give this WebKit target a viewport, or a screen with isMobile and touch false."
-const firefoxMobileLayout = 'The Playwright driver cannot lay a page out as a phone does on Firefox, which Playwright does not support there. Give this Firefox target a screen with isMobile false, or run it on Chromium or WebKit.'
-const webKitMobileWheel = "Could not scroll getByTestId('terms'): the Playwright driver cannot turn the mouse wheel on WebKit on a page laid out as a phone, which Playwright does not support there. Give this WebKit target a screen with isMobile false, or run it on Chromium."
-const firefoxToggle = 'Firefox cannot verify the native option holding keyboard focus before toggling it. A move can leave that focus unchanged, so Retest refuses multiple-select keyboard input before an unrequested option could be selected. Retest sent no input.'
+// A phone's screen asks for a touch screen first, which neither of Retest's own Firefox and WebKit drivers declares.
+const firefoxPhone = {
+  class: 'unsupported',
+  message: "Not supported: touch\nRetest's own Firefox driver cannot emulate a touch screen.\nA Firefox target takes a viewport, and no device.",
+  details: { capability: 'touch', driver: 'retest', drives: 'firefox', inputSent: false },
+}
+const webKitPhone = {
+  class: 'unsupported',
+  message: "Not supported: touch\nRetest's own WebKit driver cannot emulate a touch screen.\nGive this WebKit target a viewport, or a screen with isMobile and touch false.",
+  details: { capability: 'touch', driver: 'retest', drives: 'webkit', inputSent: false },
+}
+// On the Playwright driver a phone's layout is refused on Firefox as the page opens, and on WebKit a phone's layout takes
+// no mouse wheel; each is the one error.
+const firefoxMobileLayout = {
+  class: 'unsupported',
+  message: 'Not supported: mobileLayout\nThe Playwright driver on Firefox cannot lay a page out as a phone does, which Playwright does not support on Firefox.\nGive this Firefox target a screen with isMobile false, or run it on Chromium or WebKit.',
+  details: { capability: 'mobileLayout', driver: 'playwright', drives: 'firefox', inputSent: false },
+}
+const webKitMobileWheel = {
+  class: 'unsupported',
+  message: "Not supported: scroll\nThe Playwright driver on WebKit cannot scroll getByTestId('terms') with the mouse wheel on a page laid out as a phone, which Playwright does not support on WebKit.\nScroll with keys there, give this WebKit target a screen with isMobile false, or run it on Chromium.",
+  details: { capability: 'scroll', driver: 'playwright', drives: 'webkit', inputSent: true },
+}
+const firefoxToggle = 'Firefox cannot verify the native option holding keyboard focus before toggling it. A move can leave that focus unchanged, so Retest refuses multiple-select keyboard input before an unrequested option could be selected'
+const toggleInstead = 'Choose one option at a time, or run this test on Chromium.'
 const titleWithEscape = '\u009bBell tab \u001b[2J'
 
 // The failure of a command an alert nothing waited for holds the page during, on an engine that does not answer it.
@@ -18,7 +38,8 @@ function heldDialog(command: string): string {
 }
 
 function refusedToggle(choice: string) {
-  return { ok: false, failure: { class: 'unsupported', message: `Could not select ${choice} in getByTestId('toppings'): ${firefoxToggle}`, details: { inputSent: false } } }
+  const message = `Not supported: selectOption\nRetest's own Firefox driver cannot select ${choice} in getByTestId('toppings') with keys: ${firefoxToggle}.\n${toggleInstead}`
+  return { ok: false, failure: { class: 'unsupported', message, details: { capability: 'selectOption', driver: 'retest', drives: 'firefox', inputSent: false } } }
 }
 
 // A role or label lookup refused on an engine whose tree, as Retest reads it, stops at shadow roots, naming the host of
@@ -26,7 +47,7 @@ function refusedToggle(choice: string) {
 function shadowRefusal(engine: string, command: string, host = '<checkout-panel>') {
   return {
     class: 'unsupported',
-    message: `Could not ${command}: on ${engine}, Retest finds by role or label outside shadow roots only, and the open shadow root of ${host} could hold a match. Find the element by test id, text or CSS.`,
+    message: `Not supported: shadowRoots\nRetest's own ${engine} driver cannot ${command}, since it finds by role or label outside shadow roots only, and the open shadow root of ${host} could hold a match.\nFind the element by test id, text or CSS.`,
   }
 }
 
@@ -67,15 +88,6 @@ export const suiteDifferences: readonly SuiteDifference[] = [
     reason: 'Firefox types a fill key by key, so the first event the input guard stops is keydown rather than the beforeinput of text Chrome inserts.',
     documented: { item: 1, title: 'Typing is key by key, so a stopped fill names `keydown`.' },
     observed: { check: 'focused', focus: '<input data-testid="other">', event: 'keydown' },
-  },
-  {
-    engine: 'firefox',
-    driver: 'playwright',
-    suite: 'browser-actions',
-    case: ['fill stops the typing when the focus moves after Retest focused the field, and names where it went', 'Release checklist'],
-    reason: "Playwright's Firefox puts the text in as a composition, so the guard on input stops it at the composition's end rather than at the beforeinput of text Chrome inserts.",
-    documented: { item: 17, title: 'On the Playwright driver, a stopped fill names `compositionend`.' },
-    observed: { check: 'focused', focus: '<input data-testid="other">', event: 'compositionend' },
   },
   {
     engine: 'firefox',
@@ -134,7 +146,7 @@ export const suiteDifferences: readonly SuiteDifference[] = [
     case: ['a scroll delta is in CSS pixels, also on a phone page zoomed out to fit, where the wheel still scrolls'],
     reason: 'WebDriver BiDi in Firefox 158 offers no touch screen and no mobile layout, so a page asked to emulate a phone is refused as it opens.',
     documented: { item: 5, title: 'No phone or touch screen.' },
-    observed: { plain: 'moved by 60', phone: { refused: { class: 'unsupported', message: firefoxPhone } } },
+    observed: { plain: 'moved by 60', phone: { refused: firefoxPhone } },
   },
   {
     engine: 'webkit',
@@ -142,7 +154,7 @@ export const suiteDifferences: readonly SuiteDifference[] = [
     case: ['a scroll delta is in CSS pixels, also on a phone page zoomed out to fit, where the wheel still scrolls'],
     reason: "Retest's WebKit driver has no mobile layout and no touch screen, so a page asked to emulate a phone is refused as it opens.",
     documented: { item: 6, title: 'No phone or touch screen.' },
-    observed: { plain: 'moved by 60', phone: { refused: { class: 'unsupported', message: webKitPhone } } },
+    observed: { plain: 'moved by 60', phone: { refused: webKitPhone } },
   },
   {
     engine: 'firefox',
@@ -151,16 +163,16 @@ export const suiteDifferences: readonly SuiteDifference[] = [
     case: ['a scroll delta is in CSS pixels, also on a phone page zoomed out to fit, where the wheel still scrolls'],
     reason: "Playwright's Firefox has no mobile layout, so the Playwright driver refuses a page asked to lay out as a phone as it opens.",
     documented: { item: 18, title: "On the Playwright driver, a phone's layout is refused." },
-    observed: { plain: 'moved by 60', phone: { refused: { class: 'unsupported', message: firefoxMobileLayout, details: { capability: 'mobileLayout', driver: 'playwright', engine: 'firefox' } } } },
+    observed: { plain: 'moved by 60', phone: { refused: firefoxMobileLayout } },
   },
   {
     engine: 'webkit',
     driver: 'playwright',
     suite: 'browser-actions',
     case: ['a scroll delta is in CSS pixels, also on a phone page zoomed out to fit, where the wheel still scrolls'],
-    reason: "Playwright's WebKit turns no mouse wheel on a page laid out as a phone, so the Playwright driver refuses the scroll there by name.",
+    reason: "Playwright's WebKit turns no mouse wheel on a page laid out as a phone, and Playwright has no touch drag there, so the Playwright driver refuses the scroll as the one error.",
     documented: { item: 18, title: 'On the Playwright driver, a page laid out as a phone takes no mouse wheel.' },
-    observed: { plain: 'moved by 60', phone: { refused: { class: 'unsupported', message: webKitMobileWheel, details: { capability: 'mobileWheel', driver: 'playwright', engine: 'webkit', inputSent: true } } } },
+    observed: { plain: 'moved by 60', phone: { refused: webKitMobileWheel } },
   },
   {
     engine: 'firefox',
@@ -569,6 +581,24 @@ export const suiteDifferences: readonly SuiteDifference[] = [
     documented: { item: 12, title: 'Role and label lookups stop at shadow roots.' },
     observed: treeLookups('WebKit'),
   },
+  {
+    engine: 'firefox',
+    driver: 'playwright',
+    suite: 'browser-context',
+    case: ['a place and the permission to read it reach the page (C-082)'],
+    reason: "Playwright's Firefox gives the page the place without asking, and its Permissions API still answers prompt for it.",
+    documented: { item: 17, title: 'A granted place still reads as `prompt`.' },
+    observed: { place: '52.52,13.4', permission: 'prompt' },
+  },
+  {
+    engine: 'firefox',
+    driver: 'playwright',
+    suite: 'browser-context',
+    case: ["one of Playwright's phones by name lays the page out at its screen (C-076)"],
+    reason: "Playwright does not lay a page out as a phone's on Firefox, so the driver refuses a phone by name rather than open a page that only looks like one.",
+    documented: { item: 5, title: 'No phone or touch screen.' },
+    observed: { refused: 'The Playwright driver cannot lay a page out as a phone does on Firefox, which Playwright does not support there. Give this Firefox target a screen with isMobile false, or run it on Chromium or WebKit.' },
+  },
 ]
 
 /** The conformance cases an engine ends otherwise. */
@@ -583,7 +613,7 @@ export const conformanceDifferences: readonly ConformanceDifference[] = [
       class: 'unsupported',
       operation: 'select',
       at: { holding: "getByLabel('Toppings').select(['Olives', 'Basil'])" },
-      message: `Could not select ['Olives', 'Basil'] in getByLabel('Toppings'): ${firefoxToggle}`,
+      message: `Not supported: selectOption\nRetest's own Firefox driver cannot select ['Olives', 'Basil'] in getByLabel('Toppings') with keys: ${firefoxToggle}.\n${toggleInstead}`,
     },
     facts: [
       { kind: 'detail', key: 'inputSent', value: false },

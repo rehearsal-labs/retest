@@ -36,6 +36,23 @@ describe('a call that gives itself a timeout', () => {
     await scripted.finish()
   })
 
+  // C-169: a call's own time is the call's, longer than the action budget too, as Playwright's is.
+  test('is given in full when it is longer than the action budget, and the event records it as the limit', async () => {
+    const scripted = await scriptedTest({ timeouts: { action: 200, test: 10_000 } })
+    const startedAt = performance.now()
+    scripted.process.deliver({ type: 'command', ...scripted.process.scope, id: 1, app: scriptedApp, command: missing, timeoutMs: 700, callTimeoutMs: 700 })
+    const answer = await scripted.process.answer(1)
+    const tookMs = performance.now() - startedAt
+    assert.equal(answer.ok ? undefined : answer.failure.message, "getByTestId('missing') matched no element in 700 ms.")
+    assert.ok(tookMs >= 690, `the page was given 700 ms and answered after ${Math.round(tookMs)} ms, not the 200 ms budget`)
+    const event = failedAction(scripted.events)
+    assert.deepEqual([event.timeoutMs, event.callTimeoutMs], [700, 700])
+    const [stamped] = stamp([event])
+    assert.ok(stamped?.type === 'action.failed')
+    assert.match(describeWait(stamped, formatDuration), /, limit 700 ms set by the call$/)
+    await scripted.finish()
+  })
+
   test("is cut to the test's time left, and the card says the call's longer timeout was not the limit", async () => {
     const scripted = await scriptedTest({ timeouts: { action: 5000, test: 400 } })
     scripted.process.deliver({ type: 'command', ...scripted.process.scope, id: 1, app: scriptedApp, command: missing, timeoutMs: 2000, callTimeoutMs: 2000 })

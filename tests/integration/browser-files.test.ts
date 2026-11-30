@@ -92,7 +92,7 @@ async function send(page: OwnedPage, files: number): Promise<void> {
 // The attempt's files on a page of this browser, writing what they make into `runFolder` and their events into `events`,
 // and hiding what `redactor` knows.
 function attemptFiles(page: OwnedPage, runFolder: string, events: EventBody[], downloads?: string, redactor?: Redactor): AttemptFiles {
-  const pages = new Map([['web', { files: page.files, where: 'on this browser', sessionId: 'attempt1:web', ...(downloads === undefined ? {} : { downloads: { folder: downloads, reference: 'artifacts/attempt1/web/downloads' } }) }]])
+  const pages = new Map([['web', { capabilities: page.capabilities, files: page.files, where: 'on this browser', sessionId: 'attempt1:web', ...(downloads === undefined ? {} : { downloads: { folder: downloads, reference: 'artifacts/attempt1/web/downloads' } }) }]])
   return new AttemptFiles({ pages, runFolder, testId: 'files', attemptId: 'attempt1', emit: (body) => events.push(body), ...(redactor === undefined ? {} : { redactor }) })
 }
 

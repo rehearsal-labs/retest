@@ -3,6 +3,7 @@ import type { SourceLocation } from '../protocol/failures.ts'
 import type { FrameRecipe, LocatorDialect, LocatorRecipe } from '../protocol/locator.ts'
 import type { AppDialog } from './dialog.ts'
 import type { InboxLink } from './inbox.ts'
+import type { PlaywrightPage } from './raw-page.ts'
 import type { BuiltRecipe } from './locator-recipes.ts'
 import type { Alert, BrowserContext, Download, FileChooser, Frame, Locator, NativeKeyboard, NativeLocatorStep, Page, SwipeDirection } from './page.ts'
 import type { TestRun } from './test-run.ts'
@@ -12,6 +13,8 @@ import { parseKey } from '../protocol/keys.ts'
 import { pageAddress } from '../protocol/locator-checks.ts'
 import { framePathOf, sameFramePath } from '../protocol/locator.ts'
 import { recordedTitle } from '../protocol/page-facts.ts'
+import { rawAccessHas, rawTestSecret } from '../protocol/raw-access.ts'
+import { maxTimeout } from '../protocol/timeouts.ts'
 import { isPlainObject } from '../protocol/schema.ts'
 import { listWords } from '../shared/list-words.ts'
 import { readScrollArgument, readSelectArgument } from './action-arguments.ts'
@@ -75,6 +78,8 @@ export class AppPage implements Page<true> {
   goto(url: string | InboxLink, options?: unknown): Promise<void> {
     const location = this.#run.location()
     const link = inboxLinkReference(url)
+    // Lane D9: a link from an inbox can carry a token, and a test with raw access could read it from the page's address.
+    if (link !== undefined && this.#run.raw) throw this.#run.fail(withLocation(rawTestSecret('goto() of a link from an inbox'), location))
     if (link !== undefined) return this.#run.action(this.#app, { kind: 'goto', url: link }, location, options)
     if (typeof url !== 'string') throw misuse(`goto() takes a URL string, received ${formatValue(url)}.`, this.#run)
     return this.#run.action(this.#app, { kind: 'goto', url }, location, options)
@@ -114,6 +119,21 @@ export class AppPage implements Page<true> {
 
   goForward(options?: unknown): Promise<void> {
     return this.#run.action(this.#app, { kind: 'goForward' }, this.#run.location(), options)
+  }
+
+  setDefaultTimeout(timeout: number): void {
+    this.#run.setDefaultTime(this.#app, 'all', this.#defaultTime('setDefaultTimeout', timeout))
+  }
+
+  setDefaultNavigationTimeout(timeout: number): void {
+    this.#run.setDefaultTime(this.#app, 'navigation', this.#defaultTime('setDefaultNavigationTimeout', timeout))
+  }
+
+  // A default time is a whole number of milliseconds Retest takes as a call's own. Playwright's zero, no limit at all,
+  // has no place where every call stays inside the test's time.
+  #defaultTime(method: string, timeout: unknown): number {
+    if (typeof timeout === 'number' && Number.isInteger(timeout) && timeout >= 1 && timeout <= maxTimeout) return timeout
+    throw misuse(`page.${method}() takes a whole number of milliseconds from 1 to ${maxTimeout}, received ${formatValue(timeout)}. Every call stays inside the test's time.`, this.#run)
   }
 
   // A look reads the page's whole address and title; the reads give them as Retest records a page.
@@ -164,6 +184,12 @@ export class AppPage implements Page<true> {
     return this.#run.action(this.#app, { kind: 'close' }, this.#run.location(), options)
   }
 
+  setViewportSize(size: unknown, options?: unknown): Promise<void> {
+    const location = this.#run.location()
+    const { width, height } = readViewportSize(size, this.#run)
+    return this.#run.action(this.#app, { kind: 'setViewportSize', width, height }, location, options)
+  }
+
   route(pattern: unknown, answer: unknown): Promise<void> {
     return route({ run: this.#run, app: this.#app, scope: 'page' }, pattern, answer)
   }
@@ -206,6 +232,12 @@ export class AppPage implements Page<true> {
 
   swipe(direction: unknown, options?: unknown): Promise<void> {
     return swipe({ run: this.#run, app: this.#app }, direction, options)
+  }
+
+  // Lane D9: Playwright's own page for this app's page, which the test's process joins; refused by name in a test that
+  // did not ask for raw access.
+  raw(): Promise<PlaywrightPage> {
+    return this.#run.rawPage(this.#app, this.#run.location())
   }
 
   #locator(built: BuiltRecipe): AppLocator {
@@ -270,7 +302,7 @@ export class AppContext implements BrowserContext {
 // A listener in the test's process could answer a dialog or a file picker with no failure, so the page's events come
 // with raw Playwright access only (R8); one of them is waited for with `page.waitForEvent()`.
 function listenerRefused(call: string, run: TestRun): Error {
-  const message = `${call} comes with raw Playwright access, since a listener in the test's process could answer a dialog or a file picker with no failure. Wait for one event with page.waitForEvent() instead.`
+  const message = `${call} is refused, since a listener in the test's process could answer a dialog or a file picker with no failure. Wait for one event with page.waitForEvent() instead. ${rawAccessHas(call)}`
   return run.fail({ ...failure('unsupported', message, run.location()), details: { rule: 'R8' } })
 }
 
@@ -340,7 +372,10 @@ export class AppLocator implements Locator<true> {
     const location = run.location()
     // A code from an inbox is a secret too, so it is told apart first.
     const code = inboxCodeReference(value)
+    // Lane D9: a test with raw access holds Playwright's page and could read the field, so it is typed no secret (R1).
+    if (code !== undefined && run.raw) throw run.fail(withLocation(rawTestSecret("fill() of an inbox message's code"), location))
     if (code !== undefined) return run.action(app, { kind: 'fill', locator: recipe, value: code }, location, options)
+    if (value instanceof Secret && run.raw) throw run.fail(withLocation(rawTestSecret(`fill() of secret(${JSON.stringify(value.name)})`), location))
     if (value instanceof Secret) return run.action(app, { kind: 'fill', locator: recipe, value: { secret: value.name } }, location, options)
     if (typeof value !== 'string') throw misuse(`fill() takes a string, received ${formatValue(value)}.`, run)
     return run.action(app, { kind: 'fill', locator: recipe, value }, location, options)
@@ -426,6 +461,7 @@ export class AppLocator implements Locator<true> {
     if (into === undefined) throw misuse(`dragTo() takes the locator of the element to drop on, such as page.getByTestId('done'), received ${formatValue(target)}.`, run)
     if (into.run !== run || into.app !== app) throw misuse(`dragTo() drops on an element of the same page. The target is a locator of ${into.app === app ? 'another test' : `the app ${into.app}`}.`, run)
     const read = readDragOptions(options)
+    if (!read.ok && read.rule !== undefined) throw run.fail({ ...failure('usage', read.problem, location), details: { rule: read.rule } })
     if (!read.ok) throw misuse(read.problem, run)
     return run.action(app, { kind: 'dragTo', locator: recipe, target: into.recipe, ...read.steps }, location, read.call)
   }
@@ -607,4 +643,24 @@ function stepRecipe(step: Record<string, unknown>, written: Record<string, unkno
 function definedOptions(options: Record<string, unknown>): Record<string, unknown> | undefined {
   const given = Object.entries(options).filter(([, value]) => value !== undefined)
   return given.length === 0 ? undefined : Object.fromEntries(given)
+}
+
+// What a test may change on an open page: its width and height alone. A pixel ratio, a touch screen and a phone's
+// layout belong to the page as it opens, so each is refused by its own name.
+const openingOnly: Readonly<Record<string, string>> = { deviceScaleFactor: 'a pixel ratio', isMobile: "a phone's layout", hasTouch: 'a touch screen' }
+
+function readViewportSize(size: unknown, run: TestRun): { width: number; height: number } {
+  if (!isPlainObject(size)) throw misuse(`setViewportSize() takes { width, height } in CSS pixels, received ${formatValue(size)}.`, run)
+  for (const key of Object.keys(size)) {
+    const named = Object.hasOwn(openingOnly, key) ? openingOnly[key] : undefined
+    if (named !== undefined) throw misuse(`setViewportSize() changes the width and height alone, and ${key} sets ${named}, which a page takes as it opens. Set emulate on the target instead.`, run)
+    if (key !== 'width' && key !== 'height') throw misuse(`setViewportSize() takes { width, height } alone, received the key ${JSON.stringify(key)}.`, run)
+  }
+  const { width, height } = size
+  if (!isPixels(width) || !isPixels(height)) throw misuse(`setViewportSize() takes a width and a height in whole CSS pixels from 1, received ${formatValue(size)}.`, run)
+  return { width, height }
+}
+
+function isPixels(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1
 }
