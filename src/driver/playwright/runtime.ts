@@ -32,6 +32,7 @@ import { contextRefusal } from './runtime-context.ts'
 import { firefoxPreferences, firstSaveWaitMs, firstSessionSave } from './runtime-firefox.ts'
 import { holdsProfile, launchingInto, makeLaunchFolder, removeLaunchFolder, sweepLaunchFolders } from './runtime-folders.ts'
 import { giveFixedFont, needsFixedFont } from './runtime-fonts.ts'
+import { registerGuardFinder } from './guard.ts'
 import { rawDialogGraceMs, RawShare } from './raw.ts'
 import { keepBrowserOutput } from './runtime-output.ts'
 import { watchGroup } from './runtime-watch.ts'
@@ -340,6 +341,7 @@ export class PlaywrightBrowser implements WebRuntime {
   }
 
   async #openContext(options: BrowserContextOptions): Promise<{ readonly context: BrowserContext; readonly page: Page }> {
+    await registerGuardFinder()
     const context = await this.#browser.newContext(options)
     try {
       // On macOS a Chromium page sets monospace in Menlo, as a person's Chrome does (runtime-fonts.ts): the first page

@@ -186,9 +186,21 @@ export function installGuard(context: BrowserContext, shareable = false): Promis
 }
 
 async function install(context: BrowserContext, shareable: boolean): Promise<void> {
-  registering ??= register()
-  await registering
+  await registerGuardFinder()
   await context.addInitScript({ content: guardInitSource(names, shareable) })
+}
+
+/**
+ * Registers the guard's finder with Playwright, once per process. Playwright gives a finder only to the contexts made
+ * after it is registered, or known to it as it registers: a context made at the same moment as the first one gets none,
+ * and every query of the guard there fails as an unknown engine, so the guard is not in place on its page. So every
+ * context is made only once it is registered.
+ *
+ * @example await registerGuardFinder(); const context = await browser.newContext()
+ */
+export function registerGuardFinder(): Promise<void> {
+  registering ??= register()
+  return registering
 }
 
 /**
