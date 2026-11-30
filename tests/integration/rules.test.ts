@@ -294,7 +294,7 @@ test(`gate C: R4, a browser killed while a click is with the page, on ${engine.l
     'retest.config.ts': configSource(`{ apps: { web: ${engine.target(`baseUrl: ${JSON.stringify(site.url)}`)} } }`),
     'tests/lost.retest.ts': lostTests,
   })
-  const started = await startRun(t, { files: [], cwd: root, browser: false, timeouts: budgets({ action: 20_000, test: 30_000 }), env: engine.environment })
+  const started = await startRun(t, { files: [], cwd: root, browser: false, timeouts: budgets({ action: 20_000, test: 30_000 }), env: engine.environment }) // the click and its test outlast the kill, which comes within seconds
   const browser = await started.retest.waitForEvent('browser.started')
   await awaitPosts(site, '/pressed', 1, 20_000)
   // The browser is killed from outside, as a crash would end it, through the record of what the run launched, each
