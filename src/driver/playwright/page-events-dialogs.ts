@@ -29,6 +29,7 @@ type Waiter = { readonly settle: (wait: DialogWait) => void }
 export class PageDialogs {
   readonly #unwaited: Listeners<UnwaitedDialog>
   readonly #closed: Listeners<ClosedDialog>
+  readonly #kept: Listeners<void>
   // Every dialog Retest answered itself, in order, so a command can tell which arrived while it ran.
   readonly #answeredByRetest: UnwaitedDialog[] = []
   // How many `beforeunload` dialogs the test dismissed, each keeping the page where it was.
@@ -44,7 +45,13 @@ export class PageDialogs {
   constructor(onListenerError: (error: unknown) => void, raw?: RawState) {
     this.#unwaited = new Listeners(onListenerError)
     this.#closed = new Listeners(onListenerError)
+    this.#kept = new Listeners(onListenerError)
     this.#raw = raw
+  }
+
+  /** Hears each `beforeunload` dialog the test dismisses, which keeps the page where it was. Returns a stop. */
+  onPageKept(listener: () => void): () => void {
+    return this.#kept.add(listener)
   }
 
   /** The kind of the dialog open on the page, while one is, whoever it was given to. */
@@ -102,6 +109,7 @@ export class PageDialogs {
     // The navigation a dismissed beforeunload stops can answer before the dialog is told closed, so it is counted now.
     if (open.type === 'beforeunload' && !reply.accept) this.#pagesKept += 1
     const answering = reply.accept ? open.dialog.accept(promptText) : open.dialog.dismiss()
+    if (open.type === 'beforeunload' && !reply.accept) void answering.then(() => this.#kept.emit(), () => undefined)
     const settled = await within(answering, timeoutMs)
     if (settled.status === 'done') {
       this.#close(open, reply.accept)

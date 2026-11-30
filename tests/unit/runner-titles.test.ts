@@ -445,7 +445,9 @@ test('shows the account', async ({ page }) => {
 // The browser hands a title over long, and the parent redacts it before it cuts it to the length it records.
 describe('long titles in a run', async () => {
   const variable = 'RETEST_UNIT_LONG_TITLE_PASSWORD'
-  const password = 'hunter2-4410'
+  // Its first two letters, which the last case looks for in every line, are ones no random id of a run holds: an
+  // attempt id is lowercase base 36, so a value starting "hu" was found in one by chance.
+  const password = 'H#nter2-4410'
   const kept = 'a'.repeat(295)
   const config = `import { chromium, defineConfig, env } from '@rehearsal-labs/retest'
 

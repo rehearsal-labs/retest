@@ -4,6 +4,7 @@ import type { ElectronPage, Locator, NativeLocator, Page } from '../api/page.ts'
 import type { RetestTypeError } from '../config/register.ts'
 import type { AlignEdge, LayoutCheckRecord } from '../protocol/layout-checks.ts'
 import type { ExpectedText, LocatorCheckRecord, PageCheckRecord } from '../protocol/locator-checks.ts'
+import type { UrlPatternObject } from '../protocol/routes.ts'
 import type { MaskReader, ScreenshotCallProblem } from './screenshot.ts'
 import type { Called, OrderMatcher, ThrownExpectation, ValueCheck } from './value-checks.ts'
 import { locatorTarget, pageTarget } from '../api/app-page.ts'
@@ -456,7 +457,7 @@ export interface PageMatchers {
    * await expect(page).toHaveURL(new URLPattern({ pathname: '/tasks/:id' }))
    */
   toHaveURL(url: string | RegExp, options?: TextAssertionOptions): Promise<void>
-  toHaveURL(url: URLPattern, options?: AssertionOptions): Promise<void>
+  toHaveURL(url: UrlPatternObject, options?: AssertionOptions): Promise<void>
   /**
    * Waits until the page's title equals `title`, compared as `toHaveText` compares a string, or matches a `RegExp`
    * anywhere in the title as the page has it.

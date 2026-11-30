@@ -1,6 +1,6 @@
 import type { CallOptions } from '../api/call-options.ts'
 import type { KeyArgument } from '../api/key-argument.ts'
-import type { RoleOptions, TextOptions } from '../api/page.ts'
+import type { ClickOptions, DblclickOptions, PointOptions, PositionOptions, PressOptions, RoleOptions, TextOptions } from '../api/page.ts'
 import type { AriaRole } from '../protocol/aria-role.ts'
 
 /**
@@ -107,16 +107,23 @@ export interface Locator extends Finders {
   or(locator: Locator): Locator
   /** Replaces the field's value by typing it. */
   fill(value: string, options?: CallOptions): Promise<void>
-  /** Clicks the element's centre once it is visible, stable, enabled and not covered. */
-  click(options?: CallOptions): Promise<void>
-  /** Moves the mouse to the element's centre once it is visible, stable and not covered. */
-  hover(options?: CallOptions): Promise<void>
-  /** Focuses the element and presses a key on it. */
-  press<const K extends string>(key: KeyArgument<K>, options?: CallOptions): Promise<void>
+  /**
+   * Clicks the element's centre, or the point `position` names, once it is visible, stable, enabled and not covered,
+   * with Playwright's `button`, `modifiers`, `clickCount` and `delay` on the Playwright driver.
+   */
+  click(options?: ClickOptions): Promise<void>
+  /** Clicks the element twice in a row, which the page hears as a double click. */
+  dblclick(options?: DblclickOptions): Promise<void>
+  /** Moves the mouse to the element's centre, or the point `position` names, once it is visible, stable and not covered. */
+  hover(options?: PointOptions): Promise<void>
+  /** Focuses the element and presses a key on it, held `delay` milliseconds. */
+  press<const K extends string>(key: KeyArgument<K>, options?: PressOptions): Promise<void>
+  /** Types the text key by key at the caret once the element is visible, enabled and keeps the focus. */
+  pressSequentially(text: string, options?: PressOptions): Promise<void>
   /** Ticks a checkbox or radio button by clicking it once, unless it is ticked already. */
-  check(options?: CallOptions): Promise<void>
+  check(options?: PositionOptions): Promise<void>
   /** Unticks a checkbox by clicking it once, unless it is unticked already. */
-  uncheck(options?: CallOptions): Promise<void>
+  uncheck(options?: PositionOptions): Promise<void>
   /**
    * Chooses one option of a `<select>`, named by its label or by its value. A bare string, a list and `{ index }` are
    * refused by name, since Playwright reads a string as a value or a label and Retest has to know which.
@@ -128,8 +135,16 @@ export interface Locator extends Finders {
 
 /** The keyboard of a Playwright test file's page. It presses keys on whatever holds the focus. */
 export interface Keyboard {
-  /** Presses a key and releases it. */
-  press<const K extends string>(key: KeyArgument<K>, options?: CallOptions): Promise<void>
+  /** Presses a key and releases it, held `delay` milliseconds. */
+  press<const K extends string>(key: KeyArgument<K>, options?: { readonly delay?: number }): Promise<void>
+  /** Holds one key down until `up()` lets it go. */
+  down<const K extends string>(key: KeyArgument<K>): Promise<void>
+  /** Lets go of a key `down()` held. */
+  up<const K extends string>(key: KeyArgument<K>): Promise<void>
+  /** Types text key by key, each key held `delay` milliseconds. */
+  type(text: string, options?: { readonly delay?: number }): Promise<void>
+  /** Puts text in at once, with no key events. */
+  insertText(text: string): Promise<void>
 }
 
 /** The page a Playwright test file is handed. Every member here runs on Retest; any other fails by name. */

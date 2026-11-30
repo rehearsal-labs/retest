@@ -1,5 +1,6 @@
 import type { DriverIdentity } from '../capabilities.ts'
 import type { Failure } from '../../protocol/failures.ts'
+import type { ElementPoint } from '../../protocol/pointer.ts'
 import { originAndPath } from '../../browser/page-url.ts'
 import { unreachedFailure, unreachedReasons, type ReachCheck } from '../../protocol/real-input.ts'
 import { notSupported } from '../capabilities.ts'
@@ -25,6 +26,27 @@ const checkLines: readonly (readonly [RegExp, Check])[] = [
   [/^element was detached from the DOM, retrying$/, 'attached'],
 ]
 
+// Playwright's WebKit refuses the mouse wheel on a page that emulates a phone's layout, before any input, in the words
+// of release 1.65.1.
+const mobileWheelRefusal = /^Mouse wheel is not supported in mobile WebKit$/
+
+/**
+ * The failure for a wheel Playwright's WebKit refused on a page laid out as a phone, or undefined for any other error's
+ * first line. The driver declares `scroll` and cannot do it there, so it is the one error for `scroll`; the mouse moved
+ * onto the element before the wheel was refused, so `inputSent` says what the call sent.
+ *
+ * @example mobileWheel('Mouse wheel is not supported in mobile WebKit', "scroll getByTestId('terms')", playwrightCapabilities('webkit'), true)?.class // 'unsupported'
+ */
+export function mobileWheel(said: string, action: string, driver: DriverIdentity, inputSent: boolean): Failure | undefined {
+  if (!mobileWheelRefusal.test(said)) return undefined
+  const refused = notSupported(driver, {
+    capability: 'scroll',
+    cannot: `${action} with the mouse wheel on a page laid out as a phone, which Playwright does not support on WebKit`,
+    instead: 'Scroll with keys there, give this WebKit target a screen with isMobile false, or run it on Chromium.',
+  })
+  return { ...refused, details: { ...refused.details, inputSent } }
+}
+
 /**
  * The check Playwright's wait last found the element failing, from its call log as plain lines, or undefined when the
  * log names none.
@@ -39,14 +61,29 @@ export function lastFailedCheck(lines: readonly string[]): Check | undefined {
   return undefined
 }
 
+/** An element that is not the action's only one, as a drag's source or target, by its role and as failures name it. */
+export type Subject = { readonly role: 'source' | 'target'; readonly named: string }
+
+/**
+ * Which element a failure speaks of, when not the action's only one (`subject`), and the point of it the action
+ * presses, when the test named one (`at`, lane D3), in place of its centre.
+ */
+export type Where = { readonly subject?: Subject | undefined; readonly at?: ElementPoint | undefined }
+
 /**
  * The failure for an element that failed `check` until the time ran out, having been sent nothing. `covering` names the
- * element at its centre for a covered one. `subject` is said for the element when it is not the action's only one, as
- * a drag's source or target.
+ * element at its centre, or at the point the test named, for a covered one.
  *
  * @example notReady("click getByTestId('save')", 'hit-target', '<div>', 500).message // "Could not click getByTestId('save') within 500 ms: another element, <div>, covers its centre."
+ * @example notReady("click getByTestId('save')", 'hit-target', '<div>', 500, { at: { x: 4, y: 2 } }).message // "… another element, <div>, covers its point { x: 4, y: 2 }."
  */
-export function notReady(action: string, check: Check, covering: string | null, waitedMs: number, subject?: { readonly role: 'source' | 'target'; readonly named: string }): Failure {
+export function notReady(action: string, check: Check, covering: string | null, waitedMs: number, { subject, at }: Where = {}): Failure {
+  // Lane D3: a press at a point of the element the test named, said with the point, in R7's form.
+  if (at !== undefined && check === 'hit-target') {
+    const spot = `point { x: ${at.x}, y: ${at.y} }`
+    const said = covering === null ? `no element is at its ${spot}` : `another element, ${covering}, covers its ${spot}`
+    return unreachedFailure({ action, check, said, covered: covering !== null, waitedMs, details: { check, covering, waitedMs, atX: at.x, atY: at.y } })
+  }
   const reason = covering === null ? unreachedReasons[check] : `another element, ${covering}, covers ${subject === undefined ? 'its centre' : `the centre of ${subject.named}`}`
   const said = subject === undefined || covering !== null ? reason : `${subject.named}: ${reason}`
   const details = subject === undefined ? { check, covering, waitedMs } : { element: subject.role, check, covering, waitedMs }
@@ -71,7 +108,7 @@ export function stillOpening(action: string, verb: string, opening: string, wait
 }
 
 /** What a fit read refuses before any input, as the engine names it. */
-export type Unfit = { readonly reason: 'field' | 'multiline' | 'scripted' | 'checkable' | 'radio' | 'select' | 'multiple' | 'unreachable' | 'split'; readonly element: string }
+export type Unfit = { readonly reason: 'field' | 'checkable' | 'radio' | 'select' | 'multiple' | 'unreachable' | 'split'; readonly element: string }
 
 const fieldKinds = 'a textarea, an element the page lets a person type into (contenteditable), or an input of type text, search, email, url, tel, password or number'
 const checkableKinds = 'a checkbox, a radio button, or an element whose role is checkbox, radio, switch, menuitemcheckbox or menuitemradio'
@@ -85,21 +122,8 @@ const checkableKinds = 'a checkbox, a radio button, or an element whose role is 
  */
 export function unfit(action: string, verb: string, { reason, element }: Unfit, driver: DriverIdentity): Failure {
   switch (reason) {
-    case 'multiline':
-      return {
-        class: 'unsupported',
-        message: `Could not ${action} with a line break: it is ${element}, which holds one line. Use a textarea for text with \\n or \\r.`,
-        details: { field: element },
-      }
     case 'field':
       return { class: 'unsupported', message: `Could not ${action}: it is ${element}, and fill supports ${fieldKinds}.`, details: { field: element } }
-    case 'scripted':
-      return notSupported(driver, {
-        capability: 'fill',
-        cannot: `${action}, which is ${element}: Retest sets a date, time, range or colour field by script, and the step's record cannot say so yet`,
-        instead: "Run this test on Retest's own Chromium driver, or fill the field once the record can say it was set by script.",
-        details: { field: element },
-      })
     case 'checkable':
       return { class: 'unsupported', message: `Could not ${action}: it is ${element}, and ${verb}() works on ${checkableKinds}.`, details: { element } }
     case 'radio':
