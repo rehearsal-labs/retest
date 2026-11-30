@@ -30,7 +30,7 @@ import { closedReason, connectionEnded, failureFromPlaywright, isTimeout, naviga
 import { loadPlaywright, playwrightVersion, quietPlaywright } from './library.ts'
 import { contextRefusal } from './runtime-context.ts'
 import { firefoxPreferences, firstSaveWaitMs, firstSessionSave } from './runtime-firefox.ts'
-import { launchingInto, makeLaunchFolder, removeLaunchFolder, sweepLaunchFolders } from './runtime-folders.ts'
+import { holdsProfile, launchingInto, makeLaunchFolder, removeLaunchFolder, sweepLaunchFolders } from './runtime-folders.ts'
 import { giveFixedFont, needsFixedFont } from './runtime-fonts.ts'
 import { rawDialogGraceMs, RawShare } from './raw.ts'
 import { keepBrowserOutput } from './runtime-output.ts'
@@ -140,6 +140,9 @@ export async function startBrowser(options: PlaywrightLaunch, timeoutMs: number,
     await leaveFolder()
     throw new LaunchError(message, { cause: error })
   }
+  // The folder is Playwright's only because it reads the temporary folder through `os.tmpdir()` as it launches: a
+  // Playwright that stops doing so leaves this folder empty and its profile where nothing sweeps it, and the log says so.
+  if (!(await holdsProfile(folder))) note(`Playwright made no profile in Retest's folder for this browser, ${folder.path}, so a run killed outright could leave the browser's profile in the temporary folder, where the next launch does not remove it.`)
   const child = server.process()
   keepBrowserOutput([child.stdout, child.stderr], logLine(options.logFile), options.redact)
   const pid = child.pid

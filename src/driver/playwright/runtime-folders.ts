@@ -1,4 +1,5 @@
 import type { Dirent } from 'node:fs'
+import { mkdtempSync, writeFileSync } from 'node:fs'
 import { lstat, mkdtemp, readdir, readFile, realpath, rm, rmdir, writeFile } from 'node:fs/promises'
 import os, { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -14,7 +15,8 @@ import { errorCode } from '../../shared/error-code.ts'
 // callers of the module's own function see it: Retest's code, which imports `tmpdir` by name, and every process
 // started meanwhile, whose environment is unchanged, still get the system's folder. Retest's close removes the folder; a
 // run killed outright leaves it, and the next launch on the machine removes every such folder whose process is gone.
-// Nothing else is ever removed: a folder whose process lives, one another user owns, or one without the file.
+// Nothing else is ever removed: a folder whose process lives, one another user owns, or one without the file. A browser
+// shared for raw access (raw.ts) puts its socket in such a folder too, made under /tmp so the socket's path stays short.
 
 const rootPrefix = 'retest-browser-'
 const ownerFile = '.retest-browser-owner.json'
@@ -35,8 +37,32 @@ export type LaunchFolder = { readonly path: string }
 export async function makeLaunchFolder(): Promise<LaunchFolder> {
   const parent = await realpath(tmpdir())
   const path = await mkdtemp(join(parent, `${rootPrefix}${process.pid}-`))
-  await writeFile(join(path, ownerFile), JSON.stringify({ version: 1, pid: process.pid }), { flag: 'wx', mode: 0o600 })
+  await writeFile(join(path, ownerFile), JSON.stringify(owner()), { flag: 'wx', mode: 0o600 })
   return { path }
+}
+
+/**
+ * The folders a browser shared for raw access puts its socket in, on macOS and Linux: a folder of this process's own
+ * under /tmp, named and marked as a launch's folder is, so the next launch sweeps it after a run killed outright, and
+ * inside it the socket's own folder, `rr-…`. Both are readable by this user alone. /tmp keeps the socket's path under
+ * the 104 bytes macOS allows; the system's temporary folder there is too deep. Windows needs none: its pipe refuses other
+ * users.
+ *
+ * @example makeSocketFolder() // { root: '/tmp/retest-browser-4242-Ab12Cd', socket: '/tmp/retest-browser-4242-Ab12Cd/rr-Ef34Gh' }
+ */
+export function makeSocketFolder(): { readonly root: string; readonly socket: string } | undefined {
+  if (process.platform === 'win32') return undefined
+  const root = mkdtempSync(join(socketParent, `${rootPrefix}${process.pid}-`))
+  writeFileSync(join(root, ownerFile), JSON.stringify(owner()), { flag: 'wx', mode: 0o600 })
+  return { root, socket: mkdtempSync(join(root, 'rr-')) }
+}
+
+/** Whether Playwright made a browser's profile in a launch's folder, as it does when its launch reads the folder. */
+export // Where a browser shared for raw access puts its socket's folder, on macOS and Linux.
+const socketParent = '/tmp'
+
+function owner(): { readonly version: 1; readonly pid: number } {
+  return { version: 1, pid: process.pid }
 }
 
 // One launch at a time points the temporary folder, so two never take each other's folder or restore the wrong one.
@@ -71,14 +97,6 @@ async function pointedWhile<T>(folder: LaunchFolder, launch: () => Promise<T>): 
   return launching
 }
 
-async function holdsProfile(folder: LaunchFolder): Promise<boolean> {
-  try {
-    return (await readdir(folder.path)).some((name) => name.startsWith('playwright_'))
-  } catch {
-    return false
-  }
-}
-
 /**
  * Removes the folder of a launch whose browser has ended: Playwright's two folders in it, which its close removes
  * unless it was cut short, and the owner's file, then the folder once nothing else is in it. Says what it could not.
@@ -106,12 +124,29 @@ export async function removeLaunchFolder(folder: LaunchFolder): Promise<string[]
 }
 
 /**
- * Removes from `parent`, the system's temporary folder, the folder of every launch whose process is gone, with all it
- * holds: a run killed outright left it, with its browser's profile and the downloads that arrived. A folder is removed
- * only when its name and its owner's file name the same process, that process is gone, and on macOS and Linux this user
- * owns it. Says what it could not remove.
+ * Removes the folder of every launch whose process is gone, with all it holds, from the system's temporary folder and,
+ * on macOS and Linux, from /tmp, where a shared browser's socket lies: a run killed outright left it, with its browser's
+ * profile, the downloads that arrived, or the socket. Says what it could not remove.
  */
-export async function sweepLaunchFolders(parent: string = tmpdir()): Promise<string[]> {
+export async function sweepLaunchFolders(): Promise<string[]> {
+  const parents = [tmpdir(), ...(process.platform === 'win32' ? [] : [socketParent])]
+  const seen = new Set<string>()
+  const problems: string[] = []
+  for (const parent of parents) {
+    const real = await realpath(parent).catch(() => parent)
+    if (seen.has(real)) continue
+    seen.add(real)
+    problems.push(...(await sweepFoldersIn(parent)))
+  }
+  return problems
+}
+
+/**
+ * Removes from `parent` the folder of every launch whose process is gone. A folder is removed only when its name and its
+ * owner's file name the same process, that process is gone, it is a folder and not a link, and on macOS and Linux this
+ * user owns it. Says what it could not remove.
+ */
+export async function sweepFoldersIn(parent: string): Promise<string[]> {
   let entries: Dirent[]
   try {
     entries = await readdir(parent, { withFileTypes: true })

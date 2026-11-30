@@ -2,7 +2,7 @@ import type { WebEngine } from '../../src/browser/contract.ts'
 import type { TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { groupAlive } from '../../src/driver/playwright/runtime.ts'
@@ -46,10 +46,19 @@ async function project(t: TestContext, engine: WebEngine, tests: string): Promis
   return { root, url: site.url }
 }
 
-// The folders under /tmp a shared browser's socket lies in while it is shared, as raw.ts names them.
+// The folders a shared browser's socket lies in while it is shared, as raw.ts makes them: each inside a launch folder of
+// Retest's own under /tmp, which the next launch sweeps after a run killed outright (lane B10, D118).
 function rawFolders(): string[] {
   if (process.platform === 'win32' || !existsSync('/tmp')) return []
-  return readdirSync('/tmp').filter((name) => /^rr-.{6}$/.test(name)).map((name) => join('/tmp', name))
+  return readdirSync('/tmp')
+    .filter((name) => /^retest-browser-\d+-.{6}$/.test(name))
+    .flatMap((root) => {
+      try {
+        return readdirSync(join('/tmp', root)).filter((name) => /^rr-.{6}$/.test(name)).map((name) => join('/tmp', root, name))
+      } catch {
+        return [] // another run's folder, gone or not this user's
+      }
+    })
 }
 
 // Every line of the browsers' logs, so a case can read what Retest noted of a shared browser.
@@ -201,7 +210,7 @@ test('holds the page', { raw: true }, async ({ page }) => {
       const folders = rawFolders().filter((folder) => !before.has(folder))
       // A run killed outright removes nothing; this test removes what it left.
       t.after(() => {
-        for (const folder of folders) rmSync(folder, { recursive: true, force: true })
+        for (const folder of folders) rmSync(dirname(folder), { recursive: true, force: true })
       })
       assert.equal(folders.length, 1, `one folder for the shared browser's socket: ${folders.join(', ')}`)
       const folder = folders[0] ?? ''

@@ -6,7 +6,7 @@ import os, { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import { launchingInto, makeLaunchFolder, removeLaunchFolder, sweepLaunchFolders } from '../../src/driver/playwright/runtime-folders.ts'
+import { launchingInto, makeLaunchFolder, makeSocketFolder, removeLaunchFolder, sweepFoldersIn } from '../../src/driver/playwright/runtime-folders.ts'
 
 // Lane B10 (D118): the folder each Playwright launch makes its profile and artifacts folders in, and the sweep that
 // removes the folders a run killed outright left. Nothing but such a folder of a process that is gone is ever removed.
@@ -41,7 +41,7 @@ describe('the sweep of the folders a run killed outright left', () => {
   test('removes a folder whose process is gone, with all it holds', async (t) => {
     const parent = scratch(t)
     const dead = launchFolder(parent, endedPid())
-    assert.deepEqual(await sweepLaunchFolders(parent), [])
+    assert.deepEqual(await sweepFoldersIn(parent), [])
     assert.equal(existsSync(dead), false)
   })
 
@@ -49,7 +49,7 @@ describe('the sweep of the folders a run killed outright left', () => {
     const parent = scratch(t)
     const living = launchFolder(parent, process.ppid)
     const own = launchFolder(parent, process.pid)
-    assert.deepEqual(await sweepLaunchFolders(parent), [])
+    assert.deepEqual(await sweepFoldersIn(parent), [])
     assert.ok(existsSync(living) && existsSync(own))
   })
 
@@ -60,7 +60,7 @@ describe('the sweep of the folders a run killed outright left', () => {
     const other = launchFolder(parent, pid, { owner: pid + 1, suffix: 'Ij56Kl' })
     const names = [`retest-profile-${pid}-Mn78Op`, 'playwright_chromiumdev_profile-Qr90St', `retest-browser-${pid}-short`, `retest-browser-${pid}-Uv12Wx-more`]
     for (const name of names) mkdirSync(join(parent, name))
-    assert.deepEqual(await sweepLaunchFolders(parent), [])
+    assert.deepEqual(await sweepFoldersIn(parent), [])
     assert.ok(existsSync(unnamed) && existsSync(other))
     for (const name of names) assert.ok(existsSync(join(parent, name)), name)
   })
@@ -71,8 +71,21 @@ describe('the sweep of the folders a run killed outright left', () => {
     const target = launchFolder(scratch(t), pid)
     const link = join(parent, `retest-browser-${pid}-Yz34Ab`)
     symlinkSync(target, link)
-    assert.deepEqual(await sweepLaunchFolders(parent), [])
+    assert.deepEqual(await sweepFoldersIn(parent), [])
     assert.ok(existsSync(link) && existsSync(target))
+  })
+})
+
+describe("a shared browser's socket folder", () => {
+  test('lies in a folder of this process under /tmp, marked as a launch\'s folder, which a sweep keeps while this process lives', { skip: process.platform === 'win32' ? 'Windows shares a browser through a pipe, which needs no folder' : false }, async (t) => {
+    const made = makeSocketFolder()
+    assert.ok(made !== undefined)
+    t.after(() => rmSync(made.root, { recursive: true, force: true }))
+    assert.match(made.root, new RegExp(`^/tmp/retest-browser-${process.pid}-[A-Za-z0-9]{6}$`))
+    assert.match(made.socket, new RegExp(`^${made.root}/rr-[A-Za-z0-9]{6}$`))
+    assert.deepEqual(readdirSync(made.root).sort(), [ownerFile, made.socket.slice(made.root.length + 1)].sort())
+    assert.deepEqual(await sweepFoldersIn('/tmp'), [])
+    assert.ok(existsSync(made.socket), 'a folder of a living process is kept')
   })
 })
 

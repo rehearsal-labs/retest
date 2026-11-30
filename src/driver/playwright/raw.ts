@@ -1,13 +1,14 @@
 import type { WebEngine } from '../../browser/contract.ts'
 import type { DialogType } from '../../protocol/dialogs.ts'
 import type { Browser, BrowserContext, BrowserType, Dialog } from './library.ts'
-import { mkdtempSync, readdirSync, readFileSync, rmSync, unlinkSync } from 'node:fs'
+import { readdirSync, readFileSync, rmSync, unlinkSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { isDialogType } from '../../protocol/dialogs.ts'
 import { errorMessage } from '../../protocol/failures.ts'
 import { playwrightErrorText } from './errors.ts'
+import { makeSocketFolder } from './runtime-folders.ts'
 
 // Lane D9, raw Playwright access on the driver, by the route probe A5 measured on Chromium, Firefox and WebKit, on Linux,
 // macOS and Windows (D31): a browser launched for one raw test alone is bound with `browser.bind()` in Retest's process,
@@ -19,7 +20,9 @@ import { playwrightErrorText } from './errors.ts'
 //    a secret or a judge reads left out (`browserEnvironment`), and with no argument; the runner refuses a target that
 //    hands its pages a secret, and types no secret in the test.
 // 3. On Linux and macOS, XDG_RUNTIME_DIR names a folder of Retest's own, 700 and short, around the bind alone, so the
-//    socket lies where no other user can reach or move it (`privateFolder`, `bindPrivately`).
+//    socket lies where no other user can reach or move it (`bindPrivately`). The folder sits in one of Retest's launch
+//    folders under /tmp (`makeSocketFolder`, runtime-folders.ts), which the next launch sweeps after a run killed
+//    outright (D118).
 // 4. The file bind writes, which names the endpoint and holds the launch options, is removed before the endpoint leaves
 //    this process (`forgetDescriptor`).
 // 5. Every listener the record needs is on the page from its first moment (the page lanes), and on contexts the test
@@ -95,7 +98,8 @@ export class RawShare {
   readonly #parts: RawShareParts
   #sharing: Promise<SharedEndpoint> | undefined
   #observer: Browser | undefined
-  #folder: string | undefined
+  // The folder of Retest's own that holds the socket's folder, removed whole at the close.
+  #root: string | undefined
 
   constructor(parts: RawShareParts) {
     this.#parts = parts
@@ -112,17 +116,17 @@ export class RawShare {
     const observer = this.#observer
     this.#observer = undefined
     if (observer !== undefined) await observer.close().catch(() => undefined)
-    const folder = this.#folder
-    this.#folder = undefined
-    if (folder !== undefined) rmSync(folder, { recursive: true, force: true })
+    const root = this.#root
+    this.#root = undefined
+    if (root !== undefined) rmSync(root, { recursive: true, force: true })
   }
 
   async #share(timeoutMs: number): Promise<SharedEndpoint> {
     const { browser, type, engine, state } = this.#parts
     const deadline = performance.now() + timeoutMs
-    const folder = privateFolder()
-    this.#folder = folder
-    const { endpoint } = await bindPrivately(browser, folder)
+    const folders = makeSocketFolder()
+    this.#root = folders?.root
+    const { endpoint } = await bindPrivately(browser, folders?.socket)
     const forgotten = forgetDescriptor(endpoint)
     if (!forgotten) state.note('Retest found no file of the shared browser to remove in Playwright\'s folder of bound browsers; the browser started with no secret in its environment.')
     // Retest's own connection hears every context the test opens before the test can open one (condition 5).
@@ -150,16 +154,6 @@ function watchContext(context: BrowserContext, state: RawState): void {
       if (answered === 'retest') state.note(`A page in the test's own context showed ${article(kind)} ${kind} dialog nobody answered; Retest dismissed it.`)
     })
   })
-}
-
-/**
- * A folder of Retest's own for the socket, readable by this user alone: 700 on Linux and macOS, as `mkdtemp` makes it,
- * under /tmp so the socket's path stays under the 104 bytes macOS allows. Windows needs none: its pipe refuses other
- * users (probe A5, question 1).
- */
-function privateFolder(): string | undefined {
-  if (process.platform === 'win32') return undefined
-  return mkdtempSync(join('/tmp', 'rr-'))
 }
 
 // Playwright places the socket in XDG_RUNTIME_DIR when it is set; it reads the variable as it binds, in this process,
