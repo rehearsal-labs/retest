@@ -1,6 +1,7 @@
 import type { ActionKind, PageCommand } from '../protocol/commands.ts'
 import type { EventOfType } from './run-record.ts'
 import { describeCommand } from '../protocol/commands.ts'
+import { describeLocator } from '../protocol/locator.ts'
 import { plural, printable } from './format.ts'
 
 /** An action as the parent recorded it, whether it completed or failed. */
@@ -52,14 +53,34 @@ const settled: Partial<Record<ActionKind, string>> = { select: 'selected', check
 /**
  * What an action's call leaves out: that it found the element already as asked and sent nothing, that it clicked or
  * tapped the control's label, that it tapped, that its choice was set by script rather than by real input, or the
- * files an input held once it took them, or that a drag reached the page through the browser's drag events. Each comes
- * only from its event, so a run that recorded none of them shows none.
+ * files an input held once it took them, that a drag reached the page through the browser's drag events, and what the
+ * guard on input did: the input events it stopped before the page heard them, and that it was not in place, so the
+ * action went unguarded. Each comes only from its event, so a run that recorded none of them shows none.
  *
  * @example actionNotes(event) // ['clicked its label']
  */
 export function actionNotes(event: ActionEvent): string[] {
   if (event.changed === false) return [`already ${settled[event.command] ?? 'as asked'}, sent nothing`]
-  return [...howItReached(event), ...(event.input === 'script' ? ['set by script'] : []), ...filesHeld(event), ...(event.drag?.through === 'drag-events' ? ['through drag events'] : [])]
+  return [...howItReached(event), ...(event.input === 'script' ? ['set by script'] : []), ...filesHeld(event), ...(event.drag?.through === 'drag-events' ? ['through drag events'] : []), ...guardNotes(event)]
+}
+
+/** The words for an action that went unguarded, which a report says where a person sees the test. */
+export const unguardedNote = "went unguarded: Retest's guard on input was not in place in the page"
+
+// What the guard on input did for the action (D28, D46): the input it stopped before the page heard it, which was then
+// sent again until it landed, and whether it was in place at all.
+function guardNotes({ stoppedEvents, unguarded }: ActionEvent): string[] {
+  return [...(stoppedEvents === undefined ? [] : [`the guard stopped ${plural(stoppedEvents, 'input event')} the page never heard`]), ...(unguarded === true ? [unguardedNote] : [])]
+}
+
+/**
+ * An action as a line of a report names it: as the test wrote it when its kind and locator do not say what it did, and
+ * otherwise by its kind and locator.
+ *
+ * @example describeActionCall(event) // "click getByRole('button', { name: 'Save' })"
+ */
+export function describeActionCall(event: ActionEvent): string {
+  return describeWrittenAction(event) ?? `${event.command}${event.locator === undefined ? '' : ` ${describeLocator(event.locator)}`}`
 }
 
 // The files an input took, by name and size, or that it took none, and what it kept once the page's listeners ran when

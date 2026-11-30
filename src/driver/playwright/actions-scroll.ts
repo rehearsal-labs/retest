@@ -23,7 +23,7 @@ export async function scroll(session: PageSession, command: Extract<BrowserComma
   if (problem !== undefined) return { ok: false, failure: problem }
   if (command.locator === undefined) return scrollPage(session, command, call)
   const action = `scroll ${describeLocator(command.locator)}`
-  const found = await findOne(session, command.locator, 'scroll', call)
+  const found = await findOne(session, command.locator, call)
   if (!found.ok) return found
   const moved = await deliver(session, call, { recipe: command.locator, locator: found.locator, action: 'hover' }, 'hover', (limits) => found.locator.hover(limits))
   const hovered = `hover ${describeLocator(command.locator)}`

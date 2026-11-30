@@ -1,5 +1,6 @@
 import type { Schema } from '../../protocol/schema.ts'
 import type { Locator, Page, Playwright } from './library.ts'
+import { randomBytes } from 'node:crypto'
 import { parse } from '../../protocol/schema.ts'
 
 // What the actions read of the page before and after their input, read where the page's own scripts cannot reach.
@@ -14,8 +15,8 @@ import { parse } from '../../protocol/schema.ts'
 //
 // The engine finds one element too: the one visible label of a hidden native control, which `check` clicks.
 
-/** The name of Retest's selector engine, registered once for the process. */
-export const actionEngineName = 'retest-action'
+/** The name of Retest's selector engine, registered once for the process, and made for it so no test's string can name it. */
+export const actionEngineName: string = `retest-action-${randomBytes(8).toString('hex')}`
 
 // The engine's source, a script that evaluates to the engine. Retest compiles without the DOM's types, so it is text.
 // Elements are told apart by their names, never by `instanceof`, which Firefox's utility world answers through its own

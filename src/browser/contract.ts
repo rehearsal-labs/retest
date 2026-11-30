@@ -213,10 +213,18 @@ export type ResolvedInputFiles = Extract<PageCommand, { kind: 'setInputFiles' | 
  * among them, is as the test sent it.
  */
 export type BrowserCommand =
-  | Exclude<PageCommand, { kind: 'fill' | 'goto' | 'swipe' | 'nativeKeyboard' | 'nativeAlert' | 'setInputFiles' | 'setChooserFiles' | 'observeScreenshot' | 'setViewportSize' }>
+  | Exclude<PageCommand, { kind: 'fill' | 'goto' | 'swipe' | 'nativeKeyboard' | 'nativeAlert' | 'setInputFiles' | 'setChooserFiles' | 'observeScreenshot' | 'setViewportSize' | 'check' | 'uncheck' }>
   | ResolvedFill
   | ResolvedGoto
   | ResolvedInputFiles
+  | ResolvedTick
+
+/**
+ * A `check` or `uncheck` as the page runs it. `tap` says the runner decided that its click is a tap, since the app's
+ * target emulates a touch screen (R7, lane C2). A driver that leaves the look to the runner (`runnerLooks`) taps or
+ * clicks as told; Retest's own drivers decide it themselves until they are deleted.
+ */
+export type ResolvedTick = Extract<PageCommand, { kind: 'check' | 'uncheck' }> & { readonly tap?: true }
 
 /**
  * How long `close` waits for a browser's process group to go once it has been killed. A killed process takes a

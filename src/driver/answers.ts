@@ -15,10 +15,13 @@ import { driverInSentence } from './capabilities.ts'
 export const driverAnswers = ['done', 'stale', 'not_actionable', 'page_opened', 'navigation_failed', 'may_have_arrived', 'lost', 'timeout', 'cancelled', 'unsupported'] as const
 
 /**
- * Answers about the look before an action and the request as written, which a driver still gives because it still looks
- * for its element and reads the locator itself: no match, several matches, and a request it cannot read, such as a CSS
- * selector the page refuses or an address that resolves to none. When the runner looks before every action and checks
- * every request itself (lane C2), these leave the list.
+ * Answers about the look before an action and the request as written, which a driver that still looks for its element
+ * itself gives: no match, several matches, and a request it cannot read, such as a CSS selector the page refuses or an
+ * address that resolves to none. Retest's own drivers and the phone and Mac drivers still give them. On a driver that
+ * leaves the look to the runner (lane C2, `runnerLooks`), the runner decides no match and several matches, and the
+ * driver answers `stale` when the page changed after the runner's look; a `not_found` or `ambiguous` about the element
+ * is then a fault. What stays is about a request against what the element holds, which only the driver reads: an option
+ * of a select that matches none or several (`details.choice`), and `usage`, as several files for an input that takes one.
  */
 export const lookAnswers = ['not_found', 'ambiguous', 'usage'] as const
 
@@ -32,7 +35,12 @@ export type ActionAnswer = { readonly answer: AnswerKind; readonly input: InputD
 export type DriverFault = { readonly answer: 'fault'; readonly answered: FailureClass | 'another_command' }
 
 /** What the runner knows as an answer arrives: whether it stopped the command itself, and how far the driver said input got. */
-export type AnswerContext = { readonly stopped: boolean; readonly input?: InputDispatch | undefined }
+export type AnswerContext = {
+  readonly stopped: boolean
+  readonly input?: InputDispatch | undefined
+  /** The runner looked before the action and held its locator to one match itself (lane C2). */
+  readonly lookedFirst?: boolean
+}
 
 /**
  * Reads a driver's answer to an action as one of the closed list, or as a fault when it is none of them. A command the
@@ -47,7 +55,7 @@ export function answerOf(command: PageCommand, result: CommandResult, context: A
     return { answer: 'done', input: context.input ?? 'sent' }
   }
   const { failure } = result
-  const answer = context.stopped ? 'cancelled' : failedAnswer(command, failure)
+  const answer = context.stopped ? 'cancelled' : failedAnswer(command, failure, context.lookedFirst === true)
   if (answer === undefined) return { answer: 'fault', answered: failure.class }
   return { answer, input: context.input ?? inputSaid(failure) ?? impliedInput[answer] }
 }
@@ -102,7 +110,7 @@ const impliedInput: Readonly<Record<AnswerKind, InputDispatch>> = {
 }
 
 // The answer a failure is, or undefined for a class no driver may answer an action with.
-function failedAnswer(command: PageCommand, failure: Failure): AnswerKind | undefined {
+function failedAnswer(command: PageCommand, failure: Failure, lookedFirst: boolean): AnswerKind | undefined {
   const details = failure.details
   const opened = details?.['dialog'] !== undefined || details?.['picker'] !== undefined
   switch (failure.class) {
@@ -125,6 +133,8 @@ function failedAnswer(command: PageCommand, failure: Failure): AnswerKind | unde
       return isNavigationKind(command.kind) ? 'navigation_failed' : undefined
     case 'not_found':
     case 'ambiguous':
+      // After the runner's own look, the element is the runner's to judge; only a select's option stays the driver's.
+      return lookedFirst && details?.['choice'] === undefined ? undefined : failure.class
     case 'usage':
       return failure.class
     default:

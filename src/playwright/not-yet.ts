@@ -14,7 +14,6 @@ const hints: Readonly<Record<string, string>> = {
   'page.waitForTimeout': 'Wait for what the page shows instead, with an assertion such as toBeVisible().',
   'page.waitForURL': 'Check the address with expect(page).toHaveURL(), which looks again until it passes.',
   'page.url': 'Playwright reads it at once, and Retest has to ask the page. Check it with expect(page).toHaveURL().',
-  'locator.filter': 'Find inside a locator with getByRole, getByText or locator(), or keep one match with first(), last() or nth().',
   'locator.type': 'Use fill().',
   'locator.pressSequentially': 'Use fill().',
   'locator.selectOption(text)':
@@ -38,13 +37,20 @@ type OptionsAt = { readonly index: number; readonly keys: readonly string[]; rea
 
 // A goto, a reload and every action take Retest's own `{ timeout }`; finders take the options Retest's finders take.
 const timeout = ['timeout']
+const filterKeys = ['has', 'hasNot', 'hasText', 'hasNotText']
 const finders: Readonly<Record<string, OptionsAt>> = {
-  getByRole: { index: 1, keys: ['name', 'exact'], call: 'getByRole(role, options)' },
+  getByRole: {
+    index: 1,
+    keys: ['name', 'description', 'exact', 'checked', 'disabled', 'expanded', 'includeHidden', 'level', 'pressed', 'selected'],
+    call: 'getByRole(role, options)',
+  },
   getByText: { index: 1, keys: ['exact'], call: 'getByText(text, options)' },
   getByLabel: { index: 1, keys: ['exact'], call: 'getByLabel(text, options)' },
   getByPlaceholder: { index: 1, keys: ['exact'], call: 'getByPlaceholder(text, options)' },
+  getByAltText: { index: 1, keys: ['exact'], call: 'getByAltText(text, options)' },
+  getByTitle: { index: 1, keys: ['exact'], call: 'getByTitle(text, options)' },
   getByTestId: { index: 1, keys: [], call: 'getByTestId(testId, options)' },
-  locator: { index: 1, keys: [], call: 'locator(selector, options)' },
+  locator: { index: 1, keys: filterKeys, call: 'locator(selector, options)' },
 }
 const optionsOf: Readonly<Record<string, Readonly<Record<string, OptionsAt>>>> = {
   page: {
@@ -68,6 +74,7 @@ const optionsOf: Readonly<Record<string, Readonly<Record<string, OptionsAt>>>> =
     first: { index: 0, keys: [], call: 'first(options)' },
     last: { index: 0, keys: [], call: 'last(options)' },
     nth: { index: 1, keys: [], call: 'nth(index, options)' },
+    filter: { index: 0, keys: filterKeys, call: 'filter(options)' },
   },
   // Playwright's keyboard takes a delay, and Retest presses each key at once.
   'page.keyboard': { press: { index: 1, keys: [], call: 'press(key, options)' } },
@@ -117,6 +124,14 @@ export function unguarded(value: unknown): unknown {
   return typeof value === 'object' && value !== null ? (wrapped.get(value) ?? value) : value
 }
 
+// An argument as Retest's own method takes it: a guard unwrapped, and so is each guard an options object holds, such as
+// the locator of `filter({ has })`.
+function unguardedArgument(value: unknown): unknown {
+  const own = unguarded(value)
+  if (own !== value || !isPlainObject(value)) return own
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, unguarded(item)]))
+}
+
 /**
  * Wraps an object of Retest's API so that a member Playwright has and Retest does not fails by name, where it is
  * read, instead of as "x is not a function". A locator or a keyboard a method returns is wrapped the same way. An
@@ -140,7 +155,7 @@ export function guard<T extends object>(target: T, label: string): T {
       return (...args: unknown[]): unknown => {
         const given = playwrightArguments(label, property, value.length, args)
         const passed = alias === undefined ? given : alias.translate(given)
-        return answering(member, guardResult(Reflect.apply(value, target, passed.map(unguarded))))
+        return answering(member, guardResult(Reflect.apply(value, target, passed.map(unguardedArgument))))
       }
     },
     has: (_shell, property) => property in target || (typeof property === 'string' && renamed[`${label}.${property}`] !== undefined),
@@ -218,12 +233,17 @@ function playwrightArguments(label: string, property: string, arity: number, arg
   if (unknown !== undefined) throw notYet(`${label}.${at.call.replace('options', `{ ${unknown[0]} }`)}`)
   if (property === 'getByRole' && args[0] === 'row' && given['name'] !== undefined) throw notYet(`${label}.getByRole(row, { name })`)
   if (!textFinders.has(property)) return [...args]
-  const text = property === 'getByRole' ? given['name'] : args[0]
+  const text = property === 'getByRole' ? roleText(given) : args[0]
   return [...args.slice(0, at.index), finderOptions(text, given)]
 }
 
 // The finders whose text Playwright and Retest compare differently.
-const textFinders: ReadonlySet<string> = new Set(['getByRole', 'getByText', 'getByLabel', 'getByPlaceholder'])
+const textFinders: ReadonlySet<string> = new Set(['getByRole', 'getByText', 'getByLabel', 'getByPlaceholder', 'getByAltText', 'getByTitle'])
+
+// The text `exact` reads in a role's options: its name, or its description when the name is not text.
+function roleText(options: Readonly<Record<string, unknown>>): unknown {
+  return typeof options['name'] === 'string' || options['description'] === undefined ? options['name'] : options['description']
+}
 
 // Playwright's finders match any part of a text, in any case, unless `exact` is true, where Retest's match the whole
 // text, case and all, unless it is false; both trim it and read each run of spaces as one. Playwright ignores `exact`

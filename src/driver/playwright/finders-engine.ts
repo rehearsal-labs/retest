@@ -1,5 +1,6 @@
 import type { LookFacts, ObservedFacts } from '../../protocol/look-facts.ts'
 import type { Schema } from '../../protocol/schema.ts'
+import { randomBytes } from 'node:crypto'
 import { observedItemLimit } from '../../protocol/commands.ts'
 import { observedFactsSchema } from '../../protocol/look-facts.ts'
 import { titleReadLimit } from '../../protocol/page-facts.ts'
@@ -22,8 +23,11 @@ import { checkStatesSource } from './finders-states.ts'
 // The engine also keeps, per document, the keys a keyed look gives elements (element identity), and a count of the
 // document's changes, which a look that waits for a change reads.
 
-/** The name the look engine is registered under. Only Retest's own selectors name it. */
-export const lookEngineName = 'retest-look'
+/**
+ * The name the look engine is registered under, made once per process so no test's string and no page can guess it.
+ * Only Retest's own selectors name it.
+ */
+export const lookEngineName: string = `retest-look-${randomBytes(8).toString('hex')}`
 
 /**
  * The engine's source, an expression Playwright evaluates once in its own world of each document. Retest's own limits
@@ -72,12 +76,6 @@ export const lookEngineSource: string = String.raw`(() => {
     if (getComputedStyle(element).visibility !== 'visible') return false
     const box = element.getBoundingClientRect()
     return box.width > 0 && box.height > 0
-  }
-  const checkableRoles = ['checkbox', 'switch', 'menuitemcheckbox', 'radio', 'menuitemradio']
-  const checkedOf = (element) => {
-    if (element instanceof HTMLInputElement && (element.type === 'checkbox' || element.type === 'radio')) return element.checked
-    const role = (element.getAttribute('role') ?? '').trim().split(/\s+/)[0]
-    return checkableRoles.includes(role) ? element.getAttribute('aria-checked') === 'true' : null
   }
   // An element as a failure names it: its tag, and its id, class and test id when it has them.
   const describe = (element) => {

@@ -17,7 +17,7 @@ Eight lanes fill the driver at once. Each lane changes its own file and nothing 
 | File | Lane | What it answers |
 | --- | --- | --- |
 | `finders.ts`, `finders-*.ts` | B1 looks and finders | How a recipe's step becomes a Playwright finder (`stepFinder`), frames (`frameScope`, `enterFrames`), shadow roots, whole-text matching (R9), the looks: `observe`, `observePage`, `readLook`, the look engine (`finders-engine.ts`), the change count a look waits on (`waitAfter`), and element identity (`readElements`, `dispatchPinned`). |
-| `actions.ts` | B2 actions | `click`, `tap`, `hover`, `fill` of plain text, `check` and `uncheck`, the look for one match before an action (`awaitOneMatch`), and the hand-over every action shares (`deliver`). Beside it: `actions-keys.ts` (`press`, `select`), `actions-scroll.ts`, `actions-drag.ts`, `actions-files.ts` (`setInputFiles`), `actions-failures.ts` (the failures' words), and `actions-world.ts` (reads apart from the page's scripts). |
+| `actions.ts` | B2 actions | `click`, `tap`, `hover`, `fill` of plain text, `check` and `uncheck`, the check at the hand-over that the runner's element is still the one (`stillOneMatch`), and the hand-over every action shares (`deliver`). Beside it: `actions-keys.ts` (`press`, `select`), `actions-scroll.ts`, `actions-drag.ts`, `actions-files.ts` (`setInputFiles`), `actions-failures.ts` (the failures' words), and `actions-world.ts` (reads apart from the page's scripts). |
 | `page-events.ts` | B3 what the page opens | `armDialog`, `answerDialog`, `onUnwaitedDialog`, `armPopup`, `files` (file pickers and downloads), `setChooserFiles`, `close`, and the context's download setting (`eventContextOptions`). |
 | `network.ts` | B4 network and records, D4 routes of a context | `addRoute`, `removeRoute`, `addRouteIn`, `removeRoutesIn`, `onRouteRefused`, `collectDiagnostics`, the proxy (`networkContextOptions`, `throughProxy`), and the page session's `madeUpReader`, which lane B6 reads. Beside it: `network-routes.ts` (the routes of a page or a context), `network-documents.ts` (which documents of a context a route served, and which can read a field), `network-patterns.ts` (Playwright's own pattern rules) and `network-records.ts` (the console and network records). |
 | `capture.ts` | B5 pictures and layout | `screenshot`, `takePicture`, `observeLayout`. Live frames (`frameSource`) are added to the page class once they are built. |
@@ -78,9 +78,12 @@ action names matches exactly one, holds a key to an element a person could reach
 (`src/runner/before-action.ts`, lane C2). The page says so with `runnerLooks`. What follows is the driver's own part.
 
 1. The lane builds the locator through `locate` (`locators.ts`).
-2. `awaitOneMatch` (`actions.ts`) looks until the locator matches exactly one element. Several matches fail at once as
-   `ambiguous`, none by the deadline as `not_found`. Nothing is sent while it looks. After the runner's look this finds
-   the element at once; it goes from the driver once the actions lane's last round has landed (lane C2's second part).
+2. `stillOneMatch` (`actions.ts`; `bothStill` for a drag) looks once, waiting for nothing, whether the locator still
+   matches exactly one element. If not, the page changed after the runner's look, and the driver answers `stale`
+   (`not_actionable`, `details.stale`, the count it saw, nothing sent). The runner then looks again within the action's
+   time and words what it finds. The driver never words `not_found` or `ambiguous` for the element; only a select's
+   option keeps them (`details.choice`). On a touch screen the runner sends a click as a `tap`, and a check or an uncheck
+   with `tap: true`; the driver taps or clicks as told.
 3. `call.handOver` (`call.ts`) hands the action to Playwright with `call.limits`: the time left as `timeout` and the
    command's `signal`. Playwright's own wait for the element runs inside that time (V5).
 4. From the hand-over the input counts as `unknown` (R4). A failure after it stays `unknown` unless
@@ -118,6 +121,15 @@ recipe says `exact: false` (R9): `exact: true` is passed to Playwright. Under th
 default holds. A pattern is passed as a `RegExp` with its flags. A frame on the recipe's path is its element's locator,
 built by the same rules, and Playwright's `contentFrame()`. Inside a pinned command (`dispatchPinned`), the locator an
 action hands Playwright keeps only the pinned node.
+
+Phase D's forms (lane D1, `stepIn` in `finders.ts`): XPath goes to `locator()` after `xpath=`; `getByRole`'s
+description and states go as they are; a pick step, `filter()`, `and()` and `or()` work on what the step before kept.
+Where Playwright has no `exact` or compares an attribute as written, Retest's whole-text rule goes as a pattern
+(`spacedPattern`): a filter's `hasText` and `hasNotText`, alt text and a title, as for a placeholder. The locators a
+step holds (`has`, `hasNot`, `and`, `or`) are built from the page, never through the frames on the recipe's path, since
+Playwright reads them from each match or from the document the recipe finds in. The driver declares the capability
+`locatorForms` (`capabilities.ts`); the runner refuses each of these forms on a page that does not, with the one error,
+naming the member (`locatorFormUndeclared`).
 
 ### A look
 

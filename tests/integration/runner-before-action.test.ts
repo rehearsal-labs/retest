@@ -1,9 +1,11 @@
 import type { FinishedRun } from './cli-harness.ts'
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { EDIT_HEADING } from '../../fixtures/task-app/leaving-page.ts'
-import { openApp, servePages } from './browser-harness.ts'
-import { configSource, hostScript, runHost, runProject, testNamed, writeProject } from './cli-harness.ts'
+import { assertOk, byTestId, click, failureOf as commandFailure, goto, launch, observe, openApp, openPage, servePages } from './browser-harness.ts'
+import { configSource, eventsOf, hostScript, runCli, runHost, runProject, testNamed, writeProject } from './cli-harness.ts'
 import { drivenByPlaywright, engineUnderTest } from './engines.ts'
 
 // Lane C2: the rules the runner judges before and after an action, through whole runs on the engine under test. On the
@@ -183,3 +185,111 @@ test('saves the form', async ({ page }) => {
   assert.equal(saved.failure?.class, 'host_check_failed')
   assert.match(saved.failure?.message ?? '', /the page does not show "Editing: Release checklist"/)
 })
+
+// D28, D46, D127: what the guard on input did for an action reaches the step's record and both reports. A cover that
+// the mouse brings up over the button takes the first presses, which the guard stops before the page hears them and
+// sends again until the click lands; a page that rewrote itself with document.open() has no guard, so a fill there goes
+// unguarded, and a person reading either report sees it.
+const coverPage = `<!doctype html><meta charset="utf-8"><title>Cover</title>
+<button data-testid="save" style="display:block;width:200px;height:60px;margin:40px">Save</button>
+<p data-testid="saved">0</p>
+<div id="cover" style="position:fixed;left:0;top:0;width:100vw;height:100vh;display:none;background:rgba(0,0,0,0.1)"></div>
+<script>
+  const button = document.querySelector('[data-testid="save"]')
+  const cover = document.getElementById('cover')
+  let shown = false
+  button.addEventListener('pointerover', () => {
+    if (shown) return
+    shown = true
+    cover.style.display = 'block'
+    setTimeout(() => { cover.style.display = 'none' }, 500)
+  })
+  button.addEventListener('click', () => { const saved = document.querySelector('[data-testid="saved"]'); saved.textContent = String(Number(saved.textContent) + 1) })
+</script>`
+
+const rewrittenPage = `<!doctype html><meta charset="utf-8"><title>Rewritten</title><script>
+  setTimeout(() => {
+    document.open()
+    document.write('<!doctype html><meta charset="utf-8"><title>Rewritten</title><input aria-label="Name" data-testid="field">')
+    document.close()
+  }, 0)
+</script>`
+
+const guardTests = `import { expect, test } from '@rehearsal-labs/retest'
+
+test('a click the guard held while a cover passed over the button', async ({ page }) => {
+  await page.goto('/cover')
+  await page.getByTestId('save').click()
+  await expect(page.getByTestId('saved')).toHaveText('1')
+})
+
+test('a fill into a page that rewrote itself', async ({ page }) => {
+  await page.goto('/rewritten')
+  await expect(page.locator('body > input')).toBeVisible()
+  await page.getByTestId('field').fill('plain words')
+  await expect(page.getByTestId('field')).toHaveValue('plain words')
+})
+`
+
+test(`the guard's facts reach the step and both reports, on ${engine.label}`, async (t) => {
+  if (!playwright) return t.skip("Retest's own drivers do not say what their guard on input did")
+  const site = await servePages(t, { '/cover': coverPage, '/rewritten': rewrittenPage })
+  const root = await writeProject(t, {
+    'retest.config.ts': configSource(`{ apps: { web: ${engine.target(`baseUrl: ${JSON.stringify(site.url)}`)} } }`),
+    'tests/guard.retest.ts': guardTests,
+  })
+  const run = await runProject(t, root, { env: engine.environment, reporter: 'human' })
+  assert.equal(run.exit.code, 0, run.stderr)
+  const actions = [...eventsOf(run.events, 'action.completed'), ...eventsOf(run.events, 'action.failed')]
+  const click = actions.find((event) => event.command === 'click')
+  const fill = actions.find((event) => event.command === 'fill')
+  assert.ok(click !== undefined && fill !== undefined, 'both actions were written')
+  assert.ok((click.stoppedEvents ?? 0) >= 1, `the guard stopped what the cover took: ${JSON.stringify(click)}`)
+  assert.equal(click.unguarded, undefined)
+  assert.equal(fill.unguarded, true, 'the fill went where no guard was in place')
+
+  const said = "fill getByTestId('field') went unguarded: Retest's guard on input was not in place in the page"
+  assert.ok(run.stdout.includes(said), `the human report says the fill went unguarded:\n${run.stdout}`)
+  const report = await runCli(t, ['report', run.output])
+  assert.equal(report.exit.code, 0, report.stderr)
+  const html = await readFile(join(run.output, 'report.html'), 'utf8')
+  assert.ok(html.includes('went unguarded: Retest&#39;s guard on input was not in place in the page'), 'the HTML report says the fill went unguarded')
+  assert.match(html, /the guard stopped \d+ input events? the page never heard/, 'the HTML report says what the guard stopped')
+})
+
+// Two buttons alike and one alone; each click is written down, so a case shows that nothing was sent.
+const handOverPage = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Hand-over</title><link rel="icon" href="data:,"></head>
+<body>
+<button type="button" data-testid="twin">Twin</button>
+<button type="button" data-testid="twin">Twin</button>
+<p data-testid="heard"></p>
+<script>
+for (const button of document.querySelectorAll('button')) button.addEventListener('click', () => { document.querySelector('[data-testid="heard"]').textContent += 'click ' })
+</script>
+</body>
+</html>`
+
+test(`the driver answers stale at the hand-over when the element is not the one a look found, and the runner words it, on ${engine.label}`, async (t) => {
+  if (!playwright) return t.skip("Retest's own drivers look for their element themselves")
+  const site = await servePages(t, { '/': handOverPage })
+  const opened = await openPage(t, await launch(t), site.url)
+  assertOk(await goto(opened, '/'))
+
+  // Sent with no look before it, as if the page changed after the runner's: the driver neither waits nor words it.
+  for (const [testId, count] of [['gone', 0], ['twin', 2]] as const) {
+    const startedAt = performance.now()
+    const answer = commandFailure(await opened.execute({ kind: 'click', locator: byTestId(testId) }, 5000))
+    assert.equal(answer.class, 'not_actionable', answer.message)
+    assert.deepEqual(answer.details, { stale: true, count, inputSent: false })
+    assert.ok(performance.now() - startedAt < 2500, `the driver looked once and waited for nothing (${Math.round(performance.now() - startedAt)} ms)`)
+  }
+
+  // Through the runner's look, several elements are refused at once in the runner's words.
+  const refused = commandFailure(await click(opened, 'twin', 2000))
+  assert.equal(refused.class, 'ambiguous')
+  assert.equal(refused.message, "Could not click getByTestId('twin'): it matches 2 elements, and a locator must match exactly one. Retest did not click any of them.")
+  assert.equal((await observe(opened, 'heard')).text, '', 'the page heard no click')
+})
+

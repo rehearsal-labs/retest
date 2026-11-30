@@ -4,7 +4,7 @@ import type { FrameSource } from '../../media/capture.ts'
 import type { CommandResult } from '../../protocol/commands.ts'
 import type { Failure } from '../../protocol/failures.ts'
 import type { RecordIdentity } from '../../protocol/identity.ts'
-import type { LayoutBox, LayoutLook } from '../../protocol/layout.ts'
+import type { LayoutBox, LayoutLook, MeasuredElement } from '../../protocol/layout.ts'
 import type { LocatorRecipe } from '../../protocol/locator.ts'
 import type { PageFacts } from '../../protocol/page-facts.ts'
 import type { ScreenshotTarget } from '../../protocol/screenshot.ts'
@@ -99,7 +99,7 @@ export async function takePicture(session: PageSession, request: PictureRequest,
   const color = request.maskColor ?? defaultMaskColor
   try {
     if (locator === undefined) {
-      const read = await readSettled(session, [], false, call)
+      const read = await readSettled(session, [], { words: false, every: false }, call)
       if (!read.ok) return read
       const masks = await maskBoxes(session, request.mask, call)
       if (!masks.ok) return masks
@@ -143,7 +143,7 @@ export async function takePicture(session: PageSession, request: PictureRequest,
  * page's change count, for the next look's wait. Sends no input.
  */
 export async function observeLayout(session: PageSession, command: Extract<BrowserCommand, { kind: 'observeLayout' }>, call: Call): Promise<CommandResult> {
-  const recipes = [command.locator, command.other].filter((recipe): recipe is LocatorRecipe => recipe !== undefined)
+  const recipes = [command.locator, command.other, ...(command.also ?? [])].filter((recipe): recipe is LocatorRecipe => recipe !== undefined)
   const located: MeasuredTarget[] = []
   for (const recipe of recipes) {
     const found = locate(session.page, recipe)
@@ -152,14 +152,26 @@ export async function observeLayout(session: PageSession, command: Extract<Brows
   }
   const waitedMs = await waitAfter(session, command.after, call)
   const changes = await countChanges(session, call)
-  const read = await readSettled(session, located, command.words === true, call)
+  const read = await readSettled(session, located, { words: command.words === true, every: command.every === true }, call)
   if (!read.ok) return read
   const { look, measured, page } = read
-  const targets = look.targets.map((target, index) => {
+  const targets = look.targets.slice(0, recipes.length).map((target, index) => {
     const empty = measured.emptySteps[index]
-    return target.count === 0 && empty !== undefined ? { ...target, emptyStep: empty } : target
+    const counted = target.count === 0 && empty !== undefined ? { ...target, emptyStep: empty } : target
+    return measured.each === undefined ? counted : { ...counted, elements: eachOf(look, measured.each[index] ?? []) }
   })
-  return { ok: true, kind: 'observeLayout', observation: { ...look, targets }, page, ...(changes === undefined ? {} : { changes }), ...(waitedMs > 0 ? { waitedMs } : {}) }
+  // A look at every match measures each one alone after the targets, so which holds which says nothing: it is left out.
+  const { nesting: _nesting, ...measuredLook } = look
+  const observation = measured.each === undefined ? { ...look, targets } : { ...measuredLook, targets }
+  return { ok: true, kind: 'observeLayout', observation, page, ...(changes === undefined ? {} : { changes }), ...(waitedMs > 0 ? { waitedMs } : {}) }
+}
+
+// Lane D2: each match of a target, as the read measured it alone, in document order.
+function eachOf(look: LayoutLook, places: readonly number[]): MeasuredElement[] {
+  return places.flatMap((place) => {
+    const element = look.targets[place]?.element
+    return element === undefined ? [] : [element]
+  })
 }
 
 // The page's change count, read in Playwright's own world just before the measure, which is its own read: a change
@@ -184,7 +196,7 @@ type Read = { readonly ok: true; readonly look: LayoutLook; readonly measured: M
 
 // One read of the page, taken once the main frame is not between two documents, again when a document commits as it
 // runs, within the call's time.
-async function readSettled(session: PageSession, targets: readonly MeasuredTarget[], words: boolean, call: Call): Promise<Read | { readonly ok: false; readonly failure: Failure }> {
+async function readSettled(session: PageSession, targets: readonly MeasuredTarget[], { words, every }: { readonly words: boolean; readonly every: boolean }, call: Call): Promise<Read | { readonly ok: false; readonly failure: Failure }> {
   for (;;) {
     const opening = session.navigation.opening()
     if (opening !== undefined) {
@@ -193,7 +205,7 @@ async function readSettled(session: PageSession, targets: readonly MeasuredTarge
       continue
     }
     try {
-      const measured = await measurePage(session.page, targets, { words, limit: layoutLimits.descendants }, call)
+      const measured = await measurePage(session.page, targets, { words, limit: layoutLimits.descendants, ...(every ? { eachMost: layoutLimits.eachMost } : {}) }, call)
       return { ok: true, look: measureLayout(measured.reading, words), measured, page: pageFactsOf(measured.page) }
     } catch (error) {
       // A document that commits as the read runs takes the page's worlds with it; the read is taken again in the new one.
@@ -215,7 +227,7 @@ type Unplaced = { readonly ok: true; readonly target: ScreenshotTarget; readonly
 // The one shown element a locator finds, its clip, and whether it runs past the viewport or is larger than it; or the
 // look's answer when there is no such element: none, several, or one not shown.
 async function elementOf(session: PageSession, located: MeasuredTarget, call: Call): Promise<Placed | Unplaced> {
-  const read = await readSettled(session, [located], false, call)
+  const read = await readSettled(session, [located], { words: false, every: false }, call)
   if (!read.ok) return read
   const { look, measured, page } = read
   const [found] = look.targets

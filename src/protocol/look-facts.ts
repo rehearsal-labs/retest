@@ -11,7 +11,7 @@ import { s, type Schema } from './schema.ts'
  * What a look reads besides what every look reads, for the check that sent it: whether the one match takes typing
  * (`editable`), is empty (`empty`), holds the focus (`focused`) and how much of it the viewport shows (`viewport`);
  * the value of one of its attributes (`attribute`, by name) and one property of its computed style (`css`, by name);
- * its id (`id`); and the class attribute of each match (`classes`).
+ * its id (`id`); the class attribute of each match (`classes`); and how its picture stands (`image`).
  */
 export type LookFacts = {
   editable?: true
@@ -22,7 +22,19 @@ export type LookFacts = {
   css?: string
   id?: true
   classes?: true
+  image?: true
 }
+
+/**
+ * How the one match's picture stands, for `toBeLoaded`. An `<img>`, or the `<img>` of a `<picture>`, says whether its
+ * request has ended (`complete`), the picture's own size (`naturalWidth`, `naturalHeight`, 0 for one that never loaded),
+ * whether it asked for a picture at all (`asked`), whether the page loads it only once it is near the viewport
+ * (`lazy`), and the size the page draws it at (`width`, `height`). Any other element is not an image Retest reads:
+ * `what` names it, and `background` says it shows a CSS background image.
+ */
+export type ImageState =
+  | { kind: 'image'; complete: boolean; naturalWidth: number; naturalHeight: number; asked: boolean; lazy: boolean; width: number; height: number }
+  | { kind: 'other'; what: 'input-image' | 'svg-image' | 'element'; tag: string; background: boolean }
 
 /**
  * What a look read of the facts its check asked for. `editable`, `empty`, `focused`, `viewportRatio`, `attribute`,
@@ -42,6 +54,7 @@ export type ObservedFacts = {
   css?: string
   id?: string
   classes?: string[]
+  image?: ImageState
 }
 
 export const lookFactsSchema: Schema<LookFacts> = s.object({
@@ -53,7 +66,22 @@ export const lookFactsSchema: Schema<LookFacts> = s.object({
   css: s.optional(s.string()),
   id: s.optional(s.literal(true)),
   classes: s.optional(s.literal(true)),
+  image: s.optional(s.literal(true)),
 })
+
+const imageStateSchema: Schema<ImageState> = s.union([
+  s.object({
+    kind: s.literal('image'),
+    complete: s.boolean(),
+    naturalWidth: s.number({ min: 0 }),
+    naturalHeight: s.number({ min: 0 }),
+    asked: s.boolean(),
+    lazy: s.boolean(),
+    width: s.number({ min: 0 }),
+    height: s.number({ min: 0 }),
+  }),
+  s.object({ kind: s.literal('other'), what: s.enum(['input-image', 'svg-image', 'element']), tag: s.string(), background: s.boolean() }),
+])
 
 export const observedFactsSchema: Schema<ObservedFacts> = s.object({
   editable: s.optional(s.nullable(s.enum(['editable', 'disabled', 'read-only']))),
@@ -65,6 +93,7 @@ export const observedFactsSchema: Schema<ObservedFacts> = s.object({
   css: s.optional(s.string()),
   id: s.optional(s.string()),
   classes: s.optional(s.array(s.string())),
+  image: s.optional(imageStateSchema),
 })
 
 /**
