@@ -135,7 +135,9 @@ type StreamFrame = { readonly data: Buffer; readonly timestamp: number }
  * the browser can finish encoding an older frame after a newer one. Playwright lets several frames be in flight, so a
  * frame may have been painted any time since the stream started, its read window. Playwright accepts a start the browser
  * refused without a word, so a stream with no first frame within the start's time did not start. Withholding stops the
- * stream; it starts again `restartHoldMs` after the stretch ends. Sends no input.
+ * stream; it starts again `restartHoldMs` after the last stretch ends, however many begin and end in the hold (D40). A
+ * source that starts inside a stretch, or again after one, counts as started with its frames withheld until then.
+ * Sends no input.
  */
 export class PlaywrightStreamSource implements FrameSource {
   readonly name: CaptureSourceName
@@ -169,6 +171,12 @@ export class PlaywrightStreamSource implements FrameSource {
   #withheldFromUs: number | undefined
   #pauseStop: Promise<void> | undefined
   #resuming: Promise<void> | undefined
+  // The moment, on `performance.now()`, before which the stream does not start again: `restartHoldMs` after the latest
+  // end of a withheld stretch the source heard of, or the end of a restart's own hold.
+  #restartAt = 0
+  // How many times the stream started, and how many frames it handed on since the latest start.
+  #streamStarts = 0
+  #framesSinceStart = 0
 
   constructor(session: PageSession, identity: RecordIdentity, options: { readonly holdMs: number; readonly refused: string | undefined }) {
     this.#session = session
@@ -195,14 +203,17 @@ export class PlaywrightStreamSource implements FrameSource {
     this.#startedAtUs = capture.clock()
     this.#listeners.push(onPageLost(this.#session.page, (reason) => this.#end(reason)))
     if (capture.onWithholdingChange !== undefined) this.#listeners.push(capture.onWithholdingChange((held) => this.#withholding(held)))
-    if (capture.withheld?.() === true) {
+    // Inside a stretch, or again after one, the source counts as started with its frames withheld, and its stream starts
+    // `restartHoldMs` after the last stretch it hears of ends (D40). So a stretch that begins and ends in the hold, which
+    // stops this source and opens the next, never fails a start.
+    if (capture.withheld?.() === true || this.#holdMs > 0) {
       this.#paused = true
       this.#withheldFromUs = this.#startedAtUs
+      this.#restartAt = performance.now() + this.#holdMs
       this.#state = 'running'
+      if (capture.withheld?.() !== true) this.#scheduleResume()
       return { ok: true, mode: 'screencast' }
     }
-    if (this.#holdMs > 0) await this.#hold(this.#holdMs)
-    if (this.#state !== 'starting') return { ok: false, reason: this.#endedEarly ?? 'The capture was stopped before it started.' }
     const left = (): number => Math.max(1, capture.timeoutMs - (performance.now() - begun))
     const started = await this.#startStream(left())
     if (started !== undefined) {
@@ -270,6 +281,8 @@ export class PlaywrightStreamSource implements FrameSource {
       const answered = await within(starting, timeoutMs)
       if (answered !== true) return `Playwright did not start its frame stream of the page within ${timeoutMs} ms.`
       this.#streamStartedUs = this.#capture?.clock()
+      this.#streamStarts += 1
+      this.#framesSinceStart = 0
       return undefined
     } catch (error) {
       this.#streaming = false
@@ -304,6 +317,7 @@ export class PlaywrightStreamSource implements FrameSource {
       this.#superseded += 1
       return
     }
+    this.#framesSinceStart += 1
     this.#lastStamp = frame.timestamp
     if (frame.data.byteLength === 0) {
       this.#dropped += 1
@@ -315,15 +329,14 @@ export class PlaywrightStreamSource implements FrameSource {
     this.#offer({ identity: this.identity, timestampUs, earliestUs: Math.min(timestampUs, this.#streamStartedUs ?? this.#startedAtUs ?? timestampUs), format: 'jpeg', bytes: frame.data })
   }
 
-  // The stream stops at the stretch's start; it starts again `restartHoldMs` after the stretch ends.
+  // The stream stops at the stretch's start; it starts again `restartHoldMs` after the stretch ends. A stretch that ends
+  // while the stream waits to start again moves its start to `restartHoldMs` after that end.
   #withholding(held: boolean): void {
     const capture = this.#capture
     if (capture === undefined || (this.#state !== 'starting' && this.#state !== 'running' && this.#state !== 'stopping')) return
     if (!held) {
-      if (this.#state !== 'running' || !this.#paused) return
-      this.#resuming ??= this.#resume().finally(() => {
-        this.#resuming = undefined
-      })
+      this.#restartAt = Math.max(this.#restartAt, performance.now() + restartHoldMs)
+      this.#scheduleResume()
       return
     }
     if (this.#paused) return
@@ -338,17 +351,44 @@ export class PlaywrightStreamSource implements FrameSource {
     if (this.#streaming && this.#state !== 'stopping') this.#pauseStop = this.#stopStream(Math.max(1, capture.timeoutMs))
   }
 
+  // Starts the stream again once nothing is withheld, one start at a time; and once more when a stretch began and ended
+  // while it was starting.
+  #scheduleResume(): void {
+    if (this.#state !== 'running' || !this.#paused || this.#resuming !== undefined) return
+    this.#resuming = this.#resume().finally(() => {
+      this.#resuming = undefined
+      if (this.#capture?.withheld?.() !== true) this.#scheduleResume()
+    })
+  }
+
   async #resume(): Promise<void> {
     const capture = this.#capture
     if (capture === undefined) return
     if (this.#pauseStop !== undefined) await this.#pauseStop
     this.#pauseStop = undefined
-    await this.#hold(restartHoldMs)
+    await this.#holdUntilRestart()
     if (this.#state !== 'running' || capture.withheld?.() === true) return
     this.#closeWithheldGap()
     this.#paused = false
     const started = await this.#startStream(capture.timeoutMs)
-    if (started !== undefined) this.#end(`the stream could not start again after a withheld stretch: ${started}`, false)
+    if (started !== undefined) return this.#end(`the stream could not start again after a withheld stretch: ${started}`, false)
+    void this.#confirmFrames(this.#streamStarts, capture.timeoutMs)
+  }
+
+  // Waits until `restartHoldMs` has passed since the latest withheld stretch ended, as long as the source is not
+  // stopped: a stretch that ends during the wait moves its end.
+  async #holdUntilRestart(): Promise<void> {
+    for (let leftMs = this.#restartAt - performance.now(); leftMs > 0 && !this.#giveUp.signal.aborted; leftMs = this.#restartAt - performance.now()) {
+      await this.#hold(Math.ceil(leftMs))
+    }
+  }
+
+  // A stream the browser did not start sends nothing: once a start has handed on no frame within the start's time while
+  // nothing was withheld, capture ends and says so, as at the first start.
+  async #confirmFrames(start: number, timeoutMs: number): Promise<void> {
+    await Promise.race([sleep(timeoutMs, undefined, { ref: false }), this.#giveUpPromise()])
+    if (this.#state !== 'running' || this.#paused || this.#streamStarts !== start || this.#framesSinceStart > 0) return
+    this.#end(`Playwright's frame stream of the page sent no frame within ${timeoutMs} ms of its start, so the browser did not start it`, false)
   }
 
   // Waits before the stream starts, as long as the source is not stopped; the wait is a stretch whose frames were held.
