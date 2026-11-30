@@ -145,7 +145,7 @@ const names = {
   aligned: 'toBeMisaligned finds a title out of line, and its negation passes where items line up',
   misalignedFails: 'not.toBeMisaligned fails while a title is out of line',
   alignOne: 'toBeMisaligned needs at least two elements',
-  framesInView: 'toBeInViewport cuts a button by every frame it is in, up to the page's viewport',
+  framesInView: "toBeInViewport cuts a button by every frame it is in, up to the page's viewport",
   frameBelowFold: 'toBeInViewport fails for a button in a frame below the fold',
   urlPatternCase: 'not.toHaveURL with a URLPattern does not pass on an address that matches it only in another case',
 } as const
