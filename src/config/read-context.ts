@@ -1,50 +1,26 @@
 import type { Path } from '../protocol/schema.ts'
 import type { LoadedApp, LoadedContextSettings, LoadedHttpCredentials, LoadedSecret, LoadedSecretName } from './loaded.ts'
 import type { Problems } from './problems.ts'
-import { colorSchemes, forcedColorsModes, reducedMotions, serviceWorkerModes } from '../protocol/context-settings.ts'
-import { isPlainObject, s } from '../protocol/schema.ts'
+import type { ColorScheme, ForcedColorsMode, ReducedMotion, ServiceWorkerMode } from '../protocol/context-settings.ts'
+import { isPlainObject } from '../protocol/schema.ts'
 import { webDriverChoice } from '../driver/choice.ts'
 
 // A target's browser context settings beside its screen and proxy, by Playwright's names: read from the config, checked,
 // and kept with each secret by its name, which the runner reads when it opens a page. Playwright's options that would
 // write what a test typed into a file Retest does not redact, or turn off a certificate check, are refused by name.
 
-const pixels = s.number({ integer: true, min: 1 })
-const namedSecret = s.object({ secret: s.string() })
-
-/** The schema of each setting, spread into the schema of every browser target beside `headless` and `emulate`. */
-export const contextSettingsShape = {
-  locale: s.optional(s.string()),
-  timezoneId: s.optional(s.string()),
-  geolocation: s.optional(s.object({ latitude: s.number(), longitude: s.number(), accuracy: s.optional(s.number({ min: 0 })) })),
-  permissions: s.optional(s.array(s.string())),
-  colorScheme: s.optional(s.enum(colorSchemes)),
-  reducedMotion: s.optional(s.enum(reducedMotions)),
-  forcedColors: s.optional(s.enum(forcedColorsModes)),
-  screen: s.optional(s.object({ width: pixels, height: pixels })),
-  offline: s.optional(s.boolean()),
-  serviceWorkers: s.optional(s.enum(serviceWorkerModes)),
-  httpCredentials: s.optional(
-    s.object({
-      username: s.union([s.string(), namedSecret]),
-      password: namedSecret,
-      origin: s.optional(s.string()),
-    }),
-  ),
-}
-
-/** The settings as the schema reads them, which `loadContextSettings` checks further. */
+/** The settings as the target's schema reads them (read-apps.ts), which `loadContextSettings` checks further. */
 export type ParsedContextSettings = {
   readonly locale?: string | undefined
   readonly timezoneId?: string | undefined
   readonly geolocation?: { readonly latitude: number; readonly longitude: number; readonly accuracy?: number | undefined } | undefined
   readonly permissions?: readonly string[] | undefined
-  readonly colorScheme?: (typeof colorSchemes)[number] | undefined
-  readonly reducedMotion?: (typeof reducedMotions)[number] | undefined
-  readonly forcedColors?: (typeof forcedColorsModes)[number] | undefined
+  readonly colorScheme?: ColorScheme | undefined
+  readonly reducedMotion?: ReducedMotion | undefined
+  readonly forcedColors?: ForcedColorsMode | undefined
   readonly screen?: { readonly width: number; readonly height: number } | undefined
   readonly offline?: boolean | undefined
-  readonly serviceWorkers?: (typeof serviceWorkerModes)[number] | undefined
+  readonly serviceWorkers?: ServiceWorkerMode | undefined
   readonly httpCredentials?: { readonly username: string | LoadedSecretName; readonly password: LoadedSecretName; readonly origin?: string | undefined } | undefined
 }
 

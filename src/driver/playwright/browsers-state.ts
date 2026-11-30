@@ -7,7 +7,7 @@ import type { StoredDatabase, StoredIndex, StoredObjectStore, StoredRecord } fro
 // as it was.
 
 /** One origin of a state as Playwright gives it back, with the IndexedDB part its types leave out. */
-type PlaywrightDatabase = {
+export type PlaywrightDatabase = {
   readonly name: string
   readonly version: number
   readonly stores: readonly {

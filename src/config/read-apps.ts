@@ -20,7 +20,8 @@ import { describeChoices, describeValue, isPlainObject, parse, s } from '../prot
 import { maxTimeout } from '../protocol/timeouts.ts'
 import { deviceNames, isDeviceName } from './devices.ts'
 import { nativeRuntimeKey } from './native-targets.ts'
-import { contextSettingsShape, loadContextSettings, playwrightDevicesAccepted, withoutRefusedKeys } from './read-context.ts'
+import { colorSchemes, forcedColorsModes, reducedMotions, serviceWorkerModes } from '../protocol/context-settings.ts'
+import { loadContextSettings, playwrightDevicesAccepted, withoutRefusedKeys } from './read-context.ts'
 import { channels } from './types.ts'
 
 /** Where problems go, and the config's folder, which relative paths start from. */
@@ -37,6 +38,21 @@ const customEmulationSchema = s.object({
 // A proxy written as its address alone may hold a password, which a schema issue would quote, so the schema
 // takes a string and `loadProxy` refuses it.
 const proxySchema = s.union([s.object({ server: s.string(), bypass: s.optional(s.array(s.string())) }), s.string()])
+// A browser target's context settings by Playwright's names, which read-context.ts checks further (lane D5).
+const namedSecret = s.object({ secret: s.string() })
+const contextSettingsShape = {
+  locale: s.optional(s.string()),
+  timezoneId: s.optional(s.string()),
+  geolocation: s.optional(s.object({ latitude: s.number(), longitude: s.number(), accuracy: s.optional(s.number({ min: 0 })) })),
+  permissions: s.optional(s.array(s.string())),
+  colorScheme: s.optional(s.enum(colorSchemes)),
+  reducedMotion: s.optional(s.enum(reducedMotions)),
+  forcedColors: s.optional(s.enum(forcedColorsModes)),
+  screen: s.optional(s.object({ width: pixels, height: pixels })),
+  offline: s.optional(s.boolean()),
+  serviceWorkers: s.optional(s.enum(serviceWorkerModes)),
+  httpCredentials: s.optional(s.object({ username: s.union([s.string(), namedSecret]), password: namedSecret, origin: s.optional(s.string()) })),
+}
 // A device's name is checked once the schema has read the target: Retest's own drivers know four devices, and the
 // Playwright driver every device of Playwright's table (`checkedDeviceName`).
 const targetSettings = {
