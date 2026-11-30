@@ -726,10 +726,20 @@ async function navigationFailure(session: PageSession, error: unknown, verb: str
     await call.outlast()
     return { class: 'timeout', message: `${address} did not finish loading within ${call.deadline.budgetMs} ms.`, details: { url: address } }
   }
-  const abandoned = await givenUpAddress(session, call)
-  if (abandoned !== undefined) return gaveUp(verb, abandoned, session.navigation.url)
   const errorText = navigationErrorText(error)
+  const abandoned = namesItsReason(errorText) ? undefined : await givenUpAddress(session, call)
+  if (abandoned !== undefined) return gaveUp(verb, abandoned, session.navigation.url)
   return { class: 'not_actionable', message: `Could not ${command}: ${asSentence(errorText)}`, details: { url: address, errorText } }
+}
+
+// Whether the browser named a reason of its own for a navigation it had an answer to: a Chromium code other than its
+// word for an aborted load, as for a proxy that asks for credentials or an error answer with no body, or a Firefox error
+// code. Such a navigation was not given up: the browser opens its error page for it, which Chromium may tell only after
+// the navigation's failure, so its words are quoted, as Retest's own drivers quote them. Chromium's `net::ERR_ABORTED`
+// and Firefox's `NS_BINDING_ABORTED` are their words for an answer with no content; a download is Playwright's
+// "Download is starting" on every engine (Playwright 1.65.1, measured by lane B9 on Linux).
+function namesItsReason(errorText: string): boolean {
+  return /^net::ERR_(?!ABORTED\b)/.test(errorText) || /^NS_ERROR_/.test(errorText)
 }
 
 // How long a failed navigation waits for the browser to tell the answer to its request, which can come a moment after

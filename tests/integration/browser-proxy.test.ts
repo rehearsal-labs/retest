@@ -149,10 +149,12 @@ test('a proxy that cannot open the tunnel to an https address fails goto as setu
   const page = await openPage(t, browser(), undefined, { proxy: { server: proxy.url, bypass: ['<-loopback>'] } })
   const address = `https://127.0.0.1:${await closedPort()}/`
   const failure = failureOf(await goto(page, address))
-  // WebKit's own words on Linux for a tunnel its proxy would not open do not name the proxy, so its failure reads as the
-  // site's.
-  if (engine === 'webkit' && !oneProxyWebKit) assert.deepEqual(failure, { class: 'not_actionable', message: `Could not open ${address}: ${proxyWords.tunnel}.`, details: { url: address, errorText: proxyWords.tunnel } })
-  else {
+  // WebKit on Linux takes the proxy's refusal of the tunnel, an answer of 502, for a download and opens no document, so
+  // the failure is a navigation the browser gave up, as for any download, and reads as the site's, not the proxy's.
+  if (engine === 'webkit' && !oneProxyWebKit) {
+    const message = `Could not open ${address}: the browser sent the request and gave the navigation up without opening a document, as it does for a response with no content or a download. The page stayed on about:blank.`
+    assert.deepEqual(failure, { class: 'not_actionable', message, details: { url: address, inputSent: true } })
+  } else {
     assert.equal(failure.class, 'setup_failed', JSON.stringify(failure))
     assert.deepEqual(failure.details, { url: address, errorText: proxyWords.tunnel, proxy: proxy.url })
   }
