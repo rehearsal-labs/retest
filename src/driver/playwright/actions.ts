@@ -7,7 +7,7 @@ import type { Schema } from '../../protocol/schema.ts'
 import type { Check } from './actions-failures.ts'
 import type { ActionRead, ReadinessAsk } from './actions-world.ts'
 import type { Call, CallLimits, InputReadingOf } from './call.ts'
-import type { Locator } from './library.ts'
+import type { BrowserContext, Locator } from './library.ts'
 import type { GuardRecord, GuardTarget } from './guard.ts'
 import type { Located } from './locators.ts'
 import type { PageSession } from './session.ts'
@@ -524,13 +524,30 @@ export function readPageView(session: PageSession, call: Call): Promise<PageView
 // Whether each page emulates a touch screen, read once, since a page keeps its emulation for its life.
 const touchOfPage = new WeakMap<object, boolean>()
 
-/** Whether the page emulates a touch screen, as the browser tells the page's own world. */
+/**
+ * Whether the page emulates a touch screen: what Retest opened its context with. Playwright's Firefox and WebKit report
+ * no touch points to a page even when its context has a touch screen, so what the page reports cannot tell. Only when
+ * Playwright no longer keeps the options it was given is the page asked.
+ */
 export async function touchScreen(session: PageSession, call: Call): Promise<boolean> {
   const known = touchOfPage.get(session.page)
   if (known !== undefined) return known
-  const view = await readPageView(session, call)
-  touchOfPage.set(session.page, view.touch)
-  return view.touch
+  const touch = openedWithTouch(session.context) ?? (await readPageView(session, call)).touch
+  touchOfPage.set(session.page, touch)
+  return touch
+}
+
+/**
+ * Whether Retest opened a browser context with a touch screen, from the options Playwright keeps on the context as it
+ * was given them (`_options`, as Playwright 1.65.1 keeps them; `tests/integration/driver-playwright-actions-touch` pins
+ * it on every engine). Undefined when Playwright keeps no such options.
+ */
+export function openedWithTouch(context: BrowserContext): boolean | undefined {
+  const options: unknown = Reflect.get(context, '_options')
+  if (typeof options !== 'object' || options === null) return undefined
+  const touch: unknown = Reflect.get(options, 'hasTouch')
+  if (touch === undefined) return false
+  return typeof touch === 'boolean' ? touch : undefined
 }
 
 /** The pause before the next look, as every looking loop of this lane pauses. */
