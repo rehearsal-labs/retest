@@ -193,6 +193,7 @@ function testResult(test: TestRecord, endMs: number, removed: ReadonlySet<string
       ...(finished.status === 'not_run' || finished.status === 'skipped' ? {} : diagnosed),
       ...recordings,
       ...(finished.evidenceStatus === undefined ? {} : { evidenceStatus: finished.evidenceStatus }),
+      ...(finished.rawAccess === undefined ? {} : { rawAccess: finished.rawAccess }),
       evidence,
     }
   }

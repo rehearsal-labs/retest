@@ -7,6 +7,7 @@ import type { Reporter } from './reporter.ts'
 import { diagnosticsLocation, diagnosticsTotals } from '../diagnostics/report.ts'
 import { countEvaluations } from '../evaluation/report.ts'
 import { formatLine } from '../protocol/location.ts'
+import { describeRawAccess, rawAccessTitle } from '../protocol/raw-access.ts'
 import { variantKey } from '../protocol/variant.ts'
 import { countWarned, testWarning, warnedTestsNote } from '../protocol/warnings.ts'
 import { createChildEcho } from './child-output.ts'
@@ -247,7 +248,9 @@ function testLines(event: EventOfType<'test.finished'>, test: TestRecord | undef
   const warnings = (test?.events ?? []).flatMap((noted) => (noted.type === 'evaluation.finished' && noted.attemptId === event.attemptId && noted.evaluation.warning !== undefined ? [noted.evaluation.warning] : []))
   const warned = warnings.map((warning) => `      ${style.yellow('!')} ${warning}\n`)
   const ruleLines = ruleWarning === undefined ? '' : ruleWarningLines(ruleWarning, style)
-  return `    ${mark} ${name}${setup}${variant}  ${style.dim(after)}${warnedWord}\n${notes.join('')}${ruleLines}${warned.join('')}${evidenceLines(event.evidenceStatus, style)}`
+  // Lane D9: a test that used raw Playwright access says so under its line, whatever its status, with what it lost.
+  const raw = event.rawAccess === undefined ? '' : `      ${style.yellow('!')} ${style.yellow(rawAccessTitle)}  ${style.dim(describeRawAccess(event.rawAccess))}\n`
+  return `    ${mark} ${name}${setup}${variant}  ${style.dim(after)}${warnedWord}\n${notes.join('')}${ruleLines}${raw}${warned.join('')}${evidenceLines(event.evidenceStatus, style)}`
 }
 
 // A rule's warning, one line each, under its test: the rule first, in bold, then why and what to do.

@@ -86,7 +86,7 @@ import { FileLoad, loadTests, missingFileFailure } from './load-tests.ts'
 import { SharedLocks } from './locks.ts'
 import { inDeclarationOrder } from './result-order.ts'
 import { attemptWarning } from './must-check.ts'
-import { withRawAccess } from '../protocol/raw-access.ts'
+import { rawAccessStamp } from '../protocol/raw-access.ts'
 import { interruptionOf, runOutcome, stopReasonOf, testStatus } from './outcome.ts'
 import { collectedTest, planTests } from './plan.ts'
 import { declaredBackend, preparationsScopeProblem, preparationsShapeProblem, prepareAttempt, readPreparations, testPreparations } from './preparation.ts'
@@ -1696,9 +1696,9 @@ export class RunSession {
     const { failure: problem, cleanupFailures } = finished
     const status = testStatus(problem, cleanupFailures)
     const durationMs = elapsedMs(finished.startedAt)
-    const given = status === 'passed' ? finished.warning : problem
-    // Lane D9: a test that used raw access says so in its result, a passed one as a warning (D32).
-    const shown = finished.rawAccess === true ? withRawAccess(given, status, finished.test.registered.location) : given
+    const shown = status === 'passed' ? finished.warning : problem
+    // Lane D9: a test that used raw access says so, and what it lost, on its result and its test.finished (D32, D127).
+    const raw = finished.rawAccess === true ? { rawAccess: rawAccessStamp() } : {}
     const outcome = {
       ...(shown === undefined ? {} : { failure: shown }),
       ...(cleanupFailures.length === 0 ? {} : { cleanupFailures }),
@@ -1720,12 +1720,12 @@ export class RunSession {
     const { finalBundle } = finished
     const bundle = finalBundle === undefined ? {} : { bundle: finalBundle }
     const evidenceStatus = this.#evidenceOf(attemptId, finished.recordings)
-    this.#emitFor(finished, { type: 'test.finished', testId: id, attemptId, status, durationMs, assertionCount, ...outcome, ending, ...bundle, ...checksNotRun(checks.hostChecks), ...evidenceStatus })
+    this.#emitFor(finished, { type: 'test.finished', testId: id, attemptId, status, durationMs, assertionCount, ...outcome, ending, ...bundle, ...checksNotRun(checks.hostChecks), ...evidenceStatus, ...raw })
     const recordings = this.#retain(attemptId, status, finished.recordings)
     const execution = finished.execution === undefined ? undefined : withFinalBundle(finished.execution, finalBundle)
     const records = attemptRecords({ ...finished, ...(execution === undefined ? {} : { execution }) })
     const diagnostics = finished.diagnostics === undefined || finished.diagnostics.length === 0 ? {} : { diagnostics: finished.diagnostics }
-    return this.#settled(finished, { ...this.#resultHead(finished), status, durationMs, assertionCount, ...outcome, ...checks, ...evaluated, ...records, ending, ...diagnostics, ...recordings, ...evidenceStatus, evidence: finished.evidence })
+    return this.#settled(finished, { ...this.#resultHead(finished), status, durationMs, assertionCount, ...outcome, ...checks, ...evaluated, ...records, ending, ...diagnostics, ...recordings, ...evidenceStatus, ...raw, evidence: finished.evidence })
   }
 
   // A check the host required of a skipped test is never made, and test code cannot waive it, so it fails the run.

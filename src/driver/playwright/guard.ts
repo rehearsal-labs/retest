@@ -131,22 +131,24 @@ const installed = new WeakMap<BrowserContext, Promise<void>>()
 
 /**
  * Puts the guard into every document and frame the context opens from now on, before their own scripts run. Called
- * once per context, before its page opens its first address; a second call waits for the first.
+ * once per context, before its page opens its first address; a second call waits for the first. In the context of a
+ * browser launched for a raw test (`straysPass`, lane D9), a key or text no arming of Retest's is behind goes on, since
+ * it is the test's own typing through Playwright.
  *
  * @example await installGuard(context)
  */
-export function installGuard(context: BrowserContext): Promise<void> {
+export function installGuard(context: BrowserContext, straysPass = false): Promise<void> {
   const known = installed.get(context)
   if (known !== undefined) return known
-  const installing = install(context)
+  const installing = install(context, straysPass)
   installed.set(context, installing)
   return installing
 }
 
-async function install(context: BrowserContext): Promise<void> {
+async function install(context: BrowserContext, straysPass: boolean): Promise<void> {
   registering ??= register()
   await registering
-  await context.addInitScript({ content: guardInitSource(names) })
+  await context.addInitScript({ content: guardInitSource(names, straysPass) })
 }
 
 async function register(): Promise<void> {

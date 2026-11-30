@@ -109,7 +109,8 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
       // Lane D9: once the browser is shared with a raw test, its dialogs, windows and pickers are the test's to take too.
       raw: opened.raw,
     })
-    this.#guarded = installGuard(opened.context)
+    // Lane D9: in a browser launched for a raw test, the test's own typing through Playwright reaches its page.
+    this.#guarded = installGuard(opened.context, opened.raw !== undefined)
     this.#guarded.catch(() => undefined)
   }
 

@@ -1,14 +1,19 @@
 import type { OwnedBrowser } from '../browser/contract.ts'
 import type { LoadedApp, LoadedTarget } from '../config/loaded.ts'
+import type { DriverDeclaration } from '../driver/capabilities.ts'
 import type { Failure } from '../protocol/failures.ts'
 import type { RawAnswer, RawEngine } from '../protocol/raw-access.ts'
 import type { Variant } from '../protocol/variant.ts'
+import { retestChromiumCapabilities, retestElectronCapabilities, retestFirefoxCapabilities, retestWebKitCapabilities } from '../browser/capabilities.ts'
+import { notSupported } from '../driver/capabilities.ts'
+import { playwrightCapabilities, playwrightElectronCapabilities } from '../driver/playwright/capabilities.ts'
+import { nativeCapabilities } from '../native/capabilities.ts'
 import { errorMessage } from '../protocol/failures.ts'
 
 // Lane D9, the runner's side of raw Playwright access (SURFACE part 2, decision 3; probe A5; D31, D32). A test asks for it
 // with `{ raw: true }`. Before anything starts, the runner refuses such a test where raw access cannot keep its
-// conditions: in a run that fails on warnings, on Retest's own drivers, in an Electron or a native app, and on a target
-// that gives its pages a secret. A test it lets run gets a browser launched for it alone, which the test's process joins
+// conditions: in a run that fails on warnings, on a driver that does not declare `raw` (Retest's own drivers, an
+// Electron app, a native app), with the one error, and on a target that gives its pages a secret. A test it lets run gets a browser launched for it alone, which the test's process joins
 // through `page.raw()`, and which ends with the test. The test is typed no secret, and its result says raw access was
 // used once the browser was shared.
 
@@ -44,9 +49,9 @@ export type RawStart = {
 
 /**
  * Why a test that asked for raw access does not start, or undefined when it may, or did not ask. Said before any
- * browser starts for it: in a run that fails on warnings, since such a test is never a clean pass; on Retest's own
- * drivers; in an Electron app, which Playwright cannot share; in a native app; and on a target whose pages get HTTP
- * credentials from a secret, since the test is typed no secret.
+ * browser starts for it: in a run that fails on warnings, since such a test is never a clean pass; with the one error,
+ * on a target whose driver does not declare `raw`; and on a target whose pages get HTTP credentials from a secret, since
+ * the test is typed no secret.
  *
  * @example rawRefusal({ raw: true, failOnWarnings: true, playwrightDriver: true, targets, apps })?.class // 'unsupported'
  */
@@ -59,11 +64,24 @@ export function rawRefusal(start: RawStart): Failure | undefined {
   for (const [app, name] of Object.entries(start.targets)) {
     const target = start.apps.get(app)?.targets.get(name)
     if (target === undefined) continue
-    const refused = targetRefusal(app, target)
+    const refused = targetRefusal(app, target, start.playwrightDriver)
     if (refused !== undefined) return refused
   }
-  if (!start.playwrightDriver) return rawNeedsPlaywright()
   return undefined
+}
+
+/**
+ * What the driver that would run a target declares, before anything starts: the Playwright driver's on its engine when
+ * RETEST_DRIVER chose it, else Retest's own, an Electron app's on either, and a native app's.
+ *
+ * @example targetDeclaration({ name: 'web', browser: 'firefox', headless: true }, true).who // 'The Playwright driver on Firefox'
+ */
+export function targetDeclaration(target: LoadedTarget, playwrightDriver: boolean): DriverDeclaration {
+  if ('platform' in target) return nativeCapabilities(target.platform, target.driver === 'agent-device')
+  if (target.browser === 'electron') return playwrightDriver ? playwrightElectronCapabilities : retestElectronCapabilities
+  const engine = target.browser === 'firefox' || target.browser === 'webkit' ? target.browser : 'chromium'
+  if (playwrightDriver) return playwrightCapabilities(engine)
+  return engine === 'firefox' ? retestFirefoxCapabilities : engine === 'webkit' ? retestWebKitCapabilities : retestChromiumCapabilities
 }
 
 /**
@@ -76,14 +94,16 @@ export function rawNeedsPlaywright(): Failure {
   return { class: 'unsupported', message, details: { capability: 'raw' } }
 }
 
-// An Electron app has no browser Playwright can share, a native app no browser at all, and HTTP credentials are a
-// secret the test's process could reach through the context it joins.
-function targetRefusal(app: string, target: LoadedTarget): Failure | undefined {
-  if ('platform' in target) return { class: 'unsupported', message: `Not run: raw Playwright access needs a browser, and the app ${app} is a native app.`, details: { capability: 'raw', app, target: target.name } }
-  if (target.browser === 'electron') {
-    const message = `Not run: raw Playwright access is refused in an Electron app, and the app ${app} is one. Playwright has no way to share an Electron app with the test's process.`
-    return { class: 'unsupported', message, details: { capability: 'raw', app, target: target.name } }
+// Only the Playwright driver declares raw access, on a browser's engine; Retest's own drivers, an Electron app and a
+// native app refuse it with the one error. HTTP credentials are a secret the test's process could reach through the
+// context it joins.
+function targetRefusal(app: string, target: LoadedTarget, playwrightDriver: boolean): Failure | undefined {
+  const declaration = targetDeclaration(target, playwrightDriver)
+  if (!declaration.capabilities.has('raw')) {
+    const instead = declaration.driver === 'retest' && declaration.drives !== 'electron' ? 'Set RETEST_DRIVER=playwright, or take { raw: true } out of the test.' : undefined
+    return notSupported(declaration, { capability: 'raw', ...(instead === undefined ? {} : { instead }), details: { app, target: target.name } })
   }
+  if ('platform' in target || target.browser === 'electron') return undefined
   if (target.context?.httpCredentials !== undefined) {
     const message = `Not run: the target ${target.name} of the app ${app} gives its pages HTTP credentials from a secret, and a test with raw Playwright access is typed no secret. Take { raw: true } out of the test, or use a target without httpCredentials.`
     return { class: 'unsupported', message, details: { rule: 'R1', app, target: target.name } }

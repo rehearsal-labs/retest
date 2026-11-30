@@ -9,9 +9,9 @@ import { describe, test as check } from 'node:test'
 import { ReceivedMessage } from '../../src/api/inbox.ts'
 import { secret } from '../../src/api/secret.ts'
 import { descriptorFolder, forgetDescriptor } from '../../src/driver/playwright/raw.ts'
-import { mustCheckWarning } from '../../src/protocol/warnings.ts'
+import { playwrightCapabilities } from '../../src/driver/playwright/capabilities.ts'
 import { childMessageSchema, parentMessageSchema } from '../../src/protocol/messages.ts'
-import { rawAccessHas, rawAccessHowTo, rawAccessUsed, rawAccessWarning, rawTestSecret, withRawAccess } from '../../src/protocol/raw-access.ts'
+import { describeRawAccess, rawAccessHas, rawAccessHowTo, rawAccessRecordSchema, rawAccessStamp, rawAccessUsed } from '../../src/protocol/raw-access.ts'
 import { parse } from '../../src/protocol/schema.ts'
 import { AttemptRaw, isShareable, rawRefusal } from '../../src/runner/raw-access.ts'
 import { collectedTest, collectionFailure, collectSource } from '../support/api/collect-source.ts'
@@ -155,12 +155,18 @@ describe('the parent before a raw test starts', () => {
     )
   })
 
-  check("refuses it on Retest's own drivers, in an Electron app, in a native app and with HTTP credentials from a secret", () => {
-    assert.match(start(web, { playwrightDriver: false })?.message ?? '', /^Not run: raw Playwright access needs the Playwright driver, .* Set RETEST_DRIVER=playwright, or take \{ raw: true \} out of the test\.$/)
+  check("refuses it with the one error where the driver does not declare raw: Retest's own drivers, an Electron app, a native app", () => {
+    const own = start(web, { playwrightDriver: false })
+    assert.equal(own?.message, "Not supported: raw\nRetest's own Chromium driver cannot hand a test its own driver object.\nSet RETEST_DRIVER=playwright, or take { raw: true } out of the test.")
+    assert.deepEqual(own?.details, { app: 'web', target: 'chromium', capability: 'raw', driver: 'retest', drives: 'chromium', inputSent: false })
     const electron: LoadedTarget = { name: 'desktop', browser: 'electron', executablePath: '/app/Electron', appPath: '/app', args: [] }
-    assert.match(start(electron)?.message ?? '', /^Not run: raw Playwright access is refused in an Electron app, and the app web is one\./)
+    assert.equal(start(electron)?.message, "Not supported: raw\nThe Playwright driver on an Electron app cannot share the app with the test's process, which Playwright has no way to do.\nTake { raw: true } out of the test.")
+    assert.match(start(electron, { playwrightDriver: false })?.message ?? '', /^Not supported: raw\nRetest's own driver of an Electron app cannot hand a test its own driver object\./)
     const mac: LoadedTarget = { name: 'mac', platform: 'macos', appPath: '/Applications/Tasks.app' }
-    assert.equal(start(mac)?.message, 'Not run: raw Playwright access needs a browser, and the app web is a native app.')
+    assert.match(start(mac)?.message ?? '', /^Not supported: raw\nRetest's macOS app driver cannot hand a test its own driver object\./)
+  })
+
+  check('refuses it on a target that gives its pages HTTP credentials from a secret', () => {
     const guarded: LoadedTarget = { ...web, context: { httpCredentials: { username: 'qa', password: { secret: 'password' } } } }
     const refused = start(guarded)
     assert.equal(refused?.details?.['rule'], 'R1')
@@ -169,14 +175,16 @@ describe('the parent before a raw test starts', () => {
 })
 
 describe("the parent's answer to page.raw()", () => {
+  const playwright = playwrightCapabilities('chromium', 'linux')
   const shareable = (endpoint: string): FakeBrowser & { shareRaw: (timeoutMs: number) => Promise<{ endpoint: string; engine: 'chromium' }> } =>
-    Object.assign(new FakeBrowser({}, { executablePath: '/fake/chromium', logFile: '/dev/null', headless: true }), { shareRaw: async () => ({ endpoint, engine: 'chromium' as const }) })
+    Object.assign(new FakeBrowser({ capabilities: playwright }, { executablePath: '/fake/chromium', logFile: '/dev/null', headless: true }), { shareRaw: async () => ({ endpoint, engine: 'chromium' as const }) })
 
   check('shares the browser launched for the test alone, says where the process joins it, and marks the test as having used raw access', async () => {
     const browser = shareable('/tmp/rr-abc/playwright/browser/b.sock')
     assert.ok(isShareable(browser))
+    assert.equal(isShareable(new FakeBrowser({}, { executablePath: '/fake/chromium', logFile: '/dev/null', headless: true })), false)
     const raw = new AttemptRaw(new Map([['page', browser]]), (text) => text)
-    const run = await scriptedTest({ raw })
+    const run = await scriptedTest({ raw, fake: { capabilities: playwright } })
     assert.equal(run.running.rawUsed, false)
     run.process.deliver({ type: 'raw', testId: run.testId, attemptId: run.attemptId, id: 7, app: 'page', timeoutMs: 1000 })
     const answer = await waitFor(() => rawResult(run.process.sent, 7))
@@ -196,6 +204,21 @@ describe("the parent's answer to page.raw()", () => {
     assert.equal(run.running.rawUsed, false)
   })
 
+  check('refuses page.raw() with the one error on a page whose driver does not declare raw, and shares nothing', async () => {
+    let shared = 0
+    const browser = Object.assign(new FakeBrowser({}, { executablePath: '/fake/chromium', logFile: '/dev/null', headless: true }), { shareRaw: async () => {
+      shared += 1
+      return { endpoint: '/tmp/x.sock', engine: 'chromium' as const }
+    } })
+    const run = await scriptedTest({ raw: new AttemptRaw(new Map([['page', browser]]), (text) => text) })
+    run.process.deliver({ type: 'raw', testId: run.testId, attemptId: run.attemptId, id: 9, app: 'page', timeoutMs: 1000 })
+    const answer = await waitFor(() => rawResult(run.process.sent, 9))
+    assert.equal(!answer.ok && answer.failure.message.split('\n')[0], 'Not supported: raw')
+    assert.equal(shared, 0)
+    assert.equal(run.running.rawUsed, false)
+    await run.finish()
+  })
+
   check("types no secret in a raw test, whatever the test's process sends, and reads no value", async () => {
     let read = 0
     const raw = new AttemptRaw(new Map([['page', shareable('/tmp/x.sock')]]), (text) => text)
@@ -213,41 +236,22 @@ describe("the parent's answer to page.raw()", () => {
 })
 
 describe('the stamp a result carries', () => {
-  const location = { file: 'cart.retest.ts', line: 3, column: 1 }
-
-  check('a passed test carries it as its warning, which names what it lost and what to do', () => {
-    const stamped = withRawAccess(undefined, 'passed', location)
-    assert.deepEqual(stamped, rawAccessWarning(location))
-    assert.deepEqual(stamped?.message.split('\n'), [
-      'Warning: raw Playwright access used',
-      "This test held Playwright's own page, so Retest let it answer dialogs and keep windows itself (R8), typed no secret in it, and recorded what the page did, not each call the test made through Playwright.",
-      "Use Retest's own page where it can do the job, and keep raw access for the rest.",
-    ])
-    assert.ok(rawAccessUsed({ failure: stamped }))
+  check('names what a test that used raw access loses, and reads as one sentence in a report', () => {
+    const stamp = rawAccessStamp()
+    assert.deepEqual(stamp, { loses: ['R7', 'R8', 'calls', 'secrets'] })
+    assert.deepEqual(parse(rawAccessRecordSchema, stamp), { ok: true, value: stamp })
+    assert.equal(parse(rawAccessRecordSchema, { loses: ['R9'] }).ok, false)
+    assert.equal(
+      describeRawAccess(stamp),
+      "R7's guard let the test's own typing through Playwright reach the page; R8 is not enforced for the dialogs, windows and file pickers the test took itself; Retest recorded what the page did, not each call the test made through Playwright; and the test was typed no secret.",
+    )
   })
 
-  check("a passed test with R2's warning carries both, the stamp first, and keeps R2's class and rule", () => {
-    const warned = mustCheckWarning('page_not_checked', location)
-    const stamped = withRawAccess(warned, 'passed', location)
-    assert.equal(stamped?.class, 'no_assertions')
-    assert.equal(stamped?.details?.['rule'], 'R2')
-    assert.ok(stamped?.message.startsWith('Warning: raw Playwright access used\n'))
-    assert.ok(stamped?.message.endsWith(warned.message))
-    assert.ok(rawAccessUsed({ failure: stamped }))
-  })
-
-  check('a failed test keeps its own failure, class and words, marked as raw', () => {
-    const failed: Failure = { class: 'check_failed', message: 'Expected "Paid" and the page shows "Card declined".', location }
-    const stamped = withRawAccess(failed, 'failed', location)
-    assert.equal(stamped?.class, 'check_failed')
-    assert.equal(stamped?.message, failed.message)
-    assert.ok(rawAccessUsed({ failure: stamped }))
-    assert.equal(rawAccessUsed({ failure: failed }), false)
+  check('rides on a result and its test.finished as an optional key of its own', () => {
+    assert.ok(rawAccessUsed({ rawAccess: rawAccessStamp() }))
     assert.equal(rawAccessUsed({}), false)
-  })
-
-  check("a refusal of a secret is not itself a stamp: only a test whose browser was shared used raw access", () => {
-    assert.equal(rawAccessUsed({ failure: rawTestSecret("secret('password')") }), false)
+    const finished = { type: 'test.finished', testId: 't', attemptId: 'a', status: 'passed', durationMs: 1, assertionCount: 1, rawAccess: rawAccessStamp() }
+    assert.ok(rawAccessUsed(finished))
   })
 })
 

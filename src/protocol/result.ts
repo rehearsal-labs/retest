@@ -29,6 +29,7 @@ import { failureSchema, sourceLocationSchema, type Failure, type SourceLocation 
 import { hostCheckResultSchema, type HostCheckResult } from './host-check.ts'
 import { captureSourceNameSchema, type CaptureSourceName } from './identity.ts'
 import { evidenceStatusSchema, recordingRecordSchema, runEvidenceStatusSchema, type EvidenceStatus, type RecordingRecord, type RunEvidenceStatus } from './recording.ts'
+import { rawAccessRecordSchema, type RawAccessRecord } from './raw-access.ts'
 import { s, type Schema } from './schema.ts'
 import { variantSchema, type Variant } from './variant.ts'
 
@@ -96,6 +97,11 @@ export type TestResult = {
    * that records nothing, where nothing was requested, and in runs recorded before it.
    */
   evidenceStatus?: EvidenceStatus
+  /**
+   * Lane D9: the test used raw Playwright access, and this is what it lost. Absent for a test whose browser was never
+   * shared with its process, and in runs recorded before it.
+   */
+  rawAccess?: RawAccessRecord
   evidence: Evidence[]
 }
 
@@ -176,6 +182,7 @@ const testResultSchema = s.object({
   diagnostics: s.optional(s.array(diagnosticsSummarySchema)),
   recordings: s.optional(s.array(recordingRecordSchema)),
   evidenceStatus: s.optional(evidenceStatusSchema),
+  rawAccess: s.optional(rawAccessRecordSchema),
   evidence: s.array(
     s.object({
       kind: s.literal('screenshot'),

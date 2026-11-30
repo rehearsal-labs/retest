@@ -43,8 +43,9 @@ const advice: Readonly<Partial<Record<Capability, CapabilityAdvice>>> = {
 
 /**
  * What the Playwright driver declares for pages of `engine`, on the system `platform` runs: everything it does on every
- * engine, a tap on Chromium, a phone's layout on Chromium and WebKit, and a proxy wherever the engine puts it in place
- * before a page's first request.
+ * engine, a tap on Chromium, a phone's layout on Chromium and WebKit, a proxy wherever the engine puts it in place
+ * before a page's first request, and raw access (lane D9), which probe A5 measured on all three engines and systems:
+ * a test that asks for it gets a browser of its own, which the driver shares with the test's process.
  *
  * @example playwrightCapabilities('firefox').capabilities.has('mobileLayout') // false
  */
@@ -55,7 +56,7 @@ export function playwrightCapabilities(engine: WebEngine, platform: NodeJS.Platf
   const mobileLayout: readonly Capability[] = engine === 'firefox' ? [] : ['mobileLayout']
   const tap: readonly Capability[] = engine === 'chromium' ? ['tap'] : []
   const proxy: readonly Capability[] = engine === 'webkit' && platform === 'darwin' ? [] : ['proxy']
-  const declaration = declareDriver({ driver: 'playwright', drives: engine, who: `The Playwright driver on ${engineNames[engine]}`, advice }, [...everyEngine, ...tap, ...mobileLayout, ...proxy])
+  const declaration = declareDriver({ driver: 'playwright', drives: engine, who: `The Playwright driver on ${engineNames[engine]}`, advice }, [...everyEngine, ...tap, ...mobileLayout, ...proxy, 'raw'])
   declared.set(key, declaration)
   return declaration
 }
@@ -63,9 +64,15 @@ export function playwrightCapabilities(engine: WebEngine, platform: NodeJS.Platf
 /**
  * What the Playwright driver declares for the windows of an Electron app: what it does on Chromium, but an emulated
  * screen, a touch screen and its taps, a proxy and a popup blocker, since the app shows its own windows, sends its
- * requests its own way and opens a window by itself as a matter of course (DECISIONS.md D104).
+ * requests its own way and opens a window by itself as a matter of course (DECISIONS.md D104), and raw access, since
+ * Playwright has no way to share an Electron app (probe A5, question 6).
  */
 export const playwrightElectronCapabilities: DriverDeclaration = declareDriver(
-  { driver: 'playwright', drives: 'electron', who: 'The Playwright driver on an Electron app' },
+  {
+    driver: 'playwright',
+    drives: 'electron',
+    who: 'The Playwright driver on an Electron app',
+    advice: { raw: { cannot: "share the app with the test's process, which Playwright has no way to do", instead: 'Take { raw: true } out of the test.' } },
+  },
   everyEngine.filter((capability) => !['emulation', 'touch', 'popupBlocker'].includes(capability)),
 )

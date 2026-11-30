@@ -1232,6 +1232,10 @@ export class RunningTest {
       if (this.#report === undefined && this.#revocation === undefined) process.send({ type: 'raw-result', id: message.id, answer: located })
     }
     if (raw === undefined) return answer({ ok: false, failure: rawNotDeclared() })
+    // Lane D9: only a driver that declares raw access hands a test its own object; any other refuses with the one error.
+    const page = this.#options.pages.get(message.app)
+    const undeclaredRaw = page === undefined ? undefined : undeclared(page.capabilities, ['raw'])
+    if (undeclaredRaw !== undefined) return answer({ ok: false, failure: undeclaredRaw })
     const timeoutMs = this.#deadline === undefined ? message.timeoutMs : smallestBudget(message.timeoutMs, this.#deadline.remainingMs)
     void raw.share(message.app, timeoutMs).then(answer)
   }

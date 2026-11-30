@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { groupAlive } from '../../src/driver/playwright/runtime.ts'
-import { rawAccessUsed } from '../../src/protocol/raw-access.ts'
+import { rawAccessStamp, rawAccessUsed } from '../../src/protocol/raw-access.ts'
 import { servePages } from './browser-harness.ts'
 import { budgets, configSource, eventsOf, filesHolding, killedExit, readFinishedRun, runProject, startRun, testNamed, writeProject } from './cli-harness.ts'
 import { drivenByPlaywright } from './engines.ts'
@@ -23,6 +23,7 @@ import { browserPath } from '../support/test-browser.ts'
 const engines: readonly WebEngine[] = ['chromium', 'firefox', 'webkit']
 const skip = drivenByPlaywright() ? false : 'These cases are of the Playwright driver; set RETEST_DRIVER=playwright.'
 const password = 'Raw-Canary 93f1-Qx7w'
+const secrets = { RETEST_RAW_PASSWORD: password }
 
 const shop = `<!doctype html><meta charset="utf-8"><title>Shop</title>
 <h1>Shop</h1>
@@ -94,14 +95,18 @@ test('types the secret without raw access', async ({ page }) => {
 for (const engine of engines) {
   test(`${engine}: a raw test evaluates a script on its own browser and passes stamped, its dialogs reach Retest, and its secret is refused while a plain test types one`, { skip, timeout: 180_000 }, async (t) => {
     const { root } = await project(t, engine, tests)
-    const run = await runProject(t, root, { env: { RETEST_RAW_PASSWORD: password }, timeouts: budgets({ test: 30_000 }) })
+    const run = await runProject(t, root, { env: secrets, timeouts: budgets({ test: 30_000 }) })
+    for (const line of logLines(run.output).filter((each) => each.includes('[retest]'))) t.diagnostic(line)
 
     const read = testNamed(run, 'reads the page through raw access')
     assert.equal(read.status, 'passed', read.failure?.message)
-    assert.ok(rawAccessUsed(read), 'the result says raw access was used')
-    assert.equal(read.failure?.message.split('\n')[0], 'Warning: raw Playwright access used')
+    assert.deepEqual(read.rawAccess, rawAccessStamp(), 'the result says raw access was used, and what it lost')
+    assert.equal(read.failure, undefined, 'a raw test that checked the page passes clean of warnings')
+    const finished = eventsOf(run.events, 'test.finished').find((event) => event.testId === read.testId)
+    assert.deepEqual(finished?.rawAccess, rawAccessStamp(), 'test.finished says it too')
 
     const confirmed = testNamed(run, 'answers a confirm itself')
+    for (const event of run.events.filter((each) => 'testId' in each && each.testId === confirmed.testId)) t.diagnostic(JSON.stringify(event).slice(0, 300))
     assert.equal(confirmed.status, 'passed', confirmed.failure?.message)
     assert.ok(rawAccessUsed(confirmed))
     assert.ok(logLines(run.output).some((line) => line.includes('the test answered it itself through raw Playwright access')), "Retest heard the confirm the test answered")
@@ -138,7 +143,7 @@ test('reads the page through raw access', { raw: true }, async ({ page }) => {
   await page.raw()
 })
 `)
-    const run = await runProject(t, root, { args: ['--fail-on-warnings'] })
+    const run = await runProject(t, root, { env: secrets, args: ['--fail-on-warnings'] })
     const refused = testNamed(run, 'reads the page through raw access')
     assert.equal(refused.status, 'not_run')
     assert.match(refused.failure?.message ?? '', /^Not run: this test asks for raw Playwright access, and this run fails on warnings, so it refuses the test before it starts\./)
@@ -156,7 +161,7 @@ test('holds the page', { raw: true }, async ({ page }) => {
   await new Promise((resolve) => setTimeout(resolve, 30000))
 })
 `)
-    const started = await startRun(t, { cwd: root, browser: false, files: ['tests/raw.retest.ts'], timeouts: budgets({ test: 60_000 }) })
+    const started = await startRun(t, { cwd: root, browser: false, files: ['tests/raw.retest.ts'], timeouts: budgets({ test: 60_000 }), env: secrets })
     const browser = await started.retest.waitForEvent('browser.started')
     await started.retest.waitForEvent('action.completed', (event) => event.command === 'goto')
     // The test's process joins once its goto is done; a moment later it holds the page.

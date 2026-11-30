@@ -1,5 +1,4 @@
-import type { TestStatus } from './events.ts'
-import type { Failure, SourceLocation } from './failures.ts'
+import type { Failure } from './failures.ts'
 import { failureSchema } from './failures.ts'
 import { s, type Schema } from './schema.ts'
 
@@ -62,50 +61,59 @@ export const rawAnswerSchema: Schema<RawAnswer> = s.union([
   s.object({ ok: s.literal(false), failure: failureSchema }),
 ])
 
-/** The key of `details` that marks a test that used raw Playwright access. */
-export const rawAccessKey = 'rawAccess'
-
-/** The first line of the stamp, as every report shows it. */
-export const rawAccessTitle = 'Warning: raw Playwright access used'
-
-/** What a test that used raw access loses (D32), in one sentence. */
-export const rawAccessLosses =
-  "This test held Playwright's own page, so Retest let it answer dialogs and keep windows itself (R8), typed no secret in it, and recorded what the page did, not each call the test made through Playwright."
-
-/** What to do about it. */
-export const rawAccessAdvice = "Use Retest's own page where it can do the job, and keep raw access for the rest."
+/**
+ * What a test that used raw Playwright access loses (D32): `R7`, since its own typing through Playwright reaches the page
+ * with no guard of Retest's behind it; `R8`, since the test can answer a dialog, keep a window or take a file picker
+ * itself before Retest does; `calls`, since Retest records what the page did, not each call the test made through
+ * Playwright; and `secrets`, since it is typed no secret.
+ */
+export type RawAccessLoss = 'R7' | 'R8' | 'calls' | 'secrets'
 
 /**
- * The stamp of a test that used raw access and passed, which its result carries where a failure would be: a warning, so
- * the test still reads as passed to a reader that knows nothing of it, and every report shows it as a warning.
- *
- * @example rawAccessWarning().message.split('\n')[0] // 'Warning: raw Playwright access used'
+ * The stamp of a test that used raw access, on its result and its `test.finished`: what it loses. A test whose browser
+ * was never shared with its process has none. Lane D9, an optional key of schema version 1 (D127).
  */
-export function rawAccessWarning(location?: SourceLocation): Failure {
-  const message = [rawAccessTitle, rawAccessLosses, rawAccessAdvice].join('\n')
-  return { class: 'unsupported', message, ...(location === undefined ? {} : { location }), details: { [rawAccessKey]: true } }
+export type RawAccessRecord = { loses: RawAccessLoss[] }
+
+export const rawAccessRecordSchema: Schema<RawAccessRecord> = s.object({ loses: s.array(s.enum(['R7', 'R8', 'calls', 'secrets'])) })
+
+/**
+ * The stamp every test that used raw access carries: it loses all three.
+ *
+ * @example rawAccessStamp() // { loses: ['R7', 'R8', 'calls', 'secrets'] }
+ */
+export function rawAccessStamp(): RawAccessRecord {
+  return { loses: ['R7', 'R8', 'calls', 'secrets'] }
+}
+
+/** The first line every report shows under a test that used raw access. */
+export const rawAccessTitle = 'raw Playwright access used'
+
+const lossWords: Readonly<Record<RawAccessLoss, string>> = {
+  R7: "R7's guard let the test's own typing through Playwright reach the page",
+  R8: 'R8 is not enforced for the dialogs, windows and file pickers the test took itself',
+  calls: 'Retest recorded what the page did, not each call the test made through Playwright',
+  secrets: 'the test was typed no secret',
 }
 
 /**
- * A test's failure, or a passed test's warning, as its result carries it once the test used raw access. A passed test
- * carries the stamp, before any warning it had, such as R2's. Any other test keeps its own failure, class and words, with
- * `details.rawAccess` set. A test with no failure at all, as one that failed only in its cleanup, has nowhere to carry it.
+ * What a test that used raw access lost, in one sentence for a report.
  *
- * @example withRawAccess(undefined, 'passed')?.details?.['rawAccess'] // true
+ * @example describeRawAccess(rawAccessStamp()) // "R7's guard let the test's own typing through Playwright reach the page; R8 is not enforced for the dialogs, windows and file pickers the test took itself; Retest recorded what the page did, not each call the test made through Playwright; and the test was typed no secret."
  */
-export function withRawAccess(shown: Failure | undefined, status: TestStatus, location?: SourceLocation): Failure | undefined {
-  if (status === 'passed' && shown === undefined) return rawAccessWarning(location)
-  if (shown === undefined) return undefined
-  const details = { ...shown.details, [rawAccessKey]: true }
-  if (status !== 'passed') return { ...shown, details }
-  return { ...shown, message: `${rawAccessWarning().message}\n${shown.message}`, details }
+export function describeRawAccess(record: RawAccessRecord): string {
+  const words = record.loses.map((loss) => lossWords[loss])
+  const last = words.pop()
+  if (last === undefined) return 'Raw Playwright access was used.'
+  const joined = words.length === 0 ? last : `${words.join('; ')}; and ${last}`
+  return `${joined.charAt(0).toUpperCase()}${joined.slice(1)}.`
 }
 
 /**
- * Whether a test's result says it used raw Playwright access.
+ * Whether a test's result or `test.finished` says it used raw Playwright access.
  *
- * @example rawAccessUsed({ failure: rawAccessWarning() }) // true
+ * @example rawAccessUsed({ rawAccess: rawAccessStamp() }) // true
  */
-export function rawAccessUsed(test: { readonly failure?: Failure | undefined }): boolean {
-  return test.failure?.details?.[rawAccessKey] === true
+export function rawAccessUsed(test: { readonly rawAccess?: RawAccessRecord | undefined }): boolean {
+  return test.rawAccess !== undefined
 }
