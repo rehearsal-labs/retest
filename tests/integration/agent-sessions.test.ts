@@ -13,6 +13,7 @@ import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { openApp, servePages } from './browser-harness.ts'
 import { filesHolding } from './cli-harness.ts'
 import { agentHost, assertActed, engineName, onlyElement, openOn, pinsOn, signIn, TASK_APP_PASSWORD, waitForText } from './agent-harness.ts'
+import { drivenByPlaywright } from './engines.ts'
 
 // Agent sessions on a real browser, the engine tests/integration/engines.ts names (Chrome unless a file of an engine of
 // its own imports this one): distinct discovery and reproduction sessions, saved sign-in reused only where the host
@@ -59,6 +60,12 @@ async function posted(site: { posts(path: string): number }, path: string, count
 
 function clicks(site: { posts(path: string): number }): Record<string, number> {
   return Object.fromEntries(['save', 'cancel', 'archive', 'delete-1', 'delete-2'].map((name) => [name, site.posts(`/clicked/${name}`)]))
+}
+
+// The mode a page's frames come in: Chrome's screencast on Retest's own Chromium driver and a loop of screenshots on its
+// Firefox and WebKit drivers; on the Playwright driver every engine's frames come from Playwright's screencast (lane B5).
+function captureMode(): 'screencast' | 'screenshot-loop' {
+  return drivenByPlaywright() || engineName() === 'chromium' ? 'screencast' : 'screenshot-loop'
 }
 
 test('discovery and reproduction are distinct sessions: saved sign-in reaches only the session the host restores it into', async (t) => {
@@ -390,7 +397,7 @@ test("the browser frame source carries the session's identity and keeps its fram
   assert.ok(granted.ok, granted.ok ? '' : granted.failure.message)
   const frames: CapturedFrame[] = []
   const started = await granted.source.start({ fps: 5, clock: () => Math.round(performance.now() * 1000), deliver: (frame) => frames.push(frame), ended: () => undefined, timeoutMs: defaultTimeouts.setup })
-  assert.deepEqual(started, { ok: true, mode: engineName() === 'chromium' ? 'screencast' : 'screenshot-loop' })
+  assert.deepEqual(started, { ok: true, mode: captureMode() })
   assertActed(await session.act({ kind: 'click', locator: { by: 'testId', value: 'grow' } }), 'changed the page')
   const deadline = performance.now() + 5000
   while (frames.length === 0 && performance.now() < deadline) await sleep(50)
@@ -416,7 +423,7 @@ test('ending a session stops its granted frame source and refuses another source
   assert.ok(granted.ok, granted.ok ? '' : granted.failure.message)
   let delivered = 0
   assert.deepEqual(await granted.source.start({ fps: 5, clock: () => Math.round(performance.now() * 1000), deliver: () => { delivered += 1 }, ended: () => undefined, timeoutMs: defaultTimeouts.setup }),
-    { ok: true, mode: engineName() === 'chromium' ? 'screencast' : 'screenshot-loop' })
+    { ok: true, mode: captureMode() })
   const deadline = performance.now() + 5000
   while (delivered === 0 && performance.now() < deadline) await sleep(20)
   assert.ok(delivered > 0, 'the source actually captured this session')
