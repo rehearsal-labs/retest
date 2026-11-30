@@ -50,9 +50,11 @@ import { nativePlatformWords } from './native-identity.ts'
 import {
   acrossTargets,
   describeBrowser,
+  describeNotEnforced,
   describeProxy,
   runTargets,
   targetSummaries,
+  unenforcedTargets,
   variantLabel,
   type RunTargets,
   type TargetSummary,
@@ -196,6 +198,7 @@ export function createHumanReporter(options: HumanReporterOptions): HumanReporte
         write(`\n  ${style.yellow('!')} Run evidence\n${gapLines(result.evidenceStatus?.gaps ?? [], style)}`)
       }
       if (result.narrowed !== undefined) write(`\n  ${style.yellow('!')} ${describeNarrowed(result.narrowed)}\n`)
+      write(notEnforcedBlock(result, style))
       write(warningBlock(result, targets, style))
       write(summaryLines(result, { checks, targets, runFolder, style }))
     },
@@ -260,6 +263,12 @@ function ruleWarningLines(warning: Failure, style: Style): string {
 
 // Every test that passed with a warning, again in one block at the end, each with its warning, so nobody takes them for
 // clean passes.
+// Each target whose driver does not enforce every part of R7 and R8, once, with those parts, so a run that passed says
+// which rules its tests were not held to there.
+function notEnforcedBlock(result: RunResult, style: Style): string {
+  return unenforcedTargets(result).map(({ target, parts }) => `\n  ${style.yellow('!')} Not enforced on ${target}\n${parts.map((part) => `        ${describeNotEnforced(part)}\n`).join('')}`).join('')
+}
+
 function warningBlock(result: RunResult, targets: RunTargets, style: Style): string {
   const tests = result.files.flatMap((file) => file.tests)
   const warned = tests.flatMap((test) => {

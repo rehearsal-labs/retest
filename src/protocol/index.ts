@@ -80,6 +80,7 @@ export type {
   ExecutionSettings,
   JudgeSettings,
   ModuleRecord,
+  NotEnforced,
   PreparationOutcome,
   PreparationRecord,
   RequirementCheck,
