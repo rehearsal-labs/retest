@@ -27,13 +27,15 @@ export type LookFacts = {
 
 /**
  * How the one match's picture stands, for `toBeLoaded`. An `<img>`, or the `<img>` of a `<picture>`, says whether its
- * request has ended (`complete`), the picture's own size (`naturalWidth`, `naturalHeight`, 0 for one that never loaded),
- * whether it asked for a picture at all (`asked`), whether the page loads it only once it is near the viewport
- * (`lazy`), and the size the page draws it at (`width`, `height`). Any other element is not an image Retest reads:
- * `what` names it, and `background` says it shows a CSS background image.
+ * request has ended (`complete`, also true for an image that asks for nothing), the picture's own size (`naturalWidth`,
+ * `naturalHeight`, 0 for one that never loaded), whether a request has its address (`asked`, from `currentSrc`, which
+ * Chromium and Firefox leave empty until a lazy image's request starts), whether the page loads it only once it is near
+ * the viewport (`lazy`), whether its box lies wholly outside its document's viewport (`offscreen`), and the size the page
+ * draws it at (`width`, `height`). Any other element is not an image Retest reads: `what` names it, and `background`
+ * says it shows a CSS background image.
  */
 export type ImageState =
-  | { kind: 'image'; complete: boolean; naturalWidth: number; naturalHeight: number; asked: boolean; lazy: boolean; width: number; height: number }
+  | { kind: 'image'; complete: boolean; naturalWidth: number; naturalHeight: number; asked: boolean; lazy: boolean; offscreen: boolean; width: number; height: number }
   | { kind: 'other'; what: 'input-image' | 'svg-image' | 'element'; tag: string; background: boolean }
 
 /**
@@ -77,6 +79,7 @@ const imageStateSchema: Schema<ImageState> = s.union([
     naturalHeight: s.number({ min: 0 }),
     asked: s.boolean(),
     lazy: s.boolean(),
+    offscreen: s.boolean(),
     width: s.number({ min: 0 }),
     height: s.number({ min: 0 }),
   }),

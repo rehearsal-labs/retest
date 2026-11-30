@@ -314,9 +314,14 @@ export const checkStatesSource: string = String.raw`
     const target = tagOf(element) === 'PICTURE' ? element.querySelector('img') || element : element
     if (target instanceof HTMLImageElement) {
       const box = target.getBoundingClientRect()
+      const root = document.documentElement
+      const standards = document.compatMode !== 'BackCompat'
+      const width = standards ? root.clientWidth : innerWidth
+      const height = standards ? root.clientHeight : innerHeight
       return {
         kind: 'image', complete: target.complete, naturalWidth: target.naturalWidth, naturalHeight: target.naturalHeight,
-        asked: target.currentSrc !== '', lazy: target.loading === 'lazy', width: box.width, height: box.height,
+        asked: target.currentSrc !== '', lazy: target.loading === 'lazy',
+        offscreen: box.bottom <= 0 || box.right <= 0 || box.top >= height || box.left >= width, width: box.width, height: box.height,
       }
     }
     const what = target instanceof HTMLInputElement && target.type === 'image' ? 'input-image' : target instanceof SVGImageElement ? 'svg-image' : 'element'

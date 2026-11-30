@@ -84,6 +84,7 @@ const page = String.raw`<!doctype html>
 <div class="scroller"><div class="spacer"></div><p data-testid="scrolled-away">Inside, scrolled away</p></div>
 <div class="tall"></div>
 <p data-testid="far">Far below</p>
+<img data-testid="lazy-image" alt="Wool blanket" loading="lazy" width="40" height="30" src="/lazy.png">
 <script>
   document.querySelector('[data-testid="title"]').focus()
   Element.prototype.getAttribute = () => 'faked'
@@ -148,6 +149,8 @@ const names = {
   framesInView: "toBeInViewport cuts a button by every frame it is in, up to the page's viewport",
   frameBelowFold: 'toBeInViewport fails for a button in a frame below the fold',
   urlPatternCase: 'not.toHaveURL with a URLPattern does not pass on an address that matches it only in another case',
+  lazyDeferred: 'not.toBeLoaded does not pass on a lazy image the browser has not reached',
+  lazyScrolled: 'a lazy image is judged once the page scrolls to it',
 } as const
 
 const tests = `import { expect, test } from '@rehearsal-labs/retest'
@@ -369,6 +372,18 @@ test(${JSON.stringify(names.urlPatternCase)}, async ({ page }) => {
   await expect(page).not.toHaveURL(new URLPattern({ pathname: '/CHECKS' }, { ignoreCase: true }), { timeout: 1000 }) // it fails on purpose, so a short time keeps the run short
 })
 
+test(${JSON.stringify(names.lazyDeferred)}, async ({ page }) => {
+  await page.goto('/checks')
+  await expect(page.getByTestId('lazy-image')).not.toBeLoaded({ timeout: 1000 }) // it fails on purpose, so a short time keeps the run short
+})
+
+test(${JSON.stringify(names.lazyScrolled)}, async ({ page }) => {
+  await page.goto('/checks')
+  await page.scroll({ y: 10000 })
+  // Its address answers 404, so once the browser loads it, it is broken.
+  await expect(page.getByTestId('lazy-image')).not.toBeLoaded()
+})
+
 test(${JSON.stringify(names.frameBelowFold)}, async ({ page }) => {
   await page.goto('/frames')
   const below = page.frame(page.locator('iframe[title="Below the fold"]'))
@@ -450,7 +465,7 @@ for (const engine of engines) {
       assertPassed(finished, names.roleInside)
       assertFailed(finished, names.insideButton, 'check_failed', /is enabled\./)
       const refusal = /^expect\(getBy[A-Za-z]+\('[a-z-]+'\)\)\.to[A-Za-z]+\(\) runs on the Playwright driver, and this page runs on Retest's own driver\. Run the test with RETEST_DRIVER=playwright\.$/
-      for (const name of [names.facts, names.viewport, names.password, names.imagesLoaded, names.imageBroken, names.imageBackground, names.imageInput, names.aligned, names.misalignedFails, names.alignOne]) {
+      for (const name of [names.facts, names.viewport, names.password, names.imagesLoaded, names.imageBroken, names.imageBackground, names.imageInput, names.aligned, names.misalignedFails, names.alignOne, names.lazyDeferred, names.lazyScrolled]) {
         assertFailed(finished, name, 'unsupported', refusal)
       }
       for (const name of [names.framesInView, names.frameBelowFold]) {
@@ -484,6 +499,15 @@ for (const engine of engines) {
     assertFailed(finished, names.imageBroken, 'check_failed', /^getByTestId\('broken-image'\) is broken: its picture's request ended with nothing to draw\. Looked \d+ times? in 1000 ms\.$/)
     const background = assertFailed(finished, names.imageBackground, 'unsupported', /^getByTestId\('hero'\) shows its picture as a CSS background image, which toBeLoaded does not read\. It reads an <img>, or the <img> of a <picture>\.$/)
     assert.ok(background.durationMs < 10_000, `the refusal came at once: ${background.durationMs} ms`)
+    // Review finding 14: a lazy image far below the fold has not loaded, and its negation does not pass until the page
+    // scrolls to it and the browser finds its address broken. Chromium and Firefox give it no address until then.
+    assertFailed(
+      finished,
+      names.lazyDeferred,
+      'check_failed',
+      /^getByTestId\('lazy-image'\) has not (started loading its picture: it loads lazily, once it is near the viewport|loaded its picture: it loads lazily, and it is off screen)\. Scroll to it first\. Looked \d+ times? in 1000 ms\.$/,
+    )
+    assertPassed(finished, names.lazyScrolled)
     assertFailed(finished, names.imageInput, 'unsupported', /^getByTestId\('image-input'\) is an <input type="image">, which toBeLoaded does not read\./)
 
     // toBeMisaligned measures with the layout look, where the page's own getBoundingClientRect, which says every box is
