@@ -68,7 +68,9 @@ test('the one error for one case says what the driver cannot do and what to do i
 })
 
 test('a capability with no advice of its own says to run the test where a driver can', () => {
-  assert.match(notSupported(mac2Capabilities, { capability: 'install' }).message, /^Not supported: install\nRetest's macOS app driver cannot install an app\.\nRun this test on a target whose driver can install an app\.$/)
+  assert.match(notSupported(mac2Capabilities, { capability: 'clock' }).message, /^Not supported: clock\nRetest's macOS app driver cannot set the clock\.\nRun this test on a target whose driver can set the clock\.$/)
+  // A driver's own words come before the list's.
+  assert.equal(notSupported(mac2Capabilities, { capability: 'install' }).message, "Not supported: install\nRetest's macOS app driver cannot install a macOS app.\nRetest launches a macOS app where it is, at its path. Name the app by its path.")
   assert.match(notSupported(mac2Capabilities, { capability: 'extra.menuBar' }).message, /cannot use menuBar\./)
 })
 
