@@ -278,11 +278,13 @@ export async function pointerInput(session: PageSession, call: Call, { action, l
   return failure === undefined ? undefined : mayStillHold(failure, sending.options.modifiers ?? [])
 }
 
-// Lane D3: Playwright presses a click's modifiers before its press and lets them go after it. A call whose outcome is
-// unknown may have been cut between the two, leaving the keys down on Playwright's keyboard for the page's next action.
-// Retest sends no release, which would be more input; the failure names the keys.
+// Lane D3: Playwright presses a click's modifiers before its press and lets them go after it. A call cut once input may
+// have gone, an unknown outcome or a time that ran out after the hand-over, may have been cut between the two, leaving
+// the keys down on Playwright's keyboard for the page's next action. Retest sends no release, which would be more input;
+// the failure names the keys.
 function mayStillHold(failure: Failure, modifiers: readonly ModifierName[]): Failure {
-  if (failure.class !== 'outcome_unknown' || modifiers.length === 0) return failure
+  const cut = failure.class === 'outcome_unknown' || (failure.class === 'timeout' && failure.details?.['inputSent'] === true)
+  if (!cut || modifiers.length === 0) return failure
   const keys = modifiers.length === 1 ? (modifiers[0] ?? '') : `${modifiers.slice(0, -1).join(', ')} and ${modifiers.at(-1) ?? ''}`
   return { ...failure, message: `${failure.message} ${keys} may still be held down on the page's keyboard.`, details: { ...failure.details, mayBeHeld: modifiers.join(' ') } }
 }
