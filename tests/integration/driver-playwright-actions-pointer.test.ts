@@ -202,3 +202,13 @@ test('a tap at a point presses that point on a touch screen, as the tap the runn
   const point = /:at(\d+),(\d+)$/.exec(at ?? '')
   assert.ok(point !== null && Math.abs(Number(point[1]) - 150) <= 1 && Math.abs(Number(point[2]) - 10) <= 1, at)
 })
+
+test('a click cut while Playwright holds its keys ends unknown and names the keys that may still be down', { skip }, async (t) => {
+  // The page holds its first keydown four seconds, so the call is cut while Playwright presses Shift, or just after.
+  const page = await pageWith(t, `${button}<script>addEventListener('keydown', () => { const end = performance.now() + 4000; while (performance.now() < end) {} }, { capture: true, once: true })</script>`)
+  const failure = failureOf(await run(page, { kind: 'click', locator: target, modifiers: ['Shift'] }, 1500))
+  t.diagnostic(`${engineUnderTest().label}: ${failure.class}: ${failure.message}`)
+  assert.equal(failure.class, 'outcome_unknown', JSON.stringify(failure))
+  assert.match(failure.message, / Shift may still be held down on the page's keyboard\.$/)
+  assert.equal(failure.details?.['mayBeHeld'], 'Shift')
+})

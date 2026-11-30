@@ -10,6 +10,7 @@ import type { Call, CallLimits, InputReadingOf } from './call.ts'
 import type { BrowserContext, Locator } from './library.ts'
 import type { GuardRecord, GuardTarget } from './guard.ts'
 import type { Located } from './locators.ts'
+import type { ModifierName } from '../../protocol/keys.ts'
 import type { ElementPoint } from '../../protocol/pointer.ts'
 import type { PageSession } from './session.ts'
 import { randomUUID } from 'node:crypto'
@@ -273,7 +274,17 @@ export async function pointerInput(session: PageSession, call: Call, { action, l
   const held = heldKeys(sending.options)
   const target = held.length === 0 ? { recipe, locator, action } : { recipe, locator, action, heldKeys: held }
   const sent = await deliver(session, call, target, inputActionOf(sending), (limits) => sendPointer(locator, sending, limits))
-  return sentFailure(session, call, sent, { action: named, located: locator, renamed, at: sending.options.position })
+  const failure = await sentFailure(session, call, sent, { action: named, located: locator, renamed, at: sending.options.position })
+  return failure === undefined ? undefined : mayStillHold(failure, sending.options.modifiers ?? [])
+}
+
+// Lane D3: Playwright presses a click's modifiers before its press and lets them go after it. A call whose outcome is
+// unknown may have been cut between the two, leaving the keys down on Playwright's keyboard for the page's next action.
+// Retest sends no release, which would be more input; the failure names the keys.
+function mayStillHold(failure: Failure, modifiers: readonly ModifierName[]): Failure {
+  if (failure.class !== 'outcome_unknown' || modifiers.length === 0) return failure
+  const keys = modifiers.length === 1 ? (modifiers[0] ?? '') : `${modifiers.slice(0, -1).join(', ')} and ${modifiers.at(-1) ?? ''}`
+  return { ...failure, message: `${failure.message} ${keys} may still be held down on the page's keyboard.`, details: { ...failure.details, mayBeHeld: modifiers.join(' ') } }
 }
 
 /** How one input went: done, refused by the guard with the command's failure, or thrown by Playwright. */

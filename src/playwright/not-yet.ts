@@ -15,7 +15,6 @@ const hints: Readonly<Record<string, string>> = {
   'page.waitForURL': 'Check the address with expect(page).toHaveURL(), which looks again until it passes.',
   'page.url': 'Playwright reads it at once, and Retest has to ask the page. Check it with expect(page).toHaveURL().',
   'locator.type': 'Use fill().',
-  'locator.pressSequentially': 'Use fill().',
   'locator.selectOption(text)':
     "Playwright matches the text against each option's value and its label at once, and Retest has to know which. Name the option with { label } or { value }.",
   'page.getByRole(row, { name })': rowNameHint,
@@ -64,21 +63,27 @@ const optionsOf: Readonly<Record<string, Readonly<Record<string, OptionsAt>>>> =
   },
   locator: {
     ...finders,
-    click: { index: 0, keys: timeout, call: 'click(options)' },
-    hover: { index: 0, keys: timeout, call: 'hover(options)' },
-    tap: { index: 0, keys: timeout, call: 'tap(options)' },
-    check: { index: 0, keys: timeout, call: 'check(options)' },
-    uncheck: { index: 0, keys: timeout, call: 'uncheck(options)' },
+    // Lane D3: Playwright's pointer options, a key's delay and typing key by key (C-017, C-022, C-023).
+    click: { index: 0, keys: [...timeout, 'button', 'modifiers', 'position', 'clickCount', 'delay'], call: 'click(options)' },
+    dblclick: { index: 0, keys: [...timeout, 'button', 'modifiers', 'position', 'delay'], call: 'dblclick(options)' },
+    hover: { index: 0, keys: [...timeout, 'modifiers', 'position'], call: 'hover(options)' },
+    tap: { index: 0, keys: [...timeout, 'modifiers', 'position'], call: 'tap(options)' },
+    check: { index: 0, keys: [...timeout, 'position'], call: 'check(options)' },
+    uncheck: { index: 0, keys: [...timeout, 'position'], call: 'uncheck(options)' },
     fill: { index: 1, keys: timeout, call: 'fill(value, options)' },
-    press: { index: 1, keys: timeout, call: 'press(key, options)' },
+    press: { index: 1, keys: [...timeout, 'delay'], call: 'press(key, options)' },
+    pressSequentially: { index: 1, keys: [...timeout, 'delay'], call: 'pressSequentially(text, options)' },
     selectOption: { index: 1, keys: timeout, call: 'selectOption(values, options)' },
     first: { index: 0, keys: [], call: 'first(options)' },
     last: { index: 0, keys: [], call: 'last(options)' },
     nth: { index: 1, keys: [], call: 'nth(index, options)' },
     filter: { index: 0, keys: filterKeys, call: 'filter(options)' },
   },
-  // Playwright's keyboard takes a delay, and Retest presses each key at once.
-  'page.keyboard': { press: { index: 1, keys: [], call: 'press(key, options)' } },
+  // Playwright's keyboard takes a delay, and only a delay, on press and type.
+  'page.keyboard': {
+    press: { index: 1, keys: ['delay'], call: 'press(key, options)' },
+    type: { index: 1, keys: ['delay'], call: 'type(text, options)' },
+  },
 }
 
 /** A member Playwright names otherwise: Retest's name for it, and Playwright's arguments read in Retest's terms. */
