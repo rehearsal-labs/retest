@@ -15,7 +15,7 @@ import { errorCode } from '../../src/shared/error-code.ts'
 import { holderPlace, thisSystem } from '../../src/session/place.ts'
 import { listAnswerSchema } from '../../src/session/wire.ts'
 import { linkPackage, freePort, isRunning, repositoryRoot, scratchFolder, sourceCommand, waitFor, writeFiles } from './cli-harness.ts'
-import { drivenByPlaywright } from './engines.ts'
+import { drivenByPlaywright, engineUnderTest } from './engines.ts'
 import { filesHolding, textHolds } from './secret-search.ts'
 
 // The whole door on the lamp shop of examples/door-sample, each call a process of its own as a coding agent makes it:
@@ -24,6 +24,9 @@ import { filesHolding, textHolds } from './secret-search.ts'
 // leaves no browser. A second red test, which pays with the cookie banner open, keeps its page, and a try of its click
 // on "Pay now" is refused, naming the banner that covers the button. Then the same calls through `retest mcp`, whose
 // tools answer with the same text, and the server closes the screen it kept when its input ends.
+//
+// It runs on the engine under test: Chromium from the shop's own config, and through door-sample-door-firefox.test.ts
+// and door-sample-door-webkit.test.ts, Firefox and WebKit on the Playwright driver.
 //
 // On the Playwright driver the look lists the page's tree, with the alert that says "Card declined", and the field the
 // secret was typed into reads as the secret's name; on Retest's own drivers the look says the tree needs that driver.
@@ -41,6 +44,7 @@ const redTest = 'tests/checkout.retest.ts'
 const bannerTest = 'tests/banner.retest.ts'
 const commandWithinMs = 180_000
 const cardholder = 'Ada Canary 93f1'
+const engine = engineUnderTest()
 
 const bannerSource = `import { expect, test } from '@rehearsal-labs/retest'
 
@@ -71,10 +75,30 @@ function shopFiles(): Record<string, string> {
   }
   const config = files['retest.config.ts'] ?? ''
   assert.ok(config.includes("import { chrome, defineConfig } from '@rehearsal-labs/retest'") && config.includes('  apps: {\n'), 'the shop config is as this test reads it')
-  files['retest.config.ts'] = config
+  files['retest.config.ts'] = engine.name === 'chromium' ? withSecret(config) : onEngine()
+  return { ...files, [bannerTest]: bannerSource }
+}
+
+// The shop's own config, with the secret the tries type.
+function withSecret(config: string): string {
+  return config
     .replace("import { chrome, defineConfig } from '@rehearsal-labs/retest'", "import { chrome, defineConfig, env } from '@rehearsal-labs/retest'")
     .replace('  apps: {\n', "  secrets: { cardholder: env('SHOP_CARDHOLDER') },\n  apps: {\n")
-  return { ...files, [bannerTest]: bannerSource }
+}
+
+// On another engine the shop's one app is that engine's target, with the same address, window and start command, and
+// the same secret.
+function onEngine(): string {
+  const settings = 'baseUrl, viewport: { width: 1280, height: 800 }, start: { command: `node server.ts --port ${port}`, ready: `${baseUrl}/` }'
+  return [
+    "import { defineConfig, env } from '@rehearsal-labs/retest'",
+    '',
+    "const port = process.env['SHOP_PORT'] ?? '4310'",
+    'const baseUrl = `http://127.0.0.1:${port}`',
+    '',
+    `export default defineConfig({ secrets: { cardholder: env('SHOP_CARDHOLDER') }, apps: { shop: ${engine.target(settings)} } })`,
+    '',
+  ].join('\n')
 }
 
 function lineOf(files: Readonly<Record<string, string>>, file: string, text: string): number {
@@ -253,7 +277,9 @@ async function openBrowsers(shop: Shop, browsers: Set<number>): Promise<number[]
   return session.browser.processIds
 }
 
-test('the lamp shop through the door: run --keep, look, try, close, from the command line and over MCP with the same words', { timeout: 900_000 }, async (t) => {
+const on = engine.name === 'chromium' ? '' : `, on ${engine.label}`
+
+test(`the lamp shop through the door: run --keep, look, try, close, from the command line and over MCP with the same words${on}`, { timeout: 900_000 }, async (t) => {
   const files = shopFiles()
   const shop = await shopProject(t, files)
   const browsers = new Set<number>()
