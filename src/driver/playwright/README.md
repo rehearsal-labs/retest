@@ -340,7 +340,7 @@ they reach Electron windows as those lanes build them.
 
 `electronApplication.evaluate`, `evaluateHandle`, `browserWindow` and `process`, and the app's native dialogs and
 menus: the runtime holds the `ElectronApplication`, and no member of the contract reaches it. Raw Playwright access stays
-refused for Electron this round. Retest itself reads, in the main process, its process id, its Electron and Chromium
+refused for Electron this round: the Electron declaration leaves `raw` out. Retest itself reads, in the main process, its process id, its Electron and Chromium
 releases and user agent, the number of its newest window and of a window, and whether a window is in the default
 session; and it lets the app go from its hold. Nothing it runs there acts on the app.
 
@@ -359,6 +359,30 @@ session; and it lets the app go from its hold. Nothing it runs there acts on the
 - `windows.json` records every window Playwright told of, with its opener, when it opened and closed, and the page of a
   test it became; `browser.started` records the Electron and Chromium releases and the user agent the main process
   gives, and the main process's id (on Windows not the shell's).
+
+## Raw Playwright access (lane D9)
+
+A test declared with `{ raw: true }` takes Playwright's own page with `page.raw()`, by the route probe A5 measured on all
+three engines and systems (D31). `raw.ts` holds the driver's part, and its head lists the probe's eight conditions and
+where each is held.
+
+- The runner launches one browser for each app of a raw test, through the browser pool's `ensureOwn`, with
+  `shareable: true` on the launch, and closes it with the test. Only such a browser has `shareRaw`; the shared browsers
+  of every other test have none, so a raw test's process never joins one.
+- `shareRaw` binds the browser (`browser.bind()` on Retest's own connection to its browser server). On Linux and macOS,
+  XDG_RUNTIME_DIR names a folder of Retest's own under /tmp, 700 and short, for the bind alone, one bind at a time.
+  Retest then removes the file bind writes into Playwright's folder of bound browsers, which names the endpoint and holds
+  the launch options, and connects a second client of its own to the endpoint before the test's process can. Retest's
+  own connection to its server is isolated, and hears no context another client opens; the second one does, and answers
+  a dialog in a context the test opened that nobody answered.
+- From the share on, the browser's pages are in raw mode (`RawState.shared`). A dialog that opens while no command of
+  Retest's runs is left to the test for a second (`rawDialogGraceMs`), written in the log as it opens; one the test
+  answers goes through, one nobody answers is dismissed and fails the test as an unwaited dialog (R8). A window with no
+  input of Retest's behind it is kept, and a file picker nothing of Retest's armed is left to the test. A dialog that
+  opens during a command of Retest's still fails that command.
+- The guard on input is installed with strays passing in such a browser's context (`installGuard(context, true)`): a key
+  or text no arming of Retest's is behind goes on, since it is the test's own typing. Armed input is guarded as ever.
+- The driver declares `raw` on Chromium, Firefox and WebKit on every system; its Electron declaration does not.
 
 ## Running it
 

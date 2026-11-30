@@ -175,3 +175,20 @@ test('holds the page', { raw: true }, async ({ page }) => {
     assert.equal(groupAlive(browser.pid), false, `${engine}: the raw browser ${browser.pid} was still there 15 s after the run was killed`)
   })
 }
+
+// With the switch unset, Retest's own drivers run the browsers, and none of them declares raw access: such a test does
+// not run, and says so with the one error, before any browser starts for it.
+test("Retest's own Chromium driver refuses a raw test with the one error, before a browser starts for it", { skip: drivenByPlaywright() ? "This case is of Retest's own drivers; leave RETEST_DRIVER unset." : false, timeout: 120_000 }, async (t) => {
+  const { root } = await project(t, 'chromium', `import { test } from '@rehearsal-labs/retest'
+
+test('reads the page through raw access', { raw: true }, async ({ page }) => {
+  await page.goto('/')
+  await page.raw()
+})
+`)
+  const run = await runProject(t, root, { env: secrets })
+  const refused = testNamed(run, 'reads the page through raw access')
+  assert.equal(refused.status, 'not_run')
+  assert.equal(refused.failure?.message, "Not supported: raw\nRetest's own Chromium driver cannot hand a test its own driver object.\nSet RETEST_DRIVER=playwright, or take { raw: true } out of the test.")
+  assert.deepEqual(eventsOf(run.events, 'browser.started'), [], 'no browser started')
+})
