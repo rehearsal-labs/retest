@@ -17,7 +17,7 @@ import { browserPath } from '../support/test-browser.ts'
 // script there; its result says raw access was used. Retest still hears the page's dialogs: one the test answers itself
 // is let through, one nobody answers fails the test as any dialog nothing waited for does. secret() in it is refused and
 // the value reaches no file of the run, while a test without raw access in the same run types the secret in the shared
-// browser. A run that fails on warnings refuses a raw test before any browser starts, and a run killed outright leaves
+// browser. A strict run refuses a raw test before any browser starts, and a run killed outright leaves
 // no raw browser behind.
 
 const engines: readonly WebEngine[] = ['chromium', 'firefox', 'webkit']
@@ -164,7 +164,7 @@ for (const engine of engines) {
     assert.equal(run.stdout.includes(password) || run.stderr.includes(password), false)
   })
 
-  test(`${engine}: a run that fails on warnings refuses a raw test by name before any browser starts`, { skip, timeout: 120_000 }, async (t) => {
+  test(`${engine}: a strict run refuses a raw test by name before any browser starts`, { skip, timeout: 120_000 }, async (t) => {
     const { root } = await project(t, engine, `import { test } from '@rehearsal-labs/retest'
 
 test('reads the page through raw access', { raw: true }, async ({ page }) => {
@@ -172,10 +172,10 @@ test('reads the page through raw access', { raw: true }, async ({ page }) => {
   await page.raw()
 })
 `)
-    const run = await runProject(t, root, { env: secrets, args: ['--fail-on-warnings'] })
+    const run = await runProject(t, root, { env: secrets, args: ['--strict'] })
     const refused = testNamed(run, 'reads the page through raw access')
     assert.equal(refused.status, 'not_run')
-    assert.match(refused.failure?.message ?? '', /^Not run: this test asks for raw Playwright access, and this run fails on warnings, so it refuses the test before it starts\./)
+    assert.match(refused.failure?.message ?? '', /^Not run: this test asks for raw Playwright access, and this run is strict, so it refuses the test before it starts\./)
     assert.deepEqual(eventsOf(run.events, 'browser.started'), [], 'no browser started')
     assert.notEqual(run.exit.code, 0)
   })

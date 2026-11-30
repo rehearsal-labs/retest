@@ -138,7 +138,7 @@ export type LoadedInbox = { readonly read: (context: InboxContext) => Promise<un
  * `states` and `locks` are absent when the config does not list them. `testIds` only feeds the type check, so it is
  * not kept. `evaluation` is absent when the config declares no judges, and `diagnostics` when it sets no diagnostics.
  * `recording` is absent when the config has no `recording` block, and `pixels` when it states no app's pixel rules.
- * `failOnWarnings` is present only when the config turns it on.
+ * `strict` is present only when the config turns it on.
  */
 export type LoadedConfig = {
   readonly file: string
@@ -155,5 +155,5 @@ export type LoadedConfig = {
   readonly diagnostics?: DiagnosticsPolicy
   readonly recording?: RecordingSettings
   readonly pixels?: ReadonlyMap<string, AppPixelRules>
-  readonly failOnWarnings?: true
+  readonly strict?: true
 }

@@ -138,20 +138,20 @@ describe("the test's process", () => {
 describe('the parent before a raw test starts', () => {
   const web: LoadedTarget = { name: 'chromium', browser: 'chromium', headless: true }
   const app = (name: string, target: LoadedTarget): LoadedApp => ({ name, targets: new Map([[target.name, target]]) })
-  const start = (target: LoadedTarget, overrides: { failOnWarnings?: boolean; playwrightDriver?: boolean; raw?: boolean } = {}): Failure | undefined =>
-    rawRefusal({ raw: overrides.raw ?? true, failOnWarnings: overrides.failOnWarnings ?? false, playwrightDriver: overrides.playwrightDriver ?? true, targets: { web: target.name }, apps: new Map([['web', app('web', target)]]) })
+  const start = (target: LoadedTarget, overrides: { strict?: boolean; playwrightDriver?: boolean; raw?: boolean } = {}): Failure | undefined =>
+    rawRefusal({ raw: overrides.raw ?? true, strict: overrides.strict ?? false, playwrightDriver: overrides.playwrightDriver ?? true, targets: { web: target.name }, apps: new Map([['web', app('web', target)]]) })
 
   check('lets a raw test on a browser of the Playwright driver start, and has nothing to say of a test without it', () => {
     assert.equal(start(web), undefined)
-    assert.equal(start(web, { raw: false, failOnWarnings: true, playwrightDriver: false }), undefined)
+    assert.equal(start(web, { raw: false, strict: true, playwrightDriver: false }), undefined)
   })
 
-  check('refuses it in a run that fails on warnings, before anything else, since it is never a clean pass', () => {
-    const refused = start(web, { failOnWarnings: true, playwrightDriver: false })
+  check('refuses it in a strict run, before anything else, since it is never a clean pass', () => {
+    const refused = start(web, { strict: true, playwrightDriver: false })
     assert.equal(refused?.class, 'unsupported')
     assert.equal(
       refused?.message,
-      'Not run: this test asks for raw Playwright access, and this run fails on warnings, so it refuses the test before it starts. A test with raw access is never a clean pass. Run it without --fail-on-warnings, or take { raw: true } out of the test.',
+      'Not run: this test asks for raw Playwright access, and this run is strict, so it refuses the test before it starts. A test with raw access is never a clean pass. Run it without --strict, or take { raw: true } out of the test.',
     )
   })
 
