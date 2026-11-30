@@ -313,6 +313,8 @@ export class RunningTest {
   readonly #stoppedChecks: Failure[] = []
   readonly #observed: Failure[] = []
   #report: BodyReport | undefined
+  /** The process said the body ended; a later word that it did is not heard. */
+  #bodyEnded = false
   #assertionsSeen = 0
   /** The passed assertions the parent wrote, by who judged them: itself on a look it served, or the process on a value. */
   #checks = { page: 0, value: 0 }
@@ -1251,7 +1253,31 @@ export class RunningTest {
   // anything is decided from the checks the parent wrote, once the parent's own checks after the body are in.
   #childFinished(message: Extract<TestFileMessage, { type: 'test-finished' }>): void {
     if (!this.#isOwn(message)) return this.#violation('finished an inactive test attempt')
+    // The body ends once: a second word from the process that it ended, as after one its own code sent, changes nothing.
+    if (this.#bodyEnded) return
+    this.#bodyEnded = true
+    this.#unfinishedAtEnd()
     void this.#endBody(message)
+  }
+
+  // Review finding 1: work the runner still holds when the process says the body ended is never written over by a pass,
+  // whatever the process says. An honest process waits for every answer it was given before it ends, so this is work
+  // the test left behind, or a process whose own code sent the end early. An action still with the page may have taken
+  // effect, so the test cannot pass (R4); a check still looking was never awaited (R2).
+  #unfinishedAtEnd(): void {
+    if (this.#report !== undefined || this.#revocation !== undefined) return
+    for (const { label, location } of this.#checking.values()) {
+      this.#observed.push(ruleRefusal('R2', { class: 'not_awaited', happened: `${label}${onLine(location)} was still running when the test's process said the test had ended.`, todo: 'Add await before it.', location }))
+    }
+    for (const { message } of this.#inFlight.values()) {
+      const { command, location } = message
+      if (isLook(command)) {
+        this.#observed.push(ruleRefusal('R2', { class: 'not_awaited', happened: `${describeCommand(command)}${onLine(location)} was still running when the test's process said the test had ended.`, todo: 'Add await before it.', location }))
+        continue
+      }
+      const unknown = `The test's process said the test had ended while ${describeCommand(command)}${onLine(location)} was still with the page, so whether it took effect is unknown.`
+      this.#observed.push(failure('outcome_unknown', unknown, location))
+    }
   }
 
   // As the body ends, the parent asks each page once what it opened that nobody waited for since the last action, so a
@@ -1415,6 +1441,11 @@ function commandPage(entry: InFlight, result: CommandResult, latest: PageDocumen
   if (!result.ok) return documentFields(latest)
   if ('page' in result && result.page !== undefined) return pageFields(result.page.url, result.page.title)
   return 'url' in result ? { pageUrl: result.url } : documentFields(entry.document)
+}
+
+// Where a call is in the test file, as a sentence names it after the call: " on tests/a.retest.ts:4", or nothing.
+function onLine(location: SourceLocation | undefined): string {
+  return location === undefined ? '' : ` on ${formatLine(location)}`
 }
 
 function documentFields(document: PageDocument | undefined): PageFields {
