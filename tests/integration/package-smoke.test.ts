@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { openApp } from './browser-harness.ts'
+import { drivenByPlaywright } from './engines.ts'
 import {
   assertSucceeded,
   compilers,
@@ -133,7 +134,8 @@ describe('package smoke test', () => {
 
   test('installing it adds no other package', async () => {
     assert.deepEqual(readdirSync(join(consumer, 'node_modules/@rehearsal-labs')), ['retest'])
-    const installed = readdirSync(join(consumer, 'node_modules')).filter((name) => !name.startsWith('.'))
+    // On the Playwright driver the harness puts this checkout's playwright beside it (installPacked, decision D42).
+    const installed = readdirSync(join(consumer, 'node_modules')).filter((name) => !name.startsWith('.') && !(drivenByPlaywright() && name === 'playwright'))
     assert.deepEqual(installed, ['@rehearsal-labs'])
     const manifest: unknown = JSON.parse(await readFile(join(consumer, 'node_modules', packageName, 'package.json'), 'utf8'))
     assert.ok(typeof manifest === 'object' && manifest !== null)

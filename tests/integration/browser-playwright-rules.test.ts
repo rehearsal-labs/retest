@@ -23,8 +23,10 @@ test("a label by Playwright's rules also finds what aria-label or aria-labelledb
   const summary: LocatorRecipe = { by: 'label', text: 'Order summary' }
   assert.equal((await observe(page, playwright(summary))).text, '2 tasks', 'named by the text aria-labelledby points at')
   assert.equal((await observe(page, summary)).count, ownFinds)
+  // A field named by its placeholder alone: Retest's own drivers took Chrome's name for a form control, and Playwright's
+  // label finder reads labels only, so on the Playwright driver it finds nothing (C-003).
   const search: LocatorRecipe = { by: 'label', text: 'Search tasks' }
-  assert.equal((await observe(page, playwright(search))).count, 1, 'a form control Chrome names is still found')
+  assert.equal((await observe(page, playwright(search))).count, 1 - ownFinds, 'a form control Chrome names is found by the old drivers alone')
 })
 
 test("a locator by Playwright's rules looks inside an open shadow root, as Playwright does and Retest's own does", async (t) => {

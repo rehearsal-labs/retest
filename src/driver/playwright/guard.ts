@@ -659,9 +659,13 @@ function typingStopped(arming: Judging, target: string, origin: string): Failure
 
 function releaseTaken(arming: Pick<Arming, 'action'>, target: string, taken: { readonly event: string; readonly by: string }, stoppedEvents: number): Failure {
   const noun = arming.action === 'tap' ? 'touch' : 'press'
-  const reason = taken.event === 'click' || taken.event === 'dblclick'
-    ? `it took the ${noun} and the release, but the click went to another element, ${taken.by}. Retest stopped the click before the page received it.`
-    : `it took the ${noun}, but another element, ${taken.by}, took the release. Retest stopped the release and the click before the page received them.`
+  // After a tap the browser makes mouse events and a click of its own, which a cover the touch brought up takes.
+  const tapsClick = arming.action === 'tap' && /^(mouse|click$|dblclick$)/.test(taken.event)
+  const reason = tapsClick
+    ? `it took the touch, but the click that follows a tap went to another element, ${taken.by}. Retest stopped the click before the page received it.`
+    : taken.event === 'click' || taken.event === 'dblclick'
+      ? `it took the ${noun} and the release, but the click went to another element, ${taken.by}. Retest stopped the click before the page received it.`
+      : `it took the ${noun}, but another element, ${taken.by}, took the release. Retest stopped the release and the click before the page received them.`
   return { class: 'not_actionable', message: `Could not ${arming.action} ${target}: ${reason}`, details: { check: 'hit-target', interceptedBy: taken.by, event: taken.event, stoppedEvents } }
 }
 

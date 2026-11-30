@@ -10,12 +10,13 @@ import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { lostBrowserGraceMs } from '../../src/agent/host.ts'
 import { signalGroup } from '../../src/browser/chromium-process.ts'
+import { endGroup } from '../../src/driver/playwright/runtime.ts'
 import { eventsFile, resultFile, testId } from '../../src/protocol/run-folder.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { SessionBudget } from '../../src/runner/sessions.ts'
 import { openApp } from './browser-harness.ts'
 import { assertJudged, assertReleased, readEvents, readResult, RetestProcess, retestEntriesIn, scratchFolder, writeProject } from './cli-harness.ts'
-import { engineUnderTest } from './engines.ts'
+import { drivenByPlaywright, engineUnderTest } from './engines.ts'
 import { holders, resultNamed } from './participants-harness.ts'
 import { agentHost, agentTarget, assertActed, engineName, openOn } from './agent-harness.ts'
 
@@ -168,7 +169,9 @@ test('a lost browser ends its sessions as lost and gives their sessions back; th
   // process keeps, which the driver needs before it signals anything; Firefox's and WebKit's main process. A Chromium
   // whose main process alone is killed from outside leaves its driver unable to verify the group at close, though
   // nothing of it is left, and that close reports a cleanup failure; that belongs to the driver and is recorded for it.
-  if (session.engine === 'chromium') signalGroup(pid, 'SIGKILL')
+  // On the Playwright driver the browser is lost as that driver's own tests lose it: its whole process group.
+  if (drivenByPlaywright()) endGroup(pid)
+  else if (session.engine === 'chromium') signalGroup(pid, 'SIGKILL')
   else process.kill(pid, 'SIGKILL')
   const ended = await session.ended
   assert.equal(ended.ending.kind, 'lost')
