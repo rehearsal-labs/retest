@@ -355,9 +355,26 @@ export interface OwnedPage extends NavigationCapability, StorageStateCapability 
   /**
    * Whether the main frame is on its way to another document, as `readPage` reports `navigating`: from the moment the
    * page asks for one, or the browser begins one, until it commits or the browser gives it up. A capability of Chromium
-   * pages, answered at once from what the page has been told, with no call to the browser.
+   * pages, answered at once from what the page has been told, with no call to the browser. The runner holds every look
+   * while it is true (C-054).
    */
   openingDocument?(): boolean
+  /**
+   * Set by a driver that leaves the look before an action to the runner (SURFACE part 5, "Who does what"; lane C2). The
+   * runner looks once and again through `execute({ kind: 'observe' })` until each element the action names matches
+   * exactly one, judges what R7 asks of it, words every refusal, and only then hands the action over with what is left of
+   * its time. Such a driver's look returns every match and never picks one, and its finder names a table row from its
+   * cells. Absent on Retest's own web drivers until they are deleted, and on the phone and Mac drivers, which keep their
+   * own looks this round.
+   */
+  readonly runnerLooks?: true
+  /**
+   * What the driver's guard on input did for the command whose answer `result` is, read in the same process as the
+   * answer arrives: how many input events it stopped before the page heard them, and whether it was in place in every
+   * document the input went to (D28, D46). Undefined for a command that sent no input through a guard. The runner writes
+   * it on the step's record (`stoppedEvents`, `unguarded`).
+   */
+  inputGuardOf?(result: CommandResult): InputGuardFacts | undefined
   /**
    * A picture for a screenshot comparison, a capability of Chromium pages: the viewport, or the one shown element
    * `request.locator` finds, clipped to its box, with the device scale factor it was taken at, within `timeoutMs`. Sends
@@ -429,6 +446,9 @@ export interface OwnedPage extends NavigationCapability, StorageStateCapability 
   setViewportSize?(size: { readonly width: number; readonly height: number }, timeoutMs: number, signal?: AbortSignal): Promise<CommandResult>
 }
 
+/** What a guard on input did for one command: the input events it stopped, and whether it was in place throughout. */
+export type InputGuardFacts = { readonly stoppedEvents: number; readonly inPlace: boolean }
+
 /** A file picker a page caught for a test: the id the page gave it, and whether its input takes several files. */
 export type CaughtChooser = { readonly id: string; readonly multiple: boolean }
 
@@ -476,6 +496,12 @@ export interface FilesCapability {
   armFileChooser(): ChooserArm
   onDownload?(listener: (download: PageDownload) => void): () => void
   readonly downloadsRefused?: Failure
+  /**
+   * How many file pickers the page opened that nobody waited for since an action last took them, each closed unanswered,
+   * once the browser's word of any picker already opened has been heard, within `timeoutMs`; taking them counts each
+   * once. The runner asks once as a test's body ends, so a picker opened after the last action fails the test (R8).
+   */
+  unasked?(timeoutMs: number): Promise<number>
 }
 
 /**

@@ -226,8 +226,13 @@ export class PageEvents {
   /** The page's file pickers, and, on a page with a downloads folder, the downloads its context makes. */
   get files(): FilesCapability {
     const armFileChooser = (): ChooserArm => this.#choosers.armFileChooser()
-    if (this.#folder === undefined) return { armFileChooser }
-    return { armFileChooser, onDownload: (listener) => this.#downloads.add(listener) }
+    // Lane C2: Playwright tells of a picker after a step of its own, so the count is taken once that word is heard.
+    const unasked = async (): Promise<number> => {
+      await this.#heardOut()
+      return this.#choosers.takeUnexpected()
+    }
+    if (this.#folder === undefined) return { armFileChooser, unasked }
+    return { armFileChooser, unasked, onDownload: (listener) => this.#downloads.add(listener) }
   }
 
   /** `setChooserFiles`: gives the input of a picker the page caught the files. */

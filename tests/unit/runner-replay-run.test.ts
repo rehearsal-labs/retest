@@ -1,5 +1,6 @@
 import type { LoadedConfig } from '../../src/config/loaded.ts'
 import type { RetestEvent } from '../../src/protocol/events.ts'
+import type { SessionRecord } from '../../src/protocol/execution.ts'
 import type { RunResult, TestResult } from '../../src/protocol/result.ts'
 import type { RunOptions } from '../../src/runner/contract.ts'
 import type { FakeBrowser, FakeOptions } from '../support/fake-browser.ts'
@@ -9,7 +10,9 @@ import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { describe, test } from 'node:test'
 import { BrowserError } from '../../src/browser/browser-error.ts'
+import { retestChromiumCapabilities } from '../../src/browser/capabilities.ts'
 import { configFileName, loadConfig } from '../../src/config/load.ts'
+import { declareDriver } from '../../src/driver/capabilities.ts'
 import { defaultEvaluationLimits } from '../../src/evaluation/budget.ts'
 import { runFiles } from '../../src/runner/run.ts'
 import { resolveSecrets } from '../../src/runner/secrets.ts'
@@ -209,6 +212,23 @@ describe('the execution record in a run', () => {
 
     const slower = named((await run(root, ['tests/shared.retest.ts'], { timeouts: { ...quickTimeouts, assertion: 400 } })).result, 'shows nothing saved to either account')
     assert.notEqual(slower.execution?.configuration.sha256, execution.configuration.sha256, 'a changed budget changes the configuration')
+  })
+
+  test("names the parts of R7 and R8 a session's driver does not enforce, and nothing for a driver that enforces them all", async () => {
+    const root = tempProject({ [configFileName]: config, 'tests/shared.retest.ts': twoApps, 'tests/helpers/title.ts': helper })
+    const sessionsOf = (recorded: Recorded): SessionRecord[] => recorded.result.files.flatMap((file) => file.tests).flatMap((each) => each.execution?.sessions ?? [])
+    const enforced = sessionsOf(await run(root, ['tests/shared.retest.ts']))
+    assert.ok(enforced.length > 0)
+    for (const session of enforced) assert.equal('notEnforced' in session, false, session.app)
+    const lacking = declareDriver(
+      { driver: 'retest', drives: 'chromium', who: 'A driver with no popup blocker or key guard' },
+      [...retestChromiumCapabilities.capabilities].filter((capability) => capability !== 'popupBlocker' && capability !== 'keyGuard'),
+    )
+    const withParts = sessionsOf(await run(root, ['tests/shared.retest.ts'], { launcher: fakeLauncher({ capabilities: lacking }) }))
+    assert.ok(withParts.length > 0)
+    for (const session of withParts) {
+      assert.deepEqual(session.notEnforced, [{ rule: 'R8', part: 'window', capability: 'popupBlocker' }, { rule: 'R7', part: 'key', capability: 'keyGuard' }], session.app)
+    }
   })
 
   test("a test's bundle is the same in a full run and a run of it alone: a module an earlier test imported is that test's", async () => {

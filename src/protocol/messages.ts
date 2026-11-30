@@ -70,8 +70,9 @@ export type ParentMessage =
 
 /**
  * A message from the child to the parent. A command names the app whose page takes it, and carries the step
- * the test code was in when it sent it. `callTimeoutMs` is the time an action gave itself with `{ timeout }`, which
- * the parent cuts to its own budget for the action. `process-error` is an error thrown while no test was running,
+ * the test code was in when it sent it. `callTimeoutMs` is the time an action gave itself with `{ timeout }`, or its
+ * page's default time, which the parent gives it in place of its own budget for the action, cut to what the test has
+ * left (C-169). `process-error` is an error thrown while no test was running,
  * sent just before the process ends. `finished` answers the parent's `close`: everything the process had queued has
  * run, and it is about to exit with code 0. `modules` on `collected` and `test-finished` names every project module the
  * process has loaded so far, by its path from the root; the parent reads and hashes each file itself.

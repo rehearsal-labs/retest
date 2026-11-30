@@ -110,7 +110,8 @@ describe('the commands a native helper sends', () => {
       sent.map(({ command, timeoutMs, callTimeoutMs }) => [command, timeoutMs, callTimeoutMs]),
       [
         [{ kind: 'swipe', direction: 'up' }, 500, undefined],
-        [{ kind: 'swipe', locator: { by: 'testId', value: 'task-list' }, direction: 'left' }, 500, 1200],
+        // C-169: a call's own timeout is its time, longer than the action budget too.
+        [{ kind: 'swipe', locator: { by: 'testId', value: 'task-list' }, direction: 'left' }, 1200, 1200],
         [{ kind: 'swipe', locator: { by: 'role', role: 'list' }, direction: 'down' }, 500, undefined],
         [{ kind: 'swipe', direction: 'right' }, 500, undefined],
       ],
@@ -141,7 +142,8 @@ describe('the commands a native helper sends', () => {
       [
         [{ kind: 'nativeKeyboard', operation: 'wait' }, 500],
         [{ kind: 'nativeKeyboard', operation: 'dismissFirstRunCard' }, 500],
-        [{ kind: 'nativeKeyboard', operation: 'dismiss' }, 500],
+        // C-169: its own timeout is its time.
+        [{ kind: 'nativeKeyboard', operation: 'dismiss' }, 1500],
         [{ kind: 'press', key: 'Enter' }, 500],
       ],
     )
@@ -172,20 +174,20 @@ describe('the commands a native helper sends', () => {
 
   // Options other than a timeout are refused under the call's own name: [the call, its owner, the method, the arguments].
   const optionRefusals: [string, (handle: AppPage) => unknown, string, readonly unknown[]][] = [
-    ['swipe', (handle) => handle, 'swipe', ['up', { force: true }]],
-    ['keyboard.wait', (handle) => handle.keyboard, 'wait', [{ force: true }]],
-    ['keyboard.dismiss', (handle) => handle.keyboard, 'dismiss', [{ force: true }]],
-    ['keyboard.dismissFirstRunCard', (handle) => handle.keyboard, 'dismissFirstRunCard', [{ force: true }]],
-    ['alert.accept', (handle) => handle.alert, 'accept', ['Allow', { force: true }]],
-    ['alert.dismiss', (handle) => handle.alert, 'dismiss', ['Not Now', { force: true }]],
-    ['keyboard.press', (handle) => handle.keyboard, 'press', ['Enter', { force: true }]],
+    ['swipe', (handle) => handle, 'swipe', ['up', { delay: 10 }]],
+    ['keyboard.wait', (handle) => handle.keyboard, 'wait', [{ delay: 10 }]],
+    ['keyboard.dismiss', (handle) => handle.keyboard, 'dismiss', [{ delay: 10 }]],
+    ['keyboard.dismissFirstRunCard', (handle) => handle.keyboard, 'dismissFirstRunCard', [{ delay: 10 }]],
+    ['alert.accept', (handle) => handle.alert, 'accept', ['Allow', { delay: 10 }]],
+    ['alert.dismiss', (handle) => handle.alert, 'dismiss', ['Not Now', { delay: 10 }]],
+    ['keyboard.press', (handle) => handle.keyboard, 'press', ['Enter', { delay: 10 }]],
   ]
   for (const [call, on, method, args] of optionRefusals) {
     test(`${call}() with an option other than timeout is refused under its own name before anything is sent`, async () => {
       const { verdict, run } = await sentBy((handle) => callLoosely(on(handle), method, args))
       assert.deepEqual(run.commands, [])
       assert.equal(verdict.failure?.class, 'usage')
-      assert.equal(verdict.failure?.message, `Unknown ${call}() option "force". Its only option is timeout.`)
+      assert.equal(verdict.failure?.message, `Unknown ${call}() option "delay". Its only option is timeout.`)
     })
   }
 

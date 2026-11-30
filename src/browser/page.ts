@@ -436,7 +436,7 @@ export class ChromiumPage implements WebSession, ElementIdentity {
     if (!this.#choosers.enabled) return undefined
     const downloads = this.#downloads
     const saving = downloads === undefined ? {} : { onDownload: (listener: (download: PageDownload) => void) => downloads.onDownload(listener) }
-    return { armFileChooser: () => this.#choosers.armFileChooser(), ...saving }
+    return { armFileChooser: () => this.#choosers.armFileChooser(), unasked: async () => this.#choosers.takeUnexpected(), ...saving }
   }
 
   async execute(command: BrowserCommand, timeoutMs: number, signal?: AbortSignal, commandToken?: number): Promise<CommandResult> {
