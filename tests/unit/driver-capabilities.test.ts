@@ -106,7 +106,7 @@ test('a command needs the capability of its action, frames for a locator in a fr
 })
 
 test('every declaration names only capabilities of the list, and none no command of Retest reaches today', () => {
-  const unreachable: readonly Capability[] = ['doubleClick', 'clickAt', 'longPress', 'holdKeys', 'typeKeys', 'focus', 'clock', 'pdf', 'fullPagePicture', 'pageTree', 'reset', 'raw']
+  const unreachable: readonly Capability[] = ['doubleClick', 'clickAt', 'longPress', 'holdKeys', 'typeKeys', 'focus', 'clock', 'pdf', 'fullPagePicture', 'pageTree', 'reset']
   for (const [name, declaration] of Object.entries(declarations)) {
     for (const capability of declaration.capabilities) assert.ok(isCapability(capability), `${name} declares ${capability}`)
     for (const capability of unreachable) assert.equal(declaration.capabilities.has(capability), false, `${name} declares ${capability}`)
@@ -129,6 +129,17 @@ test('the Playwright driver declares what each engine does: no phone layout on F
   assert.equal(playwrightCapabilities('webkit', 'darwin').capabilities.has('proxy'), false)
   assert.ok(playwrightCapabilities('webkit', 'win32').capabilities.has('proxy'))
   assert.equal(playwrightCapabilities('firefox', 'linux'), playwrightOnFirefox)
+})
+
+test('only the Playwright driver declares raw access, on Chromium, Firefox and WebKit on every system, and never for an Electron app (lane D9)', () => {
+  for (const [name, declaration] of Object.entries(declarations)) {
+    const expected = declaration.driver === 'playwright' && declaration.drives !== 'electron'
+    assert.equal(declaration.capabilities.has('raw'), expected, `${name} raw`)
+  }
+  for (const engine of ['chromium', 'firefox', 'webkit'] as const) {
+    for (const platform of ['linux', 'darwin', 'win32'] as const) assert.ok(playwrightCapabilities(engine, platform).capabilities.has('raw'), `${engine} ${platform}`)
+  }
+  assert.equal(playwrightElectronCapabilities.capabilities.has('raw'), false)
 })
 
 test("an Electron app's windows take no emulated screen, no taps, no proxy and no popup blocker on either driver", () => {

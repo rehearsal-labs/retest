@@ -26,6 +26,7 @@ import { withoutCredentials } from '../protocol/url.ts'
 import { variantKey } from '../protocol/variant.ts'
 import { bounded } from './bounded.ts'
 import { abortGraceMs } from './running-test.ts'
+import { rawNeedsPlaywright } from './raw-access.ts'
 import { ownDriverRefusal, targetDriver } from './target-drivers.ts'
 import { timerMs } from './timer.ts'
 
@@ -118,7 +119,19 @@ type WebTarget = LoadedChromiumTarget | LoadedFirefoxTarget | LoadedWebKitTarget
  * no browser of its own to plan.
  */
 type LaunchPlan =
-  | { ok: true; kind: 'browser'; key: string; options: LaunchOptions; launch: LaunchBrowser; build: (browser: OwnedBrowser) => string | undefined; target: WebTarget; engine?: WebEngine; device?: NamedDevice }
+  | {
+      ok: true
+      kind: 'browser'
+      key: string
+      options: LaunchOptions
+      launch: LaunchBrowser
+      build: (browser: OwnedBrowser) => string | undefined
+      target: WebTarget
+      engine?: WebEngine
+      device?: NamedDevice
+      /** Lane D9: launches a browser that can share itself with one raw test's process; the Playwright driver's alone. */
+      launchShareable?: LaunchBrowser
+    }
   | { ok: true; kind: 'electron'; target: LoadedElectronTarget }
   | { ok: false; failure: Failure }
 type BrowserPlan = Extract<LaunchPlan, { kind: 'browser' }>
@@ -175,6 +188,10 @@ export class BrowserPool {
   // A data folder the config named holds one running app at a time, which Chromium does not guard: each launch on it
   // waits for the app before it to go.
   readonly #folders = new Map<string, Promise<void>>()
+  // Lane D9: the browsers launched for one test with raw access alone, closed with the rest should the run end first, and
+  // how many each target has had, which names each one's log.
+  readonly #own = new Set<OwnedBrowser>()
+  readonly #ownLaunches = new Map<string, number>()
   #setups: Promise<unknown> = Promise.resolve()
   #closing: Promise<void> | undefined
 
@@ -279,6 +296,55 @@ export class BrowserPool {
   }
 
   /**
+   * Lane D9: a browser of the target launched for one test with raw Playwright access alone, never one another test
+   * shares: the test's process joins it, and would see every page of a shared one (probe A5). Only the Playwright
+   * driver's browsers can be shared, so a target it does not run is refused by name. It is told as the target's browser
+   * is, with a log of its own. The caller closes it with `closeOwn` as its test ends; the pool closes it with the rest
+   * should the run end first.
+   */
+  async ensureOwn(app: LoadedApp, target: LoadedTarget): Promise<Opened<ReadyTarget>> {
+    const closed = (): Opened<ReadyTarget> => ({ ok: false, failure: this.#options.interruption() ?? failure('setup_failed', 'The browser was closed.') })
+    if (this.#closing !== undefined) return closed()
+    const plan = await this.#planLaunch(app, target, 0)
+    if (!plan.ok) return plan
+    if (plan.kind !== 'browser' || plan.launchShareable === undefined) return { ok: false, failure: rawNeedsPlaywright() }
+    const { setup, cleanup } = this.#options.timeouts
+    const id = JSON.stringify([app.name, target.name])
+    const launch = (this.#ownLaunches.get(id) ?? 0) + 1
+    this.#ownLaunches.set(id, launch)
+    const logFile = ownLogFile(plan.options.logFile, launch)
+    const launching = plan.launchShareable({ ...plan.options, logFile }, setup)
+    this.#trackOutput(launching)
+    const launched = await bounded(launching, timerMs(setup + abortGraceMs), this.#options.stopped)
+    if (launched.status !== 'done') {
+      if (launched.status !== 'failed') this.#releases.push(launching.then((browser) => this.#closeBrowser(browser, cleanup), () => undefined).catch((error: unknown) => this.#cleanupProblems.push(cleanupMessage(error))))
+      const stopped = launched.status === 'stopped' ? this.#options.interruption() : undefined
+      return { ok: false, failure: stopped ?? launchFailure(launched, setup, 'The browser') }
+    }
+    const browser = launched.value
+    if (this.#closing !== undefined) {
+      this.#releases.push(this.#closeBrowser(browser, cleanup).catch((error: unknown) => this.#cleanupProblems.push(cleanupMessage(error))))
+      return closed()
+    }
+    this.#own.add(browser)
+    this.#logFiles.set(browser, logFile)
+    browser.onDisconnect((reason) => {
+      if (this.#closing === undefined && this.#own.has(browser)) this.#options.onLost(browser, reason)
+    })
+    this.#announceOwn(app, plan, browser, id)
+    const emulation = emulationOf(plan, browser)
+    const context = contextOf(plan)
+    const runtime = webRuntimeIdentity(browser, plan.engine ?? 'chromium')
+    return { ok: true, value: { browser, runtime, ...(emulation === undefined ? {} : { emulation }), ...(plan.target.proxy === undefined ? {} : { proxy: plan.target.proxy }), ...(context === undefined ? {} : { context }) } }
+  }
+
+  /** Lane D9: closes, within the cleanup budget, a browser `ensureOwn` launched, as its test ends. */
+  async closeOwn(browser: OwnedBrowser): Promise<void> {
+    if (!this.#own.delete(browser)) return
+    await this.#closeBrowser(browser, this.#options.timeouts.cleanup)
+  }
+
+  /**
    * Takes a browser out of the pool, as a run that keeps a page open hands its browser on: closing the pool then leaves
    * it running, waits for none of its output, and tells of no loss of it. Says where it writes its log, when the pool
    * launched it. Undefined for a browser the pool does not hold, or holds no longer.
@@ -309,7 +375,9 @@ export class BrowserPool {
     await Promise.allSettled(this.#starting.values())
     await Promise.allSettled(this.#launchingApps)
     const browsers = [...this.#launched.values()].flatMap((entry) => (entry.browser === undefined ? [] : [entry.browser]))
-    const closed = await Promise.all([...browsers, ...this.#apps].map((browser) => bounded(this.#closeBrowser(browser, cleanup), timerMs(cleanup + closeGraceMs + abortGraceMs))))
+    const own = [...this.#own]
+    this.#own.clear()
+    const closed = await Promise.all([...browsers, ...this.#apps, ...own].map((browser) => bounded(this.#closeBrowser(browser, cleanup), timerMs(cleanup + closeGraceMs + abortGraceMs))))
     for (const ending of closed) {
       if (ending.status === 'failed') this.#cleanupProblems.push(cleanupMessage(ending.error))
       else if (ending.status !== 'done') this.#cleanupProblems.push("A browser or Electron app did not finish cleanup within the run's cleanup budget.")
@@ -456,14 +524,15 @@ export class BrowserPool {
       }
     }
     const options: LaunchOptions = { executablePath: recorded, headless, logFile, ...hidden, ...redacting }
-    const launch: LaunchBrowser = (given, timeoutMs) => {
+    const launchWith = (shareable: boolean): LaunchBrowser => (given, timeoutMs) => {
       const hiding = given.hiddenVariables === undefined ? {} : { hiddenVariables: given.hiddenVariables }
       const redact = given.redact === undefined ? {} : { redact: given.redact }
-      return start({ engine, ...named, headless: given.headless, logFile: given.logFile, ...hiding, ...redact }, timeoutMs)
+      return start({ engine, ...named, headless: given.headless, logFile: given.logFile, ...hiding, ...redact, ...(shareable ? { shareable: true } : {}) }, timeoutMs)
     }
+    const launch = launchWith(false)
     // Chromium's source revision, as the browser reported it; Firefox and WebKit report none to Playwright.
     const build = (browser: OwnedBrowser): string | undefined => (browser instanceof playwright.PlaywrightBrowser ? browser.build : undefined)
-    return { ok: true, kind: 'browser', key, options, launch, build, target: driver.target, engine, ...(device === undefined ? {} : { device: device.value }) }
+    return { ok: true, kind: 'browser', key, options, launch, build, target: driver.target, engine, ...(device === undefined ? {} : { device: device.value }), launchShareable: launchWith(true) }
   }
 
   // A Firefox target launches the Firefox its path, the pinned build in Retest's cache or the system install names, by
@@ -701,6 +770,27 @@ export class BrowserPool {
     if (instance === 0) this.#started.push(started)
     this.#options.onStarted(started)
   }
+
+  // Lane D9: a browser launched for one raw test is told as the target's browsers are; it joins `started` only when the
+  // target has no other, so the run's result names every target it used once.
+  #announceOwn(app: LoadedApp, plan: BrowserPlan, browser: OwnedBrowser, id: string): void {
+    const { target, build: readBuild } = plan
+    const { product, version, userAgent, pid, executablePath } = browser
+    const emulation = emulationOf(plan, browser)
+    const device = typeof target.emulate === 'string' ? { device: target.emulate } : {}
+    const proxy = target.proxy === undefined ? {} : { proxy: recordedProxy(target.proxy) }
+    const described: TargetInfo = { name: target.name, ...(emulation === undefined ? {} : { emulation }), ...device, ...proxy }
+    const named = this.#options.named ? { app: app.name, target: described } : {}
+    const build = readBuild(browser)
+    const started: StartedTarget = { info: { product, version, executablePath, ...named }, userAgent, pid, engine: engineOf(target), ...(build === undefined ? {} : { build }) }
+    if (!this.#appTargets.has(JSON.stringify([app.name, target.name, 0])) && this.#ownLaunches.get(id) === 1) this.#started.push(started)
+    this.#options.onStarted(started)
+  }
+}
+
+// Lane D9: each browser launched for one raw test writes a log of its own beside the target's, as logs/browser-raw-1.log.
+function ownLogFile(logFile: string, launch: number): string {
+  return logFile.replace(/\.log$/, `-raw-${launch}.log`)
 }
 
 // The engine a browser target runs on, as the driver that launches it is.

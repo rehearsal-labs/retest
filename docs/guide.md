@@ -1194,14 +1194,14 @@ await page.getByRole('link', { name: 'Export CSV' }).click()
 const download = await downloading
 ```
 
-- It takes `'dialog'`, `'popup'`, `'filechooser'` or `'download'`, and gives what `page.dialog()`, `page.popup()`, `page.fileChooser()` and `page.download()` give. Any other of Playwright's page events fails `unsupported` by name: they come with raw Playwright access.
+- It takes `'dialog'`, `'popup'`, `'filechooser'` or `'download'`, and gives what `page.dialog()`, `page.popup()`, `page.fileChooser()` and `page.download()` give. Any other of Playwright's page events fails `unsupported` by name. [Raw Playwright access](#raw-playwright-access) has them.
 - Retest arms the page the moment the wait is set up. The wait holds no app, so the action after it is no second command, and `Promise.all` with the action works.
 - The wait lasts the action budget, or a shorter `{ timeout }`, from the moment it is set up. No dialog, page, picker or download in that time fails `timeout`.
 - A dialog holds the page, so the click that opened it is still running when the wait gives the dialog. Start the click without awaiting it, answer the dialog, then await the click. `dialog.accept()` and `dialog.dismiss()` resolve once the action that was running is over too. Awaiting the click first waits for the dialog the test holds, and the click fails `timeout`, naming the dialog.
 - A wait the test never awaits fails `not_awaited`: "page.waitForEvent('dialog') on line 7 was never awaited. Add await before it."
-- It takes no predicate, as a function or as `{ predicate }`, and fails `usage` with rule R6 for one: the next one the page opens is handed over, and a check on the page decides the test.
+- It takes no predicate, as a function or as `{ predicate }`, and fails `usage` with rule R6 for one: the next one the page opens is handed over, and a check on the page decides the test. [Raw Playwright access](#raw-playwright-access) has a predicate.
 - A wait for one thing is no wait for another. A dialog or a file picker nothing waited for fails the action that opened it, as above (R8), whatever else the test waits for.
-- `page.on()`, `page.once()` and `page.off()` fail `unsupported` with rule R8: a listener in the test's process could answer a dialog or a file picker with no failure. They come with raw Playwright access.
+- `page.on()`, `page.once()` and `page.off()` fail `unsupported` with rule R8: a listener in the test's process could answer a dialog or a file picker with no failure. [Raw Playwright access](#raw-playwright-access) has them.
 
 On Retest's own drivers, `page.waitForEvent()` fails `unsupported` by name, and says which wrapping form to write instead: "page.waitForEvent('dialog') runs on the Playwright driver, and this page runs on Retest's own driver. Wrap the action that opens it instead: page.dialog(() => button.click())."
 
@@ -1539,6 +1539,31 @@ In `result.json` and in the `test.finished` event, the test keeps the status `pa
 An advisory [AI check](#ai-checks) that did not pass is a warning too, kept in its own record. The reports show both kinds in one place under the test, the rule's first, and count a test with either as passed with a warning. The human report prints them under the test and again in one block at the end, as in `Tests  3 passed · 1 passed with a warning`, and says which of those tests Retest does not accept as proof: those with a rule's warning. The agent report, `inspect` and the HTML report show them too.
 
 A run with warnings and no failure passes, with exit code 0. To stop a run in which a test passed with a rule's warning, pass `--fail-on-warnings`, or set `failOnWarnings: true` in the config or in `runFiles`. The run then exits 2 with a failure of its own, `no_assertions` with `details.rule` naming the rules, such as `R2`, and every test keeps its status. An advisory AI check's warning stays advisory: it never stops a run.
+
+### Raw Playwright access
+
+Retest's page is small on purpose. When a test needs something it leaves out, such as a script in the page, the page's own events or one of Playwright's rarer options, it can ask for Playwright's own page. It asks by name, in its options, and takes the page with `page.raw()`:
+
+```ts
+test('reads the total from the cart', { raw: true }, async ({ page }) => {
+  await page.goto('/cart')
+  const playwrightPage = await page.raw()
+  const total = await playwrightPage.evaluate(() => document.querySelector('[data-testid="total"]')?.textContent)
+  expect(total).toBe('$42.00')
+  await expect(page.getByRole('heading', { name: 'Cart' })).toBeVisible()
+})
+```
+
+- `page.raw()` gives Playwright's own `Page` for the page Retest drives, typed with Playwright's own types. A test with apps takes each app's page from its own handle, as `owner.raw()`. `{ raw: true }` goes on `test`, `test.only`, `test.skip` and `test.for`, not on `test.describe` or `test.setup`. Without it, `page.raw()` fails `usage` by name.
+- It runs on the Playwright driver, `RETEST_DRIVER=playwright`, on Chromium, Firefox and WebKit. On Retest's own drivers, and in an Electron app or a native app, the test does not run, and its result says why with `Not supported: raw`.
+- The test gets a browser of its own, launched for it alone and closed when it ends. No other test's page is in it. Its process joins that browser through a socket that only this user can open.
+- The test is typed no secret. Once it holds the page, it can read every field and every address. So `secret()`, an inbox message's `code` and its `link()` fail `usage` with rule R1, before any value is read. A target that gives its pages HTTP credentials from a secret does not run such a test.
+- Retest still listens to the page. A dialog the test answers itself, as with `playwrightPage.on('dialog')`, goes through. A dialog nobody answers within a second is dismissed by Retest, and it fails the test as any dialog nothing waited for does. A window the page opens is kept, and a file picker is left to the test.
+- Checks on Retest's own page count as ever. A raw test whose only checks are values, such as `expect(total)` above on its own, passes with R2's warning.
+- The result says that raw access was used. `result.json` and the `test.finished` event carry `rawAccess`, with what the test loses: `{ "loses": ["R7", "R8", "calls", "secrets"] }`. R7's guard lets the test's own typing through Playwright, R8 is not enforced for the dialogs, windows and file pickers the test takes itself, Retest records what the page did and not each call the test made through Playwright, and no secret is typed. The human, agent and HTML reports say so under the test. `rawAccessUsed(test)` from `@rehearsal-labs/retest/protocol` reads it.
+- A run that fails on warnings, with `--fail-on-warnings` or `failOnWarnings: true`, refuses a test that asks for raw access, before any browser starts for it. Such a test is never a clean pass there. Rehearsal runs this way.
+
+Every refusal of something Retest leaves out and raw access has ends with the same sentence, such as "Raw Playwright access has page.on(): give the test { raw: true } and call page.raw()."
 
 ### TypeScript and imports
 

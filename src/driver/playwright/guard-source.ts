@@ -113,7 +113,7 @@ const captureSource = String.raw`function capturePrimordials() {
  * and an arming that stopped input holds it until Retest has read what it stopped. `document.open()` erases every
  * listener of the window; the guard notices, counts it, and listens again. `command(json, target)` runs one command.
  */
-const guardSource = String.raw`function createGuard(P, reportName) {
+const guardSource = String.raw`function createGuard(P, reportName, straysPass) {
   const apply = P.apply
   const blank = () => P.create(null)
   const field = (object, name) => (object !== null && typeof object === 'object' && P.hasOwn(object, name) ? object[name] : undefined)
@@ -461,7 +461,7 @@ const guardSource = String.raw`function createGuard(P, reportName) {
     const armed = state.armed
     if (armed !== null && armed.report !== null && (type === 'input' || type === 'change') && target === armed.element) reportChoice(armed, type, event)
     if (armed === null || !has(armed.events, type)) {
-      if (!isTyping(event, type)) return
+      if (!isTyping(event, type) || straysPass === true) return
       stop(event)
       blurIfComposing(type, target)
       state.strayCount += 1
@@ -693,14 +693,16 @@ const guardSource = String.raw`function createGuard(P, reportName) {
 
 /**
  * The init script: makes the guard of each document and frame before its own scripts run, and answers the bridge's
- * request event, which it stops before any other listener can hear it. It puts nothing on the window.
+ * request event, which it stops before any other listener can hear it. It puts nothing on the window. With `straysPass`,
+ * a key or text that reaches a document nothing armed goes on, as in a browser shared with a raw test, whose own typing
+ * Retest never arms (lane D9); armed input is guarded as ever.
  */
-export function guardInitSource(names: BridgeNames): string {
+export function guardInitSource(names: BridgeNames, straysPass = false): string {
   return String.raw`(() => {
   const capture = ${captureSource}
   const createGuard = ${guardSource}
   const P = capture()
-  const guard = createGuard(P, ${JSON.stringify(names.report)})
+  const guard = createGuard(P, ${JSON.stringify(names.report)}, ${straysPass ? 'true' : 'false'})
   const options = P.create(null)
   options.capture = true
   const onRequest = (event) => {
