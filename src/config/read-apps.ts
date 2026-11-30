@@ -18,7 +18,9 @@ import { errorMessage } from '../protocol/failures.ts'
 import { resolve } from 'node:path'
 import { describeChoices, describeValue, isPlainObject, parse, s } from '../protocol/schema.ts'
 import { maxTimeout } from '../protocol/timeouts.ts'
+import { suggest } from '../cli/suggest.ts'
 import { deviceNames, isDeviceName } from './devices.ts'
+import { playwrightDeviceNames } from './playwright-devices.ts'
 import { nativeRuntimeKey } from './native-targets.ts'
 import { colorSchemes, forcedColorsModes, reducedMotions, serviceWorkerModes } from '../protocol/context-settings.ts'
 import { loadContextSettings, playwrightDevicesAccepted, withoutRefusedKeys } from './read-context.ts'
@@ -291,16 +293,26 @@ function browserShape(shape: Record<string, unknown>, path: Path, problems: Prob
 }
 
 /**
- * A browser target's own keys, with a device name neither driver knows taken out after its problem. Retest's own drivers
- * know four devices and refuse any other name in the words the schema used before the Playwright driver; on the
- * Playwright driver any name goes on to the page, which reads Playwright's table and refuses a name it lacks there.
+ * A browser target's own keys, with a device name the driver does not know taken out after its problem. Retest's own
+ * drivers know four devices and refuse any other name in the words the schema used before the Playwright driver; the
+ * Playwright driver knows Playwright's devices, and suggests the nearest for a name it lacks.
  */
 function checkedDeviceName(shape: Record<string, unknown>, path: Path, problems: Problems): Record<string, unknown> {
   const { emulate, ...rest } = shape
   if (emulate === undefined || isPlainObject(emulate)) return shape
-  if (typeof emulate === 'string' && (isDeviceName(emulate) || playwrightDevicesAccepted())) return shape
-  problems.add([...path, 'emulate'], `expected ${describeChoices(deviceNames)} or object, received ${describeValue(emulate)}`)
+  const playwright = playwrightDevicesAccepted()
+  if (typeof emulate === 'string' && (playwright ? isPlaywrightDevice(emulate) : isDeviceName(emulate))) return shape
+  if (!playwright || typeof emulate !== 'string') {
+    problems.add([...path, 'emulate'], `expected ${playwright ? "one of Playwright's devices" : describeChoices(deviceNames)} or object, received ${describeValue(emulate)}`)
+    return rest
+  }
+  const near = suggest(emulate, playwrightDeviceNames)
+  problems.add([...path, 'emulate'], `expected one of Playwright's devices, such as "Pixel 7", or an object, received ${describeValue(emulate)}${near === undefined ? '' : `. Did you mean ${JSON.stringify(near)}?`}`)
   return rest
+}
+
+function isPlaywrightDevice(name: string): boolean {
+  return playwrightDeviceNames.some((known) => known === name)
 }
 
 function loadTarget(name: string, target: ParsedTarget, path: Path, context: ReadContext): LoadedWebTarget | LoadedElectronTarget {

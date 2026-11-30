@@ -197,10 +197,12 @@ describe('devices by name', () => {
     })
   })
 
-  test('on the Playwright driver any name goes on to the page, which reads Playwright\'s table, and an empty one is refused', () => {
+  test("on the Playwright driver a name of Playwright's devices is taken, and another is refused with the nearest one", () => {
     withDriver('playwright', () => {
       assert.equal(targetOf(loaded({ apps: { phone: chromium({ emulate: 'Pixel 7' }) } }), 'phone').emulate, 'Pixel 7')
-      assert.deepEqual(problems({ apps: { phone: { browser: 'chromium', emulate: ' ' } } }), ['apps.phone.emulate: expected a device name such as "Pixel 9", received " "'])
+      assert.equal(targetOf(loaded({ apps: { phone: chromium({ emulate: 'iPhone 17' }) } }), 'phone').emulate, 'iPhone 17')
+      assert.deepEqual(problems({ apps: { phone: { browser: 'chromium', emulate: 'Pixel 99' } } }), ['apps.phone.emulate: expected one of Playwright\'s devices, such as "Pixel 7", or an object, received "Pixel 99". Did you mean "Pixel 9"?'])
+      assert.deepEqual(problems({ apps: { phone: { browser: 'chromium', emulate: 7 } } }), ["apps.phone.emulate: expected one of Playwright's devices or object, received 7"])
     })
   })
 })

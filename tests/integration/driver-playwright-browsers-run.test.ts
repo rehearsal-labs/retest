@@ -64,28 +64,25 @@ test('credentials whose secret may not go to their origin fail the page by name,
   assert.equal(site.requests('/private'), 0)
 })
 
-test("a device of Playwright's by name sets the page's screen, and a name Playwright lacks fails by name with the nearest (C-076)", { skip }, async (t) => {
+test("a device of Playwright's by name sets the page's screen (C-076)", { skip }, async (t) => {
   const site = await serveBrowsersSite(t)
   const root = await writeProject(t, {
-    'retest.config.ts': config(`{ apps: { phone: chrome({ baseUrl: ${JSON.stringify(site.url)}, emulate: 'Pixel 7' }), typo: chrome({ baseUrl: ${JSON.stringify(site.url)}, emulate: 'Pixel 99' }) } }`),
+    'retest.config.ts': config(`{ apps: { phone: chrome({ baseUrl: ${JSON.stringify(site.url)}, emulate: 'Pixel 7' }) } }`),
     'tests/screen.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'
 
-test('reads the screen of a Pixel 7', { apps: ['phone'] }, async ({ phone }) => {
-  await phone.goto('/probe')
-  await expect(phone.getByTestId('viewport')).toHaveText('412x839')
-  await expect(phone.getByTestId('screen')).toHaveText('412x915')
-})
-
-test('names a device Playwright lacks', { apps: ['typo'] }, async ({ typo }) => {
-  await typo.goto('/probe')
+test('reads the screen of a Pixel 7', async ({ page }) => {
+  await page.goto('/probe')
+  await expect(page.getByTestId('viewport')).toHaveText('412x839')
+  await expect(page.getByTestId('screen')).toHaveText('412x915')
 })
 `,
   })
   const run = await runProject(t, root)
   const pixel = testNamed(run, 'reads the screen of a Pixel 7')
   assert.equal(pixel.status, 'passed', pixel.failure?.message)
-  const typo = testNamed(run, 'names a device Playwright lacks')
-  assert.equal(typo.failure?.message, 'The target chrome of the app typo emulates "Pixel 99", which is not one of Playwright\'s devices. Did you mean "Pixel 9"?')
+  const started = eventsOf(run.events, 'browser.started')[0]
+  assert.equal(started?.target?.device, 'Pixel 7')
+  assert.deepEqual(started?.target?.emulation?.viewport, { width: 412, height: 839 })
 })
 
 test('page.setViewportSize changes the open page and is recorded as a step (C-163)', { skip }, async (t) => {

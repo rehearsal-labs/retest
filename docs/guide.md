@@ -638,7 +638,7 @@ On the Playwright driver, `emulate` takes the name of any of Playwright's device
 | `'iPhone 17'` | 402 by 874 at 3 | 402 by 681 at 3, screen 402 by 874 |
 | `'iPad Pro 11'` | 834 by 1210 at 2 | 834 by 1194 at 2 |
 
-The user agents are Playwright's too, written for the browser each device ships with. A name Playwright does not know fails the test's setup and suggests the nearest name Playwright has. Retest's own drivers know only the four names of their table, and refuse any other before anything runs.
+The user agents are Playwright's too, written for the browser each device ships with. A name Playwright does not know is refused before anything runs, with the nearest name Playwright has. Retest's own drivers know only the four names of their table, and refuse any other before anything runs.
 
 A target with neither `viewport` nor `emulate` keeps the browser's own window on Retest's own drivers, such as 780 by 437 on Linux. On the Playwright driver it gets Playwright's default, 1280 by 720, on every engine, shown or not. A screenshot baseline taken without a viewport therefore changes once.
 

@@ -5,6 +5,7 @@ import type { DiagnosticLimits } from '../protocol/diagnostics.ts'
 import type { EvidenceKind } from '../protocol/evaluation.ts'
 import type { Timeouts } from '../protocol/timeouts.ts'
 import type { DeviceName } from './devices.ts'
+import type { PlaywrightDeviceName } from './playwright-devices.ts'
 
 // Optional keys are written `?: T | undefined` so a project's config type-checks with or without
 // exactOptionalPropertyTypes. The loader treats a key set to undefined as absent.
@@ -96,9 +97,9 @@ export type ContextSettingsConfig = {
 
 /**
  * A device by name: one of Retest's own four, or, on the Playwright driver, any of Playwright's devices, such as
- * 'Pixel 7'. On the Playwright driver a name Playwright knows takes Playwright's sizes.
+ * 'Pixel 7'. On the Playwright driver every name takes Playwright's sizes, Retest's own four among them.
  */
-export type EmulatedDevice = DeviceName | (string & {})
+export type EmulatedDevice = DeviceName | PlaywrightDeviceName
 
 /**
  * What every target takes. `headless` defaults to true; `emulate` names a device or describes a screen; `viewport`
