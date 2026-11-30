@@ -140,8 +140,11 @@ test('a cover that appears when the pointer arrives takes the press, and the pag
   if (drivenByPlaywright()) {
     // On the Playwright driver the guard stops the press the cover took, Playwright tries again, and its own wait finds
     // the cover over the button until the time runs out: nothing reached the page.
+    // R7's words (lane C4), and the details also name the press the guard stopped.
     assert.equal(failure.message, ruleMessage('R7', 'refused', { happened: `Could not click getByTestId('save-task') within ${defaultTimeouts.action} ms: another element, <div data-testid="cover">, covers its centre.`, todo: 'Close what covers it first, or check that it belongs there.' }))
-    assert.deepEqual(failure.details, { check: 'hit-target', covering: '<div data-testid="cover">', waitedMs: defaultTimeouts.action, rule: 'R7' })
+    const stoppedEvents = failure.details?.['stoppedEvents']
+    assert.ok(typeof stoppedEvents === 'number' && stoppedEvents > 0, JSON.stringify(failure.details))
+    assert.deepEqual(failure.details, { check: 'hit-target', covering: '<div data-testid="cover">', waitedMs: defaultTimeouts.action, rule: 'R7', interceptedBy: '<div data-testid="cover">', event: 'pointerdown', stoppedEvents })
     await assertNothingSaved(page, app)
     return
   }
@@ -1011,18 +1014,22 @@ test('a covered checkbox is not checked, and no listener of the page hears any p
   })
   // On the Playwright driver the guard stops the press the cover took, and Playwright's own wait then finds the cover
   // over the box until the time runs out: nothing reached the page.
+  // Its details also name the press the guard stopped.
+  const hoverFailure = failureOf(await check(page, 'hover-covered'))
+  const stoppedEvents = hoverFailure.details?.['stoppedEvents']
   const hoverCovered = drivenByPlaywright()
     ? {
         class: 'not_actionable',
         message: ruleMessage('R7', 'refused', { happened: `Could not check getByTestId('hover-covered') within ${defaultTimeouts.action} ms: another element, <span class="cover" data-testid="hover-cover">, covers its centre.`, todo: 'Close what covers it first, or check that it belongs there.' }),
-        details: { check: 'hit-target', covering: '<span class="cover" data-testid="hover-cover">', waitedMs: defaultTimeouts.action, rule: 'R7' },
+        details: { check: 'hit-target', covering: '<span class="cover" data-testid="hover-cover">', waitedMs: defaultTimeouts.action, rule: 'R7', interceptedBy: '<span class="cover" data-testid="hover-cover">', event: 'pointerdown', stoppedEvents },
       }
     : {
         class: 'not_actionable',
         message: `Could not check getByTestId('hover-covered'): another element, <span class="cover" data-testid="hover-cover">, was on top of it when Retest pressed. Retest stopped the click before the page received it.`,
         details: { check: 'hit-target', interceptedBy: '<span class="cover" data-testid="hover-cover">', event: 'pointerdown' },
       }
-  assert.deepEqual(failureOf(await check(page, 'hover-covered')), hoverCovered)
+  if (drivenByPlaywright()) assert.ok(typeof stoppedEvents === 'number' && stoppedEvents > 0, JSON.stringify(hoverFailure.details))
+  assert.deepEqual(hoverFailure, hoverCovered)
   assert.equal((await observe(page, 'pointer-heard')).text, '')
   assert.match((await observe(page, 'checks-shown')).text ?? '', /covered=false/)
 })
@@ -1063,7 +1070,7 @@ test('the wheel turned on the terms scrolls them to their end, which enables Acc
 })
 
 // Opens the scroll page with `options` and scrolls the terms by 60 CSS pixels: says they moved by them, or gives the
-// failure of a page that could not open with those options.
+// failure of a page that could not open with those options, or of a scroll the driver refused by name there.
 async function scrollSixty(t: TestContext, options: Parameters<typeof openPage>[3]): Promise<DeclaredValue> {
   let opened: Awaited<ReturnType<typeof scrollPage>>
   try {
@@ -1072,7 +1079,10 @@ async function scrollSixty(t: TestContext, options: Parameters<typeof openPage>[
     if (error instanceof BrowserError) return { refused: error.failure }
     throw error
   }
-  assertOk(await scroll(opened.page, 'terms', { y: 60 }))
+  const scrolled = await scroll(opened.page, 'terms', { y: 60 })
+  // A wheel the driver refuses by name on such a page sent no wheel, and says so.
+  if (!scrolled.ok && scrolled.failure.class === 'unsupported') return { refused: scrolled.failure }
+  assertOk(scrolled)
   await observeUntil(opened.page, 'terms-scrolled', (seen) => Math.abs(Number(seen.text) - 60) <= 2)
   return 'moved by 60'
 }

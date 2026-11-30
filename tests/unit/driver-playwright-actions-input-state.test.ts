@@ -1,7 +1,8 @@
 import type { InputAction } from '../../src/driver/playwright/input-state.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { lastFailedCheck } from '../../src/driver/playwright/actions-failures.ts'
+import { lastFailedCheck, mobileWheel } from '../../src/driver/playwright/actions-failures.ts'
+import { playwrightCapabilities } from '../../src/driver/playwright/capabilities.ts'
 import { callLog, inputAfterFailure, readInputState } from '../../src/driver/playwright/input-state.ts'
 
 // How far an action's input got, read from the call log Playwright 1.65.1 attaches to its errors, by the rule probe A2
@@ -112,6 +113,17 @@ test('each check Playwright names in its log is the check Retest names, the last
   for (const [line, check] of cases) assert.equal(lastFailedCheck(['attempting click action', line]), check, line)
   assert.equal(lastFailedCheck(['element is not visible', 'element is not stable']), 'stable')
   assert.equal(lastFailedCheck(['attempting click action', 'performing click action']), undefined)
+})
+
+test("Playwright's WebKit refusing the wheel on a page laid out as a phone is the one error for scroll, in the words of release 1.65.1", () => {
+  const webkit = playwrightCapabilities('webkit')
+  assert.deepEqual(mobileWheel('Mouse wheel is not supported in mobile WebKit', "scroll getByTestId('terms')", webkit, true), {
+    class: 'unsupported',
+    message: "Not supported: scroll\nThe Playwright driver on WebKit cannot scroll getByTestId('terms') with the mouse wheel on a page laid out as a phone, which Playwright does not support on WebKit.\nScroll with keys there, give this WebKit target a screen with isMobile false, or run it on Chromium.",
+    // The mouse moved onto the element before the wheel was refused, so the call says it sent input.
+    details: { capability: 'scroll', driver: 'playwright', drives: 'webkit', inputSent: true },
+  })
+  assert.equal(mobileWheel('Target page, context or browser has been closed', "scroll getByTestId('terms')", webkit, true), undefined)
 })
 
 test('a pointer action that holds keys presses them after "done scrolling", so a log that stops there is unknown (lane D3)', () => {

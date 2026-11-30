@@ -11,7 +11,9 @@ import { drivenByPlaywright, engineUnderTest } from './engines.ts'
 // pointer event its window hears, with each pointer event's pointerType, so a case shows what each engine sends.
 
 const skip = drivenByPlaywright() ? false : 'the tap is the Playwright driver one here; run with RETEST_DRIVER=playwright'
-const browser = sharedBrowser()
+// With the switch off every case here skips, so no browser starts for them, and an engine with no build of Retest's own
+// fails nothing.
+const browser = skip === false ? sharedBrowser() : () => assert.fail('these cases run on the Playwright driver')
 
 const touchScreen = { viewport: { width: 412, height: 915 }, deviceScaleFactor: 2, touch: true, isMobile: false }
 
@@ -71,4 +73,29 @@ test('a click without a touch screen is a mouse click, and a tap there is refuse
   assert.ok(!touched(await heardOf(opened)), 'no touch')
   const tapped = await tap(opened, 'target', 2000)
   assert.ok(!tapped.ok && tapped.failure.class === 'unsupported', JSON.stringify(tapped))
+})
+
+// The same page with no viewport tag, which a phone's layout zooms out to fit its screen.
+const zoomedPage = page.replace('<meta name="viewport" content="width=device-width">', '')
+const phone = { ...touchScreen, isMobile: true }
+
+test("on a phone's page zoomed out to fit, a tap goes on Chromium, and WebKit refuses it by name before any touch", { skip }, async (t) => {
+  const engine = engineUnderTest().name
+  if (engine === 'firefox') {
+    t.skip("Playwright's Firefox lays no page out as a phone (docs/compatibility/firefox.md item 18)")
+    return
+  }
+  const site = await servePages(t, { '/': zoomedPage })
+  const opened = await openPage(t, browser(), site.url, { emulation: phone })
+  assertOk(await goto(opened, '/'))
+  const result = await tap(opened, 'target')
+  if (engine === 'webkit') {
+    assert.ok(!result.ok, JSON.stringify(result))
+    assert.deepEqual([result.failure.class, result.failure.details?.['capability'], result.failure.details?.['inputSent']], ['unsupported', 'tap', false])
+    assert.match(result.failure.message, /^Not supported: tap\nThe Playwright driver on WebKit cannot tap getByTestId\('target'\) on a page zoomed to \d+%/)
+    assert.equal(await heardOf(opened), '', 'the page heard nothing')
+    return
+  }
+  assert.ok(result.ok && result.kind === 'tap', JSON.stringify(result))
+  assert.ok(touched(await heardOf(opened)), 'the page heard a touch')
 })

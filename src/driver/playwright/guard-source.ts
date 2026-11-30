@@ -313,8 +313,11 @@ const guardSource = String.raw`function createGuard(P, reportName, straysPass) {
     return options
   }
   const state = { armed: null, stray: null, strayCount: 0, erased: 0, sentinel: 'retest-guard-' + idOf() + idOf(), sentinelHeard: false }
+  // The first event another element took is the one a failure names, except that a press another element took names
+  // the press, even after a move it took first: a cover the pointer brought up takes the move on its way, then the press.
   const intercept = (armed, type, target) => {
-    if (armed.intercepted === null) armed.intercepted = make([['event', type], ['by', describe(target)]])
+    const moved = armed.intercepted !== null && has(moves, field(armed.intercepted, 'event'))
+    if (armed.intercepted === null || (moved && !has(moves, type) && armed.action !== 'hover')) armed.intercepted = make([['event', type], ['by', describe(target)]])
   }
   const onTyping = (armed, event, type, target) => {
     if (armed.leaving !== null || armed.decided === 'stopped') {
@@ -499,6 +502,12 @@ const guardSource = String.raw`function createGuard(P, reportName, straysPass) {
     }
     const armed = state.armed
     if (armed === null) return
+    // The first navigation to another document the page begins while the guard is armed, which Retest learns of here
+    // before the browser tells of its request; the verdict names it unless a later listener prevented it.
+    if (armed.navigated === null) {
+      armed.navigated = event
+      armed.navigatedTo = url
+    }
     const holding = armed.stopped > 0 || (armed.origins !== null && !armed.textReached)
     if (!holding) return
     const cancelable = apply(P.cancelable, event, [])
@@ -606,6 +615,8 @@ const guardSource = String.raw`function createGuard(P, reportName, straysPass) {
       movesStopped: 0,
       stopped: 0,
       erasedAtArm: state.erased,
+      navigated: null,
+      navigatedTo: null,
       report: typeof field(request, 'report') === 'string' ? field(request, 'report') : null,
       cancel: field(request, 'cancel') === true,
       held: P.isArray(field(request, 'held')) ? field(request, 'held') : null,
@@ -661,6 +672,7 @@ const guardSource = String.raw`function createGuard(P, reportName, straysPass) {
       ['intercepted', armed.intercepted],
       ['partial', armed.partial],
       ['leaving', armed.leaving === null ? null : field(armed.leaving, 'origin')],
+      ['navigated', armed.navigated === null || apply(P.defaultPrevented, armed.navigated, []) === true ? null : armed.navigatedTo],
       ['erased', state.erased - armed.erasedAtArm],
       ['dragStarted', armed.dragEvent !== null && apply(P.defaultPrevented, armed.dragEvent, []) !== true],
       // A drag whose press went and which reached its target by no drop, release or drag event: a target that left the

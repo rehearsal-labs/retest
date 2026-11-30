@@ -1,4 +1,5 @@
 import type { AlignEdge } from '../protocol/layout-checks.ts'
+import type { UrlPatternObject } from '../protocol/routes.ts'
 import { asymmetricMatchers, expect as retestExpect } from '../assertions/expect.ts'
 import { misaligned } from '../protocol/layout-checks.ts'
 import { imageLoaded } from '../protocol/locator-checks.ts'
@@ -42,7 +43,7 @@ export interface PlaywrightMatchers {
   [imageLoaded](options?: PlaywrightMatcherOptions): Promise<void>
   /** Retest's own layout check that elements are out of line, which Playwright does not have (`misaligned`). */
   [misaligned](edge: AlignEdge, options?: PlaywrightMatcherOptions & { with?: unknown }): Promise<void>
-  toHaveURL(url: string | RegExp | URLPattern, options?: PlaywrightMatcherOptions & { ignoreCase?: boolean }): Promise<void>
+  toHaveURL(url: string | RegExp | UrlPatternObject, options?: PlaywrightMatcherOptions & { ignoreCase?: boolean }): Promise<void>
   toHaveTitle(title: string | RegExp, options?: PlaywrightMatcherOptions): Promise<void>
   toBe(expected: unknown): void
   toEqual(expected: unknown): void

@@ -21,7 +21,7 @@ Every test is held to nine trust rules, R1 to R9. [Trust rules](rules.md) names 
 ## Install and build
 
 ```sh
-npm install        # TypeScript 6, TypeScript 7 and @types/node, for building and checking only
+npm install        # playwright 1.65.1, Retest's one dependency; TypeScript 6 and 7 and @types/node to build and check
 npm run build      # empties dist/, then writes it, including dist/schemas/event-v1.schema.json and result-v1.schema.json
 npm run typecheck  # tsc 6, then tsc 7
 ```
@@ -37,6 +37,10 @@ cd /path/to/your/project
 npm install /tmp/rehearsal-labs-retest-0.0.0.tgz
 npx retest --help
 ```
+
+Installing Retest installs its one dependency, `playwright` 1.65.1, with `playwright-core` 1.65.1, from the registry.
+Neither downloads a browser; `npx playwright@1.65.1 install --with-deps chromium` does, and `retest init` names the
+command for the browser a target runs.
 
 ### Media recording prerequisites and installation
 

@@ -15,7 +15,7 @@ import type { ElementPoint } from '../../protocol/pointer.ts'
 import type { PageSession } from './session.ts'
 import { randomUUID } from 'node:crypto'
 import { pageFactsOf } from '../../browser/document-facts.ts'
-import { describeLocator } from '../../protocol/locator.ts'
+import { describeLocator, frameLocator } from '../../protocol/locator.ts'
 import { pointerOptionsOf, pointerOptionsProblem } from '../../protocol/pointer.ts'
 import { s } from '../../protocol/schema.ts'
 import { reachAdviceFor } from '../../protocol/real-input.ts'
@@ -29,7 +29,7 @@ import { scriptedTypes, setByScript } from './actions-script.ts'
 import { readLook } from './finders.ts'
 import { guardedInput } from './guard.ts'
 import { callLog, InputMayHaveGone } from './input-state.ts'
-import { locate } from './locators.ts'
+import { buildSteps, locate } from './locators.ts'
 import { notSupported } from '../capabilities.ts'
 import { playwrightCapabilities } from './capabilities.ts'
 
@@ -67,6 +67,8 @@ export async function click(session: PageSession, command: Extract<BrowserComman
   if (problem !== undefined) return { ok: false, failure: problem }
   const found = await findOne(session, command.locator, call)
   if (!found.ok) return found
+  const hidden = await awaitShownInFrames(session, command.locator, `${command.method ?? 'click'} ${describeLocator(command.locator)}`, call)
+  if (hidden !== undefined) return { ok: false, failure: hidden }
   const described = command.method === 'dblclick' ? { described: `dblclick ${describeLocator(command.locator)}` } : {}
   const failure = await pointerInput(session, call, { action: 'click', locator: found.locator, recipe: command.locator, pointer, ...described })
   return failure === undefined ? { ok: true, kind: 'click', page: found.page } : { ok: false, failure }
@@ -79,6 +81,8 @@ export async function tap(session: PageSession, command: Extract<BrowserCommand,
   }
   const found = await findOne(session, command.locator, call)
   if (!found.ok) return found
+  const hidden = await awaitShownInFrames(session, command.locator, `tap ${describeLocator(command.locator)}`, call)
+  if (hidden !== undefined) return { ok: false, failure: hidden }
   const failure = await pointerInput(session, call, { action: 'tap', locator: found.locator, recipe: command.locator, pointer: { action: 'tap', options: pointerOptionsOf(command) } })
   return failure === undefined ? { ok: true, kind: 'tap', page: found.page } : { ok: false, failure }
 }
@@ -87,6 +91,8 @@ export async function tap(session: PageSession, command: Extract<BrowserCommand,
 export async function hover(session: PageSession, command: Extract<BrowserCommand, { kind: 'hover' }>, call: Call): Promise<CommandResult> {
   const found = await findOne(session, command.locator, call)
   if (!found.ok) return found
+  const hidden = await awaitShownInFrames(session, command.locator, `hover ${describeLocator(command.locator)}`, call)
+  if (hidden !== undefined) return { ok: false, failure: hidden }
   const failure = await pointerInput(session, call, { action: 'hover', locator: found.locator, recipe: command.locator, pointer: { action: 'hover', options: pointerOptionsOf(command) } })
   return failure === undefined ? { ok: true, kind: 'hover', page: found.page } : { ok: false, failure }
 }
@@ -156,6 +162,10 @@ export async function check(session: PageSession, command: Extract<BrowserComman
   if (fit.status === 'unsupported') return { ok: false, failure: unfit(action, kind, fit, playwrightCapabilities(session.engine)) }
   if (fit.status === 'unchanged') return { ok: true, kind, changed: false, page: found.page }
   const via = fit.via
+  if (via === undefined) {
+    const hidden = await awaitShownInFrames(session, command.locator, action, call)
+    if (hidden !== undefined) return { ok: false, failure: hidden }
+  }
   // R7: the runner tells a tick on a touch screen to tap (lane C2).
   const touch = command.tap === true
   const clicked = via === 'label' ? labelOf(found.locator) : found.locator
@@ -249,6 +259,32 @@ function staleFrame(recipe: LocatorRecipe, ambiguous: Failure): Failure {
   return { class: 'not_actionable', message, details: { stale: true, frame: ambiguous.details?.['frame'] ?? null, count: ambiguous.details?.['count'] ?? null, inputSent: false } }
 }
 
+/**
+ * Waits, within the call's time, until a look reads the element as shown, for an element inside a frame, and gives the
+ * failure of one still hidden once the time is up, having sent nothing. A frame the page hides hides what is inside it,
+ * which the frame's own document cannot tell Playwright's wait; the look knows the frames on its way (lane B1). An
+ * element of the page's own document goes on at once, to Playwright's own wait.
+ */
+async function awaitShownInFrames(session: PageSession, recipe: LocatorRecipe, action: string, call: Call): Promise<Failure | undefined> {
+  if ((recipe.frame ?? []).length === 0) return undefined
+  const located = locate(session.page, recipe)
+  if (!located.ok) return located.failure
+  for (let attempt = 0; ; attempt += 1) {
+    const finalLook = call.deadline.reached
+    let read: Awaited<ReturnType<typeof readLook>>
+    try {
+      read = await readLook(session, located, recipe, call)
+    } catch (error) {
+      if (error instanceof DeadlineReached) return notReady(action, 'visible', null, call.deadline.budgetMs)
+      throw error
+    }
+    if (!read.ok) return read.failure
+    if (read.look.observation.visible !== false) return undefined
+    if (finalLook) return notReady(action, 'visible', null, call.deadline.budgetMs)
+    await call.pause(Math.min(firstPauseMs * 2 ** attempt, longestPauseMs))
+  }
+}
+
 /** A pointer input: the Playwright action, the element it goes to, and how the failure names the command. */
 type PointerInput = {
   readonly action: 'click' | 'tap' | 'hover'
@@ -267,13 +303,40 @@ type PointerInput = {
 export async function pointerInput(session: PageSession, call: Call, { action, locator, recipe, described, pointer }: PointerInput): Promise<Failure | undefined> {
   const own = `${action} ${describeLocator(recipe)}`
   const named = described ?? own
+  const zoomed = action === 'tap' && session.engine === 'webkit' ? await zoomedTap(session, call, named) : undefined
+  if (zoomed !== undefined) return zoomed
   const renamed: readonly (readonly [string, string])[] = named === own ? [] : [[own, named]]
   const sending: PointerCall = pointer ?? { action, options: {} }
   const held = heldKeys(sending.options)
   const target = held.length === 0 ? { recipe, locator, action } : { recipe, locator, action, heldKeys: held }
   const sent = await deliver(session, call, target, inputActionOf(sending), (limits) => sendPointer(locator, sending, limits))
   const failure = await sentFailure(session, call, sent, { action: named, located: locator, renamed, at: sending.options.position })
-  return failure === undefined ? undefined : mayStillHold(failure, sending.options.modifiers ?? [])
+  if (failure === undefined) return undefined
+  return mayStillHold(await coverOverFrame(session, recipe, named, failure), sending.options.modifiers ?? [])
+}
+
+// Playwright's WebKit touches the screen at the element's place on the page as if it were not zoomed, so on a page zoomed
+// out to fit a phone's screen, as one with no viewport tag is, the touch lands elsewhere and its wait runs out (measured
+// on 1.65.1). Such a tap is refused before any input; a page at its own size takes it.
+async function zoomedTap(session: PageSession, call: Call, action: string): Promise<Failure | undefined> {
+  const view = await readPageView(session, call).catch(() => undefined)
+  if (view === undefined || Math.abs(view.scale - 1) < 0.01) return undefined
+  return notSupported(playwrightCapabilities(session.engine), {
+    capability: 'tap',
+    cannot: `${action} on a page zoomed to ${Math.round(view.scale * 100)}%, where Playwright's WebKit touches the screen at the element's place on the page unzoomed`,
+    instead: 'Give the page a viewport tag with width=device-width, give this WebKit target a screen with isMobile false, or run it on Chromium.',
+  })
+}
+
+// A cover the page puts over a frame is no element of the frame's own document, where Playwright's wait and the read
+// that names a cover both look, so a failure in a frame that found no cover asks again at the frame's element in the
+// page, and names the page's element on top of it.
+async function coverOverFrame(session: PageSession, recipe: LocatorRecipe, action: string, failure: Failure): Promise<Failure> {
+  const [outer] = recipe.frame ?? []
+  const waitedMs = failure.details?.['waitedMs']
+  if (outer === undefined || failure.details?.['check'] !== 'hit-target' || failure.details['covering'] !== null || typeof waitedMs !== 'number') return failure
+  const covering = await coveringOf(buildSteps(session.page, frameLocator(outer, recipe)).locator)
+  return covering === null ? failure : notReady(action, 'hit-target', covering, waitedMs)
 }
 
 // Lane D3: Playwright presses a click's modifiers before its press and lets them go after it. A call cut once input may
@@ -464,7 +527,7 @@ export async function readOrNothing<T>(locator: Locator, request: ActionRead, sc
  * A read of the one element `locator` finds, read again after a pause while the page gives no answer, as when its
  * document's world is made anew as it reads, until the time runs out. Undefined once the time is up with no answer.
  */
-async function readAnswered<T>(locator: Locator, request: ActionRead, schema: Schema<T>, call: Call): Promise<T | undefined> {
+export async function readAnswered<T>(locator: Locator, request: ActionRead, schema: Schema<T>, call: Call): Promise<T | undefined> {
   for (let attempt = 0; ; attempt += 1) {
     const finalRead = call.deadline.reached
     const read = await readOrNothing(locator, request, schema, call)

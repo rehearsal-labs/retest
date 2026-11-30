@@ -564,7 +564,9 @@ test('chromium: a run killed outright mid-recording leaves no encoder, and the n
   const browser = await started.retest.waitForEvent('browser.started')
   await started.retest.waitForEvent('recording.started')
   await started.retest.waitForEvent('action.completed', (event) => event.command === 'goto')
-  await delay(1000) // the recording writes a second of frames to its encoder and its kept frames
+  // Killed once the recording has written its partial video: a fixed second was too short on a loaded machine, where the
+  // first frames came later and the run was killed before the encoder had a file (lane B9).
+  await waitFor('the recording wrote its partial video', () => recordingFiles(started.output).some((path) => path.endsWith('.webm.partial')), 15_000)
   const encoders = encodersOf(media.media.pid)
   assert.equal(encoders.length, 1, 'the recording has one encoder, a child of the process that records')
   started.retest.killOutright()

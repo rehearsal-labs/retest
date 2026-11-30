@@ -374,7 +374,11 @@ test('a first window in a session of its own refuses a wait for its downloads by
   const downloads = join(folder, 'downloads')
   mkdirSync(downloads)
   const page = await app.newPage({ downloads }, defaultTimeouts.setup)
-  assert.equal(page.files?.downloadsRefused?.message, "The first window of the Electron app desk is in a session of its own, as a partition makes, and Retest sets where downloads go only in the app's default session, so it waited for none.")
+  // Lane C1's one error for downloads, which this window's driver cannot save.
+  assert.equal(
+    page.files?.downloadsRefused?.message,
+    "Not supported: downloads\nThe Playwright driver on an Electron app cannot save the downloads of the first window of the Electron app desk, which is in a session of its own, as a partition makes, since Retest sets where downloads go only in the app's default session.\nRun this test on a target whose driver can save downloads.",
+  )
 })
 
 // An app whose window holds a frame with a button in it, as an app embeds a payment form.

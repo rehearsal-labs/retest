@@ -26,19 +26,18 @@ export const binary: string = process.env['RETEST_TEST_MEDIA_BINARY'] ?? join(re
 export function observationLoader(folder: string): string {
   mkdirSync(folder, { recursive: true })
   const path = join(folder, 'observe.mjs')
-  writeFileSync(path, `import { registerHooks } from 'node:module'
-registerHooks({ load(url, context, nextLoad) {
- const loaded = nextLoad(url, context)
- if (!url.endsWith('/src/media/client.ts')) return loaded
- return { ...loaded, source: String(loaded.source) + ${JSON.stringify(`
+  // Retest's own recorder's client, and on the Playwright driver the recorder on Playwright's ffmpeg (lane B5): both hand
+  // a started recording back from record(), whose frames are observed the same way.
+  const observed = (recorder: string): string => `
 import { appendFileSync as evidenceAppend, mkdirSync as evidenceMkdir, writeFileSync as evidenceWrite } from 'node:fs'
 import { join as evidenceJoin } from 'node:path'
 const evidenceFolder = ${JSON.stringify(folder)}
-const evidenceRecord = MediaProcess.prototype.record
-MediaProcess.prototype.record = async function(...args) {
+const evidenceRecord = ${recorder}.prototype.record
+${recorder}.prototype.record = async function(...args) {
  const answer = await evidenceRecord.apply(this, args)
  if (answer.kind !== 'started') return answer
  const recording = answer.recording
+ const identity = recording.identity ?? recording.started.identity
  const folder = evidenceJoin(evidenceFolder, recording.id)
  evidenceMkdir(folder, { recursive: true })
  evidenceWrite(evidenceJoin(folder, 'start.json'), JSON.stringify(recording.started))
@@ -47,13 +46,19 @@ MediaProcess.prototype.record = async function(...args) {
   const outcome = send(frame)
   const image = frame.frameId + '.' + (frame.format === 'jpeg' ? 'jpg' : 'png')
   evidenceWrite(evidenceJoin(folder, image), frame.bytes)
-  evidenceAppend(evidenceJoin(folder, 'frames.jsonl'), JSON.stringify({ frameId: frame.frameId, timestampUs: frame.timestampUs, format: frame.format, identity: recording.identity, outcome, image }) + '\\n')
+  evidenceAppend(evidenceJoin(folder, 'frames.jsonl'), JSON.stringify({ frameId: frame.frameId, timestampUs: frame.timestampUs, format: frame.format, identity, outcome, image }) + '\\n')
   return outcome
  }
  recording.ended.then(ended => evidenceWrite(evidenceJoin(folder, 'end.json'), JSON.stringify(ended)), () => evidenceWrite(evidenceJoin(folder, 'end-error.json'), JSON.stringify({ state: 'unavailable', reason: 'The observed recording ending rejected; its exact reason belongs to the run recording gap.' })))
  return answer
 }
-`)} }
+`
+  writeFileSync(path, `import { registerHooks } from 'node:module'
+registerHooks({ load(url, context, nextLoad) {
+ const loaded = nextLoad(url, context)
+ if (url.endsWith('/src/media/client.ts')) return { ...loaded, source: String(loaded.source) + ${JSON.stringify(observed('MediaProcess'))} }
+ if (url.endsWith('/src/media/playwright-media.ts')) return { ...loaded, source: String(loaded.source) + ${JSON.stringify(observed('PlaywrightMedia'))} }
+ return loaded
 } })\n`)
   return path
 }

@@ -7,7 +7,9 @@ import { wheelDelta, wheelUnits } from '../../browser/wheel-delta.ts'
 import { describeLocator } from '../../protocol/locator.ts'
 import { scrollProblem } from '../../protocol/scroll-delta.ts'
 import { deliver, deliverUnguarded, findOne, nextPause, pageFactsNow, readPageView, sentFailure } from './actions.ts'
-import { stillOpening } from './actions-failures.ts'
+import { mobileWheel, stillOpening } from './actions-failures.ts'
+import { playwrightCapabilities } from './capabilities.ts'
+import { playwrightErrorText } from './errors.ts'
 
 // Scroll: one turn of the mouse wheel, at the centre of the element, or of the viewport without one. The mouse first
 // moves onto the element through Playwright's own hover, whose wait holds the element visible, still and uncovered, as
@@ -58,7 +60,10 @@ async function turnWheel(session: PageSession, command: { readonly x: number; re
   const delta = wheelDelta({ x: command.x, y: command.y }, view.scale, unitsOf(session))
   // The guard on input takes no wheel, so the wheel goes as it is, once the mouse is on the element.
   const sent = await deliverUnguarded(session, call, undefined, () => call.within(session.page.mouse.wheel(delta.x, delta.y)))
-  return sentFailure(session, call, sent, { action, located: undefined })
+  // Playwright's WebKit refuses the wheel itself on a page laid out as a phone, so that is refused by name; the mouse
+  // that moved onto the element before it went.
+  const refused = !sent.ok && session.engine === 'webkit' ? mobileWheel(playwrightErrorText(sent.error), action, playwrightCapabilities(session.engine), call.inputSent) : undefined
+  return refused ?? sentFailure(session, call, sent, { action, located: undefined })
 }
 
 // How the browser reads a wheel's distance. Only Chromium's builds differ, by their version.

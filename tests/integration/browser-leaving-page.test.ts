@@ -1,12 +1,11 @@
 import type { TestContext } from 'node:test'
-import type { OwnedBrowser, OwnedPage } from '../../src/browser/contract.ts'
+import type { ElementIdentity, OwnedBrowser, OwnedPage } from '../../src/browser/contract.ts'
 import type { CommandResult } from '../../src/protocol/commands.ts'
 import type { FrameRecipe, LocatorRecipe } from '../../src/protocol/locator.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { EDIT_HEADING, RELEASE_PATH, TELL_PATH } from '../../fixtures/task-app/leaving-page.ts'
-import { ChromiumPage } from '../../src/browser/page.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { assertOk, awaitFirstLook, byTestId, click, failureOf, goto, launchGated, openApp, openPage, sharedBrowser, timed, within } from './browser-harness.ts'
 import { drivenByPlaywright } from './engines.ts'
@@ -71,6 +70,17 @@ async function setOffForHeldSave(t: TestContext): Promise<Edit> {
 // Lets go of the saves the server holds, and says how many it held.
 async function releaseSaves(url: string): Promise<unknown> {
   return (await fetch(new URL(RELEASE_PATH, url), { method: 'POST' })).json()
+}
+
+// Retest's own Chromium page and the Playwright driver's page both read elements by key; the case reads the page by
+// what it can do, never by which driver made it.
+function assertKeyed(page: OwnedPage): asserts page is OwnedPage & ElementIdentity {
+  assert.ok('readElements' in page && typeof page.readElements === 'function', 'the page reads elements by key')
+}
+
+// Both drivers' pages hand a dialog over to the test and take its answer.
+function assertHandsDialogs(page: OwnedPage): asserts page is OwnedPage & Required<Pick<OwnedPage, 'armDialog' | 'answerDialog'>> {
+  assert.ok(page.armDialog !== undefined && page.answerDialog !== undefined, 'the page hands its dialogs over')
 }
 
 function look(page: OwnedPage, timeoutMs: number = defaultTimeouts.assertion): Promise<CommandResult> {
@@ -162,7 +172,7 @@ test("a layout look right after the form's click measures the page the server an
 
 test("a keyed read right after the form's click reads the page the server answers", async (t) => {
   const { url, page } = await openEdit(t, browser())
-  assert.ok(page instanceof ChromiumPage)
+  assertKeyed(page)
   assertOk(await click(page, 'save'))
   const reading = await page.readElements([heading], defaultTimeouts.assertion)
   assert.ok(reading.ok, JSON.stringify(reading))
@@ -178,10 +188,14 @@ test("a picture of the heading right after the form's click is looked for on the
 })
 
 test("a host check's read right after the form's click reads nothing, and says the page is opening another document", async (t) => {
-  const { page } = await openEdit(t, browser())
+  const { url, page } = await openEdit(t, browser())
   assertOk(await click(page, 'save'))
   const reading = await page.readPage([{ text: EDIT_HEADING, ignoreCase: false }], defaultTimeouts.assertion)
-  assert.deepEqual([reading.navigating, reading.found], [true, []])
+  // Retest's own driver ends the click once its input went, so the read meets the page on its way. On the Playwright
+  // driver the click's call ends once the browser has the page the server answered, as Chrome holds a call into a
+  // document that has set off for another, so the read may read that page instead. Either way it never reads the form.
+  if (drivenByPlaywright() && !reading.navigating) assert.deepEqual([reading.url, reading.found], [`${url}/leaving/save`, [false]])
+  else assert.deepEqual([reading.navigating, reading.found], [true, []])
 })
 
 // A navigation the browser gives up, and a move within the document, leave the page where it was: the look after
@@ -198,7 +212,7 @@ test('a look after a link to an answer with no content, to a download or within 
 
 test('a look after a click whose page asks before it leaves, which the test dismissed, reads the page that stayed, at once', async (t) => {
   const { url, page } = await openEdit(t, browser())
-  assert.ok(page instanceof ChromiumPage)
+  assertHandsDialogs(page)
   // The page asks before it leaves only once a person has used it, as this click does.
   assertOk(await click(page, 'guard'))
   const arming = page.armDialog(defaultTimeouts.action)
