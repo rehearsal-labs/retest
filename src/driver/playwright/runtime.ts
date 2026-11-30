@@ -85,6 +85,8 @@ export type OpenedPage = {
   readonly unaskedWindows?: UnaskedWindows | undefined
   /** Lane B4: the proxy the page's browser context goes through, when the page was opened with one. */
   readonly proxy?: ProxyOptions | undefined
+  /** Lane D7: the channel the browser was started from, such as `msedge`, when one was named. */
+  readonly channel?: string | undefined
   /** Lane D9: how the page's browser stands with raw access, when it was launched for one raw test alone. */
   readonly raw?: RawState | undefined
 }
@@ -178,7 +180,7 @@ export async function startBrowser(options: PlaywrightLaunch, timeoutMs: number,
     // A channel's program is the one Playwright found and started.
     const executablePath = options.executablePath ?? (options.channel === undefined ? type.executablePath() : child.spawnfile)
     note(`Retest started ${reading.product} ${reading.version} on the Playwright driver, Playwright ${playwrightVersion}, as process ${pid}.`)
-    return new PlaywrightBrowser({ engine: options.engine, server, browser, pid, executablePath, note, opener, folder, ...reading, ...(options.shareable === true ? { shareWith: type } : {}) })
+    return new PlaywrightBrowser({ engine: options.engine, server, browser, pid, executablePath, note, opener, folder, ...reading, ...(options.shareable === true ? { shareWith: type } : {}), channel: options.channel })
   } catch (error) {
     await server.kill().catch(() => undefined)
     await leaveFolder()
@@ -202,6 +204,8 @@ type BrowserParts = BrowserReading & {
   readonly folder: LaunchFolder
   /** Lane D9: the browser was launched for one raw test alone, and shares itself through this type's `connect`. */
   readonly shareWith?: BrowserType
+  /** Lane D7: the channel the browser was started from, when one was named. */
+  readonly channel?: string | undefined
 }
 
 /**
@@ -223,6 +227,7 @@ export class PlaywrightBrowser implements WebRuntime {
   readonly #note: (line: string) => void
   readonly #opener: PageOpener
   readonly #folder: LaunchFolder
+  readonly #channel: string | undefined
   readonly #losses: Listeners<string>
   #lostReason: string | undefined
   #closeRequested = false
@@ -245,6 +250,7 @@ export class PlaywrightBrowser implements WebRuntime {
     this.#note = parts.note
     this.#opener = parts.opener
     this.#folder = parts.folder
+    this.#channel = parts.channel
     this.#losses = new Listeners((error) => this.#note(`A listener of the browser's loss failed: ${errorMessage(error)}`))
     const state: RawState | undefined = parts.shareWith === undefined ? undefined : { shared: false, graceMs: rawDialogGraceMs, note: parts.note }
     this.#raw = state === undefined || parts.shareWith === undefined ? undefined : { state, share: new RawShare({ browser: parts.browser, type: parts.shareWith, engine: parts.engine, state }) }
@@ -308,7 +314,7 @@ export class PlaywrightBrowser implements WebRuntime {
     }
     const { context, page } = opened
     const onListenerError = (error: unknown): void => this.#note(`A listener of a page failed: ${errorMessage(error)}`)
-    return this.#opener.open({ engine: this.#engine, page, context, baseUrl: options.baseUrl, onBrowserLost: (listener) => this.onDisconnect(listener), onListenerError, downloads: options.downloads, note: (line) => this.#note(line), proxy: options.proxy, raw: this.#raw?.state })
+    return this.#opener.open({ engine: this.#engine, page, context, baseUrl: options.baseUrl, onBrowserLost: (listener) => this.onDisconnect(listener), onListenerError, downloads: options.downloads, note: (line) => this.#note(line), proxy: options.proxy, raw: this.#raw?.state, channel: this.#channel })
   }
 
   /**

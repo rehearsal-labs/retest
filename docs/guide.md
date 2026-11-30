@@ -2480,7 +2480,7 @@ A macOS app's window capture is withheld while any session of the run has a stre
 
 On the Playwright driver, the policy keeps capturing a field that masks every character, read by read:
 
-- In Chromium, Firefox and WebKit, an `<input>` whose `type` property is `password` masks. The property reads `text` for a type the browser does not know, so a made-up type never counts. Retest measured each engine on each system it runs on: two values of one length typed into a password input give the same pixels in every picture, whatever style the page gives the field, `-webkit-text-security: none !important` included.
+- In Chromium, Firefox and WebKit, an `<input>` whose `type` property is `password` masks, except on Edge's channels. The property reads `text` for a type the browser does not know, so a made-up type never counts. Retest measured each engine on each system it runs on: two values of one length typed into a password input give the same pixels in every picture, whatever style the page gives the field, `-webkit-text-security: none !important` included.
 - A text input, a textarea, an element edited through `contenteditable`, or any other field shows its text. A style that draws text as dots, such as `-webkit-text-security: disc` or a font of dots, does not count. It draws dots, but the page can take it away at any moment, and no read can tell.
 - A field the driver could not read is treated as showing its text.
 - Each read also counts every change of the field's `type`, and every time the field was put back into its document, since the read before. A read that sees the field show its text, as a "show password" button makes it, or sees such a change, withholds every capture since the read before. The stretch lasts until a read sees the field masking, empty or out of its document again.
@@ -2493,6 +2493,7 @@ Retest's own drivers report no field, so the policy withholds every browser secr
 
 - A secret the app shows on its own: echoed on the next page, in a message, or copied into another element, such as a text field a "show password" button puts in the password field's place. Retest reads the field the keys went into, and no other.
 - A field the app puts back into a document of another frame, or fills again with the secret after it was read empty.
+- A browser's own button that shows a password field's text without changing its type. Edge draws one, which a click or Alt+F8 presses; Retest counts a password field on Edge's channels as one that shows its text, so it keeps no picture of it while it holds the secret. Other browsers' buttons were not measured.
 - Text the app showed before Retest was told it is a secret, such as a one-time code a function source returns after the page already showed it.
 - Frames already sent live to a viewer before a native field was read as unmasked.
 
