@@ -98,12 +98,16 @@ function itemsOf(value: unknown): readonly unknown[] | undefined {
 /** Passes when a string holds the text `expected`, or an array, a set or another iterable holds `expected` as one of its items. */
 export function containCheck(expected: unknown): ValueCheck {
   const written = formatValue(expected)
-  const holds = (actual: unknown): boolean => (typeof actual === 'string' ? actual.includes(String(expected)) : (itemsOf(actual) ?? []).includes(expected))
   return {
     matcher: 'toContain',
     expected: written,
     comparison: containment,
-    mismatch: (actual) => (holds(actual) ? undefined : notIn(actual, written)),
+    mismatch: (actual) => {
+      if (typeof actual === 'string' && typeof expected === 'string') return actual.includes(expected) ? undefined : notIn(actual, written)
+      const items = typeof actual === 'string' ? undefined : itemsOf(actual)
+      if (items !== undefined) return items.includes(expected) ? undefined : notIn(actual, written)
+      return `Expected ${typeof expected === 'string' ? 'a string, an array or another iterable' : 'an array or another iterable'} to look in, received ${shown(actual)}.`
+    },
     met: (actual) => `Expected ${shown(actual)} not to contain ${shorten(written)}.`,
     refusal: (actual) => {
       if (typeof actual === 'string') return typeof expected === 'string' ? undefined : `toContain() on a string takes the text to look for, received ${shorten(written)}.`

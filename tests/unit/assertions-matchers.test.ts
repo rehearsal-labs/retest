@@ -182,8 +182,9 @@ describe('value checks', () => {
     assert.equal(containCheck('Check').mismatch('Release checklist'), `Expected 'Release checklist' to contain 'Check'.`)
     assert.equal(containCheck(Number.NaN).mismatch([1, Number.NaN]), undefined)
     assert.equal(containCheck({ a: 1 }).mismatch([{ a: 1 }]), 'Expected [ { a: 1 } ] to contain { a: 1 }.', 'an item is found by identity, not deeply')
-    assert.equal(containCheck('a').mismatch(3), 'Expected a string or an array to look in, received 3.')
-    assert.equal(containCheck(3).mismatch('3'), 'Expected an array to look in, received \'3\'.')
+    assert.equal(containCheck('a').mismatch(3), 'Expected a string, an array or another iterable to look in, received 3.')
+    assert.equal(containCheck(3).mismatch('3'), 'Expected an array or another iterable to look in, received \'3\'.')
+    assert.equal(containCheck('smoke').mismatch(new Set(['smoke'])), undefined, 'a set is looked in by member')
   })
 
   test('toMatch searches anywhere, keeps the pattern flags and leaves its lastIndex alone', () => {

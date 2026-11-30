@@ -76,7 +76,7 @@ describe('locator checks and their negations', () => {
     assert.equal(locatorCheck({ matcher: 'toHaveText', pattern: { pattern: '^Saved \\d tasks$', flags: '' } }).passes(saved), false, 'the pattern reads the text as the page has it (C-045)')
     assert.equal(locatorCheck({ matcher: 'toHaveText', pattern: { pattern: '^\\s*Saved\\s+\\d tasks\\s*$', flags: '' } }).passes(saved), true)
     assert.equal(locatorCheck({ matcher: 'toHaveText', pattern: { pattern: '^saved', flags: '' } }).passes(saved), false)
-    assert.equal(locatorCheck({ matcher: 'toHaveText', pattern: { pattern: '^saved', flags: 'i' } }).passes(saved), true)
+    assert.equal(locatorCheck({ matcher: 'toHaveText', pattern: { pattern: '^\\s*saved', flags: 'i' } }).passes(saved), true)
     const contains = check({ matcher: 'toContainText', text: 'Saved 3' })
     assert.deepEqual([contains.plain.passes(saved), contains.negated.passes(saved), contains.negated.passes(none)], [true, false, false])
     assert.equal(locatorCheck({ matcher: 'toContainText', text: 'saved' }).passes(saved), false, 'case counts')

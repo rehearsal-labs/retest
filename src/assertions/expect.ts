@@ -457,12 +457,22 @@ export interface ValueMatchers<Actual, Result> {
   readonly toMatch: [Actual] extends [string] ? (pattern: RegExp | string) => Result : RetestTypeError<'toMatch is for strings.'>
 }
 
-/** A function `toThrow` may call: one that returns a promise is refused, since it ends later (R2). */
-type Thrower<Actual> = [Actual] extends [(...args: never[]) => PromiseLike<unknown>]
-  ? RetestTypeError<'toThrow calls the function at once, and this one returns a promise. Await the call inside a try block instead.'>
-  : [Actual] extends [(...args: never[]) => unknown]
-    ? (expected?: string | RegExp | Error | (abstract new (...args: never[]) => unknown)) => void
-    : RetestTypeError<'toThrow calls a function. Pass the function itself, such as () => parse(text).'>
+/** `toThrow` as it is called: with nothing, part of the message, a `RegExp`, an error or an error class. */
+type ThrowCall = (expected?: string | RegExp | Error | (abstract new (...args: never[]) => unknown)) => void
+
+/**
+ * A function `toThrow` may call: one that returns a promise is refused, since it ends later (R2). One that only throws
+ * returns never, and one typed any may return anything; both are taken.
+ */
+type Thrower<Actual> = [Actual] extends [(...args: never[]) => infer Returned]
+  ? IsAny<Returned> extends true
+    ? ThrowCall
+    : [Returned] extends [never]
+      ? ThrowCall
+      : [Returned] extends [PromiseLike<unknown>]
+        ? RetestTypeError<'toThrow calls the function at once, and this one returns a promise. Await the call inside a try block instead.'>
+        : ThrowCall
+  : RetestTypeError<'toThrow calls a function. Pass the function itself, such as () => parse(text).'>
 
 /** A matcher that compares numbers, refused on anything else. */
 type NumberMatcher<Actual, Name extends string> = [Actual] extends [number | bigint] ? (bound: number | bigint) => void : RetestTypeError<`${Name} compares numbers.`>
@@ -813,35 +823,43 @@ class LocatorExpectation {
     throw misuse(`toHaveId() takes the id as a string or a RegExp, received ${formatValue(id)}.`, this.#scope.run)
   }
 
-  toContainClass(): never {
+  // It takes Playwright's arguments, so the Playwright dialect hands them on and the refusal reads the same.
+  toContainClass(_expected?: unknown, _options?: unknown): never {
     throw notInRetest('toContainClass', misplaced.toContainClass, this.#scope)
   }
 
-  toHaveJSProperty(): never {
+  // It takes Playwright's arguments, so the Playwright dialect hands them on and the refusal reads the same.
+  toHaveJSProperty(_name?: unknown, _value?: unknown, _options?: unknown): never {
     throw notInRetest('toHaveJSProperty', misplaced.toHaveJSProperty, this.#scope)
   }
 
-  toHaveRole(): never {
+  // It takes Playwright's arguments, so the Playwright dialect hands them on and the refusal reads the same.
+  toHaveRole(_role?: unknown, _options?: unknown): never {
     throw notInRetest('toHaveRole', misplaced.toHaveRole, this.#scope)
   }
 
-  toHaveAccessibleName(): never {
+  // It takes Playwright's arguments, so the Playwright dialect hands them on and the refusal reads the same.
+  toHaveAccessibleName(_name?: unknown, _options?: unknown): never {
     throw notInRetest('toHaveAccessibleName', misplaced.toHaveAccessibleName, this.#scope)
   }
 
-  toHaveAccessibleDescription(): never {
+  // It takes Playwright's arguments, so the Playwright dialect hands them on and the refusal reads the same.
+  toHaveAccessibleDescription(_description?: unknown, _options?: unknown): never {
     throw notInRetest('toHaveAccessibleDescription', misplaced.toHaveAccessibleDescription, this.#scope)
   }
 
-  toHaveAccessibleErrorMessage(): never {
+  // It takes Playwright's arguments, so the Playwright dialect hands them on and the refusal reads the same.
+  toHaveAccessibleErrorMessage(_message?: unknown, _options?: unknown): never {
     throw notInRetest('toHaveAccessibleErrorMessage', misplaced.toHaveAccessibleErrorMessage, this.#scope)
   }
 
-  toHaveValues(): never {
+  // It takes Playwright's arguments, so the Playwright dialect hands them on and the refusal reads the same.
+  toHaveValues(_values?: unknown, _options?: unknown): never {
     throw notInRetest('toHaveValues', misplaced.toHaveValues, this.#scope)
   }
 
-  toMatchAriaSnapshot(): never {
+  // It takes Playwright's arguments, so the Playwright dialect hands them on and the refusal reads the same.
+  toMatchAriaSnapshot(_expected?: unknown, _options?: unknown): never {
     throw notInRetest('toMatchAriaSnapshot', misplaced.toMatchAriaSnapshot, this.#scope)
   }
 

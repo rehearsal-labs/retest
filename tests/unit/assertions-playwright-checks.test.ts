@@ -249,7 +249,10 @@ describe('C-050: the value matchers Playwright Test has', () => {
   test('each passes on what it names, negated too, and is written as the test wrote it', async () => {
     const { runPage, events } = inProcessRun(file, () => undefined)
     class Task {
-      constructor(readonly title: string) {}
+      readonly title: string
+      constructor(title: string) {
+        this.title = title
+      }
     }
     const verdict = await runPage(() => {
       expect(new Task('a')).toStrictEqual(new Task('a'))

@@ -868,7 +868,7 @@ export function textsCheck(expected: readonly ExpectedText[], negated = false, i
       const item = observation.items[index]
       const wanted = expected[index]
       const shown = wanted === undefined ? '""' : typeof wanted === 'string' ? quoteText(wanted) : `to match ${describeTextMatch(wanted)}`
-      return `Match ${index + 1} of ${locator} has text ${quoteText(item?.text ?? '')}, expected ${shown}. Compared ${comparison}.`
+      return `Match ${index + 1} of ${locator} has text ${quoteText(item?.text ?? '')}, expected ${shown}. Compared ${textComparison}${caseNote(ignoreCase, false)}.`
     },
   }
 }

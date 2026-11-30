@@ -57,7 +57,7 @@ test('matchers this release added, their negations and their own timeout', async
   await expect(page.getByRole('status')).toContainText(['saved'])
   await expect(page).toHaveURL(3) // type-error TS2769 No overload matches this call.
   await expect(page).toHaveText('Tasks') // type-error TS2339 Property 'toHaveText' does not exist on type 'PageAssertions'
-  await expect(agree).toHaveURL('/tasks') // type-error TS2339 Property 'toHaveURL' does not exist on type 'LocatorAssertions'
+  await expect(agree).toHaveURL('/tasks') // type-error TS2551 Property 'toHaveURL' does not exist on type 'LocatorAssertions'
   expect(3).not.toBe(4)
   await expect(3).toBeChecked() // type-error TS2349 RetestTypeError<"toBeChecked is for locators. Use toBe on a value.">
   await expect('Tasks').toHaveTitle('Tasks') // type-error TS2349 RetestTypeError<"toHaveTitle is for a page. Use toBe on a value.">
@@ -110,7 +110,7 @@ test("the options and the matchers of Playwright's checks", async ({ page }) => 
   await expect(field).toHaveText('x', { useInnerText: true }) // type-error TS2322 useInnerText is not in Retest. Raw Playwright access has it.
   await expect(field).toBeChecked({ indeterminate: true }) // type-error TS2322 toBeChecked({ indeterminate }) is not in Retest.
   await expect(field).toHaveCSS('color', 'red', { pseudo: 'before' }) // type-error TS2322 toHaveCSS(…, { pseudo }) is not in Retest.
-  await expect(field).toBeVisible({ visible: 'no' }) // type-error TS2322 Type 'string' is not assignable to type 'boolean'
+  await expect(field).toBeVisible({ visible: 'no' }) // type-error TS2322 Type 'string' is not assignable to type 'boolean
   await expect(field).toHaveRole('heading') // type-error TS2349 toHaveRole is not in Retest. Find the element by its role with getByRole().
   await expect(page).toHaveURL((url: URL) => url.pathname === '/tasks') // type-error TS2769 No overload matches this call.
   await expect(page).toHaveURL(new URLPattern({ pathname: '/tasks' }), { ignoreCase: true }) // type-error TS2769 No overload matches this call.
