@@ -60,12 +60,15 @@ type Looked = { attempts: number; timeoutMs: number }
 
 /**
  * How one kind of check looks and decides: the look it sends, what it reads from the answer, when it may stop looking,
- * whether what it saw passes, what its assertion says, and why it failed. `delays` spaces its looks, as a picture's are.
+ * whether what it saw passes, what its assertion says, and why it failed. `ambiguous` says a look found several
+ * elements where the check needs one, which no later look is waited for (C-043). `delays` spaces its looks, as a
+ * picture's are.
  */
 type Plan<Observed> = {
   command(after: ObserveAfter | undefined, previous: string | undefined): LookCommand
   read(result: Extract<CommandResult, { ok: true }>): Observed | undefined
   settled(observed: Observed): boolean
+  ambiguous(observed: Observed): boolean
   passes(observed: Observed): boolean
   described(last: Observed | undefined): Described
   unmet(last: Observed | undefined, looked: Looked): Failure
@@ -73,8 +76,10 @@ type Plan<Observed> = {
 }
 
 /**
- * Looks at an app's page until the check passes or its time runs out, then decides. It only ever reads the page: it
- * never repeats the action before it, so a check made just after an action waits for the app's answer to it. The
+ * Looks at an app's page until the check passes or its time runs out, then decides. A check that needs exactly one
+ * element and finds several fails `ambiguous` at once, as Playwright's do: it is not looked at again. It only ever
+ * reads the page: it never repeats the action before it, so a check made just after an action waits for the app's
+ * answer to it. The
  * assertion names the look its verdict rested on, its last, by the id and the session that look was served with, and
  * carries the check whole, so the runner can judge that look again.
  *
@@ -118,7 +123,7 @@ async function runPlan<Observed>(plan: Plan<Observed>, request: CheckRequest, { 
       if ('observationId' in result) previous = result.observationId
       return lookOf(observed, result)
     },
-    passes: (observed) => plan.settled(observed),
+    passes: (observed) => plan.settled(observed) || plan.ambiguous(observed),
     ...(plan.delays === undefined ? {} : { delays: plan.delays }),
   })
   const { stopped, attempts } = looked
@@ -150,6 +155,7 @@ function locatorPlan(record: LocatorCheckRecord, recipe: LocatorRecipe): Plan<Ob
     command: (after) => ({ kind: 'observe', locator: recipe, ...(after === undefined ? {} : { after }), check: true }),
     read: (result) => (result.kind === 'observe' ? result.observation : undefined),
     settled: check.passes,
+    ambiguous: (observation) => check.single && observation.count > 1,
     passes: check.passes,
     described: (last) => ({
       matcher: check.matcher,
@@ -172,7 +178,8 @@ function locatorPlan(record: LocatorCheckRecord, recipe: LocatorRecipe): Plan<Ob
         const step = last?.emptyStep === undefined ? undefined : describeEmptyStep(recipe, last.emptyStep)
         return { ...failure('not_found', `${named} matched no element.${step === undefined ? '' : ` ${step}`} ${looked}`), details }
       }
-      if (check.single && last.count > 1) return { ...failure('ambiguous', `${named} matched ${last.count} elements, and ${check.matcher} needs exactly one. ${looked}`), details }
+      // Several matches end the check on the look that found them, so how long it looked says nothing.
+      if (check.single && last.count > 1) return { ...failure('ambiguous', `${named} matched ${last.count} elements, and ${check.matcher} needs exactly one.`), details }
       return { ...failure('check_failed', `${check.mismatch(last, named)} ${looked}`), details }
     },
   }
@@ -188,6 +195,7 @@ function pagePlan(record: PageCheckRecord): Plan<PageLook> {
       return result.baseUrl === undefined ? result.observation : { ...result.observation, baseUrl: result.baseUrl }
     },
     settled: check.passes,
+    ambiguous: () => false,
     passes: check.passes,
     described: (last) => ({ matcher: check.matcher, expected: truncateText(check.expected), actual: last === undefined ? null : nullableText(check.actual(last)), comparison: check.comparison }),
     unmet: (last, { attempts, timeoutMs }) => {
@@ -206,6 +214,7 @@ function layoutPlan(record: LayoutCheckRecord, recipe: LocatorRecipe | undefined
     command: (after) => ({ kind: 'observeLayout', ...request, ...(after === undefined ? {} : { after }), check: true }),
     read: (result) => (result.kind === 'observeLayout' ? result.observation : undefined),
     settled: check.passes,
+    ambiguous: (look) => look.targets.some((target) => target.count > 1),
     passes: check.passes,
     described: (last) => ({
       matcher: check.matcher,
@@ -219,7 +228,7 @@ function layoutPlan(record: LayoutCheckRecord, recipe: LocatorRecipe | undefined
       if (last === undefined) return noLook(timeoutMs)
       const details = { expected: truncateText(check.expected), received: nullableText(check.actual(last)), attempts, timeoutMs, comparison: check.comparison }
       const reason = check.unmet(last, recipe)
-      return { ...failure(reason.class, `${reason.message} ${lookedFor(attempts, timeoutMs)}`), details }
+      return { ...failure(reason.class, reason.class === 'ambiguous' ? reason.message : `${reason.message} ${lookedFor(attempts, timeoutMs)}`), details }
     },
   }
 }
@@ -233,6 +242,7 @@ function screenshotPlan(record: ScreenshotCheckRecord, recipe: LocatorRecipe | u
     command: (_after, previous) => ({ kind: 'observeScreenshot', ...request, ...(previous === undefined ? {} : { previous }), check: true }),
     read: (result) => (result.kind === 'observeScreenshot' ? result.observation : undefined),
     settled: check.done,
+    ambiguous: (look) => (look.target?.count ?? 0) > 1,
     passes: check.passes,
     described: (last) => ({
       matcher: check.matcher,
@@ -245,8 +255,9 @@ function screenshotPlan(record: ScreenshotCheckRecord, recipe: LocatorRecipe | u
       if (last === undefined) return noLook(timeoutMs)
       const details = { expected: truncateText(check.expected), received: nullableText(check.actual(last)), attempts, timeoutMs, comparison: check.comparison }
       const reason = check.unmet(last, recipe)
-      // A picture or a baseline that cannot be read says all there is, as the runner's own judgement says it.
-      const message = reason.class === 'setup_failed' ? reason.message : `${reason.message} ${lookedFor(attempts, timeoutMs)}`
+      // A picture or a baseline that cannot be read says all there is, as the runner's own judgement says it, and so do
+      // several matches, which end the check on the look that found them.
+      const message = reason.class === 'setup_failed' || reason.class === 'ambiguous' ? reason.message : `${reason.message} ${lookedFor(attempts, timeoutMs)}`
       return { ...failure(reason.class, message), details }
     },
     delays: pictureWaits,

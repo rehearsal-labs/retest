@@ -70,7 +70,10 @@ export type ScreenshotOptions = {
   readonly timeout?: number | undefined
 }
 
-/** A locator's matchers, as they are and after `.not`. Each looks at the page again until it passes or time runs out. */
+/**
+ * A locator's matchers, as they are and after `.not`. Each looks at the page again until it passes or time runs out. A
+ * matcher about one element fails at once as ambiguous when several match.
+ */
 export interface LocatorMatchers {
   /**
    * Waits until exactly one element matches and it is visible. Negated, it passes once that one element is hidden,
@@ -80,7 +83,8 @@ export interface LocatorMatchers {
    */
   toBeVisible(options?: AssertionOptions): Promise<void>
   /**
-   * Waits until no element matches, or none that matches is visible. Negated, it passes once a match is visible.
+   * Waits until no element matches, or the one that matches is hidden. Several matches fail at once as ambiguous.
+   * Negated, it passes once the one match is visible.
    *
    * @example await expect(page.getByRole('dialog')).toBeHidden()
    */

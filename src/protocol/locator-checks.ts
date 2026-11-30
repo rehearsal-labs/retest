@@ -416,22 +416,18 @@ export function visibleCheck(): LocatorCheck {
   return single(visibleRule, false)
 }
 
-/** Passes when nothing matches, or nothing that matches is visible. More matches than Retest reads cannot pass. */
+/**
+ * Passes when nothing matches, or the one element that matches is hidden. Several matches fail `ambiguous`, as every
+ * check about one element does, whether or not any of them is visible (C-044).
+ */
 export function hiddenCheck(): LocatorCheck {
   return {
     matcher: 'toBeHidden',
     expected: 'hidden',
-    single: false,
-    passes: (observation) => observation.count === 0 || (!observation.itemsTruncated && visibleCount(observation) === 0),
+    single: true,
+    passes: (observation) => observation.count === 0 || (observation.count === 1 && observation.visible === false),
     actual: hiddenActual,
-    mismatch: (observation, locator) => {
-      if (observation.itemsTruncated) {
-        return `${locator} matched ${observation.count} elements. Retest reads the first ${observedItemLimit}, so it cannot tell that all are hidden.`
-      }
-      if (observation.count === 1) return `${locator} is visible.`
-      const visible = visibleCount(observation)
-      return `${locator} matched ${observation.count} elements, and ${visible} of them ${visible === 1 ? 'is' : 'are'} visible.`
-    },
+    mismatch: (_observation, locator) => `${locator} is visible.`,
   }
 }
 

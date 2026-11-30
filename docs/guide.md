@@ -1181,7 +1181,7 @@ On Firefox and WebKit, `dragTo` fails `unsupported`, naming the engine. An agent
 Locator matchers look again until they pass or the assertion budget runs out. They never repeat an action. Await them. Retest's own process makes each check: the test file's process sends the matcher and its time, and Retest's process looks, judges each look, looks again and writes the result. The page tells Retest when its document changes, so a look follows a change as soon as 50 ms have passed since the previous look; without a change, looks come 50, 100 and 250 ms apart, then every 500 ms.
 
 - `toBeVisible()`: exactly one match, and it is visible.
-- `toBeHidden()`: nothing matches, or nothing that matches is visible.
+- `toBeHidden()`: nothing matches, or the one match is hidden. Several matches fail `ambiguous`, hidden or not.
 - `toBeChecked()`: exactly one match, a checkbox, a radio button or an element with a checkable role, and it is checked, as `check()` reads it. `aria-checked="mixed"` is not checked.
 - `toBeEnabled()` and `toBeDisabled()`: exactly one match, and it is enabled, or disabled. Disabled is a native control that is disabled, on its own or in a disabled `<fieldset>`, or an element whose nearest `aria-disabled`, on itself or an ancestor, is `true`. Actions check only the native disabled state, so a click still goes to an element that `aria-disabled` alone marks.
 - `toHaveText(text)`: exactly one match, whose whole text equals `text`, or matches a `RegExp` anywhere.
@@ -1190,7 +1190,9 @@ Locator matchers look again until they pass or the assertion budget runs out. Th
 - `toHaveCount(n)`: exactly `n` matches, visible or not.
 - `toHaveValue(value)`: exactly one field matches, and its whole value is exactly `value`, or matches a `RegExp` anywhere.
 
-`toHaveText` and `toContainText` trim both ends and read each run of spaces or line breaks as one space, and a `RegExp` reads the text the same way. Nothing else is loosened, and `toHaveValue` loosens nothing. An observation lists at most 100 matches, so `toHaveText([...])` and `toBeHidden()` cannot pass when more match.
+`toHaveText` and `toContainText` trim both ends and read each run of spaces or line breaks as one space, and a `RegExp` reads the text the same way. Nothing else is loosened, and `toHaveValue` loosens nothing. An observation lists at most 100 matches, so `toHaveText([...])` cannot pass when more match.
+
+A matcher about one element fails `ambiguous` on the first look that finds several, as Playwright's do, and is not looked at again: every matcher above but `toHaveCount` and `toHaveText([...])`, each after `.not` too, the layout matchers and `toHaveScreenshot` of an element. Its failure says how many matched. Retest 0.5.2 kept looking until the time ran out.
 
 The page has two matchers of its own, which look again in the same way:
 

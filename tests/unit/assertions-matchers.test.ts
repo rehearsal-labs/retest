@@ -1,4 +1,5 @@
 import type { ObservedItem } from '../../src/protocol/commands.ts'
+import type { AppPage } from '../../src/api/app-page.ts'
 import type { Responder } from '../support/api/in-process-run.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -26,27 +27,18 @@ function matching(items: readonly ObservedItem[], value: string | null = null): 
 }
 
 describe('locator checks', () => {
-  test('toBeHidden passes when nothing matches or nothing that matches is visible', () => {
+  test('toBeHidden passes when nothing matches or the one match is hidden, and several matches are ambiguous (C-044)', () => {
     const check = hiddenCheck()
+    assert.equal(check.single, true)
     assert.equal(check.passes(observationOf([])), true)
     assert.equal(check.passes(observationOf(hidden('a'))), true)
-    assert.equal(check.passes(observationOf(hidden('a', 'b', 'c'))), true)
+    assert.equal(check.passes(observationOf(hidden('a', 'b', 'c'))), false, 'several hidden matches are not a pass')
     assert.equal(check.passes(observationOf(shown('a'))), false)
-    assert.equal(check.passes(observationOf([...hidden('a', 'b'), ...shown('c')])), false)
+    assert.equal(check.passes(observationOf(many(observedItemLimit + 1, false))), false)
     assert.equal(check.actual(observationOf([])), 'no element')
     assert.equal(check.actual(observationOf(hidden('a'))), 'hidden')
     assert.equal(check.actual(observationOf([...hidden('a'), ...shown('b', 'c')])), '2 of 3 visible')
     assert.equal(check.mismatch(observationOf(shown('a')), locator), `${locator} is visible.`)
-    assert.equal(check.mismatch(observationOf([...hidden('a', 'b'), ...shown('c')]), locator), `${locator} matched 3 elements, and 1 of them is visible.`)
-  })
-
-  test('toBeHidden cannot pass on more matches than Retest reads, since it cannot see the rest', () => {
-    const check = hiddenCheck()
-    const past = observationOf(many(observedItemLimit + 1, false))
-    assert.equal(past.itemsTruncated, true)
-    assert.equal(check.passes(past), false)
-    assert.equal(check.mismatch(past, locator), `${locator} matched 101 elements. Retest reads the first 100, so it cannot tell that all are hidden.`)
-    assert.equal(check.passes(observationOf(many(observedItemLimit, false))), true)
   })
 
   test('toHaveText with a list compares every match in order, hidden ones included', () => {
@@ -93,7 +85,7 @@ describe('locator matchers in a test', () => {
   test('each passes, reports its matcher and app, and counts once', async () => {
     const { runPage, events, commands } = inProcessRun(file, matching(hidden('One', 'Two'), null), { apps: ['web'] })
     const verdict = await runPage(async ({ page }) => {
-      await expect(page.getByRole('listitem')).toBeHidden()
+      await expect(page.getByRole('listitem')).not.toHaveCount(3)
       await expect(page.getByRole('listitem')).toHaveText(['One', 'Two'])
       await expect(page.getByRole('listitem')).toHaveCount(2)
     })
@@ -102,7 +94,7 @@ describe('locator matchers in a test', () => {
     assert.deepEqual(commands.map((command) => command.kind), ['observe', 'observe', 'observe'])
     const passed = events().flatMap((event) => (event.type === 'assertion.passed' ? [[event.matcher, event.session, event.expected?.text]] : []))
     assert.deepEqual(passed, [
-      ['toBeHidden', 'web', 'hidden'],
+      ['not.toHaveCount', 'web', '3'],
       ['toHaveText', 'web', '["One","Two"]'],
       ['toHaveCount', 'web', '2'],
     ])
@@ -123,11 +115,28 @@ describe('locator matchers in a test', () => {
       expect(page.getByLabel('Title')).toHaveValue('x'),
     )
     assert.equal(two.failure?.class, 'ambiguous')
-    assert.match(two.failure?.message ?? '', /matched 2 elements, and toHaveValue needs exactly one/)
+    assert.equal(two.failure?.message, "getByLabel('Title') matched 2 elements, and toHaveValue needs exactly one.")
     const draft = await inProcessRun(file, matching(shown('a'), 'Draft'), { timeouts: { assertion: 60 } }).runPage(({ page }) =>
       expect(page.getByLabel('Title')).toHaveValue('Release checklist'),
     )
     assert.equal(draft.failure?.class, 'check_failed')
+  })
+
+  test('a check that needs one element fails ambiguous on the first look that finds several, and looks no more (C-043)', async () => {
+    const checks: [string, (page: AppPage) => Promise<void>][] = [
+      ['toBeVisible', (page) => expect(page.getByRole('listitem')).toBeVisible()],
+      ['not.toBeVisible', (page) => expect(page.getByRole('listitem')).not.toBeVisible()],
+      ['toBeHidden', (page) => expect(page.getByRole('listitem')).toBeHidden()],
+      ['toHaveText', (page) => expect(page.getByRole('listitem')).toHaveText('a')],
+      ['not.toBeEnabled', (page) => expect(page.getByRole('listitem')).not.toBeEnabled()],
+    ]
+    for (const [name, body] of checks) {
+      const { runPage, commands } = inProcessRun(file, matching(hidden('a', 'b')), { timeouts: { assertion: 5000 } })
+      const verdict = await runPage(({ page }) => body(page))
+      assert.equal(verdict.failure?.class, 'ambiguous', name)
+      assert.equal(verdict.failure?.message, `${locator} matched 2 elements, and ${name} needs exactly one.`, name)
+      assert.equal(commands.filter((command) => command.kind === 'observe').length, 1, `${name} looked once`)
+    }
   })
 
   const misuses: [string, string, unknown, string][] = [
