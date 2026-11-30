@@ -16,9 +16,12 @@ import type { OptionChoiceRecord } from '../../src/protocol/option-choices.ts'
 import type { NavigationCause, PageFacts } from '../../src/protocol/page-facts.ts'
 import type { StorageState, StoredCookie } from '../../src/protocol/storage-state.ts'
 import type { LaunchBrowser } from '../../src/runner/run.ts'
+import type { DriverDeclaration } from '../../src/driver/capabilities.ts'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { BrowserError } from '../../src/browser/browser-error.ts'
+import { retestChromiumCapabilities } from '../../src/browser/capabilities.ts'
 import { LaunchError } from '../../src/browser/contract.ts'
+import { declareDriver } from '../../src/driver/capabilities.ts'
 import { describeCommand } from '../../src/protocol/commands.ts'
 import { failureSchema } from '../../src/protocol/failures.ts'
 import { pageTextHolds } from '../../src/protocol/host-check.ts'
@@ -35,6 +38,10 @@ export type DisconnectStage = 'after_input' | 'before_input' | 'no_answer'
 
 /** Faults and timings for the fake browser. Every switch is off by default. */
 export type FakeOptions = {
+  /** What the fake's pages declare; absent, what Retest's own Chromium driver declares. */
+  capabilities?: DriverDeclaration
+  /** The answer a page gives a command in place of its own, when this gives one, as a driver at fault might. */
+  answer?: (command: BrowserCommand) => CommandResult | undefined
   /** How long the task app takes to show a saved task. */
   saveDelayMs?: number
   /** Commands of this kind never answer before their timeout, unless they are stopped. */
@@ -129,6 +136,7 @@ const sessionCookie = 'session'
  */
 export class FakePage implements OwnedPage {
   readonly #browser: FakeBrowser
+  readonly capabilities: DriverDeclaration
   /** The options the runner opened the page with. */
   readonly options: NewPageOptions
   readonly #navigation = new Set<(navigation: PageNavigation) => void>()
@@ -178,6 +186,7 @@ export class FakePage implements OwnedPage {
   readonly #changeWaiters = new Set<() => void>()
 
   constructor(browser: FakeBrowser, options: NewPageOptions) {
+    this.capabilities = fakeCapabilities(browser.options)
     this.#browser = browser
     this.options = options
     this.cookies = options.storageState?.cookies.map((cookie) => ({ ...cookie })) ?? []
@@ -205,7 +214,7 @@ export class FakePage implements OwnedPage {
     this.#browser.commands.push(command)
     this.commandTokens.push(commandToken)
     options.onCommand?.(command)
-    const result = await this.#run(command, timeoutMs, signal, commandToken)
+    const result = options.answer?.(command) ?? (await this.#run(command, timeoutMs, signal, commandToken))
     if (result.ok && command.kind !== 'observe') this.changed()
     await options.holdAnswer?.(command)
     return result
@@ -590,10 +599,19 @@ function matchesChoice(each: FakeOption, choice: OptionChoiceRecord): boolean {
   return 'label' in choice ? each.label === choice.label : each.value === choice.value
 }
 
+/**
+ * What a fake browser and its pages declare: what the options name, or what Retest's own Chromium driver declares,
+ * as the fake browser.
+ */
+export function fakeCapabilities(options: FakeOptions): DriverDeclaration {
+  return options.capabilities ?? declareDriver({ driver: 'retest', drives: 'chromium', who: 'The fake browser' }, [...retestChromiumCapabilities.capabilities])
+}
+
 // Above any process id an operating system hands out, so nothing can mistake a fake for a real process.
 const firstFakePid = 2 ** 31 - 1
 
 export class FakeBrowser implements OwnedBrowser {
+  readonly capabilities: DriverDeclaration
   readonly product = 'FakeChromium'
   readonly version: string
   readonly userAgent: string
@@ -613,6 +631,7 @@ export class FakeBrowser implements OwnedBrowser {
 
   constructor(options: FakeOptions, launchOptions: LaunchOptions, pid: number = firstFakePid) {
     this.options = options
+    this.capabilities = fakeCapabilities(options)
     this.launchOptions = launchOptions
     this.executablePath = launchOptions.executablePath
     this.pid = pid

@@ -249,14 +249,6 @@ function ignore(): void {
   // The page closed or cancelled the request; nothing waits for it.
 }
 
-/**
- * The refusal an engine without mocked responses gives `page.route()` and `page.unroute()`, naming it. Nothing changes.
- *
- * @example routesRefused('on Firefox').message // 'page.route() is not available on Firefox yet. Retest answers requests on Chrome, Chromium and Edge.'
- */
-export function routesRefused(where: string): Failure {
-  return { class: 'unsupported', message: `page.route() is not available ${where} yet. Retest answers requests on Chrome, Chromium and Edge.` }
-}
 
 /**
  * The pattern Chrome is asked to hold for a route: for a glob, any run of stars becomes Chrome's own wildcard, which

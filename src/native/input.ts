@@ -17,6 +17,8 @@ import { locatorSubject, waitUntilActionable, waitUntilAppReady } from './action
 import { keyboardOf } from './keyboard.ts'
 import { describeElement, fieldTypes, platformName } from './locators.ts'
 import { inputDispatch } from './webdriver-client.ts'
+import { declares, notSupported } from '../driver/capabilities.ts'
+import { mac2Capabilities, nativeCapabilities, webDriverAgentCapabilities } from './capabilities.ts'
 
 // Native input, sent once through the exact routes: one `/element/:id/click` for an iOS tap or a macOS click, the
 // macOS runner's `/wda/keys` (each item one XCTest key press with its modifier flags) or WebDriverAgent's `/wda/keys`
@@ -114,9 +116,8 @@ export async function performAction(port: NativePort, action: NativeAction, dead
 }
 
 function actionPlatformProblem(action: NativeAction, platform: NativeKind): Failure | undefined {
-  if (action.kind === 'tap' && platform === 'macos') return { class: 'unsupported', message: 'A macOS app has no touch screen. Use click().' }
-  if (action.kind === 'click' && platform === 'ios-simulator') return { class: 'unsupported', message: 'An iOS app takes taps. Use tap().' }
-  if (action.kind === 'swipe' && platform === 'macos') return { class: 'unsupported', message: 'A macOS app takes no swipe in Retest. Scroll it instead.' }
+  // The runner refuses what the driver did not declare before it calls; these answer a caller that did not ask first.
+  if ((action.kind === 'tap' || action.kind === 'click' || action.kind === 'swipe') && !declares(nativeCapabilities(platform, false), action.kind)) return notSupported(nativeCapabilities(platform, false), { capability: action.kind })
   if (action.kind === 'scroll' && (!Number.isFinite(action.x) || !Number.isFinite(action.y) || (action.x === 0 && action.y === 0))) {
     return { class: 'usage', message: `scroll() takes x and y in points, at least one of them not 0, received x ${action.x} and y ${action.y}.` }
   }
@@ -361,7 +362,12 @@ async function focusForPress(port: NativePort, target: ActionTarget, locator: Lo
   if (focus.status !== 'answered') return { ok: false, failure: port.readFailure(focus, `Reading whether ${describeLocator(locator)} holds the keyboard focus`, signal), input: 'not_sent' }
   if (focus.value === true || focus.value === 'true') return { ok: true, input: 'not_sent' }
   if (!fieldTypes.has(target.element.type)) {
-    return { ok: false, failure: { class: 'unsupported', message: `Could not press a key on ${describeLocator(locator)}: it is ${describeElement(target.element, port.platform)} without the keyboard focus, and Retest gives a native element the focus only by clicking a field. Press the key without a locator, or on the field that should take it.` }, input: 'not_sent' }
+    const failure = notSupported(nativeCapabilities(port.platform, false), {
+      capability: 'press',
+      cannot: `press a key on ${describeLocator(locator)}: it is ${describeElement(target.element, port.platform)} without the keyboard focus, and Retest gives a native element the focus only by clicking a field`,
+      instead: 'Press the key without a locator, or on the field that should take it.',
+    })
+    return { ok: false, failure, input: 'not_sent' }
   }
   const clicked = await clickOnce(port, target, port.platform === 'macos' ? 'click' : 'tap', `Focusing ${describeLocator(locator)} to press a key on it`, deadline, signal)
   if (!clicked.ok) return clicked
@@ -380,13 +386,13 @@ function keysFor(key: Key, platform: NativeKind, written: string): PlatformKeys 
   if (platform === 'macos') {
     const flags = key.held.reduce((sum, modifier) => sum | modifierFlags[modifier], key.kind === 'character' && key.shift ? modifierFlags.Shift : 0)
     const name = key.kind === 'named' ? macosNamedKeys[key.name] : key.shift ? key.character.toLowerCase() : key.character
-    if (name === undefined) return { ok: false, failure: { class: 'unsupported', message: `press() cannot send ${quoteText(written)} to a macOS app.` } }
+    if (name === undefined) return { ok: false, failure: notSupported(mac2Capabilities, { capability: 'press', cannot: `send ${quoteText(written)} to a macOS app` }) }
     return { ok: true, platform, keys: [flags === 0 ? name : { key: name, modifierFlags: flags }] }
   }
-  if (key.held.length > 0) return { ok: false, failure: { class: 'unsupported', message: `press() cannot send ${quoteText(written)} to an iOS app: WebDriverAgent's typing route takes text and holds no modifier key.` } }
+  if (key.held.length > 0) return { ok: false, failure: notSupported(webDriverAgentCapabilities, { capability: 'press', cannot: `send ${quoteText(written)} to an iOS app: WebDriverAgent's typing route takes text and holds no modifier key` }) }
   if (key.kind === 'character') return { ok: true, platform, text: key.character }
   const text = iosNamedKeys[key.name]
-  if (text === undefined) return { ok: false, failure: { class: 'unsupported', message: `press() cannot send ${quoteText(written)} to an iOS app: WebDriverAgent's typing route types text, and ${key.name} types none. It takes Enter, Tab, Backspace, Space and single characters.` } }
+  if (text === undefined) return { ok: false, failure: notSupported(webDriverAgentCapabilities, { capability: 'press', cannot: `send ${quoteText(written)} to an iOS app: WebDriverAgent's typing route types text, and ${key.name} types none`, instead: 'Press Enter, Tab, Backspace, Space or a single character.' }) }
   return { ok: true, platform, text }
 }
 

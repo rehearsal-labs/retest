@@ -10,6 +10,7 @@ import type { Guard } from './input-guard.ts'
 import type { InDocument, PageWorld, WorldArgument, WorldArguments } from './isolated-world.ts'
 import type { Deadline } from '../protocol/deadline.ts'
 import type { Failure } from '../protocol/failures.ts'
+import type { DriverIdentity } from '../driver/capabilities.ts'
 import type { EmptyStep, FrameRecipe, LocatorRecipe } from '../protocol/locator.ts'
 import type { Schema } from '../protocol/schema.ts'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -23,6 +24,8 @@ import { letGo } from './input-guard.ts'
 import { IsolatedWorld, isGoneContext, worldName } from './isolated-world.ts'
 import { locatorArguments } from './locate.ts'
 import { changeBinding, changeScript, frameElementFunction, frameHiddenFunction, frameShownFunction, guardScript, pageFactsFunction, placeFunction } from './page-scripts.ts'
+import { retestChromiumCapabilities } from './capabilities.ts'
+import { notSupported } from '../driver/capabilities.ts'
 
 // A frame is found again from the page for every call, by the element of each frame on its path, in the document of
 // the frame before: the browser names the frame that element holds (`DOM.describeNode`), and Retest's world in that
@@ -711,19 +714,16 @@ export function browserCommandLocators(command: BrowserCommand): LocatorRecipe[]
 }
 
 /**
- * The refusal of a command that names a frame, from a driver that does not look inside frames, which names where it
- * runs; undefined for a command that names none. Nothing is sent.
+ * The one error of a driver that does not look inside frames, for a command that names one; undefined for a command
+ * that names none. The runner refuses such a command before it reaches the driver; this answers a caller that did not
+ * ask it first. Nothing is sent.
  *
- * @example framesUnreached([{ by: 'text', text: 'Paid', frame: [{ by: 'css', selector: '#pay' }] }], 'Firefox')?.class // 'unsupported'
+ * @example framesUnreached([{ by: 'text', text: 'Paid', frame: [{ by: 'css', selector: '#pay' }] }], retestFirefoxCapabilities)?.class // 'unsupported'
  */
-export function framesUnreached(locators: readonly LocatorRecipe[], where: string): Failure | undefined {
+export function framesUnreached(locators: readonly LocatorRecipe[], driver: DriverIdentity): Failure | undefined {
   const framed = locators.find(inFrame)
   if (framed === undefined) return undefined
-  return {
-    class: 'unsupported',
-    message: `Retest looks inside frames on Chrome and Chromium only, and not on ${where} yet, so it sent nothing for ${describeLocator(framed)}.`,
-    details: { inputSent: false },
-  }
+  return notSupported(driver, { capability: 'frames', cannot: `reach inside a frame, so it sent nothing for ${describeLocator(framed)}` })
 }
 
 /**
@@ -739,23 +739,11 @@ export function framesApart(locators: readonly LocatorRecipe[], command: string)
 }
 
 /**
- * The refusal of a command Retest does not run inside a frame yet, named by what it does: giving a file input files,
- * or taking a picture of an element. Nothing is sent.
+ * The one error of a command Retest's Chromium driver does not run inside a frame, named by what it does: giving a file
+ * input files, or taking a picture of an element. Nothing is sent.
  *
  * @example notInFrames('set the files of frame(locator(\'#upload\')).getByLabel(\'Report\')').class // 'unsupported'
  */
 export function notInFrames(command: string): Failure {
-  return { class: 'unsupported', message: `Could not ${command}: Retest does this in the page's own document only, not inside a frame yet, so it sent nothing.`, details: { inputSent: false } }
-}
-
-/**
- * The refusal of a command for a native app that names a frame: a native app has none. Undefined for a command that
- * names no frame. Nothing is sent.
- *
- * @example noFramesInApp([{ by: 'text', text: 'Paid', frame: [{ by: 'css', selector: '#pay' }] }])?.class // 'unsupported'
- */
-export function noFramesInApp(locators: readonly LocatorRecipe[]): Failure | undefined {
-  const framed = locators.find(inFrame)
-  if (framed === undefined) return undefined
-  return { class: 'unsupported', message: `A native app has no frames, so Retest sent nothing for ${describeLocator(framed)}. frame() is for a web page.`, details: { inputSent: false } }
+  return notSupported(retestChromiumCapabilities, { capability: 'frames', cannot: `${command} inside a frame, only in the page's own document`, instead: 'Do this in the page itself.' })
 }

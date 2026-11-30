@@ -299,15 +299,6 @@ export function heldByDialog(command: string, type: DialogType, inputSent: boole
   }
 }
 
-/**
- * The refusal of `page.dialog()` on a page of an engine that cannot hand its dialogs to a test yet.
- *
- * @example dialogsUnsupported('Firefox').class // 'unsupported'
- */
-export function dialogsUnsupported(engine: string): Failure {
-  return { class: 'unsupported', message: `Retest hands dialogs to a test on Chrome and Chromium only, and not on ${engine} yet.` }
-}
-
 function lost(reason: string): Failure {
   return { class: 'session_lost', message: `The page went away before a dialog was answered: ${reason}.` }
 }

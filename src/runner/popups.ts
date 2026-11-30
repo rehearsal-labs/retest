@@ -6,13 +6,13 @@ import type { ChildMessage } from '../protocol/messages.ts'
 import type { PopupAnswer } from '../protocol/popups.ts'
 import type { TestHost } from './dialogs.ts'
 import type { AppPage } from './test-pages.ts'
+import { notSupported, undeclared } from '../driver/capabilities.ts'
 import { elapsedMs, monotonicClock, smallestBudget } from '../protocol/deadline.ts'
 import { formatSessionId } from '../protocol/evidence.ts'
 import { errorMessage, failure, withLocation } from '../protocol/failures.ts'
 import { formatLine } from '../protocol/location.ts'
 import { popupAppName } from '../protocol/popups.ts'
 import { eventWaitRefused } from './event-waits.ts'
-import { NativePageAdapter } from './native-pool.ts'
 
 /**
  * Where the pages a test's pages open become sessions of the attempt: `add` names a popup, after the page that opened it,
@@ -122,8 +122,13 @@ export class TestPopups {
     if (refusal !== undefined) return this.#reply(id, { kind: 'failed', failure: withLocation(refusal, location) })
     const page = this.#host.page(app)
     if (page === undefined) return this.#host.violation(`sent a popup request for the app ${JSON.stringify(app)}, which this test does not use`)
-    if (page.armPopup === undefined || this.#registry === undefined) return this.#refuse(id, failure('unsupported', noPopups(app, page), location))
-    if (message.request.kind === 'wait' && message.request.waitForEvent === true && page.waitsForEvents !== true) return this.#refuse(id, withLocation(eventWaitRefused('popup'), location))
+    // A page whose driver did not declare windows is never asked, and one that declared them with no way to hand one over
+    // gives the same error, as does one that cannot wait for a window set up before its action. A run that makes no
+    // popups sessions of the attempt hands none over on any driver.
+    const refused = undeclared(page.capabilities, ['windows'])
+    if (refused !== undefined || page.armPopup === undefined) return this.#refuse(id, withLocation(refused ?? notSupported(page.capabilities, { capability: 'windows' }), location))
+    if (this.#registry === undefined) return this.#refuse(id, failure('unsupported', `This run makes no sessions of the pages ${app} opens, so Retest handed none to the test.`, location))
+    if (message.request.kind === 'wait' && message.request.waitForEvent === true && page.waitsForEvents !== true) return this.#refuse(id, withLocation(eventWaitRefused('popup', page.capabilities), location))
     const stop = new AbortController()
     const waiting: Waiting = { stop, stoppedByTest: false }
     this.#waits.set(id, waiting)
@@ -259,7 +264,4 @@ export class AttemptPopups implements PopupRegistry {
 }
 
 // A native app opens no page of a browser; any other page without popups belongs to an engine that refuses them.
-function noPopups(app: string, page: OwnedPage): string {
-  if (page instanceof NativePageAdapter) return `${app} is a native app, which opens no browser page.`
-  return `The page of ${app} cannot hand a test the pages it opens.`
-}
+

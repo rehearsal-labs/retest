@@ -1,3 +1,4 @@
+import type { DriverDeclaration } from '../../driver/capabilities.ts'
 import type { AppBuild, DispatchedCommand, DispatchedRequest, Gesture, InputDispatch, LaunchSpec } from '../../browser/contract.ts'
 import type { FrameSource } from '../../media/capture.ts'
 import type { Failure } from '../../protocol/failures.ts'
@@ -25,6 +26,7 @@ import { secretPlaceholder } from '../../protocol/secret.ts'
 import { quoteText } from '../../protocol/text.ts'
 import { maxTimeout } from '../../protocol/timeouts.ts'
 import { steadyFrameGapMs, unverifiedSentence } from '../actionability.ts'
+import { nativeCapabilities } from '../capabilities.ts'
 import { observeTree } from '../assertions.ts'
 import { nativeSecretField, secureFieldPixels } from '../input.ts'
 import { coveringKeyboard } from '../keyboard.ts'
@@ -33,6 +35,7 @@ import { redactNativeFailure } from '../output.ts'
 import { pngSize } from '../png.ts'
 import { NativeError, SerialLane } from '../session.ts'
 import { buildTree, readSnapshot } from './tree.ts'
+import { declares, notSupported } from '../../driver/capabilities.ts'
 
 // A native session whose app agent-device drives. Retest keeps everything a test relies on: its locators read the tree
 // agent-device's snapshot gives, its actionability decides when an element is ready, its checks judge what the tree
@@ -100,6 +103,7 @@ const maxPauseMs = 200
 export class AgentDeviceInteraction implements NativeInteraction {
   readonly sessionId: string
   readonly platform: 'ios-simulator' | 'android'
+  readonly capabilities: DriverDeclaration
   readonly #options: AgentDeviceInteractionOptions
   readonly #lane = new SerialLane()
   readonly #cancel = new AbortController()
@@ -122,6 +126,7 @@ export class AgentDeviceInteraction implements NativeInteraction {
     this.#options = options
     this.sessionId = options.sessionId
     this.platform = options.platform
+    this.capabilities = nativeCapabilities(options.platform, true)
   }
 
   get bundleId(): string {
@@ -200,7 +205,7 @@ export class AgentDeviceInteraction implements NativeInteraction {
         case 'tap':
           return this.#tap(command.locator, deadline, combined)
         case 'click':
-          return Promise.resolve(notSent({ class: 'unsupported', message: `${platformName(this.platform)} apps take taps. Use tap().` }))
+          return Promise.resolve(notSent(notSupported(this.capabilities, { capability: 'click' })))
         case 'fill':
           return this.#fill(command.locator, command.value, command.secret, observer, deadline, combined)
         case 'press':
@@ -213,26 +218,26 @@ export class AgentDeviceInteraction implements NativeInteraction {
   }
 
   gesture(gesture: Gesture, timeoutMs: number, signal?: AbortSignal): Promise<DispatchedRequest> {
-    if (gesture.kind === 'swipe') return Promise.resolve(notSent({ class: 'unsupported', message: 'A swipe through agent-device is not built yet, so Retest sent nothing. Use scroll().' }))
+    if (gesture.kind === 'swipe') return Promise.resolve(notSent(notSupported(this.capabilities, { capability: 'swipe' })))
     const locator = gesture.locator
     if (locator === undefined) return Promise.resolve(notSent({ class: 'unsupported', message: 'A tap needs an element to tap. Retest taps no point it did not find.' }))
     return this.#act(timeoutMs, signal, (deadline, combined) => this.#tap(locator, deadline, combined))
   }
 
   waitForKeyboard(_timeoutMs: number, _signal?: AbortSignal): Promise<{ readonly ok: true; readonly state: KeyboardState } | { readonly ok: false; readonly failure: Failure }> {
-    return Promise.resolve({ ok: false, failure: notBuilt('keyboard.wait()') })
+    return Promise.resolve({ ok: false, failure: notSupported(this.capabilities, { capability: 'keyboard' }) })
   }
 
   dismissKeyboard(_timeoutMs: number, _signal?: AbortSignal): Promise<DispatchedRequest> {
-    return Promise.resolve(notSent(notBuilt('keyboard.dismiss()')))
+    return Promise.resolve(notSent(notSupported(this.capabilities, { capability: 'keyboard' })))
   }
 
   dismissFirstRunCard(_timeoutMs: number, _signal?: AbortSignal): Promise<DispatchedRequest> {
-    return Promise.resolve(notSent(notBuilt('keyboard.dismissFirstRunCard()')))
+    return Promise.resolve(notSent(notSupported(this.capabilities, { capability: 'keyboard' })))
   }
 
-  answerAlert(answer: AlertAnswer, _timeoutMs: number, _signal?: AbortSignal): Promise<DispatchedRequest> {
-    return Promise.resolve(notSent(notBuilt(`alert.${answer.route}()`)))
+  answerAlert(_answer: AlertAnswer, _timeoutMs: number, _signal?: AbortSignal): Promise<DispatchedRequest> {
+    return Promise.resolve(notSent(notSupported(this.capabilities, { capability: 'alerts' })))
   }
 
   /** A capture of the device's screen, as the runtime takes it, in this session's turn. Sends no input. */
@@ -426,9 +431,7 @@ export class AgentDeviceInteraction implements NativeInteraction {
   async #fill(locator: LocatorRecipe, text: string, secret: string | undefined, observer: SecretEntryObserver | undefined, deadline: Deadline, signal: AbortSignal): Promise<DispatchedRequest> {
     const subject = describeLocator(locator)
     const shown = secret === undefined ? quoteText(text) : secretPlaceholder(secret)
-    if (secret !== undefined && this.platform === 'android') {
-      return notSent({ class: 'unsupported', message: `Retest typed no secret into ${subject}: agent-device types Android text through adb, where the text is an argument of a process on this machine and on the device, and a secret never goes in a process argument. Type the secret on iOS, or fill the field with text that is not a secret.` })
-    }
+    if (secret !== undefined && !declares(this.capabilities, 'secretFill')) return notSent(notSupported(this.capabilities, { capability: 'secretFill', details: { field: subject } }))
     // The capture policy hears of a secret's entry once, just before its first send, and of its end once.
     let begun = false
     const end = (input: InputDispatch, verified: boolean): void => {
@@ -510,7 +513,7 @@ export class AgentDeviceInteraction implements NativeInteraction {
     const parsed = parseKey(written)
     if (!parsed.ok) return notSent(parsed.failure)
     const { key } = parsed
-    if (key.held.length > 0 || (key.kind === 'named' && key.name !== 'Enter')) return notSent({ class: 'unsupported', message: `press() cannot send ${quoteText(written)} through agent-device: it takes Enter and single characters, with no modifier key.` })
+    if (key.held.length > 0 || (key.kind === 'named' && key.name !== 'Enter')) return notSent(notSupported(this.capabilities, { capability: 'press', cannot: `send ${quoteText(written)}: it takes Enter and single characters, with no modifier key` }))
     const send = (reference: NativeReference): Promise<Sent> => key.kind === 'named'
       ? this.#sendOnce('press', 'command.keyboard', { action: 'enter' }, reference, `Pressing ${written}${locator === undefined ? '' : ` on ${describeLocator(locator)}`}`, deadline, signal)
       : this.#sendOnce('press', 'interactions.type', { text: key.character }, reference, `Pressing ${written}${locator === undefined ? '' : ` on ${describeLocator(locator)}`}`, deadline, signal)
@@ -523,7 +526,13 @@ export class AgentDeviceInteraction implements NativeInteraction {
         if (!ready.ok) return notSent(ready.failure)
         reference = ready.target.reference
         if (ready.target.read.focused.has(ready.target.element)) break
-        if (!fieldTypes.has(ready.target.element.type)) return notSent({ class: 'unsupported', message: `Could not press a key on ${describeLocator(locator)}: it is ${describeElement(ready.target.element, this.platform)} without the keyboard focus, and Retest gives a native element the focus only by tapping a field. Press the key without a locator, or on the field that should take it.` })
+        if (!fieldTypes.has(ready.target.element.type)) {
+          return notSent(notSupported(this.capabilities, {
+            capability: 'press',
+            cannot: `press a key on ${describeLocator(locator)}: it is ${describeElement(ready.target.element, this.platform)} without the keyboard focus, and Retest gives a native element the focus only by tapping a field`,
+            instead: 'Press the key without a locator, or on the field that should take it.',
+          }))
+        }
         const tapped = await this.#sendOnce('tap', 'interactions.press', { ref: pinned(ready.target) }, ready.target.reference, `Focusing ${describeLocator(locator)} to press a key on it`, deadline, signal)
         if (!tapped.ok) {
           if (tapped.retry && !deadline.reached) continue
@@ -546,8 +555,8 @@ export class AgentDeviceInteraction implements NativeInteraction {
   // One scroll gesture over the app's screen, in one direction: agent-device scrolls the screen, not an element.
   async #scroll(locator: LocatorRecipe | undefined, x: number, y: number, deadline: Deadline, signal: AbortSignal): Promise<DispatchedRequest> {
     if (!Number.isFinite(x) || !Number.isFinite(y) || (x === 0 && y === 0)) return notSent({ class: 'usage', message: `scroll() takes x and y in points, at least one of them not 0, received x ${x} and y ${y}.` })
-    if (locator !== undefined) return notSent({ class: 'unsupported', message: `Scrolling ${describeLocator(locator)} through agent-device is not built yet: agent-device scrolls the screen, not one element. Scroll the app with page.scroll().` })
-    if (x !== 0 && y !== 0) return notSent({ class: 'unsupported', message: 'A scroll through agent-device moves along one axis. Scroll across and down in two calls.' })
+    if (locator !== undefined) return notSent(notSupported(this.capabilities, { capability: 'scroll', cannot: `scroll ${describeLocator(locator)} yet: it scrolls the screen, not one element`, instead: 'Scroll the app with page.scroll().' }))
+    if (x !== 0 && y !== 0) return notSent(notSupported(this.capabilities, { capability: 'scroll', cannot: 'scroll across and down at once: it moves along one axis', instead: 'Scroll across and down in two calls.' }))
     const direction = y > 0 ? 'down' : y < 0 ? 'up' : x > 0 ? 'right' : 'left'
     const pixels = Math.round(Math.abs(y === 0 ? x : y))
     // agent-device reads the screen before and after its gesture, and answers a gesture that moved nothing with
@@ -773,9 +782,6 @@ function unreadyFailure(last: Unready | undefined, verb: string, subject: string
   return { class: 'not_actionable', message: `Could not ${verb} ${subject} within ${waitedMs} ms: ${becauseOf[last.check] ?? last.check}: ${last.detail}.`, details: { check: last.check, waitedMs } }
 }
 
-function notBuilt(what: string): Failure {
-  return { class: 'unsupported', message: `${what} through agent-device is not built yet, so Retest sent nothing.` }
-}
 
 function notSent(failure: Failure): DispatchedRequest {
   return { result: { ok: false, failure: { ...failure, details: { ...failure.details, inputSent: 'not_sent' } } }, input: 'not_sent' }

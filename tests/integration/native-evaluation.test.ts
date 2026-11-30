@@ -83,7 +83,7 @@ async function open(runtime: IosSimulatorRuntime | MacosAppRuntime, app: 'phone'
     const check = await interaction.expect({ by: 'testId', value: 'service-status' }, { matcher: 'toHaveText', pattern: { pattern: connected ? '^Connected to ' : '^Only a loopback address is taken', flags: '' } }, 15_000)
     assert.equal(check.passed, true, check.failure?.message)
     const page = new PixelNativePage(interaction, hashes, verdict)
-    const browser = { product: runtime.bundle.displayName ?? app, version: runtime.bundle.version ?? '', userAgent: '', pid: session.processIds[0] ?? 0, executablePath: runtime.bundle.appPath, get connected(): boolean { return runtime.connected }, newPage: async () => page, onDisconnect: (listener: (reason: string) => void) => runtime.onDisconnect(listener), close: (timeoutMs: number) => session.dispose(timeoutMs) }
+    const browser = { capabilities: interaction.capabilities, product: runtime.bundle.displayName ?? app, version: runtime.bundle.version ?? '', userAgent: '', pid: session.processIds[0] ?? 0, executablePath: runtime.bundle.appPath, get connected(): boolean { return runtime.connected }, newPage: async () => page, onDisconnect: (listener: (reason: string) => void) => runtime.onDisconnect(listener), close: (timeoutMs: number) => session.dispose(timeoutMs) }
     return { page: { app, page, browser, touch: app === 'phone', session: session.identity }, session, pixels: page }
   } catch (error) { await session.dispose(60_000); throw error }
 }
