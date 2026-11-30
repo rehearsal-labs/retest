@@ -142,7 +142,7 @@ describe('press', () => {
       expect(1).toBe(1)
     })
     assert.equal(verdict.failure?.class, 'not_awaited')
-    assert.match(verdict.failure?.message ?? '', /^page\.keyboard\.press\('Enter'\) on line \d+ was still running when the test returned\./)
+    assert.match(verdict.failure?.message ?? '', /^Refused: R2 must-check\npage\.keyboard\.press\('Enter'\) on line \d+ was still running when the test returned\.\nAdd await before it\.$/)
   })
 
   test('a press inside the function expect.poll calls is refused, since it would run on every look', async () => {
@@ -150,7 +150,7 @@ describe('press', () => {
     const verdict = await runPage(({ page: handle }) => expect.poll(() => handle.keyboard.press('ArrowDown').then(() => 1)).toBe(1))
     assert.deepEqual(commands, [])
     assert.equal(verdict.failure?.class, 'usage')
-    assert.match(verdict.failure?.message ?? '', /page\.keyboard\.press\('ArrowDown'\) on line \d+ would run again each time\.$/)
+    assert.match(verdict.failure?.message ?? '', /^Refused: R5 failure-is-final\n.*page\.keyboard\.press\('ArrowDown'\) on line \d+ would run again each time\.\nTake the action out of the function, and run it once before expect\.poll\(\)\.$/)
   })
 })
 
@@ -358,7 +358,7 @@ describe('select, check, uncheck and scroll follow every action rule', () => {
         expect(1).toBe(1)
       })
       assert.equal(verdict.failure?.class, 'not_awaited')
-      assert.match(verdict.failure?.message ?? '', new RegExp(`^${escaped(label)} on line \\d+ was still running when the test returned\\.`))
+      assert.match(verdict.failure?.message ?? '', new RegExp(`^Refused: R2 must-check\\n${escaped(label)} on line \\d+ was still running when the test returned\\.\\nAdd await before it\\.$`))
     })
 
     test(`${label}: inside the function expect.poll calls it is refused, since it would run on every look`, async () => {
@@ -366,7 +366,7 @@ describe('select, check, uncheck and scroll follow every action rule', () => {
       const verdict = await runPage(({ page: handle }) => expect.poll(() => act(handle).then(() => 1)).toBe(1))
       assert.deepEqual(commands, [])
       assert.equal(verdict.failure?.class, 'usage')
-      assert.match(verdict.failure?.message ?? '', new RegExp(`${escaped(label)} on line \\d+ would run again each time\\.$`))
+      assert.match(verdict.failure?.message ?? '', new RegExp(`^Refused: R5 failure-is-final\\n.*${escaped(label)} on line \\d+ would run again each time\\.\\nTake the action out of the function, and run it once before expect\\.poll\\(\\)\\.$`))
     })
   }
 })

@@ -1,3 +1,4 @@
+import type { FailureDetail } from '../../protocol/failures.ts'
 import type { NavigationCause } from '../../protocol/page-facts.ts'
 import type { TestResult } from '../../protocol/result.ts'
 import type { EventOfType } from '../../reporters/run-record.ts'
@@ -8,6 +9,7 @@ import { join } from 'node:path'
 import { describeConsole, describeNetwork } from '../../diagnostics/report.ts'
 import { describeEvaluation, evaluationDetails } from '../../evaluation/report.ts'
 import { describeLocator } from '../../protocol/locator.ts'
+import { ruleOf, ruleTitle } from '../../protocol/rules.ts'
 import { nativeExecutorWords, nativePlatformWords } from '../../reporters/native-identity.ts'
 import { secretPlaceholder } from '../../protocol/secret.ts'
 import { formatLocation } from '../../protocol/location.ts'
@@ -146,7 +148,7 @@ function describe(entry: EventEntry, stepNames: Map<string, string>, options: Ti
     case 'action.completed':
     case 'action.failed': {
       const text = `${describeAction(event)}  ${style.dim(formatDuration(event.durationMs))}`
-      return [event.type === 'action.failed' ? `${style.red(style.marks.failed)} ${text}  ${style.red(event.failure.class)}` : text]
+      return [event.type === 'action.failed' ? `${style.red(style.marks.failed)} ${text}  ${style.red(event.failure.class)}${ruleNamed(event.failure)}` : text]
     }
     case 'navigation':
       return [style.dim(describeNavigation(event))]
@@ -284,7 +286,7 @@ function describeAssertion(event: AssertionEvent, looks: readonly Look[], style:
     ...(event.soft === true ? ['soft'] : []),
     ...(passed && event.judgedBy === 'child' ? ['reported by the test file'] : []),
   ]
-  const failed = event.type === 'assertion.failed' ? `  ${style.red(event.failure.class)}` : ''
+  const failed = event.type === 'assertion.failed' ? `  ${style.red(event.failure.class)}${ruleNamed(event.failure)}` : ''
   const line = `${mark} ${event.matcher}${target}  ${style.dim(facts.join(', '))}${failed}`
   if (looks.length === 0) return [line]
   const named = looks.find((look) => look.observationId === event.observationId)
@@ -306,4 +308,10 @@ function describeLooks(looks: readonly Look[], last: Look): string {
 
 function hostCheckFacts(event: EventOfType<'host_check.passed'> | EventOfType<'host_check.failed'>): string {
   return `${formatDuration(event.durationMs)}, ${plural(event.attempts, 'look')}`
+}
+
+// The rule a failed step's refusal names, after its class, as "  R7 real-input" (lane C4), or nothing.
+function ruleNamed(failure: { readonly details?: Record<string, FailureDetail> | undefined }): string {
+  const rule = ruleOf(failure)
+  return rule === undefined ? '' : `  ${ruleTitle(rule)}`
 }

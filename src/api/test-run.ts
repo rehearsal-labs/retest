@@ -22,6 +22,7 @@ import { Deadline, elapsedMs, smallestBudget } from '../protocol/deadline.ts'
 import { failure, withAlso, withLocation } from '../protocol/failures.ts'
 import { formatLine } from '../protocol/location.ts'
 import { rawNotDeclared } from '../protocol/raw-access.ts'
+import { ruleRefusal } from '../protocol/rules.ts'
 import { readCallOptions } from './call-options.ts'
 import { CommandLanes } from './command-lanes.ts'
 import { callInScope, currentScope, type Scope } from './context.ts'
@@ -955,8 +956,9 @@ export class TestRun {
 
   #whileReading(work: Work): RetestError | undefined {
     if (currentScope()?.reading !== true) return undefined
-    const message = `expect.poll() calls its function again on every look, so the function may only read. ${work.label} on ${this.describeLine(work.location)} would run again each time.`
-    return this.fail(failure('usage', message, work.location))
+    // R5: an action repeated inside a check could turn a failure into a pass (lane C4).
+    const happened = `expect.poll() calls its function again on every look, so the function may only read. ${work.label} on ${this.describeLine(work.location)} would run again each time.`
+    return this.fail(ruleRefusal('R5', { class: 'usage', happened, todo: 'Take the action out of the function, and run it once before expect.poll().', location: work.location }))
   }
 
   // An action needs the app to itself; an assertion's look only needs no action running there.
@@ -964,12 +966,10 @@ export class TestRun {
     const running = this.#lanes.blocking(app, kind)
     if (running === undefined) return undefined
     const runningLine = this.describeLine(running.location)
-    const message = [
-      `${capitalize(runningLine)} (${running.label}) was still running when ${this.describeLine(next.location)} (${next.label}) sent the next command to ${app}.`,
-      `Retest sends one command at a time to each app. Add await on ${runningLine}.`,
-    ].join(' ')
+    const happened = `${capitalize(runningLine)} (${running.label}) was still running when ${this.describeLine(next.location)} (${next.label}) sent the next command to ${app}. Retest sends one command at a time to each app.`
     const details = { running: lineOrNull(running.location), next: lineOrNull(next.location) }
-    return this.fail({ ...failure('concurrent_commands', message, next.location), details })
+    // R2: a second command sent while one runs fails, in the rule's form (lane C4).
+    return this.fail(ruleRefusal('R2', { class: 'concurrent_commands', happened, todo: `Add await on ${runningLine}.`, details, location: next.location }))
   }
 
   // A test that made no check is not failed here: the runner counts the checks it judged and decides whether a pass
@@ -1003,15 +1003,16 @@ export class TestRun {
     this.#tracked = []
     return tracked.flatMap((work) => {
       const where = this.describeLine(work.location)
+      // R2: a forgotten await fails, in the rule's form (lane C4).
       if (work.kind !== 'step' && !work.operation.observed) {
-        const message =
+        const words =
           work.kind === 'assertion'
-            ? `${work.label} on ${where} never ran because nothing awaited it. Add await before expect().`
-            : `${work.label} on ${where} was never awaited. Add await before it.`
-        return [failure('not_awaited', message, work.location)]
+            ? { happened: `${work.label} on ${where} never ran because nothing awaited it.`, todo: 'Add await before expect().' }
+            : { happened: `${work.label} on ${where} was never awaited.`, todo: 'Add await before it.' }
+        return [ruleRefusal('R2', { class: 'not_awaited', ...words, location: work.location })]
       }
       if (work.operation.settled) return []
-      return [failure('not_awaited', `${work.label} on ${where} was still running when ${what} returned. Add await before it.`, work.location)]
+      return [ruleRefusal('R2', { class: 'not_awaited', happened: `${work.label} on ${where} was still running when ${what} returned.`, todo: 'Add await before it.', location: work.location })]
     })
   }
 }

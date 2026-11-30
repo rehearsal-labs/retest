@@ -1,3 +1,4 @@
+import { ruleMessage } from '../protocol/rules.ts'
 import { maxTimeout } from '../protocol/timeouts.ts'
 import { formatValue } from './format-value.ts'
 
@@ -33,11 +34,11 @@ export function readCallOptions(kind: string, options: unknown): ReadCallOptions
 }
 
 /**
- * R7, real-input: why an action refuses Playwright's `force`, which skips its checks of what a person could reach.
- * Retest has no such way round, on any action.
+ * R7, real-input: why an action refuses Playwright's `force`, which skips its checks of what a person could reach, in
+ * the rule's form. Retest has no such way round, on any action.
  *
- * @example forceRefusal('click') // "click() has no force option: Retest acts only on an element a person could reach (R7 real-input). …"
+ * @example forceRefusal('click').split('\n') // ['Refused: R7 real-input', 'click() has no force option: Retest acts only on an element a person could reach.', 'Wait for the element with expect(), or close what covers it first.']
  */
 export function forceRefusal(kind: string): string {
-  return `${kind}() has no force option: Retest acts only on an element a person could reach (R7 real-input). Wait for it with expect(), or close what covers it first.`
+  return ruleMessage('R7', 'refused', { happened: `${kind}() has no force option: Retest acts only on an element a person could reach.`, todo: 'Wait for the element with expect(), or close what covers it first.' })
 }

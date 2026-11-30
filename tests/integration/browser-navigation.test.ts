@@ -192,8 +192,8 @@ test('a page that opens a dialog while loading fails its goto at once, naming th
   const observed = { class: failure.class, message: failure.message, details: failure.details ?? null }
   engineCase.assertOutcome(t, observed, {
     class: 'not_actionable',
-    message: `The page opened a confirm dialog while Retest tried to open ${site.url}/. Retest dismissed it. To answer it, wrap the action in page.dialog().`,
-    details: { dialog: 'confirm', dialogMessage: 'Leave?', answered: 'dismissed', command: `open ${site.url}/`, inputSent: true },
+    message: `Refused: R8 nothing-unasked\nThe page opened a confirm dialog while Retest tried to open ${site.url}/. Retest dismissed it.\nTo answer it, wrap the action in page.dialog().`,
+    details: { dialog: 'confirm', dialogMessage: 'Leave?', answered: 'dismissed', command: `open ${site.url}/`, inputSent: true, rule: 'R8' },
   }, { origin: site.url })
 })
 

@@ -16,6 +16,7 @@ import { Deadline } from '../protocol/deadline.ts'
 import { defaultDragSteps, dragProblem } from '../protocol/drag.ts'
 import { describeEmptyStep, describeLocator, describeStep, locatorSteps } from '../protocol/locator.ts'
 import { s } from '../protocol/schema.ts'
+import { unreachedFailure } from '../protocol/real-input.ts'
 import { CdpAbortedError, CdpTimeoutError } from './cdp/errors.ts'
 import { readProtocol, request, sendOptions } from './cdp-results.ts'
 import { documentFactsSchema, pageFactsOf } from './document-facts.ts'
@@ -614,8 +615,10 @@ function unreadyFailure(last: Unready, command: DragCommand, deadline: Deadline)
     }
     case 'blocked': {
       const locator = describeLocator(last.role === 'source' ? command.locator : command.target)
-      const reason = last.covering === null ? `${locator} ${checkWords[last.check]}` : `another element, ${last.covering}, covers the centre of ${locator}`
-      return { class: 'not_actionable', message: `${couldNot(command)} within ${waitedMs} ms: ${reason}.`, details: { element: last.role, check: last.check, covering: last.covering, waitedMs } }
+      const said = last.covering === null ? `${locator} ${checkWords[last.check]}` : `another element, ${last.covering}, covers the centre of ${locator}`
+      // R7's form, in the words every web driver shares (lane C4).
+      const action = `drag ${describeLocator(command.locator)} to ${describeLocator(command.target)}`
+      return unreachedFailure({ action, check: last.check, said, covered: last.covering !== null, waitedMs, details: { element: last.role, check: last.check, covering: last.covering, waitedMs } })
     }
     case 'apart':
       return {
