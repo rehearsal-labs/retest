@@ -86,6 +86,13 @@ describe('the look before an action', () => {
     assert.deepEqual(looked.ok ? undefined : looked.failure.details, { waitedMs: 150 })
   })
 
+  test("names the action in place of the look in a look's failure, as the page named it before", async () => {
+    const held: CommandResult = { ok: false, failure: { class: 'not_actionable', message: "Retest could not read getByTestId('save'): the confirm dialog the test was given still holds the page. Answer it first with dialog.accept() or dialog.dismiss().", details: { dialog: 'confirm', inputSent: false } } }
+    const looked = await look(fakePage([held]), { kind: 'click', locator: save })
+    assert.equal(looked.ok ? undefined : looked.failure.message, "Retest could not click getByTestId('save'): the confirm dialog the test was given still holds the page. Answer it first with dialog.accept() or dialog.dismiss().")
+    assert.deepEqual(looked.ok ? undefined : looked.failure.details, { dialog: 'confirm', inputSent: false })
+  })
+
   test("gives a look's own failure back as it is, and sends nothing after it", async () => {
     const refused: CommandResult = { ok: false, failure: { class: 'usage', message: 'The page cannot read this CSS selector.' } }
     const page = fakePage([refused])

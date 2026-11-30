@@ -55,7 +55,7 @@ export async function lookBeforeAction({ page, command, deadline, signal, touch 
     const observations: Observation[] = []
     for (const { recipe } of held) {
       const answer = await page.execute({ kind: 'observe', locator: recipe }, deadline.commandTimeoutMs, signal)
-      if (!answer.ok) return answer
+      if (!answer.ok) return { ok: false, failure: asActionFailure(answer.failure, recipe, phrase) }
       if (answer.kind !== 'observe') return { ok: false, failure: { class: 'outcome_unknown', message: `Retest looked for ${describeLocator(recipe)} before it went to ${phrase.described}, and the driver answered with ${answer.kind}.` } }
       observations.push(answer.observation)
     }
@@ -209,6 +209,18 @@ function notFound({ phrase, element, observation, drag, waitedMs }: { readonly p
 function keyUnreachable(phrase: ActionPhrase, check: 'visible' | 'enabled', waitedMs: number): Failure {
   const reason = check === 'visible' ? 'it is not visible' : 'it is disabled'
   return { class: 'not_actionable', message: `Could not ${phrase.described} within ${waitedMs} ms: ${reason}.`, details: { check, covering: null, waitedMs, rule: 'R7' } }
+}
+
+/**
+ * A look's failure as the action's: the page names a look as "read" and its locator, as in "Retest could not read
+ * getByTestId('save'): the confirm dialog the test was given still holds the page", and the action it stood for is named
+ * in its place, as the page named the action before the runner looked first. Anything else is kept as it is.
+ *
+ * @example asActionFailure({ class: 'not_actionable', message: "Retest could not read getByTestId('save'): …" }, save, phrase).message // "Retest could not click getByTestId('save'): …"
+ */
+export function asActionFailure(failure: Failure, recipe: LocatorRecipe, phrase: ActionPhrase): Failure {
+  const looked = `read ${describeLocator(recipe)}`
+  return failure.message.includes(looked) ? { ...failure, message: failure.message.replace(looked, phrase.described) } : failure
 }
 
 // A pause before the next look, never past the deadline, which wakes when the signal fires.
