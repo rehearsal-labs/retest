@@ -82,7 +82,8 @@ test('the example project passes against the task app, on two browsers and two e
   )
   if (onPlaywright) {
     const ambiguous = tests.find((each) => each.name === 'lists the buttons whose names contain "save"')
-    assert.match(ambiguous?.failure?.message ?? '', /^getByRole\('button', \{ name: 'Delete' \}\) matched 2 elements, and toHaveText needs exactly one\. Looked \d+ times in 5000 ms\.$/)
+    // A check about one element fails as ambiguous at the first look that finds several (f757eff), so it counts no looks.
+    assert.equal(ambiguous?.failure?.message, "getByRole('button', { name: 'Delete' }) matched 2 elements, and toHaveText needs exactly one.")
   }
   assert.deepEqual(filesHolding(run.output, TASK_APP_PASSWORD), [])
 })

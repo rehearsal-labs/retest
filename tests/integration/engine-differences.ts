@@ -597,7 +597,7 @@ export const suiteDifferences: readonly SuiteDifference[] = [
     case: ["one of Playwright's phones by name lays the page out at its screen (C-076)"],
     reason: "Playwright does not lay a page out as a phone's on Firefox, so the driver refuses a phone by name rather than open a page that only looks like one.",
     documented: { item: 5, title: 'No phone or touch screen.' },
-    observed: { refused: 'The Playwright driver cannot lay a page out as a phone does on Firefox, which Playwright does not support there. Give this Firefox target a screen with isMobile false, or run it on Chromium or WebKit.' },
+    observed: { refused: firefoxMobileLayout.message },
   },
 ]
 
