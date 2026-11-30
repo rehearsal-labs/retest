@@ -1,0 +1,240 @@
+import type { TestContext } from 'node:test'
+import type { BrowserCommand, NewPageOptions, OwnedBrowser, OwnedPage, RequestResult } from '../../src/browser/contract.ts'
+import type { DriverDeclaration, NamedCapability } from '../../src/driver/capabilities.ts'
+import type { CommandResult } from '../../src/protocol/commands.ts'
+import type { Failure } from '../../src/protocol/failures.ts'
+import type { LocatorRecipe } from '../../src/protocol/locator.ts'
+import assert from 'node:assert/strict'
+import { writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { BrowserError } from '../../src/browser/browser-error.ts'
+import { retestChromiumCapabilities, retestFirefoxCapabilities, retestWebKitCapabilities } from '../../src/browser/capabilities.ts'
+import { capabilityNames } from '../../src/driver/capabilities.ts'
+import { playwrightCapabilities } from '../../src/driver/playwright/capabilities.ts'
+import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
+import { byTestId, byText, closeMs, observe, scratchFolder, servePages, setupMs, sharedBrowser } from './browser-harness.ts'
+import { drivenByPlaywright, engineUnderTest } from './engines.ts'
+
+// What a web driver declares is what it does (SURFACE.md part 5), on the engine under test, with the driver the switch
+// chooses: every declared capability is called on a real page and works, and every capability it does not declare,
+// asked of the page directly, past the runner, is refused with the one error naming that capability. That the runner
+// never asks the driver for an undeclared capability is held by tests/unit/runner-capabilities.test.ts.
+
+const browser = sharedBrowser()
+const engine = engineUnderTest().name
+const actionMs = defaultTimeouts.action
+
+// The driver's own declaration on this engine and system, as the driver exports it.
+function expectedDeclaration(): DriverDeclaration {
+  if (drivenByPlaywright()) return playwrightCapabilities(engine)
+  return engine === 'firefox' ? retestFirefoxCapabilities : engine === 'webkit' ? retestWebKitCapabilities : retestChromiumCapabilities
+}
+
+const page = String.raw`<!doctype html><title>Capabilities</title>
+<button data-testid="button" onclick="document.querySelector('[data-testid=status]').textContent = 'clicked'">Go</button>
+<input data-testid="field" aria-label="Field">
+<select data-testid="choice" aria-label="Choice"><option>One</option><option>Two</option></select>
+<input type="checkbox" data-testid="box" aria-label="Box">
+<div data-testid="scroller" style="height: 40px; overflow: auto"><div style="height: 400px">Tall</div></div>
+<div data-testid="source" draggable="true" style="width: 80px; height: 30px">Card</div>
+<div data-testid="target" style="width: 120px; height: 60px" ondragover="event.preventDefault()" ondrop="event.preventDefault(); document.querySelector('[data-testid=status]').textContent = 'dropped'">Column</div>
+<input type="file" data-testid="upload" aria-label="Upload">
+<iframe data-testid="frame" srcdoc="<button>Inside</button>"></iframe>
+<div id="host"></div>
+<p data-testid="status"></p>
+<script>document.querySelector('#host').attachShadow({ mode: 'open' }).innerHTML = '<span>Shadow text</span>'</script>`
+
+type Context = { readonly t: TestContext; readonly page: OwnedPage; readonly browser: OwnedBrowser; readonly url: string; readonly folder: string }
+
+const framed: LocatorRecipe = { by: 'role', role: 'button', name: 'Inside', frame: [{ by: 'testId', value: 'frame' }] }
+
+async function ok(asked: Promise<{ ok: boolean }> | { ok: boolean }, what: string): Promise<void> {
+  const answer = await asked
+  assert.equal(answer.ok, true, `${what}: ${JSON.stringify(answer)}`)
+}
+
+function run(page: OwnedPage, command: BrowserCommand): Promise<CommandResult> {
+  return page.execute(command, actionMs)
+}
+
+// Opens a page of the browser with these options, then disposes of it.
+async function opens(context: Context, options: Omit<NewPageOptions, 'baseUrl'>): Promise<OwnedPage> {
+  const opened = await context.browser.newPage({ baseUrl: context.url, ...options }, setupMs)
+  context.t.after(() => opened.dispose(closeMs))
+  return opened
+}
+
+const touchScreen = { viewport: { width: 412, height: 915 }, deviceScaleFactor: 2, touch: true, isMobile: false }
+
+// How each capability is called on a real page and seen to work.
+const probes: Readonly<Partial<Record<NamedCapability, (context: Context) => Promise<void>>>> = {
+  click: async ({ page }) => {
+    await ok(run(page, { kind: 'click', locator: byTestId('button') }), 'click')
+    assert.equal((await observe(page, 'status')).text, 'clicked')
+  },
+  tap: async (context) => {
+    const touched = await opens(context, { emulation: touchScreen })
+    await ok(run(touched, { kind: 'goto', url: '/' }), 'goto')
+    await ok(run(touched, { kind: 'tap', locator: byTestId('button') }), 'tap')
+  },
+  hover: ({ page }) => ok(run(page, { kind: 'hover', locator: byTestId('button') }), 'hover'),
+  fill: ({ page }) => ok(run(page, { kind: 'fill', locator: byTestId('field'), value: 'Ada' }), 'fill'),
+  press: ({ page }) => ok(run(page, { kind: 'press', locator: byTestId('field'), key: 'End' }), 'press'),
+  selectOption: ({ page }) => ok(run(page, { kind: 'select', locator: byTestId('choice'), choices: [{ label: 'Two' }] }), 'select'),
+  check: ({ page }) => ok(run(page, { kind: 'check', locator: byTestId('box') }), 'check'),
+  scroll: ({ page }) => ok(run(page, { kind: 'scroll', locator: byTestId('scroller'), x: 0, y: 20 }), 'scroll'),
+  dragTo: ({ page }) => ok(run(page, { kind: 'dragTo', locator: byTestId('source'), target: byTestId('target') }), 'dragTo'),
+  setInputFiles: async ({ page, folder }) => {
+    const path = join(folder, 'notes.txt')
+    await writeFile(path, 'notes')
+    await ok(run(page, { kind: 'setInputFiles', locator: byTestId('upload'), files: [{ path: 'notes.txt', folder }], paths: [path], mimeTypes: [null] }), 'setInputFiles')
+  },
+  navigate: async ({ page }) => {
+    await ok(run(page, { kind: 'reload' }), 'reload')
+    await ok(run(page, { kind: 'goto', url: '/' }), 'goto')
+  },
+  address: ({ page }) => ok(run(page, { kind: 'observePage' }), 'observePage'),
+  title: ({ page }) => ok(run(page, { kind: 'observePage' }), 'observePage'),
+  dialogs: async ({ page }) => {
+    const arming = page.armDialog?.(300)
+    assert.equal(arming?.ok, true, JSON.stringify(arming))
+    if (arming?.ok === true) assert.equal((await arming.opened).ok, false, 'no dialog opened, and the wait ended')
+  },
+  filePicker: async ({ page }) => {
+    assert.ok(page.files !== undefined, 'the page catches file pickers')
+    page.files.armFileChooser().release()
+  },
+  downloads: async (context) => {
+    const saving = await opens(context, { downloads: context.folder })
+    assert.equal(typeof saving.files?.onDownload, 'function', 'the page tells of downloads')
+  },
+  windows: async ({ page }) => {
+    const stop = new AbortController()
+    const arming = await page.armPopup?.({ timeoutMs: 300, setupMs, signal: stop.signal })
+    assert.equal(arming?.ok, true, JSON.stringify(arming))
+    if (arming?.ok === true) await arming.opened
+  },
+  frames: async ({ page }) => assert.equal((await observe(page, framed)).count, 1),
+  shadowRoots: async ({ page }) => assert.equal((await observe(page, byText('Shadow text'))).count, 1),
+  routes: async ({ page }) => {
+    await ok(await (page.addRoute?.('**/never', { status: 204 }, actionMs) ?? { ok: false }), 'addRoute')
+    await ok(await (page.removeRoute?.('**/never', actionMs) ?? { ok: false }), 'removeRoute')
+  },
+  proxy: async (context) => {
+    await opens(context, { proxy: { server: 'http://127.0.0.1:9', bypass: ['<-loopback>'] } })
+  },
+  emulation: async (context) => {
+    await opens(context, { emulation: { viewport: { width: 500, height: 400 }, deviceScaleFactor: 1, touch: false, isMobile: false } })
+  },
+  touch: async (context) => {
+    await opens(context, { emulation: touchScreen })
+  },
+  mobileLayout: async (context) => {
+    await opens(context, { emulation: { ...touchScreen, isMobile: true } })
+  },
+  savedState: async (context) => {
+    const state = await context.page.captureState(actionMs)
+    await opens(context, { storageState: state })
+  },
+  secretFill: async ({ page, url }) => {
+    await ok(run(page, { kind: 'fill', locator: byTestId('field'), value: 'hunter2-not-real', secret: 'password', allowedOrigins: [new URL(url).origin] }), 'a secret fill')
+  },
+  elementPicture: async ({ page }) => {
+    assert.ok(page.takePicture !== undefined, 'the page takes pictures')
+    const taken = await page.takePicture({ locator: byTestId('button') }, actionMs)
+    assert.equal(taken.ok, true, JSON.stringify(taken.ok ? 'taken' : taken.failure))
+  },
+  layout: ({ page }) => ok(run(page, { kind: 'observeLayout', locator: byTestId('button') }), 'observeLayout'),
+  elementIdentity: async ({ page }) => {
+    assert.ok('readElements' in page && typeof page.readElements === 'function', 'the page reads elements by key')
+  },
+}
+
+// Capabilities that are a behaviour rather than a call, each held by its own suites on every engine.
+const heldElsewhere: Readonly<Partial<Record<NamedCapability, string>>> = {
+  popupBlocker: 'tests/integration/browser-popups.test.ts and headless-shell-parity.test.ts',
+  keyGuard: 'tests/integration/driver-playwright-guard*.test.ts and the input guard cases of browser-actions.test.ts',
+  liveFrames: 'tests/integration/recording-*.test.ts and driver-playwright-capture.test.ts',
+  consoleRecords: 'tests/integration/diagnostics-*.test.ts',
+  networkRecords: 'tests/integration/diagnostics-*.test.ts',
+}
+
+// How each capability is asked of the page directly, past the runner, so a driver that lacks it answers by itself.
+const asked: Readonly<Partial<Record<NamedCapability, (context: Context) => Promise<Failure>>>> = {
+  tap: async ({ page }) => refusedBy(run(page, { kind: 'tap', locator: byTestId('button') })),
+  dragTo: async ({ page }) => refusedBy(run(page, { kind: 'dragTo', locator: byTestId('source'), target: byTestId('target') })),
+  dialogs: async ({ page }) => {
+    const arming = page.armDialog?.(300)
+    assert.ok(arming !== undefined && !arming.ok, JSON.stringify(arming))
+    return arming.failure
+  },
+  routes: async ({ page }) => refusedBy(page.addRoute?.('**/never', { status: 204 }, actionMs) ?? Promise.resolve({ ok: true as const })),
+  frames: async ({ page }) => refusedBy(run(page, { kind: 'click', locator: framed })),
+  layout: async ({ page }) => refusedBy(run(page, { kind: 'observeLayout', locator: byTestId('button') })),
+  proxy: (context) => refusedOpening(context, { proxy: { server: 'http://127.0.0.1:9', bypass: [] } }),
+  touch: (context) => refusedOpening(context, { emulation: touchScreen }),
+  mobileLayout: (context) => refusedOpening(context, { emulation: { viewport: { width: 412, height: 915 }, deviceScaleFactor: 2, touch: false, isMobile: true } }),
+}
+
+async function refusedBy(answering: Promise<CommandResult | RequestResult>): Promise<Failure> {
+  const answer = await answering
+  if (answer.ok) assert.fail(`expected a refusal, received ${JSON.stringify(answer)}`)
+  return answer.failure
+}
+
+async function refusedOpening(context: Context, options: Omit<NewPageOptions, 'baseUrl'>): Promise<Failure> {
+  try {
+    const opened = await context.browser.newPage({ baseUrl: context.url, ...options }, setupMs)
+    await opened.dispose(closeMs)
+  } catch (error) {
+    assert.ok(error instanceof BrowserError, String(error))
+    return error.failure
+  }
+  assert.fail('the page opened with options its driver did not declare')
+}
+
+async function context(t: TestContext): Promise<Context> {
+  const site = await servePages(t, { '/': page })
+  const folder = await scratchFolder(t)
+  const opened = await browser().newPage({ baseUrl: site.url }, setupMs)
+  t.after(() => opened.dispose(closeMs))
+  await ok(opened.execute({ kind: 'goto', url: '/' }, defaultTimeouts.navigation), 'goto')
+  return { t, page: opened, browser: browser(), url: site.url, folder }
+}
+
+test(`the browser and its pages give the declaration the driver exports, on ${engine}`, async (t) => {
+  const { page } = await context(t)
+  const expected = expectedDeclaration()
+  assert.equal(browser().capabilities, expected)
+  assert.equal(page.capabilities, expected)
+  t.diagnostic(`${expected.who} declares ${[...expected.capabilities].join(', ')}`)
+})
+
+test(`every capability the driver declares on ${engine} works on a real page`, async (t) => {
+  const declared = expectedDeclaration()
+  for (const capability of capabilityNames.filter((name) => declared.capabilities.has(name))) {
+    const probe = probes[capability]
+    if (probe === undefined) {
+      assert.ok(heldElsewhere[capability] !== undefined, `${capability} is declared, and nothing here or elsewhere calls it`)
+      continue
+    }
+    await t.test(capability, async (t) => probe(await context(t)))
+  }
+})
+
+test(`every capability the driver does not declare on ${engine} is refused with the one error, naming it`, async (t) => {
+  const declared = expectedDeclaration()
+  for (const capability of capabilityNames.filter((name) => !declared.capabilities.has(name))) {
+    const ask = asked[capability]
+    if (ask === undefined) continue
+    await t.test(capability, async (t) => {
+      const failure = await ask(await context(t))
+      assert.equal(failure.class, 'unsupported')
+      assert.match(failure.message, new RegExp(`^Not supported: ${capability}\\n`))
+      assert.equal(failure.details?.['capability'], capability)
+      assert.equal(failure.details?.['driver'], declared.driver)
+      assert.equal(failure.details?.['inputSent'], false)
+    })
+  }
+})
