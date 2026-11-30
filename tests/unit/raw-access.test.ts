@@ -3,12 +3,13 @@ import type { LoadedApp, LoadedTarget } from '../../src/config/loaded.ts'
 import type { Failure } from '../../src/protocol/failures.ts'
 import type { ChildMessage, ParentMessage } from '../../src/protocol/messages.ts'
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { mkdirSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test as check } from 'node:test'
 import { ReceivedMessage } from '../../src/api/inbox.ts'
 import { secret } from '../../src/api/secret.ts'
-import { descriptorFolder, forgetDescriptor } from '../../src/driver/playwright/raw.ts'
+import { descriptorFolder, forgetDescriptor, sweepSocketFolders } from '../../src/driver/playwright/raw.ts'
 import { playwrightCapabilities } from '../../src/driver/playwright/capabilities.ts'
 import { childMessageSchema, parentMessageSchema } from '../../src/protocol/messages.ts'
 import { describeRawAccess, rawAccessHas, rawAccessHowTo, rawAccessRecordSchema, rawAccessStamp, rawAccessUsed } from '../../src/protocol/raw-access.ts'
@@ -273,6 +274,28 @@ describe('the file a bound browser leaves', () => {
     assert.equal(descriptorFolder({ LOCALAPPDATA: 'C:\\Users\\qa\\AppData\\Local' }, 'win32'), join('C:\\Users\\qa\\AppData\\Local', 'ms-playwright', 'b'))
     assert.match(descriptorFolder({}, 'darwin'), /Library[\\/]Caches[\\/]ms-playwright[\\/]b$/)
     assert.equal(descriptorFolder({ PWTEST_SERVER_REGISTRY: '/elsewhere' }, 'darwin'), '/elsewhere')
+  })
+})
+
+describe('the folder a shared socket lay in', () => {
+  check("is removed once its run is gone, and only then, and only when it is Retest's", { skip: process.platform === 'win32' ? 'Windows shares through a pipe, with no folder' : false }, () => {
+    const parent = tempFolder('raw-sockets-')
+    const gone = spawnSync(process.execPath, ['-e', '']).pid
+    assert.ok(gone !== undefined)
+    const owned = (pid: number, name: string): string => {
+      const folder = join(parent, `rr-${pid}-${name}`)
+      mkdirSync(folder)
+      writeFileSync(join(folder, '.retest-raw-owner.json'), JSON.stringify({ version: 1, pid }))
+      return folder
+    }
+    owned(gone, 'abcdef')
+    owned(process.pid, 'ghijkl')
+    mkdirSync(join(parent, `rr-${gone}-noownr`))
+    const other = owned(gone, 'mnopqr')
+    writeFileSync(join(other, '.retest-raw-owner.json'), JSON.stringify({ version: 1, pid: gone + 1 }))
+    mkdirSync(join(parent, 'rr-elsewhere'))
+    assert.deepEqual(sweepSocketFolders(parent), [])
+    assert.deepEqual(readdirSync(parent).sort(), [`rr-${gone}-mnopqr`, `rr-${gone}-noownr`, `rr-${process.pid}-ghijkl`, 'rr-elsewhere'].sort())
   })
 })
 
