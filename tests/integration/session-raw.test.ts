@@ -1,12 +1,14 @@
 import type { TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
+import { existsSync, realpathSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { holderPlace, thisSystem } from '../../src/session/place.ts'
 import { browserPath } from '../support/test-browser.ts'
 import { servePages } from './browser-harness.ts'
-import { configSource, linkPackage, repositoryRoot, scratchFolder, sourceCommand, writeFiles } from './cli-harness.ts'
+import { configSource, linkPackage, repositoryRoot, scratchFolder, sourceCommand, waitFor, writeFiles } from './cli-harness.ts'
 import { drivenByPlaywright } from './engines.ts'
 
 // Raw Playwright access through the door, on the Playwright driver, each command a process of its own. A red test that
@@ -83,4 +85,7 @@ test('a raw test keeps no screen and says why, and a session line that calls pag
   assert.match(raw.stdout, /\nRefused: raw-access\n/)
   assert.match(raw.stdout.replace(/\s+/g, ' '), /A line of a session never gets raw Playwright access, so page\.raw\(\) is refused here\./)
   assert.equal((await retest(folder, env, ['session', 'close'])).code, 0)
+  // The holder removes its browser's profile as it ends, inside the folder this test removes after it.
+  const record = holderPlace(realpathSync.native(folder), { ...thisSystem(), tmpdir: tmp }).record
+  await waitFor('the holder to end with its last session', () => !existsSync(record), 30_000)
 })
