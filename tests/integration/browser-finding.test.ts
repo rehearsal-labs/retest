@@ -190,14 +190,15 @@ test("phase D's finders find on the Playwright driver, and fail by name on Retes
     await t.test(each.name, (sub) => {
       const observed: Record<string, string> = result.failure === undefined ? { status: result.status } : { status: result.status, failure: result.failure.class }
       const refused = !playwright && each.member !== undefined
-      const expected: Record<string, string> = each.refused !== undefined ? { status: 'error', failure: 'usage' } : refused ? { status: 'error', failure: 'unsupported' } : { status: 'passed' }
+      const expected: Record<string, string> = each.refused !== undefined ? { status: 'failed', failure: 'usage' } : refused ? { status: 'error', failure: 'unsupported' } : { status: 'passed' }
       engineCase.assertOutcome(sub, observed, expected)
       if (each.refused !== undefined) assert.match(result.failure?.message ?? '', each.refused)
       else if (refused) assert.match(result.failure?.message ?? '', new RegExp(`^${escaped(each.member ?? '')} needs the Playwright driver, and Retest's own drivers do not have it, so Retest sent nothing for `))
       else assert.equal(result.failure, undefined, result.failure?.message)
     })
   }
-  assert.equal(run.exit.code, 2, run.stderr)
+  // A test refused at the call failed its checks, which decides the exit code before any error does.
+  assert.equal(run.exit.code, 1, run.stderr)
   if (!playwright) return
   // An action needs one match, and first(), last() and nth() are how a test chooses one: the step's record keeps each
   // choice in its locator, a choice after a choice as a step of its own.
