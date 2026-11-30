@@ -24,13 +24,34 @@ describe('testFileEnvironment', () => {
   // NODE_COMPILE_CACHE turns Node's compile cache on as a process starts, before child.ts could keep it off on Windows.
   test("leaves NODE_COMPILE_CACHE out of a test file's environment on Windows only, with the hidden variables", () => {
     const environment = { Node_Compile_Cache: 'C:\\cache', PATH: 'C:\\Windows', RETEST_PASSWORD: 'hunter2' }
-    assert.deepEqual(testFileEnvironment({ environment, hiddenVariables: ['RETEST_PASSWORD'] }, 'win32'), { PATH: 'C:\\Windows' })
-    assert.deepEqual(testFileEnvironment({ environment }, 'win32'), { PATH: 'C:\\Windows', RETEST_PASSWORD: 'hunter2' })
+    assert.deepEqual(testFileEnvironment({ environment, hiddenVariables: ['RETEST_PASSWORD'] }, 'win32'), { PATH: 'C:\\Windows', ...emptiedOnWindows(['PATH']) })
+    assert.deepEqual(testFileEnvironment({ environment }, 'win32'), { PATH: 'C:\\Windows', RETEST_PASSWORD: 'hunter2', ...emptiedOnWindows(['PATH']) })
     for (const platform of ['darwin', 'linux'] as const) {
       assert.deepEqual(testFileEnvironment({ environment: { NODE_COMPILE_CACHE: '/cache', RETEST_PASSWORD: 'hunter2' }, hiddenVariables: ['RETEST_PASSWORD'] }, platform), { NODE_COMPILE_CACHE: '/cache' })
     }
   })
+
+  // libuv gives a Windows process its parent's value of a few variables its environment leaves out.
+  test('on Windows a variable libuv would copy from Retest is given empty when the environment leaves it out or it is hidden', () => {
+    const given = testFileEnvironment({ environment: { LINE_SEES: 'the test environment' } }, 'win32')
+    assert.deepEqual(given, { LINE_SEES: 'the test environment', ...emptiedOnWindows([]) }, "the test's environment is the whole of it: PATH, TEMP and the user's names are empty, Windows' own folder left to Windows")
+    const own = { Path: 'C:\\Windows', USERNAME: 'ada', SystemRoot: 'C:\\Windows' }
+    const hidden = testFileEnvironment({ environment: own, hiddenVariables: ['username', 'SYSTEMROOT'] }, 'win32')
+    assert.equal(hidden['USERNAME'], '', 'a hidden name libuv would copy is given empty, so it stays hidden')
+    assert.equal(hidden['SYSTEMROOT'], '', "even Windows' own folder, when a config hides it")
+    assert.equal(hidden['Path'], 'C:\\Windows')
+    const inherited = testFileEnvironment({ hiddenVariables: ['USERNAME'] }, 'win32')
+    assert.equal(inherited['USERNAME'], '', "this process's own environment hides the same name")
+    assert.deepEqual(testFileEnvironment({ environment: { LINE_SEES: 'x' } }, 'linux'), { LINE_SEES: 'x' }, 'elsewhere nothing is added')
+  })
 })
+
+// What a Windows test file's process is given empty when its environment leaves these out: every name libuv copies but
+// Windows' own folder, and `named` aside.
+function emptiedOnWindows(named: readonly string[]): Record<string, string> {
+  const copied = ['HOMEDRIVE', 'HOMEPATH', 'LOGONSERVER', 'PATH', 'TEMP', 'USERDOMAIN', 'USERNAME', 'USERPROFILE']
+  return Object.fromEntries(copied.filter((name) => !named.includes(name)).map((name) => [name, '']))
+}
 
 describe('waiting', () => {
   test('bounded waits for work, a timeout or a stop, whichever comes first', async () => {
