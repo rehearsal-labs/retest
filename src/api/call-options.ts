@@ -8,7 +8,8 @@ import { formatValue } from './format-value.ts'
  */
 export type CallOptions = { readonly timeout?: number | undefined }
 
-export type ReadCallOptions = { readonly ok: true; readonly timeoutMs?: number } | { readonly ok: false; readonly problem: string }
+/** The options read, or why they are refused, with the id of the rule a refusal stands on when one does. */
+export type ReadCallOptions = { readonly ok: true; readonly timeoutMs?: number } | { readonly ok: false; readonly problem: string; readonly rule?: 'R7' }
 
 /**
  * Reads the options a JavaScript caller may have passed to an action any way it liked, and says what is wrong. A
@@ -22,10 +23,21 @@ export function readCallOptions(kind: string, options: unknown): ReadCallOptions
   if (typeof options !== 'object' || options === null || Array.isArray(options)) return refusal
   const given = Object.entries(options).filter(([, value]) => value !== undefined)
   const unknown = given.find(([key]) => key !== 'timeout')
+  if (unknown?.[0] === 'force') return { ok: false, problem: forceRefusal(kind), rule: 'R7' }
   if (unknown !== undefined) return { ok: false, problem: `Unknown ${kind}() option ${JSON.stringify(unknown[0])}. Its only option is timeout.` }
   const [entry] = given
   if (entry === undefined) return { ok: true }
   const [, timeout] = entry
   if (typeof timeout === 'number' && Number.isInteger(timeout) && timeout >= 1 && timeout <= maxTimeout) return { ok: true, timeoutMs: timeout }
   return { ok: false, problem: `The timeout option of ${kind}() must be a whole number of milliseconds from 1 to ${maxTimeout}, received ${formatValue(timeout)}.` }
+}
+
+/**
+ * R7, real-input: why an action refuses Playwright's `force`, which skips its checks of what a person could reach.
+ * Retest has no such way round, on any action.
+ *
+ * @example forceRefusal('click') // "click() has no force option: Retest acts only on an element a person could reach (R7 real-input). …"
+ */
+export function forceRefusal(kind: string): string {
+  return `${kind}() has no force option: Retest acts only on an element a person could reach (R7 real-input). Wait for it with expect(), or close what covers it first.`
 }

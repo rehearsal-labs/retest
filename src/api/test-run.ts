@@ -576,7 +576,8 @@ export class TestRun {
     const operation = this.#track<void>('action', work)
     const read = readCallOptions(calledMethod(command), options)
     if (!read.ok) {
-      operation.reject(this.#refusal() ?? this.fail(failure('usage', read.problem, location)))
+      const refused = failure('usage', read.problem, location)
+      operation.reject(this.#refusal() ?? this.fail(read.rule === undefined ? refused : { ...refused, details: { rule: read.rule } }))
       return operation
     }
     const refusal = this.#refusal() ?? this.#whileReading(work) ?? this.#clash(app, work, 'action')

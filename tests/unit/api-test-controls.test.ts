@@ -83,7 +83,12 @@ describe('per-call timeouts', () => {
     assert.deepEqual(readCallOptions('click', {}), { ok: true })
     assert.deepEqual(readCallOptions('click', { timeout: undefined }), { ok: true })
     assert.deepEqual(readCallOptions('goto', { timeout: 1500 }), { ok: true, timeoutMs: 1500 })
-    assert.deepEqual(readCallOptions('click', { force: true }), { ok: false, problem: 'Unknown click() option "force". Its only option is timeout.' })
+    assert.deepEqual(readCallOptions('click', { delay: 10 }), { ok: false, problem: 'Unknown click() option "delay". Its only option is timeout.' })
+    assert.deepEqual(readCallOptions('click', { force: true }), {
+      ok: false,
+      problem: 'click() has no force option: Retest acts only on an element a person could reach (R7 real-input). Wait for it with expect(), or close what covers it first.',
+      rule: 'R7',
+    })
     assert.deepEqual(readCallOptions('fill', { timeout: 0 }), {
       ok: false,
       problem: 'The timeout option of fill() must be a whole number of milliseconds from 1 to 2147483647, received 0.',
@@ -175,14 +180,15 @@ describe('per-call timeouts', () => {
     assert.equal(verdict.failure?.message, 'page.setDefaultTimeout() takes a whole number of milliseconds from 1 to 2147483647, received 0. Every call stays inside the test\'s time.')
   })
 
-  check('an option the action does not take fails the test as a usage failure and sends nothing', async () => {
+  check('R7: force is refused by name as a usage failure, and nothing is sent', async () => {
     const { runPage, messages } = inProcessRun('a.retest.ts', pageWithText('Saved'))
     const verdict = await runPage(async ({ page }) => {
       await page.getByTestId('save-task').click({ force: true })
     })
     assert.equal(verdict.status, 'failed')
     assert.equal(verdict.failure?.class, 'usage')
-    assert.equal(verdict.failure?.message, 'Unknown click() option "force". Its only option is timeout.')
+    assert.equal(verdict.failure?.message, 'click() has no force option: Retest acts only on an element a person could reach (R7 real-input). Wait for it with expect(), or close what covers it first.')
+    assert.equal(verdict.failure?.details?.['rule'], 'R7')
     assert.equal(commandsOf(messages).length, 0)
   })
 })

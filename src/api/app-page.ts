@@ -7,7 +7,7 @@ import type { BuiltRecipe } from './locator-recipes.ts'
 import type { Alert, Download, FileChooser, Frame, Locator, NativeKeyboard, NativeLocatorStep, Page, SwipeDirection } from './page.ts'
 import type { TestRun } from './test-run.ts'
 import { Deadline } from '../protocol/deadline.ts'
-import { withLocation } from '../protocol/failures.ts'
+import { failure, withLocation } from '../protocol/failures.ts'
 import { parseKey } from '../protocol/keys.ts'
 import { pageAddress } from '../protocol/locator-checks.ts'
 import { framePathOf, sameFramePath } from '../protocol/locator.ts'
@@ -376,6 +376,7 @@ export class AppLocator implements Locator<true> {
     if (into === undefined) throw misuse(`dragTo() takes the locator of the element to drop on, such as page.getByTestId('done'), received ${formatValue(target)}.`, run)
     if (into.run !== run || into.app !== app) throw misuse(`dragTo() drops on an element of the same page. The target is a locator of ${into.app === app ? 'another test' : `the app ${into.app}`}.`, run)
     const read = readDragOptions(options)
+    if (!read.ok && read.rule !== undefined) throw run.fail({ ...failure('usage', read.problem, location), details: { rule: read.rule } })
     if (!read.ok) throw misuse(read.problem, run)
     return run.action(app, { kind: 'dragTo', locator: recipe, target: into.recipe, ...read.steps }, location, read.call)
   }
