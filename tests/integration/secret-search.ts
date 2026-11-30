@@ -1,6 +1,7 @@
 import type { Dirent } from 'node:fs'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
+import { errorCode } from '../../src/shared/error-code.ts'
 
 // The secret gate's search (R1), for tests whose secret is typed through the door: a value looked for whole, in every
 // form a page, a browser or a tool could write it, and in every part of ten characters, in text and in every file under
@@ -35,25 +36,33 @@ export function textHolds(text: string, value: string): boolean {
 
 /**
  * The files under `folder` that hold `value` in any form or part, each as its path relative to the folder and the forms
- * it holds. A link is not followed, so a project's link to Retest's own source is not searched. A file or folder that
- * goes or is locked while it is read is passed over, as a browser removes and locks its profile's files as it runs.
+ * it holds. A link is not followed, so a project's link to Retest's own source is not searched. A file a browser removed
+ * between the listing and the read is gone and holds nothing. A file that is there and cannot be read whole, locked by
+ * a browser or larger than the search reads, fails the search by name: a search that skipped it would claim too much.
  *
  * @example filesHolding(project.folder, 'ada.canary@example.com') // []
  */
 export function filesHolding(folder: string, value: string): string[] {
   const forms = formsOf(value)
   const found: string[] = []
+  const unread: string[] = []
   for (const path of filesUnder(folder, '')) {
+    let bytes: Buffer
     try {
       const file = join(folder, path)
-      if (statSync(file).size > 64 * 1024 * 1024) continue
-      const bytes = readFileSync(file)
-      const held = [...new Set(forms.filter((form) => bytes.includes(form.bytes)).map((form) => form.name))]
-      if (held.length > 0) found.push(`${path}: ${held.join(', ')}`)
-    } catch {
-      // The browser removed or locked the file between the listing and the read.
+      if (statSync(file).size > 256 * 1024 * 1024) {
+        unread.push(`${path}: larger than 256 MiB`)
+        continue
+      }
+      bytes = readFileSync(file)
+    } catch (error) {
+      if (errorCode(error) !== 'ENOENT') unread.push(`${path}: ${errorCode(error) ?? String(error)}`)
+      continue
     }
+    const held = [...new Set(forms.filter((form) => bytes.includes(form.bytes)).map((form) => form.name))]
+    if (held.length > 0) found.push(`${path}: ${held.join(', ')}`)
   }
+  if (unread.length > 0) throw new Error(`The secret search could not read every file under ${folder}, so it proves nothing of them: ${unread.join('; ')}`)
   return found
 }
 
