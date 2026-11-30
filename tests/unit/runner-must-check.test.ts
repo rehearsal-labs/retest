@@ -243,7 +243,7 @@ describe('a rule\'s warning and an advisory AI check\'s, in one place', () => {
     assert.match(agent.text, /\nwarn a\.retest\.ts:1 looks dark\n {2}The advisory AI check evaluation-1 failed: /)
     const page = await buildReport({ directory: tempFolder('must-check-report-'), shown: 'run', source: 'result.json', result, events: [], warnings: [] })
     assert.equal(page.match(/<article class="test warned"/g)?.length, 2)
-    assert.match(page, /<h2 id="warnings">Warnings<\/h2><p>Retest does not accept the 1 with a rule's warning as proof\.<\/p>/)
+    assert.match(page, /<h2 id="warnings">Warnings<\/h2><p>Retest does not accept the 1 with a rule&#39;s warning as proof\.<\/p>/)
   })
 
   test('only a rule\'s warning stops a run that fails on warnings', () => {
