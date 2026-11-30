@@ -640,7 +640,7 @@ export class RunSession {
       attempts: attempts.filter((attempt) => {
         const refusal =
           attemptRefusal(attempt.targets, planned.config.apps, { setup: attempt.test.registered.setup === true }) ??
-          rawRefusal({ raw: attempt.test.registered.raw === true, failOnWarnings: this.#failsOnWarnings(), playwrightDriver: this.#playwrightDriver, targets: attempt.targets, apps: planned.config.apps })
+          rawRefusal({ raw: attempt.test.registered.raw === true, strict: this.#isStrict(), playwrightDriver: this.#playwrightDriver, targets: attempt.targets, apps: planned.config.apps })
         if (refusal === undefined) return true
         refused = true
         this.#record(file).tests.push(this.#notRun(this.#describe(attempt, planned), refusal))
@@ -2232,14 +2232,14 @@ export class RunSession {
   }
 
   // Whether a test that passed with a warning stops the run: the caller's word, else the config's.
-  #failsOnWarnings(): boolean {
-    return this.#options.failOnWarnings ?? (this.#options.apps.kind === 'config' && this.#options.apps.config.failOnWarnings === true)
+  #isStrict(): boolean {
+    return this.#options.strict ?? (this.#options.apps.kind === 'config' && this.#options.apps.config.strict === true)
   }
 
   #result(facts: ResultFacts): RunResult {
     const lacking = facts.evidenceStatus === undefined ? undefined : evidenceFailure(facts.evidenceStatus)
-    const failOnWarnings = this.#failsOnWarnings()
-    const outcome = runOutcome({ stoppedBy: this.#stoppedBy, runFailures: this.#runFailures, hostFailures: this.#hostFailures, outputFailures: this.#events.failures, ...(lacking === undefined ? {} : { evidenceFailure: lacking }), ...(failOnWarnings ? { failOnWarnings } : {}), files: facts.files })
+    const strict = this.#isStrict()
+    const outcome = runOutcome({ stoppedBy: this.#stoppedBy, runFailures: this.#runFailures, hostFailures: this.#hostFailures, outputFailures: this.#events.failures, ...(lacking === undefined ? {} : { evidenceFailure: lacking }), ...(strict ? { strict } : {}), files: facts.files })
     return this.#redactor.redactFields(runResultSchema, withOutcome(facts, outcome))
   }
 }

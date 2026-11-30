@@ -16,7 +16,7 @@ import { eventsOfType, runSupportFiles, supportFile, testNamed } from '../suppor
 import { tempFolder } from '../support/temp-folder.ts'
 
 // R2, must-check: the runner counts the checks it judged and decides whether a pass proved anything. A test that proved
-// nothing passes with a warning, never a clean pass and never a failure; a setting makes warnings stop the run.
+// nothing passes with a warning, never a clean pass and never a failure; a strict run stops on a rule's warning.
 
 const noChecks = 'Warning: R2 must-check\nThere are no checks in this test.\nAdd an expect() on the page for what the person should see at the end.'
 const pageNotChecked = 'Warning: R2 must-check\nNothing in this test checked the page.\nAdd an expect() on the page for what the person should see at the end.'
@@ -121,18 +121,18 @@ describe('the run\'s outcome with warnings', () => {
   })
 
   test('with the setting, the run exits 2 with its own failure, and every test keeps its status', () => {
-    const outcome = runOutcome({ ...facts, failOnWarnings: true })
+    const outcome = runOutcome({ ...facts, strict: true })
     assert.deepEqual([outcome.status, outcome.exitCode, outcome.complete, outcome.counts.passed], ['error', 2, true, 1])
     assert.deepEqual(outcome.failure, {
       class: 'no_assertions',
-      message: '1 test passed with a warning, and this run fails on warnings. Retest does not accept these tests as proof.',
+      message: '1 test passed with a warning, and this run is strict. Retest does not accept these tests as proof.',
       details: { rule: 'R2', warned: 1 },
     })
   })
 
   test('a failed test still decides exit 1, with the setting too', () => {
     const failed: TestResult = { ...warned, testId: 'a.retest.ts > fails', status: 'failed', failure: { class: 'check_failed', message: 'Expected 2, received 1.' } }
-    const outcome = runOutcome({ ...facts, failOnWarnings: true, files: [{ file: 'a.retest.ts', collection: 'ok', tests: [warned, failed] }] })
+    const outcome = runOutcome({ ...facts, strict: true, files: [{ file: 'a.retest.ts', collection: 'ok', tests: [warned, failed] }] })
     assert.equal(outcome.exitCode, 1)
     assert.equal(outcome.failure?.details?.['rule'], 'R2')
   })
@@ -143,7 +143,7 @@ describe('a run whose passes the runner did not all judge', async () => {
   const agent = writer()
   const reporters = [createHumanReporter({ stdout: human, stderr: human, color: false, runFolder: 'run' }), createAgentReporter({ stdout: agent, runFolder: 'run' })]
   const record = await runSupportFiles(['must-check.retest.ts', 'claims-unjudged-pass.retest.ts'], { reporters })
-  const strict = await runSupportFiles(['must-check.retest.ts'], { failOnWarnings: true })
+  const strict = await runSupportFiles(['must-check.retest.ts'], { strict: true })
 
   test('a test that only acts passes with the warning that it has no checks, at its own line', () => {
     const acted = testNamed(record.result, 'acts and checks nothing')
@@ -246,11 +246,11 @@ describe('a rule\'s warning and an advisory AI check\'s, in one place', () => {
     assert.match(page, /<h2 id="warnings">Warnings<\/h2><p>Retest does not accept the 1 with a rule&#39;s warning as proof\.<\/p>/)
   })
 
-  test('only a rule\'s warning stops a run that fails on warnings', () => {
-    const outcome = runOutcome({ stoppedBy: undefined, runFailures: [], outputFailures: [], files: result.files, failOnWarnings: true })
+  test('only a rule\'s warning stops a strict run', () => {
+    const outcome = runOutcome({ stoppedBy: undefined, runFailures: [], outputFailures: [], files: result.files, strict: true })
     assert.deepEqual([outcome.exitCode, outcome.failure?.details], [2, { rule: 'R2', warned: 1 }])
     const advisoryOnly = runOf([passedTest('looks dark', { evaluations: [{ ...evaluation('fail', 'advisory'), warning: advisory }] })])
-    assert.equal(runOutcome({ stoppedBy: undefined, runFailures: [], outputFailures: [], files: advisoryOnly.files, failOnWarnings: true }).exitCode, 0)
+    assert.equal(runOutcome({ stoppedBy: undefined, runFailures: [], outputFailures: [], files: advisoryOnly.files, strict: true }).exitCode, 0)
   })
 })
 
