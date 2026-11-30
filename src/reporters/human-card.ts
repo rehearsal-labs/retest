@@ -1,6 +1,7 @@
 import { truncateText, type SourceLocation, type TruncatedText } from '../protocol/failures.ts'
 import { formatLocation } from '../protocol/location.ts'
 import { describeLocator } from '../protocol/locator.ts'
+import { ruleInMessage } from '../protocol/rules.ts'
 import { readCodeFrame } from './code-frame.ts'
 import { formatInspectCommand } from './commands.ts'
 import { diffLines } from './diff.ts'
@@ -88,7 +89,7 @@ function callLines(card: FailureCard, style: Style): string[] {
   const locator = call === undefined ? undefined : callLocator(call)
   const name = call === undefined ? '' : [callName(call), ...callNotes(call)].join(', ')
   const lines = [field(style.red(style.bold(headline(card))), name)]
-  if (failure !== undefined && !messageRepeatsValues(card)) lines.push(...indented(failure.message))
+  if (failure !== undefined && !messageRepeatsValues(card)) lines.push(...ruledLines(failure.message, style))
   if (locator !== undefined) lines.push(field('Locator', describeLocator(locator)))
   if (call?.pageUrl !== undefined) lines.push(field('Page', describePage(call.pageUrl, call.pageTitle)))
   if (values !== undefined) lines.push(...valueLines(values, style))
@@ -101,7 +102,7 @@ function callLines(card: FailureCard, style: Style): string[] {
 function hostCheckLines(check: FailedHostCheck, style: Style): string[] {
   const { failure, looked } = check
   const lines = [field(style.red(style.bold(failureLabel(failure.class))), hostCheckHeading(check.check, check.app))]
-  if (!hostCheckMessageRepeats(check)) lines.push(...indented(failure.message))
+  if (!hostCheckMessageRepeats(check)) lines.push(...ruledLines(failure.message, style))
   lines.push(field('Expected', hostCheckExpectation(check.check)))
   if (looked !== undefined) lines.push(field('Page', hostCheckPage(check.check, looked.actual)), field('Waited', describeHostCheckWait(looked, formatDuration)))
   return lines
@@ -109,6 +110,14 @@ function hostCheckLines(check: FailedHostCheck, style: Style): string[] {
 
 function indented(message: string): string[] {
   return messageLines(message).map((line) => indent + line)
+}
+
+// A failure's message as the card prints it, with a rule's first line, "Refused: R7 real-input", in bold (lane C4).
+function ruledLines(message: string, style: Style): string[] {
+  const lines = indented(message)
+  if (ruleInMessage(message) === undefined) return lines
+  const [first = '', ...rest] = lines
+  return [`${indent}${style.bold(first.slice(indent.length))}`, ...rest]
 }
 
 function headline(card: FailureCard): string {

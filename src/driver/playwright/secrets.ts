@@ -9,7 +9,9 @@ import type { MadeUpReader } from './network-documents.ts'
 import type { PageSession } from './session.ts'
 import { originAndPath } from '../../browser/page-url.ts'
 import { describeLocator } from '../../protocol/locator.ts'
-import { secretPlaceholder } from '../../protocol/secret.ts'
+import { reachAdviceFor, unreachedFailure, unreachedReasons } from '../../protocol/real-input.ts'
+import { ruleRefusal } from '../../protocol/rules.ts'
+import { madeUpReaderCheck, secretPlaceholder, type MadeUpReaderKind } from '../../protocol/secret.ts'
 import { stillOneMatch } from './actions.ts'
 import { DeadlineReached } from './call.ts'
 import { armingFailure, runGuarded } from './guard.ts'
@@ -73,10 +75,11 @@ export async function fillSecret(session: PageSession, command: ResolvedFill, ca
     if (madeUp !== undefined) return { ok: false, failure: madeUp }
     const typed = await runGuarded(session, call, armingOf(command, located.locator), async () => {
       // Lane D7 (C-063): the field the guard armed is read for the pixel policy just before the first key, and from the
-      // last key on, read again and again while the policy asks.
+      // last key on, read again and again while the policy asks. A secret typed key by key (lane D3, pressSequentially)
+      // is read the same way, before its first character and from its last on, so its frames follow the fill's rule.
       const watched = await foundField(session, { locator: located.locator, frame: () => fieldFrame(session, command.locator, located.locator, call) }, call)
       try {
-        return await call.handOver(() => session.navigation.delivering(call.commandToken, () => call.within(session.page.keyboard.insertText(command.value))))
+        return await call.handOver(() => session.navigation.delivering(call.commandToken, () => insertSecret(session, command, call)))
       } finally {
         if (watched !== undefined) readFields(session, watched)
       }
@@ -88,11 +91,22 @@ export async function fillSecret(session: PageSession, command: ResolvedFill, ca
   }
 }
 
+// The text goes in with insertText alone: at once for a fill, or one character at a time for pressSequentially, each
+// `delay` milliseconds after the last (lane D3, C-023), and never through Playwright's own typing.
+async function insertSecret(session: PageSession, command: ResolvedFill, call: Call): Promise<void> {
+  if (command.sequentially !== true) return call.within(session.page.keyboard.insertText(command.value))
+  for (const [index, character] of [...command.value].entries()) {
+    if (index > 0 && command.delay !== undefined && command.delay > 0) await call.pause(command.delay)
+    await call.within(session.page.keyboard.insertText(character))
+  }
+}
+
+// A fill selects what the field holds first; pressSequentially types at the caret, so the field keeps it.
 function armingOf(command: ResolvedFill, locator: Locator): Arming {
   return {
     recipe: command.locator,
     locator,
-    action: 'fill',
+    action: command.sequentially === true ? 'type' : 'fill',
     focus: true,
     origins: command.allowedOrigins,
     secret: command.secret,
@@ -113,10 +127,11 @@ async function madeUpRefusal(session: PageSession, command: ResolvedFill, field:
   const reader = await call.within(madeUpReader(await fieldFrame(session, command.locator, field, call)))
   if (reader === undefined) return undefined
   const shown = shownOf(command.secret)
+  // The facts the runner words the refusal from (lane C4): which document, and its address, redacted with the failure.
   return {
     class: 'not_actionable',
-    message: `Could not fill ${describeLocator(command.locator)} with ${shown}: ${readerReason(reader)}, and Retest never types ${shown} ${reader.whose === 'field' ? 'into one' : 'where a made-up response can read it'}. Retest did not type it.${readerAdvice(reader)}`,
-    details: { rule: 'R1', madeUp: true, inputSent: false },
+    message: `Retest did not type ${shown} into ${describeLocator(command.locator)}: a document a made-up response served can read the field.`,
+    details: { rule: 'R1', check: madeUpReaderCheck, reader: readerKind(reader), address: addressOf(reader), inputSent: false },
   }
 }
 
@@ -138,25 +153,12 @@ async function fieldFrame(session: PageSession, recipe: LocatorRecipe, field: Lo
   }
 }
 
-// Why a made-up document can read the field, in words: which document, and what made it so.
-function readerReason(reader: MadeUpReader): string {
-  const address = addressOf(reader)
-  const readsIt = `at ${address}, which can read the field,`
-  const whose = {
-    field: reader.frame.parentFrame() === null ? 'the page' : 'the frame the field is in',
-    frame: `a frame of the page ${readsIt}`,
-    opener: `a document of the page that opened this one, ${readsIt}`,
-    opened: `a page this one opened, ${readsIt}`,
-    related: `another page opened from the same pages as this one, ${readsIt}`,
-  }[reader.whose]
-  if (reader.untold === 'served-before') return `a made-up response answered ${address} earlier in this test, and the browser can show it again from its cache, so Retest cannot tell whether ${whose} shows one`
-  if (reader.untold === 'unanswered') return `Retest saw no answer for the document ${whose} shows, so it cannot tell whether it is a made-up response`
-  return `${whose} shows a made-up response`
-}
-
-// What to do about a refusal Retest cannot lift by itself: a page at an address the test made up earlier.
-function readerAdvice(reader: MadeUpReader): string {
-  return reader.untold === 'served-before' ? ` Type the secret in a test that does not make up ${addressOf(reader)}.` : ''
+// Which document can read the field, as `details.reader` names it: a reason Retest cannot tell first, then whose it is.
+function readerKind(reader: MadeUpReader): MadeUpReaderKind {
+  if (reader.untold === 'served-before') return 'served-before'
+  if (reader.untold === 'unanswered') return 'untold'
+  const kinds = { field: 'field', frame: 'frame', opener: 'opener', opened: 'popup', related: 'by-name' } as const
+  return kinds[reader.whose]
 }
 
 function addressOf(reader: MadeUpReader): string {
@@ -208,13 +210,14 @@ function secretRefusal(refused: RefusedArming, arming: Arming): Failure {
         details: { field: refused.field },
       }
     case 'read-only':
-      return { class: 'not_actionable', message: `Could not fill ${field} with ${shown}: it is read-only.`, details: { check: 'editable', inputSent: false } }
+      return ruleRefusal('R7', { class: 'not_actionable', happened: `Could not fill ${field} with ${shown}: it is read-only.`, todo: reachAdviceFor('editable'), details: { check: 'editable', inputSent: false } })
     case 'unfocused':
-      return {
+      return ruleRefusal('R7', {
         class: 'not_actionable',
-        message: `Could not fill ${field} with ${shown}: the keyboard focus moved to ${refused.focus} before Retest typed. Retest did not type ${shown}.`,
+        happened: `Could not fill ${field} with ${shown}: the keyboard focus moved to ${refused.focus} before Retest typed. Retest did not type ${shown}.`,
+        todo: reachAdviceFor('focused'),
         details: { check: 'focused', focus: refused.focus, inputSent: false },
-      }
+      })
     default:
       return armingFailure(refused, arming)
   }
@@ -250,11 +253,7 @@ async function whileOpening(session: PageSession, recipe: LocatorRecipe, call: C
 
 type FieldState = 'ready' | 'hidden' | 'disabled' | 'read-only'
 
-const unreadyWords: Readonly<Record<Exclude<FieldState, 'ready'>, { readonly check: string; readonly reason: string }>> = {
-  hidden: { check: 'visible', reason: 'it is not visible' },
-  disabled: { check: 'enabled', reason: 'it is disabled' },
-  'read-only': { check: 'editable', reason: 'it is read-only' },
-}
+const unreadyChecks: Readonly<Record<Exclude<FieldState, 'ready'>, 'visible' | 'enabled' | 'editable'>> = { hidden: 'visible', disabled: 'enabled', 'read-only': 'editable' }
 
 /**
  * Waits until Playwright's own checks find the field visible, enabled and editable, within the fill's time, as
@@ -282,9 +281,9 @@ async function awaitEditable(field: Locator, recipe: LocatorRecipe, call: Call):
 }
 
 function unready(recipe: LocatorRecipe, state: Exclude<FieldState, 'ready'>, call: Call): Failure {
-  const { check, reason } = unreadyWords[state]
+  const check = unreadyChecks[state]
   const waitedMs = call.deadline.budgetMs
-  return { class: 'not_actionable', message: `Could not fill ${describeLocator(recipe)} within ${waitedMs} ms: ${reason}.`, details: { check, waitedMs, inputSent: false } }
+  return unreachedFailure({ action: `fill ${describeLocator(recipe)}`, check, said: unreachedReasons[check], covered: false, waitedMs, details: { check, waitedMs, inputSent: false } })
 }
 
 async function fieldState(field: Locator, call: Call): Promise<FieldState> {

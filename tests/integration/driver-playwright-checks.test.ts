@@ -385,7 +385,7 @@ for (const engine of engines) {
     // What stays out is refused by name, on every driver.
     assertFailed(finished, names.refusedMatcher, 'unsupported', /^toHaveRole is not in Retest\. Find the element by its role with getByRole\(\) and check it with toBeVisible\(\)\.$/)
     assertFailed(finished, names.refusedOption, 'unsupported', /^toHaveText\(…, \{ useInnerText \}\) is not in Retest, which reads the element's text nodes\. Leave it out, or read innerText with page\.evaluate\(\) and check it with toBe\(\), a check that does not count as a check of the page \(R2\)\. Raw Playwright access has page\.evaluate\(\): give the test \{ raw: true \} and call page\.raw\(\)\.$/)
-    assertFailed(finished, names.predicate, 'usage', /^toHaveURL\(\) takes no function\./)
+    assertFailed(finished, names.predicate, 'usage', /^Refused: R6 runner-judges\ntoHaveURL\(\) takes no function\./)
 
     if (!onPlaywright) {
       // Retest's own driver reads a label and aria-disabled as Retest 0.5.2 did, and refuses each check that needs a new

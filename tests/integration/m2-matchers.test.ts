@@ -163,7 +163,7 @@ test('each matcher passes and fails correctly, poll never repeats an action, and
   assert.equal(app.submissions(), 2)
   const inside = testNamed(run, 'an action inside expect.poll fails the test, and is never sent')
   assert.deepEqual([inside.status, inside.failure?.class], ['failed', 'usage'])
-  assert.match(inside.failure?.message ?? '', /^expect\.poll\(\) calls its function again on every look, so the function may only read\. getByRole\('button', \{ name: 'Save' \}\)\.click\(\) on line \d+ would run again each time\.$/)
+  assert.match(inside.failure?.message ?? '', /^Refused: R5 failure-is-final\nexpect\.poll\(\) calls its function again on every look, so the function may only read\. getByRole\('button', \{ name: 'Save' \}\)\.click\(\) on line \d+ would run again each time\.\nTake the action out of the function, and run it once before expect\.poll\(\)\.$/)
   assert.equal(eventsOf(run.events, 'action.completed').filter((event) => event.testId === inside.testId && event.command === 'click').length, 0)
   const polled = testNamed(run, 'expect.poll reads again until the value matches, and never repeats the action before it')
   const pollPassed = eventsOf(run.events, 'assertion.passed').filter((event) => event.testId === polled.testId && event.matcher === 'toBe')

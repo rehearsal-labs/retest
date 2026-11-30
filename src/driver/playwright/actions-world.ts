@@ -121,7 +121,15 @@ const engineSource = String.raw`(() => {
     if (ask.enabled && isDisabled(element)) return blocked('enabled')
     if (ask.editable && isReadOnly(element)) return blocked('editable')
     let point = null
-    if (ask.hit) {
+    if (ask.hit && ask.at) {
+      // Lane D3: the point of the element the test named, from the top left corner of its padding box, as Playwright reads it.
+      const box = element.getBoundingClientRect()
+      const at = { x: box.left + element.clientLeft + ask.at.x, y: box.top + element.clientTop + ask.at.y }
+      const hit = elementAt(at.x, at.y)
+      if (hit === null) return blocked('hit-target')
+      if (!reaches(element, hit)) return blocked('hit-target', describe(hit))
+      point = at
+    } else if (ask.hit) {
       if (!centreInView(element.getBoundingClientRect())) element.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' })
       point = visibleCentre(element.getBoundingClientRect())
       if (point === null) return blocked('in-view')
@@ -136,12 +144,13 @@ const engineSource = String.raw`(() => {
     }
     return { ok: true, point, scale: visualViewport.scale }
   }
-  const fitFill = (control, multiline) => {
+  const fitFill = (control) => {
     if (named(control, 'textarea')) return { status: 'ok' }
     if (named(control, 'input')) {
-      if (scriptedTypes.includes(control.type)) return { status: 'unsupported', reason: 'scripted', element: describeField(control) }
+      // Lane D3 (C-014): a date, time, range or colour field is set by script (actions-script.ts), and a line break in a
+      // one-line field goes in as the browser takes it, as Playwright's fill puts it in.
+      if (scriptedTypes.includes(control.type)) return { status: 'script', type: control.type }
       if (!fieldTypes.includes(control.type)) return { status: 'unsupported', reason: 'field', element: describeField(control) }
-      if (multiline) return { status: 'unsupported', reason: 'multiline', element: describeField(control) }
       return { status: 'ok' }
     }
     if (control.isContentEditable) return { status: 'ok' }
@@ -179,9 +188,16 @@ const engineSource = String.raw`(() => {
     const at = typing().get(element)
     return at === undefined ? 0 : Math.max(0, Math.ceil(1100 - (performance.now() - at)))
   }
+  // An option matches a choice when every key the choice names matches: its label, its value, its index, and for
+  // selectOption's bare string (lane D3, C-020) its value or its label.
+  const matchesChoice = (option, choice) =>
+    (choice.label === undefined || normalize(option.label) === normalize(choice.label)) &&
+    (choice.value === undefined || option.value === choice.value) &&
+    (choice.index === undefined || option.index === choice.index) &&
+    (choice.text === undefined || option.value === choice.text || normalize(option.label) === normalize(choice.text))
   const chooseOptions = (select, choices) => {
     const options = [...select.options]
-    const matches = choices.map((choice) => options.filter((option) => ('label' in choice ? normalize(option.label) === normalize(choice.label) : option.value === choice.value)))
+    const matches = choices.map((choice) => options.filter((option) => matchesChoice(option, choice)))
     const problem = (kind, index) => ({ status: 'option', problem: kind, choice: index, count: matches[index].length })
     const ambiguous = matches.findIndex((found) => found.length > 1)
     if (ambiguous !== -1) return problem('ambiguous', ambiguous)
@@ -272,7 +288,8 @@ const engineSource = String.raw`(() => {
     if (request.multiple && !select.multiple) return { status: 'unsupported', reason: 'multiple', element: describe(select) }
     const chosen = chooseOptions(select, request.choices)
     if (chosen.status !== 'chosen') return chosen
-    if (isSelection(select, chosen.options)) return { status: 'unchanged' }
+    const values = chosen.options.map((option) => option.value)
+    if (isSelection(select, chosen.options)) return { status: 'unchanged', values }
     const ready = readiness(select, { enabled: true, editable: false, hit: true, focus: false })
     if (!ready.ok) return { status: 'blocked', check: ready.check, covering: ready.covering }
     const plan = select.multiple ? (request.runs === true ? runPlan(select, chosen.options) : togglePlan(select, chosen.options)) : typePlan(select, chosen.options[0])
@@ -280,7 +297,7 @@ const engineSource = String.raw`(() => {
     if (plan === null) return { status: 'unreachable', element: describe(select) }
     const focused = readiness(select, { enabled: true, editable: false, hit: false, focus: true })
     if (!focused.ok) return { status: 'blocked', check: focused.check, covering: null }
-    return { status: 'ready', plan, want: chosen.options.map((option) => option.label) }
+    return { status: 'ready', plan, want: chosen.options.map((option) => option.label), values }
   }
   const readSelection = (select, choices) => {
     if (!named(select, 'select')) return { status: 'lost', selected: [] }
@@ -371,7 +388,7 @@ const engineSource = String.raw`(() => {
   const read = (root, request) => {
     switch (request.read) {
       case 'fit-fill':
-        return fitFill(withLabel(element(root)), request.multiline === true)
+        return fitFill(withLabel(element(root)))
       case 'fit-check':
         return fitCheck(element(root), request.checked === true)
       case 'checked':
@@ -432,7 +449,7 @@ export function registerActionEngine(library: Playwright): Promise<void> {
 
 /** A read the engine answers, as the actions ask it. */
 export type ActionRead =
-  | { readonly read: 'fit-fill'; readonly multiline: boolean }
+  | { readonly read: 'fit-fill' }
   | { readonly read: 'fit-check'; readonly checked: boolean }
   | { readonly read: 'checked' }
   | { readonly read: 'ready'; readonly ask: ReadinessAsk }
@@ -447,10 +464,10 @@ export type ActionRead =
 
 /**
  * What a readiness read checks, in order, beyond being attached and visible: `enabled`, `editable`, `hit` (scrolled
- * into view when its centre is not, and nothing else at its visible centre), and `focus` (focused, and keeping the
- * focus in the same task).
+ * into view when its centre is not, and nothing else at its visible centre, or at the point `at` of it, lane D3), and
+ * `focus` (focused, and keeping the focus in the same task).
  */
-export type ReadinessAsk = { readonly enabled: boolean; readonly editable: boolean; readonly hit: boolean; readonly focus: boolean }
+export type ReadinessAsk = { readonly enabled: boolean; readonly editable: boolean; readonly hit: boolean; readonly focus: boolean; readonly at?: { readonly x: number; readonly y: number } }
 
 /** Where a read runs: on the one element a locator finds, or on the page's document. */
 export type ReadScope = { readonly locator: Locator } | { readonly page: Page }
@@ -460,7 +477,7 @@ export type ReadScope = { readonly locator: Locator } | { readonly page: Page }
  * the scope's locator matches, so the read takes `timeoutMs`, at least one millisecond. A locator that matches several
  * elements fails as Playwright's strict mode fails it.
  *
- * @example const fit = await readInPlaywrightWorld({ locator }, { read: 'fit-fill', multiline: false }, fitFillSchema, 500)
+ * @example const fit = await readInPlaywrightWorld({ locator }, { read: 'fit-fill' }, fitFillSchema, 500)
  */
 export async function readInPlaywrightWorld<T>(scope: ReadScope, request: ActionRead, schema: Schema<T>, timeoutMs: number): Promise<T> {
   const selector = `${actionEngineName}=${encodeURIComponent(JSON.stringify(request))}`

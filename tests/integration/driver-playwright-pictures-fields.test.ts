@@ -16,7 +16,8 @@ import { drivenByPlaywright } from './engines.ts'
 // secret, yellow while a password field holds it as dots, red whenever what the field holds could be read on screen, and
 // green once the field has left the page. No frame of the video may be red; yellow and green frames prove the frames
 // around the secret are kept. The styled field is a text field drawn as dots by `-webkit-text-security`, which a page
-// can take away at any moment, so it paints red too: Retest withholds it. The cases need RETEST_DRIVER=playwright.
+// can take away at any moment, so it paints red too: Retest withholds it. A secret typed key by key with
+// pressSequentially (lane D3) is held to the same rule. The cases need RETEST_DRIVER=playwright.
 
 const engines: readonly WebEngine[] = ['chromium', 'firefox', 'webkit']
 const skip = drivenByPlaywright() ? false : 'lane D7 tests the Playwright driver, and RETEST_DRIVER is not playwright'
@@ -87,6 +88,26 @@ test('a text field styled to look masked is withheld as a text field', async ({ 
   await pause(500)
   await page.getByLabel('Password').fill(secret('password'))
   await pause(700)
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await pause(900)
+  await expect(page.getByTestId('state')).toHaveText('Signed in')
+})
+
+test('a secret typed key by key into a text field is withheld until it leaves the page', async ({ page }) => {
+  await page.goto('/text')
+  await pause(500)
+  await page.getByLabel('Password').pressSequentially(secret('password'), { delay: 40 })
+  await pause(700)
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await pause(900)
+  await expect(page.getByTestId('state')).toHaveText('Signed in')
+})
+
+test('a secret typed key by key into a password field is recorded as dots', async ({ page }) => {
+  await page.goto('/password')
+  await pause(500)
+  await page.getByLabel('Password').pressSequentially(secret('password'), { delay: 40 })
+  await pause(900)
   await page.getByRole('button', { name: 'Sign in' }).click()
   await pause(900)
   await expect(page.getByTestId('state')).toHaveText('Signed in')
@@ -174,6 +195,10 @@ for (const engine of engines) {
       assert.deepEqual(stretchesOf(run, 'a text field is withheld until it leaves the page, and the rest of the test is recorded'), { withheld: ['text'], resumed: ['field_gone'], masked: 0 })
       assert.deepEqual(stretchesOf(run, 'a text field styled to look masked is withheld as a text field'), { withheld: ['text'], resumed: ['field_gone'], masked: 0 })
       assert.deepEqual(stretchesOf(run, 'a password field the page itself switches to text is withheld from that moment'), { withheld: ['text'], resumed: ['field_gone'], masked: 1 })
+      // Lane D3: a secret typed key by key, with pressSequentially, is read before its first character and after its
+      // last, and kept or withheld by the same rule as a fill's.
+      assert.deepEqual(stretchesOf(run, 'a secret typed key by key into a text field is withheld until it leaves the page'), { withheld: ['text'], resumed: ['field_gone'], masked: 0 })
+      assert.deepEqual(stretchesOf(run, 'a secret typed key by key into a password field is recorded as dots'), { withheld: [], resumed: [], masked: 1 })
     })
 
     await t.test('no frame of any video shows the secret, and the frames around it are kept', { skip: machineFfmpeg === undefined ? 'unverified: no ffmpeg of the machine to decode the videos with' : false }, () => {
@@ -182,7 +207,10 @@ for (const engine of engines) {
       assert.deepEqual(password.filter(isRed), [], 'no frame while the field showed its text')
       assert.ok(password.some(isYellow), 'frames of the password field holding the secret as dots were kept')
       assert.ok(password.some(isGreen), 'frames after the sign-in were kept')
-      for (const name of ['a text field is withheld until it leaves the page, and the rest of the test is recorded', 'a text field styled to look masked is withheld as a text field', 'a password field the page itself switches to text is withheld from that moment']) {
+      const typedPassword = colours(run, 'a secret typed key by key into a password field is recorded as dots', machineFfmpeg)
+      assert.deepEqual(typedPassword.filter(isRed), [], 'no frame of the password typed key by key showed its text')
+      assert.ok(typedPassword.some(isYellow), 'frames of the password typed key by key, held as dots, were kept')
+      for (const name of ['a text field is withheld until it leaves the page, and the rest of the test is recorded', 'a text field styled to look masked is withheld as a text field', 'a password field the page itself switches to text is withheld from that moment', 'a secret typed key by key into a text field is withheld until it leaves the page']) {
         const frames = colours(run, name, machineFfmpeg)
         assert.deepEqual(frames.filter(isRed), [], `${name}: no frame shows the field's text`)
         assert.ok(frames.some(isGreen), `${name}: the rest of the test after the sign-in was recorded`)

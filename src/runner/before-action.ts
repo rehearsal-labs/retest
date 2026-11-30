@@ -1,4 +1,4 @@
-import type { BrowserCommand, OwnedPage } from '../browser/contract.ts'
+import type { BrowserCommand, DispatchedCommand, InputDispatch, OwnedPage, WebSession } from '../browser/contract.ts'
 import type { CommandResult, Observation, PageCommand } from '../protocol/commands.ts'
 import type { Failure } from '../protocol/failures.ts'
 import type { LocatorRecipe } from '../protocol/locator.ts'
@@ -6,7 +6,10 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { Deadline } from '../protocol/deadline.ts'
 import { describeEmptyStep, describeLocator } from '../protocol/locator.ts'
 import { describeOptionChoice, describeOptionChoices } from '../protocol/option-choices.ts'
+import { unreachedFailure, unreachedReasons } from '../protocol/real-input.ts'
 import { shorten } from '../protocol/text.ts'
+import { wordedAnswer } from './rule-facts.ts'
+import { tapOf } from './touch-pointer.ts'
 
 // Lane C2: what the runner does before every action, once for every driver that leaves it the look (SURFACE part 5,
 // "Who does what"). It looks through the driver's own look, the one a check uses, until each element the action names
@@ -77,15 +80,41 @@ export async function lookBeforeAction({ page, command, deadline, signal, touch 
  *
  * @example const result = await sendAction(page, { kind: 'click', locator }, 5000)
  */
-export async function sendAction(page: LookingPage, command: BrowserCommand, timeoutMs: number, options: { readonly signal?: AbortSignal; readonly commandToken?: number; readonly touch?: boolean } = {}): Promise<CommandResult> {
+export async function sendAction(page: LookingPage, command: BrowserCommand, timeoutMs: number, options: SendOptions = {}): Promise<CommandResult> {
+  return lookThenSend(page, command, timeoutMs, options, (told, handedMs) => page.execute(told, handedMs, options.signal, options.commandToken))
+}
+
+/** How an action is sent outside a running test: the signal that stops it, its token, and whether its page emulates a touch screen. */
+export type SendOptions = { readonly signal?: AbortSignal; readonly commandToken?: number; readonly touch?: boolean }
+
+/**
+ * `sendAction` for a caller that keeps how far the page's input got, as an agent session does: the page's own
+ * `dispatch`, after the runner's look. An action the look refused sent nothing.
+ *
+ * @example const { result, input } = await dispatchAction(page, { kind: 'click', locator }, 5000, { signal })
+ */
+export async function dispatchAction(page: LookingPage & Pick<WebSession, 'dispatch'>, command: BrowserCommand, timeoutMs: number, options: SendOptions = {}): Promise<DispatchedCommand> {
+  let input: InputDispatch = 'not_sent'
+  const result = await lookThenSend(page, command, timeoutMs, options, async (told, handedMs) => {
+    const dispatched = await page.dispatch(told, handedMs, options.signal, options.commandToken)
+    input = dispatched.input
+    return dispatched.result
+  })
+  return { result, input }
+}
+
+// The look before an action, then the action through `send` with the time left, again after each `stale` answer.
+async function lookThenSend(page: LookingPage, command: BrowserCommand, timeoutMs: number, options: SendOptions, send: (told: BrowserCommand, handedMs: number) => Promise<CommandResult>): Promise<CommandResult> {
   const deadline = new Deadline(timeoutMs)
   const signal = options.signal ?? new AbortController().signal
   const touch = options.touch === true
   const looked = await lookBeforeAction({ page, command, deadline, signal, touch })
   if (!looked.ok) return { ok: false, failure: looked.failure }
   const told = toldInput(page, command, touch)
-  if (!looked.looked) return page.execute(told, timeoutMs, options.signal, options.commandToken)
-  return sendLooked({ page, command, deadline, signal, touch }, (handedMs) => page.execute(told, handedMs, options.signal, options.commandToken))
+  // A refusal the driver answered as facts is worded in its rule's form, as a run words it (lane C4).
+  const worded = async (handedMs: number): Promise<CommandResult> => wordedAnswer(told, await send(told, handedMs))
+  if (!looked.looked) return worded(timeoutMs)
+  return sendLooked({ page, command, deadline, signal, touch }, worded)
 }
 
 /**
@@ -97,7 +126,8 @@ export async function sendAction(page: LookingPage, command: BrowserCommand, tim
  */
 export function toldInput(page: Pick<OwnedPage, 'runnerLooks'>, command: BrowserCommand, touch: boolean): BrowserCommand {
   if (page.runnerLooks !== true || !touch) return command
-  if (command.kind === 'click') return { kind: 'tap', locator: command.locator }
+  // Lane D3: the tap keeps the click's point and the keys it holds (touch-pointer.ts).
+  if (command.kind === 'click') return tapOf(command)
   if (command.kind === 'check' || command.kind === 'uncheck') return { ...command, tap: true }
   return command
 }
@@ -230,10 +260,14 @@ export function actionPhrase(command: PageCommand, touch: boolean): ActionPhrase
     case 'uncheck':
     case 'scroll':
       return command.locator === undefined ? { verb: command.kind, described: `${command.kind} the page` } : on(command.kind, command.locator)
-    case 'press':
-      return command.locator === undefined ? { verb: `press ${shorten(command.key)}`, described: `press ${shorten(command.key)}` } : on(`press ${shorten(command.key)} on`, command.locator)
+    case 'press': {
+      // Lane D3: text typed on the page's keyboard is named by its length, never by its text (C-023).
+      const verb = command.typed !== undefined ? `type ${[...command.key].length} characters` : command.stroke === 'down' ? `hold ${shorten(command.key)} down` : command.stroke === 'up' ? `let ${shorten(command.key)} up` : `press ${shorten(command.key)}`
+      return command.locator === undefined ? { verb, described: verb } : on(`${verb} on`, command.locator)
+    }
     case 'select': {
-      const choices = command.multiple === true ? `[${command.choices.map(describeOptionChoice).join(', ')}]` : describeOptionChoices(command.choices)
+      const method = command.method ?? 'select'
+      const choices = command.multiple === true ? `[${command.choices.map((choice) => describeOptionChoice(choice, method)).join(', ')}]` : describeOptionChoices(command.choices, method)
       return on(`select ${choices} in`, command.locator)
     }
     case 'setInputFiles':
@@ -290,11 +324,9 @@ function notFound({ phrase, element, observation, drag, waitedMs }: { readonly p
   return { class: 'not_found', message: `Could not ${phrase.described}: no element matched within ${waitedMs} ms.${empty === undefined ? '' : ` ${empty}`}`, details: { waitedMs } }
 }
 
-// R7: a key goes only to an element a person could reach. The words are those the drivers gave; the rule's id travels in
-// the details, as every moved refusal's does, for lane C4 to word.
+// R7: a key goes only to an element a person could reach, in the words and form every web driver shares (lane C4).
 function keyUnreachable(phrase: ActionPhrase, check: 'visible' | 'enabled', waitedMs: number): Failure {
-  const reason = check === 'visible' ? 'it is not visible' : 'it is disabled'
-  return { class: 'not_actionable', message: `Could not ${phrase.described} within ${waitedMs} ms: ${reason}.`, details: { check, covering: null, waitedMs, rule: 'R7' } }
+  return unreachedFailure({ action: phrase.described, check, said: unreachedReasons[check], covered: false, waitedMs, details: { check, covering: null, waitedMs } })
 }
 
 /**

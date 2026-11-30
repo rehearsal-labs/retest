@@ -22,7 +22,8 @@ import { Deadline, elapsedMs, smallestBudget } from '../protocol/deadline.ts'
 import { failure, withAlso, withLocation } from '../protocol/failures.ts'
 import { formatLine } from '../protocol/location.ts'
 import { rawNotDeclared } from '../protocol/raw-access.ts'
-import { readCallOptions } from './call-options.ts'
+import { ruleRefusal } from '../protocol/rules.ts'
+import { readCallOptions, type ReadCallOptions } from './call-options.ts'
 import { CommandLanes } from './command-lanes.ts'
 import { callInScope, currentScope, type Scope } from './context.ts'
 import { failureFrom, fromEarlierTest, RetestError } from './failure.ts'
@@ -129,7 +130,8 @@ type WaitRequest = { kind: 'wait'; waitForEvent?: true } | { kind: 'stop'; wait:
 /** How a test ended, as the child reports it. */
 export type Verdict = { status: 'passed' | 'failed'; failure?: Failure; assertionCount: number; durationMs: number }
 
-type ActionCommand = Exclude<PageCommand, { kind: 'observe' | 'observePage' | 'observeLayout' | 'observeScreenshot' }>
+/** A page command a test's action sends: every command but a look. */
+export type ActionCommand = Exclude<PageCommand, { kind: 'observe' | 'observePage' | 'observeLayout' | 'observeScreenshot' }>
 type Progress = { readonly observed: boolean; readonly settled: boolean }
 type Tracked = Work & { kind: 'action' | 'assertion' | 'read' | 'step'; operation: Progress }
 type Ending = { kind: 'returned' } | { kind: 'threw'; error: unknown } | { kind: 'aborted' }
@@ -718,9 +720,24 @@ export class TestRun {
    * config's budget, inside the test's time (C-169); without one, the page's default time does, when the test set one.
    */
   action(app: string, command: ActionCommand, location: SourceLocation | undefined, options?: unknown): Operation<void> {
+    return this.actionRead(app, command, location, readCallOptions(calledMethod(command), options))
+  }
+
+  /**
+   * `action`, with its options already read by the method that took them, as a pointer action reads its button,
+   * modifiers, position, click count and delay beside its time (C-017); a refusal rejects the action as `action` does.
+   */
+  actionRead(app: string, command: ActionCommand, location: SourceLocation | undefined, read: ReadCallOptions): Operation<void> {
+    return this.actionAnswered<void>(app, command, { location, read }, () => undefined)
+  }
+
+  /**
+   * `actionRead`, resolved with what `answer` makes of the page's answer, as `selectOption` resolves with the values it
+   * chose (C-020).
+   */
+  actionAnswered<T>(app: string, command: ActionCommand, { location, read }: { readonly location: SourceLocation | undefined; readonly read: ReadCallOptions }, answer: (result: Extract<CommandResult, { ok: true }>) => T): Operation<T> {
     const work = { label: describeCommand(command), location }
-    const operation = this.#track<void>('action', work)
-    const read = readCallOptions(calledMethod(command), options)
+    const operation = this.#track<T>('action', work)
     if (!read.ok) {
       const refused = failure('usage', read.problem, location)
       operation.reject(this.#refusal() ?? this.fail(read.rule === undefined ? refused : { ...refused, details: { rule: read.rule } }))
@@ -742,7 +759,7 @@ export class TestRun {
       this.#lanes.endAction(app, work)
       if (result.ok) {
         acting.end()
-        operation.resolve()
+        operation.resolve(answer(result))
         return
       }
       const problem = this.fail(withLocation(result.failure, location))
@@ -955,8 +972,9 @@ export class TestRun {
 
   #whileReading(work: Work): RetestError | undefined {
     if (currentScope()?.reading !== true) return undefined
-    const message = `expect.poll() calls its function again on every look, so the function may only read. ${work.label} on ${this.describeLine(work.location)} would run again each time.`
-    return this.fail(failure('usage', message, work.location))
+    // R5: an action repeated inside a check could turn a failure into a pass (lane C4).
+    const happened = `expect.poll() calls its function again on every look, so the function may only read. ${work.label} on ${this.describeLine(work.location)} would run again each time.`
+    return this.fail(ruleRefusal('R5', { class: 'usage', happened, todo: 'Take the action out of the function, and run it once before expect.poll().', location: work.location }))
   }
 
   // An action needs the app to itself; an assertion's look only needs no action running there.
@@ -964,12 +982,10 @@ export class TestRun {
     const running = this.#lanes.blocking(app, kind)
     if (running === undefined) return undefined
     const runningLine = this.describeLine(running.location)
-    const message = [
-      `${capitalize(runningLine)} (${running.label}) was still running when ${this.describeLine(next.location)} (${next.label}) sent the next command to ${app}.`,
-      `Retest sends one command at a time to each app. Add await on ${runningLine}.`,
-    ].join(' ')
+    const happened = `${capitalize(runningLine)} (${running.label}) was still running when ${this.describeLine(next.location)} (${next.label}) sent the next command to ${app}. Retest sends one command at a time to each app.`
     const details = { running: lineOrNull(running.location), next: lineOrNull(next.location) }
-    return this.fail({ ...failure('concurrent_commands', message, next.location), details })
+    // R2: a second command sent while one runs fails, in the rule's form (lane C4).
+    return this.fail(ruleRefusal('R2', { class: 'concurrent_commands', happened, todo: `Add await on ${runningLine}.`, details, location: next.location }))
   }
 
   // A test that made no check is not failed here: the runner counts the checks it judged and decides whether a pass
@@ -1003,15 +1019,16 @@ export class TestRun {
     this.#tracked = []
     return tracked.flatMap((work) => {
       const where = this.describeLine(work.location)
+      // R2: a forgotten await fails, in the rule's form (lane C4).
       if (work.kind !== 'step' && !work.operation.observed) {
-        const message =
+        const words =
           work.kind === 'assertion'
-            ? `${work.label} on ${where} never ran because nothing awaited it. Add await before expect().`
-            : `${work.label} on ${where} was never awaited. Add await before it.`
-        return [failure('not_awaited', message, work.location)]
+            ? { happened: `${work.label} on ${where} never ran because nothing awaited it.`, todo: 'Add await before expect().' }
+            : { happened: `${work.label} on ${where} was never awaited.`, todo: 'Add await before it.' }
+        return [ruleRefusal('R2', { class: 'not_awaited', ...words, location: work.location })]
       }
       if (work.operation.settled) return []
-      return [failure('not_awaited', `${work.label} on ${where} was still running when ${what} returned. Add await before it.`, work.location)]
+      return [ruleRefusal('R2', { class: 'not_awaited', happened: `${work.label} on ${where} was still running when ${what} returned.`, todo: 'Add await before it.', location: work.location })]
     })
   }
 }
@@ -1025,7 +1042,12 @@ function capitalize(text: string): string {
 function calledMethod(command: ActionCommand): string {
   switch (command.kind) {
     case 'press':
+      // Lane D3: the page keyboard's other members are presses too (C-023).
+      if (command.stroke !== undefined) return `keyboard.${command.stroke}`
+      if (command.typed !== undefined) return command.typed === 'keys' ? 'keyboard.type' : 'keyboard.insertText'
       return command.locator === undefined ? 'keyboard.press' : 'press'
+    case 'fill':
+      return command.sequentially === true ? 'pressSequentially' : 'fill'
     case 'nativeKeyboard':
       return `keyboard.${command.operation}`
     case 'nativeAlert':

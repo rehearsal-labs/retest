@@ -106,7 +106,7 @@ describe('one command at a time, for each app', () => {
       },
     })
     assert.equal(verdict.failure?.class, 'concurrent_commands')
-    assert.match(verdict.failure?.message ?? '', /sent the next command to owner\. Retest sends one command at a time to each app\. Add await on line \d+\.$/)
+    assert.match(verdict.failure?.message ?? '', /^Refused: R2 must-check\n.*sent the next command to owner\. Retest sends one command at a time to each app\.\nAdd await on line \d+\.$/)
     assert.equal(sent.length, 1)
   })
 
@@ -178,7 +178,7 @@ describe('locators', () => {
       'locator',
       'locator',
       ['text=Save'],
-      'locator() takes a CSS or XPath selector, received "text=Save". text= is one of Playwright\'s selector engines, which Retest does not take: find with getByText(), getByRole() or another finder instead. Raw Playwright access has the text= engine: give the test { raw: true } and call page.raw().',
+      'Refused: R9 whole-text\nlocator() takes a CSS or XPath selector, received "text=Save". text= is Playwright\'s text engine, which matches part of a text and ignores case, and Retest does not take it.\nUse getByText() or filter({ hasText }) instead, which match whole text. Raw Playwright access has Playwright\'s text engine: give the test { raw: true } and call page.raw().',
     ],
     [
       'selectors chained with >>',
@@ -192,7 +192,7 @@ describe('locators', () => {
       'page',
       'frameLocator',
       ['iframe:has-text("Pay")'],
-      'locator() takes a CSS or XPath selector, received "iframe:has-text(\\"Pay\\")". :has-text is Playwright\'s own, not CSS, and Retest does not take it: use filter({ hasText }) or getByText() instead, which match whole text. Raw Playwright access has :has-text: give the test { raw: true } and call page.raw().',
+      'Refused: R9 whole-text\nlocator() takes a CSS or XPath selector, received "iframe:has-text(\\"Pay\\")". :has-text is Playwright\'s own, not CSS, which matches part of a text and ignores case, and Retest does not take it.\nUse getByText() or filter({ hasText }) instead, which match whole text. Raw Playwright access has :has-text: give the test { raw: true } and call page.raw().',
     ],
     ['an empty selector', 'page', 'locator', [''], 'locator() takes a CSS or XPath selector, received an empty one.'],
     [
@@ -362,7 +362,7 @@ describe('locators', () => {
       await handle.getByRole('button', { name: 'Sign in' }).click()
     })
     assert.deepEqual(commands, [{ kind: 'fill', locator: { by: 'label', text: 'Password' }, value: { secret: 'password' } }])
-    assert.match(verdict.failure?.message ?? '', /^Line \d+ \(getByLabel\('Password'\)\.fill\(secret\("password"\)\)\) was still running/)
+    assert.match(verdict.failure?.message ?? '', /^Refused: R2 must-check\nLine \d+ \(getByLabel\('Password'\)\.fill\(secret\("password"\)\)\) was still running/)
   })
 })
 

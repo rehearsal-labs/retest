@@ -88,12 +88,9 @@ describe('press', () => {
     ],
     ['an unknown modifier', 'Ctrl+a', 'usage', 'press() takes the modifiers Shift, Control, Alt, Meta or ControlOrMeta before a key, received "Ctrl+a".'],
     ['a modifier twice', 'Control+Control+a', 'usage', 'press() takes each modifier once, received "Control+Control+a".'],
-    [
-      'Shift with a character',
-      'Shift+a',
-      'usage',
-      'Shift+ goes with a named key, or with Control, Alt or Meta, received "Shift+a". For an uppercase letter, press the letter itself, such as A.',
-    ],
+    ['a key no driver names', 'F13', 'usage', /^press\(\) takes a named key .* received "F13"\.$/],
+    ['a modifier twice, on its own', 'Shift+Shift', 'usage', /^press\(\) takes a named key .* received "Shift\+Shift"\.$/],
+    ['a delay out of range', ['Enter', { delay: 10_001 }], 'usage', /^The delay option of (keyboard\.)?press\(\) is a whole number of milliseconds from 0 to 10000, received 10001\.$/],
     ['a space', ' ', 'usage', /^press\(\) takes a named key .* received " "\.$/],
     ['no key', '', 'usage', /^press\(\) takes a named key .* received ""\.$/],
     ['a key that is not text', 13, 'usage', "press() takes a key as text, such as 'Enter', received 13."],
@@ -103,7 +100,7 @@ describe('press', () => {
       test(`${what} on the ${on} is refused at the call and never sent`, async () => {
         const { runPage, commands } = inProcessRun(file, page)
         const verdict = await runPage(({ page: handle }) =>
-          callLoosely(on === 'locator' ? handle.getByLabel('Search') : handle.keyboard, 'press', [key]),
+          callLoosely(on === 'locator' ? handle.getByLabel('Search') : handle.keyboard, 'press', Array.isArray(key) ? key : [key]),
         )
         assert.deepEqual(commands, [])
         assert.equal(verdict.failure?.class, kind)
@@ -142,7 +139,7 @@ describe('press', () => {
       expect(1).toBe(1)
     })
     assert.equal(verdict.failure?.class, 'not_awaited')
-    assert.match(verdict.failure?.message ?? '', /^page\.keyboard\.press\('Enter'\) on line \d+ was still running when the test returned\./)
+    assert.match(verdict.failure?.message ?? '', /^Refused: R2 must-check\npage\.keyboard\.press\('Enter'\) on line \d+ was still running when the test returned\.\nAdd await before it\.$/)
   })
 
   test('a press inside the function expect.poll calls is refused, since it would run on every look', async () => {
@@ -150,7 +147,7 @@ describe('press', () => {
     const verdict = await runPage(({ page: handle }) => expect.poll(() => handle.keyboard.press('ArrowDown').then(() => 1)).toBe(1))
     assert.deepEqual(commands, [])
     assert.equal(verdict.failure?.class, 'usage')
-    assert.match(verdict.failure?.message ?? '', /page\.keyboard\.press\('ArrowDown'\) on line \d+ would run again each time\.$/)
+    assert.match(verdict.failure?.message ?? '', /^Refused: R5 failure-is-final\n.*page\.keyboard\.press\('ArrowDown'\) on line \d+ would run again each time\.\nTake the action out of the function, and run it once before expect\.poll\(\)\.$/)
   })
 })
 
@@ -358,7 +355,7 @@ describe('select, check, uncheck and scroll follow every action rule', () => {
         expect(1).toBe(1)
       })
       assert.equal(verdict.failure?.class, 'not_awaited')
-      assert.match(verdict.failure?.message ?? '', new RegExp(`^${escaped(label)} on line \\d+ was still running when the test returned\\.`))
+      assert.match(verdict.failure?.message ?? '', new RegExp(`^Refused: R2 must-check\\n${escaped(label)} on line \\d+ was still running when the test returned\\.\\nAdd await before it\\.$`))
     })
 
     test(`${label}: inside the function expect.poll calls it is refused, since it would run on every look`, async () => {
@@ -366,7 +363,7 @@ describe('select, check, uncheck and scroll follow every action rule', () => {
       const verdict = await runPage(({ page: handle }) => expect.poll(() => act(handle).then(() => 1)).toBe(1))
       assert.deepEqual(commands, [])
       assert.equal(verdict.failure?.class, 'usage')
-      assert.match(verdict.failure?.message ?? '', new RegExp(`${escaped(label)} on line \\d+ would run again each time\\.$`))
+      assert.match(verdict.failure?.message ?? '', new RegExp(`^Refused: R5 failure-is-final\\n.*${escaped(label)} on line \\d+ would run again each time\\.\\nTake the action out of the function, and run it once before expect\\.poll\\(\\)\\.$`))
     })
   }
 })

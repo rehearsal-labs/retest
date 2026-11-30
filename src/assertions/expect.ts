@@ -22,6 +22,7 @@ import { describeLocator, textPatternOf } from '../protocol/locator.ts'
 import { rawAccessHas } from '../protocol/raw-access.ts'
 import { isPlainObject } from '../protocol/schema.ts'
 import { maxTimeout } from '../protocol/timeouts.ts'
+import { ruleRefusal } from '../protocol/rules.ts'
 import { askCheck } from './ask-check.ts'
 import { pollValue } from './poll-value.ts'
 import { readScreenshotCall } from './screenshot.ts'
@@ -1105,8 +1106,8 @@ class PageExpectation {
     const { run } = this.#scope
     // A function in the test would judge the page, which only Retest's own process does (R6).
     if (typeof url === 'function') {
-      const message = "toHaveURL() takes no function. Only Retest's own process judges the page, on an address it read itself. Pass the address as a string, a RegExp or a URLPattern."
-      throw run.fail({ ...failure('usage', message, run.location()), details: { rule: 'R6' } })
+      const happened = "toHaveURL() takes no function. Only Retest's own process judges the page, on an address it read itself."
+      throw run.fail(ruleRefusal('R6', { class: 'usage', happened, todo: 'Pass the address as a string, a RegExp or a URLPattern.', location: run.location() }))
     }
     if (url instanceof URLPattern) return this.#assert({ matcher: 'toHaveURL', urlPattern: urlPatternParts(url) }, readMatcherOptions('toHaveURL', options, this.#scope).timeoutMs)
     const { timeoutMs, values } = readMatcherOptions('toHaveURL', options, this.#scope, { ignoreCase: 'boolean' })
@@ -1439,8 +1440,8 @@ class ValueExpectation {
       if (isThenable(returned)) {
         // Settled quietly, so its own end is never an unhandled rejection; the test fails here, by name.
         Promise.resolve(returned).catch(() => undefined)
-        const message = `${matcher}() calls the function at once, and this one returned a promise, which ends later. Await the call inside a try block instead, and check what it threw.`
-        throw run.fail({ ...failure('usage', message, run.location()), details: { rule: 'R2' } })
+        const happened = `${matcher}() calls the function at once, and this one returned a promise, which ends later.`
+        throw run.fail(ruleRefusal('R2', { class: 'usage', happened, todo: 'Await the call inside a try block instead, and check what it threw.', location: run.location() }))
       }
       called = { threw: false }
     } catch (error) {
@@ -1452,8 +1453,8 @@ class ValueExpectation {
 
   #promiseRefused(member: 'resolves' | 'rejects'): RetestError {
     const { run } = this.#scope
-    const message = `expect().${member} is not in Retest: a value matcher checks a value, never a promise (R2). Await the promise first, then check its value, or what the page shows.`
-    return run.fail({ ...failure('usage', message, run.location()), details: { rule: 'R2' } })
+    const happened = `expect().${member} is not in Retest: a value matcher checks a value, never a promise.`
+    return run.fail(ruleRefusal('R2', { class: 'usage', happened, todo: 'Await the promise first, then check its value, or what the page shows.', location: run.location() }))
   }
 
   #assert(check: ValueCheck, shownActual: unknown = this.#actual): void {

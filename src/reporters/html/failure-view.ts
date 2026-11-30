@@ -3,6 +3,7 @@ import type { FailedHostCheck } from '../host-checks.ts'
 import type { Markup, Part } from './markup.ts'
 import { formatLocation } from '../../protocol/location.ts'
 import { describeLocator } from '../../protocol/locator.ts'
+import { ruleInMessage } from '../../protocol/rules.ts'
 import type { ReportContext } from './report-context.ts'
 import { diffLines } from '../diff.ts'
 import {
@@ -44,7 +45,7 @@ function callBlock(card: FailureCard): Markup {
   const values = recordedValues(call)
   const locator = call === undefined ? undefined : callLocator(call)
   const name = call === undefined ? '' : [callName(call), ...callNotes(call)].join(', ')
-  const message = failure !== undefined && !messageRepeatsValues(card) ? html`<pre class="words">${failure.message}</pre>` : undefined
+  const message = failure !== undefined && !messageRepeatsValues(card) ? messageBlock(failure.message) : undefined
   const rows: Line[] = []
   if (locator !== undefined) rows.push(['Locator', html`<code class="words">${describeLocator(locator)}</code>`])
   if (call?.pageUrl !== undefined) rows.push(['Page', html`<span class="words">${describePage(call.pageUrl, call.pageTitle)}</span>`])
@@ -62,14 +63,21 @@ function headline(card: FailureCard): string {
 
 function hostCheckBlock(check: FailedHostCheck): Markup {
   const { failure, looked } = check
-  const message = hostCheckMessageRepeats(check) ? undefined : html`<pre class="words">${failure.message}</pre>`
+  const message = hostCheckMessageRepeats(check) ? undefined : messageBlock(failure.message)
   const rows: Line[] = [['Expected', html`<span class="words">${hostCheckExpectation(check.check)}</span>`]]
   if (looked !== undefined) rows.push(['Page', html`<span class="words">${hostCheckPage(check.check, looked.actual)}</span>`], ['Waited', describeHostCheckWait(looked, formatDuration)])
   return html`<div class="check"><p><span class="check-name">${failureLabel(failure.class)}</span> <span class="words">${hostCheckHeading(check.check, check.app)}</span></p>${message}${lines(rows)}</div>`
 }
 
 function failureBlock(failure: Failure): Markup {
-  return html`<div class="check"><p><span class="check-name">${failureLabel(failure.class)}</span></p><pre class="words">${failure.message}</pre></div>`
+  return html`<div class="check"><p><span class="check-name">${failureLabel(failure.class)}</span></p>${messageBlock(failure.message)}</div>`
+}
+
+// A failure's message, with a rule's first line, "Refused: R7 real-input", in bold (lane C4).
+function messageBlock(message: string): Markup {
+  if (ruleInMessage(message) === undefined) return html`<pre class="words">${message}</pre>`
+  const [first = '', ...rest] = message.split('\n')
+  return html`<pre class="words"><strong>${first}</strong>${rest.length === 0 ? '' : `\n${rest.join('\n')}`}</pre>`
 }
 
 // Values on one line each are shown whole and quoted, as JSON writes them; a value that spans lines is shown as a diff.

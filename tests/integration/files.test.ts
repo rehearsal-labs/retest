@@ -130,7 +130,7 @@ test('a run uploads, catches a picker and keeps downloads, and its events and re
   const picker = testNamed(run, names.picker)
   assert.equal(picker.status, 'failed')
   assert.equal(picker.failure?.class, 'not_actionable')
-  assert.equal(picker.failure?.message, "The page opened a file picker as Retest went to click getByRole('button', { name: 'Upload' }), and nothing was waiting for one. Retest closed the picker. To give a picker files, wrap the action that opens it in page.fileChooser(), or call setInputFiles() on the file input.")
+  assert.equal(picker.failure?.message, "Refused: R8 nothing-unasked\nThe page opened a file picker as Retest went to click getByRole('button', { name: 'Upload' }), and nothing was waiting for one. Retest closed the picker.\nTo give a picker files, wrap the action that opens it in page.fileChooser(), or call setInputFiles() on the file input.")
 
   const broken = testNamed(run, names.broken)
   assert.equal(broken.status, 'failed')
@@ -254,7 +254,7 @@ test('a Playwright test file is told a picker was closed and that its uploads ar
   const result = readResult(readFileSync(join(output, resultFile), 'utf8'))
   const tests = result.files.flatMap((file) => file.tests)
   assert.deepEqual(tests.map((each) => [each.name, each.status, each.failure?.class, each.failure?.message]), [
-    ['a picker nobody waited for fails its click', 'failed', 'not_actionable', "The page opened a file picker as Retest went to click getByTestId('upload-button'), and nothing was waiting for one. Retest closed the picker. Retest's Playwright compatibility cannot give a page files yet."],
+    ['a picker nobody waited for fails its click', 'failed', 'not_actionable', "Refused: R8 nothing-unasked\nThe page opened a file picker as Retest went to click getByTestId('upload-button'), and nothing was waiting for one. Retest closed the picker.\nRetest's Playwright compatibility cannot give a page files yet."],
     ['setInputFiles is refused by name', 'error', 'unsupported', "locator.setInputFiles is not supported yet by Retest's Playwright compatibility. Retest reads a path against the test file's folder, and Playwright against the folder it runs in, so a Playwright test file gives no file input files yet."],
   ])
 })

@@ -10,6 +10,8 @@ Some rules on this page were checked only in unit tests with the fake browser, n
 
 The npm package name is `@rehearsal-labs/retest`; see [the naming check](naming.md). The library and public protocol use Apache-2.0.
 
+Every test is held to nine trust rules, R1 to R9. [Trust rules](rules.md) names each one, what it guards against, what Retest says when it refuses something, and what to do. A refusal of a rule starts with a line such as `Refused: R7 real-input` and carries the rule in `details.rule`.
+
 ## Prerequisites
 
 - Node.js 24.12 or later. Retest loads `.ts` files with Node's own TypeScript transformer, so TypeScript is needed only to check types; see [TypeScript and imports](#typescript-and-imports).
@@ -958,20 +960,21 @@ Frames:
 - `page.reload()` reloads the page and waits for its `load`.
 - `page.goBack()` and `page.goForward()` move one entry through the page's history, as the browser's buttons do, and wait for that page, or for a move within the document. A page with no entry that way fails `not_actionable`, and nothing is sent.
 - When the browser gives up the navigation of a `reload`, `goBack` or `goForward` without opening a document, as it does for a response with no content (204), which was run, or a download, which was not, the action fails `not_actionable` at once, naming the address it gave up, with `details.inputSent: true`. The page stays where it was.
-- `locator.fill(value)` focuses a text-like `input` or a `textarea`, selects its value and types the new one. `value` is text or a `secret()`.
-- `locator.click()` presses the mouse at the element's centre once it is visible, stable, enabled and not covered. On a touch screen it taps.
-- `locator.hover()` moves the mouse to the element's centre once it is visible, stable and not covered. A disabled element can be hovered.
+- `locator.fill(value)` focuses a text-like `input` or a `textarea`, selects its value and types the new one. `value` is text or a `secret()`. On the Playwright driver it also fills an element the page lets a person type into (`contenteditable`), puts a line break into a one-line field as the browser takes it, and sets a date, time, month, week, range or colour field by script, as [Fields set by script](#fields-set-by-script) says.
+- `locator.click()` presses the mouse at the element's centre once it is visible, stable, enabled and not covered. On a touch screen it taps. On the Playwright driver it takes Playwright's options, as [Click options](#click-options) says.
+- `locator.dblclick()` clicks the element twice in a row, which the page hears as two clicks and a `dblclick`. It takes the options of `click()` but `clickCount`.
+- `locator.hover()` moves the mouse to the element's centre once it is visible, stable and not covered. A disabled element can be hovered. It takes `position` and `modifiers`.
 - `locator.tap()` taps the element's centre. It exists only on an app whose every target emulates a touch screen.
 - `locator.press(key)` focuses the element and presses one key, or one shortcut, on it. The element must be attached, visible and enabled, and keep the keyboard focus once Retest focuses it. There is no check at a point, since a key does not go through one.
 - `page.keyboard.press(key)` presses one key, or one shortcut, on whatever holds the keyboard focus, with no checks.
 - `locator.select(choice)` chooses options of a `<select>` with the keyboard: by label, by `{ value }`, or a list of them.
-- `locator.check()` and `locator.uncheck()` tick and untick a checkbox, a radio button or an element with a checkable role.
+- `locator.check()` and `locator.uncheck()` tick and untick a checkbox, a radio button or an element with a checkable role. Each takes `position`, a point of the control to click.
 - `locator.scroll({ x, y })` turns the mouse wheel at the element's centre. `page.scroll({ x, y })` turns it at the centre of the viewport.
 - `locator.dragTo(target)` presses the mouse on the element, moves it to the centre of the element `target` finds, and releases it there, as [Drag and drop](#drag-and-drop) says.
 
 Before an action on the Playwright driver, Retest's own process looks once through the page's look, as a check does, and again until each element the action names matches exactly one. Several matches fail at once as `ambiguous`, and none fails `not_found` once the action's time is up; nothing is sent meanwhile. A key waits there until its element is visible and enabled, and fails with `details.rule: 'R7'` when its time runs out first. Only then does Playwright's own wait for the element run, inside what is left of the action's time. Retest's own drivers make the same look inside the page, with the same words.
 
-No action takes `force` (R7 real-input): `click({ force: true })` fails `usage` with `details.rule: 'R7'`, "click() has no force option: Retest acts only on an element a person could reach (R7 real-input). Wait for it with expect(), or close what covers it first." Nothing is sent. A `fill` a driver sets by script, R7's named exception for a date, time, range or colour field, says so in its step: `input: 'script'`. A driver that says it did any other action by script fails that step as `outcome_unknown`, with `details.rule: 'R7'`.
+No action takes `force` (R7 real-input): `click({ force: true })` fails `usage` with `details.rule: 'R7'`, "Refused: R7 real-input", then "click() has no force option: Retest acts only on an element a person could reach.", then "Wait for the element with expect(), or close what covers it first." Nothing is sent. A `fill` a driver sets by script, R7's named exception for a date, time, range or colour field, says so in its step: `input: 'script'`. A driver that says it did any other action by script fails that step as `outcome_unknown`, with `details.rule: 'R7'`.
 
 What the guard on input did for an action goes on its step too, in `action.completed` or `action.failed`: `stoppedEvents`, how many input events it stopped before any listener of the page heard them, as a press a cover took and that was sent again until it landed; and `unguarded: true` when a document the input went to had no guard in place, as a page that rewrote itself with `document.open()`. Each is absent when it says nothing.
 
@@ -990,6 +993,53 @@ Retest knows of a navigation only once the page asks for it. A click whose liste
 
 The guard covers press, release, click, touch and typing events, the wheel while a scroll is on its way, and the mouse's arrival while a hover is. A hover's `pointerover` or `pointermove` must reach the element. If another element takes it, Retest stops the event before the page's listeners hear it, and the hover fails `not_actionable`, naming that element; the browser's own `:hover` style may already show on it. The mouse's move before a click is not guarded, so hover events such as `pointerover` still reach the page then, and so do the `input` and `change` events a checkbox fires after a click. On Chrome and Chromium, the run folder keeps every download, as [Files](#files) says.
 
+#### Fields set by script
+
+A date, `time`, `datetime-local`, `month`, `week`, `range` or `color` field has no keyboard route that works alike in every browser, so on the Playwright driver `fill` sets its value by script, as Playwright's fill does, and the page hears an `input` and a `change` event the script sends. This is one of R7's two named exceptions. The field must be visible, enabled, editable and not covered first, as for any fill. The step says so: its record has `input: 'script'`, and every report adds "set by script" to the step.
+
+Retest then reads the field back. Playwright reports such a fill done whatever the field kept, so a value the field does not take, as `'tomorrow'` for a date or `'150'` for a range up to 100, fails `not_actionable` with `details.check: 'value'`, naming what the field holds: "Could not fill getByTestId('date'): Retest set it to 'tomorrow' by script, and it is empty. A date field takes a value such as 2026-12-01." A colour is compared in any case, since the field keeps `#ff8800` for `#FF8800`. Where the browser shows a text field for such an input, as Firefox does for `month` and `week`, and WebKit on Windows for date, time and colour inputs, `fill` types into it as into any text field. A `secret()` is never set by script: its fill refuses a field that is not one a person types into.
+
+A line break in a one-line field goes in as the browser takes it, as Playwright's fill puts it in: Chrome, Firefox and WebKit each keep a space in its place, so `fill('one\ntwo')` leaves `one two`. A `textarea` keeps the line break. A secret with a line break is still refused for a one-line field, since the field would keep another value than the secret.
+
+#### Click options
+
+On the Playwright driver, `click()`, `dblclick()`, `hover()`, `check()` and `uncheck()` take these options of Playwright's, beside `timeout`:
+
+| Option | Takes | Taken by |
+| --- | --- | --- |
+| `button` | `'left'`, `'right'` or `'middle'` | `click`, `dblclick` |
+| `modifiers` | a list of `'Shift'`, `'Control'`, `'Alt'`, `'Meta'` and `'ControlOrMeta'`, each once | `click`, `dblclick`, `hover` |
+| `position` | `{ x, y }`, a point of the element in CSS pixels from the top left corner of its padding box | all five |
+| `clickCount` | 1 to 3 presses in a row; 2 is a double click | `click` |
+| `delay` | 0 to 10000 milliseconds between each press and its release | `click`, `dblclick` |
+
+```ts
+await page.getByRole('row', { name: 'Ada' }).click({ button: 'right' })
+await page.getByText('Release checklist').dblclick()
+await page.getByRole('link', { name: 'Docs' }).click({ modifiers: ['ControlOrMeta'] })
+await page.getByTestId('chart').click({ position: { x: 40, y: 12 } })
+```
+
+Each press is real input and goes through the guard on input, as a plain click does:
+
+- A click at a point presses only when the element at that point is the one named or one inside it. Another element there fails the click `not_actionable` once its time is up, naming the element and the point, as "another element, `<div class="cover">`, covers its point { x: 10, y: 10 }". Nothing is pressed.
+- A double click, or a click of several presses, is done only when every press reaches the element. When another element takes a later press, the guard stops that press and the click fails `not_actionable`.
+- `modifiers` are keys: the page hears each go down before the press and up after it, on whatever holds the keyboard focus. `ControlOrMeta` is Meta on macOS and Control elsewhere.
+- On a touch screen, where a click is a tap, a double click, the right or middle button and a delay fail `unsupported` before anything is sent: a tap has none of them. `position` and `modifiers` go with the tap.
+- `check()` and `uncheck()` at a point of a hidden control, which Retest clicks through its label, fail `unsupported`: the point is the control's, and the label is clicked instead. Leave out `position`, or click the label at a point of its own.
+
+A value out of range fails `usage` at the call, naming the option and what it takes, and nothing is sent: a `clickCount` of 4, a `delay` above 10000, a point that is negative or not a number, a modifier written twice, or an option the action does not take. Three of Playwright's options are left out, each refused by name as `usage`, with a type error that says the same:
+
+- `trial`: "click() takes no trial option: Retest runs an action only for real. Check that the element is ready with expect(), such as toBeVisible() or toBeEnabled()."
+- `noWaitAfter`: "click() takes no noWaitAfter option: a navigation the action starts is the action's own, and the next look waits for its document."
+- `signal`: "click() takes no signal option: an action ends when its time does, and the test's own time ends it."
+
+Each ends with "Raw Playwright access has trial: give the test { raw: true } and call page.raw()." with the option's own name.
+
+Retest's own drivers and the native drivers take none of these options. A test that gives one on them fails `unsupported`, naming the capability: `doubleClick` for two or three presses, `clickAt` for a point, `extra.mouseButton`, `extra.clickModifiers` and `extra.inputDelay`. A call without options sends what it always sent.
+
+The step's record keeps the options the test gave in `pointer`, as `{ "button": "right" }`, with `"method": "dblclick"` for a double click written so, and reports write the step as the test wrote it, as `getByText('Release checklist').dblclick()`.
+
 ### Pressing keys
 
 `press` takes one key, with modifiers when the test names them:
@@ -1003,7 +1053,18 @@ How a shortcut is pressed:
 - Each modifier goes down in the order written, stays down for the key, and comes up in reverse, so the page hears a `keydown` and a `keyup` for each, as from a person's keyboard. The key's own events carry every modifier held.
 - A letter in a shortcut names its key, whatever its case: `Control+A` is `Control+a`. Shift is pressed only when it is written, as in `Control+Shift+T`.
 - A shortcut with Control, Alt or Meta types nothing into a field.
-- `Shift+` with a character and no other modifier fails `usage`: press the uppercase letter itself. A modifier written twice, or one `press` does not know, such as `Ctrl` or `Cmd`, fails `usage` too.
+- `Shift+` with a character and no other modifier fails `usage` on Retest's own drivers: press the uppercase letter itself. The Playwright driver takes it, below. A modifier written twice, or one `press` does not know, such as `Ctrl` or `Cmd`, fails `usage` on every driver.
+
+On the Playwright driver, `press` takes every key Playwright's keyboard names, besides those above:
+
+- The code of any key of a US keyboard, as Playwright names it: `F1` to `F12`, `Insert`, `CapsLock`, `ContextMenu`, `KeyA` to `KeyZ`, `Digit0` to `Digit9`, `Backquote`, `Minus`, `Equal`, `BracketLeft`, `Semicolon`, `Quote`, `Comma`, `Period`, `Slash`, `Backslash`, the left and right `Shift`, `Control`, `Alt` and `Meta` keys, as `ShiftLeft`, the media keys, as `MediaPlayPause`, and the numeric keypad, as `Numpad7` or `NumpadEnter`.
+- A modifier on its own, as `Shift` or `ControlOrMeta`, which goes down and comes up.
+- `Shift` with a character, as `Shift+a`. Playwright sends the character as written with Shift held, so the field gets `a` and the page hears Shift. To type `A` with Shift, name the key by its code: `Shift+KeyA`.
+- Modifiers with any of these, as `Control+F5` or `Shift+KeyA`.
+
+The key's `keydown` carries the code the test named, as `KeyA`, and the key the US layout gives it, as `a`. `press(key, { delay })` holds the key down that many milliseconds, from 0 to 10000, before its release.
+
+On Retest's own drivers and the native drivers, such a key fails `unsupported`, naming the capability `extra.everyKey`, and a `delay` fails `unsupported`, naming `extra.inputDelay`. Nothing is sent. A key no driver takes, such as `F13` or `Entr`, fails `usage` everywhere, in the words above.
 
 What the browser does with a shortcut:
 
@@ -1011,7 +1072,22 @@ What the browser does with a shortcut:
 - On macOS, Chrome edits a field only by commands the window system would give it. Retest sends macOS's own command with these shortcuts: `Meta+A` (select all), `Meta+Z` and `Meta+Shift+Z` (undo and redo), `Meta+Backspace`, `Meta` with an arrow key, `Alt+ArrowLeft` and `Alt+ArrowRight`, `Alt+Backspace` and `Alt+Delete`, each arrow also with Shift to extend the selection. Any other shortcut edits nothing on macOS. Of these, `Meta+A` was run.
 - On Linux, Chrome applies its own editing shortcuts, such as `Control+A`. Retest has not run a shortcut on Linux.
 
-The type check refuses a misspelt key, such as `press('Entr')`, and a modifier it does not know, such as `press('Ctrl+a')`. A key it cannot read, such as a `string`, is checked when the test runs; an unknown one fails `usage`, and the message lists what `press` takes. `KeyArgument<K>` lets a helper take a key the way `press` does.
+#### Holding keys and typing
+
+On the Playwright driver, the page's keyboard and a locator have Playwright's typing members too:
+
+- `page.keyboard.down(key)` holds one key down on whatever holds the keyboard focus, and `page.keyboard.up(key)` lets it go. Each takes one key of a US keyboard, such as `Shift`, `ArrowDown`, `a` or `KeyA`, with no modifiers and no `delay`. A key held stays held across actions until `up()`, as it does on Playwright's keyboard: a click while Shift is down is a Shift-click, and `press('KeyA')` types `A`. The guard on input judges `down()` by the key's `keydown` and `up()` by its `keyup`, as it judges a press.
+- `page.keyboard.type(text, { delay })` types text key by key on whatever holds the focus, as Playwright's keyboard does: a character of a US keyboard goes as its key, with no Shift of its own, and any other, such as `é`, goes in as text. `delay` holds each key.
+- `page.keyboard.insertText(text)` puts text in at once where the focus is, with no key events, as Playwright's `insertText` does. Retest fills a field the same way. It is real input, which the guard on input watches as it watches typing.
+- `locator.pressSequentially(value, { delay })` types the value key by key at the caret once the element is visible, enabled and keeps the keyboard focus Retest moves to it. Nothing is selected first, so a field keeps what it held: two calls of `'ab'` and `'c'` leave `abc`.
+
+The keyboard's members name no field, so none of them types a `secret()` or an inbox's code: each fails `usage` with `details.rule: 'R1'`: "Refused: R1 secret-stays-out", then "keyboard.type() names no field, so Retest never types a secret with it.", then "Use fill() or pressSequentially() on the field." `pressSequentially(secret())` goes through every check of a secret's `fill`: the field's origin must be one the secret may be typed on, the guard must be in place, the page is held where it is while the text goes, and the element must be a field. The secret goes in one character at a time with `insertText`, never through Playwright's own typing, whose failures write the text they type.
+
+A step's record keeps `stroke: 'down'` or `'up'` beside the key held or let go, and `typed: 'keys'` or `'text'` beside `valueLength` for text typed on the keyboard, never the text itself. A value typed key by key is recorded as a `fill`, by its length or its secret's name, with `sequentially: true`.
+
+On Retest's own drivers and the native drivers, each of these fails `unsupported`, naming `holdKeys` or `typeKeys`, and nothing is sent.
+
+The type check refuses a misspelt key, such as `press('Entr')` or `press('F13')`, and a modifier it does not know, such as `press('Ctrl+a')`. It takes every key above, including the Playwright driver's. A key it cannot read, such as a `string`, is checked when the test runs; an unknown one fails `usage`, and the message lists what `press` takes. `KeyArgument<K>` lets a helper take a key the way `press` does.
 
 What a press does:
 
@@ -1117,7 +1193,7 @@ await download.saveAs('./out/tasks.csv') // a copy, for the test's own checks
 - That failure says how to wait for a picker. In an agent session or a Playwright test file, it says files cannot be given there.
 - A picker an input in a frame of the page's own site opens is caught too. Retest reads that input from its own world, so the page's scripts cannot change what it reads.
 - A picker that opens after its action answered, as from a timer, fails the next action on that page. That action sends nothing.
-- A picker that opens after the test's last action fails the test once its body ends (R8 nothing-unasked). Retest asks each page once, as the body ends, what it opened that nobody waited for. The failure is `not_actionable`, placed at the last action, with `details.rule: 'R8'` and `details.picker: 'file'`: "The page opened a file picker after the test's last action, and nothing was waiting for one. Retest closed the picker." This holds on every web driver.
+- A picker that opens after the test's last action fails the test once its body ends (R8 nothing-unasked). Retest asks each page once, as the body ends, what it opened that nobody waited for. The failure is `not_actionable`, placed at the last action, with `details.rule: 'R8'` and `details.picker: 'file'`, in the rule's form: "Refused: R8 nothing-unasked", then "The page opened a file picker after the test's last action, and nothing was waiting for one. Retest closed the picker.", then how to wait for a picker. This holds on every web driver.
 
 `page.download(action, { timeout? })` waits for a download:
 
@@ -2138,10 +2214,10 @@ retest run --playwright tests/checkout.spec.ts --browser /usr/bin/chromium --bas
 - Files end in `.spec.ts`, `.spec.js`, `.spec.mts` or `.spec.mjs`, or the same with `.test.`. With none named, Retest takes every `.spec.` file under the folder and leaves `.test.` files out, since a project's unit tests end the same way.
 - `@playwright/test` and `playwright/test` resolve to Retest's own `@rehearsal-labs/retest/playwright`, wherever the file is. Neither package has to be installed in the project.
 - Imports resolve as in Retest's own test files: `./helper` finds `./helper.ts`, then `./helper.js`, `./helper.mts` and `./helper.mjs`, then the folder's `index.ts` or `index.js`; `./helper.js` loads `./helper.ts` when that file exists; and the `paths` of the nearest `tsconfig.json` apply, as under "TypeScript and imports".
-- What runs: `test`, `test.describe`, `test.beforeEach`, `test.afterEach` and `test.step`; the `page` fixture; `page.goto`, `reload`, `goBack`, `goForward` and `title`; `getByRole`, `getByLabel`, `getByText`, `getByTestId`, `getByPlaceholder` and `locator`, on a page and on a locator; on the Playwright driver also `getByAltText`, `getByTitle`, the states and description of `getByRole`, XPath, `locator(selector, options)`, and a locator's `filter`, `and` and `or`, each matching as Playwright's does; a locator's `first`, `last` and `nth`; `page.keyboard.press`; a locator's `fill`, `click`, `hover`, `press`, `check`, `uncheck` and `selectOption`; `expect` with every locator, page and value matcher Retest has, each also after `.not`, with the options Retest takes; `expect.soft` and `expect.poll`.
+- What runs: `test`, `test.describe`, `test.beforeEach`, `test.afterEach` and `test.step`; the `page` fixture; `page.goto`, `reload`, `goBack`, `goForward` and `title`; `getByRole`, `getByLabel`, `getByText`, `getByTestId`, `getByPlaceholder` and `locator`, on a page and on a locator; on the Playwright driver also `getByAltText`, `getByTitle`, the states and description of `getByRole`, XPath, `locator(selector, options)`, and a locator's `filter`, `and` and `or`, each matching as Playwright's does; a locator's `first`, `last` and `nth`; `page.keyboard.press`; a locator's `fill`, `click`, `hover`, `press`, `check`, `uncheck` and `selectOption`; on the Playwright driver also a locator's `dblclick` and `pressSequentially`, `page.keyboard.down`, `up`, `type` and `insertText`, Playwright's `button`, `modifiers`, `position`, `clickCount` and `delay` on the actions that take them, and `delay` on a key, as [Click options](#click-options) and [Holding keys and typing](#holding-keys-and-typing) say; `expect` with every locator, page and value matcher Retest has, each also after `.not`, with the options Retest takes; `expect.soft` and `expect.poll`.
 - `selectOption` takes one option, named by its label, `{ label: 'High' }`, or by its value, `{ value: 'high' }`, and chooses it with Retest's `select`. A bare string is refused by name, since Playwright matches it against each option's value and its label at once and Retest has to know which; so are a list, `{ index }`, `null` and an option named both ways.
 - `{ timeout }` on `goto`, `reload`, `goBack`, `goForward`, those actions and the matchers goes to Retest's own, which sets that call's time, shorter or longer than the budget, inside the test's time. So do `page.setDefaultTimeout()` and `page.setDefaultNavigationTimeout()`. A matcher's other options go to Retest's matcher as they are, and one Retest leaves out, such as `useInnerText`, fails by name there.
-- Everything else fails where it is used, as `unsupported`, naming the member: "page.dragAndDrop is not supported yet by Retest's Playwright compatibility." Nothing is skipped or dropped. Any other option is refused by name, such as `page.goto(url, { waitUntil })`, `locator.click({ force })`, `locator.fill(value, { noWaitAfter })`, `locator.press(key, { delay })`, `locator.selectOption(values, { force })` or `expect().toHaveText(…, { useInnerText })`, and so is `test.step`'s third argument. `page.url`, which Playwright reads at once where Retest has to ask the page, `getByRole('row', { name })`, `test.skip`, `test.only`, `test.use`, test details, a titled hook and a fixture other than `page` are each refused by name too. A test that meets one ends as an error at that line, and the run exits 2, or 1 when another test failed its checks.
+- Everything else fails where it is used, as `unsupported`, naming the member: "page.dragAndDrop is not supported yet by Retest's Playwright compatibility." Nothing is skipped or dropped. Any other option is refused by name, such as `page.goto(url, { waitUntil })`, `locator.click({ force })`, `locator.fill(value, { noWaitAfter })`, `locator.press(key, { noWaitAfter })`, `locator.selectOption(values, { force })` or `expect().toHaveText(…, { useInnerText })`, and so is `test.step`'s third argument. `page.url`, which Playwright reads at once where Retest has to ask the page, `getByRole('row', { name })`, `test.skip`, `test.only`, `test.use`, test details, a titled hook and a fixture other than `page` are each refused by name too. A test that meets one ends as an error at that line, and the run exits 2, or 1 when another test failed its checks.
 - Files are not supported yet. `setInputFiles` is refused by name, since Playwright reads a path against the folder it runs in and Retest against the test file's. Retest's own `fileChooser` and `download` are refused too. A file picker the page opens fails the action that opened it, and Retest closes the picker.
 - Playwright's `goto`, `reload`, `goBack` and `goForward` answer a response, and `selectOption` the values it chose. Retest's answer nothing, so under `--playwright` each answers a value that fails by name, as `unsupported`, the moment the test reads anything from it: "The response page.goto() returns is not supported yet by Retest's Playwright compatibility." Awaiting the call and leaving its answer alone is fine, and a call nothing awaited is still reported as not awaited.
 - The rules are Retest's. A test that checked nothing on the page passes with a warning, a locator that matches several elements is ambiguous, an action is sent once, and `toHaveText` compares whole text.
@@ -2153,6 +2229,7 @@ retest run --playwright tests/checkout.spec.ts --browser /usr/bin/chromium --bas
   - `getByLabel` finds a form control that Chrome names by its `placeholder` or `title`, which Playwright's does not, and leaves out a form control Chrome leaves out of its tree, such as a hidden one, which Playwright's finds.
   - On Retest's own drivers, `toBeEnabled` and `toBeDisabled` take `aria-disabled` from the element or the nearest ancestor that has it, whatever the element's role. Playwright reads it only for an element whose role takes `aria-disabled`, such as a button, so a plain element inside an `aria-disabled` container is disabled to Retest's own drivers and enabled to Playwright. The Playwright driver reads it as Playwright does.
   - `selectOption` chooses with the keyboard, so the page hears the keys as well as `input` and `change`, where Playwright sets the choice from a script. It waits for the select to be visible, stable, enabled and not covered, where Playwright needs it visible and enabled. It refuses an option that several options name, where Playwright takes the first. It sends nothing when the select already holds the option, where Playwright sets it again and fires `input` and `change`. It works on the select itself, where Playwright also follows a `<label>` to its control. Both compare a label trimmed with each run of spaces read as one; Playwright also drops zero-width spaces and soft hyphens first.
+  - A date, time, month, week, range or colour field is set by script, as Playwright sets it, and then read back: a field that keeps another value than the one given, as an empty date field for `'tomorrow'`, fails, where Playwright reports the fill done.
   - Budgets are Retest's: a test has 60 seconds and an action 10, where Playwright gives a test 30 seconds and an action no limit of its own. Both give a check 5 seconds.
   - A `{ timeout }`, or a page's default time, never runs past the test's own time, and a time of `0` is refused.
   - `goBack` and `goForward` with no entry that way fail instead of answering `null`.

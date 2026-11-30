@@ -191,7 +191,7 @@ export type PageNavigation = {
  * still arrive while the text is on its way, its own guard stops the text. In every case the fill fails with
  * `not_actionable` naming the origin, and the text reaches no document Retest did not check.
  */
-export type ResolvedFill = { kind: 'fill'; locator: LocatorRecipe; value: string; secret?: string; allowedOrigins?: readonly string[] }
+export type ResolvedFill = { kind: 'fill'; locator: LocatorRecipe; value: string; secret?: string; allowedOrigins?: readonly string[]; sequentially?: true; delay?: number }
 
 /**
  * A `goto` whose target is an address. The parent reads a link from an inbox, and checks its origin may open it,

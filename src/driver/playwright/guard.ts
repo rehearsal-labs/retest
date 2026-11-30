@@ -14,6 +14,8 @@ import { originRefusal } from '../../browser/origin-refusal.ts'
 import { describeLocator, frameLocator } from '../../protocol/locator.ts'
 import { parse, s } from '../../protocol/schema.ts'
 import { secretPlaceholder } from '../../protocol/secret.ts'
+import { reachAdviceFor } from '../../protocol/real-input.ts'
+import { ruleRefusal } from '../../protocol/rules.ts'
 import { lastFailedCheck, notReady } from './actions-failures.ts'
 import { isTimeout } from './errors.ts'
 import { frameScope } from './finders.ts'
@@ -65,6 +67,13 @@ export type GuardTarget = {
   readonly reportChoice?: string
   /** For a drag: the element it drops on, whose release, or HTML drop, must land on it (lane B2). */
   readonly dropTarget?: Locator
+  /**
+   * For a pointer action that holds modifiers (lane D3): the names of the keys it presses and releases around its press,
+   * which the guard lets through to whatever holds the focus.
+   */
+  readonly heldKeys?: readonly string[]
+  /** For a key let up alone, as `keyboard.up()` lets it (lane D3): the guard judges the key by its keyup. */
+  readonly keyEvent?: 'keyup'
   /**
    * For the release that lets a drag go once its time ran out: every release and every drop is stopped, wherever it
    * lands, so the page hears no drop (review of phase B, finding 4).
@@ -445,8 +454,8 @@ class GuardedRun {
   // One query of the element's own document checks the element is the one the locator finds now, checks the origin and
   // the focus where asked, and arms the guard for it, in one task.
   async #arm(): Promise<ArmAnswer> {
-    const { locator, recipe, action, focus, origins, secret, multiline, reportChoice, cancelDrop } = this.#arming
-    const command = { op: 'arm', action, whole: locator === undefined, focus, origins: origins ?? null, secret: secret !== undefined, multiline, report: reportChoice ?? null, cancel: cancelDrop === true }
+    const { locator, recipe, action, focus, origins, secret, multiline, reportChoice, cancelDrop, heldKeys, keyEvent } = this.#arming
+    const command = { op: 'arm', action, whole: locator === undefined, focus, origins: origins ?? null, secret: secret !== undefined, multiline, report: reportChoice ?? null, cancel: cancelDrop === true, held: heldKeys ?? null, keyEvent: keyEvent ?? 'keydown' }
     const scope: Scope = locator ?? this.#documentScope(recipe)
     const call = this.#call
     try {
@@ -817,11 +826,12 @@ function originDetail(origin: string): string | null {
 function typingStopped(arming: Judging, target: string, origin: string): Failure {
   const doing = arming.action === 'press' ? `press ${arming.recipe === undefined ? 'the key' : `the key on ${target}`}` : `fill ${target} with ${textOf(arming)}`
   const what = arming.action === 'press' ? 'key' : 'text'
-  return {
-    class: 'not_actionable',
-    message: `Could not ${doing}: the page moved to ${originName(origin)} before the ${what} arrived. Retest stopped the typing before that document received it, and typed nothing.`,
-    details: { origin: originDetail(origin), moved: true },
-  }
+  const happened = `Could not ${doing}: the page moved to ${originName(origin)} before the ${what} arrived. Retest stopped the typing before that document received it, and typed nothing.`
+  const details = { origin: originDetail(origin), moved: true }
+  // R1: a secret, or text bound to origins, never reaches another document, in the rule's form (lane C4). A key, or plain
+  // text the page moved away from, is not R1's.
+  if (arming.action === 'press' || (arming.secret === undefined && arming.origins === undefined)) return { class: 'not_actionable', message: happened, details }
+  return ruleRefusal('R1', { class: 'not_actionable', happened, todo: 'Wait for the page to finish opening the next address, then fill the field there.', details })
 }
 
 function releaseTaken(arming: Pick<Arming, 'action'>, target: string, taken: { readonly event: string; readonly by: string }, stoppedEvents: number): Failure {
@@ -890,7 +900,7 @@ export function armingFailure(refused: RefusedArming, arming: Arming): Failure {
       // runner looks at again and words.
       return { class: 'not_actionable', message: `${target} matched more than one element as Retest armed its guard on input, not the one element the look before it found, so Retest sent nothing.`, details: { stale: true, inputSent: false } }
     case 'unfocused':
-      return { class: 'not_actionable', message: `Could not ${verb} ${target}: the keyboard focus went to ${refused.focus} when Retest focused it, and Retest sent nothing.`, details: { check: 'focused', focus: refused.focus, inputSent: false } }
+      return ruleRefusal('R7', { class: 'not_actionable', happened: `Could not ${verb} ${target}: the keyboard focus went to ${refused.focus} when Retest focused it, and Retest sent nothing.`, todo: reachAdviceFor('focused'), details: { check: 'focused', focus: refused.focus, inputSent: false } })
     case 'refused':
       return originRefusal({ origin: refused.origin, leaving: false }, intentOf(arming), recipeOf(arming))
     case 'leaving':

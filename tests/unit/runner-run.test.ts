@@ -171,8 +171,8 @@ describe('work the test did not finish', async () => {
   })
 
   test('two commands at once fail with both lines named', () => {
-    assert.match(failure('sends two actions at once')?.message ?? '', /^Line 4 .* was still running when line 5 .*Add await on line 4\.$/)
-    assert.match(failure('checks while an action runs')?.message ?? '', /^Line 10 .* line 11 /)
+    assert.match(failure('sends two actions at once')?.message ?? '', /^Refused: R2 must-check\nLine 4 .* was still running when line 5 .*\nAdd await on line 4\.$/)
+    assert.match(failure('checks while an action runs')?.message ?? '', /^Refused: R2 must-check\nLine 10 .* line 11 /)
     assert.equal(testNamed(record.result, 'checks two things at once').status, 'passed')
   })
 

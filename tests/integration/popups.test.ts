@@ -163,7 +163,7 @@ test('popups are handed to the test as pages of their own, written down, picture
   // it is closed by the test, so the next command is refused as one after close(), and it is neither pictured nor
   // closed again.
   const answered = testNamed(run, 'closes a popup whose beforeunload Retest answers')
-  assert.deepEqual([answered.status, answered.failure?.class, answered.failure?.message], ['failed', 'not_actionable', 'The page opened a beforeunload dialog while Retest tried to close the page. Retest accepted it, so the page could leave. To answer it, wrap the action in page.dialog().'])
+  assert.deepEqual([answered.status, answered.failure?.class, answered.failure?.message], ['failed', 'not_actionable', 'Refused: R8 nothing-unasked\nThe page opened a beforeunload dialog while Retest tried to close the page. Retest accepted it, so the page could leave.\nTo answer it, wrap the action in page.dialog().'])
   assert.deepEqual(scoped(eventsOf(run.events, 'dialog'), answered.name).map((event) => [event.session, event.dialog, event.answer, event.by]), [['web/popup-1', 'beforeunload', 'accepted', 'retest']])
   const refusedAfter = scoped(eventsOf(run.events, 'action.failed'), answered.name).filter((event) => event.session === 'web/popup-1' && event.command === 'click')
   assert.deepEqual(refusedAfter.map((event) => [event.failure.class, event.failure.message]), [['usage', 'This page was closed by close() at tests/popups.retest.ts:57, so Retest sent nothing to it.']])
@@ -174,7 +174,7 @@ test('popups are handed to the test as pages of their own, written down, picture
   // A page opened while nothing waited is kept: its alert is answered, and fails the test as its opener's.
   const alerting = testNamed(run, 'a dialog in a page opened while nothing waited fails the test')
   assert.deepEqual([alerting.status, alerting.failure?.class], ['failed', 'not_actionable'])
-  assert.equal(alerting.failure?.message, 'A page this page opened showed an alert dialog that says "From the page it opened" while no action was running. Retest dismissed it. To answer it, take that page with page.popup() and wrap its action in dialog().')
+  assert.equal(alerting.failure?.message, 'Refused: R8 nothing-unasked\nA page this page opened showed an alert dialog that says "From the page it opened" while no action was running. Retest dismissed it.\nTo answer it, take that page with page.popup() and wrap its action in dialog().')
   assert.deepEqual(scoped(eventsOf(run.events, 'dialog'), alerting.name).map((event) => [event.session, event.dialog, event.message, event.answer, event.by]), [['web', 'alert', 'From the page it opened', 'dismissed', 'retest']])
   assert.equal(scoped(eventsOf(run.events, 'popup.opened'), alerting.name).length, 0, 'a page nothing waited for is no popup of the test')
 
