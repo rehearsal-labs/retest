@@ -9,6 +9,7 @@ import { formatLine } from '../protocol/location.ts'
 import { describeRawAccess, rawAccessTitle } from '../protocol/raw-access.ts'
 import { variantKey } from '../protocol/variant.ts'
 import { countRuleWarned, countWarned, isWarned, proofNote, testWarning, type TestWarning } from '../protocol/warnings.ts'
+import { describeActionCall, unguardedNote, type ActionEvent } from './actions.ts'
 import { createChildEcho } from './child-output.ts'
 import {
   describeFileProblem,
@@ -252,7 +253,15 @@ function testLines(event: EventOfType<'test.finished'>, test: TestRecord | undef
   const notes = [...borrowed, ...states].map((note) => `      ${style.dim(note)}\n`)
   // Lane D9: a test that used raw Playwright access says so under its line, whatever its status, with what it lost.
   const raw = event.rawAccess === undefined ? '' : `      ${style.yellow('!')} ${style.yellow(rawAccessTitle)}  ${style.dim(describeRawAccess(event.rawAccess))}\n`
-  return `    ${mark} ${name}${setup}${variant}  ${style.dim(after)}${warnedWord}\n${notes.join('')}${warningsUnder(ruleWarning, advisory, style)}${raw}${evidenceLines(event.evidenceStatus, style)}`
+  return `    ${mark} ${name}${setup}${variant}  ${style.dim(after)}${warnedWord}\n${notes.join('')}${warningsUnder(ruleWarning, advisory, style)}${raw}${unguardedLines(test, event.attemptId, style)}${evidenceLines(event.evidenceStatus, style)}`
+}
+
+// Each action of the attempt that went unguarded, under its test whatever the test's status (D28): R7's guard on input
+// was not in place in the page, as after the page rewrote itself with document.open(), so nobody reads the action as
+// one the guard held.
+function unguardedLines(test: TestRecord | undefined, attemptId: string, style: Style): string {
+  const actions = (test?.events ?? []).filter((noted): noted is ActionEvent => (noted.type === 'action.completed' || noted.type === 'action.failed') && noted.attemptId === attemptId && noted.unguarded === true)
+  return actions.map((action) => `      ${style.yellow('!')} ${style.yellow(`${describeActionCall(action)} ${unguardedNote}`)}${action.location === undefined ? '' : `  ${style.dim(formatLine(action.location))}`}\n`).join('')
 }
 
 // A test's warnings, in one place under it: its rule's, one line each with the rule first in bold, then each advisory AI

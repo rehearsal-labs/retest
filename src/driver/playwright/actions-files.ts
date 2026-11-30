@@ -26,7 +26,7 @@ const filesSchema = s.union([
 /** `setInputFiles`: the files at `paths` given to the input, in place of those it held. */
 export async function setInputFiles(session: PageSession, command: Extract<ResolvedInputFiles, { kind: 'setInputFiles' }>, call: Call): Promise<CommandResult> {
   const action = `set the files of ${describeLocator(command.locator)}`
-  const found = await findOne(session, command.locator, 'set the files of', call)
+  const found = await findOne(session, command.locator, call)
   if (!found.ok) return found
   // Whether the input read last was there, and enabled; a read the time cut short keeps the one before it.
   let seen: 'attached' | 'enabled' = 'attached'
