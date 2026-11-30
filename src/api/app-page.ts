@@ -654,7 +654,7 @@ function heldLocator(owner: LocatorTarget, value: unknown, member: string): Held
   if (!sameFramePath(held.recipe.frame, recipe.frame)) return { problem: `${member} takes a locator of the same frame as the locator it is called on.` }
   const steps = innerStepsOf(held.recipe)
   if (steps === undefined) {
-    return { problem: `${member} takes a locator that holds no has, hasNot, and() or or() of its own: Retest nests locators one level deep. ${rawAccessHas('locators nested deeper')}` }
+    return { problem: `${member} takes a locator that holds no has, hasNot, and() or or() of its own: Retest nests locators one level deep. Chain the locators instead, each finding inside the one before, as in filter({ has: page.getByRole('cell').getByRole('button') }). ${rawAccessHas('locators nested deeper')}` }
   }
   return { steps }
 }

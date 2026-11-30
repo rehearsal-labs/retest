@@ -209,7 +209,9 @@ describe('locators', () => {
       ['*retest-look=n'],
       'locator() takes a CSS or XPath selector, received "*retest-look=n". *retest-look= is one of Playwright\'s selector engines, which Retest does not take: find with getByText(), getByRole() or another finder instead. Raw Playwright access has the *retest-look= engine: give the test { raw: true } and call page.raw().',
     ],
-    ['a filter option Retest leaves out', 'locator', 'filter', [{ visible: true }], 'filter() takes has, hasNot, hasText and hasNotText. Retest does not take visible: find what is shown by its role, or check it with toBeVisible(). Raw Playwright access has filter({ visible }): give the test { raw: true } and call page.raw().'],
+    ['a visible that is not true or false', 'locator', 'filter', [{ visible: 'yes' }], "filter() takes visible as true or false, received 'yes'."],
+    ['a visible on locator(), which only filter() takes', 'page', 'locator', ['li', { visible: true }], 'locator() options take has, hasNot, hasText and hasNotText, received { visible: true }.'],
+    ['a filter option that is not one of filter()', 'locator', 'filter', [{ hastext: 'Milk' }], "filter() options take has, hasNot, hasText, hasNotText and visible, received { hastext: 'Milk' }."],
     ['a filter option that is not one', 'page', 'locator', ['li', { hastext: 'Milk' }], "locator() options take has, hasNot, hasText and hasNotText, received { hastext: 'Milk' }."],
     ['a has that is not a locator', 'locator', 'filter', [{ has: 'button' }], "filter({ has }) takes a locator, such as page.getByRole('button'), received 'button'."],
     ['a hasText that is not text', 'locator', 'filter', [{ hasText: 3 }], 'filter() takes hasText as a string or a RegExp, received 3.'],
@@ -281,7 +283,7 @@ describe('locators', () => {
     const nested = inProcessRun(file, page)
     const deep = await nested.runPage(({ page: handle }) => handle.getByRole('listitem').filter({ has: handle.getByRole('button').or(handle.getByText('x')) }))
     assert.equal(deep.failure?.class, 'usage')
-    assert.equal(deep.failure?.message, 'filter({ has }) takes a locator that holds no has, hasNot, and() or or() of its own: Retest nests locators one level deep. Raw Playwright access has locators nested deeper: give the test { raw: true } and call page.raw().')
+    assert.equal(deep.failure?.message, 'filter({ has }) takes a locator that holds no has, hasNot, and() or or() of its own: Retest nests locators one level deep. Chain the locators instead, each finding inside the one before, as in filter({ has: page.getByRole(\'cell\').getByRole(\'button\') }). Raw Playwright access has locators nested deeper: give the test { raw: true } and call page.raw().')
     const framed = inProcessRun(file, page)
     const other = await framed.runPage(({ page: handle }) => handle.getByRole('button').and(handle.frameLocator('#pay').getByRole('button')))
     assert.equal(other.failure?.message, 'and() takes a locator of the same frame as the locator it is called on.')

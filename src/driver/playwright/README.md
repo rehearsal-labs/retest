@@ -124,7 +124,9 @@ action hands Playwright keeps only the pinned node.
 Phase D's forms (lane D1, `stepIn` in `finders.ts`): XPath goes to `locator()` after `xpath=`; `getByRole`'s
 description and states go as they are; a pick step, `filter()`, `and()` and `or()` work on what the step before kept.
 Where Playwright has no `exact` or compares an attribute as written, Retest's whole-text rule goes as a pattern
-(`spacedPattern`): a filter's `hasText` and `hasNotText`, alt text and a title, as for a placeholder. The locators a
+(`spacedPattern`): a filter's `hasText` and `hasNotText`, alt text and a title, as for a placeholder. A filter's
+`visible` is not Playwright's own: it is a part of the look engine (`visiblePart`) chained after the filter, which keeps
+an element by the same visibility a look reads for `toBeVisible`, in Playwright's own world. The locators a
 step holds (`has`, `hasNot`, `and`, `or`) are built from the page, never through the frames on the recipe's path, since
 Playwright reads them from each match or from the document the recipe finds in. The driver declares the capability
 `locatorForms` (`capabilities.ts`); the runner refuses each of these forms on a page that does not, with the one error,
