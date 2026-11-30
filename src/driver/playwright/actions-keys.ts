@@ -2,13 +2,14 @@ import type { BrowserCommand } from '../../browser/contract.ts'
 import type { CommandResult } from '../../protocol/commands.ts'
 import type { Failure } from '../../protocol/failures.ts'
 import type { Key, ModifierName } from '../../protocol/keys.ts'
+import type { PressKey } from '../../protocol/press-keys.ts'
 import type { OptionChoiceRecord } from '../../protocol/option-choices.ts'
 import type { PageFacts } from '../../protocol/page-facts.ts'
 import type { Call } from './call.ts'
 import type { ConsoleMessage, Locator, Page } from './library.ts'
 import type { PageSession } from './session.ts'
 import { randomUUID } from 'node:crypto'
-import { parseKey } from '../../protocol/keys.ts'
+import { readPressKey } from '../../protocol/press-keys.ts'
 import { describeLocator } from '../../protocol/locator.ts'
 import { describeOptionChoice, describeOptionChoices, optionChoicesProblem } from '../../protocol/option-choices.ts'
 import { parse, s } from '../../protocol/schema.ts'
@@ -52,9 +53,10 @@ const usLayout = /^[\x20-\x7e]$/
  * focus, or without a locator to whatever holds the focus.
  */
 export async function press(session: PageSession, command: Extract<BrowserCommand, { kind: 'press' }>, call: Call): Promise<CommandResult> {
-  const parsed = parseKey(command.key)
+  const parsed = readPressKey(command.key)
   if (!parsed.ok) return parsed
-  const key = parsed.key
+  // Lane D3: every key Playwright names, and a delay before the release (C-022).
+  const key: Pressing = { key: parsed.key, ...(command.delay === undefined ? {} : { delay: command.delay }) }
   const verb = `press ${shorten(command.key)}`
   if (command.locator === undefined) return pressOnPage(session, command.key, key, verb, call)
   const action = `${verb} on ${describeLocator(command.locator)}`
@@ -64,22 +66,26 @@ export async function press(session: PageSession, command: Extract<BrowserComman
   if (!ready.ok) return ready
   const named = describeLocator(command.locator)
   // A character no key types goes in as text, at the caret, so the guard is armed for text that keeps the field's own.
-  const guarded = playwrightKey(key) === undefined ? 'type' : 'press'
+  const guarded = !key.key.every && playwrightKey(key.key.key) === undefined ? 'type' : 'press'
   const sent = await deliver(session, call, { recipe: command.locator, locator: found.locator, action: guarded }, undefined, () => keyThenSettle(session, key, call))
   const failure = await sentFailure(session, call, sent, { action, located: found.locator, renamed: [[`the key on ${named}`, `${shorten(command.key)} on ${named}`], [`fill ${named}`, action], [`type ${named}`, action]] })
   return failure === undefined ? { ok: true, kind: 'press', page: found.page } : { ok: false, failure }
 }
 
+/** A key `press` sends, and the milliseconds between its press and its release when the test gave them. */
+type Pressing = { readonly key: PressKey; readonly delay?: number }
+
 // One key, then a moment for a navigation the key set off, as Enter in a form does, to begin while the key is still
-// the command's input.
-async function keyThenSettle(session: PageSession, key: Key, call: Call): Promise<void> {
-  await call.within(sendKey(session.page.keyboard, key))
+// the command's input. A key only this driver presses goes to Playwright's keyboard as the test wrote it.
+async function keyThenSettle(session: PageSession, { key, delay }: Pressing, call: Call): Promise<void> {
+  const held = delay === undefined ? {} : { delay }
+  await call.within(key.every ? session.page.keyboard.press(key.written, held) : sendKey(session.page.keyboard, key.key, held))
   await settleAfterInput(session, call)
 }
 
 // A key for the page's keyboard goes to whatever holds the focus, once no other document is on its way. A key the
 // focus sends into a frame never reaches the page's own document, so what received it cannot be told.
-async function pressOnPage(session: PageSession, written: string, key: Key, verb: string, call: Call): Promise<CommandResult> {
+async function pressOnPage(session: PageSession, written: string, key: Pressing, verb: string, call: Call): Promise<CommandResult> {
   // One read first, so a navigation the page has already set off is heard of before Retest decides it is not opening one.
   await readPageView(session, call).catch(() => undefined)
   for (let attempt = 0; ; attempt += 1) {
@@ -107,11 +113,14 @@ async function pressOnPage(session: PageSession, written: string, key: Key, verb
   return { ok: true, kind: 'press', page }
 }
 
-/** Sends one key through Playwright's keyboard: pressed, or a character no key types put in as text. */
-function sendKey(keyboard: Keyboard, key: Key): Promise<void> {
+/**
+ * Sends one key through Playwright's keyboard: pressed, or a character no key types put in as text, with `delay`
+ * between its press and its release when given.
+ */
+function sendKey(keyboard: Keyboard, key: Key, held: { readonly delay?: number } = {}): Promise<void> {
   const named = playwrightKey(key)
-  if (named !== undefined) return keyboard.press(named)
-  if (key.kind === 'character' && key.held.length === 0) return keyboard.type(key.character)
+  if (named !== undefined) return keyboard.press(named, held)
+  if (key.kind === 'character' && key.held.length === 0) return keyboard.type(key.character, held)
   return Promise.reject(new Error(`Playwright's keyboard has no key for ${JSON.stringify(key.kind === 'character' ? key.character : key.name)} with modifiers.`))
 }
 

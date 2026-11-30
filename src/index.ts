@@ -42,6 +42,7 @@ export type {
   Page,
   PointOptions,
   PositionOptions,
+  PressOptions,
   RoleOptions,
   RouteAbort,
   RouteAnswer,

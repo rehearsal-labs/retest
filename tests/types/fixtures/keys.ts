@@ -30,6 +30,14 @@ test('presses keys', async ({ page }) => {
   await page.keyboard.press(typed)
   await page.keyboard.press(direction)
   await page.keyboard.press(digits)
+  // Every key Playwright names, which only the Playwright driver presses (C-022), and a press held for a while.
+  await search.press('F1')
+  await search.press('KeyA')
+  await search.press('Shift+a')
+  await search.press('Control+NumpadEnter')
+  await page.keyboard.press('Meta')
+  await page.keyboard.press('Insert', { delay: 50 })
+  await search.press('ArrowDown', { delay: 50, timeout: 2000 })
   await expect(search).toBeVisible()
 })
 
@@ -42,11 +50,12 @@ export async function pressTwice<const K extends string>(target: Keyboard | Loca
 test('refuses keys it does not send', async ({ page }) => {
   const search = page.getByLabel('Search')
   await search.press('Entr') // type-error TS2345 RetestTypeError<"press() takes a named key such as Enter or ArrowDown, one character, or modifiers and a key, such as Control+A.">
-  await page.keyboard.press('Meta') // type-error TS2345 press() takes a named key such as Enter
   await page.keyboard.press('Ctrl+a') // type-error TS2345 RetestTypeError<"press() takes the modifiers Shift, Control, Alt, Meta or ControlOrMeta before a key.">
   await page.keyboard.press('Control+') // type-error TS2345 press() takes a named key such as Enter
   await page.keyboard.press('Control+Entr') // type-error TS2345 press() takes a named key such as Enter
-  await search.press('Shift+a') // type-error TS2345 RetestTypeError<"Shift+ goes with a named key, or with Control, Alt or Meta. For an uppercase letter, press the letter itself, such as A.">
+  await search.press('F13') // type-error TS2345 press() takes a named key such as Enter
+  await search.press('Enter', { delay: '50' }) // type-error TS2322 Type 'string' is not assignable to type 'number'
+  await search.press('Enter', { noWaitAfter: true }) // type-error TS2322 noWaitAfter is left out: a navigation the action starts is the action's own.
   await search.press('enter') // type-error TS2345 press() takes a named key such as Enter
   await search.press('Alternate') // type-error TS2345 press() takes a named key such as Enter
   await search.press('ab') // type-error TS2345 press() takes a named key such as Enter

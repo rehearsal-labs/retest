@@ -44,7 +44,7 @@ import { inputFilesProblem } from '../protocol/files.ts'
 import { withPickerAdvice } from '../browser/file-chooser.ts'
 import { answerOf, driverFault } from '../driver/answers.ts'
 import { commandCapabilities, notSupported, undeclared } from '../driver/capabilities.ts'
-import { parseKey } from '../protocol/keys.ts'
+import { readPressKey } from '../protocol/press-keys.ts'
 import { pointerRecordOf } from '../protocol/pointer.ts'
 import { codePlaceholderName, linkName } from '../protocol/inbox.ts'
 import { formatLine } from '../protocol/location.ts'
@@ -1457,7 +1457,8 @@ function commandProblem(command: PageCommand): Failure | undefined {
   if (located !== undefined) return located
   switch (command.kind) {
     case 'press': {
-      const parsed = parseKey(command.key)
+      // Lane D3: a key only a driver with extra.everyKey presses passes here; the capability check names it (C-022).
+      const parsed = readPressKey(command.key)
       return parsed.ok ? undefined : parsed.failure
     }
     case 'select':

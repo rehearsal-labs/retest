@@ -519,16 +519,20 @@ export type DblclickOptions = PointOptions & { readonly button?: MouseButton; re
 /** The options of `click`: `button`, `modifiers`, `position`, `clickCount` from 1 to 3, `delay` in milliseconds. */
 export type ClickOptions = DblclickOptions & { readonly clickCount?: number }
 
+/** The options of `press`: `delay`, the milliseconds between the key's press and its release, and the call's time. */
+export type PressOptions = CallOptions & LeftOutActionOptions & { readonly delay?: number }
+
 /** An app's keyboard. Await each press, because an app takes one command at a time. */
 export interface Keyboard {
   /**
    * Presses a key and releases it on whatever holds the keyboard focus, or on the page's body when nothing does.
    * It takes a named key such as `Enter` or `ArrowDown`, one character, or modifiers and a key, such as `Control+A`,
-   * which hold Shift, Control, Alt or Meta down around the key.
+   * which hold Shift, Control, Alt or Meta down around the key. On the Playwright driver it takes every key Playwright
+   * names, such as `F1`, `Insert`, `KeyA` or `Shift+a`, and `delay`.
    *
    * @example await page.keyboard.press('Shift+Tab')
    */
-  press<const K extends string>(key: KeyArgument<K>, options?: CallOptions): Promise<void>
+  press<const K extends string>(key: KeyArgument<K>, options?: PressOptions): Promise<void>
 }
 
 /**
@@ -589,11 +593,12 @@ export interface Locator<Touch extends boolean = boolean> extends Finders<Touch>
   /**
    * Focuses the element once it is visible and enabled, then presses a key on it and releases it. It takes a named
    * key such as `Enter` or `ArrowDown`, one character, or modifiers and a key, such as `Control+A`. An uppercase
-   * letter is typed with Shift.
+   * letter is typed with Shift. On the Playwright driver it takes every key Playwright names, such as `F1`, `Insert`,
+   * `KeyA` or `Shift+a`, and `delay`.
    *
    * @example await page.getByLabel('Search').press('Enter')
    */
-  press<const K extends string>(key: KeyArgument<K>, options?: CallOptions): Promise<void>
+  press<const K extends string>(key: KeyArgument<K>, options?: PressOptions): Promise<void>
   /**
    * Chooses options in a `<select>` once it is visible, stable, enabled and not covered, with the keyboard, as a person
    * can: it types the start of the option's label, or for a `<select multiple>` moves to each option and toggles it.

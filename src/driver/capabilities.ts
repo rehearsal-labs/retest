@@ -1,6 +1,7 @@
 import type { NativeKind, NewPageOptions, WebEngine } from '../browser/contract.ts'
 import type { PageCommand } from '../protocol/commands.ts'
 import type { PointerOptions } from '../protocol/pointer.ts'
+import { needsEveryKey } from '../protocol/press-keys.ts'
 import type { NotEnforced } from '../protocol/execution.ts'
 import type { Failure, FailureDetail } from '../protocol/failures.ts'
 import { commandLocators } from '../protocol/commands.ts'
@@ -165,7 +166,13 @@ function ownCapabilities(command: PageCommand): readonly Capability[] {
     case 'tap':
     case 'hover':
       return [command.kind, ...pointerCapabilities(command)]
-    case 'press':
+    case 'press': {
+      const needs: readonly (readonly [boolean, Capability])[] = [
+        [needsEveryKey(command.key), everyKeyCapability],
+        [command.delay !== undefined, inputDelayCapability],
+      ]
+      return ['press', ...needs.filter(([needed]) => needed).map(([, capability]) => capability)]
+    }
     case 'scroll':
     case 'dragTo':
     case 'swipe':
@@ -224,6 +231,9 @@ export const clickModifiersCapability = 'extra.clickModifiers'
 
 /** A wait between each press and its release, of a mouse button or a key. */
 export const inputDelayCapability = 'extra.inputDelay'
+
+/** Every key Playwright's keyboard names, as `F1`, `Insert`, `KeyA` or `Shift+a`, beyond the named keys of every driver (C-022). */
+export const everyKeyCapability = 'extra.everyKey'
 
 /**
  * The capabilities opening a page with these options needs from the browser's driver: an emulated screen, a touch
@@ -341,6 +351,7 @@ const extraWords: Readonly<Record<string, Words>> = {
   [mouseButtonCapability]: { cannot: 'press the right or the middle mouse button', instead: 'Click with the left button.' },
   [clickModifiersCapability]: { cannot: 'hold keys such as Shift through a click or a hover' },
   [inputDelayCapability]: { cannot: 'wait between a press and its release', instead: 'Leave out delay.' },
+  [everyKeyCapability]: { cannot: 'press the keys Playwright names beyond its own, such as F1, Insert, KeyA or Shift+a', instead: 'Press a key it names, such as Enter, Tab or ArrowDown, or one character.' },
 }
 
 function wordsOf(capability: Capability): Words {

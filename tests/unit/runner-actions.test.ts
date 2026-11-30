@@ -202,6 +202,22 @@ describe('the events of a scroll', () => {
   })
 })
 
+describe('every key Playwright names and a delay (lane D3, C-022)', () => {
+  test("a key only the Playwright driver presses, and a delay, are refused by name on a driver that has neither, before the page sees them", async () => {
+    const run = await scriptedTest()
+    const key = await run.command(1, { kind: 'press', locator: { by: 'testId', value: 'task-title' }, key: 'F1' })
+    const held = await run.command(2, { kind: 'press', key: 'Tab', delay: 50 })
+    await run.finish()
+    assert.deepEqual(key.ok ? undefined : [key.failure.class, key.failure.details?.['capability'], key.failure.message.split('\n')[1]], [
+      'unsupported',
+      'extra.everyKey',
+      'The fake browser cannot press the keys Playwright names beyond its own, such as F1, Insert, KeyA or Shift+a.',
+    ])
+    assert.deepEqual(held.ok ? undefined : [held.failure.class, held.failure.details?.['capability']], ['unsupported', 'extra.inputDelay'])
+    assert.deepEqual(run.page.pressed, [])
+  })
+})
+
 describe('the events of a pointer action with options (lane D3)', () => {
   const pointerDriver = declareDriver({ driver: 'playwright', drives: 'chromium', who: 'A driver with the pointer options' }, [
     ...retestChromiumCapabilities.capabilities,

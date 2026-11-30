@@ -49,7 +49,8 @@ export type PageCommand =
   | ({ kind: 'click'; locator: LocatorRecipe; method?: 'dblclick' } & PointerOptions)
   | ({ kind: 'tap'; locator: LocatorRecipe } & Pick<PointerOptions, 'modifiers' | 'position'>)
   | ({ kind: 'hover'; locator: LocatorRecipe } & Pick<PointerOptions, 'modifiers' | 'position'>)
-  | { kind: 'press'; locator?: LocatorRecipe; key: string }
+  /** A key, and with `delay` the milliseconds between its press and its release (C-022). */
+  | { kind: 'press'; locator?: LocatorRecipe; key: string; delay?: number }
   | { kind: 'select'; locator: LocatorRecipe; choices: OptionChoiceRecord[]; multiple?: true }
   | ({ kind: 'check'; locator: LocatorRecipe } & Pick<PointerOptions, 'position'>)
   | ({ kind: 'uncheck'; locator: LocatorRecipe } & Pick<PointerOptions, 'position'>)
@@ -231,7 +232,7 @@ export const pageCommandSchema: Schema<PageCommand> = s.discriminatedUnion('kind
   }),
   s.object({ kind: s.literal('tap'), locator: locatorRecipeSchema, modifiers: s.optional(modifiersSchema), position: s.optional(elementPointSchema) }),
   s.object({ kind: s.literal('hover'), locator: locatorRecipeSchema, modifiers: s.optional(modifiersSchema), position: s.optional(elementPointSchema) }),
-  s.object({ kind: s.literal('press'), locator: s.optional(locatorRecipeSchema), key: s.string() }),
+  s.object({ kind: s.literal('press'), locator: s.optional(locatorRecipeSchema), key: s.string(), delay: s.optional(delaySchema) }),
   s.object({
     kind: s.literal('select'),
     locator: locatorRecipeSchema,
@@ -396,7 +397,7 @@ export function describeCommand(command: PageCommand): string {
     case 'uncheck':
       return `${describeLocator(command.locator)}.${command.kind}(${describePointerOptions(command)})`
     case 'press': {
-      const key = stringLiteral(shorten(command.key))
+      const key = stringLiteral(shorten(command.key)) + (command.delay === undefined ? '' : `, { delay: ${command.delay} }`)
       return command.locator === undefined ? `page.keyboard.press(${key})` : `${describeLocator(command.locator)}.press(${key})`
     }
     case 'select': {

@@ -11,7 +11,7 @@ import type { PointerOptionName } from './action-options.ts'
 import type { ActionCommand, TestRun } from './test-run.ts'
 import { Deadline } from '../protocol/deadline.ts'
 import { failure, withLocation } from '../protocol/failures.ts'
-import { parseKey } from '../protocol/keys.ts'
+import { readPressKey } from '../protocol/press-keys.ts'
 import { pageAddress } from '../protocol/locator-checks.ts'
 import { framePathOf, sameFramePath } from '../protocol/locator.ts'
 import { recordedTitle } from '../protocol/page-facts.ts'
@@ -604,13 +604,18 @@ function openFrame(owner: FrameOwner, value: unknown): AppFrame {
   return new AppFrame({ run, app, path: framePathOf(target.recipe), dialect: owner.dialect })
 }
 
-// A key `parseKey` refuses is never sent. The parent reads the key again, since it trusts nothing the test process checked.
+// A key `readPressKey` refuses is never sent. The parent reads the key again, since it trusts nothing the test process
+// checked. A press takes `delay` beside its time (C-022).
 function press({ run, app, recipe }: InputTarget, key: unknown, options: unknown): Promise<void> {
   const location = run.location()
   if (typeof key !== 'string') throw misuse(`press() takes a key as text, such as 'Enter', received ${formatValue(key)}.`, run)
-  const parsed = parseKey(key)
+  const parsed = readPressKey(key)
   if (!parsed.ok) throw run.fail(withLocation(parsed.failure, location))
-  return run.action(app, { kind: 'press', ...(recipe === undefined ? {} : { locator: recipe }), key }, location, options)
+  const on = recipe === undefined ? {} : { locator: recipe }
+  const read = readActionOptions(recipe === undefined ? 'keyboard.press' : 'press', options, ['delay'])
+  if (!read.ok) return run.actionRead(app, { kind: 'press', ...on, key }, location, read)
+  const delay = read.pointer.delay === undefined ? {} : { delay: read.pointer.delay }
+  return run.actionRead(app, { kind: 'press', ...on, key, ...delay }, location, read.timeoutMs === undefined ? { ok: true } : { ok: true, timeoutMs: read.timeoutMs })
 }
 
 function scroll({ run, app, recipe }: InputTarget, delta: unknown, options: unknown): Promise<void> {

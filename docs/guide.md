@@ -1019,7 +1019,18 @@ How a shortcut is pressed:
 - Each modifier goes down in the order written, stays down for the key, and comes up in reverse, so the page hears a `keydown` and a `keyup` for each, as from a person's keyboard. The key's own events carry every modifier held.
 - A letter in a shortcut names its key, whatever its case: `Control+A` is `Control+a`. Shift is pressed only when it is written, as in `Control+Shift+T`.
 - A shortcut with Control, Alt or Meta types nothing into a field.
-- `Shift+` with a character and no other modifier fails `usage`: press the uppercase letter itself. A modifier written twice, or one `press` does not know, such as `Ctrl` or `Cmd`, fails `usage` too.
+- `Shift+` with a character and no other modifier fails `usage` on Retest's own drivers: press the uppercase letter itself. The Playwright driver takes it, below. A modifier written twice, or one `press` does not know, such as `Ctrl` or `Cmd`, fails `usage` on every driver.
+
+On the Playwright driver, `press` takes every key Playwright's keyboard names, besides those above:
+
+- The code of any key of a US keyboard, as Playwright names it: `F1` to `F12`, `Insert`, `CapsLock`, `ContextMenu`, `KeyA` to `KeyZ`, `Digit0` to `Digit9`, `Backquote`, `Minus`, `Equal`, `BracketLeft`, `Semicolon`, `Quote`, `Comma`, `Period`, `Slash`, `Backslash`, the left and right `Shift`, `Control`, `Alt` and `Meta` keys, as `ShiftLeft`, the media keys, as `MediaPlayPause`, and the numeric keypad, as `Numpad7` or `NumpadEnter`.
+- A modifier on its own, as `Shift` or `ControlOrMeta`, which goes down and comes up.
+- `Shift` with a character, as `Shift+a`, which types `A`, as Playwright's keyboard types it.
+- Modifiers with any of these, as `Control+F5` or `Shift+KeyA`.
+
+The key's `keydown` carries the code the test named, as `KeyA`, and the key the US layout gives it, as `a`. `press(key, { delay })` holds the key down that many milliseconds, from 0 to 10000, before its release.
+
+On Retest's own drivers and the native drivers, such a key fails `unsupported`, naming the capability `extra.everyKey`, and a `delay` fails `unsupported`, naming `extra.inputDelay`. Nothing is sent. A key no driver takes, such as `F13` or `Entr`, fails `usage` everywhere, in the words above.
 
 What the browser does with a shortcut:
 
@@ -1027,7 +1038,7 @@ What the browser does with a shortcut:
 - On macOS, Chrome edits a field only by commands the window system would give it. Retest sends macOS's own command with these shortcuts: `Meta+A` (select all), `Meta+Z` and `Meta+Shift+Z` (undo and redo), `Meta+Backspace`, `Meta` with an arrow key, `Alt+ArrowLeft` and `Alt+ArrowRight`, `Alt+Backspace` and `Alt+Delete`, each arrow also with Shift to extend the selection. Any other shortcut edits nothing on macOS. Of these, `Meta+A` was run.
 - On Linux, Chrome applies its own editing shortcuts, such as `Control+A`. Retest has not run a shortcut on Linux.
 
-The type check refuses a misspelt key, such as `press('Entr')`, and a modifier it does not know, such as `press('Ctrl+a')`. A key it cannot read, such as a `string`, is checked when the test runs; an unknown one fails `usage`, and the message lists what `press` takes. `KeyArgument<K>` lets a helper take a key the way `press` does.
+The type check refuses a misspelt key, such as `press('Entr')` or `press('F13')`, and a modifier it does not know, such as `press('Ctrl+a')`. It takes every key above, including the Playwright driver's. A key it cannot read, such as a `string`, is checked when the test runs; an unknown one fails `usage`, and the message lists what `press` takes. `KeyArgument<K>` lets a helper take a key the way `press` does.
 
 What a press does:
 
