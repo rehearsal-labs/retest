@@ -74,15 +74,16 @@ export async function dragTo(session: PageSession, command: Extract<BrowserComma
     }
   }
   // A page too busy to answer the watch could not say whether it began an HTML drag: Retest cancels the drag as one, and
-  // asks the watch again once the drag is let go.
+  // asks the watch again once the drag is let go. A watch that never answered leaves how the drag went untold.
   const letGone = call.inputSent && session.lost() === undefined ? await letGo(session, heard.known ? through : 'drag-events') : false
   if (!heard.known) heard = await endWatch(session, watch)
+  const told: DragThrough | undefined = heard.known ? through : undefined
   const settled: DragThrough = heard.dragStarted ? 'drag-events' : through
   const after = progress.pressing && call.inputSent ? await afterPress(session, { action, target, letGone, through: settled, to }) : undefined
   if (after !== undefined) return { ok: false, failure: after }
   // A drag the time cut short between its press and its drop was let go with nothing dropped; what the page made of its
   // moves cannot be told.
-  if (progress.pressing && call.inputSent && isTimeout(error) && session.lost() === undefined) return { ok: false, failure: cutShort(action, letGone, settled) }
+  if (progress.pressing && call.inputSent && isTimeout(error) && session.lost() === undefined) return { ok: false, failure: cutShort(action, letGone, heard.dragStarted ? 'drag-events' : told) }
   const failure = await thrownFailure(session, call, error, action, from.locator, { role: 'source', named: source })
   return { ok: false, failure: call.inputSent ? { ...failure, details: { ...failure.details, through: settled, inputSent: true } } : failure }
 }
@@ -181,11 +182,11 @@ function letGoWords(letGone: boolean): string {
 }
 
 // The failure of a drag whose time ran out between its press and its drop.
-function cutShort(action: string, letGone: boolean, through: DragThrough): Failure {
+function cutShort(action: string, letGone: boolean, through: DragThrough | undefined): Failure {
   return {
     class: 'outcome_unknown',
     message: `Retest began to ${action}, but the time ran out before the drop. ${letGoWords(letGone)} What the page made of the moves cannot be told.`,
-    details: { inputSent: true, through, dropped: letGone ? 'none' : 'unknown' },
+    details: { inputSent: true, ...(through === undefined ? {} : { through }), dropped: letGone ? 'none' : 'unknown' },
   }
 }
 

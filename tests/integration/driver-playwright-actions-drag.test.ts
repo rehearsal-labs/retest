@@ -60,7 +60,8 @@ test('a drag whose time runs out over a zone that takes drops drops nothing ther
   assert.deepEqual(failureOf(result), {
     class: 'outcome_unknown',
     message: "Retest began to drag getByTestId('card') to getByTestId('far'), but the time ran out before the drop. Retest let the button go and stopped its release before the page received it, so nothing was dropped. What the page made of the moves cannot be told.",
-    details: { inputSent: true, through: 'drag-events', dropped: 'none' },
+    // The page was too busy to say whether it began an HTML drag, so the failure does not say how the drag went.
+    details: { inputSent: true, dropped: 'none' },
   })
   await observeUntil(page, 'after', (seen) => seen.count === 1)
   assertOk(await click(page, 'after'))
