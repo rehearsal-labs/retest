@@ -1,5 +1,7 @@
 import type { NativeKind, NewPageOptions, WebEngine } from '../browser/contract.ts'
 import type { PageCommand } from '../protocol/commands.ts'
+import type { PointerOptions } from '../protocol/pointer.ts'
+import { needsEveryKey } from '../protocol/press-keys.ts'
 import type { NotEnforced } from '../protocol/execution.ts'
 import type { Failure, FailureDetail } from '../protocol/failures.ts'
 import type { LocatorRecipe } from '../protocol/locator.ts'
@@ -178,22 +180,41 @@ function ownCapabilities(command: PageCommand): readonly Capability[] {
     case 'goBack':
     case 'goForward':
       return ['navigate']
-    case 'fill':
-      return typeof command.value === 'string' ? ['fill'] : ['fill', 'secretFill']
+    case 'fill': {
+      // Lane D3: typed key by key, as pressSequentially types it (C-023), with a wait before each release.
+      const needs: readonly (readonly [boolean, Capability])[] = [
+        [typeof command.value !== 'string', 'secretFill'],
+        [command.sequentially === true, 'typeKeys'],
+        [command.delay !== undefined, inputDelayCapability],
+      ]
+      return ['fill', ...needs.filter(([needed]) => needed).map(([, capability]) => capability)]
+    }
     case 'click':
     case 'tap':
     case 'hover':
-    case 'press':
+      return [command.kind, ...pointerCapabilities(command)]
+    case 'press': {
+      // Lane D3: every key Playwright names (C-022), a key held down or let up and text typed on the page's keyboard
+      // (C-023), and a wait before each release.
+      const needs: readonly (readonly [boolean, Capability])[] = [
+        [command.typed === undefined && needsEveryKey(command.key), everyKeyCapability],
+        [command.stroke !== undefined, 'holdKeys'],
+        [command.typed !== undefined, 'typeKeys'],
+        [command.delay !== undefined, inputDelayCapability],
+      ]
+      return ['press', ...needs.filter(([needed]) => needed).map(([, capability]) => capability)]
+    }
     case 'scroll':
     case 'dragTo':
     case 'swipe':
     case 'setInputFiles':
       return [command.kind]
     case 'select':
-      return ['selectOption']
+      // Lane D3: Playwright's forms of selectOption and the values it chose (C-020).
+      return command.method === 'selectOption' ? ['selectOption', selectOptionFormsCapability] : ['selectOption']
     case 'check':
     case 'uncheck':
-      return ['check']
+      return ['check', ...pointerCapabilities(command)]
     case 'setChooserFiles':
       return ['filePicker']
     case 'nativeKeyboard':
@@ -226,6 +247,40 @@ function pictureCapabilities(command: Extract<PageCommand, { kind: 'observeScree
   if (command.scale === 'css') needs.push('cssScalePicture')
   return needs
 }
+
+/**
+ * What a pointer action's options need beyond the action (C-017, C-024, C-025): two or three presses in a row a double
+ * click, a point of the element a click at a point, and a button other than the left, modifiers held through the press
+ * or a delay before the release each an extra of the drivers that have it.
+ *
+ * @example pointerCapabilities({ clickCount: 2, position: { x: 4, y: 2 } }) // ['doubleClick', 'clickAt']
+ */
+export function pointerCapabilities(options: PointerOptions): readonly Capability[] {
+  const { clickCount, position, button, modifiers, delay } = options
+  const needs: readonly (readonly [boolean, Capability])[] = [
+    [clickCount !== undefined && clickCount > 1, 'doubleClick'],
+    [position !== undefined, 'clickAt'],
+    [button !== undefined && button !== 'left', mouseButtonCapability],
+    [modifiers !== undefined && modifiers.length > 0, clickModifiersCapability],
+    [delay !== undefined, inputDelayCapability],
+  ]
+  return needs.filter(([needed]) => needed).map(([, capability]) => capability)
+}
+
+/** A press of the right or the middle mouse button. */
+export const mouseButtonCapability = 'extra.mouseButton'
+
+/** Keys such as Shift held down through a pointer action. */
+export const clickModifiersCapability = 'extra.clickModifiers'
+
+/** A wait between each press and its release, of a mouse button or a key. */
+export const inputDelayCapability = 'extra.inputDelay'
+
+/** Options chosen by Playwright's forms of `selectOption`, with the values chosen in the answer (C-020). */
+export const selectOptionFormsCapability = 'extra.selectOptionForms'
+
+/** Every key Playwright's keyboard names, as `F1`, `Insert`, `KeyA` or `Shift+a`, beyond the named keys of every driver (C-022). */
+export const everyKeyCapability = 'extra.everyKey'
 
 /**
  * The capabilities opening a page with these options needs from the browser's driver: an emulated screen, a touch
@@ -345,7 +400,17 @@ const capabilityWords: Readonly<Record<NamedCapability, Words>> = {
   raw: { cannot: 'hand a test its own driver object' },
 }
 
+// What a driver that lacks each extra the actions use cannot do, in the same words as the named capabilities.
+const extraWords: Readonly<Record<string, Words>> = {
+  [mouseButtonCapability]: { cannot: 'press the right or the middle mouse button', instead: 'Click with the left button.' },
+  [clickModifiersCapability]: { cannot: 'hold keys such as Shift through a click or a hover' },
+  [inputDelayCapability]: { cannot: 'wait between a press and its release', instead: 'Leave out delay.' },
+  [selectOptionFormsCapability]: { cannot: "choose options by selectOption()'s forms and tell the values it chose", instead: "Use select() with an option's label or { value }." },
+  [everyKeyCapability]: { cannot: 'press the keys Playwright names beyond its own, such as F1, Insert, KeyA or Shift+a', instead: 'Press a key it names, such as Enter, Tab or ArrowDown, or one character.' },
+}
+
 function wordsOf(capability: Capability): Words {
   const named = capabilityNames.find((name) => name === capability)
-  return named === undefined ? { cannot: `use ${capability.slice('extra.'.length)}` } : capabilityWords[named]
+  if (named !== undefined) return capabilityWords[named]
+  return extraWords[capability] ?? { cannot: `use ${capability.slice('extra.'.length)}` }
 }

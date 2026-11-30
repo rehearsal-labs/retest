@@ -6,10 +6,14 @@ import type { InboxLink } from './inbox.ts'
 import type { PlaywrightPage } from './raw-page.ts'
 import type { BuiltRecipe, HeldLocator } from './locator-recipes.ts'
 import type { Alert, BrowserContext, Download, FileChooser, Frame, Locator, NativeKeyboard, NativeLocatorStep, Page, SwipeDirection } from './page.ts'
-import type { TestRun } from './test-run.ts'
+import type { PointerOptions } from '../protocol/pointer.ts'
+import type { PointerOptionName } from './action-options.ts'
+import type { ActionCommand, TestRun } from './test-run.ts'
+import type { ReadCallOptions } from './call-options.ts'
+import type { KeyStroke, TypedAs } from '../protocol/commands.ts'
 import { Deadline } from '../protocol/deadline.ts'
 import { failure, withLocation } from '../protocol/failures.ts'
-import { parseKey } from '../protocol/keys.ts'
+import { pressProblem, readPressKey } from '../protocol/press-keys.ts'
 import { pageAddress } from '../protocol/locator-checks.ts'
 import { framePathOf, innerStepsOf, sameFramePath } from '../protocol/locator.ts'
 import { recordedTitle } from '../protocol/page-facts.ts'
@@ -18,7 +22,8 @@ import { maxTimeout } from '../protocol/timeouts.ts'
 import { isPlainObject } from '../protocol/schema.ts'
 import { ruleRefusal } from '../protocol/rules.ts'
 import { listWords } from '../shared/list-words.ts'
-import { readScrollArgument, readSelectArgument } from './action-arguments.ts'
+import { readScrollArgument, readSelectArgument, readSelectOptionArgument } from './action-arguments.ts'
+import { readActionOptions } from './action-options.ts'
 import { readOpening, waitForDialog } from './dialog.ts'
 import { readDragOptions } from './drag.ts'
 import { download, fileChooser, setInputFiles } from './files.ts'
@@ -407,13 +412,19 @@ export class AppLocator implements Locator<true> {
   }
 
   click(options?: unknown): Promise<void> {
-    const { run, app, recipe } = this.#target
-    return run.action(app, { kind: 'click', locator: recipe }, run.location(), options)
+    const { recipe } = this.#target
+    return this.#pointer('click', clickOptions, options, (pointer) => ({ kind: 'click', locator: recipe, ...pointer }))
+  }
+
+  // Two fast clicks a page hears as a double click (C-024), sent as a click of two presses.
+  dblclick(options?: unknown): Promise<void> {
+    const { recipe } = this.#target
+    return this.#pointer('dblclick', dblclickOptions, options, (pointer) => ({ kind: 'click', locator: recipe, method: 'dblclick', ...pointer, clickCount: 2 }))
   }
 
   hover(options?: unknown): Promise<void> {
-    const { run, app, recipe } = this.#target
-    return run.action(app, { kind: 'hover', locator: recipe }, run.location(), options)
+    const { recipe } = this.#target
+    return this.#pointer('hover', pointOptions, options, (pointer) => ({ kind: 'hover', locator: recipe, ...pointer }))
   }
 
   getByTestId(id: string): AppLocator {
@@ -490,14 +501,42 @@ export class AppLocator implements Locator<true> {
     return run.action(app, { kind: 'select', locator: recipe, ...read.value }, location, options)
   }
 
-  check(options?: unknown): Promise<void> {
+  // Chooses options as Playwright's selectOption names them, with keys as select() does, and resolves with the values of
+  // the options chosen (C-020).
+  selectOption(values: unknown, options?: unknown): Promise<string[]> {
     const { run, app, recipe } = this.#target
-    return run.action(app, { kind: 'check', locator: recipe }, run.location(), options)
+    const location = run.location()
+    const read = readSelectOptionArgument(values)
+    if (!read.ok) throw run.fail(withLocation(read.failure, location))
+    const listed = read.value.multiple === true ? { multiple: true as const } : {}
+    const command = { kind: 'select' as const, locator: recipe, choices: read.value.choices, ...listed, method: 'selectOption' as const }
+    const chosen = (result: { readonly kind: string; readonly values?: readonly string[] }): string[] => (result.kind === 'select' && result.values !== undefined ? [...result.values] : [])
+    return run.actionAnswered(app, command, { location, read: timeOf(readActionOptions('selectOption', options, [])) }, chosen)
+  }
+
+  // Types the value key by key at the caret, as Playwright's pressSequentially types it (C-023). A secret, or an inbox's
+  // code, is typed through the same checks as fill()'s (R1), and never through Playwright's own typing.
+  pressSequentially(value: unknown, options?: unknown): Promise<void> {
+    const { run, app, recipe } = this.#target
+    const location = run.location()
+    const code = inboxCodeReference(value)
+    if (code !== undefined && run.raw) throw run.fail(withLocation(rawTestSecret("pressSequentially() of an inbox message's code"), location))
+    if (value instanceof Secret && run.raw) throw run.fail(withLocation(rawTestSecret(`pressSequentially() of secret(${JSON.stringify(value.name)})`), location))
+    const typed = code ?? (value instanceof Secret ? { secret: value.name } : typeof value === 'string' ? value : undefined)
+    if (typed === undefined) throw misuse(`pressSequentially() takes a string or a secret(), received ${formatValue(value)}.`, run)
+    const read = readActionOptions('pressSequentially', options, ['delay'])
+    const delay = read.ok && read.pointer.delay !== undefined ? { delay: read.pointer.delay } : {}
+    return run.actionRead(app, { kind: 'fill', locator: recipe, value: typed, sequentially: true, ...delay }, location, timeOf(read))
+  }
+
+  check(options?: unknown): Promise<void> {
+    const { recipe } = this.#target
+    return this.#pointer('check', positionOnly, options, (pointer) => ({ kind: 'check', locator: recipe, ...pointer }))
   }
 
   uncheck(options?: unknown): Promise<void> {
-    const { run, app, recipe } = this.#target
-    return run.action(app, { kind: 'uncheck', locator: recipe }, run.location(), options)
+    const { recipe } = this.#target
+    return this.#pointer('uncheck', positionOnly, options, (pointer) => ({ kind: 'uncheck', locator: recipe, ...pointer }))
   }
 
   scroll(delta: unknown, options?: unknown): Promise<void> {
@@ -522,8 +561,15 @@ export class AppLocator implements Locator<true> {
   }
 
   tap(options?: unknown): Promise<void> {
-    const { run, app, recipe } = this.#target
-    return run.action(app, { kind: 'tap', locator: recipe }, run.location(), options)
+    const { recipe } = this.#target
+    return this.#pointer('tap', pointOptions, options, (pointer) => ({ kind: 'tap', locator: recipe, ...pointer }))
+  }
+
+  // A pointer action, with the options its method takes beside its time (C-017).
+  #pointer(method: string, allowed: readonly PointerOptionName[], options: unknown, command: (pointer: PointerOptions) => ActionCommand): Promise<void> {
+    const { run, app } = this.#target
+    const read = readActionOptions(method, options, allowed)
+    return run.actionRead(app, command(read.ok ? read.pointer : {}), run.location(), timeOf(read))
   }
 
   swipe(direction: unknown, options?: unknown): Promise<void> {
@@ -549,6 +595,12 @@ export class AppLocator implements Locator<true> {
   }
 }
 
+// The pointer options each method takes, as Playwright's own method takes them (C-017).
+const clickOptions: readonly PointerOptionName[] = ['button', 'modifiers', 'position', 'clickCount', 'delay']
+const dblclickOptions: readonly PointerOptionName[] = ['button', 'modifiers', 'position', 'delay']
+const pointOptions: readonly PointerOptionName[] = ['modifiers', 'position']
+const positionOnly: readonly PointerOptionName[] = ['position']
+
 /**
  * An app's keyboard, which presses keys on whatever holds the focus in its page, and on an iOS app waits for and
  * dismisses the software keyboard.
@@ -562,6 +614,26 @@ export class AppKeyboard implements NativeKeyboard<'ios-simulator'> {
 
   press(key: unknown, options?: unknown): Promise<void> {
     return press(this.#target, key, options)
+  }
+
+  // Holds one key down until up() lets it go, as Playwright's keyboard.down does (C-023). Keys held stay held across
+  // actions: a click while Shift is down is a Shift-click.
+  down(key: unknown, options?: unknown): Promise<void> {
+    return stroke(this.#target, 'down', key, options)
+  }
+
+  up(key: unknown, options?: unknown): Promise<void> {
+    return stroke(this.#target, 'up', key, options)
+  }
+
+  // Types text key by key on whatever holds the focus, as Playwright's keyboard.type does (C-023).
+  type(text: unknown, options?: unknown): Promise<void> {
+    return typeText(this.#target, 'keys', text, options)
+  }
+
+  // Puts text in at once where the focus is, with no key events, as Playwright's keyboard.insertText does (C-023).
+  insertText(text: unknown, options?: unknown): Promise<void> {
+    return typeText(this.#target, 'text', text, options)
   }
 
   wait(options?: unknown): Promise<void> {
@@ -669,13 +741,48 @@ function openFrame(owner: FrameOwner, value: unknown): AppFrame {
   return new AppFrame({ run, app, path: framePathOf(target.recipe), dialect: owner.dialect })
 }
 
-// A key `parseKey` refuses is never sent. The parent reads the key again, since it trusts nothing the test process checked.
+// A key `readPressKey` refuses is never sent. The parent reads the key again, since it trusts nothing the test process
+// checked. A press takes `delay` beside its time (C-022).
 function press({ run, app, recipe }: InputTarget, key: unknown, options: unknown): Promise<void> {
   const location = run.location()
   if (typeof key !== 'string') throw misuse(`press() takes a key as text, such as 'Enter', received ${formatValue(key)}.`, run)
-  const parsed = parseKey(key)
+  const parsed = readPressKey(key)
   if (!parsed.ok) throw run.fail(withLocation(parsed.failure, location))
-  return run.action(app, { kind: 'press', ...(recipe === undefined ? {} : { locator: recipe }), key }, location, options)
+  const on = recipe === undefined ? {} : { locator: recipe }
+  const read = readActionOptions(recipe === undefined ? 'keyboard.press' : 'press', options, ['delay'])
+  const delay = read.ok && read.pointer.delay !== undefined ? { delay: read.pointer.delay } : {}
+  return run.actionRead(app, { kind: 'press', ...on, key, ...delay }, location, timeOf(read))
+}
+
+// The call's own time from options read with `readActionOptions`, or the refusal it gave, for `actionRead`.
+function timeOf(read: ReturnType<typeof readActionOptions>): ReadCallOptions {
+  if (!read.ok) return read
+  return read.timeoutMs === undefined ? { ok: true } : { ok: true, timeoutMs: read.timeoutMs }
+}
+
+// keyboard.down() and keyboard.up(): one key of a US keyboard, held or let go on the page's keyboard (C-023).
+function stroke({ run, app }: InputTarget, stroke: KeyStroke, key: unknown, options: unknown): Promise<void> {
+  const location = run.location()
+  if (typeof key !== 'string') throw misuse(`keyboard.${stroke}() takes a key as text, such as 'Shift', received ${formatValue(key)}.`, run)
+  const problem = pressProblem({ key, stroke })
+  if (problem !== undefined) throw run.fail(withLocation(problem, location))
+  return run.action(app, { kind: 'press', key, stroke }, location, options)
+}
+
+// keyboard.type() and keyboard.insertText(): text on the page's keyboard, which names no field, so it is never a secret
+// or an inbox's code (R1).
+function typeText({ run, app }: InputTarget, typed: TypedAs, text: unknown, options: unknown): Promise<void> {
+  const location = run.location()
+  const method = `keyboard.${typed === 'keys' ? 'type' : 'insertText'}`
+  if (text instanceof Secret || inboxCodeReference(text) !== undefined) {
+    const happened = `${method}() names no field, so Retest never types a secret with it.`
+    throw run.fail(ruleRefusal('R1', { class: 'usage', happened, todo: 'Use fill() or pressSequentially() on the field.', location }))
+  }
+  if (typeof text !== 'string') throw misuse(`${method}() takes text, received ${formatValue(text)}.`, run)
+  if (typed === 'text') return run.action(app, { kind: 'press', key: text, typed }, location, options)
+  const read = readActionOptions(method, options, ['delay'])
+  const delay = read.ok && read.pointer.delay !== undefined ? { delay: read.pointer.delay } : {}
+  return run.actionRead(app, { kind: 'press', key: text, typed, ...delay }, location, timeOf(read))
 }
 
 function scroll({ run, app, recipe }: InputTarget, delta: unknown, options: unknown): Promise<void> {

@@ -221,6 +221,9 @@ test('a page reads the same languages, user agent, client hints, window, permiss
   assert.equal(new Set(resultOf(run).browsers?.map((browser) => browser.version)).size, 1, 'Chrome for Testing and the shell are of one release')
   const [full, shellReading] = [served.reports.get('full'), served.reports.get('shell')]
   assert.ok(full !== undefined && shellReading !== undefined, 'both pages reported')
+  // C-146 deletes the code that made the shell read as Chrome: on the Playwright driver the shell keeps Playwright's own
+  // languages, user agent, client hints, permissions and window, so the two are not held to read the same there.
+  if (drivenByPlaywright()) return
   assert.deepEqual(shellReading, full)
   assert.deepEqual(served.reports.get('shell-tab'), served.reports.get('full-tab'), 'a window the page opened as a tab reads the same too')
   const recorded = window042[process.platform]
@@ -272,6 +275,10 @@ test('a window the page opens has the same fate on the shell as on Chrome, and o
     assert.match(browserLog(run, app), recorded, `${app}: the browser's log records the window`)
   }
   if (!onPlaywright) assert.match(browserLog(run, 'shell'), /so Retest closed it in the headless shell before it ran/)
-  assert.deepEqual(served.asked.filter((path) => path.startsWith('/opened-unasked')), [], 'a blocked window asks for nothing, on Chrome and on the shell')
+  const unasked = served.asked.filter((path) => path.startsWith('/opened-unasked'))
+  // D62: on the Playwright driver a blocked window reaches the server once before Retest closes it; on Retest's own
+  // driver it asks for nothing.
+  if (onPlaywright) assert.deepEqual(unasked, [...new Set(unasked)], 'a blocked window asks the server once at most, on Chrome and on the shell')
+  else assert.deepEqual(unasked, [], 'a blocked window asks for nothing, on Chrome and on the shell')
   assert.doesNotMatch(browserLog(run, 'shell'), /Retest could not (hold|refuse|let|close)|asked for no document within/, 'Retest held, refused and closed every blocked window in time')
 })

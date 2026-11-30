@@ -1,4 +1,5 @@
 import type { Dirent } from 'node:fs'
+import { rmSync } from 'node:fs'
 import { lstat, mkdtemp, readdir, readFile, realpath, rm, rmdir, writeFile } from 'node:fs/promises'
 import os, { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -97,11 +98,38 @@ async function pointedWhile<T>(folder: LaunchFolder, launch: () => Promise<T>): 
   return launching
 }
 
+// The launch folders of this process that Retest's close has not removed, as when a second Ctrl+C quits at once or the
+// program holding a kept page ends without closing its browser.
+const leftAtExit = new Set<string>()
+
+/**
+ * Has `folder` removed, with all it holds, when this process exits before Retest's close removes it. Called once the
+ * browser has launched: Playwright adds its own exit handler as it launches, which ends its browsers and removes their
+ * folders, and removes that handler once its last browser has closed, so this one is put after it on each launch.
+ */
+export function removeAtExit(folder: LaunchFolder): void {
+  leftAtExit.add(folder.path)
+  process.off('exit', removeLeftAtExit)
+  process.on('exit', removeLeftAtExit)
+}
+
+function removeLeftAtExit(): void {
+  for (const path of leftAtExit) {
+    try {
+      // On Windows a browser just ended holds its files for a moment, so the removal tries again, 50 ms longer each time.
+      rmSync(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
+    } catch {
+      // Nothing can be said as the process exits; the next launch removes the folder, since its process is gone.
+    }
+  }
+}
+
 /**
  * Removes the folder of a launch whose browser has ended: Playwright's two folders in it, which its close removes
  * unless it was cut short, and the owner's file, then the folder once nothing else is in it. Says what it could not.
  */
 export async function removeLaunchFolder(folder: LaunchFolder): Promise<string[]> {
+  leftAtExit.delete(folder.path)
   const problems: string[] = []
   let names: string[] = []
   try {

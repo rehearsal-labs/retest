@@ -482,7 +482,9 @@ test('saves a task', async ({ page }) => {
     },
     fake: { holdAnswer: async command => {
       if (command.kind !== 'goto') return
-      const bound = setTimeout(() => swept.reject(new Error('the required leftover observations never arrived')), 1000)
+      // The scan reads each earlier run's owner from the system's process list, which takes more than a second on a loaded
+      // machine; the bound only turns a scan that never reports into a failure that says so.
+      const bound = setTimeout(() => swept.reject(new Error('the required leftover observations never arrived')), 10_000)
       try { await swept.promise } finally { clearTimeout(bound) }
     } },
   })

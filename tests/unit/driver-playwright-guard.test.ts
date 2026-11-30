@@ -3,7 +3,7 @@ import type { LocatorRecipe } from '../../src/protocol/locator.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { Call } from '../../src/driver/playwright/call.ts'
-import { guardRecordOf, inputGuardFactsOf, judge, keepGuardRecord, needsStrays, pressTaken } from '../../src/driver/playwright/guard.ts'
+import { guardRecordOf, inputGuardFactsOf, judge, keepGuardRecord, needsStrays, pressTaken, takenAroundFrame } from '../../src/driver/playwright/guard.ts'
 import { guardFinderSource, guardInitSource, guardStraysPassSource } from '../../src/driver/playwright/guard-source.ts'
 
 // How the guard's answers become an action's outcome, without a browser. The guard itself, in the page, is proved on
@@ -29,6 +29,7 @@ function seen(overrides: Partial<Extract<Verdict, { status: 'seen' }>> = {}): Ve
     intercepted: null,
     partial: null,
     leaving: null,
+    navigated: null,
     erased: 0,
     focus: '<input data-testid="field">',
     strays: none,
@@ -219,6 +220,17 @@ describe('the page sources', () => {
     assert.deepEqual(source.match(/console\.\w+/g), ['console.debug'])
     assert.ok(source.includes('"retest-report-name"'), 'the report carries a name no page knows')
   })
+})
+
+test("a click a frame heard nothing of, whose press the page's own guard stopped on a cover over the frame, may go again", () => {
+  const inFrame = judge(seen(), arming('click'), undefined)
+  assert.equal(inFrame.kind, 'failed')
+  const around = seen({ pressesStopped: 1, stopped: 3, intercepted: { event: 'pointerdown', by: '<div data-testid="cover">' } })
+  assert.deepEqual(takenAroundFrame(inFrame, seen(), around, 'click'), { kind: 'again', landedOn: '<div data-testid="cover">', event: 'pointerdown' })
+  assert.deepEqual(takenAroundFrame(inFrame, seen({ moveReached: true }), around, 'click'), { kind: 'again', landedOn: '<div data-testid="cover">', event: 'pointerdown' }, 'the mouse reached the frame and brought the cover up')
+  assert.equal(takenAroundFrame(inFrame, seen(), seen(), 'click'), inFrame, 'a page whose guard stopped nothing leaves the judgement as it was')
+  const reachedInFrame = seen({ pressesReached: 1 })
+  assert.equal(takenAroundFrame(inFrame, reachedInFrame, around, 'click'), inFrame, 'a press the frame heard is judged by the frame alone')
 })
 
 describe("what the guard did for a command (review of phase B, finding 3)", () => {

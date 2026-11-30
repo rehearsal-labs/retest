@@ -3,6 +3,7 @@ import type { TestContext } from 'node:test'
 import type { OwnedProcessGroup, OwnedProcessIdentity } from '../../src/shared/process-ownership.ts'
 import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { once } from 'node:events'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -72,11 +73,16 @@ const endWaitMs = 15_000
 // How long the processes of a closed browser may take to go once the close returned.
 const closeGraceMs = 2000
 
+// Playwright's own Firefox and WebKit builds, which CI installs only for runs on the Playwright driver: a machine without
+// one skips that engine's measurement by name. Chromium runs at RETEST_TEST_BROWSER on either driver.
+const installed = new Map(await Promise.all(engines.map(async (engine) => [engine, engine === 'chromium' || existsSync(await playwrightExecutable(engine))] as const)))
+
 for (const engine of engines) {
+  const skip = installed.get(engine) === true ? false : `Playwright's ${engine} build is not installed on this machine; CI installs it for runs on the Playwright driver`
   for (const route of routes) {
     const named = `${engine} through ${route === 'launch' ? 'launch(), over a pipe' : 'launchServer()'}`
 
-    test(`${named}: closing the browser leaves none of its processes`, async (t) => {
+    test(`${named}: closing the browser leaves none of its processes`, { skip }, async (t) => {
       const started = await startProgram(t, engine, route)
       const tree = await recordTree(t, started)
       started.child.stdin?.write('close\n')
@@ -86,7 +92,7 @@ for (const engine of engines) {
       assert.deepEqual(left, [], `${named}: processes left once the close returned`)
     })
 
-    test(`${named}: a program that exits without closing the browser leaves none of its processes`, async (t) => {
+    test(`${named}: a program that exits without closing the browser leaves none of its processes`, { skip }, async (t) => {
       const started = await startProgram(t, engine, route)
       await recordTree(t, started)
       started.child.stdin?.write('exit\n')
@@ -96,7 +102,7 @@ for (const engine of engines) {
       assert.deepEqual(left, [], `${named}: processes left after the program exited`)
     })
 
-    test(`${named}: a program killed outright leaves none of the browser's processes`, async (t) => {
+    test(`${named}: a program killed outright leaves none of the browser's processes`, { skip }, async (t) => {
       const started = await startProgram(t, engine, route)
       await recordTree(t, started)
       started.child.kill('SIGKILL')
@@ -105,7 +111,7 @@ for (const engine of engines) {
       assert.deepEqual(left, [], `${named}: processes left after the program was killed`)
     })
 
-    test(`${named}: a browser that stops answering is ended by the close, and says how long that took`, { timeout: 120_000 }, async (t) => {
+    test(`${named}: a browser that stops answering is ended by the close, and says how long that took`, { timeout: 120_000, skip }, async (t) => {
       const started = await startProgram(t, engine, route)
       const tree = await recordTree(t, started)
       const main = tree.find((entry) => entry.parentPid === started.child.pid)

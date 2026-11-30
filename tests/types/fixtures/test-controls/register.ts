@@ -45,7 +45,7 @@ test.only('lock as text', { locks: 'inbox' }, async () => {}) // type-error TS23
 test.describe.skip('block lock', { locks: ['outbox'] }, () => {}) // type-error TS2322 Type '"outbox"' is not assignable to type '"inbox" | "staging-account"'
 
 test('wrong call options', async ({ page }) => {
-  await page.getByTestId('save-task').click({ force: true }) // type-error TS2353 'force' does not exist in type 'CallOptions'
+  await page.getByTestId('save-task').click({ force: true }) // type-error TS2322 force is refused: Retest acts only on an element a person could reach (R7 real-input).
   await page.goto('/', { timeout: '5s' }) // type-error TS2322 Type 'string' is not assignable to type 'number'
 })
 

@@ -9,8 +9,15 @@ import type { InputDispatch } from '../../browser/contract.ts'
 // `tests/integration/driver-playwright-actions-input-signs.test.ts` pins every sign this rule reads to the release
 // package.json pins, and fails when a release changes one.
 
-/** A Playwright action whose call log this file reads. */
-export type InputAction = 'click' | 'dblclick' | 'hover' | 'tap' | 'check' | 'dragTo' | 'press' | 'fill' | 'setInputFiles'
+/** A Playwright action whose call log this file reads, or a pointer action that holds keys through its press. */
+export type InputAction = 'click' | 'dblclick' | 'hover' | 'tap' | 'check' | 'dragTo' | 'press' | 'fill' | 'setInputFiles' | KeysHeldThrough
+
+/**
+ * A pointer action that holds keys, such as Shift, through its press (lane D3). Playwright presses them after the last
+ * line it logs before input, `done scrolling`, and before `performing <name> action`, so a call log that stops there
+ * may have sent them.
+ */
+export type KeysHeldThrough = { readonly action: 'click' | 'dblclick' | 'hover' | 'tap'; readonly holding: readonly string[] }
 
 /** How far input got, and why the rule says so, in words for a test or a log. */
 export type InputReading = { readonly state: InputDispatch; readonly reason: string }
@@ -28,6 +35,9 @@ const fillCheckFailed = /^element (?:is not [a-z]+|is outside of the viewport|is
 
 // Press logs this line once the element is found, then focuses it by script and sends the keys.
 const pressLine = /^elementHandle\.press\(/
+
+// The last line a pointer action logs before input; a pointer action that holds keys presses them right after it.
+const doneScrollingLine = 'done scrolling'
 
 // The lines Playwright 1.65.1 logs before any input of an action, while it looks for the element and waits for it. A
 // call log of these lines alone proves nothing went. Any other line, as a later release's wording of the line the rule
@@ -97,10 +107,14 @@ export function inputAfterFailure(error: unknown, action?: InputAction): InputDi
  *    sent; otherwise unknown. A `check` whose click went and whose box did not change is sent.
  * 7. A call log with none of the lines 3, 5 and 6 read is "not sent" only when every line in it is one Playwright logs
  *    before any input (`beforeInputLines`); a line the rule does not know, as a later release's wording, is unknown.
+ * 8. A pointer action that holds keys reads as its action does, except that "not sent" from a call log whose last line
+ *    is `done scrolling` is unknown: Playwright presses the keys right after that line.
  *
  * @example readInputState('fill', timeoutWithLog([fillCheckLine, 'element is not editable'])).state // 'not_sent'
+ * @example readInputState({ action: 'click', holding: ['Shift'] }, timeoutWithLog(['done scrolling'])).state // 'unknown'
  */
 export function readInputState(action: InputAction, error: unknown): InputReading {
+  if (typeof action === 'object') return holdingKeys(action, error)
   if (error instanceof InputMayHaveGone) return { state: 'unknown', reason: 'Retest stopped the call as the page was lost, and Playwright said nothing of how far it got' }
   const first = firstLine(error)
   if (refusedBeforeInput.some((pattern) => pattern.test(first))) return { state: 'not_sent', reason: 'an error Playwright raises before any input' }
@@ -130,6 +144,13 @@ export function readInputState(action: InputAction, error: unknown): InputReadin
   const name = performingLine.exec(lines[lastPerforming] ?? '')?.[1]
   const done = lines.slice(lastPerforming + 1).some((line) => doneLine.exec(line)?.[1] === name)
   return done ? { state: 'sent', reason: `"${name} action done" follows the last "performing" line` } : { state: 'unknown', reason: `"performing ${name} action" with no "done" after it` }
+}
+
+// Rule 8: the keys go after `done scrolling`, before the line that says the action is performed.
+function holdingKeys({ action, holding }: KeysHeldThrough, error: unknown): InputReading {
+  const reading = readInputState(action, error)
+  if (reading.state !== 'not_sent' || callLog(error).at(-1) !== doneScrollingLine) return reading
+  return { state: 'unknown', reason: `the call log stops at "${doneScrollingLine}", after which Playwright presses ${holding.join(' and ')}` }
 }
 
 /**

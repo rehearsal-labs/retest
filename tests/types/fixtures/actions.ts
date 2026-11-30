@@ -26,7 +26,13 @@ test('chooses, ticks and scrolls', async ({ page }) => {
   await page.getByTestId('terms').scroll({ x: -40.5, y: 1200 })
   await page.scroll({ y: maybeY })
   await page.scroll({ x: 120 })
+  // Playwright's forms of selectOption, which resolves with the values chosen (C-020).
+  const chosenValues: string[] = await country.selectOption({ label: 'Canada' })
+  await country.selectOption('ca')
+  await country.selectOption({ value: 'ca', index: 1 })
+  await page.getByTestId('colours').selectOption([{ index: 0 }, 'Red'])
   await expect(country).toBeVisible()
+  expect(chosenValues.length).toBe(1)
 })
 
 // A helper takes an option or a delta the way the actions do, and passes it on.
@@ -46,8 +52,8 @@ test('refuses what the actions do not take', async ({ page }) => {
   await country.select(['Red', 3]) // type-error TS2322 Type 'number' is not assignable to type 'OptionChoice'
   await country.select() // type-error TS2554 Expected 1-2 arguments, but got 0.
   await country.select('Red', 'Blue') // type-error TS2559 Type '"Blue"' has no properties in common with type 'CallOptions'.
-  await country.check(true) // type-error TS2559 Type 'true' has no properties in common with type 'CallOptions'.
-  await country.uncheck('Newsletter') // type-error TS2559 Type '"Newsletter"' has no properties in common with type 'CallOptions'.
+  await country.check(true) // type-error TS2559 Type 'true' has no properties in common with type 'PositionOptions'.
+  await country.uncheck('Newsletter') // type-error TS2559 Type '"Newsletter"' has no properties in common with type 'PositionOptions'.
   await page.getByTestId('terms').scroll() // type-error TS2554 Expected 1-2 arguments, but got 0.
   await page.scroll() // type-error TS2554 Expected 1-2 arguments, but got 0.
   await page.scroll(600) // type-error TS2559 Type '600' has no properties in common with type 'ScrollDelta'.
@@ -56,4 +62,6 @@ test('refuses what the actions do not take', async ({ page }) => {
   await page.select('Canada') // type-error TS2339 Property 'select' does not exist on type 'Page<false>'.
   await page.check() // type-error TS2339 Property 'check' does not exist on type 'Page<false>'.
   await page.keyboard.scroll({ y: 600 }) // type-error TS2339 Property 'scroll' does not exist on type 'Keyboard'.
+  await country.selectOption({ index: '1' }) // type-error TS2345 Argument of type '{ index: string; }' is not assignable to parameter of type
+  await country.selectOption(1) // type-error TS2345 Argument of type 'number' is not assignable to parameter of type
 })

@@ -21,6 +21,7 @@ import type { Timeouts } from '../protocol/timeouts.ts'
 import type { Variant } from '../protocol/variant.ts'
 import type { LocatorRecipe } from '../protocol/locator.ts'
 import type { ProcessExit } from '../shared/process-exit.ts'
+import type { PointerOptions, PointerRecord } from '../protocol/pointer.ts'
 import type { PageFields } from './observations.ts'
 import type { NavigationStamp, NotedNavigation, PageDocument } from './page-navigations.ts'
 import type { Redactor } from './redactor.ts'
@@ -44,7 +45,9 @@ import { inputFilesProblem } from '../protocol/files.ts'
 import { pickerRefusal, withPickerAdvice } from '../browser/file-chooser.ts'
 import { answerOf, driverFault } from '../driver/answers.ts'
 import { commandCapabilities, locatorFormUndeclared, notSupported, undeclared } from '../driver/capabilities.ts'
-import { parseKey } from '../protocol/keys.ts'
+import { pressProblem } from '../protocol/press-keys.ts'
+import { tapRefusal } from './touch-pointer.ts'
+import { pointerRecordOf } from '../protocol/pointer.ts'
 import { codePlaceholderName, linkName } from '../protocol/inbox.ts'
 import { formatLine } from '../protocol/location.ts'
 import { rawNotDeclared, rawPopupRefusal, rawTestSecret } from '../protocol/raw-access.ts'
@@ -705,10 +708,15 @@ export class RunningTest {
       return opened.ok ? answered(page.execute({ kind: 'goto', url: opened.url }, timeoutMs, stop.signal, commandToken)) : { ok: false, failure: opened.failure }
     }
     if (command.kind === 'setInputFiles' || command.kind === 'setChooserFiles') return this.#giveFiles(command, (resolved) => act(resolved, timeoutMs))
-    // R7: on a touch screen a click is a tap, decided here from the app's target, and the page sends what it is told.
+    // R7: on a touch screen a click is a tap, decided here from the app's target, and the page sends what it is told. A
+    // click a tap cannot be, of several presses, another button or a delay, is refused by name (lane D3).
+    const untappable = page.runnerLooks === true && touch ? tapRefusal(page.capabilities, command) : undefined
+    if (untappable !== undefined) return { ok: false, failure: untappable }
     if (command.kind !== 'fill') return act(toldInput(page, command, touch), timeoutMs)
     const { locator, value } = command
-    if (typeof value === 'string') return act({ kind: 'fill', locator, value }, timeoutMs)
+    // Lane D3: typed key by key at the caret, as pressSequentially types it, a secret through the same checks (C-023).
+    const typing = { ...(command.sequentially === true ? { sequentially: true as const } : {}), ...(command.delay === undefined ? {} : { delay: command.delay }) }
+    if (typeof value === 'string') return act({ kind: 'fill', locator, value, ...typing }, timeoutMs)
     // A native app has no address: the bundle id read from its installed app is where the secret would go. A page can be
     // read again, so a fill that finds it on no address yet can wait for its first.
     const destination = page instanceof NativePageAdapter ? { pageUrl: undefined, bundleId: page.bundleId } : { pageUrl: page.url, currentUrl: () => page.url }
@@ -716,7 +724,7 @@ export class RunningTest {
     const resolved = await this.#resolveFill(locator, value, context)
     if (!resolved.ok) return { ok: false, failure: resolved.failure }
     const ended = this.#options.secretEntry?.(message.app, 'secret' in value ? value.secret : codePlaceholderName)
-    const result = await act(resolved.command, deadline.commandTimeoutMs)
+    const result = await act({ ...resolved.command, ...typing }, deadline.commandTimeoutMs)
     ended?.(result.ok ? 'sent' : result.failure.details?.['inputSent'] === false ? 'not_sent' : 'unknown')
     return result
   }
@@ -1467,10 +1475,10 @@ function commandProblem(command: PageCommand): Failure | undefined {
   const located = commandLocators(command).map(locatorProblem).find((problem) => problem !== undefined)
   if (located !== undefined) return located
   switch (command.kind) {
-    case 'press': {
-      const parsed = parseKey(command.key)
-      return parsed.ok ? undefined : parsed.failure
-    }
+    case 'press':
+      // Lane D3: a key only a driver with extra.everyKey presses passes here; the capability check names it (C-022). A
+      // key held down or let up, and text typed, on the page's keyboard (C-023).
+      return pressProblem(command)
     case 'select':
       return selectCommandProblem(command)
     case 'scroll':
@@ -1516,7 +1524,7 @@ function namedRowProblem(command: PageCommand): Failure | undefined {
 
 type ActionDetails = Pick<
   Extract<EventBody, { type: 'action.completed' }>,
-  'valueLength' | 'secret' | 'inbox' | 'key' | 'choices' | 'multiple' | 'changed' | 'scroll' | 'input' | 'via' | 'touch' | 'direction' | 'operation' | 'button' | 'files' | 'kept' | 'drag'
+  'valueLength' | 'secret' | 'inbox' | 'key' | 'choices' | 'multiple' | 'changed' | 'scroll' | 'input' | 'via' | 'touch' | 'direction' | 'operation' | 'button' | 'files' | 'kept' | 'drag' | 'pointer' | 'stroke' | 'typed' | 'sequentially' | 'method'
 >
 
 const listed = { multiple: true } as const
@@ -1535,16 +1543,22 @@ function actionDetails(command: PageCommand, result: CommandResult, touch: boole
   switch (command.kind) {
     case 'fill':
       // R7's named exception: a date, time, range or colour field the driver set by script, which the step says (D91).
-      return { ...typedValue(command.value), ...(result.ok && result.kind === 'fill' && result.input === 'script' ? scripted : {}) }
+      return { ...typedValue(command.value), ...(result.ok && result.kind === 'fill' && result.input === 'script' ? scripted : {}), ...(command.sequentially === true ? { sequentially: true as const } : {}) }
     case 'goto':
       return typeof command.url === 'string' ? {} : { secret: linkName(command.url.default === true ? undefined : command.url.link), inbox: command.url.inbox }
     case 'press':
-      return { key: command.key }
+      // Lane D3: text typed on the page's keyboard is recorded by its length, as a fill's is, never as its text (C-023).
+      if (command.typed !== undefined) return { valueLength: command.key.length, typed: command.typed }
+      return { key: command.key, ...(command.stroke === undefined ? {} : { stroke: command.stroke }) }
     case 'select':
-      return { choices: command.choices, ...(command.multiple === true ? listed : {}), ...changedOf(result) }
+      return { choices: command.choices, ...(command.multiple === true ? listed : {}), ...changedOf(result), ...(command.method === undefined ? {} : { method: command.method }) }
     case 'check':
     case 'uncheck':
-      return { ...changedOf(result), ...(result.ok && 'via' in result && result.via !== undefined ? { via: result.via } : {}), ...(touch ? tapped : {}) }
+      return { ...changedOf(result), ...(result.ok && 'via' in result && result.via !== undefined ? { via: result.via } : {}), ...(touch ? tapped : {}), ...pointerDetails(command) }
+    case 'click':
+    case 'tap':
+    case 'hover':
+      return pointerDetails(command)
     case 'scroll':
       return { scroll: { x: command.x, y: command.y } }
     case 'swipe':
@@ -1584,6 +1598,12 @@ function scriptedOutsideFill(command: PageCommand, result: CommandResult): Comma
 function guardFields(guard: InputGuardFacts | undefined): { stoppedEvents?: number; unguarded?: true } {
   if (guard === undefined) return {}
   return { ...(guard.stoppedEvents > 0 ? { stoppedEvents: guard.stoppedEvents } : {}), ...(guard.inPlace ? {} : { unguarded: true as const }) }
+}
+
+// Lane D3: the pointer options an action went with, and a double click, as the step's record says them (D127).
+function pointerDetails(command: PointerOptions & { method?: 'dblclick' | undefined }): { pointer?: PointerRecord } {
+  const record = pointerRecordOf(command)
+  return record === undefined ? {} : { pointer: record }
 }
 
 function changedOf(result: CommandResult): { changed?: boolean } {
