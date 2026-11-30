@@ -366,7 +366,7 @@ describe('C-050: the value matchers Playwright Test has', () => {
   test('the asymmetric matchers and expect.not are refused by name, each with what to write instead', async () => {
     const sentences: [string, () => unknown, string][] = [
       ['expect.any', () => callLoosely(expect, 'any', [Number]), "expect.any() is not in Retest. Check the field on its own, such as expect(typeof task.id).toBe('number') or expect(task.due).toBeInstanceOf(Date)."],
-      ['expect.anything', () => callLoosely(expect, 'anything', []), 'expect.anything() is not in Retest. Leave the field out of the object you check with toMatchObject(), and check it on its own with toBeDefined().'],
+      ['expect.anything', () => callLoosely(expect, 'anything', []), 'expect.anything() is not in Retest. Leave the field out of the object you check with toMatchObject(), and check it on its own with toBeDefined() and not.toBeNull().'],
       ['expect.objectContaining', () => callLoosely(expect, 'objectContaining', [{}]), 'expect.objectContaining() is not in Retest. Use toMatchObject(), which checks the keys you name and leaves the others alone.'],
       ['expect.arrayContaining', () => callLoosely(expect, 'arrayContaining', [[]]), 'expect.arrayContaining() is not in Retest. Check each item with toContain() or toContainEqual().'],
       ['expect.stringContaining', () => callLoosely(expect, 'stringContaining', ['a']), 'expect.stringContaining() is not in Retest. Check the text on its own with toContain().'],

@@ -98,7 +98,7 @@ type Misplaced = typeof misplaced
 // matchers it has, and `expect.not`, which holds their negations.
 const asymmetric = {
   any: "expect.any() is not in Retest. Check the field on its own, such as expect(typeof task.id).toBe('number') or expect(task.due).toBeInstanceOf(Date).",
-  anything: 'expect.anything() is not in Retest. Leave the field out of the object you check with toMatchObject(), and check it on its own with toBeDefined().',
+  anything: 'expect.anything() is not in Retest. Leave the field out of the object you check with toMatchObject(), and check it on its own with toBeDefined() and not.toBeNull().',
   objectContaining: 'expect.objectContaining() is not in Retest. Use toMatchObject(), which checks the keys you name and leaves the others alone.',
   arrayContaining: 'expect.arrayContaining() is not in Retest. Check each item with toContain() or toContainEqual().',
   stringContaining: 'expect.stringContaining() is not in Retest. Check the text on its own with toContain().',
