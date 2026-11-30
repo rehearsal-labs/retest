@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { EDIT_HEADING } from '../../fixtures/task-app/leaving-page.ts'
-import { openApp, servePages } from './browser-harness.ts'
+import { assertOk, byTestId, click, failureOf, goto, launch, observe, openApp, openPage, servePages } from './browser-harness.ts'
 import { configSource, eventsOf, hostScript, runHost, runProject, testNamed, writeProject } from './cli-harness.ts'
 import { drivenByPlaywright, engineUnderTest } from './engines.ts'
 
@@ -254,3 +254,40 @@ test(`the guard's facts reach the step and both reports, on ${engine.label}`, as
   assert.ok(html.includes('went unguarded: Retest&#39;s guard on input was not in place in the page'), 'the HTML report says the fill went unguarded')
   assert.match(html, /the guard stopped \d+ input events? the page never heard/, 'the HTML report says what the guard stopped')
 })
+
+// Two buttons alike and one alone; each click is written down, so a case shows that nothing was sent.
+const handOverPage = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Hand-over</title><link rel="icon" href="data:,"></head>
+<body>
+<button type="button" data-testid="twin">Twin</button>
+<button type="button" data-testid="twin">Twin</button>
+<p data-testid="heard"></p>
+<script>
+for (const button of document.querySelectorAll('button')) button.addEventListener('click', () => { document.querySelector('[data-testid="heard"]').textContent += 'click ' })
+</script>
+</body>
+</html>`
+
+test(`the driver answers stale at the hand-over when the element is not the one a look found, and the runner words it, on ${engine.label}`, async (t) => {
+  if (!playwright) return t.skip("Retest's own drivers look for their element themselves")
+  const site = await servePages(t, { '/': handOverPage })
+  const opened = await openPage(t, await launch(t), site.url)
+  assertOk(await goto(opened, '/'))
+
+  // Sent with no look before it, as if the page changed after the runner's: the driver neither waits nor words it.
+  for (const [testId, count] of [['gone', 0], ['twin', 2]] as const) {
+    const startedAt = performance.now()
+    const answer = failureOf(await opened.execute({ kind: 'click', locator: byTestId(testId) }, 5000))
+    assert.equal(answer.class, 'not_actionable', answer.message)
+    assert.deepEqual(answer.details, { stale: true, count, inputSent: false })
+    assert.ok(performance.now() - startedAt < 2500, `the driver looked once and waited for nothing (${Math.round(performance.now() - startedAt)} ms)`)
+  }
+
+  // Through the runner's look, several elements are refused at once in the runner's words.
+  const refused = failureOf(await click(opened, 'twin', 2000))
+  assert.equal(refused.class, 'ambiguous')
+  assert.equal(refused.message, "Could not click getByTestId('twin'): it matches 2 elements, and a locator must match exactly one. Retest did not click any of them.")
+  assert.equal((await observe(opened, 'heard')).text, '', 'the page heard no click')
+})
+

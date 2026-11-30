@@ -111,10 +111,12 @@ export function toldInput(page: Pick<OwnedPage, 'runnerLooks'>, command: Browser
  * @example const result = await sendLooked({ page, command, deadline, signal, touch: false }, (ms) => page.execute(command, ms))
  */
 export async function sendLooked({ page, command, deadline, signal, touch }: ActionLook, send: (handedMs: number) => Promise<CommandResult>): Promise<CommandResult> {
-  for (;;) {
+  for (let attempt = 0; ; attempt += 1) {
     const handedMs = deadline.commandTimeoutMs
     const result = inWholeTime(await send(handedMs), handedMs, deadline.budgetMs)
     if (!isStale(result) || signal.aborted) return result
+    // A page still changing gets a moment before the next look, as a look that found nothing does.
+    await pause(Math.min(firstPauseMs * 2 ** attempt, longestPauseMs), deadline, signal)
     const again = await lookBeforeAction({ page, command, deadline, signal, touch })
     if (!again.ok) return { ok: false, failure: again.failure }
     if (deadline.reached) return { ok: false, failure: keptChanging(actionPhrase(command, touch), deadline.budgetMs) }

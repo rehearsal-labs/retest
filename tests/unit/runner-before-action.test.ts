@@ -4,7 +4,7 @@ import type { LocatorRecipe } from '../../src/protocol/locator.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { Deadline } from '../../src/protocol/deadline.ts'
-import { actionPhrase, awaitDocument, heldElements, inWholeTime, judgeLook, lookBeforeAction, sendAction } from '../../src/runner/before-action.ts'
+import { actionPhrase, awaitDocument, heldElements, inWholeTime, isStale, judgeLook, lookBeforeAction, sendAction, sendLooked, toldInput } from '../../src/runner/before-action.ts'
 
 // Lane C2: the runner's look before an action, on a page whose driver leaves it the look. The fake page answers each
 // look from a script of observations, and records every command it was sent.
@@ -241,5 +241,101 @@ describe("the action's whole time in the page's answer", () => {
     assert.equal(handed.length, 1)
     assert.ok((handed[0] ?? 0) <= 300)
     assert.equal(result.ok ? undefined : result.failure.message, "The page did not answer within 300 ms while Retest tried to click getByTestId('save').")
+  })
+})
+
+// A page whose looks come from one script and whose actions are answered from another, each the last again once its
+// script runs out. `sent` holds every command, `acted` the actions alone.
+function changingPage(looks: readonly Observation[], answers: readonly CommandResult[]): FakePage & { readonly acted: PageCommand[] } {
+  const sent: PageCommand[] = []
+  const acted: PageCommand[] = []
+  let looked = 0
+  let answered = 0
+  return {
+    sent,
+    acted,
+    runnerLooks: true,
+    execute: async (command) => {
+      sent.push(command)
+      if (command.kind === 'observe') {
+        const observation = looks[Math.min(looked, looks.length - 1)]
+        looked += 1
+        if (observation === undefined) throw new Error('the fake page has no look to give')
+        return { ok: true, kind: 'observe', observation }
+      }
+      acted.push(command)
+      const answer = answers[Math.min(answered, answers.length - 1)]
+      answered += 1
+      if (answer === undefined) throw new Error('the fake page has no answer to give')
+      return answer
+    },
+  }
+}
+
+const stale = (count: number): CommandResult => ({ ok: false, failure: { class: 'not_actionable', message: `getByTestId('save') matched ${count} elements as Retest came to act …`, details: { stale: true, count, inputSent: false } } })
+
+describe('an element that changed after the look (stale, lane C2)', () => {
+  test('a stale answer with nothing sent is one; the same class with input sent, or with no stale fact, is not', () => {
+    assert.equal(isStale(stale(2)), true)
+    assert.equal(isStale({ ok: false, failure: { class: 'not_actionable', message: 'covered', details: { inputSent: false } } }), false)
+    assert.equal(isStale({ ok: false, failure: { class: 'not_actionable', message: '…', details: { stale: true, inputSent: true } } }), false)
+    assert.equal(isStale({ ok: true, kind: 'click' }), false)
+  })
+
+  test('the runner looks again and sends again when the page changed between its look and the hand-over', async () => {
+    const page = changingPage([seen(1)], [stale(0), { ok: true, kind: 'click' }])
+    const result = await sendAction(page, { kind: 'click', locator: save }, 400)
+    assert.deepEqual(result, { ok: true, kind: 'click' })
+    assert.equal(page.acted.length, 2, 'sent twice')
+    assert.equal(page.sent.filter((command) => command.kind === 'observe').length, 2, 'looked before each send')
+  })
+
+  test('the look after a stale answer words what it found: several elements fail at once as ambiguous, and nothing more is sent', async () => {
+    const page = changingPage([seen(1), seen(2)], [stale(2)])
+    const result = await sendAction(page, { kind: 'click', locator: save }, 400)
+    assert.equal(result.ok ? undefined : result.failure.class, 'ambiguous')
+    assert.equal(result.ok ? undefined : result.failure.message, "Could not click getByTestId('save'): it matches 2 elements, and a locator must match exactly one. Retest did not click any of them.")
+    assert.equal(page.acted.length, 1)
+  })
+
+  test('an element that changes at every hand-over until the time runs out fails as a timeout naming the action, with nothing sent', async () => {
+    const page = changingPage([seen(1)], [stale(0)])
+    const deadline = new Deadline(150)
+    const result = await sendLooked({ page, command: { kind: 'click', locator: save }, deadline, signal: new AbortController().signal, touch: false }, (ms) => page.execute({ kind: 'click', locator: save }, ms))
+    assert.equal(result.ok ? undefined : result.failure.class, 'timeout')
+    assert.match(result.ok ? '' : result.failure.message, /^Could not click getByTestId\('save'\) within 150 ms: the element changed each time Retest came to act, so Retest sent nothing\.$/)
+    assert.deepEqual(result.ok ? undefined : result.failure.details, { inputSent: false, waitedMs: 150 })
+  })
+
+  test('a stale answer once the signal fired is given back as it is, and the runner looks no more', async () => {
+    const page = changingPage([seen(1)], [stale(0)])
+    const stop = new AbortController()
+    stop.abort()
+    const result = await sendLooked({ page, command: { kind: 'click', locator: save }, deadline: new Deadline(400), signal: stop.signal, touch: false }, (ms) => page.execute({ kind: 'click', locator: save }, ms))
+    assert.deepEqual(result, stale(0))
+    assert.equal(page.sent.filter((command) => command.kind === 'observe').length, 0)
+  })
+})
+
+describe('the action as the runner tells the page to send it (R7, lane C2)', () => {
+  const looking = { runnerLooks: true as const }
+  test('on a touch screen a click is a tap, and a check or an uncheck taps', () => {
+    assert.deepEqual(toldInput(looking, { kind: 'click', locator: save }, true), { kind: 'tap', locator: save })
+    assert.deepEqual(toldInput(looking, { kind: 'check', locator: save }, true), { kind: 'check', locator: save, tap: true })
+    assert.deepEqual(toldInput(looking, { kind: 'uncheck', locator: save }, true), { kind: 'uncheck', locator: save, tap: true })
+  })
+
+  test('without a touch screen, or on a page that looks for itself, every action goes as it is', () => {
+    const click = { kind: 'click', locator: save } as const
+    assert.equal(toldInput(looking, click, false), click)
+    assert.equal(toldInput({}, click, true), click)
+    const hover = { kind: 'hover', locator: save } as const
+    assert.equal(toldInput(looking, hover, true), hover)
+  })
+
+  test('the runner sends the tap it decided, and the page hears a tap', async () => {
+    const page = changingPage([seen(1)], [{ ok: true, kind: 'tap' }])
+    assert.deepEqual(await sendAction(page, { kind: 'click', locator: save }, 400, { touch: true }), { ok: true, kind: 'tap' })
+    assert.deepEqual(page.acted, [{ kind: 'tap', locator: save }])
   })
 })
