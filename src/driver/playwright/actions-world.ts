@@ -6,12 +6,13 @@ import { parse } from '../../protocol/schema.ts'
 // What the actions read of the page before and after their input, read where the page's own scripts cannot reach.
 // Playwright runs a selector engine registered with `contentScript: true` in its own utility world on Chromium, Firefox
 // and WebKit (probe A2, fact 5; probe A1, route 1), where the page's changes to the DOM's functions do not reach. This
-// file registers one such engine, `retest-action-` and a part made for the process, before any page opens, since Playwright gives each document only the
-// engines registered when it first queries it. A read is a selector of that engine after the element's own locator:
-// the engine runs on the element, or on the document for the page, answers with an element it makes and never puts in
-// the page, holding the answer as text, and Playwright's `textContent()`, which also runs in the utility world, reads
-// it. Some reads change what a person could change without input, as the old drivers' readiness looks did: one scrolls
-// the element into view, one moves the keyboard focus to it. None sends input, clicks or sets a value.
+// file registers one such engine, named `retest-action-` and a part made for the process, before any page opens, since
+// Playwright gives each document only the engines registered when it first queries it. A read is a selector of that
+// engine after the element's own locator: the engine runs on the element, or on the document for the page, answers with
+// an element it makes and never puts in the page, holding the answer as text, and Playwright's `textContent()`, which
+// also runs in the utility world, reads it. Some reads change what a person could change without input, as the old
+// drivers' readiness looks did: one scrolls the element into view, one moves the keyboard focus to it. None sends
+// input, clicks or sets a value.
 //
 // The engine finds one element too: the one visible label of a hidden native control, which `check` clicks.
 
