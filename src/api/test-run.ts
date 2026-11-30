@@ -90,8 +90,23 @@ export type DialogAnswering = {
 /** A change to an app's routes, as the test asked for it: the app, the call as the test wrote it, and where it was sent from. */
 export type RouteChange = { readonly app: string; readonly label: string; readonly request: RouteRequest; readonly location: SourceLocation | undefined }
 
+/**
+ * A wait set up before its action, as `page.waitForEvent()` sets one up (C-032): the app, the call as the test wrote it,
+ * where the test sent it from, and the time it gave itself with `{ timeout }`, when it gave one. It holds no app, so the
+ * action that opens what it waits for goes as an ordinary command.
+ */
+export type AheadWait = {
+  readonly app: string
+  readonly label: string
+  readonly location: SourceLocation | undefined
+  readonly timeoutMs?: number | undefined
+}
+
 /** Where a wait for a dialog or a popup goes, and where the test sent it from. */
 type WaitSending = { readonly app: string; readonly location: SourceLocation | undefined; readonly stepId: string | undefined }
+
+/** What the parent is asked of a wait for a dialog or a popup. */
+type WaitRequest = { kind: 'wait'; waitForEvent?: true } | { kind: 'stop'; wait: number }
 
 /** How a test ended, as the child reports it. */
 export type Verdict = { status: 'passed' | 'failed'; failure?: Failure; assertionCount: number; durationMs: number }
@@ -129,8 +144,11 @@ export class TestRun {
   readonly #inboxReads = new Map<number, (answer: InboxAnswer) => void>()
   // Waits for dialogs and popups and answers to dialogs, by id; a wait is answered more than once, armed then opened.
   readonly #pageWaits = new Map<number, (answer: DialogAnswer | PopupAnswer) => void>()
-  // The dialogs the test was given and has not answered yet, by id, with where it asked for each.
-  readonly #dialogsOpen = new Map<string, { readonly type: DialogType; readonly location: SourceLocation | undefined }>()
+  // The dialogs the test was given and has not answered yet, by id, with the call that gave each and where.
+  readonly #dialogsOpen = new Map<string, { readonly type: DialogType; readonly call: string; readonly location: SourceLocation | undefined }>()
+  // How the action running on each app ends, for a dialog `page.waitForEvent()` gave while it ran: its answer waits for
+  // that action, as the wrapping form's waits for its own. Never the action's own operation, which only test code observes.
+  readonly #acting = new Map<string, Promise<void>>()
   readonly #filesRequests = new Map<number, (answer: FilesAnswer) => void>()
   readonly #routeChanges = new Map<number, (answer: RouteReply) => void>()
   readonly #lanes = new CommandLanes()
@@ -274,8 +292,35 @@ export class TestRun {
   waitForDialog<T>(wait: OpeningWait, wrap: (dialog: DialogRecord, acted: Promise<void>) => T): Operation<T> {
     return this.#waitForOpening('dialog', wait, (answer, acted) => {
       if (!('dialog' in answer)) throw new Error('Retest answered a wait for a dialog with a page')
-      this.#dialogsOpen.set(answer.dialog.id, { type: answer.dialog.type, location: wait.location })
+      this.#dialogsOpen.set(answer.dialog.id, { type: answer.dialog.type, call: 'page.dialog()', location: wait.location })
       return wrap(answer.dialog, acted)
+    })
+  }
+
+  /**
+   * Asks the parent to arm an app's page for its next JavaScript dialog, at once, and resolves with what `wrap` makes of
+   * the dialog as soon as it opens, as `page.waitForEvent('dialog')` does (C-032). The wait is set up before the action
+   * that opens the dialog, which the test sends as an ordinary command, so the wait holds no app and is no second
+   * command. `wrap` is given how the action running on the app when the dialog opened ends, so its answer waits for that
+   * action, as the wrapping form's does. A wait nothing awaited fails as `not_awaited`. Only the Playwright driver serves
+   * it; the parent refuses it by name on Retest's own drivers.
+   */
+  waitForDialogAhead<T>(wait: AheadWait, wrap: (dialog: DialogRecord, acted: Promise<void>) => T): Operation<T> {
+    return this.#waitAhead('dialog', wait, (answer) => {
+      if (!('dialog' in answer)) throw new Error('Retest answered a wait for a dialog with a page')
+      this.#dialogsOpen.set(answer.dialog.id, { type: answer.dialog.type, call: wait.label, location: wait.location })
+      return wrap(answer.dialog, this.#acting.get(wait.app) ?? Promise.resolve())
+    })
+  }
+
+  /**
+   * As `waitForDialogAhead`, for the next page an app's page opens, as `page.waitForEvent('popup')` does: the parent hands
+   * it over as an app of its own, and the wait resolves with what `wrap` makes of it once its first document has come.
+   */
+  waitForPopupAhead<T>(wait: AheadWait, wrap: (popup: PopupRecord) => T): Operation<T> {
+    return this.#waitAhead('popup', wait, (answer) => {
+      if (!('popup' in answer)) throw new Error('Retest answered a wait for a page with a dialog')
+      return wrap(answer.popup)
     })
   }
 
@@ -374,7 +419,35 @@ export class TestRun {
     return operation
   }
 
-  #sendWait(kind: 'dialog' | 'popup', id: number, request: { kind: 'wait' } | { kind: 'stop'; wait: number }, timeoutMs: number, { app, location, stepId }: WaitSending): void {
+  // A wait set up before its action: armed at once, it runs nothing of its own, and settles when the parent answers it.
+  #waitAhead<T>(kind: 'dialog' | 'popup', { app, label, location, timeoutMs }: AheadWait, take: (answer: Extract<DialogAnswer | PopupAnswer, { kind: 'opened' }>) => T): Operation<T> {
+    const work = { label, location }
+    const operation = this.#track<T>('read', work)
+    const refusal = this.#refusal() ?? this.#whileReading(work)
+    if (refusal !== undefined) {
+      operation.reject(refusal)
+      return operation
+    }
+    const id = this.#options.nextCommandId()
+    this.#pageWaits.set(id, (answer) => {
+      if (answer.kind === 'armed') return
+      this.#pageWaits.delete(id)
+      if (answer.kind === 'opened') {
+        try {
+          operation.resolve(take(answer))
+        } catch (error) {
+          operation.reject(error)
+        }
+        return
+      }
+      if (answer.kind === 'failed') operation.reject(this.fail(withLocation(answer.failure, location)))
+    })
+    const sending = { app, location, stepId: currentScope()?.stepId }
+    this.#sendWait(kind, id, { kind: 'wait', waitForEvent: true }, this.assertionBudget(timeoutMs ?? this.timeouts.action), sending)
+    return operation
+  }
+
+  #sendWait(kind: 'dialog' | 'popup', id: number, request: WaitRequest, timeoutMs: number, { app, location, stepId }: WaitSending): void {
     const scope = { testId: this.testId, attemptId: this.attemptId, id, app, timeoutMs, ...(location === undefined ? {} : { location }), ...(stepId === undefined ? {} : { stepId }) }
     this.#options.send(kind === 'dialog' ? { type: 'dialog', ...scope, request } : { type: 'popup', ...scope, request })
   }
@@ -389,7 +462,9 @@ export class TestRun {
   awaitFiles<T>({ label, request, location, timeoutMs }: FilesWaiting, wrap: (answer: Extract<FilesAnswer, { ok: true }>) => T | Promise<T>, action?: () => unknown): Operation<T> {
     const work = { label, location }
     const operation = this.#track<T>('read', work)
-    const refusal = this.#refusal() ?? (action === undefined ? undefined : this.#whileReading(work))
+    // A wait for a picker or a download arms a page, whether its action comes with it or after it (C-032).
+    const arming = action !== undefined || (request.kind !== 'saved' && request.kind !== 'release' && request.waitForEvent === true)
+    const refusal = this.#refusal() ?? (arming ? this.#whileReading(work) : undefined)
     if (refusal !== undefined) {
       operation.reject(refusal)
       return operation
@@ -513,10 +588,17 @@ export class TestRun {
     const budget = navigationKinds.has(command.kind) ? this.timeouts.navigation : this.timeouts.action
     const own = read.timeoutMs === undefined ? {} : { callTimeoutMs: read.timeoutMs }
     const timeoutMs = read.timeoutMs === undefined ? budget : smallestBudget(read.timeoutMs, budget)
+    const acting = this.#startActing(app)
     void this.#send(app, command, { timeoutMs, location, ...own }).then((result) => {
       this.#lanes.endAction(app, work)
-      if (result.ok) operation.resolve()
-      else operation.reject(this.fail(withLocation(result.failure, location)))
+      if (result.ok) {
+        acting.end()
+        operation.resolve()
+        return
+      }
+      const problem = this.fail(withLocation(result.failure, location))
+      acting.end(problem)
+      operation.reject(problem)
     })
     return operation
   }
@@ -738,6 +820,20 @@ export class TestRun {
     return promise
   }
 
+  // Remembers how an app's action ends until it does; a rejection here is never one test code must handle.
+  #startActing(app: string): { end(problem?: RetestError): void } {
+    const { promise, resolve, reject } = Promise.withResolvers<void>()
+    promise.catch(() => undefined)
+    this.#acting.set(app, promise)
+    return {
+      end: (problem) => {
+        if (this.#acting.get(app) === promise) this.#acting.delete(app)
+        if (problem === undefined) resolve()
+        else reject(problem)
+      },
+    }
+  }
+
   #track<T>(kind: Tracked['kind'], work: Work, start?: () => void): Operation<T> {
     const operation = new Operation<T>(start)
     this.#tracked.push({ ...work, kind, operation })
@@ -789,8 +885,8 @@ export class TestRun {
   #dialogsLeftOpen(what: string): Failure[] {
     const open = [...this.#dialogsOpen.values()]
     this.#dialogsOpen.clear()
-    return open.map(({ type, location }) => {
-      const message = `The ${type} dialog page.dialog() gave on ${this.describeLine(location)} was still open when ${what} returned. Answer it with dialog.accept() or dialog.dismiss().`
+    return open.map(({ type, call, location }) => {
+      const message = `The ${type} dialog ${call} gave on ${this.describeLine(location)} was still open when ${what} returned. Answer it with dialog.accept() or dialog.dismiss().`
       return failure('not_awaited', message, location)
     })
   }
