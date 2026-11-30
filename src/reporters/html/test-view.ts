@@ -7,7 +7,7 @@ import type { Markup } from './markup.ts'
 import type { ReportContext } from './report-context.ts'
 import { evaluationWarnings } from '../../evaluation/report.ts'
 import { describeRawAccess, rawAccessTitle } from '../../protocol/raw-access.ts'
-import { testWarning } from '../../protocol/warnings.ts'
+import { isWarned, testWarning } from '../../protocol/warnings.ts'
 import { formatInspectCommand } from '../commands.ts'
 import { notRunReason } from '../failure-card.ts'
 import { failureLabel, formatDuration, messageLines, statusLabel, testTitle } from '../format.ts'
@@ -37,7 +37,7 @@ export function statusView(status: TestStatus): Markup {
 
 /** A test's status, or for a test that passed with a warning, that it did: never a clean pass's mark. */
 export function testStatusView(test: TestResult): Markup {
-  return testWarning(test) === undefined ? statusView(test.status) : html`<span class="status status-warned">! Passed with a warning</span>`
+  return isWarned(test) ? html`<span class="status status-warned">! Passed with a warning</span>` : statusView(test.status)
 }
 
 /**
@@ -72,7 +72,7 @@ export function otherTestView(entry: TestEntry, context: ReportContext): Markup 
 function attributes({ test, id, evidence }: TestEntry): Markup {
   const variant = test.variantKey === undefined ? '' : html` data-variant-key="${test.variantKey}"`
   const failure = test.failure === undefined ? '' : html` data-failure-class="${test.failure.class}"`
-  const warned = testWarning(test) === undefined ? '' : html` data-warned="true"`
+  const warned = isWarned(test) ? html` data-warned="true"` : ''
   const raw = test.rawAccess === undefined ? '' : html` data-raw-access="true"`
   return html` id="${id}" data-test-id="${test.testId}"${variant} data-status="${test.status}"${failure}${warned}${raw} data-evidence="${evidence.status.state}"`
 }
@@ -81,7 +81,8 @@ function head({ test, evidence }: TestEntry, context: ReportContext): Markup {
   const label = variantLabel(test.variant, context.targets)
   const warning = testWarning(test)
   const facts = [
-    ...(test.failure === undefined ? [] : [html`<span>${warning === undefined ? failureLabel(test.failure.class) : messageLines(warning.message)[0]}</span>`]),
+    ...(test.failure === undefined ? [] : [html`<span>${failureLabel(test.failure.class)}</span>`]),
+    ...(warning === undefined ? [] : [html`<span>${messageLines(warning.message)[0]}</span>`]),
     ...(label === undefined ? [] : [html`<span class="words">${label}</span>`]),
     ...(test.setup === true ? [html`<span>setup</span>`] : []),
     ...(test.rawAccess === undefined ? [] : [html`<span class="raw-access">${rawAccessTitle}</span>`]),

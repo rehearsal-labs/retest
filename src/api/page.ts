@@ -67,8 +67,8 @@ export interface Finders<Touch extends boolean = boolean> {
 /**
  * An app's page in a test. Every method sends one command to it; await each one, because an app takes one
  * command at a time. `Touch` says whether every target of the app has a touch screen, which gives its
- * locators `tap()`. `goto` and every action take `{ timeout }` in milliseconds, which shortens the navigation or
- * action budget for that call and never lengthens it.
+ * locators `tap()`. `goto` and every action take `{ timeout }` in milliseconds, which sets the time of that call,
+ * shorter or longer than the navigation or action budget, inside the test's time.
  */
 export interface Page<Touch extends boolean = boolean> extends Finders<Touch> {
   /**
@@ -97,6 +97,23 @@ export interface Page<Touch extends boolean = boolean> extends Finders<Touch> {
    * @example await page.goForward()
    */
   goForward(options?: CallOptions): Promise<void>
+  /**
+   * Sets the time, in milliseconds, of every later call on this page that gives no `{ timeout }` of its own: each
+   * action, each wait such as `page.dialog()` or `page.fileChooser()`, and `goto`, `reload`, `goBack` and `goForward`
+   * unless `setDefaultNavigationTimeout` set theirs. Shorter or longer than the config's budgets, and always inside the
+   * test's time. Checks keep the assertion budget, or their own `{ timeout }`.
+   *
+   * @example page.setDefaultTimeout(20_000)
+   */
+  setDefaultTimeout(timeout: number): void
+  /**
+   * Sets the time, in milliseconds, of every later `goto`, `reload`, `goBack` and `goForward` on this page that gives no
+   * `{ timeout }` of its own, ahead of `setDefaultTimeout`. Shorter or longer than the navigation budget, and always
+   * inside the test's time.
+   *
+   * @example page.setDefaultNavigationTimeout(45_000)
+   */
+  setDefaultNavigationTimeout(timeout: number): void
   /**
    * Reads the page's address as Retest records it: its origin and path, with no query or fragment. To wait for an
    * address, use `expect(page).toHaveURL()`.
@@ -133,7 +150,7 @@ export interface Page<Touch extends boolean = boolean> extends Finders<Touch> {
    * `beforeunload` confirmation. The page is armed before the action runs. A dialog holds the page, so the action is
    * still waiting when this resolves, and finishes once the test answers the dialog: await this, then await
    * `dialog.accept()` or `dialog.dismiss()`, which resolves once the action is over too. The wait lasts the action budget,
-   * or a shorter `{ timeout }`. A dialog nothing waited for fails the action that opened it, and Retest dismisses it.
+   * or its own `{ timeout }`. A dialog nothing waited for fails the action that opened it, and Retest dismisses it.
    *
    * @example
    * const dialog = await page.dialog(() => page.getByRole('button', { name: 'Delete' }).click())
@@ -144,7 +161,7 @@ export interface Page<Touch extends boolean = boolean> extends Finders<Touch> {
    * Runs `action` and gives the page it opens, by `window.open`, a link with a target or a form, as a page of its own:
    * its commands, checks and failure screenshot are its own, and it closes when the test ends. The page is armed before
    * the action runs, and this resolves once the new page has opened its first document and the action is over. The wait
-   * lasts the action budget, or a shorter `{ timeout }`. A page opened while nothing waited runs on unwatched.
+   * lasts the action budget, or its own `{ timeout }`. A page opened while nothing waited runs on unwatched.
    *
    * @example const terms = await page.popup(() => page.getByRole('link', { name: 'Terms' }).click())
    */
@@ -167,7 +184,7 @@ export interface Page<Touch extends boolean = boolean> extends Finders<Touch> {
   setViewportSize(size: { readonly width: number; readonly height: number }, options?: CallOptions): Promise<void>
   /**
    * Runs `action` and gives the file picker it opens, which is never shown, so its input can be given files. The wait
-   * for the picker starts before the action, and lasts the action budget or a shorter `{ timeout }`. A picker the test
+   * for the picker starts before the action, and lasts the action budget or its own `{ timeout }`. A picker the test
    * did not wait for fails the action that opened it.
    *
    * @example const chooser = await page.fileChooser(() => page.getByRole('button', { name: 'Upload' }).click())
@@ -175,7 +192,7 @@ export interface Page<Touch extends boolean = boolean> extends Finders<Touch> {
   fileChooser(action: () => Promise<unknown>, options?: CallOptions): Promise<FileChooser>
   /**
    * Runs `action` and gives the download it starts. The wait for it starts before the action, and lasts the action
-   * budget or a shorter `{ timeout }`. The run folder keeps every download a page makes, under the name the page
+   * budget or its own `{ timeout }`. The run folder keeps every download a page makes, under the name the page
    * suggested, whether or not a test waits for it.
    *
    * @example const download = await page.download(() => page.getByRole('link', { name: 'Export CSV' }).click())
@@ -384,7 +401,7 @@ export interface Download {
   /** The name the browser suggested for the file, from the page's `download` attribute or the server's answer. */
   readonly suggestedFilename: string
   /**
-   * Waits for the download to be saved, within the navigation budget or a shorter `{ timeout }`, and gives the absolute
+   * Waits for the download to be saved, within the navigation budget or its own `{ timeout }`, and gives the absolute
    * path of its file in the run folder. A download the browser stopped fails, saying how much of it arrived.
    *
    * @example const csv = await readFile(await download.path(), 'utf8')
@@ -457,7 +474,7 @@ export type ElectronPage = Omit<Page<false>, 'goto' | 'popup' | 'route' | 'unrou
    * Runs `action` and gives the window it makes the app open, as a page of its own: a window this window's document
    * opens, by `window.open` or a link with a target, or a `BrowserWindow` the app's main process makes once the action's
    * command reached the app. Its commands, checks and failure screenshot are its own, and it closes when the
-   * test ends, or with `close()`. The wait starts before the action, and lasts the action budget or a shorter
+   * test ends, or with `close()`. The wait starts before the action, and lasts the action budget or its own
    * `{ timeout }`. One window of an app waits at a time.
    *
    * @example const settings = await page.popup(() => page.getByRole('button', { name: 'Settings' }).click())

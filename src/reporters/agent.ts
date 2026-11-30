@@ -3,11 +3,10 @@ import type { RunResult, TestResult } from '../protocol/result.ts'
 import type { Reporter } from './reporter.ts'
 import type { Writer } from './style.ts'
 import { diagnosticsLocation, diagnosticsTotals } from '../diagnostics/report.ts'
-import { evaluationWarnings } from '../evaluation/report.ts'
 import { formatLine } from '../protocol/location.ts'
 import { describeLocator } from '../protocol/locator.ts'
 import { describeRawAccess, rawAccessTitle } from '../protocol/raw-access.ts'
-import { countWarned, testWarning, warnedTestsNote } from '../protocol/warnings.ts'
+import { countRuleWarned, countWarned, proofNote, warningLines as testWarningLines } from '../protocol/warnings.ts'
 import { formatInspectCommand } from './commands.ts'
 import {
   callLocator,
@@ -171,18 +170,20 @@ function hostCheckLines(check: FailedHostCheck): string[] {
   return lines
 }
 
-// How many tests passed with a warning, said once near the top, before each is listed with its warning.
+// How many tests passed with a warning, said once near the top, before each is listed with its warnings, and which of them
+// Retest does not accept as proof.
 function warnedLine(result: RunResult): string[] {
-  const warned = countWarned(result.files.flatMap((file) => file.tests))
+  const tests = result.files.flatMap((file) => file.tests)
+  const warned = countWarned(tests)
   if (warned === 0) return []
-  return [`warning: ${warned === 1 ? '1 test passed with a warning.' : `${warned} tests passed with a warning.`} ${warnedTestsNote}`]
+  const note = proofNote({ ruleWarned: countRuleWarned(tests), warned })
+  return [`warning: ${warned === 1 ? '1 test passed with a warning.' : `${warned} tests passed with a warning.`}${note === undefined ? '' : ` ${note}`}`]
 }
 
-// A passing test's warnings, one line each under the test: its rule's warning, line by line, then its advisory AI checks
+// A passing test's warnings, in one place under the test: its rule's warning, line by line, then its advisory AI checks
 // that did not pass.
 function warningLines(test: TestResult): string[] {
-  const rule = testWarning(test)
-  const warnings = [...(rule === undefined ? [] : messageLines(rule.message)), ...evaluationWarnings(test)]
+  const warnings = testWarningLines(test)
   if (warnings.length === 0) return []
   return [`warn ${formatLine(test.location)} ${titleWithin(test.name, test.describePath)}`, ...warnings.map((warning) => `  ${warning}`)]
 }

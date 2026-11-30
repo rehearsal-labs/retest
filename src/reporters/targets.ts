@@ -4,7 +4,7 @@ import type { BrowserInfo, NativeInfo, RunResult } from '../protocol/result.ts'
 import type { RunRecord } from './run-record.ts'
 import { withoutCredentials } from '../protocol/url.ts'
 import { variantKey, variantPairs, type Variant } from '../protocol/variant.ts'
-import { testWarning } from '../protocol/warnings.ts'
+import { isWarned } from '../protocol/warnings.ts'
 import { addToCounts } from '../runner/outcome.ts'
 import { printable } from './format.ts'
 import { nativePlatformWords } from './native-identity.ts'
@@ -140,7 +140,7 @@ export function targetSummaries(result: RunResult, targets: RunTargets): TargetS
     const key = variantKey(test.variant)
     const summary = summaries.get(key) ?? { label: key, browser: variantBrowser(test.variant, targets), counts: noCounts(), warned: 0, durationMs: 0 }
     addToCounts(summary.counts, test.status)
-    if (testWarning(test) !== undefined) summary.warned += 1
+    if (isWarned(test)) summary.warned += 1
     summary.durationMs += test.durationMs
     summaries.set(key, summary)
   }

@@ -1,0 +1,245 @@
+import type { LookingPage } from '../../src/runner/before-action.ts'
+import type { CommandResult, Observation, PageCommand } from '../../src/protocol/commands.ts'
+import type { LocatorRecipe } from '../../src/protocol/locator.ts'
+import assert from 'node:assert/strict'
+import { describe, test } from 'node:test'
+import { Deadline } from '../../src/protocol/deadline.ts'
+import { actionPhrase, awaitDocument, heldElements, inWholeTime, judgeLook, lookBeforeAction, sendAction } from '../../src/runner/before-action.ts'
+
+// Lane C2: the runner's look before an action, on a page whose driver leaves it the look. The fake page answers each
+// look from a script of observations, and records every command it was sent.
+
+const save: LocatorRecipe = { by: 'testId', value: 'save' }
+const field: LocatorRecipe = { by: 'testId', value: 'field' }
+
+function seen(count: number, single: Partial<Observation> = {}): Observation {
+  const one = count === 1
+  return {
+    count,
+    visible: one ? (single.visible ?? true) : null,
+    text: one ? 'Save' : null,
+    value: null,
+    checked: null,
+    enabled: one ? (single.enabled ?? true) : null,
+    items: Array.from({ length: count }, () => ({ text: 'Save', visible: true })),
+    itemsTruncated: false,
+    ...(single.emptyStep === undefined ? {} : { emptyStep: single.emptyStep }),
+  }
+}
+
+type FakePage = LookingPage & { readonly sent: PageCommand[] }
+
+// A page that answers its looks in turn, the last again once the list runs out, or each by a function of the command,
+// and says a document is on its way while `opening` says so.
+function fakePage(looks: readonly (Observation | CommandResult)[] | ((command: PageCommand) => Observation), options: { runnerLooks?: boolean; opening?: () => boolean } = {}): FakePage {
+  const sent: PageCommand[] = []
+  let index = 0
+  const page: FakePage = {
+    sent,
+    ...(options.runnerLooks === false ? {} : { runnerLooks: true as const }),
+    ...(options.opening === undefined ? {} : { openingDocument: options.opening }),
+    execute: async (command) => {
+      sent.push(command)
+      const next = typeof looks === 'function' ? looks(command) : looks[Math.min(index, looks.length - 1)]
+      index += 1
+      if (next === undefined) throw new Error('the fake page has no look to give')
+      return 'ok' in next ? next : { ok: true, kind: 'observe', observation: next }
+    },
+  }
+  return page
+}
+
+function look(page: LookingPage, command: PageCommand, budgetMs = 400, touch = false): ReturnType<typeof lookBeforeAction> {
+  return lookBeforeAction({ page, command, deadline: new Deadline(budgetMs), signal: new AbortController().signal, touch })
+}
+
+describe('the look before an action', () => {
+  test('passes at once on one match, having sent nothing but one look', async () => {
+    const page = fakePage([seen(1)])
+    assert.deepEqual(await look(page, { kind: 'click', locator: save }), { ok: true, looked: true })
+    assert.deepEqual(page.sent, [{ kind: 'observe', locator: save }])
+  })
+
+  test('refuses several matches at once as ambiguous, in the words the drivers gave', async () => {
+    const page = fakePage([seen(3)])
+    assert.deepEqual(await look(page, { kind: 'click', locator: save }), {
+      ok: false,
+      failure: { class: 'ambiguous', message: "Could not click getByTestId('save'): it matches 3 elements, and a locator must match exactly one. Retest did not click any of them.", details: { count: 3 } },
+    })
+    assert.equal(page.sent.length, 1, 'one look, and no more')
+  })
+
+  test('looks again until one element matches, within the time', async () => {
+    const page = fakePage([seen(0), seen(0), seen(1)])
+    assert.deepEqual(await look(page, { kind: 'fill', locator: field, value: 'Ada' }), { ok: true, looked: true })
+    assert.equal(page.sent.length, 3)
+  })
+
+  test('fails as not found once the time is up, naming the step that kept nothing', async () => {
+    const page = fakePage([seen(0, { emptyStep: { step: 0, matched: 0 } })])
+    const startedAt = performance.now()
+    const looked = await look(page, { kind: 'hover', locator: save }, 150)
+    assert.ok(performance.now() - startedAt >= 140, 'it looked for the whole time')
+    assert.equal(looked.ok, false)
+    assert.equal(looked.ok ? undefined : looked.failure.class, 'not_found')
+    assert.match(looked.ok ? '' : looked.failure.message, /^Could not hover getByTestId\('save'\): no element matched within 150 ms\./)
+    assert.deepEqual(looked.ok ? undefined : looked.failure.details, { waitedMs: 150 })
+  })
+
+  test("names the action in place of the look in a look's failure, as the page named it before", async () => {
+    const held: CommandResult = { ok: false, failure: { class: 'not_actionable', message: "Retest could not read getByTestId('save'): the confirm dialog the test was given still holds the page. Answer it first with dialog.accept() or dialog.dismiss().", details: { dialog: 'confirm', inputSent: false } } }
+    const looked = await look(fakePage([held]), { kind: 'click', locator: save })
+    assert.equal(looked.ok ? undefined : looked.failure.message, "Retest could not click getByTestId('save'): the confirm dialog the test was given still holds the page. Answer it first with dialog.accept() or dialog.dismiss().")
+    assert.deepEqual(looked.ok ? undefined : looked.failure.details, { dialog: 'confirm', inputSent: false })
+  })
+
+  test('a last look the time cuts short keeps what the looks before it saw', async () => {
+    const late: CommandResult = { ok: false, failure: { class: 'timeout', message: "The page did not answer within 1 ms while Retest tried to read getByTestId('field').", details: { inputSent: false } } }
+    let looks = 0
+    const page = fakePage(() => {
+      looks += 1
+      return seen(1, { visible: false })
+    })
+    const startedAt = performance.now()
+    const slow: LookingPage = { ...page, execute: async (command, timeoutMs, signal) => (performance.now() - startedAt >= 100 ? late : page.execute(command, timeoutMs, signal)) }
+    const looked = await look(slow, { kind: 'press', locator: field, key: 'Enter' }, 120)
+    assert.ok(looks > 0)
+    assert.equal(looked.ok ? undefined : looked.failure.class, 'not_actionable')
+    assert.equal(looked.ok ? undefined : looked.failure.details?.['rule'], 'R7')
+  })
+
+  test("gives a look's own failure back as it is, and sends nothing after it", async () => {
+    const refused: CommandResult = { ok: false, failure: { class: 'usage', message: 'The page cannot read this CSS selector.' } }
+    const page = fakePage([refused])
+    assert.deepEqual(await look(page, { kind: 'click', locator: save }), refused)
+    assert.equal(page.sent.length, 1)
+  })
+
+  test('names a drag end that matches several, or none, as the drivers did', async () => {
+    const card: LocatorRecipe = { by: 'testId', value: 'card' }
+    const column: LocatorRecipe = { by: 'testId', value: 'column' }
+    const many = fakePage([seen(1), seen(2)])
+    assert.deepEqual(await look(many, { kind: 'dragTo', locator: card, target: column }), {
+      ok: false,
+      failure: { class: 'ambiguous', message: "Could not drag getByTestId('card') to getByTestId('column'): getByTestId('column') matches 2 elements, and a locator must match exactly one. Retest did not drag.", details: { element: 'target', count: 2 } },
+    })
+    const none = fakePage((command) => (command.kind === 'observe' && command.locator === card ? seen(0) : seen(1)))
+    const missing = await look(none, { kind: 'dragTo', locator: card, target: column }, 100)
+    assert.deepEqual(missing, {
+      ok: false,
+      failure: { class: 'not_found', message: "Could not drag getByTestId('card') to getByTestId('column'): no element matched getByTestId('card') within 100 ms.", details: { element: 'source', waitedMs: 100 } },
+    })
+  })
+
+  // R7: a key needs an element a person could reach.
+  test('R7: holds a key until its element is visible and enabled, and fails naming the check with the rule once the time is up', async () => {
+    const hidden = fakePage([seen(1, { visible: false })])
+    assert.deepEqual(await look(hidden, { kind: 'press', locator: field, key: 'Enter' }, 120), {
+      ok: false,
+      failure: { class: 'not_actionable', message: "Could not press Enter on getByTestId('field') within 120 ms: it is not visible.", details: { check: 'visible', covering: null, waitedMs: 120, rule: 'R7' } },
+    })
+    const disabled = fakePage([seen(1, { enabled: false })])
+    assert.deepEqual(await look(disabled, { kind: 'press', locator: field, key: 'Enter' }, 120), {
+      ok: false,
+      failure: { class: 'not_actionable', message: "Could not press Enter on getByTestId('field') within 120 ms: it is disabled.", details: { check: 'enabled', covering: null, waitedMs: 120, rule: 'R7' } },
+    })
+    const later = fakePage([seen(1, { enabled: false }), seen(1)])
+    assert.deepEqual(await look(later, { kind: 'press', locator: field, key: 'Enter' }), { ok: true, looked: true })
+  })
+
+  test('passes an action that names no element, and a page that looks for itself, without a look', async () => {
+    const page = fakePage([seen(2)])
+    assert.deepEqual(await look(page, { kind: 'press', key: 'Enter' }), { ok: true, looked: false })
+    assert.deepEqual(await look(page, { kind: 'goto', url: '/' }), { ok: true, looked: false })
+    const own = fakePage([seen(2)], { runnerLooks: false })
+    assert.deepEqual(await look(own, { kind: 'click', locator: save }), { ok: true, looked: false })
+    assert.deepEqual([...page.sent, ...own.sent], [])
+  })
+
+  test('sends no look while a document is on its way, and looks once it has arrived (C-054)', async () => {
+    let opening = true
+    const page = fakePage([seen(1)], { opening: () => opening })
+    setTimeout(() => {
+      opening = false
+    }, 80)
+    const startedAt = performance.now()
+    assert.deepEqual(await look(page, { kind: 'click', locator: save }, 1000), { ok: true, looked: true })
+    assert.ok(performance.now() - startedAt >= 70, 'it waited for the document')
+    assert.equal(page.sent.length, 1)
+  })
+
+  test('a click on a page that emulates a touch screen is named as the tap it is (R7)', async () => {
+    const page = fakePage([seen(2)])
+    const looked = await look(page, { kind: 'click', locator: save }, 400, true)
+    assert.match(looked.ok ? '' : looked.failure.message, /^Could not tap getByTestId\('save'\): .* Retest did not tap any of them\.$/)
+  })
+})
+
+describe('what the look holds', () => {
+  test('every action that names an element, and both ends of a drag', () => {
+    assert.deepEqual(heldElements({ kind: 'select', locator: field, choices: [{ label: 'Red' }] }), [{ recipe: field }])
+    assert.deepEqual(heldElements({ kind: 'scroll', x: 0, y: 100 }), [])
+    assert.deepEqual(heldElements({ kind: 'setChooserFiles', chooser: 'chooser-1', files: [] }), [])
+  })
+
+  test("each action's phrase as the drivers worded it", () => {
+    assert.equal(actionPhrase({ kind: 'select', locator: field, choices: [{ label: 'Red' }, { label: 'Blue' }], multiple: true }, false).described, "select ['Red', 'Blue'] in getByTestId('field')")
+    assert.equal(actionPhrase({ kind: 'setInputFiles', locator: field, files: [] }, false).described, "set the files of getByTestId('field')")
+    assert.equal(actionPhrase({ kind: 'press', locator: field, key: 'Shift+Tab' }, false).verb, 'press Shift+Tab on')
+  })
+
+  test('a judgement is a pure function of the look', () => {
+    const command: PageCommand = { kind: 'check', locator: field }
+    const phrase = actionPhrase(command, false)
+    assert.equal(judgeLook({ command, phrase, held: [{ recipe: field }], observations: [seen(1, { enabled: false })], waitedMs: 10 }).kind, 'ready', 'R7 asks this of a key alone')
+    assert.equal(judgeLook({ command, phrase, held: [{ recipe: field }], observations: [seen(0)], waitedMs: 10 }).kind, 'waiting')
+  })
+})
+
+describe('the hold while a document is on its way', () => {
+  test('ends when the time does, so the look is sent and says the page was still opening', async () => {
+    const startedAt = performance.now()
+    assert.equal(await awaitDocument({ openingDocument: () => true }, new Deadline(60), undefined), true)
+    const tookMs = performance.now() - startedAt
+    assert.ok(tookMs >= 55 && tookMs < 1000, `the hold took ${Math.round(tookMs)} ms`)
+  })
+
+  test('ends at once on a page that does not tell, and when its signal fires', async () => {
+    const startedAt = performance.now()
+    assert.equal(await awaitDocument({}, new Deadline(5000), undefined), false)
+    const stop = new AbortController()
+    stop.abort()
+    await awaitDocument({ openingDocument: () => true }, new Deadline(5000), stop.signal)
+    assert.ok(performance.now() - startedAt < 500)
+  })
+})
+
+describe("the action's whole time in the page's answer", () => {
+  test('a failure that names the time the page was handed names the whole time instead', () => {
+    const handed: CommandResult = { ok: false, failure: { class: 'not_actionable', message: "Could not press Enter on getByTestId('plain') within 296 ms: it did not keep the keyboard focus.", details: { check: 'focused', covering: null, waitedMs: 296 } } }
+    assert.deepEqual(inWholeTime(handed, 296, 300), {
+      ok: false,
+      failure: { class: 'not_actionable', message: "Could not press Enter on getByTestId('plain') within 300 ms: it did not keep the keyboard focus.", details: { check: 'focused', covering: null, waitedMs: 300 } },
+    })
+    const other: CommandResult = { ok: false, failure: { class: 'outcome_unknown', message: 'The browser was lost.' } }
+    assert.equal(inWholeTime(other, 296, 300), other)
+    const done: CommandResult = { ok: true, kind: 'click' }
+    assert.equal(inWholeTime(done, 296, 300), done)
+  })
+
+  test('an action sent as the runner sends it is looked before, and goes with what is left of its time', async () => {
+    const handed: number[] = []
+    const page: LookingPage = {
+      runnerLooks: true,
+      execute: async (command, timeoutMs) => {
+        if (command.kind === 'observe') return { ok: true, kind: 'observe', observation: seen(1) }
+        handed.push(timeoutMs)
+        return { ok: false, failure: { class: 'timeout', message: `The page did not answer within ${timeoutMs} ms while Retest tried to click getByTestId('save').`, details: { inputSent: false } } }
+      },
+    }
+    const result = await sendAction(page, { kind: 'click', locator: save }, 300)
+    assert.equal(handed.length, 1)
+    assert.ok((handed[0] ?? 0) <= 300)
+    assert.equal(result.ok ? undefined : result.failure.message, "The page did not answer within 300 ms while Retest tried to click getByTestId('save').")
+  })
+})

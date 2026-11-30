@@ -1,3 +1,4 @@
+import type { OwnedPage } from '../../src/browser/contract.ts'
 import type { CommandResult, PageCommand } from '../../src/protocol/commands.ts'
 import type { ChildEvent, EventBody } from '../../src/protocol/events.ts'
 import type { ParentMessage } from '../../src/protocol/messages.ts'
@@ -96,6 +97,8 @@ export type ScriptedTestOptions = {
   /** The page emulates a touch screen, as a phone's does. */
   touch?: boolean
   fillSecret?: RunningTestOptions['fillSecret']
+  /** Stands between the running test and the fake page, as a driver that answers otherwise would. */
+  wrap?: (page: FakePage) => OwnedPage
   /** Lane D9: the browsers of a test with raw Playwright access. */
   raw?: RunningTestOptions['raw']
 }
@@ -137,7 +140,7 @@ export async function scriptedTest(options: ScriptedTestOptions = {}): Promise<S
   const attemptId = options.attemptId ?? 'attempt1'
   const running = new RunningTest({
     process,
-    pages: new Map([[scriptedApp, page]]),
+    pages: new Map([[scriptedApp, options.wrap?.(page) ?? page]]),
     testId,
     attemptId,
     timeouts: { ...quickTimeouts, ...options.timeouts },

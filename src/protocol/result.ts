@@ -32,6 +32,7 @@ import { evidenceStatusSchema, recordingRecordSchema, runEvidenceStatusSchema, t
 import { rawAccessRecordSchema, type RawAccessRecord } from './raw-access.ts'
 import { s, type Schema } from './schema.ts'
 import { variantSchema, type Variant } from './variant.ts'
+import { testWarningSchema, type TestWarning } from './warnings.ts'
 
 /**
  * A file saved during the test. `path` is relative to the run folder; `app` is the app it shows, when the run has a
@@ -75,6 +76,11 @@ export type TestResult = {
   durationMs: number
   assertionCount: number
   failure?: Failure
+  /**
+   * Why a test that passed is not accepted as proof, as a rule of Retest's says it, such as R2 for a test that checked
+   * nothing on the page. Present only on a test that passed, and absent in runs recorded before warnings had a key.
+   */
+  warning?: TestWarning
   cleanupFailures?: Failure[]
   hostChecks?: HostCheckResult[]
   evaluations?: EvaluationRecord[]
@@ -172,6 +178,7 @@ const testResultSchema = s.object({
   durationMs: duration,
   assertionCount: count,
   failure: s.optional(failureSchema),
+  warning: s.optional(testWarningSchema),
   cleanupFailures: s.optional(s.array(failureSchema)),
   hostChecks: s.optional(s.array(hostCheckResultSchema)),
   evaluations: s.optional(s.array(evaluationRecordSchema)),

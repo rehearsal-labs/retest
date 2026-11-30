@@ -34,11 +34,11 @@ export async function askCheck(options: AskCheckOptions): Promise<void> {
 }
 
 /**
- * How long an assertion may look: the assertion budget, or its own `timeout` when that is shorter, within what the
- * test has left.
+ * How long an assertion may look: its own `timeout`, longer or shorter than the assertion budget, or else that budget,
+ * within what the test has left (C-169).
  *
- * @example assertionTime(run, 2000) // 2000 when the assertion budget is 5000
+ * @example assertionTime(run, 8000) // 8000 when the assertion budget is 5000 and the test has more left
  */
 export function assertionTime(run: TestRun, ownMs: number | undefined): number {
-  return run.assertionBudget(ownMs === undefined ? undefined : Math.min(ownMs, run.timeouts.assertion))
+  return run.assertionBudget(ownMs)
 }

@@ -3,7 +3,7 @@ import { textCheckNote, unsupportedCheck } from '../native/assertions.ts'
 import { describeElement } from '../native/locators.ts'
 import { checkRecordProblem, isLayoutCheck, isPageCheck, isScreenshotCheck, locatorCheck } from '../protocol/locator-checks.ts'
 import { NativePageAdapter } from './native-pool.ts'
-import type { OwnedPage, PageNavigation, ResolvedInputFiles } from '../browser/contract.ts'
+import type { BrowserCommand, InputGuardFacts, OwnedPage, PageNavigation, ResolvedInputFiles } from '../browser/contract.ts'
 import type { EvaluationRequests } from '../evaluation/attempt.ts'
 import type { ActionKind, CommandResult, FillValue, PageCommand } from '../protocol/commands.ts'
 import type { ChildEvent, EventBody, EventOrigin } from '../protocol/events.ts'
@@ -52,6 +52,7 @@ import { selectCommandProblem } from '../protocol/option-choices.ts'
 import { screenshotRequestProblem } from '../protocol/screenshot.ts'
 import { scrollProblem } from '../protocol/scroll-delta.ts'
 import { describeExit } from '../shared/process-exit.ts'
+import { awaitDocument, inWholeTime, lookBeforeAction } from './before-action.ts'
 import { bounded } from './bounded.ts'
 import { eventWaitRefused } from './event-waits.ts'
 import { cleanedLook, pageFields, ServedObservations } from './observations.ts'
@@ -60,6 +61,7 @@ import { PageNavigations } from './page-navigations.ts'
 import { TestDialogs, withDialogText } from './dialogs.ts'
 import { TestPopups } from './popups.ts'
 import { TestRoutes } from './routes.ts'
+import { askUnasked, unaskedAskMs } from './unasked.ts'
 
 /** How long a stopped test's process has to answer, and a page that lost its browser has to say so. */
 export const abortGraceMs = 1000
@@ -216,6 +218,8 @@ type InFlight = {
   reported: boolean
   /** Takes the answer to a look the parent sent for its own check, which never goes to the test process. */
   respond: ((result: CommandResult) => void) | undefined
+  /** What the page's guard on input did for the command, as its driver tells it with the answer, for the step's record. */
+  guard: InputGuardFacts | undefined
 }
 
 // What a test file can do about a file picker nobody waited for, which the picker's failure ends with.
@@ -293,6 +297,8 @@ export class RunningTest {
   #looking: CommandMessage | undefined
   /** Where in the test the last command the parent accepted was sent from. */
   #lastLocation: SourceLocation | undefined
+  /** Where in the test the last action the parent accepted was sent from: what a page opened after it is placed at. */
+  #lastAction: SourceLocation | undefined
   /** The look the browser was lost during, or between whose looks it was lost, until its check is recorded. */
   #lostLook: LostLook | undefined
   /** Settles once the check that was looking when the browser was lost has reported, or the test is over. */
@@ -527,11 +533,11 @@ export class RunningTest {
       if (message.command.check === true) this.#looking = message
     } else if (this.#looking?.app === message.app) this.#looking = undefined
     if (message.location !== undefined) this.#lastLocation = message.location
+    if (message.location !== undefined && !isLook(message.command)) this.#lastAction = message.location
     const deadline = this.#deadline
-    // A command's time is the parent's to keep, whatever the test process claims: the run's budget for its kind, cut
-    // by the call's own timeout and by what the test has left, never lengthened by either.
-    const own = message.callTimeoutMs === undefined ? [] : [message.callTimeoutMs]
-    const asked = smallestBudget(message.timeoutMs, this.#budgetOf(message.command), ...own)
+    // A command's time is the parent's to keep, whatever the test process claims: the time the call gave itself, longer
+    // or shorter than the run's budget for its kind (C-169), or else that budget; either is cut to what the test has left.
+    const asked = message.callTimeoutMs ?? smallestBudget(message.timeoutMs, this.#budgetOf(message.command))
     const testBound = deadline !== undefined && deadline.remainingMs <= asked
     const timeoutMs = deadline === undefined ? asked : smallestBudget(asked, deadline.remainingMs)
     this.#stepId = message.stepId
@@ -552,6 +558,7 @@ export class RunningTest {
       answered: false,
       reported: false,
       respond,
+      guard: undefined,
     }
     this.#inFlight.set(message.id, entry)
     void this.#execute(entry, timeoutMs).finally(() => entry.done.resolve())
@@ -601,6 +608,8 @@ export class RunningTest {
     // its own timeout, as its timer stops it, before the page's answer goes anywhere. The two clocks end together, and
     // the page's can answer first; the failure must not depend on which.
     if (entry.testBound && !result.ok && result.failure.class === 'timeout') await this.#testTimeUp()
+    // R7: only a fill may be set by script, and only as its named exception; any other action said so is no real input.
+    result = scriptedOutsideFill(command, result)
     // A picker nobody waited for is answered by what this test file can call.
     result = withPickerAdvice(result, this.#options.playwright === true ? playwrightPickerAdvice : testPickerAdvice)
     // A dialog the page answered while the command ran is named in the failure, its text hidden as page text is.
@@ -640,17 +649,37 @@ export class RunningTest {
   // bundle id, may take it. What the test process's own checks refuse is refused again here, since it may send what
   // those checks never saw. A locator that holds a secret's value never reaches the page, which matches it against
   // its own unredacted text.
-  async #run({ message, page, stop, commandToken }: InFlight, timeoutMs: number): Promise<CommandResult> {
+  async #run(entry: InFlight, budgetMs: number): Promise<CommandResult> {
+    const { message, page, stop, commandToken } = entry
     const { command } = message
+    // A driver whose finder names a table row from its cells, as Playwright's does, takes a row by name (lane B1).
+    const rows = page instanceof NativePageAdapter || page.runnerLooks === true ? undefined : namedRowProblem(command)
     // A command whose capability the page's driver did not declare never reaches the page (src/driver/capabilities.ts).
-    const problem = this.#popups.refusal(message.app, command) ?? commandProblem(command) ?? undeclared(page.capabilities, commandCapabilities(command)) ?? secretLocatorProblem(command, this.#options.redactor) ?? (page instanceof NativePageAdapter ? undefined : namedRowProblem(command))
+    const problem = this.#popups.refusal(message.app, command) ?? commandProblem(command) ?? undeclared(page.capabilities, commandCapabilities(command)) ?? secretLocatorProblem(command, this.#options.redactor) ?? rows
     if (problem !== undefined) {
       // A look the parent refuses is refused every time, so no check on it can pass: the refusal is the parent's own
       // failure, as an action's is through its event.
       if (isLook(command) && this.#revocation === undefined) this.#observed.push(withLocation(problem, message.location))
       return { ok: false, failure: problem }
     }
+    // The parent holds every look while the page is on its way to another document (C-054), and looks itself before an
+    // action on a driver that leaves it the look, holding it to one match and to R7 (lane C2, before-action.ts). What is
+    // left of the command's time then goes to the page.
+    const deadline = new Deadline(budgetMs)
+    const held = isLook(command) && (await awaitDocument(page, deadline, stop.signal))
+    const looked = await lookBeforeAction({ page, command, deadline, signal: stop.signal, touch: this.#options.touch?.has(message.app) === true })
+    if (!looked.ok) return { ok: false, failure: looked.failure }
+    // A command the parent did not hold goes with its whole time, as it did before the parent looked first. An action it
+    // looked before goes with what is left, and the page's failure then names the action's whole time (inWholeTime).
+    const timeoutMs = held || looked.looked ? deadline.commandTimeoutMs : budgetMs
     const answered = (asking: Promise<CommandResult>): Promise<CommandResult> => this.#answered(command, page, stop.signal, asking)
+    const act = async (sent: BrowserCommand, handedMs: number): Promise<CommandResult> => {
+      const raw = await page.execute(sent, handedMs, stop.signal, commandToken)
+      // The guard's facts travel with the answer the page gave, and go on the step's record (D28, D46, D127).
+      entry.guard = page.inputGuardOf?.(raw)
+      const result = await answered(Promise.resolve(raw))
+      return looked.looked ? inWholeTime(result, handedMs, budgetMs) : result
+    }
     if (command.kind === 'close') return this.#popups.close(message.app, message.location, () => answered(page.execute(command, timeoutMs, stop.signal, commandToken)))
     if (command.kind === 'observeScreenshot') return this.#takePicture(message, command, timeoutMs, stop.signal)
     if (command.kind === 'setViewportSize') return resizeViewport(page, command, { timeoutMs, signal: stop.signal })
@@ -664,11 +693,10 @@ export class RunningTest {
       const opened = typeof command.url === 'string' ? { ok: true as const, url: command.url } : this.#openLink(command.url)
       return opened.ok ? answered(page.execute({ kind: 'goto', url: opened.url }, timeoutMs, stop.signal, commandToken)) : { ok: false, failure: opened.failure }
     }
-    if (command.kind === 'setInputFiles' || command.kind === 'setChooserFiles') return this.#giveFiles(command, page, { timeoutMs, signal: stop.signal, commandToken }, answered)
-    if (command.kind !== 'fill') return answered(page.execute(command, timeoutMs, stop.signal, commandToken))
+    if (command.kind === 'setInputFiles' || command.kind === 'setChooserFiles') return this.#giveFiles(command, (resolved) => act(resolved, timeoutMs))
+    if (command.kind !== 'fill') return act(command, timeoutMs)
     const { locator, value } = command
-    if (typeof value === 'string') return answered(page.execute({ kind: 'fill', locator, value }, timeoutMs, stop.signal, commandToken))
-    const deadline = new Deadline(timeoutMs)
+    if (typeof value === 'string') return act({ kind: 'fill', locator, value }, timeoutMs)
     // A native app has no address: the bundle id read from its installed app is where the secret would go. A page can be
     // read again, so a fill that finds it on no address yet can wait for its first.
     const destination = page instanceof NativePageAdapter ? { pageUrl: undefined, bundleId: page.bundleId } : { pageUrl: page.url, currentUrl: () => page.url }
@@ -676,7 +704,7 @@ export class RunningTest {
     const resolved = await this.#resolveFill(locator, value, context)
     if (!resolved.ok) return { ok: false, failure: resolved.failure }
     const ended = this.#options.secretEntry?.(message.app, 'secret' in value ? value.secret : codePlaceholderName)
-    const result = await answered(page.execute(resolved.command, deadline.commandTimeoutMs, stop.signal, commandToken))
+    const result = await act(resolved.command, deadline.commandTimeoutMs)
     ended?.(result.ok ? 'sent' : result.failure.details?.['inputSent'] === false ? 'not_sent' : 'unknown')
     return result
   }
@@ -727,10 +755,10 @@ export class RunningTest {
     // A command answered after the parent stopped the test failed because of that stop, which is already observed.
     if (!result.ok && this.#revocation === undefined) this.#observed.push(result.failure)
     const timing = callTimeoutMs === undefined ? {} : { timeoutMs: entry.timeoutMs, callTimeoutMs }
-    this.#writeAction(entry.message, result, page, { durationMs: elapsedMs(entry.startedAt), ...timing })
+    this.#writeAction(entry.message, result, page, { durationMs: elapsedMs(entry.startedAt), ...timing }, entry.guard)
   }
 
-  #writeAction(message: CommandMessage, result: CommandResult, page: PageFields, timing: { durationMs: number; timeoutMs?: number; callTimeoutMs?: number }): void {
+  #writeAction(message: CommandMessage, result: CommandResult, page: PageFields, timing: { durationMs: number; timeoutMs?: number; callTimeoutMs?: number }, guard?: InputGuardFacts): void {
     const { command, location, stepId, app } = message
     if (isLook(command)) return
     const touch = this.#options.touch?.has(app) === true
@@ -747,6 +775,7 @@ export class RunningTest {
       ...(location === undefined ? {} : { location }),
       ...actionDetails(command, result, touch),
       ...(timing.timeoutMs === undefined || timing.callTimeoutMs === undefined ? {} : { timeoutMs: timing.timeoutMs, callTimeoutMs: timing.callTimeoutMs }),
+      ...guardFields(guard),
     }
     this.#options.emit(result.ok ? { type: 'action.completed', ...fields } : { type: 'action.failed', ...fields, failure: result.failure })
   }
@@ -1136,8 +1165,9 @@ export class RunningTest {
   }
 
   // A file input takes paths on this machine: the parent checks each path the test gave, and writes each file given by
-  // content to the run's folder, before the page sees the command. A native app takes no files, and nothing is written.
-  #giveFiles(command: Extract<PageCommand, { kind: 'setInputFiles' | 'setChooserFiles' }>, page: OwnedPage, sending: { timeoutMs: number; signal: AbortSignal; commandToken: number }, answered: (asking: Promise<CommandResult>) => Promise<CommandResult>): Promise<CommandResult> {
+  // content to the run's folder, before `send` hands the command to the page. A native app takes no files, and its
+  // driver declares none, so the parent's gate refuses it before anything is written.
+  #giveFiles(command: Extract<PageCommand, { kind: 'setInputFiles' | 'setChooserFiles' }>, send: (resolved: ResolvedInputFiles) => Promise<CommandResult>): Promise<CommandResult> {
     const method = command.kind === 'setInputFiles' ? 'setInputFiles' : 'setFiles'
     const refused = (problem: Failure): Promise<CommandResult> => Promise.resolve({ ok: false, failure: problem })
     const problem = inputFilesProblem(command.files, method)
@@ -1147,7 +1177,7 @@ export class RunningTest {
     const staged = files.stage(command.files, method)
     if (!staged.ok) return refused(staged.failure)
     const resolved: ResolvedInputFiles = { ...command, paths: staged.paths, mimeTypes: staged.mimeTypes }
-    return answered(page.execute(resolved, sending.timeoutMs, sending.signal, sending.commandToken))
+    return send(resolved)
   }
 
   // The parent arms the page and waits itself; the test file's process only names the app or the download, and its own
@@ -1203,6 +1233,21 @@ export class RunningTest {
   // anything is decided from the checks the parent wrote, once the parent's own checks after the body are in.
   #childFinished(message: Extract<TestFileMessage, { type: 'test-finished' }>): void {
     if (!this.#isOwn(message)) return this.#violation('finished an inactive test attempt')
+    void this.#endBody(message)
+  }
+
+  // As the body ends, the parent asks each page once what it opened that nobody waited for since the last action, so a
+  // file picker the last action opened late, as on a timer, fails the test (R8); a dialog the page shows meanwhile is
+  // heard as during the body. A test that sent no command, or was stopped, asks nothing.
+  async #endBody(message: Extract<TestFileMessage, { type: 'test-finished' }>): Promise<void> {
+    if (this.#sent.size > 0 && this.#revocation === undefined && this.#report === undefined) {
+      const pages = [...this.#options.pages, ...this.#popupPages]
+      const timeoutMs = Math.max(1, Math.min(unaskedAskMs, this.#deadline?.remainingMs ?? unaskedAskMs))
+      const advice = this.#options.playwright === true ? playwrightPickerAdvice : testPickerAdvice
+      for (const found of await askUnasked(pages, { several: pages.length > 1, location: this.#lastAction, timeoutMs })) {
+        if (this.#revocation === undefined && this.#report === undefined) this.#observed.push({ ...found, message: `${found.message} ${advice}` })
+      }
+    }
     const modules = message.modules === undefined ? {} : { modules: message.modules }
     this.#finish({ ...this.#verdict(message), assertionCount: this.#assertionsSeen, ...modules })
   }
@@ -1478,6 +1523,7 @@ type ActionDetails = Pick<
 
 const listed = { multiple: true } as const
 const tapped = { touch: true } as const
+const scripted = { input: 'script' } as const
 
 /**
  * What an action's event says besides its kind, locator and page, each only when it says something: how much a
@@ -1490,7 +1536,8 @@ const tapped = { touch: true } as const
 function actionDetails(command: PageCommand, result: CommandResult, touch: boolean): ActionDetails {
   switch (command.kind) {
     case 'fill':
-      return typedValue(command.value)
+      // R7's named exception: a date, time, range or colour field the driver set by script, which the step says (D91).
+      return { ...typedValue(command.value), ...(result.ok && result.kind === 'fill' && result.input === 'script' ? scripted : {}) }
     case 'goto':
       return typeof command.url === 'string' ? {} : { secret: linkName(command.url.default === true ? undefined : command.url.link), inbox: command.url.inbox }
     case 'press':
@@ -1519,6 +1566,26 @@ function actionDetails(command: PageCommand, result: CommandResult, touch: boole
     default:
       return {}
   }
+}
+
+/**
+ * R7: a driver that answers it set an action other than a `fill` by script sent no real input, which R7 never allows, so
+ * the step fails as one whose outcome Retest cannot tell, naming the rule. A fill's script is R7's named exception for a
+ * date, time, range or colour field, and its step says so (`input: 'script'`).
+ */
+function scriptedOutsideFill(command: PageCommand, result: CommandResult): CommandResult {
+  if (!result.ok || command.kind === 'fill' || !('input' in result) || result.input !== 'script') return result
+  const message = `Retest's driver answered that it did ${describeCommand(command)} by script, and R7 lets a script set only a date, time, range or colour field. Retest cannot tell what reached the page.`
+  return { ok: false, failure: { ...failure('outcome_unknown', message), details: { rule: 'R7', input: 'script' } } }
+}
+
+/**
+ * What the guard on input did, as the step's record says it (D127): the input events it stopped, when it stopped any,
+ * and `unguarded` when a document the input went to had no guard in place.
+ */
+function guardFields(guard: InputGuardFacts | undefined): { stoppedEvents?: number; unguarded?: true } {
+  if (guard === undefined) return {}
+  return { ...(guard.stoppedEvents > 0 ? { stoppedEvents: guard.stoppedEvents } : {}), ...(guard.inPlace ? {} : { unguarded: true as const }) }
 }
 
 function changedOf(result: CommandResult): { changed?: boolean } {
