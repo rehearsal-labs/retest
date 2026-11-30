@@ -50,7 +50,7 @@ export type CloseArgs = { session?: string }
  * to keep the screen of a test that fails as a session.
  */
 // `failOnWarnings` is typed by the runner's own option, so a rename there (D134) is a rename here.
-export type RunArgs = { file: string; line?: number; row?: number; targets?: string[]; failOnWarnings?: RunOptions['failOnWarnings']; keep?: 'on-failure' }
+export type RunArgs = { file: string; line?: number; row?: number; targets?: string[]; failOnWarnings?: NonNullable<RunOptions['failOnWarnings']>; keep?: 'on-failure' }
 
 /** The short trace of a finished run, again: its run folder, absolute or relative to the config's folder. */
 export type TraceArgs = { run: string }
