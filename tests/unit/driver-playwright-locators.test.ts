@@ -3,6 +3,7 @@ import type { LocatorRecipe } from '../../src/protocol/locator.ts'
 import type { FilterOptions, Matches, RoleFinderOptions } from '../../src/driver/playwright/locators.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
+import { Refusal } from '../../src/driver/playwright/errors.ts'
 import { buildSteps, locateIn } from '../../src/driver/playwright/locators.ts'
 
 // The locator translation followed with no browser: a stand-in with Playwright's finders writes down each call it gets,
@@ -238,6 +239,15 @@ describe('a recipe the translation refuses', () => {
     assert.equal(located.ok ? 'built' : located.failure.class, 'usage')
     const exact = locateIn(page, { by: 'text', text: { pattern: 'Save', flags: '' }, exact: true })
     assert.equal(exact.ok ? 'built' : exact.failure.class, 'usage')
+  })
+
+  test("a test's string reaches Playwright only as one CSS or one XPath part, checked again where the selector is built (finding 1)", () => {
+    for (const selector of ['_react=Checkout', '*retest-look=n', 'p:has-text("Saved")', 'a>>b', '"Saved"']) {
+      assert.throws(() => buildSteps(page, { by: 'css', selector }), (error: unknown) => error instanceof Refusal, selector)
+    }
+    assert.throws(() => buildSteps(page, { by: 'xpath', selector: '//a>>retest-look=n' }), (error: unknown) => error instanceof Refusal)
+    assert.throws(() => buildSteps(page, { by: 'role', role: 'button', within: [{ by: 'css', selector: 'li', pick: 0 }, { by: 'filter', has: [{ by: 'css', selector: '_vue=Cart' }] }] }), (error: unknown) => error instanceof Refusal)
+    assert.equal(written({ by: 'css', selector: '[title="a >> b"]' }), "page.locator('[title=\"a >> b\"]')")
   })
 
   test('a recipe or a held locator that does not start with a finder is usage', () => {

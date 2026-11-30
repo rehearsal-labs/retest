@@ -11,7 +11,7 @@ import type { PageSession } from './session.ts'
 import { originAndPath } from '../../browser/page-url.ts'
 import { observedItemLimit } from '../../protocol/commands.ts'
 import { errorMessage } from '../../protocol/failures.ts'
-import { describeLocator, frameLocator, roleStateKeys, sameFramePath } from '../../protocol/locator.ts'
+import { cssSelectorProblem, describeLocator, frameLocator, roleStateKeys, sameFramePath, xpathProblem } from '../../protocol/locator.ts'
 import { titleReadLimit } from '../../protocol/page-facts.ts'
 import { isWebUrl } from '../../protocol/url.ts'
 import { Call } from './call.ts'
@@ -52,9 +52,8 @@ export function stepFinder<L>(scope: FinderScope<L>, step: FinderStep, dialect: 
     case 'testId':
       return scope.getByTestId(step.value)
     case 'css':
-      return scope.locator(step.selector)
     case 'xpath':
-      return scope.locator(`xpath=${step.selector}`)
+      return scope.locator(selectorOf(step))
     case 'role': {
       const options = roleOptions(step, dialect)
       return options === undefined ? scope.getByRole(step.role) : scope.getByRole(step.role, options)
@@ -150,6 +149,20 @@ function roleOptions(step: Extract<FinderStep, { by: 'role' }>, dialect: Locator
     if (typeof value === 'boolean') options[key] = value
   }
   return Object.keys(options).length === 0 ? undefined : options
+}
+
+/**
+ * The Playwright selector a CSS or XPath step goes as: the test's own string, as the one CSS part or the one XPath part
+ * the recipe's check read it as. This is the one place a test's string becomes a Playwright selector, so it is checked
+ * again here: a string Playwright would read as anything more, such as another engine, Retest's own included, `>>` or
+ * one of its own pseudo-classes, is refused by name and reaches no engine (phase review, finding 1).
+ *
+ * @example selectorOf({ by: 'xpath', selector: '//li' }) // 'xpath=//li'
+ */
+export function selectorOf(step: Extract<FinderStep, { by: 'css' | 'xpath' }>): string {
+  const problem = step.by === 'css' ? cssSelectorProblem(step.selector) : xpathProblem(step.selector)
+  if (problem !== undefined) throw new Refusal('A selector Playwright would read as more than CSS or XPath', ({ command }): Failure => ({ class: 'usage', message: `Could not ${command}: ${problem}` }))
+  return step.by === 'css' ? step.selector : `xpath=${step.selector}`
 }
 
 /**

@@ -52,6 +52,30 @@ describe("a locator form Retest's own drivers do not find", () => {
   })
 })
 
+// Phase review, finding 1: a recipe made outside the test process, as the session door or a hand-written recipe makes
+// one, is checked by the runner as the test process checks it, so the same string is refused the same way on every path.
+describe('a CSS step Playwright would read as more than CSS', () => {
+  test('is refused by name in the runner before the page is asked, on either kind of page', async () => {
+    for (const fake of [{}, { findsEveryLocatorForm: true as const }]) {
+      const run = await scriptedTest({ fake })
+      await run.command(1, { kind: 'goto', url: '/tasks' })
+      const answers = []
+      let id = 2
+      for (const selector of ['_react=Checkout', '*retest-look=n', 'p:has-text("Saved")', 'button>>text=saved', '"Saved"', 'li:visible']) {
+        answers.push([selector, await run.command(id++, { kind: 'observe', locator: { by: 'css', selector } })] as const)
+      }
+      answers.push(['xpath', await run.command(id++, { kind: 'observe', locator: { by: 'xpath', selector: '//p>>retest-look=n' } })] as const)
+      await run.finish()
+      for (const [selector, answer] of answers) {
+        assert.ok(!answer.ok, selector)
+        assert.equal(answer.failure.class, 'usage', selector)
+        assert.match(answer.failure.message, /^locator\(\) takes a CSS or XPath selector, received /, selector)
+      }
+      assert.deepEqual(run.page.browser.commands.map((command) => command.kind), ['goto'], 'no such string reached the page')
+    }
+  })
+})
+
 describe("a secret's value in a newer locator form", () => {
   test('is refused as usage before the page is asked, wherever the form holds it, and never quoted', async () => {
     const redactor = new Redactor()

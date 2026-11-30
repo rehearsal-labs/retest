@@ -20,12 +20,13 @@ describe('the look engine', () => {
   })
 
   test("its selectors name it, and carry only Retest's own request names and keys", () => {
-    assert.equal(lookEngineName, 'retest-look')
-    assert.equal(collectPart('r7', 2), 'retest-look=c:r7:2')
-    assert.equal(answerPart('r7', 3), 'retest-look=a:r7:3:')
-    assert.equal(answerPart('r7', 1, { keyed: true, frameHidden: true, frameCheck: true }), 'retest-look=a:r7:1:khf')
-    assert.equal(pinPart('k1x-4'), 'retest-look=p:k1x-4')
-    assert.equal(changesPart, 'retest-look=n')
+    // The name is made once per process, so no test's string and no page can guess it (phase review, finding 1).
+    assert.match(lookEngineName, /^retest-look-[0-9a-f]{16}$/)
+    assert.equal(collectPart('r7', 2), `${lookEngineName}=c:r7:2`)
+    assert.equal(answerPart('r7', 3), `${lookEngineName}=a:r7:3:`)
+    assert.equal(answerPart('r7', 1, { keyed: true, frameHidden: true, frameCheck: true }), `${lookEngineName}=a:r7:1:khf`)
+    assert.equal(pinPart('k1x-4'), `${lookEngineName}=p:k1x-4`)
+    assert.equal(changesPart, `${lookEngineName}=n`)
   })
 })
 

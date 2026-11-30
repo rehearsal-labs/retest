@@ -1,6 +1,7 @@
 import type { PageReading, TextQuery } from '../../browser/contract.ts'
 import type { Playwright } from './library.ts'
 import type { PageSession } from './session.ts'
+import { randomBytes } from 'node:crypto'
 import { BrowserError } from '../../browser/browser-error.ts'
 import { titleReadLimit } from '../../protocol/page-facts.ts'
 import { Call } from './call.ts'
@@ -13,7 +14,8 @@ import { connectionEnded, failureFromPlaywright, isBetweenDocuments } from './er
 // document has a body, and whether its visible text holds a query. Only those answers and the title, which Playwright
 // also reads in its own world, leave the page; the text itself never does.
 
-const finderName = 'retest_page_reading'
+// Made once per process, so no test's string can name the finder.
+const finderName = `retest_page_reading_${randomBytes(8).toString('hex')}`
 
 // The finder, as Playwright evaluates it in its own world of every document a query reaches. Its selector is the
 // question, as JSON, written so the selector holds no quote, bracket or `>>`.

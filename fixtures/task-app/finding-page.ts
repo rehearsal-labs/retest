@@ -70,6 +70,10 @@ img { width: 8px; height: 8px; }
 <p role="status" id="said">Nothing said</p>
 </section>
 
+<section aria-label="Saving">
+<p>Not saved</p>
+</section>
+
 <iframe title="Card" src="/finding-frame" width="320" height="120"></iframe>
 </main>
 </body>

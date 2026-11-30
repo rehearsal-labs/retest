@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { runInNewContext } from 'node:vm'
 import { ariaRoles } from '../../src/protocol/aria-role.ts'
-import { describeEmptyStep, describeLocator, innerStepsOf, locatorProblem, locatorRecipeSchema, locatorTexts, newerFinder, newerFinderRefused, readSelector } from '../../src/protocol/locator.ts'
+import { describeEmptyStep, describeLocator, innerStepsOf, locatorProblem, locatorRecipeSchema, locatorTexts, newerFinder, newerFinderRefused, playwrightParts, readSelector, xpathProblem } from '../../src/protocol/locator.ts'
 import { parse } from '../../src/protocol/schema.ts'
 
 type Step = Record<string, unknown>
@@ -270,11 +270,11 @@ describe('locatorProblem', () => {
     const cases: [LocatorRecipe, string][] = [
       [
         { by: 'css', selector: 'text=Save' },
-        'locator() takes a CSS or XPath selector, received "text=Save". Retest does not take Playwright\'s selector engines, such as text= or role=: use getByText() or getByRole() instead. Raw Playwright access has them.',
+        'locator() takes a CSS or XPath selector, received "text=Save". text= is one of Playwright\'s selector engines, which Retest does not take: find with getByText(), getByRole() or another finder instead. Raw Playwright access has them.',
       ],
       [
         { by: 'css', selector: 'role=button[name="Save"]' },
-        'locator() takes a CSS or XPath selector, received "role=button[name=\\"Save\\"]". Retest does not take Playwright\'s selector engines, such as text= or role=: use getByText() or getByRole() instead. Raw Playwright access has them.',
+        'locator() takes a CSS or XPath selector, received "role=button[name=\\"Save\\"]". role= is one of Playwright\'s selector engines, which Retest does not take: find with getByText(), getByRole() or another finder instead. Raw Playwright access has them.',
       ],
       [
         { by: 'css', selector: '"Save"' },
@@ -282,7 +282,7 @@ describe('locatorProblem', () => {
       ],
       [
         { by: 'css', selector: 'li:has-text("Milk")' },
-        'locator() takes a CSS or XPath selector, received "li:has-text(\\"Milk\\")". Retest does not take Playwright\'s text pseudo-classes, such as :has-text(): use filter({ hasText }) or getByText() instead. Raw Playwright access has them.',
+        'locator() takes a CSS or XPath selector, received "li:has-text(\\"Milk\\")". :has-text is Playwright\'s own, not CSS, and Retest does not take it: use filter({ hasText }) or getByText() instead, which match whole text. Raw Playwright access has it.',
       ],
       [
         { by: 'xpath', selector: '//ul >> li' },
@@ -375,6 +375,93 @@ describe('locatorTexts', () => {
       { text: 'refund', exact: false, named: 'pattern' },
       { text: 'Logo', exact: false, named: 'text' },
     ])
+  })
+})
+
+// Phase review, finding 1: Playwright's parser reads a selector string as more than CSS in ways 0.5.2's check missed. Each
+// string of the finding is refused by name, and each near miss, plain CSS that only looks like one, goes on as CSS.
+describe('a CSS step that Playwright would read as more than CSS', () => {
+  test('is refused by name, whatever spelling reaches another engine', () => {
+    const refused: [string, RegExp][] = [
+      ['_react=Checkout', /"_react=Checkout"\. _react= is one of Playwright's selector engines, which Retest does not take/],
+      ['_vue=Cart', /_vue= is one of Playwright's selector engines/],
+      ['*css=button', /\*css= is one of Playwright's selector engines/],
+      ['*retest-look=n', /\*retest-look= is one of Playwright's selector engines/],
+      ['retest-look=n', /retest-look= is one of Playwright's selector engines/],
+      ['  internal:role=button', /internal:role= is one of Playwright's selector engines/],
+      ['nth=0', /nth= is one of Playwright's selector engines/],
+      ['data-testid=x', /data-testid= is one of Playwright's selector engines/],
+      ['button>>text=saved', /Retest does not chain selectors with >>/],
+      ['x>>retest-look=a:r9:1:', /Retest does not chain selectors with >>/],
+      ['li >>nth=1', /Retest does not chain selectors with >>/],
+      ['a\\">>b', /Retest does not chain selectors with >>/],
+      ['"Saved"', /A selector in quotes is Playwright's text engine/],
+      [" 'Saved' ", /A selector in quotes is Playwright's text engine/],
+      ['p:has-text("Saved")', /:has-text is Playwright's own, not CSS/],
+      ['p:text("Saved")', /:text is Playwright's own, not CSS/],
+      ['p:TEXT-IS("Saved")', /:text-is is Playwright's own, not CSS/],
+      ['p:text-matches("sav", "i")', /:text-matches is Playwright's own, not CSS/],
+      ['button:visible', /:visible is Playwright's own, not CSS, and Retest does not take it: find what is shown by its role, or check it with toBeVisible\(\)/],
+      ['input:above(#name)', /:above is Playwright's own, not CSS, and Retest does not take it: find the element by what it is/],
+      ['input:below(#name)', /:below is Playwright's own/],
+      ['input:right-of(#name)', /:right-of is Playwright's own/],
+      ['input:left-of(#name)', /:left-of is Playwright's own/],
+      ['input:near(#name, 120)', /:near is Playwright's own/],
+      [':nth-match(li, 2)', /:nth-match is Playwright's own, not CSS, and Retest does not take it: choose one with nth\(\) instead/],
+      ['div:light(span)', /:light is Playwright's own, not CSS, and Retest does not take it: every finder of Retest's looks through open shadow roots already/],
+      ['li:not(:has-text("x"))', /:has-text is Playwright's own/],
+    ]
+    for (const [selector, message] of refused) {
+      const problem = locatorProblem({ by: 'css', selector })
+      assert.equal(problem?.class, 'usage', selector)
+      assert.match(problem?.message ?? '', message, selector)
+      assert.ok('problem' in readSelector(selector), selector)
+    }
+  })
+
+  test('its near misses are plain CSS, and go on as CSS', () => {
+    const plain = [
+      '[title="a >> b"]',
+      "[title='a>>b']",
+      '[data-note="text=Saved"]',
+      'a[href*="x=1"]',
+      'li:has(> button)',
+      'li:not(.done)',
+      ':is(h1, h2)',
+      'li:where(.a)',
+      ':scope > li',
+      'a:visited',
+      'p:first-child',
+      '[data-state=":visible"]',
+      '.status\\:visible',
+      'input:checked',
+      'p::before',
+      'my-element',
+      'li:nth-child(2)',
+      'li:nth-of-type(2n)',
+      'p[lang|=en]',
+    ]
+    for (const selector of plain) {
+      assert.equal(locatorProblem({ by: 'css', selector }), undefined, selector)
+      assert.deepEqual(readSelector(selector), { by: 'css', selector }, selector)
+    }
+  })
+
+  test("Playwright's split is read as its parser reads it: quotes, backticks and escapes hide >>, and a text= body ignores quotes", () => {
+    assert.deepEqual(playwrightParts('a >> b'), ['a', 'b'])
+    assert.deepEqual(playwrightParts('[x="a >> b"] >> c'), ['[x="a >> b"]', 'c'])
+    assert.deepEqual(playwrightParts('[x=`a >> b`]'), ['[x=`a >> b`]'])
+    assert.deepEqual(playwrightParts('a\\>>b'), ['a\\>>b'])
+    assert.deepEqual(playwrightParts('text=it\'s >> b'), ['text=it\'s', 'b'])
+    assert.deepEqual(playwrightParts('no split'), ['no split'])
+  })
+
+  test('XPath reaches only the XPath engine: with xpath= in front, one part, whatever the expression holds', () => {
+    assert.equal(xpathProblem('//p[text()="a >> b"]'), undefined)
+    assert.match(xpathProblem('//p >> text=x') ?? '', /Retest does not chain selectors with >>/)
+    assert.match(xpathProblem('//p>>retest-look=n') ?? '', /Retest does not chain selectors with >>/)
+    assert.deepEqual(readSelector('xpath=//p >> b'), { problem: 'locator() takes a CSS or XPath selector, received "xpath=//p >> b". Retest does not chain selectors with >>: chain locators instead, as in locator(\'#list\').locator(\'li\'). Raw Playwright access has >>.' })
+    assert.match(locatorProblem({ by: 'xpath', selector: '//a >>css=b' })?.message ?? '', /Retest does not chain selectors with >>/)
   })
 })
 

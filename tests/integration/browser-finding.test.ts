@@ -18,8 +18,11 @@ const engineCase = engineExpectations('browser-finding')
 const playwright = drivenByPlaywright()
 const framesLooked = playwright || engineUnderTest().name === 'chromium'
 
-/** One test of the file: its name, its body, and the member that fails it first on Retest's own drivers. */
-type Case = { readonly name: string; readonly body: string; readonly member?: string }
+/**
+ * One test of the file: its name, its body, and the member that fails it first on Retest's own drivers; or, for a test
+ * every driver refuses at the call, the words its refusal says.
+ */
+type Case = { readonly name: string; readonly body: string; readonly member?: string; readonly refused?: RegExp }
 
 const cases: readonly Case[] = [
   {
@@ -138,6 +141,21 @@ const cases: readonly Case[] = [
   await expect(card.locator('//p', { hasText: 'Total $42.00' })).toBeVisible()`,
   },
   {
+    name: "locator() refuses Playwright's :has-text() by name, on a page whose \"Not saved\" it would match (finding 1, R9)",
+    refused: /^locator\(\) takes a CSS or XPath selector, received "p:has-text\(\\"Saved\\"\)"\. :has-text is Playwright's own, not CSS, and Retest does not take it: use filter\(\{ hasText \}\) or getByText\(\) instead, which match whole text\. Raw Playwright access has it\.$/,
+    body: `  await expect(page.locator('p:has-text("Saved")')).toBeVisible()`,
+  },
+  {
+    name: "locator() refuses an engine of Playwright's that runs in the page's own world (finding 1, R6)",
+    refused: /^locator\(\) takes a CSS or XPath selector, received "_react=Checkout"\. _react= is one of Playwright's selector engines, which Retest does not take/,
+    body: `  await expect(page.locator('_react=Checkout')).toHaveCount(0)`,
+  },
+  {
+    name: "locator() refuses Retest's own look engine by name, which would answer a match on any page (finding 1)",
+    refused: /^locator\(\) takes a CSS or XPath selector, received "\*retest-look=n"\. \*retest-look= is one of Playwright's selector engines/,
+    body: `  await expect(page.locator('*retest-look=n')).toHaveCount(1)`,
+  },
+  {
     name: 'frameLocator finds a frame as frame(locator()) does (C-036)',
     body: `  await expect(page.frameLocator('iframe[title="Card"]').getByRole('button', { name: 'Pay now' })).toHaveText('Pay now')
   await expect(page.frame(page.locator('iframe[title="Card"]')).getByText('Total $42.00')).toBeVisible()
@@ -145,7 +163,7 @@ const cases: readonly Case[] = [
   },
 ]
 
-const included = cases.filter((each) => each.member !== undefined || framesLooked)
+const included = cases.filter((each) => each.member !== undefined || each.refused !== undefined || framesLooked)
 
 const findingTests = `import { expect, test } from '@rehearsal-labs/retest'
 
@@ -172,13 +190,14 @@ test("phase D's finders find on the Playwright driver, and fail by name on Retes
     await t.test(each.name, (sub) => {
       const observed: Record<string, string> = result.failure === undefined ? { status: result.status } : { status: result.status, failure: result.failure.class }
       const refused = !playwright && each.member !== undefined
-      const expected: Record<string, string> = refused ? { status: 'error', failure: 'unsupported' } : { status: 'passed' }
+      const expected: Record<string, string> = each.refused !== undefined ? { status: 'error', failure: 'usage' } : refused ? { status: 'error', failure: 'unsupported' } : { status: 'passed' }
       engineCase.assertOutcome(sub, observed, expected)
-      if (refused) assert.match(result.failure?.message ?? '', new RegExp(`^${escaped(each.member ?? '')} needs the Playwright driver, and Retest's own drivers do not have it, so Retest sent nothing for `))
+      if (each.refused !== undefined) assert.match(result.failure?.message ?? '', each.refused)
+      else if (refused) assert.match(result.failure?.message ?? '', new RegExp(`^${escaped(each.member ?? '')} needs the Playwright driver, and Retest's own drivers do not have it, so Retest sent nothing for `))
       else assert.equal(result.failure, undefined, result.failure?.message)
     })
   }
-  assert.equal(run.exit.code, playwright ? 0 : 2, run.stderr)
+  assert.equal(run.exit.code, 2, run.stderr)
   if (!playwright) return
   // An action needs one match, and first(), last() and nth() are how a test chooses one: the step's record keeps each
   // choice in its locator, a choice after a choice as a step of its own.

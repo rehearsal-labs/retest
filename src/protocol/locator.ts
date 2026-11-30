@@ -686,79 +686,157 @@ function textMatchProblem(call: string, text: TextMatch, exactness: boolean | un
   return undefined
 }
 
-// Playwright's XPath, as its selector parser tells it from CSS: `//` after any opening parentheses, or `..`.
+// How Playwright 1.65.1 reads a selector string (`parseSelectorString`, read in its own bundle): it splits the string into
+// parts at each `>>` outside quotes, and reads a part as an engine when the words before its first `=` are an engine's
+// name, as its text engine when the part is a quoted string, as XPath when it starts with `//` after any opening
+// parentheses or with `..`, and as CSS otherwise. Inside CSS it reads pseudo-classes of its own (`customCSSNames`).
+// Retest takes a test's string only as one CSS part with no pseudo-class of Playwright's own, or as one XPath part, so
+// no string a test writes reaches any other engine, Retest's own included (phase review, finding 1).
+const engineName = /^[a-zA-Z_0-9-+:*]+$/
 const xpathStart = /^\(*\/\//
-const xpathPrefix = /^\s*xpath\s*=/i
-const enginePrefix = /^\s*(?:[a-z][\w-]*\s*=|internal:)/i
-// Playwright's own text pseudo-classes in CSS, which match any part of the text in any case.
-const textPseudoClass = /:(?:has-text|text|text-is|text-matches)\(/i
+// Playwright's own pseudo-classes, beside the CSS ones it also lists (`not`, `is`, `where`, `has`, `scope`).
+const playwrightPseudoClass = /:(light|visible|text|text-matches|text-is|has-text|above|below|right-of|left-of|near|nth-match)(?![\w-])/i
 
 /**
- * How `locator(selector)` reads a selector: CSS, or XPath when it starts with `//`, `..` or `xpath=`, as Playwright reads
- * it; or why it is refused before the page sees it. Playwright's selector engines, such as `text=` and `role=`, `>>`
- * between selectors, its text pseudo-classes such as `:has-text()`, and a selector in quotes, which is its text engine,
- * stay out of Retest, so each is refused by name.
+ * The parts Playwright's selector parser splits a selector into: at each `>>` outside quotes, a backslash escaping the
+ * character after it, and quotes ignored inside a `text=` part's body, each part trimmed, as its parser does.
  *
- * @example readSelector('//li') // { by: 'xpath', selector: '//li' }
- * @example readSelector('xpath=/html/body') // { by: 'xpath', selector: '/html/body' }
+ * @example playwrightParts('#list >> li') // ['#list', 'li']
+ * @example playwrightParts('[title="a >> b"]') // ['[title="a >> b"]']
  */
-export function readSelector(selector: string): { readonly by: 'css' | 'xpath'; readonly selector: string } | { readonly problem: string } {
-  if (selector.trim() === '') return { problem: 'locator() takes a CSS or XPath selector, received an empty one.' }
-  if (xpathPrefix.test(selector)) {
-    const expression = selector.replace(xpathPrefix, '')
-    const problem = xpathProblem(expression)
-    return problem === undefined ? { by: 'xpath', selector: expression } : { problem }
+export function playwrightParts(selector: string): string[] {
+  if (!selector.includes('>>')) return [selector.trim()]
+  const parts: string[] = []
+  let index = 0
+  let start = 0
+  let quote: string | undefined
+  const textBodyStarted = (): boolean => {
+    const match = /^\s*text\s*=(.*)$/.exec(selector.substring(start, index))
+    return match !== null && match[1] !== undefined && match[1] !== ''
   }
-  const trimmed = selector.trim()
-  if (xpathStart.test(trimmed) || trimmed.startsWith('..')) {
-    const problem = xpathProblem(selector)
-    return problem === undefined ? { by: 'xpath', selector } : { problem }
+  while (index < selector.length) {
+    const character = selector.charAt(index)
+    if (character === '\\' && index + 1 < selector.length) {
+      index += 2
+    } else if (character === quote) {
+      quote = undefined
+      index += 1
+    } else if (quote === undefined && (character === '"' || character === "'" || character === '`') && !textBodyStarted()) {
+      quote = character
+      index += 1
+    } else if (quote === undefined && character === '>' && selector.charAt(index + 1) === '>') {
+      parts.push(selector.substring(start, index).trim())
+      index += 2
+      start = index
+    } else {
+      index += 1
+    }
   }
-  const problem = cssSelectorProblem(selector)
-  return problem === undefined ? { by: 'css', selector } : { problem }
+  parts.push(selector.substring(start, index).trim())
+  return parts
+}
+
+// The engine a part names before its first `=`, by Playwright's own rule, or undefined for a part that names none.
+function namedEngine(part: string): { readonly name: string; readonly body: string } | undefined {
+  const equals = part.indexOf('=')
+  if (equals === -1) return undefined
+  const name = part.substring(0, equals).trim()
+  return engineName.test(name) ? { name, body: part.substring(equals + 1) } : undefined
+}
+
+function quotedPart(part: string): boolean {
+  return part.length > 1 && (part.startsWith('"') || part.startsWith("'")) && part.endsWith(part.charAt(0))
+}
+
+function xpathPart(part: string): boolean {
+  return xpathStart.test(part) || part.startsWith('..')
 }
 
 /**
- * Why a CSS step's selector is refused before the page sees it, or undefined when it goes to the page, which says
- * whether it is valid CSS.
+ * How `locator(selector)` reads a selector: XPath when Playwright reads it as XPath, after `xpath=` or starting with `//`
+ * or `..`, and CSS otherwise; or why it is refused before the page sees it. Playwright's other selector engines, `>>`
+ * between selectors, a quoted string, which is its text engine, and its own pseudo-classes inside CSS, such as
+ * `:has-text()`, stay out of Retest, and each is refused by name.
+ *
+ * @example readSelector('//li') // { by: 'xpath', selector: '//li' }
+ * @example readSelector('xpath=/html/body') // { by: 'xpath', selector: '/html/body' }
+ * @example readSelector('_react=Cart') // { problem: 'locator() takes a CSS or XPath selector, received "_react=Cart". _react= is …' }
+ */
+export function readSelector(selector: string): { readonly by: 'css' | 'xpath'; readonly selector: string } | { readonly problem: string } {
+  if (selector.trim() === '') return { problem: 'locator() takes a CSS or XPath selector, received an empty one.' }
+  const received = `locator() takes a CSS or XPath selector, received ${quoteText(selector)}.`
+  const parts = playwrightParts(selector)
+  const [part = ''] = parts
+  if (parts.length > 1) return { problem: `${received} Retest does not chain selectors with >>: chain locators instead, as in locator('#list').locator('li'). Raw Playwright access has >>.` }
+  const engine = namedEngine(part)
+  if (engine !== undefined && engine.name === 'xpath') {
+    const expression = engine.body.trim()
+    const problem = xpathProblem(expression)
+    return problem === undefined ? { by: 'xpath', selector: expression } : { problem }
+  }
+  if (engine !== undefined) {
+    return { problem: `${received} ${engine.name}= is one of Playwright's selector engines, which Retest does not take: find with getByText(), getByRole() or another finder instead. Raw Playwright access has them.` }
+  }
+  if (quotedPart(part)) return { problem: `${received} A selector in quotes is Playwright's text engine, which Retest does not take: use getByText() instead. Raw Playwright access has it.` }
+  if (xpathPart(part)) {
+    const problem = xpathProblem(selector)
+    return problem === undefined ? { by: 'xpath', selector } : { problem }
+  }
+  const pseudo = playwrightPseudoClass.exec(bareCss(part))?.[1]?.toLowerCase()
+  if (pseudo !== undefined) return { problem: `${received} :${pseudo} is Playwright's own, not CSS, and Retest does not take it: ${insteadOf(pseudo)}. Raw Playwright access has it.` }
+  return { by: 'css', selector }
+}
+
+// What to use in place of each of Playwright's own pseudo-classes.
+function insteadOf(pseudo: string): string {
+  switch (pseudo) {
+    case 'visible':
+      return 'find what is shown by its role, or check it with toBeVisible()'
+    case 'above':
+    case 'below':
+    case 'right-of':
+    case 'left-of':
+    case 'near':
+      return 'find the element by what it is, with getByRole() or filter({ has })'
+    case 'nth-match':
+      return 'choose one with nth() instead'
+    case 'light':
+      return "every finder of Retest's looks through open shadow roots already"
+    default:
+      return 'use filter({ hasText }) or getByText() instead, which match whole text'
+  }
+}
+
+// CSS with each quoted string and each escaped character blanked out, so what a string or an escape holds is never read
+// as a pseudo-class.
+function bareCss(selector: string): string {
+  return selector.replace(/\\[\s\S]|"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'/g, (held) => ' '.repeat(held.length))
+}
+
+/**
+ * Why a CSS step's selector is refused before Playwright or the page sees it, or undefined when Playwright reads it as
+ * one part of plain CSS, which the page then says is valid or not. The same check holds for every recipe, whatever made
+ * it: a test, the session door or a line run on a held page.
  *
  * @example cssSelectorProblem('#list >> li') // "locator() takes a CSS or XPath selector, received \"#list >> li\". …"
  */
 export function cssSelectorProblem(selector: string): string | undefined {
-  if (selector.trim() === '') return 'locator() takes a CSS or XPath selector, received an empty one.'
-  const trimmed = selector.trim()
-  if (xpathStart.test(trimmed) || trimmed.startsWith('..') || xpathPrefix.test(selector)) {
-    return `A CSS step holds ${quoteText(selector)}, which is XPath. locator() makes an XPath step of a selector that starts with //, .. or xpath=.`
-  }
-  return selectorSyntaxProblem(selector)
-}
-
-function xpathProblem(expression: string): string | undefined {
-  if (expression.trim() === '') return 'locator() takes an XPath expression after xpath=, received none.'
-  return selectorSyntaxProblem(expression)
-}
-
-// What Playwright reads in a selector string beyond CSS and XPath, each refused by name: they stay out of Retest, and
-// raw Playwright access has them.
-function selectorSyntaxProblem(selector: string): string | undefined {
-  const received = `locator() takes a CSS or XPath selector, received ${quoteText(selector)}.`
-  const trimmed = selector.trim()
-  const quoted = trimmed.length > 1 && (trimmed.startsWith('"') || trimmed.startsWith("'")) && trimmed.endsWith(trimmed.charAt(0))
-  if (quoted) return `${received} A selector in quotes is Playwright's text engine, which Retest does not take: use getByText() instead. Raw Playwright access has it.`
-  if (enginePrefix.test(selector)) {
-    return `${received} Retest does not take Playwright's selector engines, such as text= or role=: use getByText() or getByRole() instead. Raw Playwright access has them.`
-  }
-  const bare = outsideQuotes(selector)
-  if (bare.includes('>>')) return `${received} Retest does not chain selectors with >>: chain locators instead, as in locator('#list').locator('li'). Raw Playwright access has >>.`
-  if (textPseudoClass.test(bare)) {
-    return `${received} Retest does not take Playwright's text pseudo-classes, such as :has-text(): use filter({ hasText }) or getByText() instead. Raw Playwright access has them.`
-  }
+  const read = readSelector(selector)
+  if ('problem' in read) return read.problem
+  if (read.by === 'xpath') return `A CSS step holds ${quoteText(selector)}, which is XPath. locator() makes an XPath step of a selector that starts with //, .. or xpath=.`
   return undefined
 }
 
-// The selector with every quoted string blanked out, so what a string holds is never read as syntax.
-function outsideQuotes(selector: string): string {
-  return selector.replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g, (quoted) => ' '.repeat(quoted.length))
+/**
+ * Why an XPath step's expression is refused, or undefined when Playwright reads `xpath=` and the expression as one XPath
+ * part, which only its XPath engine evaluates.
+ *
+ * @example xpathProblem('//ul >> li') // "locator() takes a CSS or XPath selector, received \"//ul >> li\". …"
+ */
+export function xpathProblem(expression: string): string | undefined {
+  if (expression.trim() === '') return 'locator() takes an XPath expression after xpath=, received none.'
+  if (playwrightParts(`xpath=${expression}`).length === 1) return undefined
+  return `locator() takes a CSS or XPath selector, received ${quoteText(expression)}. Retest does not chain selectors with >>: chain locators instead, as in locator('#list').locator('li'). Raw Playwright access has >>.`
 }
 
 /**
@@ -768,8 +846,7 @@ function outsideQuotes(selector: string): string {
  * @example writtenXPath('/html/body') // 'xpath=/html/body'
  */
 export function writtenXPath(expression: string): string {
-  const trimmed = expression.trim()
-  return xpathStart.test(trimmed) || trimmed.startsWith('..') ? expression : `xpath=${expression}`
+  return xpathPart(expression.trim()) ? expression : `xpath=${expression}`
 }
 
 const requote: Record<string, string> = { '\\"': '"', "'": "\\'", '\u2028': '\\u2028', '\u2029': '\\u2029' }
