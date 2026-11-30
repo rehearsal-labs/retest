@@ -6,7 +6,7 @@ import os, { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import { launchingInto, makeLaunchFolder, makeSocketFolder, removeLaunchFolder, sweepFoldersIn } from '../../src/driver/playwright/runtime-folders.ts'
+import { launchingInto, makeLaunchFolder, removeLaunchFolder, sweepFoldersIn } from '../../src/driver/playwright/runtime-folders.ts'
 
 // Lane B10 (D118): the folder each Playwright launch makes its profile and artifacts folders in, and the sweep that
 // removes the folders a run killed outright left. Nothing but such a folder of a process that is gone is ever removed.
@@ -73,19 +73,6 @@ describe('the sweep of the folders a run killed outright left', () => {
     symlinkSync(target, link)
     assert.deepEqual(await sweepFoldersIn(parent), [])
     assert.ok(existsSync(link) && existsSync(target))
-  })
-})
-
-describe("a shared browser's socket folder", () => {
-  test('lies in a folder of this process under /tmp, marked as a launch\'s folder, which a sweep keeps while this process lives', { skip: process.platform === 'win32' ? 'Windows shares a browser through a pipe, which needs no folder' : false }, async (t) => {
-    const made = makeSocketFolder()
-    assert.ok(made !== undefined)
-    t.after(() => rmSync(made.root, { recursive: true, force: true }))
-    assert.match(made.root, new RegExp(`^/tmp/retest-browser-${process.pid}-[A-Za-z0-9]{6}$`))
-    assert.match(made.socket, new RegExp(`^${made.root}/rr-[A-Za-z0-9]{6}$`))
-    assert.deepEqual(readdirSync(made.root).sort(), [ownerFile, made.socket.slice(made.root.length + 1)].sort())
-    assert.deepEqual(await sweepFoldersIn('/tmp'), [])
-    assert.ok(existsSync(made.socket), 'a folder of a living process is kept')
   })
 })
 

@@ -2,9 +2,10 @@ import type { WebEngine } from '../../src/browser/contract.ts'
 import type { TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
+import { sweepSocketFolders } from '../../src/driver/playwright/raw.ts'
 import { groupAlive } from '../../src/driver/playwright/runtime.ts'
 import { rawAccessStamp, rawAccessUsed } from '../../src/protocol/raw-access.ts'
 import { servePages } from './browser-harness.ts'
@@ -17,8 +18,9 @@ import { browserPath } from '../support/test-browser.ts'
 // script there; its result says raw access was used. Retest still hears the page's dialogs: one the test answers itself
 // is let through, one nobody answers fails the test as any dialog nothing waited for does. secret() in it is refused and
 // the value reaches no file of the run, while a test without raw access in the same run types the secret in the shared
-// browser. A run that fails on warnings refuses a raw test before any browser starts, and a run killed outright leaves
-// no raw browser behind.
+// browser. A test with two apps gets a browser for each, and a window and a file picker are a raw test's own to take. A
+// strict run refuses a raw test before any browser starts, and a run killed outright leaves no raw browser behind, and a
+// socket folder the next share removes.
 
 const engines: readonly WebEngine[] = ['chromium', 'firefox', 'webkit']
 const skip = drivenByPlaywright() ? false : 'These cases are of the Playwright driver; set RETEST_DRIVER=playwright.'
@@ -31,34 +33,30 @@ const shop = `<!doctype html><meta charset="utf-8"><title>Shop</title>
 <p id="typed" data-testid="typed"></p>
 <button id="ask" onclick="document.getElementById('answer').textContent = confirm('Pay now?') ? 'yes' : 'no'">Ask</button>
 <button id="alert" onclick="alert('Card declined'); document.getElementById('answer').textContent = 'alerted'">Alert</button>
-<p id="answer" data-testid="answer"></p>`
+<p id="answer" data-testid="answer"></p>
+<button id="open" onclick="window.open('/other')">Open</button>
+<input type="file" id="pick" onchange="document.getElementById('picked').textContent = this.files[0] ? this.files[0].name : ''">
+<p id="picked" data-testid="picked"></p>`
+const other = '<!doctype html><meta charset="utf-8"><title>Other</title><h1>Other</h1>'
 
 function target(engine: WebEngine, url: string): string {
   return engine === 'chromium' ? `chromium({ executablePath: ${JSON.stringify(browserPath())}, baseUrl: ${JSON.stringify(url)} })` : `{ browser: '${engine}', baseUrl: ${JSON.stringify(url)} }`
 }
 
-async function project(t: TestContext, engine: WebEngine, tests: string): Promise<{ root: string; url: string }> {
-  const site = await servePages(t, { '/': shop })
+async function project(t: TestContext, engine: WebEngine, tests: string, apps: readonly string[] = ['web']): Promise<{ root: string; url: string }> {
+  const site = await servePages(t, { '/': shop, '/other': other })
+  const declared = apps.map((app) => `${app}: ${target(engine, site.url)}`).join(', ')
   const root = await writeProject(t, {
-    'retest.config.ts': configSource(`{ apps: { web: ${target(engine, site.url)} }, secrets: { password: env('RETEST_RAW_PASSWORD') } }`),
+    'retest.config.ts': configSource(`{ apps: { ${declared} }, secrets: { password: env('RETEST_RAW_PASSWORD') } }`),
     'tests/raw.retest.ts': tests,
   })
   return { root, url: site.url }
 }
 
-// The folders a shared browser's socket lies in while it is shared, as raw.ts makes them: each inside a launch folder of
-// Retest's own under /tmp, which the next launch sweeps after a run killed outright (lane B10, D118).
+// The folders under /tmp a shared browser's socket lies in while it is shared, as raw.ts names them.
 function rawFolders(): string[] {
   if (process.platform === 'win32' || !existsSync('/tmp')) return []
-  return readdirSync('/tmp')
-    .filter((name) => /^retest-browser-\d+-.{6}$/.test(name))
-    .flatMap((root) => {
-      try {
-        return readdirSync(join('/tmp', root)).filter((name) => /^rr-.{6}$/.test(name)).map((name) => join('/tmp', root, name))
-      } catch {
-        return [] // another run's folder, gone or not this user's
-      }
-    })
+  return readdirSync('/tmp').filter((name) => /^rr-\d+-.{6}$/.test(name)).map((name) => join('/tmp', name))
 }
 
 // Every line of the browsers' logs, so a case can read what Retest noted of a shared browser.
@@ -173,7 +171,7 @@ for (const engine of engines) {
     assert.equal(run.stdout.includes(password) || run.stderr.includes(password), false)
   })
 
-  test(`${engine}: a run that fails on warnings refuses a raw test by name before any browser starts`, { skip, timeout: 120_000 }, async (t) => {
+  test(`${engine}: a strict run refuses a raw test by name before any browser starts`, { skip, timeout: 120_000 }, async (t) => {
     const { root } = await project(t, engine, `import { test } from '@rehearsal-labs/retest'
 
 test('reads the page through raw access', { raw: true }, async ({ page }) => {
@@ -181,10 +179,10 @@ test('reads the page through raw access', { raw: true }, async ({ page }) => {
   await page.raw()
 })
 `)
-    const run = await runProject(t, root, { env: secrets, args: ['--fail-on-warnings'] })
+    const run = await runProject(t, root, { env: secrets, args: ['--strict'] })
     const refused = testNamed(run, 'reads the page through raw access')
     assert.equal(refused.status, 'not_run')
-    assert.match(refused.failure?.message ?? '', /^Not run: this test asks for raw Playwright access, and this run fails on warnings, so it refuses the test before it starts\./)
+    assert.match(refused.failure?.message ?? '', /^Not run: this test asks for raw Playwright access, and this run is strict, so it refuses the test before it starts\./)
     assert.deepEqual(eventsOf(run.events, 'browser.started'), [], 'no browser started')
     assert.notEqual(run.exit.code, 0)
   })
@@ -210,7 +208,7 @@ test('holds the page', { raw: true }, async ({ page }) => {
       const folders = rawFolders().filter((folder) => !before.has(folder))
       // A run killed outright removes nothing; this test removes what it left.
       t.after(() => {
-        for (const folder of folders) rmSync(dirname(folder), { recursive: true, force: true })
+        for (const folder of folders) rmSync(folder, { recursive: true, force: true })
       })
       assert.equal(folders.length, 1, `one folder for the shared browser's socket: ${folders.join(', ')}`)
       const folder = folders[0] ?? ''
@@ -225,6 +223,54 @@ test('holds the page', { raw: true }, async ({ page }) => {
     const asked = performance.now()
     while (groupAlive(browser.pid) && performance.now() - asked < 15_000) await delay(100) // a process ends on its own time
     assert.equal(groupAlive(browser.pid), false, `${engine}: the raw browser ${browser.pid} was still there 15 s after the run was killed`)
+    // The folder its socket lay in stays, named after the killed run; the share of a later run removes it.
+    if (process.platform !== 'win32') {
+      const left = rawFolders().filter((folder) => !before.has(folder))
+      assert.equal(left.length, 1, 'the killed run left its socket folder')
+      assert.deepEqual(sweepSocketFolders(), [])
+      assert.deepEqual(rawFolders().filter((folder) => !before.has(folder)), [], 'a later sweep removed it')
+    }
+  })
+
+  test(`${engine}: a raw test with two apps gets a browser for each, and takes a window and a file picker itself`, { skip, timeout: 180_000 }, async (t) => {
+    const { root } = await project(t, engine, `import { expect, test } from '@rehearsal-labs/retest'
+
+test('two apps, each in a browser of its own', { apps: ['owner', 'member'], raw: true }, async ({ owner, member }) => {
+  await owner.goto('/')
+  await member.goto('/other')
+  const ownerPage = await owner.raw()
+  const memberPage = await member.raw()
+  expect(await ownerPage.evaluate(() => location.pathname)).toBe('/')
+  expect(await memberPage.evaluate(() => location.pathname)).toBe('/other')
+  expect(ownerPage.context().pages().length).toBe(1)
+  await expect(owner.getByRole('heading', { name: 'Shop' })).toBeVisible()
+  await expect(member.getByRole('heading', { name: 'Other' })).toBeVisible()
+})
+
+test('takes a window and a file picker itself', { apps: ['owner'], raw: true }, async ({ owner }) => {
+  await owner.goto('/')
+  const playwrightPage = await owner.raw()
+  const [popup] = await Promise.all([playwrightPage.waitForEvent('popup'), playwrightPage.click('#open')])
+  await popup.waitForLoadState()
+  expect(new URL(popup.url()).pathname).toBe('/other')
+  const [chooser] = await Promise.all([playwrightPage.waitForEvent('filechooser'), playwrightPage.click('#pick')])
+  await chooser.setFiles({ name: 'report.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') })
+  await expect(owner.getByTestId('picked')).toHaveText('report.txt')
+  expect(popup.isClosed()).toBe(false)
+})
+`, ['owner', 'member'])
+    const run = await runProject(t, root, { env: secrets })
+    for (const line of logLines(run.output).filter((each) => each.includes('[retest]'))) t.diagnostic(line)
+    const both = testNamed(run, 'two apps, each in a browser of its own')
+    assert.equal(both.status, 'passed', both.failure?.message)
+    assert.deepEqual(both.rawAccess, rawAccessStamp())
+    const own = testNamed(run, 'takes a window and a file picker itself')
+    assert.equal(own.status, 'passed', own.failure?.message)
+    // Two browsers for the test with two apps, one for the other: each launch is told once.
+    assert.equal(eventsOf(run.events, 'browser.started').length, 3)
+    assert.equal(logLines(run.output).filter((line) => line.includes("Retest shared the browser with the test's process for raw Playwright access.")).length, 3)
+    assert.ok(logLines(run.output).some((line) => line.includes("with no input of Retest's behind it; the test has raw Playwright access, so Retest kept it")), 'Retest kept the window the test opened')
+    assert.ok(logLines(run.output).some((line) => line.includes("The page opened a file picker nothing of Retest's waited for; the test has raw Playwright access, so Retest left it to the test.")), 'Retest left the picker to the test')
   })
 }
 

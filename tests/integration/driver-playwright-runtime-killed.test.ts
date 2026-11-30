@@ -103,21 +103,15 @@ for (const engine of engines) {
 }
 
 // Lane B10 (D118, D136): a raw test's browser is launched into a folder of Retest's own as every browser is, and the
-// socket it is shared through lies in one under /tmp. A run killed outright while the raw test holds its page leaves
-// both, and the next launch removes them.
+// socket it is shared through lies in one under /tmp (lane D9's `rr-<pid>-…`). A run killed outright while the raw test
+// holds its page leaves both, and the next launch removes them, whatever that launch is for.
 const rawFile = 'tests/raw.retest.ts'
 const rawWaiting = `import { test } from '@rehearsal-labs/retest'; test('holds the page', { raw: true }, async ({ page }) => { await page.goto('/'); const own = await page.raw(); await own.evaluate(() => document.title); await new Promise((resolve) => setTimeout(resolve, 30000)) })` // a raw test that waits, to be killed
 
-// The folders of Retest's own under /tmp that hold a shared browser's socket.
+// The folders of Retest's own under /tmp that hold a shared browser's socket, as raw.ts names them.
 function socketRoots(): string[] {
   if (process.platform === 'win32') return []
-  return readdirSync('/tmp').filter((name) => /^retest-browser-\d+-.{6}$/.test(name)).map((name) => join('/tmp', name)).filter((root) => {
-    try {
-      return readdirSync(root).some((name) => name.startsWith('rr-'))
-    } catch {
-      return false // another run's folder, gone or not this user's
-    }
-  })
+  return readdirSync('/tmp').filter((name) => /^rr-\d+-.{6}$/.test(name)).map((name) => join('/tmp', name))
 }
 
 for (const engine of engines) {
