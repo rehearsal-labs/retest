@@ -209,7 +209,7 @@ type InFlight = {
   /** Takes the answer to a look the parent sent for its own check, which never goes to the test process. */
   respond: ((result: CommandResult) => void) | undefined
   /** What the page's guard on input did for the command, as its driver tells it with the answer, for the step's record. */
-  guard?: InputGuardFacts
+  guard: InputGuardFacts | undefined
 }
 
 // What a test file can do about a file picker nobody waited for, which the picker's failure ends with.
@@ -546,6 +546,7 @@ export class RunningTest {
       answered: false,
       reported: false,
       respond,
+      guard: undefined,
     }
     this.#inFlight.set(message.id, entry)
     void this.#execute(entry, timeoutMs).finally(() => entry.done.resolve())
