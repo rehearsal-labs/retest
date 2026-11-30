@@ -51,7 +51,7 @@ describe("selectOption under Retest's Playwright compatibility", () => {
       answers.push(await callLoosely(priority, 'selectOption', [{ value: 'high', label: 'High' }]))
     })
     assert.equal(verdict.status, 'passed', verdict.failure?.message)
-    const choices = (choices: unknown[], multiple?: true) => ({ kind: 'select', locator: { by: 'label', text: 'Priority' }, choices, ...(multiple === undefined ? {} : { multiple }), method: 'selectOption' })
+    const choices = (choices: unknown[], multiple?: true) => ({ kind: 'select', locator: { by: 'label', text: 'Priority', exact: false }, choices, ...(multiple === undefined ? {} : { multiple }), method: 'selectOption' })
     assert.deepEqual(commands, [choices([{ text: 'High' }]), choices([{ label: 'High' }, { text: 'low' }], true), choices([{ index: 2 }]), choices([{ label: 'High', value: 'high' }])])
     assert.deepEqual(answers, [['high'], ['high'], ['high'], ['high']])
   })

@@ -34,7 +34,7 @@ const sent = "Retest began to click getByTestId('save-task'), but the page did n
 describe("a driver's timeout answer", () => {
   test('with input sent, the step is an unknown outcome and the test an error, its words and facts kept', async () => {
     const scripted = await scriptedTest({ wrap: timingOut(true, sent) })
-    scripted.process.deliver({ type: 'command', ...scripted.process.scope, id: 1, app: scriptedApp, command: { kind: 'click', locator: { by: 'testId', value: 'save-task' }, modifiers: ['Shift'] }, timeoutMs: 1500 })
+    scripted.process.deliver({ type: 'command', ...scripted.process.scope, id: 1, app: scriptedApp, command: { kind: 'click', locator: { by: 'testId', value: 'save-task' } }, timeoutMs: 1500 })
     const answer = await scripted.process.answer(1)
     assert.ok(!answer.ok)
     assert.deepEqual(answer.failure, { class: 'outcome_unknown', message: sent, details: { inputSent: true } })
