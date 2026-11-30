@@ -6,16 +6,16 @@ import { playwrightGlobSource, playwrightPatternProblem, playwrightRouteMatches,
 
 // Which addresses a route's pattern matches on the Playwright driver (C-041), held to Playwright's own `urlMatches` of
 // the release package.json pins, case by case: a glob of Playwright's syntax, one read against a base address, a regular
-// expression and a URL pattern. Playwright keeps `urlMatches` in its bundle's utilities, which its package exports as
-// `playwright-core/lib/coreBundle`; it is read here as a value of unknown shape and checked before use.
+// expression and a URL pattern. Playwright keeps `urlMatches` among its bundle's isomorphic helpers (`iso`), which its
+// package exports as `playwright-core/lib/coreBundle`; it is read here as a value of unknown shape and checked before use.
 
 type UrlMatches = (baseUrl: string | undefined, url: string, match: string | RegExp | URLPattern) => boolean
 
 function playwrightUrlMatches(): UrlMatches {
   const required: unknown = createRequire(import.meta.url)('playwright-core/lib/coreBundle')
-  const utilities = typeof required === 'object' && required !== null && 'utils' in required ? required.utils : undefined
-  const found = typeof utilities === 'object' && utilities !== null && 'urlMatches' in utilities ? utilities.urlMatches : undefined
-  if (typeof found !== 'function') throw new Error("Playwright's bundle has no urlMatches among its utilities")
+  const helpers = typeof required === 'object' && required !== null && 'iso' in required ? required.iso : undefined
+  const found = typeof helpers === 'object' && helpers !== null && 'urlMatches' in helpers ? helpers.urlMatches : undefined
+  if (typeof found !== 'function') throw new Error("Playwright's bundle has no urlMatches among its isomorphic helpers")
   return (baseUrl, url, match) => {
     const matched: unknown = Reflect.apply(found, undefined, [baseUrl, url, match])
     assert.equal(typeof matched, 'boolean')

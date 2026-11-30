@@ -1,4 +1,5 @@
 import type { AppPage } from '../../src/api/app-page.ts'
+import type { CommandResult } from '../../src/protocol/commands.ts'
 import type { ChildMessage } from '../../src/protocol/messages.ts'
 import type { InProcessRun } from '../support/api/in-process-run.ts'
 import assert from 'node:assert/strict'
@@ -35,11 +36,15 @@ describe('page.waitForEvent()', () => {
   check("a dialog's wait is armed before the click, holds no app, and its answer waits for the click to end", async () => {
     const released = Promise.withResolvers<void>()
     const order: string[] = []
-    const harness = inProcessRun(file, async (command, app) => {
+    const harness = inProcessRun(file, async (command, app): Promise<CommandResult> => {
       order.push(command.kind)
-      if (command.kind !== 'click') return page(command, app)
-      await released.promise
-      return { ok: true, kind: 'click' }
+      if (command.kind === 'click') {
+        await released.promise
+        return { ok: true, kind: 'click' }
+      }
+      const answered = await page(command, app)
+      assert.ok(answered !== undefined)
+      return answered
     })
     const stop = asParent(harness, (message) => {
       if (message.type !== 'dialog') return
