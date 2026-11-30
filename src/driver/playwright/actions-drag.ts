@@ -11,8 +11,11 @@ import type { PageSession } from './session.ts'
 import { defaultDragSteps, dragProblem } from '../../protocol/drag.ts'
 import { describeLocator } from '../../protocol/locator.ts'
 import { awaitReady, coveringOf, deliver, endWatch, nextPause, startWatch, thrownFailure } from './actions.ts'
+import { lastFailedCheck, notReady } from './actions-failures.ts'
 import { DeadlineReached } from './call.ts'
+import { isTimeout } from './errors.ts'
 import { readLook } from './finders.ts'
+import { callLog } from './input-state.ts'
 import { locate } from './locators.ts'
 
 // Drag and drop on Chromium, Firefox and WebKit (C-027), as Retest's own steps with Playwright's mouse (decision D110):
@@ -58,9 +61,25 @@ export async function dragTo(session: PageSession, command: Extract<BrowserComma
   // The guard hears a dragstart before the page's own listeners; the watch only after them, where the guard is not in place.
   const through: DragThrough = (sent.ok ? (sent.guard?.dragStarted ?? heard.dragStarted) : heard.dragStarted) ? 'drag-events' : 'mouse'
   if (sent.ok) return { ok: true, kind: 'dragTo', through, page: ends.page }
-  if ('failure' in sent) return { ok: false, failure: await dropStopped(sent.failure, { action, target, to }) }
-  const cancelled = call.inputSent && session.lost() === undefined ? await letGo(session, call, through) : false
+  if ('failure' in sent) {
+    const failure = await dropStopped(sent.failure, { action, target, to })
+    // An HTML drag no drag event carried to the target is still held by the browser, so it is cancelled, as a drag whose
+    // time ran out is, and the page takes input again.
+    if (failure.details?.['check'] === 'drop' && session.lost() === undefined) await letGo(session, call, 'drag-events')
+    return { ok: false, failure }
+  }
   const error = sent.error
+  // Playwright's wait for the source found it failing a check until the time ran out: no press went, so nothing is let
+  // go, and the failure names the check, as one before any input does. The hover's own move counts in its call log as
+  // begun, but it pressed nothing.
+  if (!progress.pressing && isTimeout(error) && session.lost() === undefined) {
+    const failed = lastFailedCheck(callLog(error))
+    if (failed !== undefined) {
+      const covering = failed === 'hit-target' ? await coveringOf(from.locator) : null
+      return { ok: false, failure: notReady(action, failed, covering, call.deadline.budgetMs, { role: 'source', named: source }) }
+    }
+  }
+  const cancelled = call.inputSent && session.lost() === undefined ? await letGo(session, call, through) : false
   const after = progress.pressing && call.inputSent ? await afterPress(session, { action, target, cancelled, through, to }) : undefined
   if (after !== undefined) return { ok: false, failure: after }
   const failure = await thrownFailure(session, call, error, action, from.locator, { role: 'source', named: source })
