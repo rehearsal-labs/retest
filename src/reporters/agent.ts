@@ -45,7 +45,7 @@ import {
   type FailedHostCheck,
 } from './host-checks.ts'
 import { RunRecord } from './run-record.ts'
-import { acrossTargets, runTargets, targetSummaries, variantLabel, type RunTargets } from './targets.ts'
+import { acrossTargets, describeNotEnforced, runTargets, targetSummaries, unenforcedTargets, variantLabel, type RunTargets } from './targets.ts'
 
 export type AgentReporterOptions = { stdout: Writer; runFolder: string }
 
@@ -75,13 +75,18 @@ function renderAgentReport(result: RunResult, record: RunRecord, runFolder: stri
   const cards = failureCards(result, { record, runFolder, targets })
   const narrowed = result.narrowed === undefined ? [] : [`warning: ${describeNarrowed(result.narrowed)}`]
   const baselines = result.baselinesWritten === undefined ? [] : [`baselines: ${describeBaselinesWritten(result.baselinesWritten)}`]
-  const lines = [firstLine(result, targets), ...warnedLine(result), ...narrowed, ...baselines, ...runFailureLines(result), ...diagnosticsLines(result, runFolder), ...evidenceLines(result)]
+  const lines = [firstLine(result, targets), ...warnedLine(result), ...narrowed, ...notEnforcedLines(result), ...baselines, ...runFailureLines(result), ...diagnosticsLines(result, runFolder), ...evidenceLines(result)]
   for (const card of cards) lines.push(...cardLines(card))
   for (const test of result.files.flatMap((file) => file.tests)) if (test.status === 'passed') lines.push(...warningLines(test))
   for (const test of testsNotRun(result)) lines.push(...notRunLines(test, notRunReason(result, test), targets))
   const first = cards.find((card) => card.test !== undefined)?.test
   lines.push(`next: ${formatInspectCommand({ runFolder, testId: first?.testId, targets: first?.targets, json: true })}`)
   return `${lines.join('\n')}\n`
+}
+
+// One line for each part of R7 and R8 a target's driver does not enforce, each target's parts once.
+function notEnforcedLines(result: RunResult): string[] {
+  return unenforcedTargets(result).flatMap(({ target, parts }) => parts.map((part) => `not enforced ${target} ${describeNotEnforced(part)}`))
 }
 
 function evidenceLines(result: RunResult): string[] {
