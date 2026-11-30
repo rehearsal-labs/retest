@@ -511,6 +511,24 @@ export const suiteDifferences: readonly SuiteDifference[] = [
     documented: { item: 12, title: 'Role and label lookups stop at shadow roots.' },
     observed: treeLookups('WebKit'),
   },
+  {
+    engine: 'firefox',
+    driver: 'playwright',
+    suite: 'browser-context',
+    case: ['a place and the permission to read it reach the page (C-082)'],
+    reason: "Playwright's Firefox gives the page the place without asking, and its Permissions API still answers prompt for it.",
+    documented: { item: 17, title: 'A granted place still reads as `prompt`.' },
+    observed: { place: '52.52,13.4', permission: 'prompt' },
+  },
+  {
+    engine: 'firefox',
+    driver: 'playwright',
+    suite: 'browser-context',
+    case: ["one of Playwright's phones by name lays the page out at its screen (C-076)"],
+    reason: "Playwright does not lay a page out as a phone's on Firefox, so the driver refuses a phone by name rather than open a page that only looks like one.",
+    documented: { item: 5, title: 'No phone or touch screen.' },
+    observed: { refused: 'The Playwright driver cannot lay a page out as a phone does on Firefox, which Playwright does not support there. Give this Firefox target a screen with isMobile false, or run it on Chromium or WebKit.' },
+  },
 ]
 
 /** The conformance cases an engine ends otherwise. */
