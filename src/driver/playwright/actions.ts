@@ -82,7 +82,17 @@ const unfitSchema = s.object({
 })
 const fitFillSchema = s.union([s.object({ status: s.literal('ok') }), unfitSchema])
 
-const selectTextSchema = s.object({ selected: s.boolean() })
+const selectTextSchema = s.object({ selected: s.boolean(), focus: s.optional(s.nullable(s.string())) })
+
+// The failure of a fill whose field no longer held the keyboard focus when its text was to go: nothing was typed.
+function focusLost(action: string, focus: string | null): Failure {
+  const moved = focus === null ? 'the field lost the keyboard focus' : `the keyboard focus moved to another element, ${focus},`
+  return {
+    class: 'not_actionable',
+    message: `Could not ${action}: ${moved} before Retest typed. Retest typed nothing.`,
+    details: { check: 'focused', focus },
+  }
+}
 
 /**
  * `fill` of plain text: the field's text replaced with the value, put in at once by the browser's own input, as
@@ -101,10 +111,11 @@ export async function fill(session: PageSession, command: ResolvedFill, call: Ca
   if (fit.status === 'unsupported') return { ok: false, failure: unfit(action, 'fill', fit) }
   const ready = await awaitReady(session, found.locator, action, { enabled: true, editable: true, hit: true, focus: true }, call)
   if (!ready.ok) return ready
-  // A field the page took the focus from as it took it is left as it is: the guard stops the text that would land on
-  // the element that holds the focus now.
+  // The field is selected whole just before the text goes. A field that gave the keyboard focus up once Retest focused
+  // it, as one that blurs itself or moves the focus elsewhere does, fails its focus check here, and nothing is typed.
   const selected = await readAnswered(found.locator, { read: 'select-text' }, selectTextSchema, call)
   if (selected === undefined) return { ok: false, failure: notReady(action, 'attached', null, call.deadline.budgetMs) }
+  if (!selected.selected) return { ok: false, failure: focusLost(action, selected.focus ?? null) }
   const keyboard = session.page.keyboard
   const target: GuardTarget = { recipe: command.locator, locator: found.locator, action: 'fill' }
   const sent = await deliver(session, call, target, undefined, () => call.within(command.value === '' ? keyboard.press('Delete') : keyboard.insertText(command.value)))

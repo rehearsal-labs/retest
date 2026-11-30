@@ -323,7 +323,12 @@ const engineSource = String.raw`(() => {
   // whole text selected, so the text that follows replaces it, whatever the page did to the caret as it took the focus.
   // A field the focus left is left as it is.
   const selectText = (element) => {
-    if (!keepsFocus(element)) return { selected: false }
+    if (!keepsFocus(element)) {
+      const active = focusedElement()
+      // The element that holds the focus now, or none to name: no element, the body, or the field itself in a document
+      // that lost it.
+      return { selected: false, focus: active === null || active === element || active === document.body ? null : describe(active) }
+    }
     if (named(element, 'input') || named(element, 'textarea')) element.select()
     else {
       const range = document.createRange()

@@ -346,6 +346,14 @@ test('fill stops the typing when the focus moves after Retest focused the field,
     await t.test(value === '' ? 'the empty value' : value, async (each) => {
       const failure = failureOf(await fill(page, 'field', value))
       assert.equal(failure.class, 'not_actionable')
+      if (drivenByPlaywright()) {
+        // On the Playwright driver the field is found without the focus just before the text would go, so nothing is
+        // typed and no event is stopped: the failure names where the focus went.
+        assert.equal(failure.message, `Could not fill getByTestId('field'): the keyboard focus moved to another element, <input data-testid="other">, before Retest typed. Retest typed nothing.`)
+        assert.deepEqual(failure.details, { check: 'focused', focus: '<input data-testid="other">' })
+        assert.equal((await observe(page, 'values')).text, 'Old|Other')
+        return
+      }
       assert.equal(
         failure.message,
         `Could not fill getByTestId('field'): the keyboard focus moved to another element, <input data-testid="other">, before Retest typed. Retest stopped the typing before the page received it.`,

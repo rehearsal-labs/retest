@@ -577,9 +577,8 @@ function judgeText(seen: Extract<Verdict, { status: 'seen' }>, arming: Judging, 
       },
     }
   }
-  // Playwright's own fill sets a date, time, range or colour field by script, R7's named exception, which sends the
-  // guard no input at all. With nothing stopped here or anywhere else, no text went anywhere else either.
-  if (!arming.focus && seen.stopped === 0) return { kind: 'reached' }
+  // Text no listener of the element's document heard, and no other document stopped, reached nothing the guard can
+  // name: no element had the focus, or a document with no guard took it. Neither is done (R4).
   return {
     kind: 'failed',
     failure: {

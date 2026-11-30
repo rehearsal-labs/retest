@@ -135,8 +135,18 @@ describe('typing', () => {
     assert.equal(judged.kind === 'failed' && judged.failure.class, 'outcome_unknown')
   })
 
-  test("Playwright's own fill of a field it sets by script sends no input, and with nothing stopped anywhere it is done", () => {
-    assert.deepEqual(judge(seen(), arming('fill'), undefined), { kind: 'reached' })
+  test('text that reached no element and that nothing stopped leaves the outcome unknown, never done (R4)', () => {
+    const judged = judge(seen({ focus: '<body>' }), arming('fill'), undefined)
+    assert.deepEqual(judged, {
+      kind: 'failed',
+      failure: {
+        class: 'outcome_unknown',
+        message: "Retest typed into getByTestId('field'), but the text never reached the element's document, and the keyboard focus is on <body>. Retest cannot tell what received the text.",
+        details: { focus: '<body>' },
+      },
+    })
+    const typed = judge(seen({ focus: '<button>' }), arming('type'), undefined)
+    assert.equal(typed.kind === 'failed' && typed.failure.class, 'outcome_unknown')
   })
 
   test('that a document which replaced the armed one stopped fails, naming where the page went', () => {

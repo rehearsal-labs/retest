@@ -68,15 +68,6 @@ export const suiteDifferences: readonly SuiteDifference[] = [
   },
   {
     engine: 'firefox',
-    driver: 'playwright',
-    suite: 'browser-actions',
-    case: ['fill stops the typing when the focus moves after Retest focused the field, and names where it went', 'Release checklist'],
-    reason: "Playwright's Firefox puts the text in as a composition, so the guard on input stops it at the composition's end rather than at the beforeinput of text Chrome inserts.",
-    documented: { item: 17, title: 'On the Playwright driver, a stopped fill names `compositionend`.' },
-    observed: { check: 'focused', focus: '<input data-testid="other">', event: 'compositionend' },
-  },
-  {
-    engine: 'firefox',
     suite: 'browser-actions',
     case: ['a character is typed with the key a person presses for it, and Shift for an uppercase letter or a shifted symbol', 'the page hears each key and its modifiers'],
     reason: 'WebDriver BiDi sets Shift only by pressing its key, so the page also hears Shift go down before an uppercase letter or a shifted symbol.',
