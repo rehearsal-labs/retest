@@ -313,7 +313,8 @@ navigator.serviceWorker.register('/worker.js').then(() => navigator.serviceWorke
   const lines = (observations: readonly Observation[]): string[] => observations.flatMap((observation) => (observation.kind === 'console' && observation.text.startsWith('worker line') ? [observation.text] : []))
   await opener.until((heard) => lines(heard).length > 0, "the page's records hold the worker's line")
   await delay(500) // a second copy of the line would come in this time, from the popup's records or the page's
-  t.diagnostic(`the page's records: ${JSON.stringify(lines(opener.observations))}; the popup's: ${JSON.stringify(lines(popup.observations))}`)
+  const shown = (observations: readonly Observation[]): string => JSON.stringify(observations.filter((observation) => observation.kind === 'console' && observation.text.startsWith('worker line')))
+  t.diagnostic(`the page's records: ${shown(opener.observations)}; the popup's: ${shown(popup.observations)}`)
   assert.deepEqual(lines(opener.observations), [...new Set(lines(opener.observations))], "the page's records hold each of the worker's lines once")
   assert.deepEqual(lines(popup.observations), [], "the popup's records do not hold them again")
   await waited.popup.page.dispose(closeMs)
