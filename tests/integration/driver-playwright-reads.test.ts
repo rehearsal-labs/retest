@@ -376,8 +376,11 @@ for (const engine of engines) {
     assert.deepEqual(checked.map((event) => [event.matcher, event.actual?.text]), [['toHaveValue', 'withheld: the value of a password field (R1)'], ['toHaveValue', '{{card}}']])
     const failedCheck = eventsOf(finished.events, 'assertion.failed').find((event) => event.testId === testIdOf(finished, names.secretCheck))
     assert.equal(failedCheck?.actual?.text, 'withheld: the value of a field Retest typed a secret into (R1)')
-    const cardLooks = eventsOf(finished.events, 'observation').filter((event) => event.testId === testIdOf(finished, names.secretCheck) && event.observed.valueWithheld !== undefined)
-    assert.ok(cardLooks.length > 0 && cardLooks.every((look) => look.observed.value === null && look.observed.valueWithheld === 'secret'), 'each look at the turned card withheld its value')
+    const withheldLooks = eventsOf(finished.events, 'observation').filter((event) => event.testId === testIdOf(finished, names.secretCheck) && event.observed.valueWithheld !== undefined)
+    for (const [why, field] of [['secret', 'the turned card'], ['password', 'the empty password field']] as const) {
+      const looks = withheldLooks.filter((look) => look.observed.valueWithheld === why)
+      assert.ok(looks.length > 0 && looks.every((look) => look.observed.value === null), `each look at ${field} withheld its value`)
+    }
     const written = JSON.stringify(finished.events)
     for (const value of [cardSecret, [...cardSecret].reverse().join(''), querySecret]) {
       assert.equal(textHolds(written, value), false, `no event holds ${value}`)
