@@ -29,6 +29,8 @@ test('chooses, ticks and scrolls', async ({ page }) => {
   // Playwright's forms of selectOption, which resolves with the values chosen (C-020).
   const chosenValues: string[] = await country.selectOption({ label: 'Canada' })
   await country.selectOption('ca')
+  await page.getByLabel('Remember me').setChecked(true)
+  await page.getByLabel('Remember me').setChecked(false, { position: { x: 1, y: 1 } })
   await country.selectOption({ value: 'ca', index: 1 })
   await page.getByTestId('colours').selectOption([{ index: 0 }, 'Red'])
   await expect(country).toBeVisible()
@@ -64,4 +66,5 @@ test('refuses what the actions do not take', async ({ page }) => {
   await page.keyboard.scroll({ y: 600 }) // type-error TS2339 Property 'scroll' does not exist on type 'Keyboard'.
   await country.selectOption({ index: '1' }) // type-error TS2345 Argument of type '{ index: string; }' is not assignable to parameter of type
   await country.selectOption(1) // type-error TS2345 Argument of type 'number' is not assignable to parameter of type
+  await page.getByLabel('Remember me').setChecked('yes') // type-error TS2345 Argument of type 'string' is not assignable to parameter of type 'boolean'.
 })
