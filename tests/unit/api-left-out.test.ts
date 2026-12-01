@@ -79,12 +79,14 @@ describe('a member Retest leaves out', () => {
       assert.equal(verdict.failure?.class, 'unsupported')
       assert.equal(
         verdict.failure?.message,
-        'page.close({ runBeforeUnload }) is not in Retest. Leave the option out. Raw Playwright access has page.close({ runBeforeUnload }): give the test { raw: true } and call page.raw().',
+        'page.close({ runBeforeUnload }) is not in Retest. Retest\'s close() runs the page\'s beforeunload handlers first, as a person closing it would. Leave the option out. Raw Playwright access has page.close({ runBeforeUnload }): give the test { raw: true } and call page.raw().',
       )
       assert.deepEqual(verdict.failure?.details, { member: 'page.close({ runBeforeUnload })' })
       assert.deepEqual(commands, [])
     }
-    assert.deepEqual(leftOutOptions.map(leftOutOptionMessage), ['page.close({ runBeforeUnload }) is not in Retest. Leave the option out. Raw Playwright access has page.close({ runBeforeUnload }): give the test { raw: true } and call page.raw().'])
+    const close = leftOutOptions.find((entry) => entry.member === 'page.close')
+    assert.ok(close !== undefined)
+    assert.equal(leftOutOptionMessage(close), "page.close({ runBeforeUnload }) is not in Retest. Retest's close() runs the page's beforeunload handlers first, as a person closing it would. Leave the option out. Raw Playwright access has page.close({ runBeforeUnload }): give the test { raw: true } and call page.raw().")
   })
 
   test('reads as Playwright names it, says why where that helps, and what to use instead', () => {

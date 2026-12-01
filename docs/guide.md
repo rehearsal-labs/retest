@@ -1728,7 +1728,7 @@ Playwright's members that Retest leaves out of its own objects fail `unsupported
 
 `test.beforeAll()`, `afterAll()`, `extend()`, `use()`, `fixme()`, `fail()`, `slow()`, `info()`, `test.describe.configure()` and `test.step.skip()` fail the same way and say what to write instead. Raw access gives Playwright's page, not its test runner, so their refusals do not mention it.
 
-These options and forms fail the same way, with any value: `page.close({ runBeforeUnload })`; `dragTo()`'s `sourcePosition`, `targetPosition` and `trial`, since Retest presses at the element's centre and drops at the target's centre; `page.frame(name)` and `page.frame({ name, url })`, where Retest opens a frame by its element's locator; and `goto()` to an address that is neither http nor https. Raw access has each. `test.step(name, body, { timeout })` and `{ box }` fail the same way and say to leave the option out.
+These options and forms fail the same way, with any value: `page.close({ runBeforeUnload })`, since Retest's `close()` runs the page's `beforeunload` handlers first; `dragTo()`'s `sourcePosition`, `targetPosition` and `trial`, since Retest presses at the element's centre and drops at the target's centre; `page.frame(name)` and `page.frame({ name, url })`, where Retest opens a frame by its element's locator; and `goto()` to an address that is neither http nor https. Raw access has each. `test.step(name, body, { timeout })` and `{ box }` fail the same way and say to leave the option out.
 
 A browser target's config refuses `bypassCSP`, `javaScriptEnabled`, `contrast`, `slowMo`, `downloadsPath`, `args`, `ignoreDefaultArgs` and `firefoxUserPrefs` by name. The last three can turn off the sandbox or the popup blocker, or open a debugging port.
 

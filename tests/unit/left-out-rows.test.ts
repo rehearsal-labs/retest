@@ -70,7 +70,7 @@ describe('the rows that stay out of 0.6.0', () => {
 
   test('C-034: page.close({ runBeforeUnload }) is refused by name, and closes nothing', async () => {
     const { failure, sent } = await refusedIn((handle) => call(handle, 'close', [{ runBeforeUnload: true }]))
-    assert.equal(failure?.message, `page.close({ runBeforeUnload }) is not in Retest. Leave the option out. ${raw('page.close({ runBeforeUnload })')}`)
+    assert.equal(failure?.message, `page.close({ runBeforeUnload }) is not in Retest. Retest's close() runs the page's beforeunload handlers first, as a person closing it would. Leave the option out. ${raw('page.close({ runBeforeUnload })')}`)
     assert.equal(sent, 0)
   })
 

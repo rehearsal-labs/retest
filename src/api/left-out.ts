@@ -169,7 +169,7 @@ const frameByElement = "Open the frame by its element, as in page.frame(page.loc
  * options, which belong to Playwright's test runner, say nothing of it.
  */
 export const leftOutOptions: readonly LeftOutOption[] = [
-  { member: 'page.close', option: 'runBeforeUnload', instead: 'Leave the option out.', raw: true },
+  { member: 'page.close', option: 'runBeforeUnload', instead: "Retest's close() runs the page's beforeunload handlers first, as a person closing it would. Leave the option out.", raw: true },
   { member: 'locator.dragTo', option: 'sourcePosition', instead: fromCentre, raw: true },
   { member: 'locator.dragTo', option: 'targetPosition', instead: fromCentre, raw: true },
   { member: 'locator.dragTo', option: 'trial', instead: 'Check the element with expect() instead.', raw: true },
