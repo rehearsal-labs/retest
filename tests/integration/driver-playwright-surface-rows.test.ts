@@ -110,8 +110,8 @@ test('C-015: a fill arrives as one input with the whole text and no key, capital
   assert.equal((await observe(page, 'heard')).text, 'input:Ada Lovelace & Co. #1!', 'one input with the whole text, and no key event')
 })
 
-// C-037: setInputFiles reaches an input inside a frame, and the frame's page hears its change with the file. (An
-// element's picture inside a frame is still refused by name: the lane's report names that half.)
+// C-037: setInputFiles reaches an input inside a frame, and the frame's page hears its change with the file. The picture
+// half, an element's picture inside a frame, is driver-playwright-pictures-frames.
 test('C-037: setInputFiles gives an input inside a frame its file, and the frame hears the change', { skip }, async (t) => {
   const path = join(await scratchFolder(t), 'report.txt')
   writeFileSync(path, 'twelve bytes')
