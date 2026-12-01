@@ -7,6 +7,7 @@ import {
   observedRecord,
   observedRecordSchema,
   observedTextLimit,
+  textAsWritten,
   valueWithheldFromRecord,
   withValueWithheld,
 } from '../../src/protocol/observation-record.ts'
@@ -97,6 +98,28 @@ describe('observedRecord', () => {
     assert.equal(withValueWithheld(plain), plain)
     const placeholder = { ...observationOf([{ text: '', visible: true }], '{{card}}'), valueWithheld: 'secret' as const }
     assert.equal(withValueWithheld(placeholder), placeholder)
+  })
+
+  test('R1 (D143): the text of a field a secret was typed into is written [withheld], in the record and on the way out', () => {
+    const typed = 'note-canary-qwer'
+    const look = {
+      ...observationOf([{ text: `Key ${typed.toUpperCase()} Saved`, visible: true }]),
+      textWithheld: { text: 'Key [withheld] Saved', items: ['Key [withheld] Saved'] },
+    }
+    const written = textAsWritten(look)
+    assert.deepEqual([written.text, written.items, 'textWithheld' in written], ['Key [withheld] Saved', [{ text: 'Key [withheld] Saved', visible: true }], false])
+    const record = observedRecord(look)
+    assert.deepEqual([record.text?.text, record.items.map((item) => item.text.text), record.textWithheld], ['Key [withheld] Saved', ['Key [withheld] Saved'], true])
+    assert.deepEqual(parse(observedRecordSchema, JSON.parse(JSON.stringify(record))), { ok: true, value: record })
+    assert.equal(withValueWithheld(look).text, 'Key [withheld] Saved')
+    for (const form of [typed, typed.toUpperCase()]) assert.equal(JSON.stringify([record, withValueWithheld(look)]).includes(form), false, form)
+    const plain = observationOf([{ text: 'Saved', visible: true }])
+    assert.equal(textAsWritten(plain), plain)
+  })
+
+  test('R1 (D143): a look that withheld a fact records none of the facts a read gives, only why', () => {
+    const look = { ...observationOf([{ text: '', visible: true }], 'x'), facts: { attribute: '4242 4242', withheld: 'secret' as const } }
+    assert.deepEqual(observedRecord(look).read, { withheld: 'secret' })
   })
 
   test('the schema refuses a record that is not what a look saw', () => {

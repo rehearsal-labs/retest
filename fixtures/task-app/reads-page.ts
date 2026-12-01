@@ -118,6 +118,92 @@ const passwordPage = `<!doctype html>
   </script>
 </body></html>`
 
+// Fields that remake what is typed into them once it is done, as checkout and sign-in pages do: the card number in
+// groups of four, kept in its value attribute as React keeps it and in a data- mirror; a code upper-cased; an editable
+// note upper-cased; and a textarea whose text holds its value upper-cased, as React keeps a textarea's text.
+const typedPage = `<!doctype html>
+<html><head><meta charset="utf-8"><title>Typed</title></head>
+<body>
+  <div data-testid="box">
+    <label>Card <input data-testid="card" name="card"></label>
+    <label>Code <input data-testid="code" name="code"></label>
+    <div data-testid="note" contenteditable="true"></div>
+    <label>Key <textarea data-testid="key"></textarea></label>
+    <p data-testid="saved">Saved</p>
+  </div>
+  <label>Other <input data-testid="other"></label>
+  <script>
+    const byTestId = (id) => document.querySelector('[data-testid="' + id + '"]')
+    const card = byTestId('card')
+    card.addEventListener('change', () => {
+      card.value = card.value.replace(/(\\d{4})(?=\\d)/g, '$1 ')
+      card.setAttribute('value', card.value)
+      card.setAttribute('data-value', card.value)
+    })
+    const code = byTestId('code')
+    code.addEventListener('change', () => { code.value = code.value.toUpperCase() })
+    const note = byTestId('note')
+    note.addEventListener('blur', () => { note.textContent = note.textContent.toUpperCase() })
+    const key = byTestId('key')
+    key.addEventListener('change', () => { key.textContent = key.value.toUpperCase() })
+  </script>
+</body></html>`
+
+// A password field the page filled, which its "show" button swaps for a new text field, as Vue's v-if, Svelte's {#if}
+// and Angular's @if do: the new field has the old one's id, name and label.
+const swapPage = `<!doctype html>
+<html><head><meta charset="utf-8"><title>Swap</title></head>
+<body>
+  <div><label for="secret">Secret</label><input id="secret" name="secret" type="password" value="${PASSWORD_CANARY}"></div>
+  <button data-testid="show">Show secret</button>
+  <p data-testid="status">Hidden</p>
+  <script>
+    document.querySelector('[data-testid="show"]').addEventListener('click', () => {
+      const old = document.getElementById('secret')
+      const next = document.createElement('input')
+      next.id = 'secret'
+      next.name = 'secret'
+      next.type = 'text'
+      next.value = old.value
+      old.replaceWith(next)
+      document.querySelector('[data-testid="status"]').textContent = 'Shown'
+    })
+  </script>
+</body></html>`
+
+// A frame of the page's own origin with a password field the page filled, and a "show" button in the top page that
+// turns it to text.
+const framedPage = `<!doctype html>
+<html><head><meta charset="utf-8"><title>Framed</title></head>
+<body>
+  <iframe data-testid="widget" src="/reads/frame-inner"></iframe>
+  <button data-testid="show">Show</button>
+  <p data-testid="status">Hidden</p>
+  <script>
+    document.querySelector('[data-testid="show"]').addEventListener('click', () => {
+      document.querySelector('iframe').contentDocument.querySelector('[data-testid="inner"]').type = 'text'
+      document.querySelector('[data-testid="status"]').textContent = 'Shown'
+    })
+  </script>
+</body></html>`
+
+const frameInnerPage = `<!doctype html><html><head><meta charset="utf-8"><title>Inner</title></head><body><label>Inner <input type="password" data-testid="inner" value="${PASSWORD_CANARY}"></label></body></html>`
+
+// How long the later page waits before it changes its address, after its button is clicked.
+const LATER_ADDRESS_MS = 1500
+
+// A page whose button changes its address a while later, with no navigation, as a page that saves and then moves does.
+const laterPage = `<!doctype html>
+<html><head><meta charset="utf-8"><title>Later</title></head>
+<body>
+  <button data-testid="later">Save</button>
+  <script>
+    document.querySelector('[data-testid="later"]').addEventListener('click', () => {
+      setTimeout(() => history.pushState({}, '', '/reads/later?done=1'), ${LATER_ADDRESS_MS})
+    })
+  </script>
+</body></html>`
+
 const missingPage = `<!doctype html><html><head><meta charset="utf-8"><title>Not found</title></head><body><p data-testid="missing">Not here</p></body></html>`
 
 /** The routes of the reads pages. */
@@ -129,6 +215,11 @@ export function readsRoutes(): Route[] {
     ['GET /reads/secrets', (_request, response) => respondWith(response, 200, HTML_TYPE, secretsPage)],
     ['GET /reads/missing', (_request, response) => respondWith(response, 404, HTML_TYPE, missingPage)],
     ['GET /reads/password', (_request, response) => respondWith(response, 200, HTML_TYPE, passwordPage)],
+    ['GET /reads/typed', (_request, response) => respondWith(response, 200, HTML_TYPE, typedPage)],
+    ['GET /reads/swap', (_request, response) => respondWith(response, 200, HTML_TYPE, swapPage)],
+    ['GET /reads/framed', (_request, response) => respondWith(response, 200, HTML_TYPE, framedPage)],
+    ['GET /reads/frame-inner', (_request, response) => respondWith(response, 200, HTML_TYPE, frameInnerPage)],
+    ['GET /reads/later', (_request, response) => respondWith(response, 200, HTML_TYPE, laterPage)],
     [
       'GET /reads/referer',
       (request, response) => {
