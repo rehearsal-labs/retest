@@ -46,12 +46,9 @@ type LoadedWebSettings = {
   readonly context?: LoadedContextSettings
 }
 
-/**
- * A target the Chromium driver runs. `executablePath` is absolute. `headlessShell` is there only when the config says it;
- * `runsHeadlessShell` in src/runner/target-executable.ts reads what a run then starts.
- */
+/** A Chromium, Chrome or Edge target. `executablePath` is absolute. */
 export type LoadedChromiumTarget = LoadedWebSettings &
-  ({ readonly browser: 'chromium'; readonly executablePath?: string; readonly headlessShell?: boolean } | { readonly browser: 'chrome' | 'edge'; readonly channel: Channel })
+  ({ readonly browser: 'chromium'; readonly executablePath?: string } | { readonly browser: 'chrome' | 'edge'; readonly channel: Channel })
 
 /** A Firefox or WebKit target, which no driver runs yet. `executablePath` is absolute. */
 export type LoadedEngineTarget = LoadedWebSettings &

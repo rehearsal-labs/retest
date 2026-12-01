@@ -5,14 +5,14 @@ import type { UnpackTools } from './unpack.ts'
 import { constants } from 'node:fs'
 import { access, lstat, mkdir, readdir, writeFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
-import { buildFolder, describePin, describePlatform, describeTreeProblems, fileSha256, inspectBuild, pinRefusal, readBundledLicence, readFileSha256, readLicences, recordFile, scanTree, treeFolder } from '../../browser/builds.ts'
+import { buildFolder, describePin, describePlatform, describeTreeProblems, fileSha256, inspectBuild, pinRefusal, readFileSha256, readLicences, recordFile, scanTree, treeFolder } from '../../browser/builds.ts'
 import { folderChecksum } from '../../native/executors.ts'
 import { processExists } from '../../native/processes.ts'
 import { isMissingFile } from '../../shared/error-code.ts'
 import { downloadFile, mirroredUrl, shownAddress } from './download.ts'
 import { removePath, renamePath } from './file-changes.ts'
 import { takeInstallLock } from './lock.ts'
-import { licenceLines, mirrorProblem } from './report.ts'
+import { mirrorProblem } from './report.ts'
 import { unpackArchive } from './unpack.ts'
 
 /** Licence notices a build lacks, introduced by `lead`, for a terminal to list one to a line. */
@@ -72,9 +72,6 @@ const unpackTimeoutMs = 10 * 60_000
  */
 export async function installArchive(options: InstallArchiveOptions): Promise<InstallResult> {
   const { pin, folders } = options
-  if (pin.licences.inspected && pin.licences.files.some((file) => file.bundled !== undefined)) {
-    for (const line of licenceLines(pin)) options.report(line)
-  }
   const refusal = pinRefusal(pin)
   if (refusal !== undefined) return { ...refused(refusal.message), ...(refusal.lead === undefined ? {} : { notices: { lead: refusal.lead, files: refusal.missing } }) }
   const pinnedSha256 = pin.archive.sha256
@@ -267,11 +264,9 @@ async function unpackAndRecord({ options, archive, staging, obtained }: Placemen
   const { pin } = options
   const root = join(staging, treeFolder)
   await mkdir(root, { recursive: true })
-  const problem = await unpackArchive({ archive, format: pin.archive, into: root, platform: options.platform, tools: options.tools, signal: options.signal, timeoutMs: unpackTimeoutMs, report: options.report })
+  const problem = await unpackArchive({ archive, format: pin.archive, into: root, platform: options.platform, tools: options.tools, signal: options.signal, timeoutMs: unpackTimeoutMs })
   if (options.signal.aborted) return { ok: false, message: `The install was stopped while the archive was unpacked. The verified archive is kept at ${archive} for the next attempt.`, stopped: true }
   if (problem !== undefined) return refused(`${problem} The verified archive is kept at ${archive} for the next attempt.`)
-  const noticesProblem = await copyBundledLicences(pin, root)
-  if (noticesProblem !== undefined) return refused(`${noticesProblem} ${await deleteRefusedArchive(options, archive)}`)
   const checked = await checkUnpacked(pin, root)
   if (!checked.ok) {
     const notices = checked.missing === undefined ? {} : { notices: { lead: `${describePin(pin)} lacks these licence notices, so Retest deleted its archive and installed nothing:`, files: checked.missing } }
@@ -283,7 +278,6 @@ async function unpackAndRecord({ options, archive, staging, obtained }: Placemen
     version: pin.version,
     platform: pin.platform,
     source: pin.archive.url,
-    ...(pin.sourceCode === undefined ? {} : { sourceCode: pin.sourceCode }),
     fetchedFrom: obtained.fetchedFrom,
     archive: { size: obtained.size, sha256: obtained.sha256 },
     executable: { path: pin.executable.path, sha256: checked.executableSha256 },
@@ -303,28 +297,6 @@ async function unpackAndRecord({ options, archive, staging, obtained }: Placemen
 async function deleteRefusedArchive(options: InstallArchiveOptions, archive: string): Promise<string> {
   const removed = await removePath(archive, changeOptions(options))
   return removed.ok ? 'The archive was deleted and nothing was installed.' : `Nothing was installed. ${leftover(archive, removed)}`
-}
-
-/** Place only checked notice bytes into the private staging tree, before its licence and tree checks. */
-export async function copyBundledLicences(pin: ArchivePin, root: string): Promise<string | undefined> {
-  if (!pin.licences.inspected) return pin.licences.reason
-  for (const file of pin.licences.files) {
-    if (file.bundled === undefined) continue
-    const reading = readBundledLicence(file)
-    if (!reading.ok) return `${file.path}: ${reading.problem}.`
-    if (!/^licenses\/[A-Za-z0-9.-]+$/.test(file.path)) return `${file.path}: no portable installed notice path.`
-    const target = join(root, file.path)
-    const folder = dirname(target)
-    await mkdir(folder, { recursive: true })
-    if (!(await lstat(folder)).isDirectory()) return `${file.path}: its notice folder is not a directory.`
-    // Never follow or overwrite a notice an archive supplied. Its own checksum check below must accept it.
-    try {
-      await writeFile(target, reading.bytes, { flag: 'wx', mode: 0o644 })
-    } catch (error) {
-      if (!(typeof error === 'object' && error !== null && 'code' in error && error.code === 'EEXIST')) return `${file.path}: the notice could not be retained.`
-    }
-  }
-  return undefined
 }
 
 type Checked =

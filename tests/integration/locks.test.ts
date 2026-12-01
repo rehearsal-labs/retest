@@ -198,7 +198,7 @@ test("the example's count of every save, which flaked under workers, passes run 
     // seconds the harness's short budgets give an action.
     const run = await runProject(t, root, {
       args: ['--workers', '4'],
-      env: { TASK_APP_URL: app.url, TASK_APP_PASSWORD, RETEST_HEADLESS_SHELL: headlessShellPath() },
+      env: { TASK_APP_URL: app.url, TASK_APP_PASSWORD },
       timeouts: false,
     })
     // D77 (C-001): on the Playwright driver the example's one check of the shown Delete button also finds the inert one,

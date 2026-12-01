@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
-import { buildEngines, buildPlatform, describePin, findPin, inspectBuild, cacheFolders, pinnedBuilds, readBundledLicence, readInstalledRecord, treeFolder } from '../../browser/builds.ts'
+import { buildEngines, buildPlatform, describePin, findPin, inspectBuild, cacheFolders, pinnedBuilds, readInstalledRecord, treeFolder } from '../../browser/builds.ts'
 import { readBuildRecord } from '../../native/executors.ts'
 import { runCommand } from '../../native/processes.ts'
 import { interruptedExitCode } from '../../runner/outcome.ts'
@@ -22,8 +22,8 @@ export const licencesCommand: Command = {
   summary: 'Read the licence notices kept with a build',
   description: [
     'With no engine, lists the pinned builds that carry licence notices.',
-    'Name an engine to print its notice texts, followed by its source and any patches pointers.',
-    'Reads the installed build, or the notices shipped with Retest when the build is not installed.',
+    'Name an engine to print its notice texts, followed by where its source is published.',
+    'Reads the installed build. The browsers are Playwright\'s, and keep their notices where Playwright installs them.',
     'Checks the notice bytes before printing them. Missing or changed files are named.',
     'If a notice ships only in the build, install that build to read it here. Nothing is downloaded.',
   ].join('\n'),
@@ -66,7 +66,7 @@ export function listLicencePins(pins: readonly BuildPin[]): string {
 
 export type LicenceNotices = { readonly text: string; readonly complete: boolean }
 
-/** Reads only local, checksum-checked bytes. An installed build's missing notice never falls back to a bundled copy. */
+/** Reads only local, checksum-checked bytes of the installed build. */
 export async function readLicenceNotices(pin: BuildPin, folders: CacheFolders | undefined, signal: AbortSignal): Promise<LicenceNotices> {
   const lines = [`Licence notices for ${describePin(pin)} (${pin.platform})`, '']
   const problems: string[] = []
@@ -97,10 +97,6 @@ export async function readLicenceNotices(pin: BuildPin, folders: CacheFolders | 
       const reading = await readNoticeFile(join(root, file.path), file, checksum, signal)
       if (reading.ok) text = reading.text
       else problems.push(reading.problem)
-    } else if (file.bundled !== undefined) {
-      const reading = readBundledLicence(file)
-      if (reading.ok) text = reading.bytes.toString('utf8')
-      else problems.push(`${file.path}: ${reading.problem}`)
     } else {
       problems.push(`${file.path}: notice text is available only with the installed build.`)
     }
@@ -112,9 +108,7 @@ export async function readLicenceNotices(pin: BuildPin, folders: CacheFolders | 
 }
 
 function sourcePointers(pin: BuildPin): string[] {
-  if (pin.kind === 'source') return [`Source ${pin.repository}/tree/${pin.commit}`]
-  if (pin.sourceCode === undefined) return [`Source ${pin.archive.url}`]
-  return [`Source ${pin.sourceCode.repository}/tree/${pin.sourceCode.revision}`, `Patches ${pin.sourceCode.patches}`]
+  return [pin.kind === 'source' ? `Source ${pin.repository}/tree/${pin.commit}` : `Source ${pin.archive.url}`]
 }
 
 type NoticeText = { readonly ok: true; readonly text: string } | { readonly ok: false; readonly problem: string }

@@ -31,7 +31,7 @@ export type Check = { group: string; subject: string; ok: boolean; text: string;
 
 export type CheckDependencies = Pick<
   CliDependencies,
-  'resolveExecutable' | 'launchBrowser' | 'probeReady' | 'startAppServer' | 'env' | 'signal'
+  'launchBrowser' | 'probeReady' | 'startAppServer' | 'env' | 'signal'
 >
 
 /**
@@ -113,11 +113,10 @@ async function checkTarget(app: LoadedApp, loaded: LoadedTarget, context: Target
   if (!driver.ok) return { group: app.name, subject, ok: false, text: driver.failure.message }
   if (driver.driver === 'electron') return checkElectron(app, driver.target, subject)
   const { target } = driver
-  const found = programOf(target, context.dependencies.resolveExecutable)
-  if (!found.ok) return { group: app.name, subject, ok: false, text: found.message }
+  const program = programOf(target)
   // Targets that differ only in emulation launch the same browser, so it is launched once.
-  const key = JSON.stringify([found.program, target.headless])
-  const launch = { program: found.program, appTarget: variantKey({ [app.name]: target.name }), headless: target.headless }
+  const key = JSON.stringify([program, target.headless])
+  const launch = { program, appTarget: variantKey({ [app.name]: target.name }), headless: target.headless }
   const launching = context.launches.get(key) ?? launchOnce(launch, context)
   context.launches.set(key, launching)
   const launched = await launching
@@ -147,16 +146,13 @@ async function checkElectron(app: LoadedApp, target: LoadedElectronTarget, subje
 /** What the Playwright driver starts for a browser target: its engine, and the program or the channel, when it is not Playwright's own build. */
 type Program = Pick<PlaywrightLaunch, 'engine' | 'executablePath' | 'channel'>
 
-// What a run starts for a browser target, as the browser pool plans it: Chrome and Edge from Playwright's channels, a
-// Chromium target the program found for it, and Firefox and WebKit the program the target names, or Playwright's own
-// build of the engine.
-function programOf(target: WebTarget, resolve: CheckDependencies['resolveExecutable']): { ok: true; program: Program } | { ok: false; message: string } {
+// What a run starts for a browser target, as the browser pool plans it: Chrome and Edge from Playwright's channels, and
+// any other target the program it names, or Playwright's own build of the engine.
+function programOf(target: WebTarget): Program {
   const engine = engineOf(target)
   const channel = playwrightChannel(target)
-  if (channel !== undefined) return { ok: true, program: { engine, channel } }
-  if (target.browser === 'firefox' || target.browser === 'webkit') return { ok: true, program: target.executablePath === undefined ? { engine } : { engine, executablePath: target.executablePath } }
-  const found = resolve(target)
-  return found.ok ? { ok: true, program: { engine, executablePath: found.path } } : { ok: false, message: found.failure.message }
+  if (channel !== undefined) return { engine, channel }
+  return 'executablePath' in target && target.executablePath !== undefined ? { engine, executablePath: target.executablePath } : { engine }
 }
 
 type Launch = { program: Program; headless: boolean; appTarget: string }

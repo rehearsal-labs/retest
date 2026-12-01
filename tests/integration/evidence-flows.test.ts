@@ -303,7 +303,6 @@ async function awaitFilledNativeFrame(app: 'phone' | 'desk'): Promise<void> {
   await cp(service.networkLog, join(kept, 'service-network.jsonl'))
   t.diagnostic(`artifacts: ${kept}`)
   for (const started of eventsOf(run.events, 'browser.started')) t.diagnostic(`recorded web engine ${started.engine}, ${started.product} ${started.version}, build ${started.build}, executable ${started.executablePath}`)
-  if (engine.name === 'firefox') t.diagnostic(`Firefox launch route: ${engine.environment()['RETEST_FIREFOX_ROUTE']}`)
 
   // Nothing the run started is left: no simulator of the run, no TaskDesk, no runner, xcodebuild or browser that was not there before.
   const listed = await listSimulators(systemTools, { timeoutMs: 30_000 })

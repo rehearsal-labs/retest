@@ -6,8 +6,6 @@
  */
 import type { CliDependencies } from './command.ts'
 import process from 'node:process'
-import { resolveExecutable, systemHost } from '../browser/executables.ts'
-import { executableRequest } from '../runner/target-executable.ts'
 import { retestVersion } from '../version.ts'
 import { createCli } from './cli.ts'
 import { abortOnInterrupt } from './interrupt.ts'
@@ -33,8 +31,6 @@ const loadedWhenCalled: Pick<CliDependencies, 'runFiles' | 'collectFiles' | 'loa
 
 const cli = createCli({
   ...loadedWhenCalled,
-  // Commands call it without awaiting it, so its module loads with the program.
-  resolveExecutable: (target) => resolveExecutable(executableRequest(target), systemHost()),
   version: retestVersion,
   stdout: stdout.terminal,
   stderr,

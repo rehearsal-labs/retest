@@ -64,8 +64,7 @@
     "supervisor/NOTICES",
     "LICENSE",
     "NOTICE",
-    "src/cli/install/media-notices.txt",
-    "src/cli/install/licences/**"
+    "src/cli/install/media-notices.txt"
   ],
   "publishConfig": {
     "access": "public",

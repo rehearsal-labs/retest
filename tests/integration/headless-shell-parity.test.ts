@@ -8,14 +8,15 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { budgets, configSource, resultOf, runProject, testNamed, writeProject } from './cli-harness.ts'
 
-// Chrome for Testing and Chrome's headless shell of the same release, side by side through Retest: one app on each, the
-// same tests on both, and what the page and its server saw compared. The shell is RETEST_TEST_HEADLESS_SHELL and Chrome
-// is RETEST_TEST_CHROME_FOR_TESTING, never the test browser, which is Google Chrome in CI; without both nothing here runs.
+// Playwright's Chromium and its headless shell of the same release, which a headless chromium() target runs, side by
+// side through Retest: one app on each, the same tests on both, and what the page and its server saw compared. The
+// shell is RETEST_TEST_HEADLESS_SHELL and Chromium is RETEST_TEST_PLAYWRIGHT_CHROMIUM, never the test browser, which is
+// Google Chrome in CI; without both nothing here runs.
 
 const shell = process.env['RETEST_TEST_HEADLESS_SHELL']
-const chrome = process.env['RETEST_TEST_CHROME_FOR_TESTING']
+const chrome = process.env['RETEST_TEST_PLAYWRIGHT_CHROMIUM']
 const skip = shell === undefined || shell === '' || chrome === undefined || chrome === ''
-  ? 'set RETEST_TEST_HEADLESS_SHELL and RETEST_TEST_CHROME_FOR_TESTING to the headless shell and Chrome for Testing of one release'
+  ? "set RETEST_TEST_HEADLESS_SHELL and RETEST_TEST_PLAYWRIGHT_CHROMIUM to Playwright's headless shell and Chromium of one release"
   : false
 
 // What a page reads of the browser, posted back to the server under the app's name, then shown in the title.
@@ -176,9 +177,9 @@ async function serve(t: TestContext): Promise<Served> {
 }
 
 async function project(t: TestContext, served: Served): Promise<string> {
-  const target = (path: string, headlessShell: boolean) => `chromium({ baseUrl: ${JSON.stringify(served.url)}, executablePath: ${JSON.stringify(path)}, headlessShell: ${headlessShell} })`
+  const target = (path: string) => `chromium({ baseUrl: ${JSON.stringify(served.url)}, executablePath: ${JSON.stringify(path)} })`
   return writeProject(t, {
-    'retest.config.ts': configSource(`{ apps: { full: ${target(chrome ?? '', false)}, shell: ${target(shell ?? '', true)} } }`),
+    'retest.config.ts': configSource(`{ apps: { full: ${target(chrome ?? '')}, shell: ${target(shell ?? '')} } }`),
     'tests/parity.retest.ts': tests,
   })
 }
@@ -210,7 +211,7 @@ test('a page reads the same languages, user agent, client hints, window, permiss
   const run = await runProject(t, root, { timeouts: budgets(), args: ['--grep', '/reads the page/'] })
   assert.equal(run.exit.code, 0, whyNotPassed(run))
   assert.deepEqual(resultOf(run).browsers?.map((browser) => browser.product).sort(), ['Chrome', 'HeadlessChrome'], 'the record names each program')
-  assert.equal(new Set(resultOf(run).browsers?.map((browser) => browser.version)).size, 1, 'Chrome for Testing and the shell are of one release')
+  assert.equal(new Set(resultOf(run).browsers?.map((browser) => browser.version)).size, 1, "Playwright's Chromium and the shell are of one release")
   const [full, shellReading] = [served.reports.get('full'), served.reports.get('shell')]
   assert.ok(full !== undefined && shellReading !== undefined, 'both pages reported')
   // C-146 deletes the code that made the shell read as Chrome: on the Playwright driver the shell keeps Playwright's own

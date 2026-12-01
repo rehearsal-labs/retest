@@ -46,12 +46,10 @@ export function app<const App extends AppConfig>(options: App & NoExtraKeys<App,
 }
 
 /**
- * Chromium: Chrome's headless shell for a headless run, Chrome for Testing for a shown one or with
- * `headlessShell: false`, each the pinned build `retest install chromium` puts in Retest's cache unless
- * RETEST_HEADLESS_SHELL or RETEST_CHROMIUM names another; or the browser at `executablePath`.
+ * Chromium: Playwright's own build, which `retest install chromium` installs, whose headless build Playwright picks for
+ * a headless run; or the browser at `executablePath`.
  *
  * @example chromium({ emulate: 'Pixel 9' })
- * @example chromium({ headlessShell: false })
  * @example chromium({ executablePath: '/opt/chromium/chrome' })
  */
 export function chromium<const Options extends ChromiumOptions & AppSettings = {}>(

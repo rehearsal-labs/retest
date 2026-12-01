@@ -73,7 +73,7 @@ describe('a host-style run', () => {
     const started = await startHost(t, {
       cwd: project,
       command: [process.execPath, 'host.ts', opened.url, proxy.url, outbox],
-      env: { HOST_PASSWORD: TASK_APP_PASSWORD, HOST_TOKEN: hostToken, RETEST_HEADLESS_SHELL: headlessShellPath() },
+      env: { HOST_PASSWORD: TASK_APP_PASSWORD, HOST_TOKEN: hostToken },
     })
     return { app: opened, proxy, project, started }
   }

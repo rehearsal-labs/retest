@@ -32,9 +32,6 @@ export type LaunchBrowser = (options: LaunchOptions, timeoutMs: number) => Promi
 /** Starts an Electron app. The runner passes its setup budget; tests pass a fake. */
 export type LaunchElectron = (options: ElectronLaunchOptions, timeoutMs: number) => Promise<ElectronRuntime>
 
-/** Finds the executable a Chromium target launches, or says why there is none, naming the paths it tried. */
-export type FindExecutable = (target: LoadedChromiumTarget) => Promise<{ ok: true; path: string } | { ok: false; failure: Failure }>
-
 /**
  * An app target ready for pages: its browser and what it is, what its pages emulate, the proxy each page's browser
  * context sends its requests through, and the context's other settings, with each secret by name, which the run reads
@@ -55,7 +52,6 @@ export type StartedTarget = { info: BrowserInfo; userAgent: string; pid: number;
 export type BrowserPoolOptions = {
   /** Starts every browser in the Playwright driver's place: tests pass a stand-in; absent, the Playwright driver starts it. */
   launch?: LaunchBrowser
-  findExecutable: FindExecutable
   /** Where a browser writes its stderr, as an absolute path, from the app target that launched it and which of the target's browsers it is, from 0. */
   logFile: (app: string, target: string, instance: number) => string
   /** False shows every browser; true leaves each target's own setting. */
@@ -138,9 +134,6 @@ export class BrowserPool {
   readonly #unclaimed = new Map<string, string>()
   // How each of an app target's browsers launches, read once for its warm and its setup alike.
   readonly #plans = new Map<string, Promise<LaunchPlan>>()
-  // Each Chromium target's program, found once for all its browsers: finding a pinned build in Retest's cache reads its
-  // whole executable for its checksum, about half a second for the headless shell on Linux.
-  readonly #executables = new Map<string, ReturnType<FindExecutable>>()
   readonly #appTargets = new Map<string, Promise<AppTarget>>()
   // When each app target's turn at setup begins: once every target asked for before it is set up.
   readonly #turns = new Map<string, Promise<unknown>>()
@@ -420,10 +413,10 @@ export class BrowserPool {
     return plan
   }
 
-  // Every browser target runs on the Playwright driver: a Chromium target the program the pool finds for it, Chrome and
-  // Edge from Playwright's channels, and a Firefox or WebKit target the program its config names, or Playwright's own
-  // build of the engine. An Electron target is launched on the driver's Electron launcher (`#electronLauncher`). The
-  // driver loads only for a run that starts a browser.
+  // Every browser target runs on the Playwright driver: Chrome and Edge from Playwright's channels, and any other target
+  // the program its config names, or Playwright's own build of the engine, whose headless build of Chromium Playwright
+  // picks itself. An Electron target is launched on the driver's Electron launcher (`#electronLauncher`). The driver
+  // loads only for a run that starts a browser.
   async #plan(app: LoadedApp, loaded: LoadedTarget, instance: number): Promise<LaunchPlan> {
     const driver = targetDriver(app.name, loaded)
     if (!driver.ok) return driver
@@ -433,14 +426,7 @@ export class BrowserPool {
     const headless = this.#options.headless && driver.target.headless
     // Lane D5: Chrome and Edge start from Playwright's channels, where each installs (C-168).
     const channel = playwrightChannel(driver.target)
-    let executablePath: string | undefined
-    if (driver.driver === 'chromium' && channel === undefined) {
-      const found = await this.#chromiumExecutable(headless ? driver.target : { ...driver.target, headless })
-      if (!found.ok) return found
-      executablePath = found.path
-    } else if (driver.driver !== 'chromium') {
-      executablePath = driver.target.executablePath
-    }
+    const executablePath = channel === undefined ? driver.target.executablePath : undefined
     // Lane D5: a device by name is Playwright's, with Playwright's sizes (C-076).
     const device = typeof driver.target.emulate === 'string' ? await namedDevice(playwright, app.name, driver.target) : undefined
     if (device !== undefined && !device.ok) return device
@@ -472,17 +458,6 @@ export class BrowserPool {
       return playwright.launchPlaywright({ engine, ...named, headless: given.headless, logFile: given.logFile, ...hiding, ...redact, ...(shareable ? { shareable: true } : {}) }, timeoutMs)
     }
     return { ...planned, launch: launchWith(false), launchShareable: launchWith(true) }
-  }
-
-  // Each Chromium target's program, found once for all its browsers.
-  #chromiumExecutable(target: LoadedChromiumTarget): ReturnType<FindExecutable> {
-    const lookup = JSON.stringify(target)
-    let finding = this.#executables.get(lookup)
-    if (finding === undefined) {
-      finding = this.#options.findExecutable(target)
-      this.#executables.set(lookup, finding)
-    }
-    return finding
   }
 
   // A browser's launch, begun once for its key by whichever asks first, a warm or a target's setup, and shared by every

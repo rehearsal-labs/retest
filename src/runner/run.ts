@@ -24,18 +24,17 @@ import { abortGraceMs } from './running-test.ts'
 import { scheduleRun } from './schedule.ts'
 import { secretVariables } from './secrets.ts'
 import { searchSetups } from './setup-search.ts'
-import { findTargetExecutable } from './target-executable.ts'
 import { TestFileProcess } from './test-file-process.ts'
 import { collectionWorkers, mapInWorkers } from './workers.ts'
 
-export type { FindExecutable, LaunchBrowser } from './browser-pool.ts'
+export type { LaunchBrowser } from './browser-pool.ts'
 export { RunFolderError } from '../store/run-store.ts'
 
 /**
  * Runs the tests in each file, up to `workers` files at once, and writes the run folder and `.retest/last-run.json`.
  * Throws `RunFolderError` when the output folder cannot be used; every other problem is part of the result. Every web
  * target runs on the Playwright driver; Retest's own tests pass `launch`, a stand-in that starts each browser in the
- * driver's place, and `findExecutable` when the executables it launches are not on this machine.
+ * driver's place.
  *
  * With `keep`, the run is of one test, and the page it failed on stays open past the run's end: the answer is the
  * result, final and written, beside the page held (`held-page.ts`).
@@ -43,17 +42,12 @@ export { RunFolderError } from '../store/run-store.ts'
  * @example const result = await runFiles(options, [reporter])
  * @example const { result, held } = await runFiles({ ...options, keep: 'on-failure' }, [reporter])
  */
-export function runFiles(options: KeepingRunOptions, reporters: readonly Reporter[], launch?: LaunchBrowser, findExecutable?: FindExecutable): Promise<KeptRun>
-export function runFiles(options: RunOptions, reporters: readonly Reporter[], launch?: LaunchBrowser, findExecutable?: FindExecutable): Promise<RunResult>
-export async function runFiles(
-  options: RunOptions | KeepingRunOptions,
-  reporters: readonly Reporter[],
-  launch?: LaunchBrowser,
-  findExecutable: FindExecutable = findTargetExecutable,
-): Promise<RunResult | KeptRun> {
+export function runFiles(options: KeepingRunOptions, reporters: readonly Reporter[], launch?: LaunchBrowser): Promise<KeptRun>
+export function runFiles(options: RunOptions, reporters: readonly Reporter[], launch?: LaunchBrowser): Promise<RunResult>
+export async function runFiles(options: RunOptions | KeepingRunOptions, reporters: readonly Reporter[], launch?: LaunchBrowser): Promise<RunResult | KeptRun> {
   const store = RunStore.create(options.outputDir)
   try {
-    const session = new RunSession({ options, reporters, ...(launch === undefined ? {} : { launch }), findExecutable, store, ...(keeps(options) ? { keep: options.keep } : {}) })
+    const session = new RunSession({ options, reporters, ...(launch === undefined ? {} : { launch }), store, ...(keeps(options) ? { keep: options.keep } : {}) })
     const result = await asOneRun(() => session.run())
     if (!keeps(options)) return result
     const handed = await session.handOver()

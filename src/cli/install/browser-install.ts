@@ -1,0 +1,111 @@
+import type { Style } from '../../reporters/style.ts'
+import type { Environment } from '../terminal.ts'
+import { spawn } from 'node:child_process'
+import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { dirname, join } from 'node:path'
+import { playwrightVersion, quietPlaywright } from '../../driver/playwright/library.ts'
+import { errorMessage } from '../../protocol/failures.ts'
+
+// The browsers a run drives are Playwright's, so `retest install` installs them with the installer of the Playwright
+// release Retest drives, as its own command: Playwright's own builds of Chromium, Firefox and WebKit, and Google Chrome
+// and Microsoft Edge, which Playwright's installer installs where each installs itself. Playwright's output is kept to
+// say why an install failed; Retest prints its own short lines.
+
+/** The browsers `retest install` installs through Playwright's installer, by the names that installer takes. */
+export const installedBrowsers = ['chromium', 'firefox', 'webkit', 'chrome', 'msedge'] as const
+
+/** A browser `retest install` installs through Playwright's installer. */
+export type InstalledBrowser = (typeof installedBrowsers)[number]
+
+/** How a browser's install ended: installed, or not, with Playwright's own reason, or stopped by the person. */
+export type BrowserInstall = { readonly ok: true } | { readonly ok: false; readonly message: string; readonly stopped: boolean }
+
+/** What a browser's install needs: the browser, whether the system's libraries are installed too, and a way to stop. */
+export type BrowserInstallRequest = {
+  readonly browser: InstalledBrowser
+  readonly withDeps: boolean
+  readonly env: Environment
+  readonly signal: AbortSignal
+}
+
+const browserTitles: Readonly<Record<InstalledBrowser, string>> = {
+  chromium: "Playwright's Chromium",
+  firefox: "Playwright's Firefox",
+  webkit: "Playwright's WebKit",
+  chrome: 'Google Chrome',
+  msedge: 'Microsoft Edge',
+}
+
+// How many lines of Playwright's output a failure keeps, from its end.
+const keptLines = 4
+
+/**
+ * Whether a name is one of the browsers `retest install` installs through Playwright's installer.
+ *
+ * @example isInstalledBrowser('webkit') // true
+ */
+export function isInstalledBrowser(name: string): name is InstalledBrowser {
+  return installedBrowsers.some((browser) => browser === name)
+}
+
+/**
+ * Installs one browser with Playwright's installer, release 1.65.1, as `npx playwright install` would, with the system
+ * libraries it needs when `withDeps` asks. Nothing is printed while it runs; the answer says how it ended.
+ *
+ * @example await installBrowser({ browser: 'firefox', withDeps: false, env: process.env, signal })
+ */
+export async function installBrowser(request: BrowserInstallRequest): Promise<BrowserInstall> {
+  let cli: string
+  try {
+    cli = playwrightCli()
+  } catch (error) {
+    return { ok: false, message: `Retest could not find Playwright ${playwrightVersion}'s installer: ${errorMessage(error)}. Install the playwright package, release ${playwrightVersion}.`, stopped: false }
+  }
+  const env: Record<string, string | undefined> = { ...request.env }
+  quietPlaywright(env)
+  const args = [cli, 'install', ...(request.withDeps ? ['--with-deps'] : []), request.browser]
+  return new Promise((resolve) => {
+    const output: string[] = []
+    const child = spawn(process.execPath, args, { env, stdio: ['ignore', 'pipe', 'pipe'], signal: request.signal })
+    const keep = (chunk: Buffer): void => {
+      output.push(...chunk.toString('utf8').split(/\r?\n|\r/).map((line) => line.trim()).filter((line) => line !== ''))
+      output.splice(0, Math.max(0, output.length - keptLines))
+    }
+    child.stdout.on('data', keep)
+    child.stderr.on('data', keep)
+    child.on('error', (error) => {
+      if (request.signal.aborted) resolve({ ok: false, message: 'Stopped before the install finished.', stopped: true })
+      else resolve({ ok: false, message: `Playwright's installer could not start: ${errorMessage(error)}.`, stopped: false })
+    })
+    child.on('close', (code, signal) => {
+      if (request.signal.aborted) return resolve({ ok: false, message: 'Stopped before the install finished.', stopped: true })
+      if (code === 0) return resolve({ ok: true })
+      const how = signal === null ? `exited with code ${code ?? 'none'}` : `was ended by ${signal}`
+      const said = output.length === 0 ? '' : `: ${output.join(' ')}`
+      resolve({ ok: false, message: `Playwright's installer ${how}${said}`, stopped: false })
+    })
+  })
+}
+
+/**
+ * One browser's install as the terminal shows it, in the columns the other installs use: a mark, the browser, and what
+ * happened, or why it did not.
+ *
+ * @example describeBrowserInstall('firefox', { ok: true }, style) // "  ✓ firefox          Playwright's Firefox, from Playwright 1.65.1's installer, installed\n"
+ */
+export function describeBrowserInstall(browser: InstalledBrowser, result: BrowserInstall, style: Style, column: number): string {
+  if (!result.ok) return `  ${style.red(style.marks.failed)} ${browser.padEnd(column)}${result.message}\n`
+  return `  ${style.green(style.marks.passed)} ${browser.padEnd(column)}${browserTitles[browser]}, from Playwright ${playwrightVersion}'s installer, installed\n`
+}
+
+// Playwright's command line, beside its package.json: the package exports no path to it.
+function playwrightCli(): string {
+  const require = createRequire(import.meta.url)
+  const manifest = require.resolve('playwright/package.json')
+  const read: unknown = JSON.parse(readFileSync(manifest, 'utf8'))
+  const bin = typeof read === 'object' && read !== null ? Reflect.get(read, 'bin') : undefined
+  const named = typeof bin === 'object' && bin !== null ? Reflect.get(bin, 'playwright') : undefined
+  if (typeof named !== 'string') throw new Error(`${manifest} names no playwright command`)
+  return join(dirname(manifest), named)
+}

@@ -72,7 +72,7 @@ export type { HeldBrowser, HeldPage, HeldRoute, KeepingRunOptions, KeepPages, Ke
 export { runLine } from './run-line.ts'
 export type { LineAnswer, LineLook, LineOptions, LinePage, LineStep } from './run-line.ts'
 export type { Redactor } from './redactor.ts'
-export type { FindExecutable, LaunchBrowser } from './run.ts'
+export type { LaunchBrowser } from './run.ts'
 export { resolveSecrets } from './secrets.ts'
 export { SessionBudget } from './sessions.ts'
 export type { ResolvedSecrets } from './secrets.ts'

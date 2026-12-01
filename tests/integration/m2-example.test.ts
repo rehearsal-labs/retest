@@ -39,7 +39,7 @@ test('the example project passes against the task app, on two browsers and two e
   const root = await writeProject(t, exampleFiles())
   const run = await runProject(t, root, {
     timeouts: false,
-    env: { TASK_APP_URL: app.url, TASK_APP_PASSWORD, RETEST_HEADLESS_SHELL: headlessShellPath() },
+    env: { TASK_APP_URL: app.url, TASK_APP_PASSWORD },
   })
 
   const options = onlyEvent(run.events, 'run.started').options

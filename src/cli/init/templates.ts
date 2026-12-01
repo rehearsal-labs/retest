@@ -1,5 +1,4 @@
 import type { BrowserName } from '../../config/types.ts'
-import { playwrightVersion } from '../../driver/playwright/library.ts'
 
 /** What `init` asks: the app, where it answers, how to start it, and which browser runs the tests. */
 export type InitAnswers = { app: string; url: string; start?: string; browser: BrowserName }
@@ -114,15 +113,15 @@ export function testTsconfigSource(projectTsconfig?: string): string {
 export const workflowFile = '.github/workflows/retest.yml'
 
 /**
- * The command that installs, with the system libraries it needs, the browser a target runs on the Playwright driver:
- * Playwright's own build of an engine, or Chrome or Edge, from the Playwright release Retest runs, since each release
- * starts the builds of its own. Without a browser, Playwright's own builds of every engine.
+ * The command that installs, with the system libraries it needs, the browser a target runs: Playwright's own build of
+ * an engine, or Chrome or Edge, through `retest install`, which runs the installer of the Playwright release Retest
+ * drives. Without a browser, Playwright's own builds of every engine.
  *
- * @example browserInstallCommand('edge') // 'npx playwright@1.65.1 install --with-deps msedge'
+ * @example browserInstallCommand('edge') // 'npx retest install --with-deps msedge'
  */
 export function browserInstallCommand(browser: BrowserName | undefined): string {
-  const named = browser === undefined ? '' : ` ${browser === 'edge' ? 'msedge' : browser}`
-  return `npx playwright@${playwrightVersion} install --with-deps${named}`
+  const named = browser === undefined ? 'chromium firefox webkit' : browser === 'edge' ? 'msedge' : browser
+  return `npx retest install --with-deps ${named}`
 }
 
 /**

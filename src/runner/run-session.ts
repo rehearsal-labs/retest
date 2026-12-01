@@ -23,7 +23,7 @@ import type { Reporter } from '../reporters/reporter.ts'
 import type { ProcessExit } from '../shared/process-exit.ts'
 import type { ArtifactReference, RetentionMoment } from '../store/artifacts.ts'
 import type { RunStore } from '../store/run-store.ts'
-import type { FindExecutable, LaunchBrowser, LaunchElectron, ReadyTarget as WebReadyTarget } from './browser-pool.ts'
+import type { LaunchBrowser, LaunchElectron, ReadyTarget as WebReadyTarget } from './browser-pool.ts'
 import type { ChildOutput, RunApps, RunOptions, Selection, StopReason } from './contract.ts'
 import type { HostChecks, TestHostCheck } from './host-checks.ts'
 import type { RunOutcome } from './outcome.ts'
@@ -122,7 +122,6 @@ export type RunSessionOptions = {
   reporters: readonly Reporter[]
   /** Starts every browser in the Playwright driver's place: tests pass a stand-in; absent, the driver starts it. */
   launch?: LaunchBrowser
-  findExecutable: FindExecutable
   store: RunStore
   /** Starts an Electron app: the Playwright driver's Electron launcher when absent; tests pass a fake. */
   launchElectron?: LaunchElectron
@@ -408,7 +407,7 @@ export class RunSession {
   #nativeEntryField: { sessionId: string; secret: string; field: NativeSecretField; exposedFromUs?: number } | undefined
   #mediaReleased = false
 
-  constructor({ options, reporters, launch, findExecutable, store, launchElectron, native, startMedia, discoverMedia, keep }: RunSessionOptions) {
+  constructor({ options, reporters, launch, store, launchElectron, native, startMedia, discoverMedia, keep }: RunSessionOptions) {
     const { apps, timeouts } = options
     this.#options = options
     this.#workers = options.workers ?? defaultWorkers()
@@ -460,7 +459,6 @@ export class RunSession {
       hiddenVariables: this.#hiddenVariables,
       redact: (text) => this.#redactor.redact(text),
       redactStream: () => this.#redactor.stream(),
-      findExecutable: named ? findExecutable : singleExecutable(apps, findExecutable),
       logFile: (app, target, instance) => store.pathOf(instanceLogFile(named ? targetBrowserLogFile(variantKey({ [app]: target })) : browserLogFile, instance)),
       headless: options.headless,
       named,
@@ -2391,10 +2389,3 @@ function recordIdentity({ testId, attemptId }: Pick<Described, 'testId' | 'attem
   return { testId, attemptId, app, sessionId }
 }
 
-// Milestone 1's mode runs the Chromium at its path as it is; an engine `--browser` names is found as a config's target
-// of that engine is.
-function singleExecutable(apps: RunApps, find: FindExecutable): FindExecutable {
-  if (apps.kind !== 'browser' || apps.browserPath === undefined) return find
-  const path = apps.browserPath
-  return async () => ({ ok: true, path })
-}

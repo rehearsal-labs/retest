@@ -1,6 +1,4 @@
 import type { OwnedBrowser } from '../driver/contract.ts'
-import type { ResolvedExecutable } from '../browser/executables.ts'
-import type { LoadedChromiumTarget } from '../config/loaded.ts'
 import type { ConfigResult } from '../config/validate.ts'
 import type { PlaywrightLaunch } from '../driver/choice.ts'
 import type { ExitCode } from '../protocol/events.ts'
@@ -19,8 +17,6 @@ export type CliDependencies = {
   collectFiles: (options: CollectOptions) => Promise<CollectResult>
   /** Imports a config file and validates it. `path` is absolute. */
   loadConfig: (path: string) => Promise<ConfigResult>
-  /** Where a Chromium target's browser is installed, or why it was not found. */
-  resolveExecutable: (target: LoadedChromiumTarget) => ResolvedExecutable
   /** Starts a browser on the Playwright driver, as a run starts it. */
   launchBrowser: (options: PlaywrightLaunch, timeoutMs: number) => Promise<OwnedBrowser>
   /** Whether any HTTP answer comes from `url` within `timeoutMs`. */

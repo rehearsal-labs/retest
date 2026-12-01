@@ -471,20 +471,17 @@ function launchFailure(named: string, error: unknown, timeoutMs: number, launch:
 }
 
 /**
- * What to run to install a browser the Playwright driver starts: Playwright's own build of an engine, or a channel of
- * Chrome or Edge that Playwright's installer puts in place. Chrome's dev and canary and Edge's canary come only from
+ * What to run to install a browser the Playwright driver starts: `retest install`, which runs Playwright's installer, for
+ * Playwright's own build of an engine and for the stable releases of Chrome and Edge. Their other channels come from
  * Google's and Microsoft's own downloads.
  *
- * @example installAdvice('Firefox', undefined) // 'Install it with npx playwright@1.65.1 install firefox.'
+ * @example installAdvice('Firefox', undefined) // 'Install it with npx retest install firefox.'
  */
 export function installAdvice(named: string, channel: string | undefined): string {
-  if (channel === undefined) return `Install it with npx playwright@${playwrightVersion} install ${named.toLowerCase()}.`
-  if (installableChannels.has(channel)) return `Install it with npx playwright@${playwrightVersion} install ${channel}.`
-  return `Install it from ${channel.startsWith('msedge') ? "Microsoft's" : "Google's"} own download page; Playwright's installer does not install ${channel}.`
+  if (channel === undefined) return `Install it with npx retest install ${named.toLowerCase()}.`
+  if (channel === 'chrome' || channel === 'msedge') return `Install it with npx retest install ${channel}.`
+  return `Install it from ${channel.startsWith('msedge') ? "Microsoft's" : "Google's"} own download page; retest install installs the stable release of Chrome and Edge alone.`
 }
-
-// The channels Playwright 1.65.1's installer can install, read from its registry.
-const installableChannels: ReadonlySet<string> = new Set(['chrome', 'chrome-beta', 'msedge', 'msedge-beta', 'msedge-dev'])
 
 // Retest's own lines in the browser's log, each marked [retest], beside the browser's own output (runtime-output.ts). A
 // line that cannot be written is dropped: the log is evidence, not the run.

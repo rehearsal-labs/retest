@@ -85,7 +85,7 @@ export async function measureProgram(options: RecordingOptions, target: {
   const args = ['--import', preload, target.entry, ...(target.tool === 'retest'
     ? ['run', '--no-agent', '--workers', '1', '--browsers', '1', '--output', output]
     : ['test', '--reporter=json', '--workers=1', '--output', join(output, 'artifacts')])]
-  const env: NodeJS.ProcessEnv = { ...process.env, NODE_COMPILE_CACHE: target.cache, RETEST_FIREFOX_ROUTE: 'launch-services',
+  const env: NodeJS.ProcessEnv = { ...process.env, NODE_COMPILE_CACHE: target.cache,
     RETEST_MEDIA_BINARY: options.media, RETEST_FFMPEG: options.ffmpeg, RETEST_BENCH_RESOURCE_OUTPUT: resourceFile, RETEST_BENCH_ROOT_ENTRY: target.entry }
   // No inherited instrumentation or compile-cache disabling may change this experiment.
   delete env['NODE_OPTIONS']
