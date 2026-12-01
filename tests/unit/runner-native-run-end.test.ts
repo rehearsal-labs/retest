@@ -331,32 +331,16 @@ describe('browser.started', () => {
   })
 })
 
-describe('a table row found by its name on a web page', () => {
+describe('a table row on a web page', () => {
   const namedRow = { by: 'role', role: 'row', name: 'Grace Hopper grace@example.com Engineer 3' } as const
-  const cases: { label: string; command: PageCommand }[] = [
-    { label: 'a look', command: { kind: 'observe', locator: namedRow } },
-    { label: 'a click', command: { kind: 'click', locator: namedRow } },
-    { label: 'a look inside the row', command: { kind: 'observe', locator: { by: 'testId', value: 'team', within: [namedRow] } } },
-  ]
-  for (const { label, command } of cases) {
-    test(`is refused before the page is asked, as unsupported, for ${label}`, { timeout: 60_000 }, async () => {
-      const seen: string[] = []
-      const run = await scriptedTest({ fake: { onCommand: (sent) => seen.push(sent.kind) } })
-      const answer = await run.command(1, command)
-      const report = await run.finish()
-      assert.equal(answer.ok ? undefined : answer.failure.class, 'unsupported')
-      assert.match(answer.ok ? '' : answer.failure.message, /gives a table row no name from its cells/)
-      assert.deepEqual(seen, [], 'nothing reached the page')
-      assert.deepEqual(report.observed?.map((each) => each.class), ['unsupported'], "the refusal is the parent's own failure, whatever the process claims")
-    })
-  }
 
-  test('a row found without a name, and a cell found by its name, reach the page', { timeout: 60_000 }, async () => {
+  test('a row found without a name or by its name, and a cell found by its name, reach the page (D163)', { timeout: 60_000 }, async () => {
     const seen: string[] = []
     const run = await scriptedTest({ fake: { onCommand: (sent) => seen.push(sent.kind) } })
     await run.command(1, { kind: 'observe', locator: { by: 'role', role: 'row' } })
     await run.command(2, { kind: 'observe', locator: { by: 'role', role: 'cell', name: 'Grace Hopper' } })
+    await run.command(3, { kind: 'observe', locator: namedRow })
     await run.finish()
-    assert.deepEqual(seen, ['observe', 'observe'], 'the parent sent both looks on')
+    assert.deepEqual(seen, ['observe', 'observe', 'observe'], 'the parent sent every look on')
   })
 })

@@ -81,7 +81,7 @@ describe('a browser lost while a check looks', () => {
     assert.equal(served.ok && served.kind === 'observe' ? served.observationId : undefined, 'o1')
     run.running.browserLost(lostReason)
     await settled()
-    assert.deepEqual(sentTypes(run), ['run', 'command-result', 'command-result'], 'the process is not asked to abort while its check may still report')
+    assert.deepEqual(sentTypes(run), ['run', 'page-address', 'command-result', 'command-result'], 'the process is not asked to abort while its check may still report')
 
     const lost: Failure = { class: 'session_lost', message: `The browser was lost: ${lostReason}`, location: at }
     assert.deepEqual(await look(run, 3), { ok: false, failure: lost }, "the check's next look is answered with the loss, at the check's place")
