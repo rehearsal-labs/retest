@@ -64,6 +64,10 @@ export class PolicedSource implements FrameSource {
   #withheld = 0
   #stopped = false
   #restarting: Promise<boolean> | undefined
+  // How many stretches have begun, and the count the running restart answers for: a stretch that begins while a
+  // restart is under way makes that restart give way, and its own end starts the next one.
+  #withholds = 0
+  #restartingFor = 0
   #withholdingStop: Promise<CaptureStats | undefined> | undefined
   #cancellationStop: Promise<CaptureStats | undefined> | undefined
   // Frames that wait, in order, for the read of a field that decides them, and the loop that hands them on (C-063).
@@ -105,6 +109,7 @@ export class PolicedSource implements FrameSource {
 
   /** Withholds frames and stops the source from now, as a stretch begins. */
   withhold(fromUs?: number): void {
+    this.#withholds += 1
     this.#options.suspension.suspend(fromUs)
     // Stop dispatch now; resume must reconcile this stop before opening a fresh source.
     this.#withholdingStop ??= this.#stopCurrent(this.#options.stopTimeoutMs)
@@ -115,13 +120,19 @@ export class PolicedSource implements FrameSource {
    * stretch has ended. Frames are let through only after the old capture has stopped, so none it painted during the
    * stretch is kept, and before the new one starts, so the first frame it sends is kept. Resolves true when the new
    * capture runs; false when it could not start, and then capture ends with the reason, since the session would
-   * otherwise go on unrecorded with nothing said.
+   * otherwise go on unrecorded with nothing said. A restart a later stretch began during resolves false and ends
+   * nothing: that stretch withholds and stops what it started, and the end of that stretch restarts after it.
    */
   resume(): Promise<boolean> {
-    this.#restarting ??= this.#restart().finally(() => {
-      this.#restarting = undefined
+    const withholds = this.#withholds
+    if (this.#restarting !== undefined && this.#restartingFor === withholds) return this.#restarting
+    const before = this.#restarting
+    const restarting: Promise<boolean> = (before === undefined ? this.#restart(withholds) : before.then(() => this.#restart(withholds))).finally(() => {
+      if (this.#restarting === restarting) this.#restarting = undefined
     })
-    return this.#restarting
+    this.#restarting = restarting
+    this.#restartingFor = withholds
+    return restarting
   }
 
   async stop(timeoutMs: number): Promise<CaptureStats> {
@@ -141,10 +152,12 @@ export class PolicedSource implements FrameSource {
     this.#cancellationStop ??= this.#withholdingStop ?? this.#stopCurrent(this.#options.stopTimeoutMs)
   }
 
-  async #restart(): Promise<boolean> {
+  async #restart(withholds: number): Promise<boolean> {
     const capture = this.#capture
     if (capture === undefined || this.#stopped) return false
     const last = await (this.#withholdingStop ?? this.#stopCurrent(this.#options.stopTimeoutMs))
+    // The later stretch's restart reconciles this same stop.
+    if (this.#withholds !== withholds) return false
     this.#withholdingStop = undefined
     if (last === undefined || last.problems.length > 0) {
       capture.ended('The old capture could not be confirmed stopped after a withheld stretch.')
@@ -162,6 +175,8 @@ export class PolicedSource implements FrameSource {
     }
     this.#current = next
     const started = await this.#startCurrent(capture)
+    // A later stretch stopped this capture as it started; that stretch's end starts the next one.
+    if (this.#withholds !== withholds) return false
     if (started.ok) return true
     capture.ended(`The capture could not start again after a withheld stretch: ${started.reason}`)
     return false
