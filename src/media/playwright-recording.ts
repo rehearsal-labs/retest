@@ -13,9 +13,8 @@ import { Timeline } from './playwright-timeline.ts'
 // One recording of the recorder in Retest's own process (decision D37): frames come in from a source as it captured
 // them, are placed on the ticks of a constant-rate video by `Timeline`, and go to Playwright's ffmpeg one frame per
 // tick in a Matroska stream, which encodes VP9 in WebM at `<output>.webm.partial` and is linked to `<output>.webm` once
-// it is whole. Each frame admitted to the queue is kept as it came in `<output>.frames` at once, before ffmpeg takes it,
-// so an AI check can ask for the frames of an interval while the recording runs, however far the encoder is behind, and
-// after it ends. A frame the full queue drops is left out of what a check is given. It answers as the Rust recorder's recordings do:
+// it is whole. Each frame taken from the queue is kept as it came in `<output>.frames`, so an AI check can ask for the
+// frames of an interval while the recording runs and after it ends. It answers as the Rust recorder's recordings do:
 // one `Ended` per recording, with every frame's fate, the gaps, the evidence and the encoder's exit.
 
 /** Defaults a start names none of, as the Rust recorder has them (`StartRecording`). */
@@ -92,6 +91,8 @@ export class PlaywrightRecording {
   #over = false
   #storeFd: number | undefined
   #storeBytes = 0
+  // The capture time of the newest frame kept so far, the whole recording's, as retest-media reports it.
+  #storedThroughUs: number | undefined
   #storeProblem: string | undefined
   #released = false
   #finishedAt: number | undefined
@@ -228,9 +229,7 @@ export class PlaywrightRecording {
     if (this.#firstUs !== undefined && frame.timestampUs - this.#firstUs > this.#limits.maxDurationMs * 1000) return this.#skip(entry, 'out_of_range')
     this.#firstUs ??= frame.timestampUs
     this.#lastUs = frame.timestampUs
-    const queued = { entry, bytes: frame.bytes }
-    this.#store(queued)
-    this.#queue.push(queued)
+    this.#queue.push({ entry, bytes: frame.bytes })
     this.#queuedBytes += frame.bytes.byteLength
     while (this.#queue.length > this.#limits.queueFrames || this.#queuedBytes > this.#limits.queueBytes) {
       const oldest = this.#queue.shift()
@@ -297,8 +296,7 @@ export class PlaywrightRecording {
     if (this.started.framesPath === undefined) return { ...base, ...empty, status: 'not_kept', message: 'This recording keeps no frames.' }
     if (this.#released) return { ...base, ...empty, status: 'released', message: "This recording's kept frames were removed." }
     const inside = this.#entries.filter((entry) => entry.captureUs >= request.fromUs && entry.captureUs <= request.toUs)
-    // A frame the full queue dropped never reached the video, so no check is given it.
-    const kept = inside.filter((entry) => entry.kept !== undefined && entry.fate !== 'dropped')
+    const kept = inside.filter((entry) => entry.kept !== undefined)
     const chosen = choose(kept, request)
     const maxBytes = request.maxBytes ?? 16 * 1024 * 1024
     const frames: SequenceFrame[] = []
@@ -322,13 +320,14 @@ export class PlaywrightRecording {
     }
     const minGapUs = request.minGapUs ?? Math.round((2 * 1_000_000) / this.#start.fps)
     const stretches = this.#stretches(request, inside, kept, minGapUs)
-    const stored = kept.at(-1)?.captureUs
     const notes = [problem, this.#storeProblem].filter((note): note is string => note !== undefined)
     return {
       ...base,
       status: 'ok',
       ...(notes.length === 0 ? {} : { message: notes.join(' ') }),
-      ...(this.#over || stored === undefined ? {} : { storedThroughUs: stored }),
+      // How far the recording's kept frames reach, beyond the interval too: a step that ended between two paints is
+      // complete once a later frame is kept.
+      ...(this.#over || this.#storedThroughUs === undefined ? {} : { storedThroughUs: this.#storedThroughUs }),
       inInterval: inside.length,
       available: kept.length,
       frames,
@@ -355,6 +354,7 @@ export class PlaywrightRecording {
   }
 
   async #place(next: Queued): Promise<void> {
+    this.#store(next)
     const size = imageSize('jpeg', next.bytes)
     if (size !== undefined && (size.width !== this.#start.width || size.height !== this.#start.height)) this.#counts.resized += 1
     const { placement, shortenedUs } = this.#timeline.place(next.entry.captureUs)
@@ -550,7 +550,7 @@ export class PlaywrightRecording {
     else this.#counts.unprocessed += 1
   }
 
-  // Keeps a frame admitted to the queue, as it came, while the kept frames' file has room.
+  // Keeps a frame taken from the queue, as it came, while the kept frames' file has room.
   #store(next: Queued): void {
     const fd = this.#storeFd
     if (fd === undefined) {
@@ -567,6 +567,7 @@ export class PlaywrightRecording {
       writeSync(fd, next.bytes, 0, next.bytes.byteLength, this.#storeBytes)
       next.entry.kept = { offset: this.#storeBytes, length: next.bytes.byteLength, width: size?.width ?? 0, height: size?.height ?? 0 }
       this.#storeBytes += next.bytes.byteLength
+      this.#storedThroughUs = next.entry.captureUs
     } catch (error) {
       next.entry.notStored = true
       this.#storeProblem ??= `Keeping a frame failed, so later frames were not kept: ${errorMessage(error)}`
