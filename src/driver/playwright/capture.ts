@@ -21,7 +21,7 @@ import { defaultMaskColor } from '../../protocol/screenshot.ts'
 import { Call } from './call.ts'
 import { measurePage } from './capture-measure.ts'
 import { pageFrameSource } from './capture-frames.ts'
-import { maskedPicture, paintMasks } from './pictures-mask.ts'
+import { maskedPicture, paintMasks, stilled } from './pictures-mask.ts'
 import { connectionEnded, failureFromPlaywright, isBetweenDocuments } from './errors.ts'
 import { noteChanges, waitAfter } from './finders-changes.ts'
 import { changesPart, readAnswer } from './finders-engine.ts'
@@ -102,40 +102,51 @@ export async function takePicture(session: PageSession, request: PictureRequest,
   }
   const taken = comparedAs(request)
   const color = request.maskColor ?? defaultMaskColor
+  const still = taken.animations === 'disabled'
+  const masked = (request.mask ?? []).length > 0
   try {
     if (locator === undefined) {
       const read = await readSettled(session, [], { words: false, every: false }, call)
       if (!read.ok) return read
-      const shot = await maskedPicture(session, { masks: request.mask, still: taken.animations === 'disabled' }, call, () => session.page.screenshot({ type: 'png', ...taken, timeout: call.deadline.commandTimeoutMs }))
+      const shot = await stilled(session, still && masked, call, () => maskedPicture(session, request.mask, call, () => session.page.screenshot({ type: 'png', ...taken, timeout: call.deadline.commandTimeoutMs })))
       if (!shot.ok) return shot
       const viewport = { left: 0, top: 0, right: read.look.viewport.width, bottom: read.look.viewport.height }
       return { ok: true, png: paintMasks(shot.png, shot.boxes, viewport, color), scale: pictureScale(taken, read.measured.viewport.scale) }
     }
     const located = locate(session.page, locator)
     if (!located.ok) return located
-    const first = await elementOf(session, located, call)
-    if (!first.ok || 'target' in first) return first
-    // C-059: an element that runs past the viewport is scrolled into view, as Playwright's locator.screenshot does.
-    let element = first
-    let scrolled = false
-    if (first.outside) {
-      if (first.larger) return { ok: true, target: { count: 1, refused: 'larger' }, page: first.page }
-      await located.locator.scrollIntoViewIfNeeded({ timeout: call.deadline.commandTimeoutMs })
-      scrolled = true
-      const again = await elementOf(session, located, call)
-      if (!again.ok || 'target' in again) return again
-      if (again.outside) return { ok: true, target: { count: 1, refused: again.larger ? 'larger' : 'outside' }, page: again.page }
-      element = again
-    }
-    const { clip, page, scale } = element
-    // Playwright's clip of a page's picture is measured from the viewport's top left corner, as the box is.
-    const box = { x: clip.left, y: clip.top, width: clip.right - clip.left, height: clip.bottom - clip.top }
-    const shot = await maskedPicture(session, { masks: request.mask, still: taken.animations === 'disabled' }, call, () => session.page.screenshot({ type: 'png', ...taken, clip: box, timeout: call.deadline.commandTimeoutMs }))
-    if (!shot.ok) return shot
-    return { ok: true, png: paintMasks(shot.png, shot.boxes, clip, color), scale: pictureScale(taken, scale), clip, page, ...(scrolled ? { scrolled: true } : {}) }
+    // Review finding 4: the element is measured, scrolled to and masked with the page's animations stopped, as the
+    // picture shows it, so its clip and the picture come from one moment.
+    return await stilled(session, still, call, () => elementPicture(session, { located, request, taken, color }, call))
   } catch (error) {
     return { ok: false, failure: failureFromPlaywright(error, { command: described, timeoutMs, inputSent: false, lost: session.lost(), signal: call.signal }) }
   }
+}
+
+// The picture of the one shown element `located` finds, scrolled into view when it runs past the viewport (C-059),
+// clipped to its box, with its masks painted over.
+async function elementPicture(session: PageSession, options: { readonly located: MeasuredTarget; readonly request: PictureRequest; readonly taken: ReturnType<typeof comparedAs>; readonly color: string }, call: Call): Promise<TakenPicture> {
+  const { located, request, taken, color } = options
+  const first = await elementOf(session, located, call)
+  if (!first.ok || 'target' in first) return first
+  // C-059: an element that runs past the viewport is scrolled into view, as Playwright's locator.screenshot does.
+  let element = first
+  let scrolled = false
+  if (first.outside) {
+    if (first.larger) return { ok: true, target: { count: 1, refused: 'larger' }, page: first.page }
+    await located.locator.scrollIntoViewIfNeeded({ timeout: call.deadline.commandTimeoutMs })
+    scrolled = true
+    const again = await elementOf(session, located, call)
+    if (!again.ok || 'target' in again) return again
+    if (again.outside) return { ok: true, target: { count: 1, refused: again.larger ? 'larger' : 'outside' }, page: again.page }
+    element = again
+  }
+  const { clip, page, scale } = element
+  // Playwright's clip of a page's picture is measured from the viewport's top left corner, as the box is.
+  const box = { x: clip.left, y: clip.top, width: clip.right - clip.left, height: clip.bottom - clip.top }
+  const shot = await maskedPicture(session, request.mask, call, () => session.page.screenshot({ type: 'png', ...taken, clip: box, timeout: call.deadline.commandTimeoutMs }))
+  if (!shot.ok) return shot
+  return { ok: true, png: paintMasks(shot.png, shot.boxes, clip, color), scale: pictureScale(taken, scale), clip, page, ...(scrolled ? { scrolled: true } : {}) }
 }
 
 /**

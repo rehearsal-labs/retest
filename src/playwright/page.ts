@@ -124,6 +124,8 @@ export interface Locator extends Finders {
   check(options?: PositionOptions): Promise<void>
   /** Unticks a checkbox by clicking it once, unless it is unticked already. */
   uncheck(options?: PositionOptions): Promise<void>
+  /** Ticks the control when `checked` is true and unticks it when false, as `check()` and `uncheck()` do. */
+  setChecked(checked: boolean, options?: PositionOptions): Promise<void>
   /**
    * Chooses one option of a `<select>`, named by its label or by its value. A bare string, a list and `{ index }` are
    * refused by name, since Playwright reads a string as a value or a label and Retest has to know which.
