@@ -16,7 +16,7 @@ import { configSource, eventsOf, runRetest, testNamed, writeProject } from './cl
 // green once the field has left the page. No frame of the video may be red; yellow and green frames prove the frames
 // around the secret are kept. The styled field is a text field drawn as dots by `-webkit-text-security`, which a page
 // can take away at any moment, so it paints red too: Retest withholds it. A secret typed key by key with
-// pressSequentially (lane D3) is held to the same rule. The cases need RETEST_DRIVER=playwright.
+// pressSequentially (lane D3) is held to the same rule.
 
 const engines: readonly WebEngine[] = ['chromium', 'firefox', 'webkit']
 // Made up, with spaces so its encoded forms differ.

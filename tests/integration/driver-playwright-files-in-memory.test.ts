@@ -9,7 +9,7 @@ import { configSource, eventsOf, filesHolding, runRetest, testNamed, writeProjec
 // Lane D3 (C-029), in a real run on each engine: a file given in memory as Playwright writes it, `{ name, mimeType,
 // buffer }`, reaches the page as a file of that name, size and text; the step's record names the file and its size,
 // and no file of the run and nothing it printed holds the bytes; a folder is refused by name with the raw access
-// sentence. The cases need RETEST_DRIVER=playwright.
+// sentence.
 
 const engines: readonly WebEngine[] = ['chromium', 'firefox', 'webkit']
 // Made up, with spaces, so its encoded forms differ.

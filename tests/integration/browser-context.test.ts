@@ -18,8 +18,7 @@ import { engineUnderTest } from './engines.ts'
 // -webkit run on Firefox and WebKit: a page with no viewport of its own (C-077), the browser context settings by
 // Playwright's names (C-082), Playwright's devices (C-076), a new viewport on an open page (C-163), IndexedDB in a saved
 // state (C-084) and a shown browser (C-075). Each case reads what the page itself sees. An engine that ends a case
-// otherwise declares it in engine-differences.ts with `driver: 'playwright'`. Retest's own drivers refuse every one of
-// these by name (driver-playwright-browsers-run.test.ts), so without RETEST_DRIVER=playwright the suite runs nothing.
+// otherwise declares it in engine-differences.ts.
 
 const engineCase = engineExpectations('browser-context')
 const account = { username: 'ada', password: 'pass-of-ada-1234' }

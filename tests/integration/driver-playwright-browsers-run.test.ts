@@ -5,12 +5,10 @@ import { serveBrowsersSite } from './browsers-site.ts'
 import { eventsOf, filesHolding, resultOf, runProject, runRetest, statesLeftIn, testNamed, writeProject } from './cli-harness.ts'
 
 // Lane D5 through a real `retest run`: a config's context settings and HTTP credentials from a secret, Playwright's
-// devices by name, `page.setViewportSize`, IndexedDB kept by a setup, and `--browser` by an engine's name, on the
-// Playwright driver; and Retest's own drivers refusing each by name, as they did every capability they lacked.
+// devices by name, `page.setViewportSize`, IndexedDB kept by a setup, and `--browser` by an engine's name.
 
 const engines: readonly WebEngine[] = ['chromium', 'firefox', 'webkit']
 const account = { username: 'ada', password: 'Basic-Pass 7Qx2-Lm9w' }
-const ownDrivers = { RETEST_DRIVER: '' }
 
 function config(body: string): string {
   return `import { chrome, chromium, defineConfig, env, firefox, webkit } from '@rehearsal-labs/retest'\n\nexport default defineConfig(${body})\n`
@@ -156,29 +154,3 @@ for (const engine of engines) {
   })
 }
 
-test("Retest's own drivers refuse a context setting and a new viewport by name, and send nothing", async (t) => {
-  const site = await serveBrowsersSite(t)
-  const root = await writeProject(t, {
-    'retest.config.ts': config(`{ apps: { web: chrome({ baseUrl: ${JSON.stringify(site.url)} }), german: chrome({ baseUrl: ${JSON.stringify(site.url)}, locale: 'de-DE' }) } }`),
-    'tests/own.retest.ts': `import { test } from '@rehearsal-labs/retest'
-
-test('opens a page in German', { apps: ['german'] }, async ({ german }) => {
-  await german.goto('/probe')
-})
-
-test('narrows the page', { apps: ['web'] }, async ({ web }) => {
-  await web.goto('/probe')
-  await web.setViewportSize({ width: 390, height: 700 })
-})
-`,
-  })
-  const run = await runProject(t, root, { env: ownDrivers })
-  assert.equal(resultOf(run).files.length, 1)
-  const german = testNamed(run, 'opens a page in German')
-  assert.equal(german.failure?.class, 'unsupported')
-  assert.match(german.failure?.message ?? '', /^Not supported: emulation\nRetest's own Chromium driver cannot take locale for the target chrome of the app german, which only the Playwright driver takes\.\nRun with RETEST_DRIVER=playwright, or leave out locale\./)
-  assert.equal(site.requests('/probe') >= 1, true, 'the other test opened its page')
-  const narrowed = testNamed(run, 'narrows the page')
-  assert.equal(narrowed.failure?.class, 'unsupported')
-  assert.equal(narrowed.failure?.message, "Not supported: emulation\nRetest's own Chromium driver cannot run page.setViewportSize({ width: 390, height: 700 }), since it keeps the size a page opened with.\nRun on the Playwright driver with RETEST_DRIVER=playwright, or give the target a viewport.")
-})
