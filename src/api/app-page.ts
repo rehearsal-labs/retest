@@ -92,7 +92,7 @@ export class AppPage implements Page<true> {
     return this.#run.action(this.#app, { kind: 'goto', url }, location, options)
   }
 
-  getByTestId(id: string): AppLocator {
+  getByTestId(id: string | RegExp): AppLocator {
     return this.#locator(testIdRecipe(id))
   }
 
@@ -339,7 +339,7 @@ export class AppFrame implements Frame<true> {
     this.#owner = owner
   }
 
-  getByTestId(id: string): AppLocator {
+  getByTestId(id: string | RegExp): AppLocator {
     return this.#locator(testIdRecipe(id))
   }
 
@@ -428,7 +428,7 @@ export class AppLocator implements Locator<true> {
     return this.#pointer('hover', pointOptions, options, (pointer) => ({ kind: 'hover', locator: recipe, ...pointer }))
   }
 
-  getByTestId(id: string): AppLocator {
+  getByTestId(id: string | RegExp): AppLocator {
     return this.#inside(testIdRecipe(id))
   }
 

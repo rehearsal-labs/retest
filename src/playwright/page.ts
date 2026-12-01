@@ -25,11 +25,12 @@ export type RoleOptionsFor<Role extends AriaRole> = Role extends 'row' ? Omit<Ro
  */
 export interface Finders {
   /**
-   * Finds the elements whose `data-testid` equals `testId` exactly.
+   * Finds the elements whose test id equals `testId` exactly, or holds a match of a `RegExp`. It is read from
+   * `data-testid`, or from the attribute the config's `testIdAttribute` names.
    *
    * @example await page.getByTestId('save-task').click()
    */
-  getByTestId(testId: string): Locator
+  getByTestId(testId: string | RegExp): Locator
   /**
    * Finds elements by ARIA role and accessible name. A row by name is refused, since Chrome gives a table row no
    * name from its cells where Playwright does.

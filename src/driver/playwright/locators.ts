@@ -32,7 +32,7 @@ export type FilterOptions<L> = { has?: L; hasNot?: L; hasText?: string | RegExp;
 /** Where a step looks, written as the finders Playwright's page, frames and locators share. */
 export interface FinderScope<L> {
   getByRole(role: AriaRole, options?: RoleFinderOptions): L
-  getByTestId(testId: string): L
+  getByTestId(testId: string | RegExp): L
   getByText(text: string | RegExp, options?: { exact?: boolean }): L
   getByLabel(text: string | RegExp, options?: { exact?: boolean }): L
   getByPlaceholder(text: string | RegExp, options?: { exact?: boolean }): L

@@ -36,7 +36,7 @@ import type { ProcessEvent, TestFileMessage, TestFileProcess } from './test-file
 import { hostTime } from '../api/run-time.ts'
 import { checkShapeProblem, runCheck } from '../assertions/check-loop.ts'
 import { refusedAnswer } from '../evaluation/attempt.ts'
-import { commandLocators, describeCommand, isNavigationKind } from '../protocol/commands.ts'
+import { commandLocators, describeCommand, isNavigationKind, withTestIdAttributeIn } from '../protocol/commands.ts'
 import { Deadline, elapsedMs, monotonicClock, smallestBudget } from '../protocol/deadline.ts'
 import { dragProblem } from '../protocol/drag.ts'
 import { formatSessionId } from '../protocol/evidence.ts'
@@ -126,6 +126,11 @@ export type RunningTestOptions = {
    * Without it, `page.raw()` is refused by name.
    */
   raw?: AttemptRaw
+  /**
+   * The attribute a web page's test ids are read from, when the config's `testIdAttribute` names one other than
+   * `data-testid` (C-004). The runner writes it into each test id step of a command to a web page.
+   */
+  testIdAttribute?: string
 }
 
 /**
@@ -532,6 +537,10 @@ export class RunningTest {
     const page = this.#options.pages.get(message.app) ?? this.#popupPages.get(message.app)
     if (page === undefined && respond !== undefined) return respond({ ok: false, failure: withLocation(failure('usage', `The page of ${message.app} is gone, so Retest could not look at it.`), message.location) })
     if (page === undefined) return this.#violation(`sent a command for the app ${JSON.stringify(message.app)}, which this test does not use`)
+    // C-004: the runner writes the config's test id attribute into every test id step of a command to a web page, so its
+    // own checks, its records and the driver all read that attribute. A native app's test ids are not attributes.
+    const testIdAttribute = this.#options.testIdAttribute
+    if (testIdAttribute !== undefined && !(page instanceof NativePageAdapter)) message = { ...message, command: withTestIdAttributeIn(message.command, testIdAttribute) }
     if (this.#inFlight.has(message.id) || this.#evaluating.has(message.id) || this.#inboxReads.has(message.id) || this.#checking.has(message.id)) return this.#violation(`sent command ${message.id} again while the first was still running`)
     const running = this.#busyWith(message.app, isLook(message.command))
     if (running !== undefined) return this.#refuseConcurrent(message, running, respond)
