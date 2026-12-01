@@ -308,6 +308,7 @@ const identityPage = `<!doctype html>
 <button type="button" data-testid="validate">Validate</button>
 <input aria-label="Locked" data-testid="locked" aria-disabled="true">
 <input aria-label="Restless" data-testid="restless">
+<select aria-label="Country" data-testid="restless-select"><option>Armenia</option><option>Canada</option></select>
 <p data-testid="heard"></p>
 <script>
 const byTestId = (id) => document.querySelector('[data-testid="' + id + '"]')
@@ -317,8 +318,8 @@ addEventListener('focus', (event) => {
   const target = event.target
   if (!(target instanceof HTMLElement) || target.dataset.testid === undefined) return
   heard('focus:' + target.dataset.testid)
-  // The app replaces this field with a copy each time it takes the focus.
-  if (target.dataset.testid === 'restless') target.replaceWith(target.cloneNode())
+  // The app replaces this field and this select with a copy each time either takes the focus.
+  if (target.dataset.testid === 'restless' || target.dataset.testid === 'restless-select') target.replaceWith(target.cloneNode(true))
 }, true)
 // While it validates, the app replaces the field with a disabled one of the same name, as a form that renders again does.
 byTestId('validate').addEventListener('click', () => { byTestId('slot').innerHTML = '<input aria-label="Code" data-testid="code" aria-disabled="true">' })
@@ -364,6 +365,8 @@ test(`review finding 7: an action reaches the element the runner judged, a key i
     const refused = commandFailure(await opened.execute({ kind: 'press', locator: byTestId('locked'), key: 'a' }, 1000))
     assert.equal(refused.class, 'not_actionable', refused.message)
     assert.equal(refused.details?.['check'], 'enabled', refused.message)
+    assert.equal(refused.details?.['rule'], 'R7', refused.message)
+    assert.match(refused.message, /^Refused: R7 real-input\n/)
     const heard = (await observe(opened, 'heard')).text
     assert.equal(heardTimes(heard, 'key:locked'), 0, 'the page heard no key')
     assert.equal(heardTimes(heard, 'focus:locked'), 0, 'nor a focus of the field')
@@ -375,6 +378,17 @@ test(`review finding 7: an action reaches the element the runner judged, a key i
     const heard = (await observe(opened, 'heard')).text
     assert.equal(heardTimes(heard, 'focus:restless'), 1, `the page heard: ${heard ?? ''}`)
     assert.equal(heardTimes(heard, 'key:restless'), 0)
+  })
+
+  // Review 3, finding 5: the select's own plan read focuses it, and the call says so, as a field's read does.
+  await t.test('a select the page replaces as it takes the focus hears Retest focus it once, and no key', async () => {
+    const result = await sendAction(opened, { kind: 'select', locator: byTestId('restless-select'), choices: [{ label: 'Canada' }] }, 1500)
+    assert.equal(result.ok, false, JSON.stringify(result))
+    const refused = commandFailure(result)
+    assert.equal(refused.details?.['focusSent'], true, refused.message)
+    const heard = (await observe(opened, 'heard')).text
+    assert.equal(heardTimes(heard, 'focus:restless-select'), 1, `the page heard: ${heard ?? ''}`)
+    assert.equal(heardTimes(heard, 'key:restless-select'), 0)
   })
 })
 

@@ -371,6 +371,9 @@ async function awaitPlan(session: PageSession, { locator, recipe }: { readonly l
     const finalRead = call.deadline.reached
     const opening = session.navigation.opening() !== undefined
     const read = opening ? undefined : await readSelect(locator, choices, multiple, call, session.engine === 'webkit')
+    // A plan read that came as far as the focus focused the select, and the page heard it, whether it kept the focus or
+    // not: a select replaced after it is not looked for and focused again (review 3, finding 5), as a field is not.
+    if (read?.status === 'ready' || (read?.status === 'blocked' && read.check === 'focused')) call.noteFocus()
     // A pinned select the read no longer finds at its place may have been moved or replaced: the wait ends at once.
     const gone = read === undefined && !opening ? await pinnedGone(session, recipe, call) : undefined
     if (gone !== undefined) return { ok: false, failure: gone }

@@ -1142,6 +1142,9 @@ describe('commands', () => {
     assert.equal(describeCommand({ kind: 'setViewportSize', width: 390, height: 844 }), 'page.setViewportSize({ width: 390, height: 844 })')
     assert.equal(describeCommand({ kind: 'press', key: "'" }), "page.keyboard.press('\\'')")
     assert.equal(describeCommand({ kind: 'press', key: 'x'.repeat(500) }), `page.keyboard.press('${'x'.repeat(200)}…')`)
+    // Review 3, finding 9: typed text is named by its length, as its record names it.
+    assert.equal(describeCommand({ kind: 'press', key: 'Sup3r-s3cret!!', typed: 'keys', delay: 200 }), 'page.keyboard.type(text of 14 characters, { delay: 200 })')
+    assert.equal(describeCommand({ kind: 'press', key: 'é', typed: 'text' }), 'page.keyboard.insertText(text of 1 character)')
     assert.equal(
       describeCommand({ kind: 'fill', locator: { by: 'label', text: 'Password' }, value: { secret: 'password' } }),
       `getByLabel('Password').fill(secret("password"))`,

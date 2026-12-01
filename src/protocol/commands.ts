@@ -453,7 +453,8 @@ export const commandResultSchema: Schema<CommandResult> = s.union([
 
 /**
  * Names a page command the way a test writes it. A `fill` value is never shown; a secret shows its name, and a code
- * or a link from an inbox its placeholder. A long `press` key or option is cut short, as messages cut any text.
+ * or a link from an inbox its placeholder. Text typed on the page's keyboard shows only its length, as its record does.
+ * A long `press` key or option is cut short, as messages cut any text.
  *
  * @example describeCommand({ kind: 'click', locator: { by: 'testId', value: 'save-task' } }) // "getByTestId('save-task').click()"
  */
@@ -485,9 +486,10 @@ export function describeCommand(command: PageCommand): string {
     case 'hover':
       return `${describeLocator(command.locator)}.${command.kind}(${describePointerOptions(command)})`
     case 'press': {
-      const key = stringLiteral(shorten(command.key)) + (command.delay === undefined ? '' : `, { delay: ${command.delay} }`)
+      const delay = command.delay === undefined ? '' : `, { delay: ${command.delay} }`
+      if (command.typed !== undefined) return `page.keyboard.${command.typed === 'keys' ? 'type' : 'insertText'}(${describeTypedText(command.key)}${delay})`
+      const key = stringLiteral(shorten(command.key)) + delay
       if (command.stroke !== undefined) return `page.keyboard.${command.stroke}(${key})`
-      if (command.typed !== undefined) return `page.keyboard.${command.typed === 'keys' ? 'type' : 'insertText'}(${key})`
       return command.locator === undefined ? `page.keyboard.press(${key})` : `${describeLocator(command.locator)}.press(${key})`
     }
     case 'select': {
@@ -536,6 +538,13 @@ export function describeCommand(command: PageCommand): string {
     case 'observeLoadState':
       return `a wait for the page's ${command.state === 'commit' ? 'commit' : stringLiteral(command.state)} state`
   }
+}
+
+// Review 3, finding 9: text typed on the page's keyboard is named by its length, never by its text (C-023), as a field's
+// value may be a password the test typed itself. The length is the one its record holds (`valueLength`).
+function describeTypedText(text: string): string {
+  const { length } = text
+  return `text of ${length} ${length === 1 ? 'character' : 'characters'}`
 }
 
 function describeFillValue(value: FillValue): string {
