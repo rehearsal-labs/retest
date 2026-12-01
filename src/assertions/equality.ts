@@ -1,18 +1,20 @@
 import { formatValue } from '../api/format-value.ts'
 
-// Lane D2, C-051: `toEqual` and `toStrictEqual` as Playwright Test 1.65.1 compares, which is Jest's `equals` with its
-// iterable tester, and for `toStrictEqual` its type, sparse-array and buffer testers (playwright/lib/matchers/expect.js).
-// Where Playwright's comparison looks only at a value's own keys and so finds two values equal whatever they hold
-// elsewhere, Retest does not compare at all: it refuses the value by name (`NotCompared`), so no check passes on a
-// difference neither side can see and none is decided differently from Playwright's in silence.
+// Lane D2, C-051 and D167: `toEqual` and `toStrictEqual` as Playwright Test 1.65.1 compares, which is Jest's `equals`
+// with its iterable tester, and for `toStrictEqual` its type, sparse-array and buffer testers
+// (playwright/lib/matchers/expect.js). An instance of a class is compared by its own enumerable keys, as Playwright's is,
+// so its private fields and the state its closures hold are not seen. Where Playwright's own answer is broken or
+// meaningless, Retest refuses by name (`NotCompared`, `refusedKinds`): buffers, a Promise, the weak collections, a Blob
+// or a File, two errors of one message that differ in their cause or fields, and two Sets or Maps that are equal one
+// way only, where Playwright's answer depends on the order of its two arguments.
 
 /** How `toEqual` compares, printed with every result so a reader never has to guess. */
 export const equalComparison =
-  'deep equality: primitives by Object.is, own keys and symbols with keys set to undefined left out, arrays and typed arrays item by item, Date by its time, RegExp by source and flags, URL by its address, an Error by its message, a Map and a Set by member in any order, other iterables item by item, as Playwright Test compares; an instance of a class, a Blob, a Promise and a buffer are refused'
+  "deep equality: primitives by Object.is, own enumerable keys and symbols of any object whatever its class, keys set to undefined left out, arrays and typed arrays item by item, Date by its time, RegExp by source and flags, URL by its address, an Error by its message, a Map and a Set by member in any order, other iterables item by item, as Playwright Test compares; private fields are not seen; a buffer, a Promise, a weak collection, a Blob or File, errors of one message with another cause or fields, and Sets or Maps equal one way only are refused"
 
 /** How `toStrictEqual` compares. */
 export const strictComparison =
-  'strict deep equality, as Playwright Test compares: as toEqual, but keys set to undefined count, both values are made by the same class, arrays keep the same holes and a typed array compares by its bytes; an instance of a class, a Blob, a Promise and a buffer are refused'
+  'strict deep equality, as Playwright Test compares: as toEqual, but keys set to undefined count, both values are made by the same class, arrays keep the same holes and a typed array compares by its bytes; the same values as toEqual are refused'
 
 /** How a comparison reads keys and types: Playwright's `toEqual` (loose) or `toStrictEqual` (strict). */
 type Mode = {
@@ -33,19 +35,27 @@ function membersOf(mode: Mode): Mode {
 // The pairs being compared further up, as Jest keeps them, so a cycle on one side matches only the same cycle on the other.
 type Stacks = { readonly actual: object[]; readonly expected: object[] }
 
+/** The values `toEqual` and `toStrictEqual` refuse by name, and nothing else (D167). */
+export const refusedKinds = ['ArrayBuffer', 'DataView', 'Promise', 'WeakMap', 'WeakSet', 'WeakRef', 'Blob', 'File', 'errors', 'one way'] as const
+
+/** One of `refusedKinds`. */
+export type RefusedKind = (typeof refusedKinds)[number]
+
 /**
- * A value `toEqual` or `toStrictEqual` does not compare, and why: what Playwright's comparison would leave unseen.
+ * A value `toEqual` or `toStrictEqual` does not compare, and why: Playwright's own answer there is broken or meaningless.
  * Thrown from inside a comparison and turned into the matcher's refusal by name.
  */
 export class NotCompared extends Error {
+  readonly kind: RefusedKind
   readonly what: string
   readonly at: string
   readonly why: string
   readonly todo: string
 
-  constructor(what: string, at: string, why: string, todo: string) {
+  constructor({ kind, what, at, why, todo }: { kind: RefusedKind; what: string; at: string; why: string; todo: string }) {
     super(`${what} is not compared`)
     this.name = 'NotCompared'
+    this.kind = kind
     this.what = what
     this.at = at
     this.why = why
@@ -95,8 +105,8 @@ function differ(actual: unknown, expected: unknown, path: string, mode: Mode, st
   if (kind !== Object.prototype.toString.call(expected)) return path
   const special = differSpecial(kind, actual, expected, path)
   if (special !== 'keyed') return special
-  refuseUnseen(actual, path)
-  refuseUnseen(expected, path)
+  refuseBroken(actual, path)
+  refuseBroken(expected, path)
   return withinStacks(actual, expected, path, stacks, () => differKeyed(actual, expected, path, mode, stacks))
 }
 
@@ -155,47 +165,34 @@ function withinStacks(actual: object, expected: object, path: string, stacks: St
   return found
 }
 
-// A value Playwright compares by its own keys though what it holds lies elsewhere, so any two of them compare equal
-// there: an instance of a class, which can keep fields private or work them out in getters, and the built-ins that
-// keep what they hold outside their keys. Plain objects, arrays, arguments and typed arrays hold it all in their keys.
-// A built-in is told by the tag it shows, such as Blob, since Node writes several of them in JavaScript; an instance of
-// a class shows Object.
-function refuseUnseen(value: object, path: string): void {
-  if (Array.isArray(value) || isTypedArray(value) || Object.prototype.toString.call(value) === '[object Arguments]') return
-  const prototype: unknown = Object.getPrototypeOf(value)
-  if (prototype === Object.prototype || prototype === null) return
+// A built-in whose equality Playwright's comparison gets wrong: it reads only own keys, and these keep what they hold
+// elsewhere, so any two compare equal there, or, for a buffer, its toStrictEqual throws. A built-in is told by the tag it
+// shows, such as Blob, since Node writes several of them in JavaScript. Every other object, an instance of a class
+// included, is compared by its keys as Playwright compares it.
+function refuseBroken(value: object, path: string): void {
   const tag = Object.prototype.toString.call(value).slice('[object '.length, -1)
-  const unseen = builtInUnseen[tag]
-  if (unseen !== undefined) throw new NotCompared(unseen.what, path, unseen.why, unseen.todo)
-  if (tag !== 'Object') throw new NotCompared(`a ${tag}`, path, `MATCHER in Playwright compares only its own keys, and a ${tag} keeps what it holds elsewhere, so any two compare equal there.`, 'Compare what it holds.')
-  const maker: unknown = Reflect.get(value, 'constructor')
-  const name = typeof maker === 'function' && maker.name !== '' ? maker.name : 'a value with a prototype of its own'
-  throw new NotCompared(
-    `an instance of ${name}`,
-    path,
-    'MATCHER in Playwright compares only its own keys, so what a class keeps in private fields or works out in getters is never compared.',
-    'Compare the fields you mean as a plain object, such as expect({ ...point }).MATCHER({ x: 1, y: 2 }).',
-  )
+  const broken = brokenBuiltIns[tag]
+  if (broken !== undefined) throw new NotCompared({ ...broken, at: path })
 }
 
-type Unseen = { readonly what: string; readonly why: string; readonly todo: string }
+type Broken = { readonly kind: RefusedKind; readonly what: string; readonly why: string; readonly todo: string }
 
-const bytes: Unseen = {
+const bytes: Broken = {
+  kind: 'ArrayBuffer',
   what: 'an ArrayBuffer',
   why: "Playwright's toEqual finds any two equal, since a buffer's bytes are not in its keys, and its toStrictEqual throws on two that differ.",
   todo: 'Compare a view of its bytes, such as expect(new Uint8Array(buffer)).MATCHER(new Uint8Array([1, 2])).',
 }
 
-const builtInUnseen: Readonly<Record<string, Unseen>> = {
+const brokenBuiltIns: Readonly<Record<string, Broken>> = {
   ArrayBuffer: bytes,
-  SharedArrayBuffer: { ...bytes, what: 'a SharedArrayBuffer' },
-  DataView: { ...bytes, what: 'a DataView', todo: 'Compare a view of its bytes, such as expect(new Uint8Array(view.buffer)).MATCHER(new Uint8Array([1, 2])).' },
-  Blob: { what: 'a Blob', why: 'MATCHER in Playwright finds any two Blobs equal, since what a Blob holds is not in its keys.', todo: "Compare its text, such as expect(await blob.text()).toBe('Saved')." },
-  File: { what: 'a File', why: 'MATCHER in Playwright finds any two Files equal, since what a File holds is not in its keys.', todo: "Compare its name and text, such as expect(await file.text()).toBe('Saved')." },
-  Promise: { what: 'a Promise', why: 'MATCHER in Playwright finds any two Promises equal.', todo: 'Await it, then compare its value.' },
-  WeakMap: { what: 'a WeakMap', why: 'MATCHER in Playwright finds any two equal, since what a WeakMap holds cannot be listed.', todo: 'Compare what you put in it.' },
-  WeakSet: { what: 'a WeakSet', why: 'MATCHER in Playwright finds any two equal, since what a WeakSet holds cannot be listed.', todo: 'Compare what you put in it.' },
-  WeakRef: { what: 'a WeakRef', why: 'MATCHER in Playwright finds any two equal.', todo: 'Compare what it refers to, read with deref().' },
+  DataView: { ...bytes, kind: 'DataView', what: 'a DataView', todo: 'Compare a view of its bytes, such as expect(new Uint8Array(view.buffer)).MATCHER(new Uint8Array([1, 2])).' },
+  Blob: { kind: 'Blob', what: 'a Blob', why: 'MATCHER in Playwright finds any two Blobs equal, since what a Blob holds is not in its keys.', todo: "Compare its text, such as expect(await blob.text()).toBe('Saved')." },
+  File: { kind: 'File', what: 'a File', why: 'MATCHER in Playwright finds any two Files equal, since what a File holds is not in its keys.', todo: "Compare its name and text, such as expect(await file.text()).toBe('Saved')." },
+  Promise: { kind: 'Promise', what: 'a Promise', why: 'MATCHER in Playwright finds any two Promises equal.', todo: 'Await it, then compare its value.' },
+  WeakMap: { kind: 'WeakMap', what: 'a WeakMap', why: 'MATCHER in Playwright finds any two equal, since what a WeakMap holds cannot be listed.', todo: 'Compare what you put in it.' },
+  WeakSet: { kind: 'WeakSet', what: 'a WeakSet', why: 'MATCHER in Playwright finds any two equal, since what a WeakSet holds cannot be listed.', todo: 'Compare what you put in it.' },
+  WeakRef: { kind: 'WeakRef', what: 'a WeakRef', why: 'MATCHER in Playwright finds any two equal.', todo: 'Compare what it refers to, read with deref().' },
 }
 
 // Playwright's iterable tester: two Maps or two Sets by their members in any order, and any other iterable built-in,
@@ -205,8 +202,6 @@ function differIterables(actual: object, expected: object, path: string, mode: M
   if (Array.isArray(actual) || Array.isArray(expected) || ArrayBuffer.isView(actual) || ArrayBuffer.isView(expected)) return 'not iterable'
   if (!isIterable(actual) || !isIterable(expected)) return 'not iterable'
   if (!sameType(actual, expected)) return path
-  // An iterable built-in, such as URLSearchParams or Headers, is read item by item; one made by a class is refused.
-  if (Object.prototype.toString.call(actual) === '[object Object]') refuseUnseen(actual, path)
   return withinStacks(actual, expected, path, stacks, () => {
     if (actual instanceof Set && expected instanceof Set) return differSets(actual, expected, path, mode, stacks)
     if (actual instanceof Map && expected instanceof Map) return differMaps(actual, expected, path, mode, stacks)
@@ -268,30 +263,33 @@ function differMaps(actual: Map<unknown, unknown>, expected: Map<unknown, unknow
 
 function oneWay(kind: 'Sets' | 'Maps', path: string): NotCompared {
   const member = kind === 'Sets' ? 'member' : 'entry'
-  return new NotCompared(
-    `these two ${kind}`,
-    path,
-    `each ${member} of the first has an equal one in the second, but not each of the second in the first, and MATCHER in Playwright reads them one way only.`,
-    'Compare them as arrays in one order, such as expect([...first].sort()).MATCHER([...second].sort()).',
-  )
+  return new NotCompared({
+    kind: 'one way',
+    what: `these two ${kind}`,
+    at: path,
+    why: `each ${member} of the first has an equal one in the second, but not each of the second in the first, and MATCHER in Playwright reads them one way only, so its answer turns on which value it is given first.`,
+    todo: 'Compare them as arrays in one order, such as expect([...first].sort()).MATCHER([...second].sort()).',
+  })
 }
 
-// Playwright compares two errors by their message alone. When the messages agree but the errors differ in what
-// Playwright does not read, their class, cause or own fields, Retest refuses rather than call them equal.
+// Playwright compares two errors by their message alone, and toStrictEqual by their class too, as it does every
+// object's. Their class is left to that rule. When the messages agree but the errors differ in their cause or own
+// fields, such as a status, which a test that builds the expected error writes in order to check them, Retest refuses
+// rather than call them equal (D167).
 function differErrors(actual: Error, expected: Error, path: string, mode: Mode): string | undefined {
   if (actual.message !== expected.message) return `${path}.message`
   const unread: string[] = []
-  if (!mode.types && Object.getPrototypeOf(actual) !== Object.getPrototypeOf(expected)) unread.push('class')
   const causes = [Object.hasOwn(actual, 'cause'), Object.hasOwn(expected, 'cause')]
   if (causes[0] !== causes[1] || (causes[0] === true && looseDifferenceSafe(actual.cause, expected.cause))) unread.push('cause')
   if (looseDifferenceSafe(fieldsOf(actual), fieldsOf(expected))) unread.push('fields')
   if (unread.length === 0) return undefined
-  throw new NotCompared(
-    'two errors with one message',
-    path,
-    `MATCHER in Playwright compares ${mode.types ? 'two errors of one class' : 'errors'} by their message alone, and these differ in their ${listed(unread)}.`,
-    'Compare what you mean, such as expect(error.status).toBe(404).',
-  )
+  throw new NotCompared({
+    kind: 'errors',
+    what: 'two errors with one message',
+    at: path,
+    why: `MATCHER in Playwright compares ${mode.types ? 'two errors of one class' : 'errors'} by their message alone, and these differ in their ${listed(unread)}.`,
+    todo: 'Compare what you mean, such as expect(error.status).toBe(404).',
+  })
 }
 
 // An error's own fields: its enumerable keys, and the errors an AggregateError holds.
@@ -317,8 +315,8 @@ function listed(words: readonly string[]): string {
   return `${words.slice(0, -1).join(', ')} and ${words.at(-1) ?? ''}`
 }
 
-// Jest's keyed comparison: the own enumerable keys, symbols included, of plain objects, arrays, arguments and typed
-// arrays. Loose, a key set to undefined on one side matches its absence on the other; strict, it counts, an array keeps
+// Jest's keyed comparison: the own enumerable keys, symbols included, of any object, an instance of a class as much as a
+// plain object. Loose, a key set to undefined on one side matches its absence on the other; strict, it counts, an array keeps
 // its length and its holes, and every value below is compared strictly.
 function differKeyed(actual: object, expected: object, path: string, mode: Mode, stacks: Stacks): string | undefined {
   if (mode.types && Array.isArray(actual) && Array.isArray(expected)) {
