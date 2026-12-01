@@ -73,7 +73,7 @@ test('doctor reports a missing browser, one that does not start, an app that doe
   const text = doctor.stdout
   // The config reads executablePath against its own folder, so on Windows the path is on that folder's drive.
   const missing = resolve(root, '/nonexistent/chromium')
-  assert.ok(text.includes(`✗ Chromium did not start on the Playwright driver: No browser at ${missing}. Pass the path to a Chromium or Chrome executable.`), text)
+  assert.ok(text.includes(`✗ No browser at ${missing}. Pass the path to a Chromium or Chrome executable.`), text)
   assert.match(text, new RegExp(`http://127\\.0\\.0\\.1:${deadPort} +✗ did not answer\\n +Start the app, or add start to the config so Retest starts it\\.`))
   assert.match(text, new RegExp(`✗ The server for api did not answer at ${silent} within 1000 ms\\.`))
   assert.match(text, /Check start in the config: its command, and ready, the address that answers once the app is up\./)
