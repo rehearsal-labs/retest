@@ -12,6 +12,8 @@ The npm package name is `@rehearsal-labs/retest`; see [the naming check](naming.
 
 Every test is held to nine trust rules, R1 to R9. [Trust rules](rules.md) names each one, what it guards against, what Retest says when it refuses something, and what to do. A refusal of a rule starts with a line such as `Refused: R7 real-input` and carries the rule in `details.rule`.
 
+Tests written for Retest 0.5.2: [Moving to 0.6](migrating-to-0.6.md) lists what changes for them, and what to do.
+
 ## Prerequisites
 
 - Node.js 24.12 or later. Retest loads `.ts` files with Node's own TypeScript transformer, so TypeScript is needed only to check types; see [TypeScript and imports](#typescript-and-imports).
@@ -3102,6 +3104,7 @@ SIGINT and SIGTERM take the same path. The running test stops, and the run recor
 ## Project documents
 
 - [README](../README.md)
+- [Moving to 0.6](migrating-to-0.6.md), for tests written for 0.5.2
 - [Architecture](architecture.md)
 - [Playwright compatibility](compatibility/playwright.md) and [conformance on Chrome, Firefox and WebKit](compatibility/conformance.md)
 - Where [Firefox](compatibility/firefox.md) and [WebKit](compatibility/webkit.md) differ from Chrome
