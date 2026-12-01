@@ -251,7 +251,7 @@ test("page.popup() gives a test the windows an Electron app opens, from its docu
   // The Electron rule holds in a popup window: no base URL counts, and a file address has no origin.
   assert.match(testNamed(run, names.secret).failure?.message ?? '', /^Refused: R1 secret-stays-out\nRetest did not type the secret "password": the window has not opened a web address yet, and in an Electron app it may be typed only on an origin secretOrigins lists for it/)
   assert.deepEqual(filesHolding(run.output, password), [])
-  assert.match(testNamed(run, names.goto).failure?.message ?? '', drivenByPlaywright() ? /^Could not open https:\/\/example\.test\/: net::ERR_NAME_NOT_RESOLVED/ : /^goto\(\) is not available on a window of the Electron app desktop \(target electron\): the app has no address/)
+  assert.match(testNamed(run, names.goto).failure?.message ?? '', drivenByPlaywright() ? /^Could not open https:\/\/example\.test\/: net::ERR_NAME_NOT_RESOLVED/ : /^Not supported: navigate\nRetest's own driver of an Electron app cannot open an address in a window of the Electron app desktop \(target electron\): the app has no address/)
 
   // Every window is recorded with the window that opened it, or none for the main process's, and the page it became.
   const records = windowsRecords(run)
