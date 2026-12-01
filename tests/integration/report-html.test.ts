@@ -25,7 +25,7 @@ import { defaultDiagnosticsPolicy } from '../../src/diagnostics/policy.ts'
 import { Redactor } from '../../src/runner/redactor.ts'
 import { readArtifactFile, resultArtifactReferences } from '../../src/store/artifacts.ts'
 import { assertOk, browserPath, byRole, byText, click, goto, groupExists, launch, observe, openApp, openPage, setupMs } from './browser-harness.ts'
-import { budgets, configSource, finishRun, onlyEvent, repositoryRoot, RetestProcess, runCli, scratchFolder, writeProject } from './cli-harness.ts'
+import { budgets, configSource, finishRun, onlyEvent, repositoryRoot, RetestProcess, runCli, scratchFolder, waitFor, writeProject } from './cli-harness.ts'
 import { recordingSkip } from './recording-harness.ts'
 
 // One real run on Chrome, two tests passing and one failing, with `--reporter html`; then `retest report` on the same
@@ -99,7 +99,7 @@ function recordsOf(written: readonly Written[]): DiagnosticRecord[] {
   })
 }
 
-type ServedFolder = { url: string; requested: string[]; refused: string[] }
+type ServedFolder = { url: string; requested: string[]; answered: string[]; refused: string[] }
 
 const contentTypes: Readonly<Record<string, string>> = { html: 'text/html; charset=utf-8', png: 'image/png', jpg: 'image/jpeg', jsonl: 'application/jsonl' }
 
@@ -110,6 +110,7 @@ const contentTypes: Readonly<Record<string, string>> = { html: 'text/html; chars
  */
 async function serveFolder(t: TestContext, folder: string): Promise<ServedFolder> {
   const requested: string[] = []
+  const answered: string[] = []
   const refused: string[] = []
   const server = createServer((request, response) => {
     const raw = new URL(request.url ?? '/', 'http://127.0.0.1').pathname.slice(1)
@@ -134,6 +135,7 @@ async function serveFolder(t: TestContext, folder: string): Promise<ServedFolder
       return
     }
     response.writeHead(200, { 'content-type': contentTypes[reference.split('.').at(-1) ?? ''] ?? 'application/octet-stream', 'cache-control': 'no-store' })
+    response.once('finish', () => answered.push(reference))
     response.end(read.bytes)
   })
   server.listen(0, '127.0.0.1')
@@ -144,7 +146,7 @@ async function serveFolder(t: TestContext, folder: string): Promise<ServedFolder
   })
   const address = server.address()
   assert.ok(address !== null && typeof address === 'object')
-  return { url: `http://127.0.0.1:${address.port}`, requested, refused }
+  return { url: `http://127.0.0.1:${address.port}`, requested, answered, refused }
 }
 
 /** The run's outcome and each test's status, as the report's outcome data block states them. */
@@ -216,6 +218,10 @@ test('a real run writes a report that Chrome shows from its folder: the failing 
   await visibleOnce(page, byText('"Another task"'), 'the expected value')
   await visibleOnce(page, byText('"Release checklist"'), 'the received value')
   await visibleOnce(page, byRole('img', 'Failure screenshot of web', true), 'the screenshot')
+  // The image is shown, with its alternative text, before its picture has been asked for, and Chrome tells of a request
+  // before it sends it: once the folder has answered the picture, the collector has heard its request (report-html on
+  // macOS, and once on Linux, ended the capture first).
+  await waitFor('the folder to answer the screenshot', () => served.answered.includes(screenshot))
   // Each test's heading and its row in the table say how much of its evidence is here, apart from its outcome.
   const evidence = await observe(page, byText('Evidence complete'))
   assert.ok(evidence.count === 6 && evidence.items.every((item) => item.visible), `the evidence status: ${JSON.stringify(evidence)}`)
