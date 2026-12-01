@@ -100,6 +100,11 @@ const captureSource = String.raw`function capturePrimordials() {
     destinationUrl: navigationApi ? getter(NavigationDestination.prototype, 'url') : undefined,
     sameDocument: navigationApi ? getter(NavigationDestination.prototype, 'sameDocument') : undefined,
     window,
+    // The window's document as it is now. On Firefox a frame of the page's own origin keeps the window of its first,
+    // empty document, and Playwright runs no init script for the document that replaces it, so the guard made for the
+    // empty document is the frame's guard and must read the document the window holds when it is asked (lane G5).
+    // The window's document is an own accessor of every window, which no page can redefine.
+    windowDocument: getter(window, 'document'),
     document,
     location,
   }
@@ -125,6 +130,7 @@ const guardSource = String.raw`function createGuard(P, reportName, shareable) {
   let straysPass = false
   const apply = P.apply
   const blank = () => P.create(null)
+  const currentDocument = () => (P.windowDocument === undefined ? P.document : apply(P.windowDocument, P.window, []))
   const field = (object, name) => (object !== null && typeof object === 'object' && P.hasOwn(object, name) ? object[name] : undefined)
   // An answer is an object with no prototype, so JSON.stringify finds no toJSON the page put on Object.prototype.
   const make = (entries) => {
@@ -282,7 +288,7 @@ const guardSource = String.raw`function createGuard(P, reportName, shareable) {
     return apply(P.eventTarget, event, [])
   }
   const deepActive = () => {
-    let active = apply(P.activeElement, P.document, [])
+    let active = apply(P.activeElement, currentDocument(), [])
     for (let steps = 0; active !== null && steps < 100; steps += 1) {
       const root = apply(P.shadowRoot, active, [])
       if (root === null) break
@@ -548,16 +554,27 @@ const guardSource = String.raw`function createGuard(P, reportName, shareable) {
     return state.sentinelHeard
   }
   // document.open() erases every listener of the window and the document, in every world. It keeps this one.
+  // The document the observer below watches, which follows the window's document (lane G5).
+  let watched = null
   const keepListening = () => {
+    watchDocument()
     if (listening()) return
     state.erased += 1
     listen()
   }
-  listen()
-  if (P.navigation !== null) apply(P.addEventListener, P.navigation, ['navigate', onNavigate, listenerOptions()])
   const observerOptions = blank()
   observerOptions.childList = true
-  apply(P.observe, new P.MutationObserverConstructor(keepListening), [P.document, observerOptions])
+  const observer = new P.MutationObserverConstructor(keepListening)
+  const watchDocument = () => {
+    const current = currentDocument()
+    if (current === watched) return
+    watched = current
+    apply(P.observe, observer, [current, observerOptions])
+  }
+  listen()
+  if (P.navigation !== null) apply(P.addEventListener, P.navigation, ['navigate', onNavigate, listenerOptions()])
+  watchDocument()
+  apply(P.addEventListener, P.window, ['DOMContentLoaded', watchDocument, listenerOptions()])
 
   const selectAll = (element) => {
     try {
@@ -584,13 +601,13 @@ const guardSource = String.raw`function createGuard(P, reportName, shareable) {
     state.strayCount = 0
     return make([['stray', stray], ['strayCount', count]])
   }
-  const facts = () => make([['href', P.location.href], ['title', cut(apply(P.title, P.document, []), 65536)]])
+  const facts = () => make([['href', P.location.href], ['title', cut(apply(P.title, currentDocument(), []), 65536)]])
   const arm = (request, target) => {
     keepListening()
     const action = field(request, 'action')
     const typingAction = action === 'fill' || action === 'type' || action === 'press'
     const whole = field(request, 'whole') === true
-    const element = whole ? P.document : target
+    const element = whole ? currentDocument() : target
     if (whole ? false : !isElement(element)) return make([['status', 'absent']])
     if (field(request, 'secret') === true && state.erased > 0) return make([['status', 'erased'], ['erased', state.erased]])
     if (field(request, 'secret') === true && P.navigation === null) return make([['status', 'unheld']])
@@ -658,7 +675,7 @@ const guardSource = String.raw`function createGuard(P, reportName, shareable) {
       }
       const active = deepActive()
       const framed = P.window.top !== P.window
-      if (active !== element || (framed && apply(P.hasFocus, P.document, []) !== true)) {
+      if (active !== element || (framed && apply(P.hasFocus, currentDocument(), []) !== true)) {
         settle()
         return make([['status', 'unfocused'], ['focus', describe(active)]])
       }
@@ -716,7 +733,7 @@ const guardSource = String.raw`function createGuard(P, reportName, shareable) {
     }
     const active = deepActive()
     const framed = P.window.top !== P.window
-    if (active !== armed.element || (framed && apply(P.hasFocus, P.document, []) !== true)) {
+    if (active !== armed.element || (framed && apply(P.hasFocus, currentDocument(), []) !== true)) {
       settle()
       return make([['status', 'unfocused'], ['focus', describe(active)]])
     }
@@ -788,9 +805,20 @@ export function guardInitSource(names: BridgeNames, shareable = false): string {
   // document's own children adds it again.
   const listen = () => P.apply(P.addEventListener, P.window, [${JSON.stringify(names.request)}, onRequest, options])
   listen()
+  // The observer watches the window's document, and moves to the document that replaces it in the same window, as a
+  // frame of the page's own origin on Firefox does (lane G5).
   const observerOptions = P.create(null)
   observerOptions.childList = true
-  P.apply(P.observe, new P.MutationObserverConstructor(listen), [P.document, observerOptions])
+  const observer = new P.MutationObserverConstructor(listen)
+  let watched = null
+  const watch = () => {
+    const current = P.windowDocument === undefined ? P.document : P.apply(P.windowDocument, P.window, [])
+    if (current === watched) return
+    watched = current
+    P.apply(P.observe, observer, [current, observerOptions])
+  }
+  watch()
+  P.apply(P.addEventListener, P.window, ['DOMContentLoaded', watch, options])
 })()`
 }
 

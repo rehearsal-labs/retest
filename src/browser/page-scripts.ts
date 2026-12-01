@@ -830,8 +830,24 @@ const stateHelper = String.raw`
 
 // What a look reads of a resolved locator's matches: the first `limit` listed with their text and visibility, and for
 // a single match its state. Both looks, plain and keyed, read through it, so they read alike.
+//
+// R1 (D143): the one match's value is marked withheld when it is a password field's, which the parent judges and never
+// writes down. Retest's world keeps, for the life of the document and out of the page's reach, every field that was a
+// password field at any look: each look notes the document's password fields, and the elements it found, before it
+// reads anything, so a "show password" button that turns a field to text does not let its value out.
 const observationHelper = String.raw`
+  const passwordFields = () => {
+    if (globalThis.retestPasswordFields === undefined) globalThis.retestPasswordFields = new WeakSet()
+    return globalThis.retestPasswordFields
+  }
+  const wasPasswordField = (element) => {
+    const fields = passwordFields()
+    if (element instanceof HTMLInputElement && element.type === 'password') fields.add(element)
+    return fields.has(element)
+  }
   const observationOf = (limit, resolved) => {
+    for (const field of document.querySelectorAll('input[type=password i]')) wasPasswordField(field)
+    for (const element of resolved.found) wasPasswordField(element)
     const { found } = resolved
     const items = found.slice(0, limit).map((element) => ({ text: textOf(element), visible: isVisible(element) }))
     const listed = { count: found.length, items, itemsTruncated: found.length > limit }
@@ -850,6 +866,7 @@ const observationHelper = String.raw`
       value: isField ? element.value : null,
       checked: kind === null ? null : isChecked(element, kind),
       enabled: !isDisabled(element),
+      ...(isField && wasPasswordField(element) ? { valueWithheld: 'password' } : {}),
     }
   }
 `

@@ -6,7 +6,7 @@ import { observedItemLimit } from '../../protocol/commands.ts'
 import { observedFactsSchema } from '../../protocol/look-facts.ts'
 import { titleReadLimit } from '../../protocol/page-facts.ts'
 import { parse, s } from '../../protocol/schema.ts'
-import { readFactsSource } from './finders-reads-source.ts'
+import { passwordFieldsSource, readFactsSource } from './finders-reads-source.ts'
 import { checkStatesSource } from './finders-states.ts'
 import { frameViewSchema, inViewSchema } from './finders-viewport.ts'
 
@@ -32,11 +32,15 @@ import { frameViewSchema, inViewSchema } from './finders-viewport.ts'
  */
 export const lookEngineName: string = `retest-look-${randomBytes(8).toString('hex')}`
 
+/** The words of the error the pin part throws once the page has removed the pinned element. */
+export const pinGoneText = 'The element a Retest action is pinned to left the document.'
+
 /**
  * The engine's source, an expression Playwright evaluates once in its own world of each document. Retest's own limits
  * are written into it; nothing a test or a page gives ever is.
  */
 export const lookEngineSource: string = String.raw`(() => {
+  ${passwordFieldsSource}
   ${checkStatesSource}
   ${readFactsSource}
   const limit = ${observedItemLimit}
@@ -44,6 +48,8 @@ export const lookEngineSource: string = String.raw`(() => {
   const skipped = ['script', 'style', 'template', 'noscript']
   const pending = new Map()
   const keys = new WeakMap()
+  // Each key's element, held weakly, so the pin can tell an element the page removed from one it moved elsewhere.
+  const keyed = new Map()
   // Each document's keys start with a token of their own, so a key read in an earlier document names nothing here. No
   // page can read a key, so the token needs only to differ from one document to the next.
   const token = Math.random().toString(36).slice(2, 10) + Date.now().toString(36)
@@ -62,6 +68,7 @@ export const lookEngineSource: string = String.raw`(() => {
     keyCount += 1
     const key = token + '-' + keyCount
     keys.set(element, key)
+    keyed.set(key, new WeakRef(element))
     return key
   }
   const childrenOf = (node) => (node instanceof Element && node.shadowRoot ? [...node.childNodes, ...node.shadowRoot.childNodes] : [...node.childNodes])
@@ -99,6 +106,10 @@ export const lookEngineSource: string = String.raw`(() => {
   // The value and the enabled state are read as Playwright's checks read them (finders-states.ts), and the facts a check
   // or a read asked for in 'wanted' besides (finders-states.ts, finders-reads-source.ts).
   const readOf = (found, flags, wanted) => {
+    // R1 (D143): every password field of the document, and every element this look found, is noted before anything is
+    // read, so a field that was a password field at any look keeps its value out of every record.
+    notePasswordFields()
+    for (const element of found) isPasswordField(retarget(element))
     const hidden = flags.includes('h')
     const shown = (element) => !hidden && isVisible(element)
     const items = found.slice(0, limit).map((element) => ({ text: textOf(element), visible: shown(element) }))
@@ -113,8 +124,6 @@ export const lookEngineSource: string = String.raw`(() => {
     if (valueWithheld !== undefined) read.single.valueWithheld = valueWithheld
     const facts = { ...factsOf(element, wanted), ...readFactsOf(element, wanted) }
     if (Object.keys(facts).length > 0) read.single.facts = facts
-    // A read that withheld a field's value keeps it out of its own look too, so its record holds it nowhere (R1).
-    if (facts.withheld !== undefined) read.single.value = null
     if (wanted.viewport) read.single.inView = inViewOf(element)
     if (flags.includes('f')) {
       read.frame = { isFrame: element instanceof HTMLIFrameElement || element instanceof HTMLFrameElement, element: describe(element), visible: isVisible(element) }
@@ -157,7 +166,18 @@ export const lookEngineSource: string = String.raw`(() => {
         for (let index = 0; index < Number(part); index += 1) reads.push(readOf(groups.get(String(index)) ?? [], flags ?? '', wanted))
         return [answerElement({ reads, page: facts() })]
       }
-      if (kind === 'p') return keys.get(root) === request ? [root] : []
+      if (kind === 'p') {
+        if (keys.get(root) === request) return [root]
+        // An element the page removed never comes back, so a wait for it fails at once rather than when its time runs out.
+        const pinned = keyed.get(request)?.deref()
+        if (pinned === undefined || !pinned.isConnected) throw new Error(${JSON.stringify(pinGoneText)})
+        return []
+      }
+      // The pinned element wherever it now is in this document, while it is there.
+      if (kind === 'q') {
+        const pinned = keyed.get(request)?.deref()
+        return pinned !== undefined && pinned.isConnected ? [pinned] : []
+      }
       if (kind === 'm') {
         secretFields.add(root)
         return []
@@ -294,12 +314,22 @@ export function visiblePart(shown: boolean): string {
 }
 
 /**
- * The selector part that keeps an element only when it is the node a keyed look gave `key`, in this document.
+ * The selector part that keeps an element only when it is the node a keyed look gave `key`, in this document. Once the
+ * page has removed that node it fails at once, with `pinGoneText`, so no wait for it waits out its time.
  *
  * @example pinPart('0f3a-2') // 'retest-look-3f9c…=p:0f3a-2'
  */
 export function pinPart(key: string): string {
   return `${lookEngineName}=p:${key}`
+}
+
+/**
+ * The selector that finds the node a keyed look gave `key` wherever it now is in the document, while it is there.
+ *
+ * @example pinnedAnywherePart('0f3a-2') // 'retest-look-3f9c…=q:0f3a-2'
+ */
+export function pinnedAnywherePart(key: string): string {
+  return `${lookEngineName}=q:${key}`
 }
 
 /** Lane D6: the selector part that notes each element the selector before it kept as a field Retest typed a secret into. */

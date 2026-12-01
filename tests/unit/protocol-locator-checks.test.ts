@@ -107,7 +107,15 @@ describe('locatorCheck', () => {
     )
   })
 
-  test('R1: an empty value, or one of placeholders only, is written down as it reads', () => {
+  test("R1 (D143): a password field's value is withheld even empty or a placeholder, and the check is still judged on it", () => {
+    for (const value of ['', '{{password}}', 'plain-typed']) {
+      const observation: Observation = { ...observationOf([{ text: '', visible: true }], value), valueWithheld: 'password' }
+      assert.equal(locatorCheck({ matcher: 'toHaveValue', value }).passes(observation), true, value)
+      assert.equal(locatorCheck({ matcher: 'toHaveValue', value: 'wrong' }).actual(observation), 'withheld: the value of a password field (R1)', value)
+    }
+  })
+
+  test("R1: a secret field's empty value, or one of placeholders only, is written down as it reads", () => {
     for (const value of ['', '{{card}}', '{{password}}{{card}}']) {
       const observation: Observation = { ...observationOf([{ text: '', visible: true }], value), valueWithheld: 'secret' }
       assert.equal(locatorCheck({ matcher: 'toHaveValue', value }).passes(observation), true, value)
