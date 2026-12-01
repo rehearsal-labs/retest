@@ -273,7 +273,8 @@ describe('validateConfig: what it rejects', () => {
 
   test('a proxy: an address of one of four schemes with a host, never a user name or password, and one rule per bypass entry', () => {
     const at = (proxy: unknown): string[] => problems({ apps: { web: { browser: 'chromium', proxy } } })
-    const signIn = 'apps.web.proxy.server: holds a user name or password, and Retest does not sign in to a proxy. Give the address alone'
+    const rawSignIn = "Raw Playwright access has a proxy's sign-in: give the test { raw: true } and call page.raw()."
+    const signIn = `apps.web.proxy.server: holds a user name or password, and Retest does not sign in to a proxy. Give the address alone, of a proxy that needs no sign-in. ${rawSignIn}`
     for (const server of ['http://ada:hunter2@proxy.local:8080', 'socks5://ada:hunter2@127.0.0.1:1080', 'http://hunter2@proxy.local', 'https://:hunter2@proxy.local']) {
       assert.deepEqual(at({ server }), [signIn], server)
     }
@@ -290,12 +291,18 @@ describe('validateConfig: what it rejects', () => {
     assert.deepEqual(at({ bypass: [] }), ['apps.web.proxy.server: missing required key'])
     assert.deepEqual(at({ server: 8080 }), ['apps.web.proxy.server: expected string, received 8080'])
     assert.deepEqual(at({ server: 'http://proxy.local:8080', bypass: 'localhost' }), ['apps.web.proxy.bypass: expected array, received "localhost"'])
-    assert.deepEqual(at({ server: 'http://proxy.local:8080', username: 'ada', password: 'hunter2' }), [
-      'apps.web.proxy.username: unknown key',
-      'apps.web.proxy.password: unknown key',
+    // C-081 stays out: Playwright's username and password are each refused by name, with the raw-access sentence, and
+    // neither value is quoted.
+    const refusedSignIn = `is refused: Retest does not sign in to a proxy, so every request through a proxy that asks for a sign-in fails. Give a proxy that needs no sign-in. ${rawSignIn}`
+    const named = at({ server: 'http://proxy.local:8080', username: 'ada', password: 'hunter2' })
+    assert.deepEqual(named, [`apps.web.proxy.username: ${refusedSignIn}`, `apps.web.proxy.password: ${refusedSignIn}`])
+    assert.ok(named.every((line) => !line.includes('hunter2') && !line.includes('ada')), 'no value is quoted')
+    assert.deepEqual(at({ server: 'http://proxy.local:8080', password: 'hunter2', bypass: [''] }), [
+      `apps.web.proxy.password: ${refusedSignIn}`,
+      'apps.web.proxy.bypass[0]: expected a rule such as localhost or *.internal, received ""',
     ])
     assert.deepEqual(problems({ apps: { web: app({ targets: { hosted: { browser: 'chrome', proxy: { server: 'http://ada:hunter2@p.local' } } } }) } }), [
-      'apps.web.targets.hosted.proxy.server: holds a user name or password, and Retest does not sign in to a proxy. Give the address alone',
+      `apps.web.targets.hosted.proxy.server: holds a user name or password, and Retest does not sign in to a proxy. Give the address alone, of a proxy that needs no sign-in. ${rawSignIn}`,
     ])
   })
 
