@@ -76,7 +76,7 @@ Before, a packed Retest installed from its tarball alone. Now `npm install --off
 **What to do:** where there is a network, run `npm pack playwright@1.65.1 playwright-core@1.65.1`, carry both tarballs
 with Retest's, and point your project's npm `overrides` at them. Install the browsers with
 `npx playwright@1.65.1 install` where there is a network, and carry them in `PLAYWRIGHT_BROWSERS_PATH`. Taking the
-packages from npm's cache alone has not been tried.
+packages from npm's cache alone has not been tried. The guide's install section has the steps.
 
 ### Recording needs no Rust and no ffmpeg
 
@@ -274,8 +274,125 @@ baselines written by 0.5.2 change:
 retest run --update-screenshots
 ```
 
+Also new for pictures: an element inside a frame, or a frame inside a frame, has its picture, where 0.5.2 refused it. A
+page with an endless CSS animation now settles, since the animation is stopped, and animations inside open shadow roots
+stop too. An element larger than the viewport fails by name, where Playwright would take it whole. `maskColor` takes
+only `'#rrggbb'` or `'#rgb'`.
+
 **What to do:** write those baselines again with the command above, look at them, and commit them. To keep a Chromium
 baseline at the device's scale, give the check `scale: 'device'`.
+
+### Pictures around a secret
+
+On the Playwright driver, a password field's pictures and recorded frames are kept while it holds a secret, since every
+engine draws it as dots. A field that shows its text is withheld from just before the first key until Retest sees it
+empty, gone or masking again, so a sign-in that takes its form off the page no longer hides the rest of the recording.
+A "show password" switch withholds everything since the read before it. On Edge's channels a password field counts as
+one that shows its text, since Edge can show the password without changing the field's type. An inbox switches this
+policy on too: a screenshot check while a code from an email is on screen ends the test as an error.
+
+**What to do:** nothing, unless a test took a screenshot while a code from an inbox was on screen.
+
+### A check after an action reads the box the page left
+
+After `check()`, `uncheck()`, `setChecked()`, `selectOption()`, a date-like fill or `setInputFiles()`, Retest reads the
+result from the element it acted on while that element is still on the page, even if it moved. When the page has
+removed it, as a list that redraws its rows on change does, Retest reads through the test's own locator. It never clicks
+or types again. A page that does not answer leaves the step `outcome_unknown` when the time runs out.
+
+```ts
+await page.getByRole('checkbox', { name: 'Done' }).check() // passes on a page that redraws the box once it is ticked
+```
+
+**What to do:** nothing. A test that failed with "clicked it once, and it stayed unchecked" on such a page passes.
+
+### Text typed key by key stops when the page moves on
+
+`pressSequentially()` and `keyboard.type()` check the field before each character after the first. When the page sets
+off for another document, the focus leaves the field, or the document is replaced, Retest sends nothing more. The step
+ends `outcome_unknown` and says how many characters went, never which, and for a secret not even how many.
+
+**What to do:** wait for the page to settle before typing, or type with `fill()`.
+
+### An action whose time runs out after its input went
+
+When an action's input went, or may have gone, and its time then ran out, the step ends `outcome_unknown` and the test
+ends `error`. 0.5.2 failed the step as a timeout and the test as `failed`. Nobody can say whether the app got the input.
+
+**What to do:** look at why the page did not answer; do not read the test as a failed check.
+
+### A browser lost during an action, and a stopped click
+
+A browser lost while an action waits for its element gives `outcome_unknown`, where 0.5.2 gave `session_lost`: once an
+action is handed to Playwright, its input is unknown until Playwright answers. A click stopped after its press went may
+still complete, since Playwright finishes a click it has begun. The failure says `interrupted` and that the input may
+have taken effect, and the test does not pass.
+
+**What to do:** read both as "Retest could not finish", as before; neither is a pass.
+
+### A timeout names the check it failed
+
+A click, tap or hover whose time runs out before Playwright names a reason now reads its element once and says what it
+was waiting for, such as "it is not enabled". 0.5.2 could say only that the page did not answer. A check whose last look
+the time cut short ends on what its last full look read, with how many times it looked.
+
+**What to do:** nothing; read the reason.
+
+### `toEqual()` and `toStrictEqual()` compare as Playwright's do
+
+Both follow Playwright Test 1.65.1, pair by pair. Some 0.5.2 passes were false: `toEqual` ignored an array's extra key
+and symbol keys, passed two cycles of different shapes, two invalid dates and a `Map` subclass against a `Map`, and
+`toStrictEqual` passed two different URLs. An instance of a class is compared by its own keys, as in Playwright; private
+fields are not seen. Where Playwright's own answer is wrong, Retest refuses by name and says what to compare:
+
+```
+toEqual does not compare an Intl.DateTimeFormat in Retest: toEqual in Playwright finds any two equal, since an Intl.DateTimeFormat keeps its state where no key shows it. Compare its resolved options, such as expect(format.resolvedOptions().locale).toBe('en-US').
+```
+
+The refused kinds are `ArrayBuffer`, `SharedArrayBuffer`, `DataView`, `Promise`, `WeakMap`, `WeakSet`, `WeakRef`, `Blob`,
+`File`, an object whose state is internal (`Intl`, `Temporal`, `URLPattern`, `Request`, `Response`, `KeyObject`), a
+proxy around a built-in, two errors of one message that differ in their fields, and two sets or maps that are equal one
+way only.
+
+**What to do:** a value check that now fails was passing on values that differ. Compare what the sentence names.
+
+### Several waits for a popup
+
+0.5.2 refused a second `page.popup()` while one waited. Now any number can wait. Each window the page opens goes to the
+oldest wait that began before the click that opened it. Playwright hands every waiting `waitForEvent('popup')` the same
+page; Retest gives each wait a page of its own.
+
+**What to do:** nothing, unless a test relied on two waits getting the same page.
+
+### `page.close()` and `beforeunload`
+
+`page.close()` runs the page's `beforeunload` handlers, as 0.5.2's `close()` of a popup did; Playwright's default skips
+them. `page.close({ runBeforeUnload })` is refused by name.
+
+**What to do:** answer the dialog with `page.dialog()` when the page asks before it closes.
+
+### A password field's value is withheld everywhere
+
+Retest never writes down what a password field holds: not in a failed check's message or its `actual`, the run's events,
+the reports, `retest inspect` or the door. 0.5.2 printed it in a failed value check, `has value "…"`. Retest's own
+process still judges the real value, so a check passes or fails as before. `inputValue()` and `getAttribute('value')` on
+a password field are refused under R1, and `toHaveAttribute('value', …)` fails without reading it. A field at a password
+field's place, or one sharing its name, id or label, counts as one, so a "show password" button lets nothing out.
+
+```
+getByLabel('Password') has a value Retest does not write down, since it is the value of a password field (R1), expected "".
+```
+
+**What to do:** check what the page shows after a sign-in, not the field's value.
+
+### What of a secret's field is withheld
+
+On a password field, or a field Retest typed a secret into, `value`, `aria-valuetext` and `aria-valuenow` are withheld,
+and so is a `data-` attribute that holds the field's value (letters and digits, case ignored, at least four). The field's
+part of a containing element's text reads `[withheld]`. A `data-` attribute that holds something else, such as
+`data-state="invalid"`, is read as usual.
+
+**What to do:** check the field's state through such an attribute or its label, not its value.
 
 ### A test with no checks passes with a warning
 
@@ -351,8 +468,11 @@ click() has no force option: Retest acts only on an element a person could reach
 Wait for the element with expect(), or close what covers it first.
 ```
 
-A click that timed out because its element stayed disabled, hidden or moving is Playwright's own wait running out: it
-fails `not_actionable` with that reason and names no rule. A cover that stays names R7.
+R7 is named only where Retest itself refused or stopped input: a key or a focus on an element a person could not reach,
+a press, a wheel or typed text the guard stopped because it would have landed elsewhere, and `force`. A click that timed
+out because its element stayed disabled, hidden, moving or covered is Playwright's own wait running out: it fails
+`not_actionable` with that reason and names no rule. A route answer the browser refused now says "Chromium refused",
+where 0.5.2 said "Chrome refused".
 
 **What to do:** a program that matched a refusal's words matches the class and `details.rule` instead.
 
@@ -398,16 +518,40 @@ Could not fill getByLabel('Password') with {{password}}: a page this one opened 
 Type the secret on a page the app's own server sent, with no route or HAR answering it in this test.
 ```
 
-`details.check` is `made-up-reader`, and `details.reader` names the document.
+`details.check` is `made-up-reader`, and `details.reader` names the document: `field`, `frame`, `opener`, `popup`,
+`by-name`, `served-before`, `untold`, `service-worker`, `created` or `site-worker`. After a secret, a refused route
+answer reads `details.check: 'made-up-after-secret'`.
 
 **What to do:** type the secret on a page the app's own server sent, in a test whose routes serve no page of its site.
 
 ### A made-up page after a secret is typed
 
-Once a secret is typed into a page, no route serves a made-up document of that site to a page that could read the field,
-for the rest of the test. The request is blocked, and the test fails under R1.
+Once a secret is typed into a page, no route serves a made-up page of that site to it, or to a page linked to it, until
+the test ends, even after the page has opened another document. The request fails as blocked, and the test fails under
+R1. A route that answers with a script, data or a picture is served as before. In a test with a route, a page a service
+worker answers into the field's windows after the secret fails the test the same way.
+
+```
+Refused: R1 secret-stays-out
+context.route('**/help') made up http://127.0.0.1:3000/help, after {{password}} was typed into a page whose fields a document there could read. Retest did not serve it, so the page saw a network error.
+Make up http://127.0.0.1:3000/help in a test that types no secret on its site.
+```
 
 **What to do:** make up that page in a test that types no secret on its site.
+
+### A secret on Chromium, when the site has a service worker and the test has a route
+
+On Chromium a route can fill a service worker's cache, so a made-up page could run and read the field. When a service
+worker of the field's site is registered and the test has a route, the secret is refused before any key:
+
+```
+Refused: R1 secret-stays-out
+Could not fill getByLabel('Password') with {{password}}: this test makes up responses, and the field's site has a service worker at http://127.0.0.1:4173/sw.js. A route may have filled its cache, so Retest cannot tell what it will serve into the field's windows. Retest did not type it.
+Type the secret in a test with no route, or turn the site's worker off with serviceWorkers: 'block', and Retest types it.
+```
+
+**What to do:** sign in in a test with no route, or give the target `serviceWorkers: 'block'`. Firefox and WebKit are
+unchanged.
 
 ### A window the page opens with no input, on Firefox and WebKit
 
@@ -431,7 +575,8 @@ page opens it.
 
 `locator()` takes one plain CSS or one XPath selector, read as Playwright reads it. A CSS comment, and an escape inside a
 pseudo-class name, are refused by name, since they can hide one of Playwright's own pseudo-classes, such as
-`:has-text()`, which matches part of a text in any case.
+`:has-text()`, which matches part of a text in any case. Playwright's own engines and pseudo-classes, `text=`, `role=`,
+`>>` and `:has-text()` among them, were refused in 0.5.2 too; they are now refused by name under R9.
 
 ```ts
 page.locator('li:/**/first-child') // refused
@@ -447,6 +592,40 @@ refused by name before anything starts. 0.5.2 drove such an app over a private p
 folder, and on macOS the fake keychain, itself.
 
 **What to do:** test a build with the inspector fuse on, and do not pass a second `--user-data-dir` in `args`.
+
+### `test.step()` options
+
+0.5.2 dropped a third argument to `test.step()` in silence, so `test.step('saves', fn, { timeout: 1000 })` ran with no
+time limit of its own. `timeout` and `box` are now refused by name.
+
+**What to do:** take the options out, or set the time on the action or check inside the step.
+
+### Electron on Linux, and a packaged Electron app
+
+An Electron target on Linux is refused by name before anything starts. So is a packaged app, which carries its own app
+and used to run that in place of `appPath`, in silence.
+
+**What to do:** run Electron targets on macOS or Windows, and give Electron's own binary as `executablePath` with the
+app's folder as `appPath`.
+
+## New things a 0.5.2 project may want
+
+None of these changes a test that runs today. Each was refused or missing in 0.5.2.
+
+```ts
+// retest.config.ts: a test id attribute of your own
+export default defineConfig({ testIdAttribute: 'data-test', apps: { web: chromium({ baseUrl }) } })
+
+await page.getByTestId(/^task-/).first().click()                    // a pattern
+await page.getByRole('checkbox', { name: 'Done' }).setChecked(true) // setChecked
+await page.getByLabel('Report').setInputFiles({ name: 'r.csv', mimeType: 'text/csv', buffer: Buffer.from('a,b') })
+await page.getByTestId('row').dblclick()                            // two fast clicks
+await page.getByTestId('map').click({ position: { x: 40, y: 12 } }) // a click at a point
+await expect(page.frameLocator('iframe[title="Card"]').getByTestId('logo')).toHaveScreenshot('logo')
+```
+
+`testIdAttribute` takes a plain attribute name of letters, digits, `-` and `_`. A file given from memory is still
+written to the run folder and given to the browser by path; a folder as the argument is refused by name.
 
 ## Running Retest from a program
 
@@ -506,6 +685,9 @@ today's schema. In a strict run, the run's own failure is class `no_assertions` 
 ```json
 { "status": "passed", "rawAccess": { "loses": ["R7", "R8", "calls", "secrets"] } }
 ```
+
+Every report shows such a pass as "passed with raw access", with a `~` in place of the tick, counted apart from clean
+passes, under a heading of its own.
 
 **What to do:** never count such a pass as clean proof. `rawAccessUsed()` and `passedWithRawAccess()` read it.
 
