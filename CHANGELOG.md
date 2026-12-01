@@ -53,6 +53,7 @@ Each entry says where it was checked. Linux x64 ran in Retest's Docker image on 
 - **A run killed outright leaves no browser and no app server running.** On macOS and Linux a small watcher ends the browser's process group when Retest goes, and on Windows the run's job does; every app server Retest starts gets the same. Measured with SIGKILL during a recorded run: the browser was gone within 0.01 to 0.14 s on every engine and system. The next launch removes the folders a killed run's browser left in Retest's own launch folder.
 - **The browser listens on the machine's own address, where Retest's own drivers used a pipe.** Retest starts it through Playwright's browser server, at a path nobody can guess, since only the server lets Retest end a browser that stops answering within its close budget.
 - **Firefox keeps no history, closed pages or field values.** Seven launch preferences turn them off, and Retest ends Firefox at the close without its last save, so a typed secret that a page put in its address stays in no file. A link to a page already visited no longer shows as visited on Firefox. The secret gate passed 15 of 15 on Linux, macOS and Windows.
+- **The AppArmor commands name Playwright's Chromium.** On Ubuntu 23.10 and later, outside a container, a Chromium whose sandbox AppArmor refuses still stops with Chrome's own cause and two commands that write and load a profile for it, now for the program Playwright started: its headless shell for a headless `chromium()`. A profile written for 0.5.2's Chromium does not cover it. Checked on GitHub's `ubuntu-24.04` runner, outside a container: `.github/workflows/ubuntu-sandbox.yml`, started by hand, sees the run stop with the commands, applies them as printed, and runs the same test again with the sandbox on. A Firefox target that names Mozilla's Firefox, and a Firefox or WebKit target that names a folder, fail at once by name.
 
 ### Added
 
@@ -86,7 +87,6 @@ These go with the old drivers, the last step of this release's build.
 - `runFiles`' option to hand Retest a browser launcher of your own, the agent host's `launchers`, and the old driver contract's types on `@rehearsal-labs/retest/runner`: `LaunchBrowser`, `LaunchOptions`, `OwnedBrowser` and `LaunchError`.
 - In agent sessions, `session.pinsElements` and the `unpinned` and `unproven` refusals. Every page pins its elements: a reference acts on the very node its look listed, and a recipe is proven by comparing nodes, on Chromium, Firefox and WebKit alike.
 - The agent host's two-second wait before it closes a lost browser. It closes it at once.
-- The commands Retest's own Chromium launcher printed for an AppArmor profile on Ubuntu 23.10 and later.
 - `runtime_error.handledLater` in the diagnostics. No 0.6.0 run writes it.
 - The shims of `retest run --playwright` whose gap the Playwright driver fills. The command and its `/playwright` export stay. `docs/compatibility/playwright.md` is written again from a run: the 44 cases of its corpus run as they do under Playwright Test, a table row found by its name among them.
 
@@ -121,7 +121,6 @@ These go with the old drivers, the last step of this release's build.
 ### Continuous integration
 
 - A run of every suite on every platform plans 151 jobs. Counted the same way at the start of the old drivers' deletion it planned 126. The unit files take 26 shards, where they took 31. Integration takes 48 on Linux, 32 on macOS and 36 on Windows: the driver runs Firefox and WebKit on every system, and the recorded macOS times were corrected. No shard is planned past two thirds of its time limit, set-up included; the longest is `diagnostics-engines` alone, about 500 seconds on macOS and 520 on Windows, and a macOS web shard's limit is now 25 minutes.
-- The hand-started Ubuntu sandbox job goes with the AppArmor commands it proved.
 
 ## 0.5.2
 

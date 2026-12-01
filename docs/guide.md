@@ -2299,9 +2299,11 @@ Ubuntu 23.10 and later let a program create user namespaces only when an AppArmo
 
 [Chromium documents](https://chromium.googlesource.com/chromium/src/+/main/docs/security/apparmor-userns-restrictions.md) three ways through:
 
-- An AppArmor profile for the browser's file that lets it create user namespaces, named by the file with every symbolic link resolved. The browser stays unconfined, as it was, and every other program stays restricted. Retest 0.5.2 printed the commands that write and load one; Retest 0.6.0 prints none.
+- An AppArmor profile for the browser's file that lets it create user namespaces, named by the file with every symbolic link resolved. The browser stays unconfined, as it was, and every other program stays restricted. Retest's failure ends with the two commands that write and load one for the program Playwright started, its headless shell for a headless `chromium()`.
 - `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`, which turns the restriction off for every program until the next boot. Chromium warns that this "disables a useful Ubuntu security feature".
 - Chrome's setuid helper, `chrome_sandbox`, owned by root with mode 4755 and named by `CHROME_DEVEL_SANDBOX`. It runs as root for whoever starts it.
+
+[`.github/workflows/ubuntu-sandbox.yml`](../.github/workflows/ubuntu-sandbox.yml), started by hand, proves the commands on GitHub's `ubuntu-24.04` runner: a run of Playwright's Chromium stops with them, they are applied as printed, and the same test then passes with the sandbox on.
 
 `chrome()` runs Google Chrome at `/opt/google/chrome/chrome`, which Ubuntu's own profile already allows. This path was not run outside a container since Retest moved to Playwright.
 
