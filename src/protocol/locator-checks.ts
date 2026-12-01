@@ -1,11 +1,12 @@
 import type { Observation, PageLookPart, PageObservation } from './commands.ts'
 import type { LayoutCheckRecord } from './layout-checks.ts'
 import type { TextPattern } from './locator.ts'
-import type { LookFacts, ObservedFacts } from './look-facts.ts'
+import type { LookFacts, ObservedFacts, WithheldFact } from './look-facts.ts'
 import type { UrlPatternParts } from './routes.ts'
 import { observedItemLimit } from './commands.ts'
 import { layoutCheckRecordSchema, layoutMatchers } from './layout-checks.ts'
 import { describeTextMatch, patternMatches, patternProblem, textPatternSchema } from './locator.ts'
+import { valueWithheldFromRecord } from './observation-record.ts'
 import { titleReadLimit } from './page-facts.ts'
 import { describeRoutePattern, urlPatternPartNames, urlPatternPartsSchema } from './routes.ts'
 import { s, type Schema } from './schema.ts'
@@ -552,6 +553,21 @@ function patternRule(matcher: 'toHaveText' | 'toContainText', pattern: TextPatte
   }
 }
 
+// R1 (lane D6): a check judges a field's value as it is, and writes down the value of a password field, or of a field
+// Retest typed a secret into, only when it is empty or only the placeholders of secrets Retest knows; otherwise its
+// `actual` and its words say the value is withheld (`valueWithheldFromRecord`).
+const withheldFields: Readonly<Record<WithheldFact, string>> = { password: 'a password field', secret: 'a field Retest typed a secret into' }
+
+function valueActual(observation: Observation): string | null {
+  const withheld = valueWithheldFromRecord(observation)
+  return withheld === undefined ? observation.value : `withheld: the value of ${withheldFields[withheld]} (R1)`
+}
+
+function valuePhrase(observation: Observation): string {
+  const withheld = valueWithheldFromRecord(observation)
+  return withheld === undefined ? `value ${quoteText(observation.value ?? '')}` : `a value Retest does not write down, since it is the value of ${withheldFields[withheld]} (R1)`
+}
+
 /** Passes when exactly one element matches, it is a field, and its value is exactly `expected`. */
 function valueRule(expected: string): SingleRule {
   return {
@@ -559,10 +575,9 @@ function valueRule(expected: string): SingleRule {
     expected,
     comparison: 'the whole value, exactly',
     holds: (observation) => (observation.value === null ? undefined : observation.value === expected),
-    actual: (observation) => observation.value,
-    unmet: (observation, locator) =>
-      observation.value === null ? `${locator} is not a field with a value.` : `${locator} has value ${quoteText(observation.value)}, expected ${quoteText(expected)}.`,
-    met: (observation, locator) => `${locator} has value ${quoteText(observation.value ?? '')}, expected any other value.`,
+    actual: valueActual,
+    unmet: (observation, locator) => (observation.value === null ? `${locator} is not a field with a value.` : `${locator} has ${valuePhrase(observation)}, expected ${quoteText(expected)}.`),
+    met: (observation, locator) => `${locator} has ${valuePhrase(observation)}, expected any other value.`,
   }
 }
 
@@ -574,10 +589,9 @@ function valuePatternRule(pattern: TextPattern): SingleRule {
     expected: shown,
     comparison: valuePatternComparison,
     holds: (observation) => (observation.value === null ? undefined : patternMatches(observation.value, pattern)),
-    actual: (observation) => observation.value,
-    unmet: (observation, locator) =>
-      observation.value === null ? `${locator} is not a field with a value.` : `${locator} has value ${quoteText(observation.value)}, expected it to match ${shown}.`,
-    met: (observation, locator) => `${locator} has value ${quoteText(observation.value ?? '')}, which matches ${shown}, expected it not to.`,
+    actual: valueActual,
+    unmet: (observation, locator) => (observation.value === null ? `${locator} is not a field with a value.` : `${locator} has ${valuePhrase(observation)}, expected it to match ${shown}.`),
+    met: (observation, locator) => `${locator} has ${valuePhrase(observation)}, which matches ${shown}, expected it not to.`,
   }
 }
 
@@ -767,7 +781,12 @@ function roundSize(pixels: number): string {
   return String(Math.round(pixels * 10) / 10)
 }
 
-const withheldValue = 'Retest does not read the value attribute of a password field, since a page can keep what was typed there (R1).'
+// Why a field's value attribute is not read (R1): a password field's, and, since lane D6 notes them, a field's Retest typed
+// a secret into.
+const withheldValue: Readonly<Record<WithheldFact, string>> = {
+  password: 'Retest does not read the value attribute of a password field, since a page can keep what was typed there (R1).',
+  secret: 'Retest does not read the value attribute of a field it typed a secret into, since the page may have changed the secret into a form no redactor finds (R1).',
+}
 
 // `toHaveAttribute(name)`: the element has the attribute, whatever its value.
 function attributePresentRule(name: string): SingleRule {
@@ -800,7 +819,7 @@ function attributeRule(name: string, expected: string | TextPattern, ignoreCase:
     expected,
     ignoreCase,
     read: (facts) => (facts.withheld === undefined ? facts.attribute : undefined),
-    withheld: (facts) => (facts.withheld === 'password' ? withheldValue : undefined),
+    withheld: (facts) => (facts.withheld === undefined ? undefined : withheldValue[facts.withheld]),
   })
 }
 

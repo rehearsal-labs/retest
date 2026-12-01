@@ -9,6 +9,7 @@ import { CdpAbortedError, CdpProtocolError, CdpTimeoutError } from '../cdp/error
 import { readProtocol } from '../cdp-results.ts'
 import { connectionEnded } from '../command-failures.ts'
 import { originAndPath } from '../page-url.ts'
+import { gotoSchemeRefusal } from '../../protocol/left-out.ts'
 
 /**
  * What navigation needs from a Firefox page: the session its commands are counted through, its browsing context, its
@@ -202,7 +203,7 @@ type Resolved = { ok: true; url: URL } | { ok: false; failure: Failure }
 function resolveTarget(url: string, baseUrl: string | undefined): Resolved {
   const target = URL.parse(url) ?? (baseUrl === undefined ? null : URL.parse(url, baseUrl))
   if (target === null) return { ok: false, failure: { class: 'usage', message: unresolvable(url, baseUrl) } }
-  if (!isWebUrl(target)) return { ok: false, failure: { class: 'unsupported', message: `goto opens http and https addresses, not ${target.protocol} ones.` } }
+  if (!isWebUrl(target)) return { ok: false, failure: { class: 'unsupported', message: gotoSchemeRefusal(target.protocol) } }
   return { ok: true, url: target }
 }
 

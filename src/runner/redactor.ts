@@ -23,7 +23,7 @@ type Known = { value: string; placeholder: string }
 // a test asked an inbox for, are free text. Page titles are free text too, under `titleKeys`. Identifiers Retest makes
 // itself (ids, names, test ids, variants, file paths) are never rewritten. A config's lock names are written by a
 // person too, and travel with every attempt that holds them.
-const freeText: ReadonlySet<string> = new Set(['message', 'details', 'expected', 'actual', 'observed', 'url', 'pageUrl', 'ready', 'baseUrl', 'baseUrls', 'locks', 'subject', 'wanted'])
+const freeText: ReadonlySet<string> = new Set(['message', 'details', 'expected', 'actual', 'observed', 'url', 'pageUrl', 'ready', 'baseUrl', 'baseUrls', 'locks', 'subject', 'wanted', 'referer'])
 
 // A host writes a check's text, name and path itself, and holds the run's secrets, so each is free text wherever
 // a check is recorded. The page is still asked for the text, and the path still matched, as written. A locator's
@@ -169,7 +169,7 @@ export class Redactor {
     return mapLocatorCheckText(check, (text) => this.redact(text))
   }
 
-  /** An observation with the page text in it redacted, as the test process receives one, a check's text facts included. */
+  /** An observation with the page text in it redacted, as the test process receives one, a check's and a read's text facts included. */
   redactObservation(observation: Observation): Observation {
     const { text, value, items, facts } = observation
     return {
@@ -181,15 +181,21 @@ export class Redactor {
     }
   }
 
-  // An attribute, a style property, an id or a class attribute can hold what was typed, as any text of the page can.
+  // An attribute, a style property, an id, a class attribute, an element's text and a field's value can hold what was
+  // typed, as any text of the page can.
   #redactFacts(facts: ObservedFacts): ObservedFacts {
-    const { attribute, css, id, classes } = facts
+    const redactOrNone = (text: string | null): string | null => (text === null ? null : this.redact(text))
+    const { attribute, css, id, classes, textContent, innerText, inputValue, texts } = facts
     return {
       ...facts,
-      ...(attribute === undefined || attribute === null ? {} : { attribute: this.redact(attribute) }),
+      ...(attribute === undefined ? {} : { attribute: redactOrNone(attribute) }),
       ...(css === undefined ? {} : { css: this.redact(css) }),
       ...(id === undefined ? {} : { id: this.redact(id) }),
       ...(classes === undefined ? {} : { classes: classes.map((each) => this.redact(each)) }),
+      ...(textContent === undefined ? {} : { textContent: this.redact(textContent) }),
+      ...(innerText === undefined ? {} : { innerText: redactOrNone(innerText) }),
+      ...(inputValue === undefined ? {} : { inputValue: redactOrNone(inputValue) }),
+      ...(texts === undefined ? {} : { texts: texts.map((each) => this.redact(each)) }),
     }
   }
 

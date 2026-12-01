@@ -5,8 +5,8 @@ import { clickModifiersCapability, declareDriver, everyKeyCapability, inputDelay
 // What the Playwright driver declares, as measured in its code (SURFACE.md part 5, "The drivers after step 2"). A
 // capability is declared only where a command of Retest's reaches it today and the driver answers it on that engine:
 // the actions Retest's test API has no command for yet (a double click, a click at a point, holding keys, typing key by
-// key, moving the focus) wait for the lane that adds the command, and so do the clock, a PDF and a picture of the whole
-// page. Where an engine lacks a capability Playwright offers on the others, the engine's declaration leaves it out, so
+// key) wait for the lane that adds the command, and so do the clock, a PDF and a picture of the whole page. Lane D6 adds
+// moving the focus, a navigation's load states and Referer, and the reads of an element. Where an engine lacks a capability Playwright offers on the others, the engine's declaration leaves it out, so
 // the runner refuses it by name before the driver is asked: Playwright takes `isMobile` on Firefox and does nothing with
 // it; and Playwright's WebKit on macOS puts a page's proxy in place only after the page's first requests have gone
 // (D85). A tap is on every engine: the driver taps where Retest opened the context with a touch screen, whatever the
@@ -16,16 +16,16 @@ const engineNames: Readonly<Record<WebEngine, string>> = { chromium: 'Chromium',
 
 // What the driver does on every engine.
 const everyEngine: readonly Capability[] = [
-  'click', 'hover', 'fill', 'press', 'selectOption', 'check', 'scroll', 'dragTo', 'setInputFiles',
+  'click', 'hover', 'fill', 'press', 'selectOption', 'check', 'scroll', 'dragTo', 'setInputFiles', 'focus',
   // Phase D (lane D3): two fast clicks, a click at a point, another button, held modifiers, a delay, and every key.
   'doubleClick', 'clickAt', mouseButtonCapability, clickModifiersCapability, inputDelayCapability, everyKeyCapability, 'holdKeys', 'typeKeys', selectOptionFormsCapability, setCheckedCapability,
-  'navigate', 'address', 'title',
+  'navigate', 'address', 'title', 'loadStates', 'referer',
   'locatorForms',
   'dialogs', 'filePicker', 'downloads', 'windows', 'popupBlocker', 'frames', 'shadowRoots',
   'routes', 'consoleRecords', 'networkRecords',
   'emulation', 'touch', 'savedState',
   'secretFill', 'secretFieldMask', 'keyGuard',
-  'elementPicture', 'maskedPicture', 'stillPicture', 'cssScalePicture', 'liveFrames', 'layout', 'elementIdentity',
+  'elementPicture', 'maskedPicture', 'stillPicture', 'cssScalePicture', 'liveFrames', 'layout', 'elementIdentity', 'elementReads',
 ]
 
 // Each engine and system's declaration, made once.

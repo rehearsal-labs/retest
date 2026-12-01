@@ -203,7 +203,9 @@ test('a disabled field is not filled and keeps its value', async (t) => {
   const { page } = await taskPage(t, { mode: 'disabled' })
   const failure = failureOf(await fill(page, 'task-title', 'Release checklist', 500))
   assert.equal(failure.class, 'not_actionable')
-  assert.equal(failure.message, ruleMessage('R7', 'refused', { happened: "Could not fill getByTestId('task-title') within 500 ms: it is disabled.", todo: 'Wait until the element is enabled, or check why the page keeps it disabled.' }))
+  // Playwright's own wait holds a fill back from a disabled field, so no rule names it (D151).
+  assert.equal(failure.message, "Could not fill getByTestId('task-title') within 500 ms: it is disabled.")
+  assert.equal(failure.details?.['rule'], undefined)
   assertOk(await click(page, 'save-task'))
   await observeUntil(page, 'saved-task', (seen) => seen.text === 'Existing task')
 })

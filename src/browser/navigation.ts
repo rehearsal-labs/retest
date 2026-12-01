@@ -9,6 +9,7 @@ import { CdpAbortedError, CdpTimeoutError } from './cdp/errors.ts'
 import { readProtocol, request, sendOptions } from './cdp-results.ts'
 import { connectionEnded } from './command-failures.ts'
 import { originAndPath } from './page-url.ts'
+import { gotoSchemeRefusal } from '../protocol/left-out.ts'
 
 /**
  * What navigation needs from a page. `currentUrl` is the main frame's address as the browser last reported it,
@@ -179,7 +180,7 @@ function resolveTarget(url: string, baseUrl: string | undefined): Resolved {
   if (!isWebUrl(target)) {
     return {
       ok: false,
-      failure: { class: 'unsupported', message: `goto opens http and https addresses, not ${target.protocol} ones.` },
+      failure: { class: 'unsupported', message: gotoSchemeRefusal(target.protocol) },
     }
   }
   return { ok: true, url: target }

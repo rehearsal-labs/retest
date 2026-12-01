@@ -12,6 +12,7 @@ import type { CheckRecord } from '../protocol/locator-checks.ts'
 import type { Timeouts } from '../protocol/timeouts.ts'
 import type { PopupAnswer, PopupRecord } from '../protocol/popups.ts'
 import type { RawAnswer } from '../protocol/raw-access.ts'
+import type { ReadAnswer, ReadRequest, ReadValue } from '../protocol/reads.ts'
 import type { Work } from './command-lanes.ts'
 import type { JoinedRaw, PlaywrightPage } from './raw-page.ts'
 import type { RunTime } from './run-time.ts'
@@ -50,6 +51,11 @@ export type TestRunOptions = {
   time?: RunTime
   /** Lane D9: the test asked for raw Playwright access with `{ raw: true }`. */
   raw?: boolean
+  /**
+   * The whole address of each app's page whose driver tells it, redacted, from the `run` message, which `page.url()`
+   * reads at once (lane D6, C-066); `notePageAddress` keeps it current.
+   */
+  addresses?: Readonly<Record<string, string>>
 }
 
 /**
@@ -131,7 +137,7 @@ type WaitRequest = { kind: 'wait'; waitForEvent?: true } | { kind: 'stop'; wait:
 export type Verdict = { status: 'passed' | 'failed'; failure?: Failure; assertionCount: number; durationMs: number }
 
 /** A page command a test's action sends: every command but a look. */
-export type ActionCommand = Exclude<PageCommand, { kind: 'observe' | 'observePage' | 'observeLayout' | 'observeScreenshot' }>
+export type ActionCommand = Exclude<PageCommand, { kind: 'observe' | 'observePage' | 'observeLayout' | 'observeScreenshot' | 'observeLoadState' }>
 type Progress = { readonly observed: boolean; readonly settled: boolean }
 type Tracked = Work & { kind: 'action' | 'assertion' | 'read' | 'step'; operation: Progress }
 type Ending = { kind: 'returned' } | { kind: 'threw'; error: unknown } | { kind: 'aborted' }
@@ -174,6 +180,9 @@ export class TestRun {
   readonly #acting = new Map<string, Promise<void>>()
   readonly #filesRequests = new Map<number, (answer: FilesAnswer) => void>()
   readonly #routeChanges = new Map<number, (answer: RouteReply) => void>()
+  readonly #reads = new Map<number, (answer: ReadAnswer) => void>()
+  // The whole address of each app's page, on a driver that tells it, as the parent last said it committed (C-066).
+  readonly #addresses: Map<string, string>
   // Lane D9: each app's share of the browser launched for this test alone, by app, joined once; and the parent's answers.
   readonly #rawJoins = new Map<string, Promise<JoinedRaw>>()
   readonly #rawAnswers = new Map<number, (answer: RawAnswer) => void>()
@@ -197,6 +206,57 @@ export class TestRun {
     this.time = options.time ?? hostTime
     this.#startedAt = this.time.now()
     this.#deadline = new Deadline(options.timeouts.test, { startedAt: this.#startedAt, clock: this.time.now })
+    this.#addresses = new Map(Object.entries(options.addresses ?? {}))
+  }
+
+  /**
+   * The whole address of an app's page as the parent last told it, redacted, or undefined for a page whose driver does not
+   * tell it, whose address is read with a look (lane D6, C-066).
+   */
+  address(app: string): string | undefined {
+    return this.#addresses.get(app)
+  }
+
+  /** Keeps the address an app's page committed, as the parent tells it, for `page.url()` to read at once. */
+  notePageAddress(app: string, url: string): void {
+    this.#addresses.set(app, url)
+  }
+
+  /**
+   * Asks the parent for a read of an app's page or of an element, or for a wait (lane D6): the parent looks itself
+   * through the looks it serves and records, until it can answer or `timeoutMs` runs out, and answers with the value
+   * alone, which `take` turns into what the test's method gives. It runs as `read` does: at once, on no app where an
+   * action is running. A failure is the parent's own.
+   */
+  requestRead<T>(app: string, request: ReadRequest, timeoutMs: number, label: string, take: (value: ReadValue) => T): Operation<T> {
+    const location = this.location()
+    return this.read(app, label, location, async () => {
+      const id = this.#options.nextCommandId()
+      const stepId = currentScope()?.stepId
+      const { promise, resolve } = Promise.withResolvers<ReadAnswer>()
+      this.#reads.set(id, resolve)
+      this.#options.send({
+        type: 'read',
+        testId: this.testId,
+        attemptId: this.attemptId,
+        id,
+        app,
+        request,
+        timeoutMs,
+        ...(location === undefined ? {} : { location }),
+        ...(stepId === undefined ? {} : { stepId }),
+      })
+      const answer = await promise
+      if (!answer.ok) throw this.fail(withLocation(answer.failure, location))
+      return take(answer.value)
+    })
+  }
+
+  resolveRead(id: number, answer: ReadAnswer): void {
+    const resolve = this.#reads.get(id)
+    if (resolve === undefined) return
+    this.#reads.delete(id)
+    resolve(answer)
   }
 
   /** The apps the parent opened for the test, in order: its declared apps, or its default app. */
@@ -1057,6 +1117,8 @@ function calledMethod(command: ActionCommand): string {
       return `alert.${command.operation}`
     case 'setChooserFiles':
       return 'setFiles'
+    case 'scrollIntoView':
+      return 'scrollIntoViewIfNeeded'
     default:
       return command.kind
   }

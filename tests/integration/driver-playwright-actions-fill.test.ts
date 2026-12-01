@@ -10,7 +10,8 @@ import { drivenByPlaywright, engineUnderTest } from './engines.ts'
 // What fill takes on the Playwright driver (lane D3: C-014), on the engine RETEST_TEST_ENGINE names: an element the
 // page lets a person type into, a line break in a one-line field, which goes in as the browser takes it, and a date,
 // time, month, week, range or colour field, set by script as Playwright sets it (R7's named exception) and read back.
-// The page notes each input and change event its window hears, and whether the browser or a script sent it.
+// The page notes each input and change event its window hears, and whether the browser or a script sent it. And a plain
+// fill puts its text in at once on every engine (C-015): the page hears one input and no key, so no Shift for capitals.
 
 const skip = drivenByPlaywright() ? false : 'what fill takes here is the Playwright driver one; run with RETEST_DRIVER=playwright'
 const browser = sharedBrowser()
@@ -61,6 +62,24 @@ test("an element the page lets a person type into is filled as a field is, by th
   assert.ok((await heardOf(page)).includes('input@note'), (await heardOf(page)).join(' '))
 })
 
+test('a plain fill reaches the field as one input, with no key, so no Shift for its capitals', { skip }, async (t) => {
+  const { page } = await pageWith(t, `<input data-testid="name" aria-label="Name" value="Grace"><p data-testid="told"></p><script>
+    const toldList = []
+    const tell = (entry) => {
+      toldList.push(entry)
+      document.querySelector('[data-testid="told"]').textContent = toldList.join(' ')
+    }
+    for (const type of ['keydown', 'keypress', 'keyup']) addEventListener(type, (event) => tell(type + ':' + event.key + (event.shiftKey ? '+Shift' : '')), true)
+    document.querySelector('[data-testid="name"]').addEventListener('input', (event) => tell('input:' + event.inputType))
+  </script>`)
+  assertOk(await fill(page, 'name', 'Ada Lovelace'))
+  assert.equal((await observe(page, 'name')).value, 'Ada Lovelace')
+  // Firefox puts the text in as one finished composition, as Playwright's own fill does there: still one input, no key.
+  const inputType = engineUnderTest().name === 'firefox' ? 'insertCompositionText' : 'insertText'
+  assert.equal((await observe(page, 'told')).text, `input:${inputType}`, `${engineUnderTest().label}: the page heard a key, or more than one input`)
+  assert.deepEqual(await heardOf(page), ['input@name'])
+})
+
 test('a line break goes into a textarea whole, and into a one-line field as the browser takes it', { skip }, async (t) => {
   const { page } = await pageWith(t, `<textarea data-testid="notes" aria-label="Notes"></textarea><input data-testid="title" aria-label="Title">`)
   assertOk(await fill(page, 'notes', 'one\ntwo'))
@@ -83,6 +102,8 @@ test('a date, time, month, week, range or colour field is set by script, as Play
     assertOk(result)
     const expected = types[index] === 'text' ? undefined : 'script'
     assert.equal(result.ok && 'input' in result ? result.input : undefined, expected, testId)
+    // The answer names the field's type, which the runner judges against R7's exception (review finding 10).
+    assert.equal(result.ok && 'field' in result ? result.field : undefined, expected === undefined ? undefined : types[index], testId)
   }
   assert.deepEqual(
     await Promise.all(values.map(async ([testId]) => (await observe(page, testId)).value)),

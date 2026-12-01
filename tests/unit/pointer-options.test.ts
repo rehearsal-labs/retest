@@ -40,7 +40,7 @@ describe('the options a pointer call reads', () => {
     assert.deepEqual(readActionOptions('hover', { position: { x: 0, y: 0 } }, ['modifiers', 'position']), { ok: true, pointer: { position: { x: 0, y: 0 } } })
   })
 
-  test('force stays refused under R7, and trial, noWaitAfter and signal are refused by name with what to do instead', () => {
+  test('force stays refused under R7, and trial, noWaitAfter, signal, steps and scroll are refused by name with what to do instead', () => {
     assert.deepEqual(readActionOptions('dblclick', { force: true }, clickOptions), {
       ok: false,
       problem: forceRefusal('dblclick'),
@@ -58,6 +58,14 @@ describe('the options a pointer call reads', () => {
     assert.deepEqual(readActionOptions('check', { signal: new AbortController().signal }, ['position']), {
       ok: false,
       problem: `check() takes no signal option: an action ends when its time does, and the test's own time ends it. Raw Playwright access has signal: ${raw}`,
+    })
+    assert.deepEqual(readActionOptions('click', { steps: 5 }, clickOptions), {
+      ok: false,
+      problem: `click() takes no steps option: Retest moves the mouse to the element's point in one move. Raw Playwright access has steps: ${raw}`,
+    })
+    assert.deepEqual(readActionOptions('uncheck', { scroll: 'none' }, ['position']), {
+      ok: false,
+      problem: `uncheck() takes no scroll option: Retest scrolls the element into view when it is not, as a person would. To check that it is in view already, use expect(locator).toBeInViewport(). Raw Playwright access has scroll: ${raw}`,
     })
   })
 
@@ -138,6 +146,8 @@ describe('what a pointer call sends', () => {
     ['click({ trial: true })', (handle) => callLoosely(handle.getByTestId('save'), 'click', [{ trial: true }]), 'click() takes no trial option: ', undefined],
     ['dblclick({ noWaitAfter: true })', (handle) => callLoosely(handle.getByTestId('save'), 'dblclick', [{ noWaitAfter: true }]), 'dblclick() takes no noWaitAfter option: ', undefined],
     ['hover({ signal })', (handle) => callLoosely(handle.getByTestId('save'), 'hover', [{ signal: new AbortController().signal }]), 'hover() takes no signal option: ', undefined],
+    ['click({ steps: 5 })', (handle) => callLoosely(handle.getByTestId('save'), 'click', [{ steps: 5 }]), 'click() takes no steps option: ', undefined],
+    ['check({ scroll: "none" })', (handle) => callLoosely(handle.getByTestId('save'), 'check', [{ scroll: 'none' }]), 'check() takes no scroll option: ', undefined],
     ['hover({ force: true })', (handle) => callLoosely(handle.getByTestId('save'), 'hover', [{ force: true }]), 'Refused: R7 real-input\nhover() has no force option: ', 'R7'],
     ['click({ clickCount: 5 })', (handle) => callLoosely(handle.getByTestId('save'), 'click', [{ clickCount: 5 }]), 'The clickCount option of click() is ', undefined],
     ['uncheck({ button: "right" })', (handle) => callLoosely(handle.getByTestId('save'), 'uncheck', [{ button: 'right' }]), 'Unknown uncheck() option "button". ', undefined],

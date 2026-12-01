@@ -17,13 +17,13 @@ import { newerFinder } from '../protocol/locator.ts'
 /** Every capability a driver may declare, by group, as SURFACE.md part 5 names them. */
 export const capabilityGroups = {
   actions: ['click', 'doubleClick', 'clickAt', 'tap', 'longPress', 'hover', 'fill', 'press', 'holdKeys', 'typeKeys', 'selectOption', 'check', 'scroll', 'swipe', 'dragTo', 'setInputFiles', 'focus'],
-  navigation: ['navigate', 'address', 'title'],
+  navigation: ['navigate', 'address', 'title', 'loadStates', 'referer'],
   finding: ['locatorForms'],
   pageOpens: ['dialogs', 'filePicker', 'downloads', 'windows', 'popupBlocker', 'frames', 'shadowRoots'],
   network: ['routes', 'proxy', 'consoleRecords', 'networkRecords'],
   environment: ['emulation', 'touch', 'mobileLayout', 'savedState', 'clock'],
   secrets: ['secretFill', 'secretFieldMask', 'keyGuard'],
-  capture: ['elementPicture', 'fullPagePicture', 'maskedPicture', 'stillPicture', 'cssScalePicture', 'pdf', 'liveFrames', 'layout', 'pageTree', 'elementIdentity'],
+  capture: ['elementPicture', 'fullPagePicture', 'maskedPicture', 'stillPicture', 'cssScalePicture', 'pdf', 'liveFrames', 'layout', 'pageTree', 'elementIdentity', 'elementReads'],
   apps: ['install', 'launch', 'reset', 'alerts', 'keyboard'],
   raw: ['raw'],
 } as const
@@ -161,7 +161,8 @@ export function isNotSupported(failure: Failure): boolean {
 /**
  * The capabilities a page command needs from the driver, the commands every driver must take needing none: a look, and
  * a picture of the whole screen. A command whose locator is inside a frame also needs `frames`, and a fill of a secret or
- * an inbox's code `secretFill`.
+ * an inbox's code `secretFill`. A navigation that waits for a load state other than `load` needs `loadStates`, one that
+ * sends a `Referer` needs `referer`, and a look that reads facts for a read of the test's needs `elementReads` (lane D6).
  *
  * @example commandCapabilities({ kind: 'dragTo', locator: card, target: column }) // ['dragTo']
  */
@@ -179,7 +180,7 @@ function ownCapabilities(command: PageCommand): readonly Capability[] {
     case 'reload':
     case 'goBack':
     case 'goForward':
-      return ['navigate']
+      return ['navigate', ...navigationOptions(command)]
     case 'fill': {
       // Lane D3: typed key by key, as pressSequentially types it (C-023), with a wait before each release.
       const needs: readonly (readonly [boolean, Capability])[] = [
@@ -189,6 +190,15 @@ function ownCapabilities(command: PageCommand): readonly Capability[] {
       ]
       return ['fill', ...needs.filter(([needed]) => needed).map(([, capability]) => capability)]
     }
+    case 'clear':
+      return ['fill']
+    case 'focus':
+    case 'blur':
+      return ['focus']
+    case 'scrollIntoView':
+      return ['scroll']
+    case 'observeLoadState':
+      return ['loadStates']
     case 'click':
     case 'tap':
     case 'hover':
@@ -227,7 +237,7 @@ function ownCapabilities(command: PageCommand): readonly Capability[] {
     case 'close':
       return ['windows']
     case 'observe':
-      return []
+      return command.facts === undefined ? [] : ['elementReads']
     case 'observePage':
       return ['address', 'title']
     case 'observeLayout':
@@ -237,6 +247,13 @@ function ownCapabilities(command: PageCommand): readonly Capability[] {
     case 'observeScreenshot':
       return pictureCapabilities(command)
   }
+}
+
+// What a navigation's options need beyond opening the address: a load state other than `load`, which every driver waits
+// for, and a `Referer` of the test's own.
+function navigationOptions(command: Extract<PageCommand, { kind: 'goto' | 'reload' | 'goBack' | 'goForward' }>): Capability[] {
+  const waits: Capability[] = command.waitUntil === undefined || command.waitUntil === 'load' ? [] : ['loadStates']
+  return command.kind === 'goto' && command.referer !== undefined ? [...waits, 'referer'] : waits
 }
 
 // What a picture for a comparison needs beyond the viewport (lane D7, C-061): one element, masks painted over it,
@@ -361,12 +378,14 @@ const capabilityWords: Readonly<Record<NamedCapability, Words>> = {
   swipe: { cannot: 'swipe', instead: 'Use scroll(), or run this test on a phone target.' },
   dragTo: { cannot: 'drag' },
   setInputFiles: { cannot: 'give a file input files' },
-  focus: { cannot: 'move the focus' },
+  focus: { cannot: 'move the focus', instead: 'Click the element, or run this test with RETEST_DRIVER=playwright.' },
   navigate: { cannot: 'open an address' },
   address: { cannot: "read the page's address" },
   title: { cannot: "read the page's title" },
+  loadStates: { cannot: 'wait for a load state of the page other than load', instead: 'Wait for what the page shows with expect(), or run this test with RETEST_DRIVER=playwright.' },
+  referer: { cannot: "send a Referer of the test's own", instead: 'Leave out referer, or run this test with RETEST_DRIVER=playwright.' },
   locatorForms: {
-    cannot: "find with Playwright's locator forms: XPath, filter(), and(), or(), getByAltText(), getByTitle(), getByRole()'s states and description, or a choice after a choice",
+    cannot: "find with Playwright's locator forms: XPath, filter(), and(), or(), getByAltText(), getByTitle(), getByRole()'s states and description, a choice after a choice, a RegExp in getByTestId() or a testIdAttribute",
     instead: 'Run this test on the Playwright driver: set RETEST_DRIVER=playwright.',
   },
   dialogs: { cannot: 'hand a test its dialogs' },
@@ -398,6 +417,7 @@ const capabilityWords: Readonly<Record<NamedCapability, Words>> = {
   layout: { cannot: "measure the page's layout" },
   pageTree: { cannot: 'read the whole page at once' },
   elementIdentity: { cannot: 'hold one element from a look to an action' },
+  elementReads: { cannot: 'read an element for the test: its text, value, attributes, box or state', instead: 'Check the element with expect(), or run this test with RETEST_DRIVER=playwright.' },
   install: { cannot: 'install an app' },
   launch: { cannot: 'launch an app' },
   reset: { cannot: "reset an app's data" },

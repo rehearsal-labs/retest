@@ -1,18 +1,24 @@
 <!--
 Gate C (lane C4): each rule's named test, which passes on Chromium, Firefox and WebKit on the Playwright driver.
 The suite is tests/integration/rules.test.ts; firefox-rules.test.ts and webkit-rules.test.ts run it on those engines.
+Each case reaches the part of Retest that holds its rule, so it fails if that part breaks.
 
 | Rule | Test file | Test name |
 | --- | --- | --- |
 | R1 | rules.test.ts | R1: a secret is never typed on an origin it may not go to, and the refusal names the rule |
+| R1 | rules.test.ts | R1: a secret typed on its own origin and shown on the page is in no file the run wrote, a failed check included |
 | R1 | rules.test.ts | R1: the browser lives only in Retest's process, never in the test's |
 | R2 | rules.test.ts | R2: a pass the test file reports from its own check, which the runner never judged, carries R2's warning |
 | R3 | rules.test.ts | R3: a test whose only passed check is a model's passes with R2's warning, never as proof |
-| R4 | rules.test.ts | R4: a test cut short by its time is no pass, and the test after it in its file does not run |
+| R4 | rules.test.ts | R4: a click whose browser is killed while the click is with the page is no pass: its outcome is unknown |
+| R4 | runner-lifecycle.test.ts (unit) | lost during an action that does not answer in time: its outcome is unknown, reported once |
+| R4 | runner-end-of-body.test.ts (unit) | an action still with the page when the process says the test passed fails it as outcome_unknown |
 | R5 | rules.test.ts | R5: a failed check the test caught still fails the test |
+| R6 | rules.test.ts | R6: a pass the test's process sends itself, on a look where the element was hidden, is refused by the runner |
 | R6 | rules.test.ts | R6: toHaveURL() with a function is refused, since only the runner judges the page |
 | R7 | rules.test.ts | R7: force is refused by name, and the page hears no click |
 | R7 | runner-before-action.test.ts | R7: a key on a hidden element is refused, and the page hears no key |
+| R7 | runner-before-action.test.ts | R7: a key the driver is handed for a field that is not enabled, as one the page disabled after the look, is refused as it goes |
 | R8 | rules.test.ts | R8: an alert nobody waited for fails the click that opened it |
 | R8 | runner-before-action.test.ts | R8: a file picker the page opens on a timer after the last click fails the test |
 | R9 | rules.test.ts | R9: a name that is only part of an element's, in another case, finds nothing and clicks nothing |
@@ -75,6 +81,11 @@ Add the origin to secretOrigins if it belongs there.
 ```
 
 A screenshot check while a typed secret may still show on screen is refused under R1 too, and no picture is kept.
+
+A read never gives the test the value of a password field, nor what a field Retest typed a secret into holds, whatever
+the page made of the secret: `inputValue()` and the other reads of such a field are refused under R1. A check of such a
+field's value, as `toHaveValue()`, judges the real value. Retest writes the value down only when it is empty or holds
+only `{{name}}` placeholders, and otherwise writes that it is withheld.
 
 Retest also refuses a secret where a document a made-up response served can read the field, such as a page a route
 answered. `details.check` is then `made-up-reader`, `details.reader` says which document, and `details.address` is its
@@ -145,6 +156,9 @@ A test that checked nothing on the page is never a clean pass.
 A test with no checks, or whose checks never looked at the page, such as `expect(1).toBe(1)`, passes with a warning.
 A forgotten `await`, a second command sent while one runs, and a promise handed to `expect` fail.
 
+A check that passed because nothing matched, as `toBeHidden()` on an element that is not there or `toHaveCount(0)`,
+did look at the page, so it carries no R2 warning. Rehearsal does not take such a check alone as proof of a flow.
+
 ```
 Refused: R2 must-check
 Line 4 (getByTestId('save').click()) was still running when line 5 (getByTestId('title').fill()) sent the next command to page. Retest sends one command at a time to each app.
@@ -192,7 +206,8 @@ To do: let a failure stand, and fix what failed.
 Only Retest's own process decides that a test passed, on a look it took itself.
 
 A check that takes the test's own function as its judge is refused, as `toHaveURL(predicate)` or a predicate for
-`page.waitForEvent()`.
+`page.waitForEvent()` or `page.waitForURL()`. A pass the test's process sends for a check of the page that Retest did
+not judge, or on a look where the check fails, is refused too, and the test ends with `test_error`.
 
 ```
 Refused: R6 runner-judges
@@ -207,7 +222,17 @@ To do: pass the value to check, not a function that decides.
 Clicks and keys come from the browser's own input, on an element a person could reach. On a touch screen a click is a
 tap.
 
-An element that is hidden, disabled, read-only, moving, covered or out of reach is refused, and so is `force`.
+R7 names what Retest itself refuses or stops:
+
+- `force`.
+- A key to an element that is hidden or disabled. Playwright's own press would send it.
+- `focus()` to an element that is hidden, disabled or covered, or that cannot take the focus.
+- Input to a field that does not keep the keyboard focus.
+- Input at an element another element covers. Retest's guard stops a press that lands on the cover.
+- A value set by script outside the two exceptions below.
+
+A click, a fill or another action whose element stays hidden, disabled, read-only or moving fails as `not_actionable`
+with its reason and no rule. Playwright's own wait holds it back the same way, as a person's browser would.
 
 ```
 Refused: R7 real-input
@@ -217,8 +242,9 @@ Wait for the element with expect(), or close what covers it first.
 
 R7 has two named exceptions, where a value is set by script and the step says so (`input: 'script'`):
 
-- A date, time, range or colour field, as Playwright sets it, since no keyboard route works the same in every browser
-  and language.
+- A date, time, date and time, month, week, range or colour field, as Playwright sets it, since no keyboard route works
+  the same in every browser and language. The driver names the field's type, and Retest refuses a script on any other
+  field under R7.
 - Clearing a file input.
 
 To do: wait for the element a person would use, or close what covers it.
