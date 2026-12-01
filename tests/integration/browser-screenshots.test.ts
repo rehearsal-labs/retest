@@ -90,6 +90,7 @@ test('an element is pictured clipped to its box, and at twice the pixels on a sc
   const doubled = pictureOf(await take(sharp, { locator: byTestId('swatch'), scale: 'device' }))
   assert.deepEqual([doubled.image.width, doubled.image.height, doubled.taken.scale], [240, 160, 2])
   assert.ok(allOf(doubled.image, swatch), 'every pixel is the swatch')
+  // C-060: left to its defaults, the driver takes it at CSS scale, as Playwright's toHaveScreenshot does.
   const css = pictureOf(await take(sharp, { locator: byTestId('swatch') }))
   assert.deepEqual([css.image.width, css.image.height, css.taken.scale], [120, 80, 1])
 })

@@ -159,12 +159,12 @@ for (const engine of engines) {
     assert.ok(looks.length >= 6, `looks at the password fields: ${looks.length}`)
     for (const look of looks) assert.deepEqual([look.observed.value, look.observed.valueWithheld], [null, 'password'], JSON.stringify(look.observed))
 
-    // The reads and the attribute check: refused under R1 on the Playwright driver, by name on Retest's own driver.
+    // The reads and the attribute check: refused under R1.
     for (const name of [names.read, names.attributeRead, names.shownRead]) {
       const refused = ending(finished, name)
-      assert.deepEqual([refused.class, refused.details?.['rule'], refused.details?.['withheld']], ['usage', 'R1', 'password'], `${name}: ${JSON.stringify(refused)}`)}
-    // The attribute check fails on the Playwright driver saying it does not read the attribute, with none received; Retest's
-    // own driver refuses it by name before any look.
+      assert.deepEqual([refused.class, refused.details?.['rule'], refused.details?.['withheld']], ['usage', 'R1', 'password'], `${name}: ${JSON.stringify(refused)}`)
+    }
+    // The attribute check fails saying it does not read the attribute, with none received.
     const attributeCheck = ending(finished, names.attributeCheck)
     assert.equal(attributeCheck.class, 'check_failed', JSON.stringify(attributeCheck))
     assert.match(attributeCheck.message ?? '', /^Retest does not read the value attribute of a password field, since a page can keep what was typed there \(R1\)\./)

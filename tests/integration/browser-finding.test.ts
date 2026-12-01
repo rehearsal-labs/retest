@@ -277,6 +277,8 @@ test("phase D's finders find what they name, and a form Retest refuses fails at 
   await checkCases(t, results, cases)
   // A test refused at the call failed its checks, which decides the exit code before any error does.
   assert.equal(run.exit.code, 1, run.stderr)
+  // An action needs one match, and first(), last() and nth() are how a test chooses one: the step's record keeps each
+  // choice in its locator, a choice after a choice as a step of its own.
   const passed = eventsOf(run.events, 'assertion.passed')
   const chosen = passed.find((event) => event.locator?.by === 'pick')
   assert.deepEqual(chosen?.locator, {
@@ -318,6 +320,7 @@ test("getByTestId reads the config's attribute and takes a RegExp, and getByText
   )
   await checkCases(t, results, testIdCases)
   assert.equal(run.exit.code, 0, run.stderr)
+  // The step's record keeps the locator as the test wrote it; the config names the attribute the runner read it from.
   const clicks = eventsOf(run.events, 'action.completed').filter((event) => event.command === 'click')
   assert.deepEqual(clicks.map((event) => event.locator), [{ by: 'testId', value: 'save' }])
 })

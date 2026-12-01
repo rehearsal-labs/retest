@@ -104,7 +104,8 @@ const playwrightWaitMs = 500
 
 // Waits until the click on the disabled button has begun to wait for it.
 async function clickWaits(site: Pages): Promise<void> {
-  await delay(playwrightWaitMs) // nothing in the page tells that Playwright's wait began}
+  await delay(playwrightWaitMs) // nothing in the page tells that Playwright's wait began
+}
 
 const STORAGE = `<!doctype html><p data-testid="before"></p><script>
   document.querySelector('[data-testid="before"]').textContent = (localStorage.getItem('seen') ?? 'nothing') + ' ' + (document.cookie || 'no cookie')

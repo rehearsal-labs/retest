@@ -247,6 +247,8 @@ test("an Electron window's downloads are kept in the run folder, and what the ap
   assert.match(log, /^done retest-electron-session\.csv: completed, save path ""$/m)
   const unseen = windowsRecords(run, 'desk').flatMap((record) => (record.notes ?? []).filter((note) => note.includes('session.downloadURL()')))
   assert.equal(unseen.length, 0, JSON.stringify(windowsRecords(run, 'desk')))
+
+  // A download holding a secret is withheld, as on Chrome.
   assert.equal(testNamed(run, names.secret).failure?.message, 'Retest did not keep the download of retest-electron-key.txt: it holds the value of a secret, and a secret never reaches a file of the run. Retest removed the file.')
   assert.deepEqual(downloadOf(names.secret).map((event) => [event.state, event.path, event.failure?.class]), [['withheld', undefined, 'unsupported']])
   assert.deepEqual(filesHolding(run.output, token), [], 'the secret reached no file of the run')
