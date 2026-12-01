@@ -42,7 +42,7 @@ const signUp = `import { expect, secret, test } from '@rehearsal-labs/retest'
 test('signs up', async ({ page }) => {
   await page.goto('/')
   await page.getByTestId('code').fill(secret('code'))
-  await expect(page.getByTestId('said')).toHaveText('Signed up', { timeout: 1000 })
+  await expect(page.getByTestId('said')).toHaveText('Signed up', { timeout: 1000 }) // fails on purpose, well within the test's time
 })
 `
 
@@ -106,7 +106,7 @@ async function keptScreen(t: TestContext): Promise<Kept> {
 }
 
 // A failed value check on the field a secret was typed into, worded with the secret's name.
-const secretCheck = "await expect(page.getByTestId('code')).toHaveValue('nothing like it', { timeout: 1000 })"
+const secretCheck = "await expect(page.getByTestId('code')).toHaveValue('nothing like it', { timeout: 1000 })" // fails on purpose, well within the line's time
 
 test("a try line on a kept screen uses dblclick, selectOption, setChecked and their checks, and a failed value check prints no secret's value", { timeout: 600_000 }, async (t) => {
   const { command, printed, close } = await keptScreen(t)
@@ -143,7 +143,7 @@ const passwordFinding = "a failed value check prints a password field's value, o
 
 test("a failed value check on a password field prints nothing of the field's value", { timeout: 600_000, todo: passwordFinding }, async (t) => {
   const { command, printed, close } = await keptScreen(t)
-  const line = "await expect(page.getByTestId('password')).toHaveValue('nothing like it', { timeout: 1000 })"
+  const line = "await expect(page.getByTestId('password')).toHaveValue('nothing like it', { timeout: 1000 })" // fails on purpose, well within the line's time
   const checked = await command('retest session try toHaveValue on the password field', ['session', 'try', line])
   assert.equal(checked.code, 1, `${checked.stdout}${checked.stderr}`)
   await close()
