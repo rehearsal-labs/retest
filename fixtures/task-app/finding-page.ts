@@ -76,6 +76,13 @@ img { width: 8px; height: 8px; }
 <ul aria-label="Saves"><li>Not saved</li></ul>
 </section>
 
+<ul aria-label="Quotes">
+<li>Ada's task Done</li>
+<li>Say "hi" Done</li>
+<li>Run &#96;make&#96; Done</li>
+<li>Pipe a &gt;&gt; b Done</li>
+</ul>
+
 <section aria-label="Copies">
 <button data-testid="copy-save" style="display: none" onclick="said.textContent = 'Saved from the hidden copy'">Save on a phone</button>
 <button data-testid="copy-save" onclick="said.textContent = 'Saved'">Save</button>

@@ -106,7 +106,7 @@ export class FrameNavigations {
   readonly #pending = new Map<Request, Frame>()
   // Navigations the guard heard a frame's document begin, by that document's address, until Playwright tells of their
   // request, the frame commits, or a short time passes.
-  readonly #begun = new Map<string, { readonly url: string; readonly until: number }>()
+  readonly #begun = new Map<string, { readonly url: string; readonly until: number; readonly frame?: Frame }>()
 
   constructor(page: Page, onListenerError: (error: unknown) => void) {
     const guarded = <T>(listener: (value: T) => void) => (value: T): void => {
@@ -117,12 +117,23 @@ export class FrameNavigations {
       }
     }
     const ended = guarded((request: Request) => this.#pending.delete(request))
+    // A response the frame has not committed yet: the frame commits its document a moment after its request finished,
+    // and on a busy machine a look came in between and read the document it was leaving (browser-leaving-page on
+    // macOS). Looks into that document wait until the frame commits, for a short time at most, as one that commits
+    // nothing, such as an answer of no content or a download, never commits.
+    const finished = guarded((request: Request) => {
+      const frame = this.#pending.get(request)
+      if (frame === undefined) return
+      this.#pending.delete(request)
+      this.#begun.set(withoutFragment(frame.url()), { url: request.url(), until: performance.now() + begunWaitMs, frame })
+    })
     const settled = guarded((frame: Frame) => {
       for (const [request, asked] of this.#pending) if (asked === frame) this.#pending.delete(request)
       this.#begun.delete(withoutFragment(frame.url()))
+      for (const [document, begun] of this.#begun) if (begun.frame === frame) this.#begun.delete(document)
     })
     page.on('request', guarded((request: Request) => this.#requested(request)))
-    page.on('requestfinished', ended)
+    page.on('requestfinished', finished)
     page.on('requestfailed', ended)
     page.on('framenavigated', settled)
     page.on('framedetached', settled)

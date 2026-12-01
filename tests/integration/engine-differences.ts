@@ -26,7 +26,8 @@ const firefoxMobileLayout = {
 const webKitMobileWheel = {
   class: 'unsupported',
   message: "Not supported: scroll\nThe Playwright driver on WebKit cannot scroll getByTestId('terms') with the mouse wheel on a page laid out as a phone, which Playwright does not support on WebKit.\nScroll with keys there, give this WebKit target a screen with isMobile false, or run it on Chromium.",
-  details: { capability: 'scroll', driver: 'playwright', drives: 'webkit', inputSent: true },
+  // Refused before any input, the mouse's move onto the element included (lane G1).
+  details: { capability: 'scroll', driver: 'playwright', drives: 'webkit', inputSent: false },
 }
 const firefoxToggle = 'Firefox cannot verify the native option holding keyboard focus before toggling it. A move can leave that focus unchanged, so Retest refuses multiple-select keyboard input before an unrequested option could be selected'
 const toggleInstead = 'Choose one option at a time, or run this test on Chromium.'

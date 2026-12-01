@@ -1,7 +1,9 @@
 import type { Judging, Verdict } from '../../src/driver/playwright/guard.ts'
 import type { LocatorRecipe } from '../../src/protocol/locator.ts'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { Call } from '../../src/driver/playwright/call.ts'
 import { guardRecordOf, inputGuardFactsOf, judge, keepGuardRecord, needsStrays, pressTaken, takenAroundFrame } from '../../src/driver/playwright/guard.ts'
 import { guardFinderSource, guardInitSource, guardStraysPassSource } from '../../src/driver/playwright/guard-source.ts'
@@ -278,5 +280,24 @@ describe('a pointer action (review of phase B, findings 7 and 10)', () => {
         details: { check: 'hit-target', interceptedBy: '<div id="cover">', event: 'pointerdown', stoppedEvents: 3 },
       },
     })
+  })
+})
+
+describe('every disarm Retest sends names its arming (review 3, finding 4)', () => {
+  // A disarm that names no arming ends whatever the document has armed, the next command's arming among them, so each
+  // one Retest sends in the background names the arming it ends. Only the finder, within one query of its own, sends
+  // one that names none (guard-source.ts).
+  test('each disarm in guard.ts carries an arming id', () => {
+    const source = readFileSync(fileURLToPath(new URL('../../src/driver/playwright/guard.ts', import.meta.url)), 'utf8')
+    const disarms = [...source.matchAll(/\{ op: 'disarm'[^}]*\}/g)].map((found) => found[0])
+    assert.ok(disarms.length >= 3, `found ${disarms.length} disarms`)
+    for (const disarm of disarms) assert.match(disarm, /\barming\b/, `${disarm} names no arming`)
+  })
+
+  test("the guard's own unknown outcome names why under its own key, never as a lost page's reason (finding 8)", () => {
+    const judged = judge({ status: 'absent' }, { recipe: save, action: 'click', focus: false, origins: undefined, secret: undefined, multiline: false }, undefined)
+    assert.ok(judged.kind === 'failed')
+    assert.equal(judged.failure.class, 'outcome_unknown')
+    assert.deepEqual(judged.failure.details, { why: 'Retest could not read what reached the page' })
   })
 })
