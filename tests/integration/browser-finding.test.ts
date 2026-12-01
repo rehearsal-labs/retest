@@ -285,9 +285,9 @@ test("getByTestId reads the config's attribute and takes a RegExp, and getByText
   await checkCases(t, results, chosen)
   assert.equal(run.exit.code, playwright ? 0 : 2, run.stderr)
   if (!playwright) return
-  // The step's record names the attribute the runner read the test id from.
+  // The step's record keeps the locator as the test wrote it; the config names the attribute the runner read it from.
   const clicks = eventsOf(run.events, 'action.completed').filter((event) => event.command === 'click')
-  assert.deepEqual(clicks.map((event) => event.locator), [{ by: 'testId', value: 'save', attribute: 'data-test' }])
+  assert.deepEqual(clicks.map((event) => event.locator), [{ by: 'testId', value: 'save' }])
 })
 
 // Each case's result: passed on the Playwright driver, refused by name where the case says, and on Retest's own drivers

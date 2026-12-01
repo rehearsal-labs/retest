@@ -537,10 +537,6 @@ export class RunningTest {
     const page = this.#options.pages.get(message.app) ?? this.#popupPages.get(message.app)
     if (page === undefined && respond !== undefined) return respond({ ok: false, failure: withLocation(failure('usage', `The page of ${message.app} is gone, so Retest could not look at it.`), message.location) })
     if (page === undefined) return this.#violation(`sent a command for the app ${JSON.stringify(message.app)}, which this test does not use`)
-    // C-004: the runner writes the config's test id attribute into every test id step of a command to a web page, so its
-    // own checks, its records and the driver all read that attribute. A native app's test ids are not attributes.
-    const testIdAttribute = this.#options.testIdAttribute
-    if (testIdAttribute !== undefined && !(page instanceof NativePageAdapter)) message = { ...message, command: withTestIdAttributeIn(message.command, testIdAttribute) }
     if (this.#inFlight.has(message.id) || this.#evaluating.has(message.id) || this.#inboxReads.has(message.id) || this.#checking.has(message.id)) return this.#violation(`sent command ${message.id} again while the first was still running`)
     const running = this.#busyWith(message.app, isLook(message.command))
     if (running !== undefined) return this.#refuseConcurrent(message, running, respond)
@@ -667,7 +663,11 @@ export class RunningTest {
   // its own unredacted text.
   async #run(entry: InFlight, budgetMs: number): Promise<CommandResult> {
     const { message, page, stop, commandToken } = entry
-    const { command } = message
+    // C-004: the config's test id attribute is written into every test id step of a command to a web page, so the
+    // runner's checks, its look before an action and the driver read it. The test's own records keep the command as the
+    // test wrote it, so a look and the assertion on it still name one locator. A native app's test ids are not attributes.
+    const testIdAttribute = this.#options.testIdAttribute
+    const command = testIdAttribute === undefined || page instanceof NativePageAdapter ? message.command : withTestIdAttributeIn(message.command, testIdAttribute)
     // A driver whose finder names a table row from its cells, as Playwright's does, takes a row by name (lane B1).
     const rows = page instanceof NativePageAdapter || page.runnerLooks === true ? undefined : namedRowProblem(command)
     // A command whose capability the page's driver did not declare never reaches the page (src/driver/capabilities.ts);
