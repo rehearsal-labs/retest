@@ -14,9 +14,10 @@ import { browserEnvironment, NavigationTracker } from '../../src/driver/playwrig
 
 // Run as a process of its own by tests/integration/driver-playwright-guard.test.ts, since Playwright registers a finder
 // once per process and only a process's first contexts can miss it. The process starts as Retest's does, with a launch
-// through `launchPlaywright`, then makes two browser contexts at the same moment, each putting the guard in as page.ts
-// does, and in each sends a key the page moves to another field and typing that reaches a document nothing armed. It
-// prints, as one JSON line, what the guard did in each. Arguments: the engine, and Chromium's program or ''.
+// through `launchPlaywright`, then starts two browsers as Retest does, each a server it connects to, and makes a context
+// in each at the same moment, putting the guard in as page.ts does. In each it sends a key the page moves to another
+// field and typing that reaches a document nothing armed. It prints, as one JSON line, what the guard did in each.
+// Arguments: the engine, and Chromium's program or ''.
 
 type Outcome = { readonly keyStopped: boolean; readonly keyMessage: string; readonly strayStopped: boolean }
 
@@ -46,12 +47,16 @@ async function main(engine: WebEngine, executablePath: string | undefined): Prom
   try {
     const launched = await launchPlaywright({ engine, headless: true, logFile: join(folder, 'browser.log'), ...executable }, 60_000)
     await launched.close(10_000)
-    const browser = await (await loadPlaywright())[engine].launch({ headless: true, chromiumSandbox: true, env: browserEnvironment(undefined), timeout: 60_000, ...executable })
+    // Two browsers, each a server of its own that this process connects to, as Retest starts every browser, for two
+    // apps of one test: each makes its context at the same moment as the other.
+    const type = (await loadPlaywright())[engine]
+    const servers = await Promise.all([0, 1].map(() => type.launchServer({ headless: true, chromiumSandbox: true, env: browserEnvironment(undefined), timeout: 60_000, ...executable })))
     try {
-      const sessions = await Promise.all([opened(engine, browser.newContext()), opened(engine, browser.newContext())])
+      const browsers = await Promise.all(servers.map((server) => type.connect(server.wsEndpoint(), { timeout: 60_000 })))
+      const sessions = await Promise.all(browsers.map((browser) => opened(engine, browser.newContext())))
       return await Promise.all(sessions.map((session) => outcomeIn(session, url)))
     } finally {
-      await browser.close()
+      await Promise.all(servers.map((server) => server.close()))
     }
   } finally {
     server.close()
