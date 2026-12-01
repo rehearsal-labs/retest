@@ -8,7 +8,7 @@
  * A field is a password field when its type is `password` now, or was at any look of this document: a "show password"
  * button that turns it to text does not make its value any less a password. Each look notes every password field of its
  * document as it starts (`notePasswordFields`), and every element it reads, so a field one look saw as a password field
- * stays one for every later look. Only the field's type counts, as lane D7 measured.
+ * stays one for every later look, open shadow roots included. Only the field's type counts, as lane D7 measured.
  */
 export const passwordFieldsSource: string = String.raw`
   const passwordFields = new WeakSet()
@@ -17,8 +17,16 @@ export const passwordFieldsSource: string = String.raw`
     if (element.type === 'password') passwordFields.add(element)
     return passwordFields.has(element)
   }
+  // The document's password fields, and those of every open shadow root inside it, however deep, so a field a web
+  // component's own button turns to text is noted while it is still a password field. A closed shadow root is out of
+  // reach of this world, as it is of every locator, so nothing Retest reads ever comes from inside one.
   const notePasswordFields = () => {
-    for (const field of document.querySelectorAll('input[type=password i]')) isPasswordField(field)
+    const roots = [document]
+    for (let index = 0; index < roots.length; index += 1) {
+      const root = roots[index]
+      for (const field of root.querySelectorAll('input[type=password i]')) isPasswordField(field)
+      for (const element of root.querySelectorAll('*')) if (element.shadowRoot) roots.push(element.shadowRoot)
+    }
   }
 `
 

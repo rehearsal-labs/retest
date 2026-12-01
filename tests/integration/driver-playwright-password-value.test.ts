@@ -46,6 +46,7 @@ const names = {
   typed: 'a failing value check on a password field the test typed plain text into writes none of it',
   shown: 'a field shown as text after a look saw it as a password field keeps its value out of every record',
   shownRead: 'a read of a field shown as text after a look saw it as a password field is refused',
+  shadow: "a password field in an open shadow root that no look found, shown as text by its own button, keeps its value out",
 } as const
 
 // The checks give a value that never matches only their own short time, since nothing on the page changes it.
@@ -91,6 +92,14 @@ test(${JSON.stringify(names.shown)}, async ({ page }) => {
   await expect(page.getByTestId('shown')).toHaveValue('nothing like it', { timeout: 500 }) // the value never matches, so the check only has to run out
 })
 
+test(${JSON.stringify(names.shadow)}, async ({ page }) => {
+  await page.goto('/reads/password')
+  await expect(page.getByTestId('status')).toHaveText('Hidden')
+  await page.getByTestId('reveal').click()
+  await expect(page.getByTestId('status')).toHaveText('Revealed')
+  await expect(page.getByTestId('inner')).toHaveValue('nothing like it', { timeout: 500 }) // the value never matches, so the check only has to run out
+})
+
 test(${JSON.stringify(names.shownRead)}, async ({ page }) => {
   await page.goto('/reads/password')
   await expect(page.getByTestId('shown')).toHaveValue(/^pw-/)
@@ -120,7 +129,7 @@ function ending(finished: FinishedRun, name: string): { status: string; class?: 
 }
 
 const withheldActual = 'withheld: the value of a password field (R1)'
-const withheldWords = /^getByTestId\('(password|shown)'\) has a value Retest does not write down, since it is the value of a password field \(R1\), expected "nothing like it"\./
+const withheldWords = /^getByTestId\('(password|shown|inner)'\) has a value Retest does not write down, since it is the value of a password field \(R1\), expected "nothing like it"\./
 
 for (const engine of engines) {
   test(`${engine.label}: a password field's value reaches no record, on ${onPlaywright ? 'the Playwright driver' : "Retest's own driver"}`, async (t) => {
@@ -128,7 +137,7 @@ for (const engine of engines) {
     const finished = await run(t, engine, app)
 
     // Each failing value check fails on the value as it is, and says the value is withheld.
-    for (const name of [names.failing, names.typed, names.shown]) {
+    for (const name of [names.failing, names.typed, names.shown, names.shadow]) {
       const failed = ending(finished, name)
       assert.equal(failed.class, 'check_failed', `${name}: ${JSON.stringify(failed)}`)
       assert.match(failed.message ?? '', withheldWords, name)
@@ -148,7 +157,7 @@ for (const engine of engines) {
     )
 
     // Every look at a password field records that its value is withheld, and no value.
-    const looks = eventsOf(finished.events, 'observation').filter((event) => event.locator.by === 'testId' && (event.locator.value === 'password' || event.locator.value === 'shown') && event.observed.count === 1)
+    const looks = eventsOf(finished.events, 'observation').filter((event) => event.locator.by === 'testId' && typeof event.locator.value === 'string' && ['password', 'shown', 'inner'].includes(event.locator.value) && event.observed.count === 1)
     assert.ok(looks.length >= 6, `looks at the password fields: ${looks.length}`)
     for (const look of looks) assert.deepEqual([look.observed.value, look.observed.valueWithheld], [null, 'password'], JSON.stringify(look.observed))
 

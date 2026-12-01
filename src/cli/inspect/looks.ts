@@ -1,4 +1,4 @@
-import type { WithheldFact } from '../../protocol/look-facts.ts'
+import type { WithheldValue } from '../../protocol/look-facts.ts'
 import type { ObservedRecord } from '../../protocol/observation-record.ts'
 import type { EventOfType, TestEvent } from '../../reporters/run-record.ts'
 import { isDeepStrictEqual } from 'node:util'
@@ -95,9 +95,10 @@ export function describeObserved(observed: ObservedRecord): string {
   return facts.join(', ')
 }
 
-const withheldValues: Readonly<Record<WithheldFact, string>> = {
+const withheldValues: Readonly<Record<WithheldValue, string>> = {
   password: 'a password field, its value withheld',
   secret: 'a field Retest typed a secret into, its value withheld',
+  secure: 'a secure text field, its value withheld',
 }
 
 function listItems(items: ObservedRecord['items'], count: number): string {

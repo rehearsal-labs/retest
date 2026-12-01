@@ -1,7 +1,7 @@
 import type { Observation, PageLookPart, PageObservation } from './commands.ts'
 import type { LayoutCheckRecord } from './layout-checks.ts'
 import type { TextPattern } from './locator.ts'
-import type { LookFacts, ObservedFacts, WithheldFact } from './look-facts.ts'
+import type { LookFacts, ObservedFacts, WithheldFact, WithheldValue } from './look-facts.ts'
 import type { UrlPatternParts } from './routes.ts'
 import { observedItemLimit } from './commands.ts'
 import { layoutCheckRecordSchema, layoutMatchers } from './layout-checks.ts'
@@ -553,10 +553,10 @@ function patternRule(matcher: 'toHaveText' | 'toContainText', pattern: TextPatte
   }
 }
 
-// R1 (lane D6): a check judges a field's value as it is, and writes down the value of a password field, or of a field
-// Retest typed a secret into, only when it is empty or only the placeholders of secrets Retest knows; otherwise its
-// `actual` and its words say the value is withheld (`valueWithheldFromRecord`).
-const withheldFields: Readonly<Record<WithheldFact, string>> = { password: 'a password field', secret: 'a field Retest typed a secret into' }
+// R1 (D143): a check judges a field's value as it is, and writes down none of a password field's or a native secure
+// text field's, nor of a field Retest typed a secret into unless it is empty or only placeholders; its `actual` and its
+// words say the value is withheld (`valueWithheldFromRecord`).
+const withheldFields: Readonly<Record<WithheldValue, string>> = { password: 'a password field', secret: 'a field Retest typed a secret into', secure: 'a secure text field' }
 
 function valueActual(observation: Observation): string | null {
   const withheld = valueWithheldFromRecord(observation)
