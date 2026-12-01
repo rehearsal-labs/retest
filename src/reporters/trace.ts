@@ -556,8 +556,14 @@ function shortStep(step: LocatorStep): string {
       return `text ${textWords(step.text)}`
     case 'placeholder':
       return `placeholder ${textWords(step.text)}`
+    case 'altText':
+      return `altText ${textWords(step.text)}`
+    case 'title':
+      return `title ${textWords(step.text)}`
     case 'css':
       return `css ${textWords(step.selector)}`
+    case 'xpath':
+      return `xpath ${textWords(step.selector)}`
   }
 }
 
