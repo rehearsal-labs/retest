@@ -7,7 +7,7 @@ import type { StartRecording } from '../../src/media/protocol.ts'
 import type { EventBody } from '../../src/protocol/events.ts'
 import type { RecordingRecord } from '../../src/protocol/recording.ts'
 import type { LayoutLook } from '../../src/protocol/layout.ts'
-import type { CaptureProbe } from './capture-probe.ts'
+import type { CaptureProbe, EncoderStall } from './capture-probe.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -34,7 +34,7 @@ import { browserPath } from '../support/test-browser.ts'
 import { resumeProcess, suspendProcess } from '../support/windows-suspend.ts'
 import { killedExit, readFinishedRun, waitFor } from './cli-harness.ts'
 import { recordingRun, recordingSkip } from './recording-harness.ts'
-import { describeProbe, probeFrames } from './capture-probe.ts'
+import { describeProbe, describeStall, framesBetween, probeFrames } from './capture-probe.ts'
 
 // Lane B5 on the Playwright driver, on Chromium, Firefox and WebKit: pictures of the viewport and of one element, the
 // layout measure read where the page's own scripts cannot fake it, frames by each engine's route, a recording made in
@@ -481,24 +481,35 @@ test('chromium: an encoder that stops taking frames is stopped after the start\'
   assert.ok(encoders.every((pid) => !alive(pid)), 'no encoder is left')
 })
 
+// How many frames the page hands on while the encoder is stalled, so a queue of two must let at least ten go: the frame
+// being placed and the two queued take three, and one is spare for a frame that lands on the tick of the one before.
+const stallFrames = 14
+
 test('chromium: a queue that backs up while the encoder is stalled drops its oldest frames, names them, and the video still plays', { timeout: 120_000 }, async (t) => {
   const site = await servePages(t, { '/': noisy })
-  const { recorder, media, page, clock, runFolder, encoders } = await recordingOn(t, 'chromium', site.url, undefined, { limits: { queueFrames: 2 } })
+  // The recorder's own stall time is longer than the case's longest stall, so it never stops the encoder here.
+  const { recorder, media, page, clock, runFolder, encoders, probe } = await recordingOn(t, 'chromium', site.url, undefined, { limits: { queueFrames: 2, stallMs: 60_000 } })
   const openedUs = clock()
   await goto(page, '/')
   assert.ok(await keptColour(recorder.recording('web'), openedUs, clock, () => true), 'the recording kept frames before the stall')
   const [encoder] = encoders
   assert.ok(encoder !== undefined && alive(encoder))
+  const startedAt = new Date()
+  const fromUs = clock()
   stall(encoder)
   try {
-    await delay(2500) // the page goes on painting at 10 frames a second while nothing leaves the queue of two
+    // The stall lasts until the page has handed on its frames, not a fixed time: a Mac running 16 copies of this file at
+    // once paints this page slower than the recording's 10 frames a second, and a fixed 2.5 s then saw too few of them.
+    await waitFor(`${stallFrames} frames handed on while the encoder is stalled`, () => framesBetween(probe, fromUs, clock()) >= stallFrames, 45_000)
   } finally {
     resume(encoder)
   }
+  const stalled: EncoderStall = { fromUs, toUs: clock(), startedAt }
   const [recording] = await recorder.finish()
   assert.ok(recording?.path !== undefined, JSON.stringify(recording))
+  t.diagnostic(describeStall(probe, stalled, recording))
   assert.equal(recording.status, 'partial')
-  assert.ok((recording.media?.dropped ?? 0) >= 10, `a queue of two drops at least ten frames in the stall: ${recording.media?.dropped}`)
+  assert.ok((recording.media?.dropped ?? 0) >= 10, `a queue of two drops at least ten of the ${framesBetween(probe, stalled.fromUs, stalled.toUs)} frames handed on in the stall: ${recording.media?.dropped}`)
   assert.ok(recording.gaps.some((gap) => gap.code === 'frames_dropped'))
   const pixels = decodedVideo(join(runFolder, recording.path))
   if (pixels !== undefined) assert.equal(pixels.length, recording.video?.outputFrames)
