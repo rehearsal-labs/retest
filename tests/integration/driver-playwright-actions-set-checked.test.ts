@@ -9,7 +9,7 @@ import { drivenByPlaywright } from './engines.ts'
 
 // setChecked on the Playwright driver (lane D3: C-018), on the engine RETEST_TEST_ENGINE names: a check or an uncheck
 // marked setChecked goes as check() and uncheck() go, through the guard and the read-back. A box already as asked gets no
-// input, and a box the page turns back after the click fails once its time is up, clicked once and never again.
+// input, and a box that stays as it was after its click fails once its time is up, clicked once and never again.
 
 const skip = drivenByPlaywright() ? false : 'setChecked is the Playwright driver one; run with RETEST_DRIVER=playwright'
 const browser = sharedBrowser()
@@ -42,11 +42,9 @@ test('setChecked ticks and unticks, and sends nothing to a box already as asked'
   assert.equal((await observe(page, 'clicks')).text, '2')
 })
 
-test('a box the page turns back after the click fails, clicked once and never again', { skip }, async (t) => {
-  const page = await pageWith(t, `<input type="checkbox" data-testid="box" aria-label="Box"><script>
-    const sticky = document.querySelector('[data-testid="box"]')
-    sticky.addEventListener('change', () => setTimeout(() => { sticky.checked = false }, 0))
-  </script>`)
+test('a box that stays as it was after its click fails, clicked once and never again', { skip }, async (t) => {
+  // The page cancels the click, so the box is unticked again before the click's events end, on every engine.
+  const page = await pageWith(t, `<input type="checkbox" data-testid="box" aria-label="Box" onclick="event.preventDefault()">`)
   const failure = failureOf(await setChecked(page, true, 1500))
   assert.equal(failure.class, 'not_actionable', JSON.stringify(failure))
   assert.deepEqual(failure.details, { check: 'state', inputSent: true })
