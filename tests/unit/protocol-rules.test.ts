@@ -73,12 +73,28 @@ describe("a rule's refusal", () => {
 })
 
 describe("R7's words for an element a person could not reach", () => {
-  test('a covered element says to close what covers it, and each other check has its own advice', () => {
+  test('a covered element says to close what covers it, and each other check of a key or the focus has its own advice', () => {
     const covered = unreachedFailure({ action: "click getByTestId('pay')", check: 'hit-target', said: 'another element, <div>, covers its centre', covered: true, waitedMs: 500, details: { check: 'hit-target' } })
     assert.equal(covered.message, "Refused: R7 real-input\nCould not click getByTestId('pay') within 500 ms: another element, <div>, covers its centre.\nClose what covers it first, or check that it belongs there.")
     assert.deepEqual(covered.details, { check: 'hit-target', rule: 'R7' })
-    const hidden = unreachedFailure({ action: 'press Enter on x', check: 'visible', said: 'it is not visible', covered: false, waitedMs: 50, details: {} })
+    const hidden = unreachedFailure({ action: 'press Enter on x', check: 'visible', said: 'it is not visible', covered: false, key: true, waitedMs: 50, details: {} })
     assert.equal(hidden.message.split('\n')[2], 'Wait until a person can see the element, or act on one they can see.')
+    const unfocused = unreachedFailure({ action: 'fill x', check: 'focused', said: 'it did not keep the keyboard focus', covered: false, waitedMs: 50, details: {} })
+    assert.equal(unfocused.details?.['rule'], 'R7')
+  })
+
+  test("Playwright's own wait failing on a click, a fill or files names no rule: the element is held back as a person's browser holds it (D151)", () => {
+    for (const [action, check, said] of [
+      ["click getByTestId('pay')", 'enabled', 'it is disabled'],
+      ["click getByTestId('pay')", 'visible', 'it is not visible'],
+      ["click getByTestId('pay')", 'stable', 'it kept moving'],
+      ["fill getByTestId('name')", 'editable', 'it is read-only'],
+      ["set the files of getByLabel('Locked')", 'enabled', 'it is disabled'],
+      ["tap getByTestId('pay')", 'hit-target', 'no element is at its centre'],
+    ] as const) {
+      const failure = unreachedFailure({ action, check, said, covered: false, waitedMs: 500, details: { check } })
+      assert.deepEqual(failure, { class: 'not_actionable', message: `Could not ${action} within 500 ms: ${said}.`, details: { check } })
+    }
   })
 
   test('an element removed while Retest checked it is the page changing, and names no rule', () => {

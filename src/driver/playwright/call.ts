@@ -31,6 +31,7 @@ export class Call {
   readonly startedAt: number
   #input: InputDispatch = 'not_sent'
   #guard: GuardRecord | undefined
+  #focusSent = false
 
   constructor(options: { readonly timeoutMs: number; readonly signal?: AbortSignal | undefined; readonly commandToken?: number | undefined }) {
     this.startedAt = monotonicClock()
@@ -57,6 +58,19 @@ export class Call {
   noteGuard(record: GuardRecord): void {
     const before = this.#guard
     this.#guard = before === undefined ? record : { stoppedEvents: before.stoppedEvents + record.stoppedEvents, landedOn: before.landedOn ?? record.landedOn, inPlace: before.inPlace && record.inPlace }
+  }
+
+  /**
+   * True once Retest focused the element for the command's input, which the page hears though no input was sent yet
+   * (review finding 7).
+   */
+  get focusSent(): boolean {
+    return this.#focusSent
+  }
+
+  /** Notes that Retest focused the element for the command's input. */
+  noteFocus(): void {
+    this.#focusSent = true
   }
 
   /** True once input may have reached the page: from the moment an action was handed to Playwright. */

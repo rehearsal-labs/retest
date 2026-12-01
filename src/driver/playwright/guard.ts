@@ -14,7 +14,7 @@ import { originRefusal } from '../../browser/origin-refusal.ts'
 import { describeLocator, frameLocator } from '../../protocol/locator.ts'
 import { parse, s } from '../../protocol/schema.ts'
 import { secretPlaceholder } from '../../protocol/secret.ts'
-import { reachAdviceFor } from '../../protocol/real-input.ts'
+import { coveredAdvice, reachAdviceFor } from '../../protocol/real-input.ts'
 import { ruleRefusal } from '../../protocol/rules.ts'
 import { lastFailedCheck, notReady } from './actions-failures.ts'
 import { isTimeout } from './errors.ts'
@@ -903,11 +903,13 @@ export function pressTaken(arming: Pick<Arming, 'recipe' | 'action'>, again: Ext
   const target = arming.recipe === undefined ? 'the page' : describeLocator(arming.recipe)
   const input = arming.action === 'hover' ? 'the mouse' : arming.action === 'tap' ? 'each touch' : 'each press'
   const verb = arming.action === 'hover' ? 'moved the mouse there' : arming.action === 'tap' ? 'touched it' : 'pressed'
-  return {
+  // R7: a cover that stays, at which Retest's own guard stopped the input (D151).
+  return ruleRefusal('R7', {
     class: 'not_actionable',
-    message: `Could not ${arming.action} ${target}: another element, ${again.landedOn}, was on top of it each time Retest ${verb}. Retest stopped ${input} before the page received it.`,
+    happened: `Could not ${arming.action} ${target}: another element, ${again.landedOn}, was on top of it each time Retest ${verb}. Retest stopped ${input} before the page received it.`,
+    todo: coveredAdvice,
     details: { check: 'hit-target', interceptedBy: again.landedOn, event: again.event, stoppedEvents },
-  }
+  })
 }
 
 /**
