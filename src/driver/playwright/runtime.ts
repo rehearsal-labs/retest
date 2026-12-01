@@ -31,14 +31,16 @@ import { playwrightCapabilities } from './capabilities.ts'
 import { holdChromeSession } from './chrome-capture.ts'
 import { closedReason, connectionEnded, failureFromPlaywright, isTimeout, navigationErrorText, playwrightErrorText } from './errors.ts'
 import { loadPlaywright, playwrightVersion, quietPlaywright } from './library.ts'
-import { contextRefusal } from './runtime-context.ts'
+import { contextRefusal, noteContextOptions } from './runtime-context.ts'
 import { firefoxPreferences, firstSaveWaitMs, firstSessionSave } from './runtime-firefox.ts'
+import { withoutConsole } from './runtime-console.ts'
 import { holdsProfile, launchingInto, makeLaunchFolder, removeAtExit, removeLaunchFolder, sweepLaunchFolders } from './runtime-folders.ts'
 import { giveFixedFont, needsFixedFont } from './runtime-fonts.ts'
 import { rawDialogGraceMs, RawShare } from './raw.ts'
 import { keepBrowserOutput } from './runtime-output.ts'
 import { watchGroup } from './runtime-watch.ts'
 import { readPageText, registerPageReading } from './runtime-page-text.ts'
+import { pageTitle } from './page-title.ts'
 import { gotoSchemeRefusal } from '../../protocol/left-out.ts'
 
 // Lane B7, browsers and state: launch, contexts, emulation, saved sign-in state, navigation and its reports, and lost
@@ -149,7 +151,7 @@ export async function startBrowser(options: PlaywrightLaunch, timeoutMs: number,
       // Firefox keeps no history, session or field values of its pages in its profile (R1, runtime-firefox.ts).
       ...(options.engine === 'firefox' ? { firefoxUserPrefs: { ...firefoxPreferences } } : {}),
     }
-    server = await launchingInto(folder, () => type.launchServer(launch))
+    server = await launchingInto(folder, () => withoutConsole(() => type.launchServer(launch)))
     // A program that exits without Retest's close, which removes the folder, still leaves none of it.
     removeAtExit(folder)
   } catch (error) {
@@ -363,6 +365,7 @@ export class PlaywrightBrowser implements WebRuntime {
 
   async #openContext(options: BrowserContextOptions): Promise<{ readonly context: BrowserContext; readonly page: Page }> {
     const context = await this.#browser.newContext(options)
+    noteContextOptions(context, options)
     try {
       // On macOS a Chromium page sets monospace in Menlo, as a person's Chrome does (runtime-fonts.ts): the first page
       // before the test's first command, and every page it opens as that page appears.
@@ -1056,7 +1059,7 @@ function withoutFragment(url: URL | null): string | undefined {
 // The page's title as the browser has it, cut to the length Retest reads, or none when it is empty or the page did not
 // say it within `waitMs`.
 async function readTitle(page: Page, waitMs: number): Promise<string | undefined> {
-  const reading = page.title()
+  const reading = pageTitle(page)
   reading.catch(() => undefined)
   let timer: NodeJS.Timeout | undefined
   const late = new Promise<undefined>((resolve) => {

@@ -487,9 +487,14 @@ export function describeCommand(command: PageCommand): string {
       return `${describeLocator(command.locator)}.${command.kind}(${describePointerOptions(command)})`
     case 'press': {
       const delay = command.delay === undefined ? '' : `, { delay: ${command.delay} }`
-      if (command.typed !== undefined) return `page.keyboard.${command.typed === 'keys' ? 'type' : 'insertText'}(${describeTypedText(command.key)}${delay})`
       const key = stringLiteral(shorten(command.key)) + delay
       if (command.stroke !== undefined) return `page.keyboard.${command.stroke}(${key})`
+      // Text typed on the page's keyboard is named by its length, as the step's record names it, never by its text, which
+      // every failure that names the command would otherwise carry (review 3, finding 9).
+      if (command.typed !== undefined) {
+        const characters = [...command.key].length
+        return `page.keyboard.${command.typed === 'keys' ? 'type' : 'insertText'}(text of ${characters} ${characters === 1 ? 'character' : 'characters'}${delay})`
+      }
       return command.locator === undefined ? `page.keyboard.press(${key})` : `${describeLocator(command.locator)}.press(${key})`
     }
     case 'select': {
@@ -538,13 +543,6 @@ export function describeCommand(command: PageCommand): string {
     case 'observeLoadState':
       return `a wait for the page's ${command.state === 'commit' ? 'commit' : stringLiteral(command.state)} state`
   }
-}
-
-// Review 3, finding 9: text typed on the page's keyboard is named by its length, never by its text (C-023), as a field's
-// value may be a password the test typed itself. The length is the one its record holds (`valueLength`).
-function describeTypedText(text: string): string {
-  const { length } = text
-  return `text of ${length} ${length === 1 ? 'character' : 'characters'}`
 }
 
 function describeFillValue(value: FillValue): string {

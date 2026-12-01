@@ -39,7 +39,15 @@ const mobileWheelRefusal = /^Mouse wheel is not supported in mobile WebKit$/
  * @example mobileWheel('Mouse wheel is not supported in mobile WebKit', "scroll getByTestId('terms')", playwrightCapabilities('webkit'), true)?.class // 'unsupported'
  */
 export function mobileWheel(said: string, action: string, driver: DriverIdentity, inputSent: boolean): Failure | undefined {
-  if (!mobileWheelRefusal.test(said)) return undefined
+  return mobileWheelRefusal.test(said) ? noMobileWheel(action, driver, inputSent) : undefined
+}
+
+/**
+ * The one error for a wheel on a WebKit page laid out as a phone, which Playwright's WebKit turns no wheel on.
+ *
+ * @example noMobileWheel("scroll getByTestId('terms')", playwrightCapabilities('webkit'), false).details?.capability // 'scroll'
+ */
+export function noMobileWheel(action: string, driver: DriverIdentity, inputSent: boolean): Failure {
   const refused = notSupported(driver, {
     capability: 'scroll',
     cannot: `${action} with the mouse wheel on a page laid out as a phone, which Playwright does not support on WebKit`,

@@ -3,7 +3,7 @@ import type { CommandResult } from '../../protocol/commands.ts'
 import type { Failure } from '../../protocol/failures.ts'
 import type { LocatorRecipe } from '../../protocol/locator.ts'
 import type { Call } from './call.ts'
-import type { Arming, RefusedArming } from './guard.ts'
+import type { Arming, Between, RefusedArming } from './guard.ts'
 import type { ElementHandle, Frame, Locator } from './library.ts'
 import type { MadeUpReader } from './network-documents.ts'
 import type { PageSession } from './session.ts'
@@ -13,6 +13,7 @@ import { reachAdviceFor, unreachedFailure, unreachedReasons } from '../../protoc
 import { ruleRefusal } from '../../protocol/rules.ts'
 import { codePlaceholderName } from '../../protocol/inbox.ts'
 import { madeUpReaderCheck, secretPlaceholder, type MadeUpReaderKind } from '../../protocol/secret.ts'
+import { StoppedBetweenKeys, stoppedTyping, typeKeyByKey } from './actions-key-by-key.ts'
 import { stillOneMatch } from './actions.ts'
 import { DeadlineReached } from './call.ts'
 import { armingFailure, runGuarded } from './guard.ts'
@@ -75,7 +76,7 @@ export async function fillSecret(session: PageSession, command: ResolvedFill, ca
     if (session.navigation.opening() !== undefined) continue
     const madeUp = await madeUpRefusal(session, command, located.locator, call)
     if (madeUp !== undefined) return { ok: false, failure: madeUp }
-    const typed = await runGuarded(session, call, armingOf(command, located.locator), async () => {
+    const typed = await runGuarded(session, call, armingOf(command, located.locator), async (between) => {
       const frame = await fieldFrame(session, command.locator, located.locator, call)
       // Lane D7, D150: from this moment no route serves a made-up document of the field's site to this page's group of
       // windows, and the made-up check is asked again, at the moment of typing, as the origin check is.
@@ -90,12 +91,14 @@ export async function fillSecret(session: PageSession, command: ResolvedFill, ca
       // is read the same way, before its first character and from its last on, so its frames follow the fill's rule.
       const watched = await foundField(session, { locator: located.locator, frame: async () => frame }, call)
       try {
-        return await call.handOver(() => session.navigation.delivering(call.commandToken, () => insertSecret(session, command, call)))
+        return await call.handOver(() => session.navigation.delivering(call.commandToken, () => insertSecret(session, command, call, between)))
       } finally {
         if (watched !== undefined) readFields(session, watched)
       }
     }).catch((error: unknown) => {
       if (error instanceof RefusedAtTyping) return { ok: false as const, failure: error.failure }
+      // Lane R3: a secret typed key by key that the field could take no more of, named by its placeholder alone.
+      if (error instanceof StoppedBetweenKeys) return { ok: false as const, failure: stoppedTyping(error, { into: describeLocator(recipe), text: { secret: shownOf(command.secret) } }) }
       throw error
     })
     if (typed.ok) return { ok: true, kind: 'fill', page: typed.page ?? found.page }
@@ -115,13 +118,12 @@ class RefusedAtTyping extends Error {
 }
 
 // The text goes in with insertText alone: at once for a fill, or one character at a time for pressSequentially, each
-// `delay` milliseconds after the last (lane D3, C-023), and never through Playwright's own typing.
-async function insertSecret(session: PageSession, command: ResolvedFill, call: Call): Promise<void> {
+// `delay` milliseconds after the last (lane D3, C-023), and never through Playwright's own typing. Key by key, the guard
+// is asked before each character after the first whether the field may still take it (lane R3).
+async function insertSecret(session: PageSession, command: ResolvedFill, call: Call, between: Between): Promise<void> {
   if (command.sequentially !== true) return call.within(session.page.keyboard.insertText(command.value))
-  for (const [index, character] of [...command.value].entries()) {
-    if (index > 0 && command.delay !== undefined && command.delay > 0) await call.pause(command.delay)
-    await call.within(session.page.keyboard.insertText(character))
-  }
+  const send = (character: string): Promise<void> => call.within(session.page.keyboard.insertText(character))
+  await typeKeyByKey({ characters: [...command.value], between, call, pauseMs: command.delay ?? 0, send })
 }
 
 // A fill selects what the field holds first; pressSequentially types at the caret, so the field keeps it.
@@ -130,6 +132,8 @@ function armingOf(command: ResolvedFill, locator: Locator): Arming {
     recipe: command.locator,
     locator,
     action: command.sequentially === true ? 'type' : 'fill',
+    // Key by key, a document bound to origins is held until the field heard every character (lane R3).
+    ...(command.sequentially === true ? { texts: [...command.value].length } : {}),
     focus: true,
     origins: command.allowedOrigins,
     secret: command.secret,

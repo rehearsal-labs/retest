@@ -99,6 +99,11 @@ const captureSource = String.raw`function capturePrimordials() {
     destination: navigationApi ? getter(NavigateEvent.prototype, 'destination') : undefined,
     destinationUrl: navigationApi ? getter(NavigationDestination.prototype, 'url') : undefined,
     sameDocument: navigationApi ? getter(NavigationDestination.prototype, 'sameDocument') : undefined,
+    // Review 3, finding 12: a navigation the page's own code takes over stays in its document, and a download opens none.
+    currentEntry: navigationApi ? getter(Navigation.prototype, 'currentEntry') : undefined,
+    entryId: navigationApi && typeof NavigationHistoryEntry === 'function' ? getter(NavigationHistoryEntry.prototype, 'id') : undefined,
+    transition: navigationApi ? getter(Navigation.prototype, 'transition') : undefined,
+    downloadRequest: navigationApi ? getter(NavigateEvent.prototype, 'downloadRequest') : undefined,
     window,
     // The window's document as it is now. On Firefox a frame of the page's own origin keeps the window of its first,
     // empty document, and Playwright runs no init script for the document that replaces it, so the guard made for the
@@ -339,6 +344,8 @@ const guardSource = String.raw`function createGuard(P, reportName, shareable) {
     if (armed.whole || inside(armed.element, target)) {
       if (type === 'keydown' || type === armed.keyEvent) armed.keyReached = true
       if (has(textEvents, type)) armed.textReached = true
+      // One input per character of text typed key by key (lane R3).
+      if (type === 'input') armed.inputs += 1
       // A page that moved the caret since the field was selected would otherwise keep part of what it held.
       if (armed.select && type === 'beforeinput' && apply(P.cancelable, event, []) === true) selectAll(armed.element)
     } else {
@@ -534,12 +541,38 @@ const guardSource = String.raw`function createGuard(P, reportName, shareable) {
     if (armed.navigated === null) {
       armed.navigated = event
       armed.navigatedTo = url
+      armed.navigatedFrom = entryId()
     }
-    const holding = armed.stopped > 0 || (armed.origins !== null && !armed.textReached)
+    // Text typed key by key is in once the field heard every character, one input each (lane R3); any other text once
+    // its first text event arrived, which carries it whole.
+    const textIn = armed.texts > 1 ? armed.inputs >= armed.texts : armed.textReached
+    const holding = armed.stopped > 0 || (armed.origins !== null && !textIn)
     if (!holding) return
     const cancelable = apply(P.cancelable, event, [])
     apply(P.preventDefault, event, [])
     if (armed.leaving === null) armed.leaving = make([['origin', originOf(url)], ['held', cancelable && apply(P.defaultPrevented, event, []) === true]])
+  }
+  // The id of the history entry the page is on, or null where it cannot be read.
+  const entryId = () => {
+    if (P.currentEntry === undefined || P.entryId === undefined) return null
+    try {
+      const entry = apply(P.currentEntry, P.navigation, [])
+      return entry === null ? null : apply(P.entryId, entry, [])
+    } catch (error) {
+      return null
+    }
+  }
+  // Whether the navigation the armed guard heard sets off for another document (review 3, finding 12): not when a later
+  // listener prevented it, not a download, and not one the page's own code took over, which moves the page to a new
+  // entry of this document or is still running as the navigation's transition.
+  const leftForAnother = (armed) => {
+    const event = armed.navigated
+    if (event === null || apply(P.defaultPrevented, event, []) === true) return false
+    try {
+      if (P.downloadRequest !== undefined && apply(P.downloadRequest, event, []) !== null) return false
+      if (P.transition !== undefined && apply(P.transition, P.navigation, []) !== null) return false
+    } catch (error) {}
+    return armed.navigatedFrom === null || entryId() === armed.navigatedFrom
   }
   const onSentinel = () => {
     state.sentinelHeard = true
@@ -655,6 +688,9 @@ const guardSource = String.raw`function createGuard(P, reportName, shareable) {
       erasedAtArm: state.erased,
       navigated: null,
       navigatedTo: null,
+      navigatedFrom: null,
+      texts: typeof field(request, 'texts') === 'number' ? field(request, 'texts') : 1,
+      inputs: 0,
       report: typeof field(request, 'report') === 'string' ? field(request, 'report') : null,
       cancel: field(request, 'cancel') === true,
       held: P.isArray(field(request, 'held')) ? field(request, 'held') : null,
@@ -710,7 +746,7 @@ const guardSource = String.raw`function createGuard(P, reportName, shareable) {
       ['intercepted', armed.intercepted],
       ['partial', armed.partial],
       ['leaving', armed.leaving === null ? null : field(armed.leaving, 'origin')],
-      ['navigated', armed.navigated === null || apply(P.defaultPrevented, armed.navigated, []) === true ? null : armed.navigatedTo],
+      ['navigated', leftForAnother(armed) ? armed.navigatedTo : null],
       ['erased', state.erased - armed.erasedAtArm],
       ['dragStarted', armed.dragEvent !== null && apply(P.defaultPrevented, armed.dragEvent, []) !== true],
       // A drag whose press went and which reached its target by no drop, release or drag event: a target that left the
@@ -731,6 +767,14 @@ const guardSource = String.raw`function createGuard(P, reportName, shareable) {
       settle()
       return make([['status', 'leaving'], ['origin', field(armed.leaving, 'origin')]])
     }
+    // Between the characters of text typed key by key (lane R3): a document the page has set off to leave takes no more.
+    const between = field(request, 'between') === true
+    if (between && leftForAnother(armed)) {
+      settle()
+      return make([['status', 'leaving'], ['origin', originOf(armed.navigatedTo)]])
+    }
+    // Keys of the page's keyboard follow the focus, as a person's do, so only an element's typing checks it.
+    if (armed.whole) return make([['status', 'ready']])
     const active = deepActive()
     const framed = P.window.top !== P.window
     if (active !== armed.element || (framed && apply(P.hasFocus, currentDocument(), []) !== true)) {

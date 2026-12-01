@@ -70,8 +70,13 @@ export async function lookBeforeAction({ page, command, deadline, signal, touch 
       // target is not pinned, and is looked at as before.
       const keyed = index === 0 ? await page.lookToAct?.(recipe, deadline.commandTimeoutMs, signal) : undefined
       const answer = keyed?.result ?? (await page.execute({ kind: 'observe', locator: recipe }, deadline.commandTimeoutMs, signal))
-      // A look the time cut short, after looks that saw something, keeps what they saw, as the drivers' own looks did.
-      if (!answer.ok && waiting !== undefined && (finalLook || deadline.reached) && answer.failure.class === 'timeout') return { ok: false, failure: waiting }
+      // A look the time cut short, after looks that saw something, keeps what they saw, as the drivers' own looks did. A
+      // look is handed what is left of the time, so its own time running out is the end of the action's, though on a
+      // machine with coarse timers, as Windows, it can answer a moment before the action's time is up: the rest is waited.
+      if (!answer.ok && waiting !== undefined && answer.failure.class === 'timeout') {
+        while (!deadline.reached && !signal.aborted) await pause(deadline.waitToEndMs, deadline, signal)
+        return { ok: false, failure: waiting }
+      }
       if (!answer.ok) return { ok: false, failure: stillOpening(answer.failure, { command, phrase, touch, waitedMs: deadline.budgetMs }) ?? asActionFailure(answer.failure, recipe, phrase) }
       if (answer.kind !== 'observe') return { ok: false, failure: { class: 'outcome_unknown', message: `Retest looked for ${describeLocator(recipe)} before it went to ${phrase.described}, and the driver answered with ${answer.kind}.` } }
       observations.push(answer.observation)

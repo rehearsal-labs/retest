@@ -19,6 +19,7 @@ import { titleReadLimit } from '../../protocol/page-facts.ts'
 import { parse } from '../../protocol/schema.ts'
 import { isWebUrl } from '../../protocol/url.ts'
 import { blockedWindow, blockedWindowNote, windowAddress } from './page-events-windows.ts'
+import { pageTitle } from './page-title.ts'
 
 // The pages a page opens on the Playwright driver: by `window.open`, a link with a target or a form that posts to a new
 // window. Playwright hands each over as a page of the same browser context, on Chromium, Firefox and WebKit alike. Each
@@ -183,7 +184,7 @@ function alreadyCommitted(popup: Page, initial: string): PageNavigation | undefi
 }
 
 async function titleOf(popup: Page): Promise<string | undefined> {
-  const reading = popup.title()
+  const reading = pageTitle(popup)
   reading.catch(() => undefined)
   let timer: NodeJS.Timeout | undefined
   const late = new Promise<undefined>((resolve) => {

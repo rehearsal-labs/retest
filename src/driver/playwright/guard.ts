@@ -75,6 +75,11 @@ export type GuardTarget = {
   /** For a key let up alone, as `keyboard.up()` lets it (lane D3): the guard judges the key by its keyup. */
   readonly keyEvent?: 'keyup'
   /**
+   * For text typed key by key (lane R3): how many characters go, one input each. A document bound to origins is held
+   * until the field has heard that many, not only the first.
+   */
+  readonly texts?: number
+  /**
    * For the release that lets a drag go once its time ran out: every release and every drop is stopped, wherever it
    * lands, so the page hears no drop (review of phase B, finding 4).
    */
@@ -274,12 +279,19 @@ async function register(): Promise<void> {
  *
  * @example const sent = await guardedInput(session, call, { recipe, locator, action: 'press' }, () => call.handOver(() => locator.press('Enter', call.limits)))
  */
-export function guardedInput<T>(session: PageSession, call: Call, target: GuardTarget, send: () => Promise<T>): Promise<Guarded<T>> {
+/**
+ * What a send that goes in parts, as text typed key by key, asks of the guard before each part after the first (lane
+ * R3): `ready` while the element's document is the one armed, the page has set off for no other document and, for an
+ * element, the element keeps the keyboard focus; otherwise why not, as the last check before input answers it.
+ */
+export type Between = { readonly next: () => Promise<ArmAnswer> }
+
+export function guardedInput<T>(session: PageSession, call: Call, target: GuardTarget, send: (between: Between) => Promise<T>): Promise<Guarded<T>> {
   return runGuarded(session, call, { ...target, focus: false, origins: undefined, secret: undefined, multiline: false, refusal: armingFailure }, send)
 }
 
 /** `guardedInput` with the arming a secret fill asks for. Only secrets.ts calls it. */
-export function runGuarded<T>(session: PageSession, call: Call, arming: Arming, send: () => Promise<T>): Promise<Guarded<T>> {
+export function runGuarded<T>(session: PageSession, call: Call, arming: Arming, send: (between: Between) => Promise<T>): Promise<Guarded<T>> {
   return new GuardedRun(session, call, arming).run(send)
 }
 
@@ -428,7 +440,7 @@ class GuardedRun {
     this.#arming = arming
   }
 
-  async run<T>(send: () => Promise<T>): Promise<Guarded<T>> {
+  async run<T>(send: (between: Between) => Promise<T>): Promise<Guarded<T>> {
     const arming = this.#arming
     let stoppedEvents = 0
     let landedOn: string | undefined
@@ -439,7 +451,7 @@ class GuardedRun {
       if (armed.status === 'absent' && arming.secret === undefined && arming.origins === undefined) {
         // No guard answered in the element's document, so nothing can be judged there: the input goes unguarded, and
         // the record says so.
-        return { ok: true, value: await send(), guard: { stoppedEvents, landedOn, inPlace: false }, page: undefined }
+        return { ok: true, value: await send({ next: async () => ({ status: 'ready' }) }), guard: { stoppedEvents, landedOn, inPlace: false }, page: undefined }
       }
       if (armed.status === 'ready') throw new Error("Retest's guard answered an arming as a check")
       if (armed.status !== 'armed') return { ok: false, failure: arming.refusal(armed, arming) }
@@ -457,16 +469,22 @@ class GuardedRun {
         return { ok: false, failure: arming.refusal(ready, arming) }
       }
       // A key for the page's keyboard goes wherever a person left the focus, a field in a frame among them, so every
-      // frame of the page is armed for it too and lets it through, instead of stopping it as typing nothing armed.
-      const frames = arming.action === 'press' && arming.locator === undefined ? await this.#armFrames() : []
+      // frame of the page is armed for it too and lets it through, instead of stopping it as typing nothing armed. So
+      // are the modifiers a pointer action on an element of the page holds, which Playwright presses where the focus is
+      // (review 3, finding 6).
+      const pageKeys = arming.action === 'press' && arming.locator === undefined
+      const heldOnPage = (arming.heldKeys ?? []).length > 0 && (arming.recipe?.frame ?? []).length === 0
+      const frames = pageKeys || heldOnPage ? await this.#armFrames() : []
       const around = await this.#armAroundFrame()
       let value: T
       try {
-        value = await send()
+        value = await send({ next: () => this.#readyForMore(armed.documentId) })
       } catch (error) {
         this.#letGo()
         letFramesGo(frames)
-        if (around !== undefined) ask(this.#session.page, { op: 'disarm' }, verdictGraceMs).catch(() => undefined)
+        // The page's arming around a framed target is ended by its own id, so it never ends a later command's (review 3,
+        // finding 4).
+        if (around !== undefined) ask(this.#session.page, { op: 'disarm', arming: around.arming }, verdictGraceMs).catch(() => undefined)
         // A try that Playwright's own wait gave up on, having sent nothing, after the guard stopped a press another
         // element took: that element is still on top, and the failure names it as the guard saw it.
         if (taken !== undefined && arming.action !== 'drag' && isTimeout(error) && !this.#call.inputSent && lastFailedCheck(callLog(error)) === 'hit-target') {
@@ -475,8 +493,11 @@ class GuardedRun {
         throw error
       }
       letFramesGo(frames)
-      const seen = await this.#verdict(armed.documentId)
-      const outside = around === undefined ? undefined : await ask(this.#session.page, { op: 'verdict', documentId: around }, this.#graceMs())
+      // The window in which a navigation request is the command's lasts until the guard has said what reached the page:
+      // Playwright can tell of the request after its call returned, and the guard's word of a page that has already
+      // moved on (`replaced`) holds no address to credit it by (browser-navigation and conformance F9.3 on macOS).
+      const seen = await this.#session.navigation.delivering(this.#call.commandToken, () => this.#verdict(armed.documentId))
+      const outside = around === undefined ? undefined : await ask(this.#session.page, { op: 'verdict', documentId: around.documentId, arming: around.arming }, this.#graceMs())
       const strays = needsStrays(seen, arming.action) ? await this.#straysElsewhere() : undefined
       const judged = takenAroundFrame(judge(seen, arming, strays), seen, outside, arming.action)
       for (const verdict of [seen, outside]) {
@@ -501,17 +522,16 @@ class GuardedRun {
   // One query of the element's own document checks the element is the one the locator finds now, checks the origin and
   // the focus where asked, and arms the guard for it, in one task.
   async #arm(): Promise<ArmAnswer> {
-    const { locator, recipe, action, focus, origins, secret, multiline, reportChoice, cancelDrop, heldKeys, keyEvent } = this.#arming
-    const command = { op: 'arm', action, whole: locator === undefined, focus, origins: origins ?? null, secret: secret !== undefined, multiline, report: reportChoice ?? null, cancel: cancelDrop === true, held: heldKeys ?? null, keyEvent: keyEvent ?? 'keydown' }
+    const { locator, recipe, action, focus, origins, secret, multiline, reportChoice, cancelDrop, heldKeys, keyEvent, texts } = this.#arming
+    const command = { op: 'arm', action, whole: locator === undefined, focus, origins: origins ?? null, secret: secret !== undefined, multiline, report: reportChoice ?? null, cancel: cancelDrop === true, held: heldKeys ?? null, keyEvent: keyEvent ?? 'keydown', texts: texts ?? 1 }
     const scope: Scope = locator ?? this.#documentScope(recipe)
     const call = this.#call
     try {
       return readArmAnswer(await call.within(scope.locator(selectorFor(command)).textContent({ timeout: call.deadline.commandTimeoutMs })))
     } catch (error) {
       if (!isStrictViolation(error)) throw error
-      // Two matches answered no arming id: the finder has told each document to disarm, and so is this one.
+      // Two matches answered no arming id: the finder has told each document to disarm, within its own query.
       this.#armingId = undefined
-      this.#letGo()
       return { status: 'ambiguous' }
     }
   }
@@ -519,6 +539,16 @@ class GuardedRun {
   async #ready(documentId: string): Promise<ArmAnswer> {
     try {
       return readArmAnswer(await this.#documentScope(this.#arming.recipe).locator(selectorFor({ op: 'ready', documentId })).textContent({ timeout: this.#beforeInputMs() }))
+    } catch {
+      return { status: 'absent' }
+    }
+  }
+
+  // Before each part of text typed key by key after the first: the same check, which also stops at a document the page
+  // has set off to leave, and for the page's keyboard asks nothing of the focus, which the keys follow.
+  async #readyForMore(documentId: string): Promise<ArmAnswer> {
+    try {
+      return readArmAnswer(await this.#documentScope(this.#arming.recipe).locator(selectorFor({ op: 'ready', documentId, between: true })).textContent({ timeout: this.#beforeInputMs() }))
     } catch {
       return { status: 'absent' }
     }
@@ -577,16 +607,17 @@ class GuardedRun {
 
   // A press or a move into a frame lands in the page first: a cover the page puts over the frame takes it there, where
   // the frame's own guard never hears it. So the frame's element is armed in the page for the same action, and the
-  // page's guard stops a press that lands on anything else there (R7). Gives the page document's id, or undefined.
-  async #armAroundFrame(): Promise<string | undefined> {
-    const { recipe, action } = this.#arming
+  // page's guard stops a press that lands on anything else there (R7). It lets the modifiers the action holds through, as
+  // the frame's arming does. Gives the page document's id and the arming's own, or undefined.
+  async #armAroundFrame(): Promise<ArmedAround | undefined> {
+    const { recipe, action, heldKeys } = this.#arming
     const [outer] = recipe?.frame ?? []
     if (recipe === undefined || outer === undefined || (action !== 'click' && action !== 'tap' && action !== 'hover')) return undefined
     const element = buildSteps<Locator>(this.#session.page, frameLocator(outer, recipe)).locator
-    const command = { op: 'arm', action, whole: false, focus: false, origins: null, secret: false, multiline: false, report: null }
+    const command = { op: 'arm', action, whole: false, focus: false, origins: null, secret: false, multiline: false, report: null, held: heldKeys ?? null }
     try {
       const answer = readArmAnswer(await this.#call.within(element.locator(selectorFor(command)).textContent({ timeout: this.#call.deadline.commandTimeoutMs })))
-      return answer.status === 'armed' ? answer.documentId : undefined
+      return answer.status === 'armed' ? { documentId: answer.documentId, arming: answer.arming } : undefined
     } catch {
       return undefined
     }
@@ -594,8 +625,11 @@ class GuardedRun {
 
   // An arming the action never used is ended in the background, with a budget of its own, so the document keeps no
   // guard armed for input that never comes. A document that went took its arming with it.
+  // Without an arming id in hand there is nothing of this command's to end: an arming two matches answered was ended by
+  // the finder itself, and a disarm that names no arming would end whatever is armed, another command's among them.
   #letGo(): void {
-    ask(this.#documentScope(this.#arming.recipe), { op: 'disarm', ...this.#named() }, verdictGraceMs).catch(() => undefined)
+    if (this.#armingId === undefined) return
+    ask(this.#documentScope(this.#arming.recipe), { op: 'disarm', arming: this.#armingId }, verdictGraceMs).catch(() => undefined)
   }
 
   // The arming a verdict or a disarm names, when one is in hand.
@@ -637,6 +671,9 @@ async function ask(scope: Scope, command: Record<string, unknown>, timeoutMs: nu
 
 // A frame armed for a key of the page's keyboard, and its arming's id.
 type ArmedFrame = { readonly frame: Frame; readonly arming: string }
+
+// The page's arming around a framed target: its document's id and the arming's own.
+type ArmedAround = { readonly documentId: string; readonly arming: string }
 
 // The frames armed for a key of the page's keyboard are let go of in the background, once it went, each naming its own
 // arming.
@@ -901,12 +938,15 @@ export function coverStayed(arming: Pick<Arming, 'recipe' | 'action'>, taken: Ex
   return { ...failure, details: { ...failure.details, interceptedBy: taken.landedOn, event: taken.event, stoppedEvents } }
 }
 
-function unknownOutcome(arming: Pick<Arming, 'action'>, target: string, reason: string): Failure {
+// The guard's own unknown outcome names why under `why`, never `reason`: a page that answers it was lost, in the
+// words every web driver shares (`connectionEnded`), is the one whose details hold `reason` and `lost`, and the run
+// waits for its browser's word of the loss only then (review 3, finding 8).
+function unknownOutcome(arming: Pick<Arming, 'action'>, target: string, why: string): Failure {
   const verb = arming.action === 'press' ? 'press a key on' : arming.action
   return {
     class: 'outcome_unknown',
-    message: `Retest began to ${verb} ${target}, but ${reason}, so Retest cannot tell whether it took effect.`,
-    details: { reason },
+    message: `Retest began to ${verb} ${target}, but ${why}, so Retest cannot tell whether it took effect.`,
+    details: { why },
   }
 }
 
