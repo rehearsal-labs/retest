@@ -47,7 +47,7 @@ npx retest run tests/checkout.retest.ts:3 --keep
 npx retest session close
 ```
 
-The first command ends with `screen   kept open as session s1`. The second closes it.
+The first command's last line is `screen   kept open as session s1       next: look s1`. The second closes it.
 
 ## 3. Claude Code
 
