@@ -122,6 +122,16 @@ describe('doctor', () => {
     assert.equal(existsSync(logFile), true, 'the logs a fix points to are kept')
   })
 
+  test('a browser that never started, as at a path that names nothing, names no log', async () => {
+    const launchBrowser: FakeOptions['launchBrowser'] = async () => {
+      throw new LaunchError('No browser at /opt/missing/chrome. Pass the path to a Chromium or Chrome executable.')
+    }
+    const { code, stdout } = await doctor({ config: oneApp, launchBrowser })
+    assert.equal(code, 2)
+    assert.match(stdout, /✗ No browser at \/opt\/missing\/chrome\. Pass the path to a Chromium or Chrome executable\.\n/)
+    assert.doesNotMatch(stdout, /log is at/)
+  })
+
   test('a problem whose fix names no log removes the logs all the same', async () => {
     const startAppServer: FakeOptions['startAppServer'] = async () => {
       throw new AppServerError({ class: 'setup_failed', message: 'The command npm run dev could not start.' })

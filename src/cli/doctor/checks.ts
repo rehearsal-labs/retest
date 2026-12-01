@@ -7,6 +7,7 @@ import type { AppServerHandle } from '../../runner/app-server.ts'
 import type { WebTarget } from '../../runner/browser-pool.ts'
 import type { ResolvedSecrets } from '../../runner/secrets.ts'
 import type { CliDependencies } from '../command.ts'
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { checkElectronFiles, readElectronVersion } from '../../driver/electron.ts'
 import { judgeVariables, learnJudgeCredentials } from '../../evaluation/judges.ts'
@@ -120,7 +121,8 @@ async function checkTarget(app: LoadedApp, loaded: LoadedTarget, context: Target
   const launching = context.launches.get(key) ?? launchOnce(launch, context)
   context.launches.set(key, launching)
   const launched = await launching
-  if (!launched.ok) return { group: app.name, subject, ok: false, text: launched.message, fix: `The browser's log is at ${launched.logFile}.` }
+  // A browser that never started, such as one whose path names nothing, wrote no log, so none is named.
+  if (!launched.ok) return { group: app.name, subject, ok: false, text: launched.message, ...(existsSync(launched.logFile) ? { fix: `The browser's log is at ${launched.logFile}.` } : {}) }
   // The proxy is a setting of each page's context, so the launch cannot check it; the line names it.
   const proxy = target.proxy === undefined ? '' : ` · ${describeProxy(target.proxy)}`
   return { group: app.name, subject, ok: true, text: `${describeBrowser(launched.browser)}${proxy}`, detail: launched.browser.executablePath }
