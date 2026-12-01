@@ -1,5 +1,5 @@
 import type { TestContext } from 'node:test'
-import type { BrowserCommand } from '../../src/browser/contract.ts'
+import type { BrowserCommand } from '../../src/driver/contract.ts'
 import type { CommandResult, ObserveAfter } from '../../src/protocol/commands.ts'
 import type { Failure, SourceLocation } from '../../src/protocol/failures.ts'
 import type { LocatorRecipe } from '../../src/protocol/locator.ts'

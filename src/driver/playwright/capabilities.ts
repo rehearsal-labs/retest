@@ -1,4 +1,4 @@
-import type { WebEngine } from '../../browser/contract.ts'
+import type { WebEngine } from '../contract.ts'
 import type { Capability, CapabilityAdvice, DriverDeclaration } from '../capabilities.ts'
 import { clickModifiersCapability, declareDriver, everyKeyCapability, inputDelayCapability, mouseButtonCapability, selectOptionFormsCapability, setCheckedCapability } from '../capabilities.ts'
 

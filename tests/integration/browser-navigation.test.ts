@@ -1,5 +1,5 @@
 import type { TestContext } from 'node:test'
-import type { OwnedPage, PageNavigation } from '../../src/browser/contract.ts'
+import type { OwnedPage, PageNavigation } from '../../src/driver/contract.ts'
 import type { Observation } from '../../src/protocol/commands.ts'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'

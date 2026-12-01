@@ -1,4 +1,4 @@
-import type { NativeKind } from '../browser/contract.ts'
+import type { NativeKind } from '../driver/contract.ts'
 import type { Capability, CapabilityAdvice, DriverDeclaration } from '../driver/capabilities.ts'
 import { declareDriver } from '../driver/capabilities.ts'
 

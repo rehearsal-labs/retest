@@ -1,6 +1,6 @@
 import type { TestContext } from 'node:test'
-import type { OwnedPage } from '../../src/browser/contract.ts'
-import type { DialogWait, OpenedDialog, UnwaitedDialog } from '../../src/browser/dialogs.ts'
+import type { OwnedPage } from '../../src/driver/contract.ts'
+import type { DialogWait, OpenedDialog, UnwaitedDialog } from '../../src/driver/dialogs.ts'
 import type { CommandResult } from '../../src/protocol/commands.ts'
 import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync } from 'node:fs'

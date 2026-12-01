@@ -1,4 +1,4 @@
-import type { InputDispatch } from '../browser/contract.ts'
+import type { InputDispatch } from './contract.ts'
 import type { CommandResult, PageCommand } from '../protocol/commands.ts'
 import type { Failure, FailureClass } from '../protocol/failures.ts'
 import type { DriverIdentity } from './capabilities.ts'

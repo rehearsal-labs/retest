@@ -1,4 +1,4 @@
-import type { NewPageOptions, SessionIdentity } from '../../src/browser/contract.ts'
+import type { NewPageOptions, SessionIdentity } from '../../src/driver/contract.ts'
 import type { CaptureAvailability, CaptureStart, CaptureStats, FrameSource, StartCapture } from '../../src/media/capture.ts'
 import type { FrameOutcome } from '../../src/media/client.ts'
 import type { CaptureGap, Ended, EncoderProbe, FrameHeader, FrameSequence, FrameSequenceRequest, Hello, Leftovers, Released, StartRecording, Started } from '../../src/media/protocol.ts'

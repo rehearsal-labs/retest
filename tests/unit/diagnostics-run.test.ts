@@ -1,5 +1,5 @@
 import type { DriverDeclaration } from '../../src/driver/capabilities.ts'
-import type { BrowserCommand, NewPageOptions, OwnedBrowser, OwnedPage, PageNavigation, PageReading, TextQuery } from '../../src/browser/contract.ts'
+import type { BrowserCommand, NewPageOptions, OwnedBrowser, OwnedPage, PageNavigation, PageReading, TextQuery } from '../../src/driver/contract.ts'
 import type { DiagnosticCollection, DiagnosticSink } from '../../src/diagnostics/observations.ts'
 import type { CommandResult } from '../../src/protocol/commands.ts'
 import type { RetestEvent } from '../../src/protocol/events.ts'

@@ -1,4 +1,4 @@
-import type { OwnedPage } from '../../src/browser/contract.ts'
+import type { OwnedPage } from '../../src/driver/contract.ts'
 import type { Capability } from '../../src/driver/capabilities.ts'
 import type { CommandResult, PageCommand } from '../../src/protocol/commands.ts'
 import type { LocatorRecipe } from '../../src/protocol/locator.ts'

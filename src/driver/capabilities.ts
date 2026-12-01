@@ -1,4 +1,4 @@
-import type { NativeKind, NewPageOptions, WebEngine } from '../browser/contract.ts'
+import type { NativeKind, NewPageOptions, WebEngine } from './contract.ts'
 import type { PageCommand } from '../protocol/commands.ts'
 import type { PointerOptions } from '../protocol/pointer.ts'
 import { needsEveryKey } from '../protocol/press-keys.ts'

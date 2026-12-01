@@ -1,5 +1,5 @@
 import type { DriverDeclaration } from '../../src/driver/capabilities.ts'
-import type { BrowserCommand, DispatchedCommand, InputDispatch, LaunchOptions, NewPageOptions, OwnedBrowser, OwnedPage, PageNavigation, PageReading, TextQuery, WebRuntimeIdentity } from '../../src/browser/contract.ts'
+import type { BrowserCommand, DispatchedCommand, InputDispatch, LaunchOptions, NewPageOptions, OwnedBrowser, OwnedPage, PageNavigation, PageReading, TextQuery, WebRuntimeIdentity } from '../../src/driver/contract.ts'
 import type { CaptureAvailability, CaptureStart, CaptureStats, FrameSource } from '../../src/media/capture.ts'
 import type { CommandResult, Observation } from '../../src/protocol/commands.ts'
 import type { Failure } from '../../src/protocol/failures.ts'

@@ -1,4 +1,4 @@
-import type { WindowsRecord } from '../../src/browser/electron.ts'
+import type { WindowsRecord } from '../../src/driver/electron.ts'
 import type { FinishedRun } from './cli-harness.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'

@@ -1,4 +1,4 @@
-import type { OwnedPage } from '../browser/contract.ts'
+import type { OwnedPage } from '../driver/contract.ts'
 import type { EventBody, EventOrigin, RetestEvent } from '../protocol/events.ts'
 import type { Failure } from '../protocol/failures.ts'
 import type { Timeouts } from '../protocol/timeouts.ts'

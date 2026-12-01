@@ -1,4 +1,4 @@
-import type { ResolvedFill } from '../browser/contract.ts'
+import type { ResolvedFill } from '../driver/contract.ts'
 import type { LoadedConfig, LoadedSecret } from '../config/loaded.ts'
 import type { Failure } from '../protocol/failures.ts'
 import type { RuleWords } from '../protocol/rules.ts'

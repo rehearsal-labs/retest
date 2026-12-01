@@ -1,5 +1,5 @@
 import type { TestContext } from 'node:test'
-import type { SessionIdentity } from '../../src/browser/contract.ts'
+import type { SessionIdentity } from '../../src/driver/contract.ts'
 import type { EventBody } from '../../src/protocol/events.ts'
 import type { Evidence } from '../../src/protocol/result.ts'
 import type { PagesContext } from '../../src/runner/test-pages.ts'

@@ -1,4 +1,4 @@
-import type { WindowRecord } from '../../browser/electron.ts'
+import type { WindowRecord } from '../electron.ts'
 import { elapsedMs } from '../../protocol/deadline.ts'
 
 // Lane B8: the windows of one Electron app on the Playwright driver. Playwright tells of every window the app opens

@@ -1,6 +1,6 @@
 import type * as PlaywrightLibrary from 'playwright'
 import './dom-names.ts'
-import { LaunchError } from '../../browser/contract.ts'
+import { LaunchError } from '../contract.ts'
 import { errorMessage } from '../../protocol/failures.ts'
 import { registerActionEngine } from './actions-world.ts'
 import { lookEngineName, lookEngineSource } from './finders-engine.ts'

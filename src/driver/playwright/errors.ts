@@ -1,5 +1,5 @@
 import type { Failure } from '../../protocol/failures.ts'
-import { originAndPath } from '../../browser/page-url.ts'
+import { originAndPath } from '../../shared/page-url.ts'
 import { failureSchema } from '../../protocol/failures.ts'
 import { parse } from '../../protocol/schema.ts'
 import { DeadlineReached } from './call.ts'

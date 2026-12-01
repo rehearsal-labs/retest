@@ -1,4 +1,4 @@
-import type { AppBuild, AppLifecycleCapability, AppState, AppStateReading, DispatchedRequest, InputDispatch, ObservationScope, ResetPolicy, SessionIdentity, SessionOwner } from '../browser/contract.ts'
+import type { AppBuild, AppLifecycleCapability, AppState, AppStateReading, DispatchedRequest, InputDispatch, ObservationScope, ResetPolicy, SessionIdentity, SessionOwner } from '../driver/contract.ts'
 import type { FrameSource } from '../media/capture.ts'
 import type { Failure, FailureClass } from '../protocol/failures.ts'
 import type { RecordIdentity } from '../protocol/identity.ts'

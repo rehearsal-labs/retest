@@ -1,5 +1,5 @@
 import type { TestContext } from 'node:test'
-import type { OwnedBrowser, OwnedPage } from '../../src/browser/contract.ts'
+import type { OwnedBrowser, OwnedPage } from '../../src/driver/contract.ts'
 import type { CommandResult } from '../../src/protocol/commands.ts'
 import type { Failure } from '../../src/protocol/failures.ts'
 import assert from 'node:assert/strict'

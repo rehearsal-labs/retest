@@ -1,9 +1,9 @@
-import type { LayoutBox, LayoutLook, LayoutTarget, MeasuredElement, Nesting } from '../protocol/layout.ts'
-import type { EmptyStep } from '../protocol/locator.ts'
-import type { Schema } from '../protocol/schema.ts'
-import { layoutLimits } from '../protocol/layout.ts'
-import { emptyStepSchema } from '../protocol/locator.ts'
-import { s } from '../protocol/schema.ts'
+import type { LayoutBox, LayoutLook, LayoutTarget, MeasuredElement, Nesting } from '../../protocol/layout.ts'
+import type { EmptyStep } from '../../protocol/locator.ts'
+import type { Schema } from '../../protocol/schema.ts'
+import { layoutLimits } from '../../protocol/layout.ts'
+import { emptyStepSchema } from '../../protocol/locator.ts'
+import { s } from '../../protocol/schema.ts'
 
 // What a layout look reads in the page, and what it measures from that: the rules the layout checks judge by.
 

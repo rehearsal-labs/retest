@@ -1,4 +1,4 @@
-import type { BrowserCommand } from '../../src/browser/contract.ts'
+import type { BrowserCommand } from '../../src/driver/contract.ts'
 import type { LookingPage } from '../../src/runner/before-action.ts'
 import type { CommandResult, Observation, PageCommand } from '../../src/protocol/commands.ts'
 import type { Failure } from '../../src/protocol/failures.ts'

@@ -1,9 +1,9 @@
 import type { TestContext } from 'node:test'
-import type { Emulation, WebEngine, WebRuntime, WebSession } from '../../src/browser/contract.ts'
+import type { Emulation, WebEngine, WebRuntime, WebSession } from '../../src/driver/contract.ts'
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { BrowserError } from '../../src/browser/browser-error.ts'
+import { BrowserError } from '../../src/driver/browser-error.ts'
 import { launchPlaywright } from '../../src/driver/playwright/index.ts'
 import { assertOk, browserPath, closeMs, goto, observe, openApp, scratchFolder, setupMs } from './browser-harness.ts'
 

@@ -1,4 +1,4 @@
-import type { BrowserCommand } from '../../src/browser/contract.ts'
+import type { BrowserCommand } from '../../src/driver/contract.ts'
 import type { LoadedInbox } from '../../src/config/loaded.ts'
 import type { InboxContext } from '../../src/config/types.ts'
 import type { ReceivedMessageRecord } from '../../src/protocol/inbox.ts'

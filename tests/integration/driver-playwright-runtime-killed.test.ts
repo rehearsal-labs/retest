@@ -1,4 +1,4 @@
-import type { WebEngine } from '../../src/browser/contract.ts'
+import type { WebEngine } from '../../src/driver/contract.ts'
 import type { OwnedProcessIdentity } from '../../src/shared/process-ownership.ts'
 import type { TestContext } from 'node:test'
 import assert from 'node:assert/strict'

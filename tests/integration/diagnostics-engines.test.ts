@@ -1,5 +1,5 @@
 import type { TestContext } from 'node:test'
-import type { OwnedBrowser, OwnedPage, SessionIdentity } from '../../src/browser/contract.ts'
+import type { OwnedBrowser, OwnedPage, SessionIdentity } from '../../src/driver/contract.ts'
 import type { ConsoleRecord, DiagnosticKind, DiagnosticLine, DiagnosticRecord, DiagnosticsSummary, NetworkRecord, NetworkRequestRecord, RuntimeErrorRecord, ScopeArea } from '../../src/protocol/diagnostics.ts'
 import type { EventBody } from '../../src/protocol/events.ts'
 import type { TestResult } from '../../src/protocol/result.ts'

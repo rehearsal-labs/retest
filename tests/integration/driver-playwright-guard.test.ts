@@ -1,5 +1,5 @@
 import type { TestContext } from 'node:test'
-import type { WebEngine } from '../../src/browser/contract.ts'
+import type { WebEngine } from '../../src/driver/contract.ts'
 import type { Browser, Page } from '../../src/driver/playwright/library.ts'
 import type { PageSession } from '../../src/driver/playwright/session.ts'
 import type { CommandResult } from '../../src/protocol/commands.ts'

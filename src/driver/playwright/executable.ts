@@ -1,9 +1,9 @@
 import { constants } from 'node:fs'
 import { access, readdir, stat } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import { errorMessage } from '../protocol/failures.ts'
-import { errorCode } from '../shared/error-code.ts'
-import { LaunchError } from './contract.ts'
+import { errorMessage } from '../../protocol/failures.ts'
+import { errorCode } from '../../shared/error-code.ts'
+import { LaunchError } from '../contract.ts'
 
 const passBrowser = 'Pass the path to a Chromium or Chrome executable.'
 

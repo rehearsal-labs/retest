@@ -1,4 +1,4 @@
-import type { OwnedPage } from '../browser/contract.ts'
+import type { OwnedPage } from '../driver/contract.ts'
 import type { Failure, SourceLocation } from '../protocol/failures.ts'
 import { bounded } from './bounded.ts'
 

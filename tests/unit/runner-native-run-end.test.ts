@@ -2,7 +2,7 @@ import type { DiagnosticCollection } from '../../src/diagnostics/observations.ts
 import type { LaunchBrowser } from '../../src/runner/browser-pool.ts'
 import type { EventBody, RetestEvent } from '../../src/protocol/events.ts'
 import type { PageCommand } from '../../src/protocol/commands.ts'
-import type { NewPageOptions } from '../../src/browser/contract.ts'
+import type { NewPageOptions } from '../../src/driver/contract.ts'
 import type { FakePage } from '../support/fake-browser.ts'
 import type { TestContext } from 'node:test'
 import type { LoadedNativeTarget } from '../../src/config/loaded.ts'

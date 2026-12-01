@@ -1,5 +1,5 @@
 import type { TestContext } from 'node:test'
-import type { OwnedBrowser } from '../../src/browser/contract.ts'
+import type { OwnedBrowser } from '../../src/driver/contract.ts'
 import type { DiagnosticSink } from '../../src/diagnostics/observations.ts'
 import assert from 'node:assert/strict'
 import { mkdtemp, rm } from 'node:fs/promises'

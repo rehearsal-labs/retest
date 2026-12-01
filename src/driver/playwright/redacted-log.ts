@@ -1,6 +1,6 @@
 import type { Readable } from 'node:stream'
-import type { OutputRedactor } from './contract.ts'
-import { errorMessage } from '../protocol/failures.ts'
+import type { OutputRedactor } from '../contract.ts'
+import { errorMessage } from '../../protocol/failures.ts'
 
 const longestLine = 64 * 1024
 const pendingBytesLimit = 1024 * 1024

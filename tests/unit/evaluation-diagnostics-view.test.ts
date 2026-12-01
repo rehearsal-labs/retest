@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
-import type { SessionIdentity } from '../../src/browser/contract.ts'
+import type { SessionIdentity } from '../../src/driver/contract.ts'
 import type { DiagnosticCollection, DiagnosticSink } from '../../src/diagnostics/observations.ts'
 import type { DiagnosticIdentity } from '../../src/protocol/diagnostics.ts'
 import type { EventBody } from '../../src/protocol/events.ts'

@@ -1,4 +1,4 @@
-import type { BrowserCommand } from '../../browser/contract.ts'
+import type { BrowserCommand } from '../contract.ts'
 import type { CommandResult } from '../../protocol/commands.ts'
 import type { Failure } from '../../protocol/failures.ts'
 import type { Key, ModifierName } from '../../protocol/keys.ts'

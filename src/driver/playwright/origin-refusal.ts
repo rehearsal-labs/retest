@@ -1,8 +1,8 @@
-import type { Failure } from '../protocol/failures.ts'
-import type { LocatorRecipe } from '../protocol/locator.ts'
-import { describeLocator } from '../protocol/locator.ts'
-import { ruleRefusal } from '../protocol/rules.ts'
-import { secretPlaceholder } from '../protocol/secret.ts'
+import type { Failure } from '../../protocol/failures.ts'
+import type { LocatorRecipe } from '../../protocol/locator.ts'
+import { describeLocator } from '../../protocol/locator.ts'
+import { ruleRefusal } from '../../protocol/rules.ts'
+import { secretPlaceholder } from '../../protocol/secret.ts'
 
 /** Where a fill bound to origins would have typed: the document's origin, or the one the page set off to open. */
 export type Refusal = { origin: string; leaving: boolean }

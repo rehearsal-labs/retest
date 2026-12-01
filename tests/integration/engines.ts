@@ -1,4 +1,4 @@
-import type { LaunchOptions, OwnedBrowser } from '../../src/browser/contract.ts'
+import type { LaunchOptions, OwnedBrowser } from '../../src/driver/contract.ts'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'

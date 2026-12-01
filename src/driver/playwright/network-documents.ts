@@ -1,5 +1,5 @@
 import type { BrowserContext, Frame, Page, Request, Response } from './library.ts'
-import { Listeners } from '../../browser/listeners.ts'
+import { Listeners } from './listeners.ts'
 
 // Which documents of a browser context a made-up response served: the fact a secret fill reads before it types (R1,
 // decisions D84 and D117). A secret is refused when any document that can read its field is made up: the field's own

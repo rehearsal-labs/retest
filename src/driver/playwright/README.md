@@ -1,7 +1,7 @@
 # The Playwright driver
 
 Playwright, the `playwright` library, is Retest's one web driver: Chromium, Firefox and WebKit, and Electron apps through
-Playwright's Electron support. It answers the contract, `WebRuntime` and `WebSession` in `src/browser/contract.ts`. The
+Playwright's Electron support. It answers the contract, `WebRuntime` and `WebSession` in `src/driver/contract.ts`. The
 runner and the agent host start it through `launchPlaywright` in `index.ts`; Retest's own tests may hand the runner a
 stand-in in its place.
 

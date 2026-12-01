@@ -1,5 +1,5 @@
-import type { OwnedPage } from '../../src/browser/contract.ts'
-import type { TakenPicture } from '../../src/browser/screenshot.ts'
+import type { OwnedPage } from '../../src/driver/contract.ts'
+import type { TakenPicture } from '../../src/driver/screenshot.ts'
 import type { LocatorRecipe } from '../../src/protocol/locator.ts'
 import type { PictureSize, ScreenshotCheckRecord, ScreenshotLook } from '../../src/protocol/screenshot.ts'
 import type { PictureCommand } from '../../src/runner/screenshot-baselines.ts'

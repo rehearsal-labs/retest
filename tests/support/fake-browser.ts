@@ -7,7 +7,7 @@ import type {
   PageNavigation,
   PageReading,
   TextQuery,
-} from '../../src/browser/contract.ts'
+} from '../../src/driver/contract.ts'
 import type { ObserveAfter, CommandResult, Observation } from '../../src/protocol/commands.ts'
 import type { Failure } from '../../src/protocol/failures.ts'
 import type { LayoutLook } from '../../src/protocol/layout.ts'
@@ -18,8 +18,8 @@ import type { StorageState, StoredCookie } from '../../src/protocol/storage-stat
 import type { LaunchBrowser } from '../../src/runner/run.ts'
 import type { Capability, DriverDeclaration } from '../../src/driver/capabilities.ts'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { BrowserError } from '../../src/browser/browser-error.ts'
-import { LaunchError } from '../../src/browser/contract.ts'
+import { BrowserError } from '../../src/driver/browser-error.ts'
+import { LaunchError } from '../../src/driver/contract.ts'
 import { declareDriver } from '../../src/driver/capabilities.ts'
 import { describeCommand } from '../../src/protocol/commands.ts'
 import { failureSchema } from '../../src/protocol/failures.ts'

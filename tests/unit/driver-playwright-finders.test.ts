@@ -1,4 +1,4 @@
-import type { BrowserCommand, DispatchedCommand, PageNavigation } from '../../src/browser/contract.ts'
+import type { BrowserCommand, DispatchedCommand, PageNavigation } from '../../src/driver/contract.ts'
 import type { Locator } from '../../src/driver/playwright/library.ts'
 import type { PageSession } from '../../src/driver/playwright/session.ts'
 import type { LocatorRecipe } from '../../src/protocol/locator.ts'

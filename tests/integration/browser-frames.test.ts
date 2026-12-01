@@ -1,12 +1,12 @@
 import type { TestContext } from 'node:test'
-import type { OwnedBrowser, OwnedPage, PageNavigation } from '../../src/browser/contract.ts'
+import type { OwnedBrowser, OwnedPage, PageNavigation } from '../../src/driver/contract.ts'
 import type { TaskApp } from '../../fixtures/task-app/server.ts'
 import type { FrameRecipe, LocatorRecipe } from '../../src/protocol/locator.ts'
 import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { BrowserError } from '../../src/browser/browser-error.ts'
+import { BrowserError } from '../../src/driver/browser-error.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import {
   assertOk,

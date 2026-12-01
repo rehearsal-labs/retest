@@ -1,4 +1,4 @@
-import type { BrowserCommand } from '../../src/browser/contract.ts'
+import type { BrowserCommand } from '../../src/driver/contract.ts'
 import type { LocatorRecipe } from '../../src/protocol/locator.ts'
 import type { FinishedRun } from './cli-harness.ts'
 import assert from 'node:assert/strict'

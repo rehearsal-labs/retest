@@ -1,5 +1,5 @@
 import type { DriverDeclaration } from '../../driver/capabilities.ts'
-import type { AppBuild, DispatchedCommand, DispatchedRequest, Gesture, InputDispatch, LaunchSpec } from '../../browser/contract.ts'
+import type { AppBuild, DispatchedCommand, DispatchedRequest, Gesture, InputDispatch, LaunchSpec } from '../../driver/contract.ts'
 import type { FrameSource } from '../../media/capture.ts'
 import type { Failure } from '../../protocol/failures.ts'
 import type { RecordIdentity } from '../../protocol/identity.ts'

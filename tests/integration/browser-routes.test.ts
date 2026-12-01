@@ -1,5 +1,5 @@
 import type { TestContext } from 'node:test'
-import type { OwnedPage } from '../../src/browser/contract.ts'
+import type { OwnedPage } from '../../src/driver/contract.ts'
 import type { DiagnosticSink, Observation } from '../../src/diagnostics/observations.ts'
 import type { RouteAnswerRecord, RoutePattern } from '../../src/protocol/routes.ts'
 import type { RouteCounts } from '../../fixtures/task-app/routes-page.ts'

@@ -1,5 +1,5 @@
 import type { DriverDeclaration } from '../driver/capabilities.ts'
-import type { AppBuild, AppStateReading, DispatchedCommand, DispatchedRequest, Gesture, InputDispatch, NativeKind, NativeSession, ResetPolicy } from '../browser/contract.ts'
+import type { AppBuild, AppStateReading, DispatchedCommand, DispatchedRequest, Gesture, InputDispatch, NativeKind, NativeSession, ResetPolicy } from '../driver/contract.ts'
 import type { CommandResult } from '../protocol/commands.ts'
 import type { FrameSource } from '../media/capture.ts'
 import type { RecordIdentity } from '../protocol/identity.ts'

@@ -1,9 +1,9 @@
-import type { BrowserCommand } from '../../browser/contract.ts'
+import type { BrowserCommand } from '../contract.ts'
 import type { CommandResult } from '../../protocol/commands.ts'
 import type { Failure } from '../../protocol/failures.ts'
 import type { Call } from './call.ts'
 import type { PageSession } from './session.ts'
-import { wheelDelta, wheelUnits } from '../../browser/wheel-delta.ts'
+import { wheelDelta, wheelUnits } from './wheel-delta.ts'
 import { describeLocator } from '../../protocol/locator.ts'
 import { scrollProblem } from '../../protocol/scroll-delta.ts'
 import { deliver, deliverUnguarded, findOne, nextPause, pageFactsNow, readPageView, sentFailure } from './actions.ts'
@@ -17,7 +17,7 @@ import { laidOutAsPhone } from './runtime-context.ts'
 // a person's pointer would be on it; then the wheel turns once, so a covered element hears no wheel. The distance a
 // test gives is in CSS pixels. Chromium before 158.0.8111.0 reads a wheel's distance in the viewport's own pixels, so a
 // page zoomed out to fit, as a phone shows a page laid out wider than itself, would scroll less; that browser is sent the
-// distance times the visual viewport's scale (src/browser/wheel-delta.ts, C-147). Playwright's own Chromium and every
+// distance times the visual viewport's scale (src/driver/playwright/wheel-delta.ts, C-147). Playwright's own Chromium and every
 // other engine read CSS pixels.
 
 /** `scroll`: the wheel turned once by `x` and `y` CSS pixels, at the element's centre or the viewport's. */

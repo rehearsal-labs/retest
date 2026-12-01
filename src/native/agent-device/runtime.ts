@@ -1,4 +1,4 @@
-import type { AppBuild, DispatchedRequest, InputDispatch, NativeRuntimeIdentity } from '../../browser/contract.ts'
+import type { AppBuild, DispatchedRequest, InputDispatch, NativeRuntimeIdentity } from '../../driver/contract.ts'
 import type { LoadedAgentDeviceTarget } from '../../config/loaded.ts'
 import type { Failure } from '../../protocol/failures.ts'
 import type { AndroidDevice, AppBundle, NativeExecutionIdentity, PackageExecutor } from '../identity.ts'

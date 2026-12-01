@@ -1,5 +1,5 @@
 import type { TestContext } from 'node:test'
-import type { OwnedPage } from '../../src/browser/contract.ts'
+import type { OwnedPage } from '../../src/driver/contract.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { assertOk, click, goto, observe, openPage, servePages, sharedBrowser, tap } from './browser-harness.ts'

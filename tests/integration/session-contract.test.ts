@@ -1,5 +1,5 @@
 import type { TestContext } from 'node:test'
-import type { WebRuntime } from '../../src/browser/contract.ts'
+import type { WebRuntime } from '../../src/driver/contract.ts'
 import type { Failure } from '../../src/protocol/failures.ts'
 import assert from 'node:assert/strict'
 import { join } from 'node:path'

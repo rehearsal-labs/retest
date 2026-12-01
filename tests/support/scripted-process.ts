@@ -1,4 +1,4 @@
-import type { OwnedPage } from '../../src/browser/contract.ts'
+import type { OwnedPage } from '../../src/driver/contract.ts'
 import type { CommandResult, PageCommand } from '../../src/protocol/commands.ts'
 import type { ChildEvent, EventBody } from '../../src/protocol/events.ts'
 import type { ParentMessage } from '../../src/protocol/messages.ts'

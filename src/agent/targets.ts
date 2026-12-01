@@ -1,5 +1,5 @@
-import type { LaunchOptions, OwnedBrowser, WebEngine, WebRuntime, WebRuntimeIdentity } from '../browser/contract.ts'
-import { webRuntimeIdentity } from '../browser/contract.ts'
+import type { LaunchOptions, OwnedBrowser, WebEngine, WebRuntime, WebRuntimeIdentity } from '../driver/contract.ts'
+import { webRuntimeIdentity } from '../driver/contract.ts'
 import { isPlainObject } from '../protocol/schema.ts'
 
 // Where agent sessions run: targets the host names, each on one web engine, launched by the Playwright driver. A

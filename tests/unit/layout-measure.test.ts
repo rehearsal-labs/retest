@@ -1,8 +1,8 @@
-import type { LayoutReading, ReadNode, ReadPage, ReadStyle, ReadTarget } from '../../src/browser/layout.ts'
+import type { LayoutReading, ReadNode, ReadPage, ReadStyle, ReadTarget } from '../../src/driver/playwright/layout.ts'
 import type { LayoutBox, MeasuredElement } from '../../src/protocol/layout.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { measureLayout } from '../../src/browser/layout.ts'
+import { measureLayout } from '../../src/driver/playwright/layout.ts'
 import { notSupported } from '../../src/driver/capabilities.ts'
 import { mac2Capabilities } from '../../src/native/capabilities.ts'
 

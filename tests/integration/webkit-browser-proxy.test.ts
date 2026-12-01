@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { BrowserError } from '../../src/browser/browser-error.ts'
+import { BrowserError } from '../../src/driver/browser-error.ts'
 import { launch, openPage } from './browser-harness.ts'
 
 // The fixed browser-proxy suite run unchanged on WebKit: the harness launches and configures the browser through

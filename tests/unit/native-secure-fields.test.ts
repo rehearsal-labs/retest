@@ -1,5 +1,5 @@
 import type { TestContext } from 'node:test'
-import type { NativeKind } from '../../src/browser/contract.ts'
+import type { NativeKind } from '../../src/driver/contract.ts'
 import type { AgentDevicePort } from '../../src/native/agent-device/package.ts'
 import type { SnapshotNode } from '../../src/native/agent-device/tree.ts'
 import type { NativeObservation } from '../../src/native/assertions.ts'

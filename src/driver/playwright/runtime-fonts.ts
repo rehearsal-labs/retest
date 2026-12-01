@@ -1,4 +1,4 @@
-import type { WebEngine } from '../../browser/contract.ts'
+import type { WebEngine } from '../contract.ts'
 import type { BrowserContext, Page } from './library.ts'
 
 // Lane B7, the font a Chromium page on macOS sets CSS `monospace` in. Headless Chrome as Playwright drives it takes

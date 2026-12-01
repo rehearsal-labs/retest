@@ -1,4 +1,4 @@
-import type { InputGuardFacts } from '../../browser/contract.ts'
+import type { InputGuardFacts } from '../contract.ts'
 import type { CommandResult } from '../../protocol/commands.ts'
 import type { Failure } from '../../protocol/failures.ts'
 import type { LocatorRecipe } from '../../protocol/locator.ts'
@@ -9,8 +9,8 @@ import type { BridgeNames } from './guard-source.ts'
 import type { BrowserContext, Frame, Locator } from './library.ts'
 import type { PageSession } from './session.ts'
 import { randomBytes, randomUUID } from 'node:crypto'
-import { pageFactsOf } from '../../browser/document-facts.ts'
-import { originRefusal } from '../../browser/origin-refusal.ts'
+import { pageFactsOf } from './document-facts.ts'
+import { originRefusal } from './origin-refusal.ts'
 import { describeLocator, frameLocator } from '../../protocol/locator.ts'
 import { parse, s } from '../../protocol/schema.ts'
 import { secretPlaceholder } from '../../protocol/secret.ts'
@@ -115,7 +115,7 @@ export function guardRecordOf(result: CommandResult): GuardRecord | undefined {
 
 /**
  * What the guard did for a command, in the shape the runner reads from a page (`InputGuardFacts`, `inputGuardOf` in
- * `src/browser/contract.ts`): the events it stopped, and whether it was in place in every document the input went to.
+ * `src/driver/contract.ts`): the events it stopped, and whether it was in place in every document the input went to.
  * Undefined for a command that sent no input through the guard.
  */
 export function inputGuardFactsOf(result: CommandResult): InputGuardFacts | undefined {

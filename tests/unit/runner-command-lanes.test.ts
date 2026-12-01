@@ -1,4 +1,4 @@
-import type { BrowserCommand } from '../../src/browser/contract.ts'
+import type { BrowserCommand } from '../../src/driver/contract.ts'
 import type { EvaluationRequests } from '../../src/evaluation/attempt.ts'
 import type { CommandResult, PageCommand } from '../../src/protocol/commands.ts'
 import type { EvaluationAnswer, EvaluationCall } from '../../src/protocol/evaluation.ts'

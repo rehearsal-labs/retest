@@ -1,4 +1,4 @@
-import type { InputDispatch } from '../../browser/contract.ts'
+import type { InputDispatch } from '../contract.ts'
 import type { GuardRecord } from './guard.ts'
 import type { InputAction } from './input-state.ts'
 import { setTimeout as sleep } from 'node:timers/promises'

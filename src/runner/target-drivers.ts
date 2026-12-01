@@ -1,4 +1,4 @@
-import type { DriverName } from '../browser/contract.ts'
+import type { DriverName } from '../driver/contract.ts'
 import type { LoadedApp, LoadedChromiumTarget, LoadedElectronTarget, LoadedFirefoxTarget, LoadedNativeTarget, LoadedTarget, LoadedWebKitTarget } from '../config/loaded.ts'
 import type { Failure } from '../protocol/failures.ts'
 import type { Variant } from '../protocol/variant.ts'

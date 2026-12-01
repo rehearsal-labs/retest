@@ -1,6 +1,6 @@
 import type { TestContext } from 'node:test'
-import type { OwnedPage } from '../../src/browser/contract.ts'
-import type { PictureRequest, TakenPicture } from '../../src/browser/screenshot.ts'
+import type { OwnedPage } from '../../src/driver/contract.ts'
+import type { PictureRequest, TakenPicture } from '../../src/driver/screenshot.ts'
 import type { Emulation } from '../../src/protocol/emulation.ts'
 import type { RgbaImage } from '../../src/shared/png.ts'
 import assert from 'node:assert/strict'

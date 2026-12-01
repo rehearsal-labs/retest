@@ -1,4 +1,4 @@
-import type { OwnedBrowser } from '../browser/contract.ts'
+import type { OwnedBrowser } from '../driver/contract.ts'
 import type { LoadedApp, LoadedTarget } from '../config/loaded.ts'
 import type { DriverDeclaration } from '../driver/capabilities.ts'
 import type { Failure } from '../protocol/failures.ts'

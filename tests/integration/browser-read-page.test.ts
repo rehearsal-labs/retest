@@ -1,8 +1,8 @@
 import type { TestContext } from 'node:test'
-import type { OwnedPage, PageReading, TextQuery } from '../../src/browser/contract.ts'
+import type { OwnedPage, PageReading, TextQuery } from '../../src/driver/contract.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { BrowserError } from '../../src/browser/browser-error.ts'
+import { BrowserError } from '../../src/driver/browser-error.ts'
 import { assertOk, click, goto, observe, openPage, servePages, sharedBrowser, type ServeOptions } from './browser-harness.ts'
 
 const browser = sharedBrowser()

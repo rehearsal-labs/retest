@@ -1,6 +1,6 @@
 import type { DriverDeclaration } from '../../src/driver/capabilities.ts'
-import type { NewPageOptions, OwnedPage, WebRuntimeIdentity } from '../../src/browser/contract.ts'
-import type { ElectronLaunchOptions, ElectronRuntime } from '../../src/browser/electron.ts'
+import type { NewPageOptions, OwnedPage, WebRuntimeIdentity } from '../../src/driver/contract.ts'
+import type { ElectronLaunchOptions, ElectronRuntime } from '../../src/driver/electron.ts'
 import type { LoadedApp, LoadedTarget } from '../../src/config/loaded.ts'
 import type { RetestEvent } from '../../src/protocol/events.ts'
 import type { RunResult, TestResult } from '../../src/protocol/result.ts'

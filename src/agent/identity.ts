@@ -1,9 +1,9 @@
-import type { ElementIdentity, OwnedPage } from '../browser/contract.ts'
+import type { ElementIdentity, OwnedPage } from '../driver/contract.ts'
 import type { LocatorRecipe } from '../protocol/locator.ts'
 import { isDeepStrictEqual } from 'node:util'
 import { locatorSteps } from '../protocol/locator.ts'
 
-export type { ElementIdentity, KeyedRead, KeyedReading } from '../browser/contract.ts'
+export type { ElementIdentity, KeyedRead, KeyedReading } from '../driver/contract.ts'
 
 // How an agent session tells one element from another. Text never does: two elements can show the same, and an app can
 // put another element showing the same in an element's place between two calls. Only a driver sees nodes, so a session

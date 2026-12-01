@@ -1,4 +1,4 @@
-import type { ResolvedFill } from '../../browser/contract.ts'
+import type { ResolvedFill } from '../contract.ts'
 import type { CommandResult } from '../../protocol/commands.ts'
 import type { Call } from './call.ts'
 import type { GuardTarget } from './guard.ts'

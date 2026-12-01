@@ -1,4 +1,4 @@
-import type { DownloadEnd, FilesCapability, PageDownload } from '../../src/browser/contract.ts'
+import type { DownloadEnd, FilesCapability, PageDownload } from '../../src/driver/contract.ts'
 import type { EventBody } from '../../src/protocol/events.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'

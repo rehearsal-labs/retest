@@ -2,7 +2,7 @@ import type { DriverIdentity } from '../capabilities.ts'
 import type { Failure } from '../../protocol/failures.ts'
 import type { LocatorRecipe } from '../../protocol/locator.ts'
 import type { ElementPoint } from '../../protocol/pointer.ts'
-import { originAndPath } from '../../browser/page-url.ts'
+import { originAndPath } from '../../shared/page-url.ts'
 import { unreachedFailure, unreachedReasons, type ReachCheck } from '../../protocol/real-input.ts'
 import { notSupported } from '../capabilities.ts'
 

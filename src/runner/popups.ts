@@ -1,5 +1,5 @@
-import type { OwnedPage, PageNavigation, WebSession } from '../browser/contract.ts'
-import type { OpenedPopup } from '../browser/popups.ts'
+import type { OwnedPage, PageNavigation, WebSession } from '../driver/contract.ts'
+import type { OpenedPopup } from '../driver/popups.ts'
 import type { CommandResult, PageCommand } from '../protocol/commands.ts'
 import type { Failure, SourceLocation } from '../protocol/failures.ts'
 import type { ChildMessage } from '../protocol/messages.ts'

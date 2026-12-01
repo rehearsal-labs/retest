@@ -1,4 +1,4 @@
-import type { BrowserCommand, DispatchedCommand, ElementIdentity, InputDispatch, OwnedPage, WebSession } from '../browser/contract.ts'
+import type { BrowserCommand, DispatchedCommand, ElementIdentity, InputDispatch, OwnedPage, WebSession } from '../driver/contract.ts'
 import type { CommandResult, Observation, PageCommand } from '../protocol/commands.ts'
 import type { Failure } from '../protocol/failures.ts'
 import type { LocatorRecipe } from '../protocol/locator.ts'

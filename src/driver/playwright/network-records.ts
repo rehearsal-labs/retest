@@ -1,4 +1,4 @@
-import type { WebEngine } from '../../browser/contract.ts'
+import type { WebEngine } from '../contract.ts'
 import type { DiagnosticCollection, DiagnosticSink, ObservedFrame, Observation } from '../../diagnostics/observations.ts'
 import type { ConsoleLevel, DiagnosticScope, FrameRole, ScopeArea } from '../../protocol/diagnostics.ts'
 import type { BrowserContext, ConsoleMessage, JSHandle, Page, Request, Response } from './library.ts'

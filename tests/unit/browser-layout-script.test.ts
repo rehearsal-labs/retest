@@ -1,9 +1,9 @@
-import type { LayoutReading, ReadStyle } from '../../src/browser/layout.ts'
+import type { LayoutReading, ReadStyle } from '../../src/driver/playwright/layout.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { documentFactsSchema } from '../../src/browser/document-facts.ts'
-import { layoutReadingSchema, measureLayout } from '../../src/browser/layout.ts'
-import { layoutFunction } from '../../src/browser/page-scripts.ts'
+import { documentFactsSchema } from '../../src/driver/playwright/document-facts.ts'
+import { layoutReadingSchema, measureLayout } from '../../src/driver/playwright/layout.ts'
+import { layoutFunction } from '../../src/driver/playwright/page-scripts.ts'
 import { parse, s } from '../../src/protocol/schema.ts'
 
 // A document small enough to hold in a test: elements with a client rect, a computed style, text of their own and

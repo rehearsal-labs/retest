@@ -1,6 +1,6 @@
 import type { TestContext } from 'node:test'
-import type { OwnedBrowser, OwnedPage, PageNavigation, WebSession } from '../../src/browser/contract.ts'
-import type { OpenedPopup } from '../../src/browser/popups.ts'
+import type { OwnedBrowser, OwnedPage, PageNavigation, WebSession } from '../../src/driver/contract.ts'
+import type { OpenedPopup } from '../../src/driver/popups.ts'
 import type { TaskApp } from '../../fixtures/task-app/server.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'

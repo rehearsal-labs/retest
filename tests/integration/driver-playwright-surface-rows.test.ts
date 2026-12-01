@@ -1,5 +1,5 @@
 import type { TestContext } from 'node:test'
-import type { OwnedBrowser, OwnedPage, ResolvedInputFiles, SessionIdentity } from '../../src/browser/contract.ts'
+import type { OwnedBrowser, OwnedPage, ResolvedInputFiles, SessionIdentity } from '../../src/driver/contract.ts'
 import type { DiagnosticRecord, DiagnosticsSummary } from '../../src/protocol/diagnostics.ts'
 import type { LocatorRecipe } from '../../src/protocol/locator.ts'
 import assert from 'node:assert/strict'

@@ -1,4 +1,4 @@
-export { LaunchError } from '../browser/contract.ts'
+export { LaunchError } from '../driver/contract.ts'
 export type {
   BrowserCommand,
   ContextCapability,
@@ -28,7 +28,7 @@ export type {
   WebRuntime,
   WebRuntimeIdentity,
   WebSession,
-} from '../browser/contract.ts'
+} from '../driver/contract.ts'
 export type { LoadedConfig, LoadedInbox } from '../config/loaded.ts'
 export type { InboxContext, InboxMessage, InboxMessageLink, InboxReader, InboxSource } from '../config/types.ts'
 export { defaultTimeouts, mergeTimeouts } from '../protocol/timeouts.ts'

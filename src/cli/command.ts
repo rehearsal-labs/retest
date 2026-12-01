@@ -1,4 +1,4 @@
-import type { OwnedBrowser } from '../browser/contract.ts'
+import type { OwnedBrowser } from '../driver/contract.ts'
 import type { ResolvedExecutable } from '../browser/executables.ts'
 import type { LoadedChromiumTarget } from '../config/loaded.ts'
 import type { ConfigResult } from '../config/validate.ts'

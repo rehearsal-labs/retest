@@ -3,7 +3,7 @@ import type { NativeAppSession, NativeSessionOptions, NativeCapture, UnknownOutc
 import type { NativeUnknownOutcome } from '../native/interaction-session.ts'
 import type { FrameSource } from '../media/capture.ts'
 import type { SecretFieldWatch } from '../media/policy.ts'
-import type { DriverDeclaration } from '../driver/capabilities.ts'
+import type { DriverDeclaration } from './capabilities.ts'
 import type { RecordIdentity } from '../protocol/identity.ts'
 import type { DiagnosticCollection, DiagnosticSink } from '../diagnostics/observations.ts'
 import type { CommandResult, Observation, PageCommand } from '../protocol/commands.ts'

@@ -1,4 +1,4 @@
-import type { NativeKind } from '../browser/contract.ts'
+import type { NativeKind } from '../driver/contract.ts'
 import type { RunTime } from '../api/run-time.ts'
 import type { Observation } from '../protocol/commands.ts'
 import type { Failure, TruncatedText } from '../protocol/failures.ts'

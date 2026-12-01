@@ -1,4 +1,4 @@
-import type { OwnedPage, WebSession } from '../browser/contract.ts'
+import type { OwnedPage, WebSession } from '../driver/contract.ts'
 import type { RecordingSettings } from '../config/read-recording.ts'
 import type { AttemptRecording, AttemptRecordings, StepSpan } from '../evaluation/frames.ts'
 import type { FrameSource, MediaRecorder, SourceRecording } from '../media/capture.ts'

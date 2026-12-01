@@ -1,5 +1,5 @@
 import type { TestContext } from 'node:test'
-import type { Emulation, OwnedPage } from '../../src/browser/contract.ts'
+import type { Emulation, OwnedPage } from '../../src/driver/contract.ts'
 import type { TaskAppMode } from '../../fixtures/task-app/modes.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'

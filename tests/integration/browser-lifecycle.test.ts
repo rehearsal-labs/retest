@@ -3,9 +3,9 @@ import { existsSync } from 'node:fs'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { Failure } from '../../src/protocol/failures.ts'
-import { BrowserError } from '../../src/browser/browser-error.ts'
+import { BrowserError } from '../../src/driver/browser-error.ts'
 import { launchOwnership } from '../../src/shared/process-system.ts'
-import { closeGraceMs } from '../../src/browser/contract.ts'
+import { closeGraceMs } from '../../src/driver/contract.ts'
 import {
   assertOk,
   awaitPosts,

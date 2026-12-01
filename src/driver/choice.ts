@@ -1,4 +1,4 @@
-import type { WebEngine } from '../browser/contract.ts'
+import type { WebEngine } from './contract.ts'
 
 // How the runner and the agent host start a browser on the Playwright driver, the one driver of every web target.
 // Nothing in this file loads Playwright.

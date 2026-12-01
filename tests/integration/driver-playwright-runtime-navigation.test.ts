@@ -1,5 +1,5 @@
 import type { TestContext } from 'node:test'
-import type { PageNavigation, WebEngine, WebRuntime, WebSession } from '../../src/browser/contract.ts'
+import type { PageNavigation, WebEngine, WebRuntime, WebSession } from '../../src/driver/contract.ts'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { createServer } from 'node:http'

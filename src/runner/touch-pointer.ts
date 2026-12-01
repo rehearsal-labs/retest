@@ -1,4 +1,4 @@
-import type { BrowserCommand } from '../browser/contract.ts'
+import type { BrowserCommand } from '../driver/contract.ts'
 import type { DriverIdentity } from '../driver/capabilities.ts'
 import type { PageCommand } from '../protocol/commands.ts'
 import type { Failure } from '../protocol/failures.ts'

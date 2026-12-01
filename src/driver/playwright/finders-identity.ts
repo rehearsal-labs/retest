@@ -1,4 +1,4 @@
-import type { BrowserCommand, DispatchedCommand } from '../../browser/contract.ts'
+import type { BrowserCommand, DispatchedCommand } from '../contract.ts'
 import type { Failure } from '../../protocol/failures.ts'
 import type { LocatorRecipe } from '../../protocol/locator.ts'
 import type { Attempt } from './errors.ts'

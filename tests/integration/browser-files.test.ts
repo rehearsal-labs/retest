@@ -1,5 +1,5 @@
 import type { TestContext } from 'node:test'
-import type { FilesCapability, OwnedPage, ResolvedInputFiles } from '../../src/browser/contract.ts'
+import type { FilesCapability, OwnedPage, ResolvedInputFiles } from '../../src/driver/contract.ts'
 import type { CommandResult } from '../../src/protocol/commands.ts'
 import type { EventBody } from '../../src/protocol/events.ts'
 import type { InputFileRecord } from '../../src/protocol/files.ts'

@@ -1,4 +1,4 @@
-import type { LaunchOptions } from '../../src/browser/contract.ts'
+import type { LaunchOptions } from '../../src/driver/contract.ts'
 import type { RetestEvent } from '../../src/protocol/events.ts'
 import type { RunResult, TestResult } from '../../src/protocol/result.ts'
 import type { LaunchBrowser } from '../../src/runner/browser-pool.ts'

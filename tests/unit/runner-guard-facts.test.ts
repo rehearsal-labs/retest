@@ -1,4 +1,4 @@
-import type { InputGuardFacts, OwnedPage } from '../../src/browser/contract.ts'
+import type { InputGuardFacts, OwnedPage } from '../../src/driver/contract.ts'
 import type { CommandResult } from '../../src/protocol/commands.ts'
 import type { EventBody } from '../../src/protocol/events.ts'
 import type { FakePage } from '../support/fake-browser.ts'

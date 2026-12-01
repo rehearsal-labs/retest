@@ -1,6 +1,6 @@
-import type { PageFacts } from '../protocol/page-facts.ts'
-import { s, type Schema } from '../protocol/schema.ts'
-import { originAndPath } from './page-url.ts'
+import type { PageFacts } from '../../protocol/page-facts.ts'
+import { s, type Schema } from '../../protocol/schema.ts'
+import { originAndPath } from '../../shared/page-url.ts'
 
 /** A page's address and title as the page itself has them, read in Retest's world. Both are page text. */
 export type DocumentFacts = { href: string; title: string }

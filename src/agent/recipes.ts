@@ -1,4 +1,4 @@
-import type { WebEngine } from '../browser/contract.ts'
+import type { WebEngine } from '../driver/contract.ts'
 import type { Observation } from '../protocol/commands.ts'
 import type { Failure } from '../protocol/failures.ts'
 import type { LocatorRecipe } from '../protocol/locator.ts'

@@ -10,7 +10,7 @@
 // Run from the repository root: node --conditions=retest-source proofs/media/run.ts
 // Artifacts go to RETEST_MEDIA_PROOF_OUT, or a new folder in the temporary directory; the summary names it.
 
-import type { OwnedPage } from '../../src/browser/contract.ts'
+import type { OwnedPage } from '../../src/driver/contract.ts'
 import type { Ended, FrameMapEntry, FrameOutcome, FrameSequence, LiveFrame, LiveWatch, MediaExit, Recording, RecordingStart, Thumbnail, WatchEnded } from '../../src/media/client.ts'
 import type { RgbImage } from './png.ts'
 import type { Box } from './support.ts'

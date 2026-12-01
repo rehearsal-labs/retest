@@ -1,7 +1,7 @@
 import { rmSync } from 'node:fs'
 import { mkdtemp, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { errorMessage } from '../protocol/failures.ts'
+import { errorMessage } from '../../protocol/failures.ts'
 
 const ownershipFile = '.retest-profile-owner.json'
 // The profiles this process made that no process has been started on yet. Nothing runs in them, so the process removes

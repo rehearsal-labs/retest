@@ -1,4 +1,4 @@
-import type { ResolvedFill } from '../../browser/contract.ts'
+import type { ResolvedFill } from '../contract.ts'
 import type { Observation } from '../../protocol/commands.ts'
 import type { Failure } from '../../protocol/failures.ts'
 import type { ElementBox } from '../../protocol/look-facts.ts'

@@ -1,4 +1,4 @@
-import type { PageReading } from '../browser/contract.ts'
+import type { PageReading } from '../driver/contract.ts'
 import type { Failure } from '../protocol/failures.ts'
 import type { HostCheck, HostCheckActual, HostCheckResult, TextQuery } from '../protocol/host-check.ts'
 import type { TestHostCheck } from './host-checks.ts'

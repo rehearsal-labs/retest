@@ -1,5 +1,5 @@
 import type { TestContext } from 'node:test'
-import type { BrowserCommand, NewPageOptions, OwnedBrowser, OwnedPage } from '../../src/browser/contract.ts'
+import type { BrowserCommand, NewPageOptions, OwnedBrowser, OwnedPage } from '../../src/driver/contract.ts'
 import type { AriaRole } from '../../src/protocol/aria-role.ts'
 import type { CommandResult, Observation } from '../../src/protocol/commands.ts'
 import type { Failure } from '../../src/protocol/failures.ts'

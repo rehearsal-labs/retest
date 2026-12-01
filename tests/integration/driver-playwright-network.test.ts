@@ -1,5 +1,5 @@
 import type { TestContext } from 'node:test'
-import type { WebEngine, WebRuntime, WebSession } from '../../src/browser/contract.ts'
+import type { WebEngine, WebRuntime, WebSession } from '../../src/driver/contract.ts'
 import type { DiagnosticSink, Observation } from '../../src/diagnostics/observations.ts'
 import type { Browser } from '../../src/driver/playwright/library.ts'
 import assert from 'node:assert/strict'

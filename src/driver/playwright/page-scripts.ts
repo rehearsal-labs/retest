@@ -1,4 +1,4 @@
-import { titleReadLimit } from '../protocol/page-facts.ts'
+import { titleReadLimit } from '../../protocol/page-facts.ts'
 
 // The layout look's page function, which the driver's measure runs in Playwright's own world, where page scripts cannot
 // reach or replace it, and the helpers it is built from. Values arrive as call arguments and are never written into this

@@ -1,4 +1,4 @@
-import type { OwnedBrowser } from '../../src/browser/contract.ts'
+import type { OwnedBrowser } from '../../src/driver/contract.ts'
 import type { CliDependencies } from '../../src/cli/command.ts'
 import type { Prompt } from '../../src/cli/prompt.ts'
 import type { Environment } from '../../src/cli/terminal.ts'

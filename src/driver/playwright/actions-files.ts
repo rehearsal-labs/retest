@@ -1,4 +1,4 @@
-import type { ResolvedInputFiles } from '../../browser/contract.ts'
+import type { ResolvedInputFiles } from '../contract.ts'
 import type { CommandResult } from '../../protocol/commands.ts'
 import type { Failure } from '../../protocol/failures.ts'
 import type { FileRecord } from '../../protocol/files.ts'

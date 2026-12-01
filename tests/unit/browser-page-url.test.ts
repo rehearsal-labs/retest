@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { originAndPath } from '../../src/browser/page-url.ts'
+import { originAndPath } from '../../src/shared/page-url.ts'
 
 const cases: [url: string, expected: string][] = [
   ['https://app.test/tasks?page=2#top', 'https://app.test/tasks'],

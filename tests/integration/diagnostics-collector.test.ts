@@ -1,4 +1,4 @@
-import type { OwnedBrowser, OwnedPage, SessionIdentity } from '../../src/browser/contract.ts'
+import type { OwnedBrowser, OwnedPage, SessionIdentity } from '../../src/driver/contract.ts'
 import type { DiagnosticRecord, DiagnosticsSummary, NetworkRequestRecord } from '../../src/protocol/diagnostics.ts'
 import type { EventBody } from '../../src/protocol/events.ts'
 import assert from 'node:assert/strict'

@@ -1,4 +1,4 @@
-import type { WebEngine, WebRuntime } from '../../browser/contract.ts'
+import type { WebEngine, WebRuntime } from '../contract.ts'
 import type { PlaywrightLaunch } from '../choice.ts'
 import { registerMeasureEngine } from './capture-measure.ts'
 import { registerGuardEngine } from './guard.ts'

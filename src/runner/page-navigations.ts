@@ -1,4 +1,4 @@
-import type { PageNavigation } from '../browser/contract.ts'
+import type { PageNavigation } from '../driver/contract.ts'
 import type { SourceLocation } from '../protocol/failures.ts'
 import type { NavigationCause, NavigationDocument } from '../protocol/page-facts.ts'
 import { bounded } from './bounded.ts'

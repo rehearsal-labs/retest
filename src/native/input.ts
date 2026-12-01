@@ -1,4 +1,4 @@
-import type { DispatchedRequest, InputDispatch, NativeKind } from '../browser/contract.ts'
+import type { DispatchedRequest, InputDispatch, NativeKind } from '../driver/contract.ts'
 import type { Deadline } from '../protocol/deadline.ts'
 import type { Failure } from '../protocol/failures.ts'
 import type { Key } from '../protocol/keys.ts'
