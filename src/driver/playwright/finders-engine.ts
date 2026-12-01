@@ -1,11 +1,13 @@
 import type { LookFacts, ObservedFacts } from '../../protocol/look-facts.ts'
 import type { Schema } from '../../protocol/schema.ts'
+import type { FrameView, InView } from './finders-viewport.ts'
 import { randomBytes } from 'node:crypto'
 import { observedItemLimit } from '../../protocol/commands.ts'
 import { observedFactsSchema } from '../../protocol/look-facts.ts'
 import { titleReadLimit } from '../../protocol/page-facts.ts'
 import { parse, s } from '../../protocol/schema.ts'
 import { checkStatesSource } from './finders-states.ts'
+import { frameViewSchema, inViewSchema } from './finders-viewport.ts'
 
 // The look engine: one Playwright selector engine, registered with `contentScript`, so Playwright runs it in its own
 // world in each document, the world no script of the page can reach on Chromium, Firefox or WebKit (probe A1). Every
@@ -105,7 +107,11 @@ export const lookEngineSource: string = String.raw`(() => {
     const element = found[0]
     read.single = { visible: shown(element), text: textOf(element), value: valueOf(element), checked: checkedOf(element), enabled: enabledOf(element) }
     if (Object.keys(wanted).length > 0) read.single.facts = factsOf(element, wanted)
-    if (flags.includes('f')) read.frame = { isFrame: element instanceof HTMLIFrameElement || element instanceof HTMLFrameElement, element: describe(element), visible: isVisible(element) }
+    if (wanted.viewport) read.single.inView = inViewOf(element)
+    if (flags.includes('f')) {
+      read.frame = { isFrame: element instanceof HTMLIFrameElement || element instanceof HTMLFrameElement, element: describe(element), visible: isVisible(element) }
+      if (flags.includes('v')) read.frame.view = frameViewOf(element)
+    }
     return read
   }
   const answerElement = (value) => {
@@ -152,11 +158,18 @@ export const lookEngineSource: string = String.raw`(() => {
   }
 })()`
 
-/** The facts of a frame's element a look checks: whether it holds a frame, the element as a failure names it, and whether it is shown. */
-export type FrameFacts = { isFrame: boolean; element: string; visible: boolean }
+/**
+ * The facts of a frame's element a look checks: whether it holds a frame, the element as a failure names it, and whether
+ * it is shown; and, for a check of what the viewport shows, where the frame's document starts and the part of the frame
+ * its parent shows (lane D2).
+ */
+export type FrameFacts = { isFrame: boolean; element: string; visible: boolean; view?: FrameView }
 
-/** The one match's state, as a look reads it, and the facts a check asked for of it. */
-export type SingleFacts = { visible: boolean; text: string; value: string | null; checked: boolean | null; enabled: boolean; facts?: ObservedFacts }
+/**
+ * The one match's state, as a look reads it, and the facts a check asked for of it; and, for `toBeInViewport`, its box and
+ * the part of it its own document shows, which Retest cuts by the frames on the way (lane D2, finders-viewport.ts).
+ */
+export type SingleFacts = { visible: boolean; text: string; value: string | null; checked: boolean | null; enabled: boolean; facts?: ObservedFacts; inView?: InView }
 
 /**
  * One group's matches as the engine read them: how many, the first of them listed, the one match's state, each listed
@@ -178,7 +191,7 @@ export type AnswerPage = { href: string; hrefLength: number; title: string; titl
 /** What one call of the engine answered: a read per group, and the document it ran in. */
 export type EngineAnswer = { reads: EngineRead[]; page: AnswerPage }
 
-const frameFactsSchema: Schema<FrameFacts> = s.object({ isFrame: s.boolean(), element: s.string(), visible: s.boolean() })
+const frameFactsSchema: Schema<FrameFacts> = s.object({ isFrame: s.boolean(), element: s.string(), visible: s.boolean(), view: s.optional(frameViewSchema) })
 
 const readSchema: Schema<EngineRead> = s.object({
   count: s.number({ integer: true, min: 0 }),
@@ -191,6 +204,7 @@ const readSchema: Schema<EngineRead> = s.object({
       checked: s.nullable(s.boolean()),
       enabled: s.boolean(),
       facts: s.optional(observedFactsSchema),
+      inView: s.optional(inViewSchema),
     }),
   ),
   keys: s.optional(s.array(s.string())),
@@ -211,10 +225,16 @@ const answerSchema: Schema<EngineAnswer> = s.object({
 })
 
 /**
- * What an answer reads besides each group: whether a look keys its elements, sees a hidden frame, or checks a frame,
- * and the facts a check asked for (lane D2).
+ * What an answer reads besides each group: whether a look keys its elements, sees a hidden frame, or checks a frame, and
+ * then whether it reads what of the frame its parent shows (`frameView`), and the facts a check asked for (lane D2).
  */
-export type AnswerFlags = { readonly keyed?: boolean; readonly frameHidden?: boolean; readonly frameCheck?: boolean; readonly facts?: LookFacts | undefined }
+export type AnswerFlags = {
+  readonly keyed?: boolean
+  readonly frameHidden?: boolean
+  readonly frameCheck?: boolean
+  readonly frameView?: boolean
+  readonly facts?: LookFacts | undefined
+}
 
 let requests = 0
 
@@ -239,7 +259,7 @@ export function collectPart(request: string, group: number): string {
  * @example answerPart('r1', 1, { keyed: true }) // 'retest-look-3f9c…=a:r1:1:k'
  */
 export function answerPart(request: string, groups: number, flags: AnswerFlags = {}): string {
-  const letters = `${flags.keyed === true ? 'k' : ''}${flags.frameHidden === true ? 'h' : ''}${flags.frameCheck === true ? 'f' : ''}`
+  const letters = `${flags.keyed === true ? 'k' : ''}${flags.frameHidden === true ? 'h' : ''}${flags.frameCheck === true ? 'f' : ''}${flags.frameView === true ? 'v' : ''}`
   // The facts a check asked for cross as base64url, which holds no character a selector reads.
   const facts = flags.facts === undefined ? '' : `:${Buffer.from(JSON.stringify(flags.facts)).toString('base64url')}`
   return `${lookEngineName}=a:${request}:${groups}:${letters}${facts}`
