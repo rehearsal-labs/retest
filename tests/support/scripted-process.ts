@@ -101,6 +101,8 @@ export type ScriptedTestOptions = {
   wrap?: (page: FakePage) => OwnedPage
   /** Lane D9: the browsers of a test with raw Playwright access. */
   raw?: RunningTestOptions['raw']
+  /** C-004: the config's test id attribute. */
+  testIdAttribute?: string
 }
 
 // A phone's screen, as far as the fake page cares: it taps where it is asked to click.
@@ -152,6 +154,7 @@ export async function scriptedTest(options: ScriptedTestOptions = {}): Promise<S
     ...(options.touch === true ? { touch: new Set([scriptedApp]) } : {}),
     ...(options.fillSecret === undefined ? {} : { fillSecret: options.fillSecret }),
     ...(options.raw === undefined ? {} : { raw: options.raw }),
+    ...(options.testIdAttribute === undefined ? {} : { testIdAttribute: options.testIdAttribute }),
   })
   const report = running.run()
   return {

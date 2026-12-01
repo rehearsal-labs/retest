@@ -30,7 +30,8 @@ const filterKeys: readonly string[] = [...locatorKeys, 'visible']
  * @example testIdRecipe('save-task') // { recipe: { by: 'testId', value: 'save-task' } }
  */
 export function testIdRecipe(id: unknown): BuiltRecipe {
-  if (typeof id !== 'string') return { problem: `getByTestId() takes a string, received ${formatValue(id)}.` }
+  if (id instanceof RegExp) return { recipe: { by: 'testId', value: textPatternOf(id) } }
+  if (typeof id !== 'string') return { problem: `getByTestId() takes a string or a RegExp, received ${formatValue(id)}.` }
   return { recipe: { by: 'testId', value: id } }
 }
 

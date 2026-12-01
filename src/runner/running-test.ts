@@ -36,18 +36,18 @@ import type { ProcessEvent, TestFileMessage, TestFileProcess } from './test-file
 import { hostTime } from '../api/run-time.ts'
 import { checkShapeProblem, runCheck } from '../assertions/check-loop.ts'
 import { refusedAnswer } from '../evaluation/attempt.ts'
-import { commandLocators, describeCommand, isNavigationKind } from '../protocol/commands.ts'
+import { commandLocators, describeCommand, isNavigationKind, withTestIdAttributeIn } from '../protocol/commands.ts'
 import { Deadline, elapsedMs, monotonicClock, smallestBudget } from '../protocol/deadline.ts'
 import { dragProblem } from '../protocol/drag.ts'
 import { formatSessionId } from '../protocol/evidence.ts'
 import { errorMessage, failure, withAlso, withLocation } from '../protocol/failures.ts'
 import { inputFilesProblem } from '../protocol/files.ts'
 import { pickerRefusal, withPickerAdvice } from '../browser/file-chooser.ts'
-import { answerOf, driverFault } from '../driver/answers.ts'
+import { answerOf, driverFault, inputSaid } from '../driver/answers.ts'
 import { commandCapabilities, locatorFormUndeclared, notSupported, undeclared } from '../driver/capabilities.ts'
 import { pressProblem } from '../protocol/press-keys.ts'
 import { tapRefusal } from './touch-pointer.ts'
-import { pointerRecordOf } from '../protocol/pointer.ts'
+import { pointerOptionsOf, pointerRecordOf } from '../protocol/pointer.ts'
 import { codePlaceholderName, linkName } from '../protocol/inbox.ts'
 import { formatLine } from '../protocol/location.ts'
 import { rawNotDeclared, rawPopupRefusal, rawTestSecret } from '../protocol/raw-access.ts'
@@ -126,6 +126,11 @@ export type RunningTestOptions = {
    * Without it, `page.raw()` is refused by name.
    */
   raw?: AttemptRaw
+  /**
+   * The attribute a web page's test ids are read from, when the config's `testIdAttribute` names one other than
+   * `data-testid` (C-004). The runner writes it into each test id step of a command to a web page.
+   */
+  testIdAttribute?: string
 }
 
 /**
@@ -658,7 +663,11 @@ export class RunningTest {
   // its own unredacted text.
   async #run(entry: InFlight, budgetMs: number): Promise<CommandResult> {
     const { message, page, stop, commandToken } = entry
-    const { command } = message
+    // C-004: the config's test id attribute is written into every test id step of a command to a web page, so the
+    // runner's checks, its look before an action and the driver read it. The test's own records keep the command as the
+    // test wrote it, so a look and the assertion on it still name one locator. A native app's test ids are not attributes.
+    const testIdAttribute = this.#options.testIdAttribute
+    const command = testIdAttribute === undefined || page instanceof NativePageAdapter ? message.command : withTestIdAttributeIn(message.command, testIdAttribute)
     // A driver whose finder names a table row from its cells, as Playwright's does, takes a row by name (lane B1).
     const rows = page instanceof NativePageAdapter || page.runnerLooks === true ? undefined : namedRowProblem(command)
     // A command whose capability the page's driver did not declare never reaches the page (src/driver/capabilities.ts);
@@ -733,8 +742,15 @@ export class RunningTest {
   // test ends as Retest's own failure, never as the app's (src/driver/answers.ts). A look keeps its answer as it is.
   async #answered(command: PageCommand, page: OwnedPage, signal: AbortSignal, asking: Promise<CommandResult>, lookedFirst = false): Promise<CommandResult> {
     const result = await asking
-    if (isLook(command) || answerOf(command, result, { stopped: signal.aborted, lookedFirst }).answer !== 'fault') return result
-    return { ok: false, failure: driverFault(describeCommand(command), result, page.capabilities) }
+    if (isLook(command)) return result
+    const read = answerOf(command, result, { stopped: signal.aborted, lookedFirst })
+    if (read.answer === 'fault') return { ok: false, failure: driverFault(describeCommand(command), result, page.capabilities) }
+    // R4 (SURFACE part 5): a driver's own time that ran out once, as the driver says, its input was sent or may have been
+    // leaves the action's outcome unknown, which is never the app's failure. One that sent nothing fails the step as a
+    // timeout, and so does one that says nothing of its input, as Retest's own drivers answer, which stay as they were.
+    const said = result.ok ? undefined : inputSaid(result.failure)
+    if (read.answer === 'timeout' && !result.ok && (said === 'sent' || said === 'unknown')) return { ok: false, failure: { ...result.failure, class: 'outcome_unknown' } }
+    return result
   }
 
   // A screenshot look's picture stays in this process: the page takes it, it is kept until the look is served, and the
@@ -1554,7 +1570,7 @@ function actionDetails(command: PageCommand, result: CommandResult, touch: boole
       return { choices: command.choices, ...(command.multiple === true ? listed : {}), ...changedOf(result), ...(command.method === undefined ? {} : { method: command.method }) }
     case 'check':
     case 'uncheck':
-      return { ...changedOf(result), ...(result.ok && 'via' in result && result.via !== undefined ? { via: result.via } : {}), ...(touch ? tapped : {}), ...pointerDetails(command) }
+      return { ...changedOf(result), ...(result.ok && 'via' in result && result.via !== undefined ? { via: result.via } : {}), ...(touch ? tapped : {}), ...pointerDetails(pointerOptionsOf(command)), ...(command.method === undefined ? {} : { method: command.method }) }
     case 'click':
     case 'tap':
     case 'hover':
