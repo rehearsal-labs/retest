@@ -838,14 +838,16 @@ function attributeRule(name: string, expected: string | TextPattern, ignoreCase:
     expected,
     ignoreCase,
     read: (facts) => (facts.withheld === undefined ? facts.attribute : undefined),
-    withheld: (facts) => (facts.withheld === undefined ? undefined : name.toLowerCase() === 'value' ? withheldValue[facts.withheld] : withheldFact(`attribute ${JSON.stringify(name)}`, facts.withheld)),
+    withheld: (facts) => (facts.withheld === undefined ? undefined : name.toLowerCase() === 'value' ? withheldValue[facts.withheld] : withheldFact(`attribute ${JSON.stringify(name)}`, facts.withheld, facts.holdsFieldValue)),
   })
 }
 
-// R1 (D143): why a look left out a fact of a password field, or of a field Retest typed a secret into, that holds what
-// was typed: an attribute a page keeps in step with the field, or any attribute, class attribute, style property or id
-// holding its value.
-function withheldFact(what: string, why: WithheldFact): string {
+// R1 (D143): why a look left out a fact of a password field, or of a field Retest typed a secret into: an attribute whose
+// purpose is the field's value (aria-valuetext, aria-valuenow), or, said as it is so nobody goes looking, any other
+// attribute, class attribute, style property or id that holds what the field holds (D190). The value is never written.
+function withheldFact(what: string, why: WithheldFact, holding: true | undefined): string {
+  const field = why === 'password' ? 'a password field' : 'a field it typed a secret into'
+  if (holding === true) return `Retest does not read the ${what} of ${field}: it holds what the field holds, which Retest never writes down (R1).`
   return why === 'password'
     ? `Retest does not read the ${what} of a password field, since it holds what was typed there (R1).`
     : `Retest does not read the ${what} of a field it typed a secret into, since it can hold the secret in a form no redactor finds (R1).`
@@ -857,7 +859,7 @@ function heldFactRule(options: Omit<FactRuleOptions, 'withheld'>): SingleRule {
   return factRule({
     ...options,
     read: (facts) => (facts.withheld === undefined ? options.read(facts) : undefined),
-    withheld: (facts) => (facts.withheld === undefined ? undefined : withheldFact(options.what, facts.withheld)),
+    withheld: (facts) => (facts.withheld === undefined ? undefined : withheldFact(options.what, facts.withheld, facts.holdsFieldValue)),
   })
 }
 
@@ -915,6 +917,13 @@ function factRule({ matcher, what, expected, ignoreCase, read, withheld }: FactR
   }
 }
 
+// R1 (D190): the class attributes of a list of matches, left out because one of them is a password field or a field
+// Retest typed a secret into, and its class attribute holds what the field holds.
+function classesWithheld(locator: string, why: WithheldFact): string {
+  const field = why === 'password' ? 'a password field' : 'a field Retest typed a secret into'
+  return `Retest does not read the class attributes of ${locator}: one of the matches is ${field}, and its class attribute holds what the field holds, which Retest never writes down (R1).`
+}
+
 /**
  * `toHaveClass([...])`, as Playwright's: the matches, hidden ones included, have exactly these class attributes in order,
  * each compared whole and exactly, or searched with a `RegExp`; negated, what Retest read shows they do not. More matches
@@ -946,7 +955,7 @@ export function classesCheck(expected: readonly ExpectedText[], negated = false)
     mismatch: (observation, locator) => {
       const classes = classesIn(observation)
       const withheld = factsOf(observation)?.withheld
-      if (classes === undefined) return withheld === undefined ? unread('class attributes', locator) : withheldFact('class attributes', withheld)
+      if (classes === undefined) return withheld === undefined ? unread('class attributes', locator) : classesWithheld(locator, withheld)
       if (negated) {
         if (!observation.itemsTruncated) return `${locator} has exactly these classes, expected any others. Compared ${comparison}.`
         return `${locator} matched ${observation.count} elements. Retest reads the first ${observedItemLimit}, and they all match, so it cannot tell that the classes differ.`

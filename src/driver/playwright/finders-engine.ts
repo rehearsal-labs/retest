@@ -141,7 +141,7 @@ export const lookEngineSource: string = String.raw`(() => {
     const classesWithheld = wanted.classes ? classesWithheldOf(found.slice(0, limit)) : undefined
     if (wanted.classes && classesWithheld === undefined) read.classes = found.slice(0, limit).map((element) => element.classList.toString())
     if (wanted.texts) read.facts = textsOf(found)
-    if (classesWithheld !== undefined) read.facts = { ...read.facts, withheld: classesWithheld }
+    if (classesWithheld !== undefined) read.facts = { ...read.facts, withheld: classesWithheld, holdsFieldValue: true }
     if (found.length !== 1) return read
     const element = found[0]
     read.single = { visible: shown(element), text: textOf(element), value: valueOf(element), checked: checkedOf(element), enabled: enabledOf(element) }

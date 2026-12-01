@@ -91,14 +91,18 @@ field Retest typed a secret into is written down only when it is empty or holds 
 On the Playwright driver Retest also leaves out what such a field gives away beside its value. Each of these is left
 out of every record and every answer to the test:
 
-- An attribute a page keeps in step with a field: `value`, `aria-valuetext`, `aria-valuenow` and any `data-` attribute.
-- Any other attribute, the class attribute, a style property or the id, when it holds the field's value. Letters and
-  digits are compared, in any case.
+- The attributes that hold a field's value: `value`, `aria-valuetext` and `aria-valuenow`, always.
+- Any other attribute, a `data-` attribute among them, the class attribute, a style property or the id, when it holds
+  the field's value: at least four letters or digits, compared in any case. Any other `data-` attribute, such as
+  `data-state="invalid"`, is read as usual.
 - The text of an editable element or a textarea Retest typed a secret into, and of anything inside one. Where such a
   field is part of an element's text, the record writes `[withheld]` in its place, and a check's message says what
   `[withheld]` stands for. The check still judges the text as it is.
 
-A check of a fact Retest left out fails and says why. A read of one is refused under R1.
+A check of a fact Retest left out fails and says why, never with the value. When the fact holds the field's value, the
+message says so: a PIN `1234` typed into a field with `maxlength="1234"` gives "Retest does not read the attribute
+"maxlength" of a field it typed a secret into: it holds what the field holds, which Retest never writes down (R1)." A
+read of such a fact is refused under R1.
 
 Which fields Retest counts as password fields:
 
@@ -159,6 +163,8 @@ What R1 cannot do:
   not answer within half a second, is not noted. Its value is then written down as a plain field's.
 - A new field counts as a password field only by a name, an id, a label, a placeholder or a place it shares with one. A
   page that moves the password into a field with none of these lets it into the record.
+- A `data-` copy of the field that the page changed in a way other than spaces, punctuation or case, such as reversed
+  or hashed, is not recognised. A check or a read of it gives it as it is.
 - A page that copies what was typed into another element, its address or its title, in a form of its own, lets that
   form into the record. Retest withholds only the field's own facts and text, and finds a secret anywhere else only as
   it was typed, or encoded as an address encodes it.
