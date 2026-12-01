@@ -158,8 +158,9 @@ What R1 cannot do:
   not answer within half a second, is not noted. Its value is then written down as a plain field's.
 - A new field counts as a password field only by a name, an id, a label, a placeholder or a place it shares with one. A
   page that moves the password into a field with none of these lets it into the record.
-- A page that copies what was typed into another element lets it into that element's text. Retest withholds only
-  the field's own facts and text.
+- A page that copies what was typed into another element, its address or its title, in a form of its own, lets that
+  form into the record. Retest withholds only the field's own facts and text, and finds a secret anywhere else only as
+  it was typed, or encoded as an address encodes it.
 - Retest's own drivers note no other frame before a look and no field that takes a password field's place. They do
   not mark a field Retest typed a secret into, and they write its value and text with each secret replaced by
   `{{name}}`. A form of the secret the page made, such as one with spaces added, is written as it is.
