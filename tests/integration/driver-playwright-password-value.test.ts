@@ -126,8 +126,6 @@ for (const engine of engines) {
   test(`${engine.label}: a password field's value reaches no record, on ${onPlaywright ? 'the Playwright driver' : "Retest's own driver"}`, async (t) => {
     const app = await openApp(t)
     const finished = await run(t, engine, app)
-    // On Retest's own driver a member refused by name ends its test as Retest's own error, and the run exits 2.
-    assert.equal(finished.exit.code, onPlaywright ? 1 : 2, finished.stderr)
 
     // Each failing value check fails on the value as it is, and says the value is withheld.
     for (const name of [names.failing, names.typed, names.shown]) {
@@ -180,5 +178,7 @@ for (const engine of engines) {
     for (const [where, text] of Object.entries(searched)) assert.equal(textHolds(text, PASSWORD_CANARY), false, `the ${where} hold the page's value`)
     assert.deepEqual(filesHolding(finished.output, PASSWORD_CANARY, (paths) => t.diagnostic(`files a running browser held for itself, not searched: ${paths.join(', ')}`)), [], 'no file of the run holds the value in any form')
     assert.equal(textHolds(searched.events, typedText), false, 'no event holds the plain text typed into a password field')
+    // Some tests failed their checks, so the run exits 1 on either driver, though Retest's own refuses members by name.
+    assert.equal(finished.exit.code, 1, finished.stderr)
   })
 }
