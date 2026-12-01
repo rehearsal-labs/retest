@@ -6,8 +6,8 @@ import type { LocatorRecipe } from '../../protocol/locator.ts'
 import type { PressKey } from '../../protocol/press-keys.ts'
 import type { OptionChoiceRecord } from '../../protocol/option-choices.ts'
 import type { PageFacts } from '../../protocol/page-facts.ts'
-import type { Call } from './call.ts'
-import type { GuardTarget } from './guard.ts'
+import type { CallLimits } from './call.ts'
+import type { Between, GuardTarget } from './guard.ts'
 import type { ConsoleMessage, Locator, Page } from './library.ts'
 import type { PageSession } from './session.ts'
 import { randomUUID } from 'node:crypto'
@@ -16,8 +16,10 @@ import { describeLocator } from '../../protocol/locator.ts'
 import { describeOptionChoice, describeOptionChoices, optionChoicesProblem } from '../../protocol/option-choices.ts'
 import { parse, s } from '../../protocol/schema.ts'
 import { shorten } from '../../protocol/text.ts'
+import { Call } from './call.ts'
 import { afterInput, awaitReady, deliver, findOne, nextPause, pageFactsNow, pinnedGone, readOrNothing, readPageView, sentFailure, settleAfterInput } from './actions.ts'
 import { notReady, stillOpening, unfit } from './actions-failures.ts'
+import { StoppedBetweenKeys, stoppedTyping, typeKeyByKey } from './actions-key-by-key.ts'
 import { choiceReportPrefix } from './guard.ts'
 import { playwrightCapabilities } from './capabilities.ts'
 
@@ -70,7 +72,7 @@ export async function press(session: PageSession, command: Extract<BrowserComman
   const verb = `press ${shorten(command.key)}`
   if (command.locator === undefined) {
     const said = shorten(command.key)
-    const pressing: PageKeys = { verb, past: `pressed ${said}`, arming: { action: 'press' }, renamed: [['press the key', verb], ['pressed the key', `pressed ${said}`]], send: (keyboard) => sendPressing(keyboard, key) }
+    const pressing: PageKeys = { verb, past: `pressed ${said}`, arming: { action: 'press' }, renamed: [['press the key', verb], ['pressed the key', `pressed ${said}`]], parts: [command.key], send: (keyboard) => sendPressing(keyboard, key) }
     return keysOnPage(session, pressing, call)
   }
   const action = `${verb} on ${describeLocator(command.locator)}`
@@ -108,14 +110,16 @@ function sendPressing(keyboard: Keyboard, { key, delay }: Pressing): Promise<voi
 
 /**
  * What goes to the page's keyboard: how a failure names it before and after it went, how the guard on input is armed
- * for it, the phrases of the guard's failures it renames, and the call to Playwright's keyboard.
+ * for it, the phrases of the guard's failures it renames, and its parts with the call to Playwright's keyboard for each:
+ * one part for a key or text put in at once, one a character for text typed key by key (lane R3).
  */
 type PageKeys = {
   readonly verb: string
   readonly past: string
   readonly arming: Pick<GuardTarget, 'action' | 'keyEvent'>
   readonly renamed: readonly (readonly [string, string])[]
-  readonly send: (keyboard: Keyboard) => Promise<void>
+  readonly parts: readonly string[]
+  readonly send: (keyboard: Keyboard, part: string) => Promise<void>
 }
 
 // Lane D3 (C-023): keyboard.down() and keyboard.up() hold one key down or let it up, judged by the key's own event;
@@ -126,23 +130,24 @@ function pageKeysOf(command: Extract<BrowserCommand, { kind: 'press' }>): PageKe
   const delay = command.delay === undefined ? {} : { delay: command.delay }
   if (command.stroke === 'down') {
     const verb = `hold ${said} down`
-    return { verb, past: `held ${said} down`, arming: { action: 'press' }, renamed: [['press the key', verb], ['pressed the key', `held ${said} down`]], send: (keyboard) => keyboard.down(command.key) }
+    return { verb, past: `held ${said} down`, arming: { action: 'press' }, renamed: [['press the key', verb], ['pressed the key', `held ${said} down`]], parts: [command.key], send: (keyboard) => keyboard.down(command.key) }
   }
   if (command.stroke === 'up') {
     const verb = `let ${said} up`
-    return { verb, past: verb, arming: { action: 'press', keyEvent: 'keyup' }, renamed: [['press the key', verb], ['pressed the key', verb], ['the key arrived', 'its keyup arrived']], send: (keyboard) => keyboard.up(command.key) }
+    return { verb, past: verb, arming: { action: 'press', keyEvent: 'keyup' }, renamed: [['press the key', verb], ['pressed the key', verb], ['the key arrived', 'its keyup arrived']], parts: [command.key], send: (keyboard) => keyboard.up(command.key) }
   }
   const characters = `${[...command.key].length} ${[...command.key].length === 1 ? 'character' : 'characters'}`
   const verb = command.typed === 'keys' ? `type ${characters}` : `put ${characters} in`
   const past = command.typed === 'keys' ? `typed ${characters}` : `put ${characters} in`
   const renamed: readonly (readonly [string, string])[] = [['fill the page with the text', verb], ['typed into the page', past], ['fill the page', verb]]
-  const send = command.typed === 'keys' ? (keyboard: Keyboard) => keyboard.type(command.key, delay) : (keyboard: Keyboard) => keyboard.insertText(command.key)
-  return { verb, past, arming: { action: 'type' }, renamed, send }
+  // Typed key by key, each character goes on its own, so the typing stops at the character where the page left (lane R3).
+  if (command.typed === 'keys') return { verb, past, arming: { action: 'type' }, renamed, parts: [...command.key], send: (keyboard, part) => keyboard.type(part, delay) }
+  return { verb, past, arming: { action: 'type' }, renamed, parts: [command.key], send: (keyboard) => keyboard.insertText(command.key) }
 }
 
 // Keys for the page's keyboard go to whatever holds the focus, once no other document is on its way. A key the focus
 // sends into a frame never reaches the page's own document, so what received it cannot be told.
-async function keysOnPage(session: PageSession, { verb, past, arming, renamed, send }: PageKeys, call: Call): Promise<CommandResult> {
+async function keysOnPage(session: PageSession, { verb, past, arming, renamed, parts, send }: PageKeys, call: Call): Promise<CommandResult> {
   // One read first, so a navigation the page has already set off is heard of before Retest decides it is not opening one.
   await readPageView(session, call).catch(() => undefined)
   for (let attempt = 0; ; attempt += 1) {
@@ -153,11 +158,12 @@ async function keysOnPage(session: PageSession, { verb, past, arming, renamed, s
   }
   const view = await readPageView(session, call)
   const page = await pageFactsNow(session, call)
-  const sending = async (): Promise<void> => {
-    await call.within(send(session.page.keyboard))
+  const sending = async (_limits: CallLimits, between: Between): Promise<void> => {
+    await typeKeyByKey({ characters: parts, between, call, pauseMs: 0, send: (part) => call.within(send(session.page.keyboard, part)) })
     await settleAfterInput(session, call)
   }
   const sent = await deliver(session, call, { recipe: undefined, locator: undefined, ...arming }, undefined, sending)
+  if (!sent.ok && 'error' in sent && sent.error instanceof StoppedBetweenKeys) return { ok: false, failure: stoppedTyping(sent.error, { into: undefined, text: { characters: parts.length } }) }
   const failure = await sentFailure(session, call, sent, { action: verb, located: undefined, renamed })
   if (failure !== undefined) return { ok: false, failure }
   if (view.frameFocus !== null) {
@@ -238,11 +244,13 @@ export async function select(session: PageSession, command: Extract<BrowserComma
       const heard = reports.count()
       const target = { recipe: command.locator, locator: found.locator, action: 'press', reportChoice: reports.token } as const
       const lastKey = index === plan.keys.length - 1
-      const sent = await deliver(session, call, target, undefined, async () => {
-        await call.within(sendKey(session.page.keyboard, key))
-        await reports.settle(heard, call, lastKey ? selectSettleMs : changeSettleMs)
-      })
-      const failure = await sentFailure(session, call, sent, { action, located: found.locator, renamed: [[`press the key on ${describeLocator(command.locator)}`, action]] })
+      const keyed = index === 0 ? { call, stop: () => undefined } : untilLeaving(session, call)
+      const sent = await deliver(session, keyed.call, target, undefined, async () => {
+        await keyed.call.within(sendKey(session.page.keyboard, key))
+        await reports.settle(heard, keyed.call, lastKey ? selectSettleMs : changeSettleMs)
+      }).finally(keyed.stop)
+      if (keyed.call !== call && keyed.call.guard !== undefined) call.noteGuard(keyed.call.guard)
+      const failure = await sentFailure(session, keyed.call, sent, { action, located: found.locator, renamed: [[`press the key on ${describeLocator(command.locator)}`, action]] })
       // A key that could not go, or whose release landed in the next document, because the page set off for another
       // document, is that leaving. The select's own report after the key went says the key reached it.
       const reached = reports.count() > heard
@@ -262,6 +270,18 @@ export async function select(session: PageSession, command: Extract<BrowserComma
     stopListening()
     reports.stop()
   }
+}
+
+// A key after the first goes with a call of its own that ends as the page commits another document, so its wait for the
+// select, in a document that may hold none, ends at once: Firefox can tell of the request the first key's change made
+// after that key's settle, and the next key then waited its whole time on the next page (browser-navigation case 28).
+function untilLeaving(session: PageSession, call: Call): { readonly call: Call; readonly stop: () => void } {
+  const leaving = new AbortController()
+  const stop = session.navigation.onNavigation((navigation) => {
+    if (navigation.document === 'new') leaving.abort(new Error('The page set off for another document.'))
+  })
+  const signal = call.signal === undefined ? leaving.signal : AbortSignal.any([call.signal, leaving.signal])
+  return { call: new Call({ timeoutMs: call.deadline.remainingMs, signal, ...(call.commandToken === undefined ? {} : { commandToken: call.commandToken }) }), stop }
 }
 
 /**
@@ -373,6 +393,9 @@ async function awaitPlan(session: PageSession, { locator, recipe }: { readonly l
     if (read !== undefined) {
       switch (read.status) {
         case 'ready':
+          // The plan read focused the select, so a select the page replaces now is not looked for and focused again
+          // (review 3, finding 5): one focus, as a fill's.
+          call.noteFocus()
           return { ok: true, ready: read, values: read.values }
         case 'unchanged':
           return { ok: true, ready: undefined, values: read.values }
@@ -386,6 +409,7 @@ async function awaitPlan(session: PageSession, { locator, recipe }: { readonly l
           last = read
           break
         case 'blocked':
+          if (read.check === 'focused') call.noteFocus()
           last = read
           break
       }

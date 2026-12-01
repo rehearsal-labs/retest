@@ -79,7 +79,9 @@ test('a click without a touch screen is a mouse click, and a tap there is refuse
 const zoomedPage = page.replace('<meta name="viewport" content="width=device-width">', '')
 const phone = { ...touchScreen, isMobile: true }
 
-test("on a phone's page zoomed out to fit, a tap goes on Chromium, and WebKit refuses it by name before any touch", { skip }, async (t) => {
+// Lane G1: Playwright's WebKit touches such a page at the element's place unzoomed, so there the tap is Retest's own,
+// one touch at the zoomed point, through the guard; on Chromium it is Playwright's.
+test("on a phone's page zoomed out to fit, a tap reaches its element on Chromium and WebKit", { skip }, async (t) => {
   const engine = engineUnderTest().name
   if (engine === 'firefox') {
     t.skip("Playwright's Firefox lays no page out as a phone (docs/compatibility/firefox.md item 18)")
@@ -89,13 +91,6 @@ test("on a phone's page zoomed out to fit, a tap goes on Chromium, and WebKit re
   const opened = await openPage(t, browser(), site.url, { emulation: phone })
   assertOk(await goto(opened, '/'))
   const result = await tap(opened, 'target')
-  if (engine === 'webkit') {
-    assert.ok(!result.ok, JSON.stringify(result))
-    assert.deepEqual([result.failure.class, result.failure.details?.['capability'], result.failure.details?.['inputSent']], ['unsupported', 'tap', false])
-    assert.match(result.failure.message, /^Not supported: tap\nThe Playwright driver on WebKit cannot tap getByTestId\('target'\) on a page zoomed to \d+%/)
-    assert.equal(await heardOf(opened), '', 'the page heard nothing')
-    return
-  }
   assert.ok(result.ok && result.kind === 'tap', JSON.stringify(result))
   assert.ok(touched(await heardOf(opened)), 'the page heard a touch')
 })

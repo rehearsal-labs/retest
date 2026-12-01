@@ -48,3 +48,9 @@ test('a press with a delay says itself as the test wrote it', () => {
   assert.equal(describeCommand({ kind: 'press', locator: field, key: 'F1', delay: 50 }), "getByLabel('Search').press('F1', { delay: 50 })")
   assert.equal(describeCommand({ kind: 'press', key: 'Insert' }), "page.keyboard.press('Insert')")
 })
+
+test("text typed on the page's keyboard is named by its length, never by its text, as the step's record names it", () => {
+  assert.equal(describeCommand({ kind: 'press', key: 'Sup3r-s3cret!!', typed: 'keys', delay: 200 }), 'page.keyboard.type(text of 14 characters, { delay: 200 })')
+  assert.equal(describeCommand({ kind: 'press', key: 'é', typed: 'text' }), 'page.keyboard.insertText(text of 1 character)')
+  assert.equal(describeCommand({ kind: 'press', key: 'Shift', stroke: 'down' }), "page.keyboard.down('Shift')")
+})
