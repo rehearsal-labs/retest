@@ -105,8 +105,11 @@ async function run(t: TestContext, engine: TestEngine, app: TaskApp): Promise<Fi
     'retest.config.ts': configSource(`{ apps: { web: ${engine.target(`baseUrl: ${JSON.stringify(app.url)}`)} } }`),
     [file]: source,
   })
-  // The html reporter prints the human report and writes report.html into the run folder, so both are searched.
-  return runProject(t, root, { env: engine.environment, reporter: 'html' })
+  // The human report is what the run printed; the HTML report is written into the run folder after, so both are searched.
+  const finished = await runProject(t, root, { env: engine.environment, reporter: 'human' })
+  const reported = await runCli(t, ['report', finished.output], { env: { NO_COLOR: '1' } })
+  assert.equal(reported.exit.code, 0, reported.stderr)
+  return finished
 }
 
 /** What a test ended as: its status, the failure's class, its message and its details. */

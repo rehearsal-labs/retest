@@ -432,12 +432,12 @@ describe('R1 (D143): the value of a password field in a look', () => {
       assert.ok(isRecord(observation), JSON.stringify(observed))
       return observation
     }
-    const field = Object.assign(new FakeInput(page.document, 'password', { 'data-testid': 'password' }), { value: 'pw-canary-4471-xj' })
+    const field = Object.assign(new FakeInput(page.document, 'password', { 'data-testid': 'password' }), { value: 'pw-canary-4471-xj', childNodes: [] })
     const first = await observationOf(field)
     assert.deepEqual([first['value'], first['valueWithheld']], ['pw-canary-4471-xj', 'password'])
     field.type = 'text'
     assert.equal((await observationOf(field))['valueWithheld'], 'password', 'a look saw it as a password field, so it stays one')
-    const plain = Object.assign(new FakeInput(page.document, 'text', { 'data-testid': 'name' }), { value: 'Ada' })
+    const plain = Object.assign(new FakeInput(page.document, 'text', { 'data-testid': 'name' }), { value: 'Ada', childNodes: [] })
     const name = await observationOf(plain)
     assert.deepEqual([name['value'], name['valueWithheld']], ['Ada', undefined])
     const keyed = await page.call(keyedObserveFunction, 5, [query], field)
