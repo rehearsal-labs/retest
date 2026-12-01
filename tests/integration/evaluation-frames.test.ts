@@ -1,5 +1,5 @@
 import type { TestContext } from 'node:test'
-import type { OwnedBrowser } from '../../src/browser/contract.ts'
+import type { OwnedBrowser, OwnedPage, WebSession } from '../../src/browser/contract.ts'
 import type { LoadedEvaluation } from '../../src/config/read-evaluation.ts'
 import type { EvaluationRequest, EvaluatorSetup } from '../../src/evaluation/contract.ts'
 import type { AttemptRecordings, StepSpan } from '../../src/evaluation/frames.ts'
@@ -30,16 +30,25 @@ import { Redactor } from '../../src/runner/redactor.ts'
 import { RunStore } from '../../src/store/run-store.ts'
 import { newRunFolder, quickTimeouts } from '../support/run-harness.ts'
 import { launch, scratchFolder, setupMs } from './browser-harness.ts'
+import { drivenByPlaywright, engineUnderTest } from './engines.ts'
 import { mediaPrerequisites } from './capture-proof.ts'
 
-// Frame checks on a real recording: Chrome's screencast of the corpus's toast scene, through the Chromium frame source
-// and `recordSource`, into the real media process with its frames kept, and the parent's own `AttemptEvaluations` asking
+// Frame checks on a real recording: the engine's own frames of the corpus's toast scene, through the page's frame source
+// (Chrome's screencast on Retest's own Chromium driver, the Playwright driver's frames on each of its engines, which the
+// firefox- and webkit- twins of this file run) and `recordSource`, into the real media process with its frames kept,
+// and the parent's own `AttemptEvaluations` asking
 // that recording for each check's interval, with a scripted judge. This harness gives the attempt the recording and
 // the steps' spans directly, on the run store's clock; it does not exercise the full CLI recorded-step path. It
 // shows the frames a judge receives are the media process's own, saved and hashed as sent; that a frame the recording
 // has not placed is never sent; that a stretch the pixel policy withheld keeps a pass from counting; that an absence
 // pass over frames is set aside; and that an ended recording with nothing missing lets a pass count. It claims nothing
-// about any model.
+// about any model. evaluation-engines.test.ts holds AI checks over a page's screenshots on each engine; this file holds
+// the frames of a recording, which only a recording can place, keep, withhold and hash.
+
+const engine = engineUnderTest().name
+// Retest's own Firefox and WebKit drivers record through capture-firefox.test.ts and capture-webkit.test.ts; on the
+// Playwright driver every engine gives the same frame source.
+const skip = engine === 'chromium' || drivenByPlaywright() ? false : `frames of Retest's own ${engine} driver are held by capture-${engine}.test.ts; run with RETEST_DRIVER=playwright`
 
 const identity: RecordIdentity = { testId: 'tests/integration/evaluation-frames.test.ts > frames', attemptId: 'frames1', app: 'web', sessionId: formatSessionId('frames1', 'web') }
 const titleField = { by: 'testId', value: 'task-title' } as const
@@ -91,7 +100,12 @@ async function check(evaluations: AttemptEvaluations, evidence: EvidenceSelector
   return record
 }
 
-async function act(page: ChromiumPage, kind: 'fill' | 'click', value?: string): Promise<void> {
+// A page of a driver that gives frames of its own, as the runner's media asks it (run-media.ts).
+function hasFrameSource(page: OwnedPage): page is WebSession & { frameSource(identity: RecordIdentity): FrameSource } {
+  return 'frameSource' in page && typeof page.frameSource === 'function'
+}
+
+async function act(page: OwnedPage, kind: 'fill' | 'click', value?: string): Promise<void> {
   const result = kind === 'fill' ? await page.execute({ kind: 'fill', locator: titleField, value: value ?? '' }, defaultTimeouts.action) : await page.execute({ kind: 'click', locator: saveButton }, defaultTimeouts.action)
   assert.ok(result.ok, JSON.stringify(result))
 }
@@ -110,7 +124,7 @@ function assertFramesSaved(record: EvaluationRecord, request: EvaluationRequest 
   }
 }
 
-test('checks over frames of a real Chrome recording', async (t) => {
+test(`checks over frames of a real ${engine} recording`, { skip }, async (t) => {
   const needs = mediaPrerequisites(t)
   if (needs === undefined) return
   const held: { recording?: Recording; media?: MediaProcess } = {}
@@ -137,9 +151,9 @@ test('checks over frames of a real Chrome recording', async (t) => {
   const browser: OwnedBrowser = await launch(t)
   const opened = await browser.newPage({ baseUrl: scene.url, emulation: { viewport: { width: 640, height: 400 }, deviceScaleFactor: 1, touch: false, isMobile: false } }, setupMs)
   t.after(() => opened.dispose(defaultTimeouts.cleanup))
-  assert.ok(opened instanceof ChromiumPage, 'a Chromium page')
   const page = opened
-  const session = { sessionId: identity.sessionId, owner: { runId: 'run-frames', testId: identity.testId, attemptId: identity.attemptId, app: 'web' }, runtime: webRuntimeIdentity(browser, 'chromium') }
+  assert.ok(page.identify !== undefined, 'the page is named for its session')
+  const session = { sessionId: identity.sessionId, owner: { runId: 'run-frames', testId: identity.testId, attemptId: identity.attemptId, app: 'web' }, runtime: webRuntimeIdentity(browser, engine) }
   page.identify(session)
   assert.ok((await page.execute({ kind: 'goto', url: '/' }, defaultTimeouts.navigation)).ok)
 
@@ -158,7 +172,10 @@ test('checks over frames of a real Chrome recording', async (t) => {
   }
   const suspension = new CaptureSuspension()
   const delivered: { timestampUs: number; earliestUs: number | undefined; atUs: number; withheld: boolean }[] = []
-  const source = page.frameSource(identity, { format: 'png', maxWidth: 640, maxHeight: 400 })
+  // Retest's own Chromium page gives frames as PNG at the recording's size; the Playwright driver's at the page's own.
+  const source = page instanceof ChromiumPage
+    ? page.frameSource(identity, { format: 'png', maxWidth: 640, maxHeight: 400 })
+    : hasFrameSource(page) ? page.frameSource(identity) : assert.fail('the page gives frames of its own')
   const traced: FrameSource = {
     name: source.name,
     identity: source.identity,
@@ -259,7 +276,7 @@ test('checks over frames of a real Chrome recording', async (t) => {
 
   await t.test('fresh post-resume paints enter the store while frames crossing the closed withheld stretch stay refused', async () => {
     const resumed = delivered.filter((frame) => frame.atUs > (spans['hidden']?.toUs ?? Infinity))
-    assert.ok(resumed.length > 0, 'Chrome delivered frames after resume')
+    assert.ok(resumed.length > 0, 'the page delivered frames after resume')
     const safe = resumed.filter((frame) => (frame.earliestUs ?? 0) > (spans['hidden']?.toUs ?? Infinity))
     assert.ok(safe.length > 0, 'the possible paint window advances beyond the withheld stretch')
     const direct = await recorded.frames({ fromUs: spans['hidden']?.toUs ?? 0, toUs: clockUs(), maxFrames: 64, maxWidth: 4096, maxHeight: 4096 }, 10_000)
