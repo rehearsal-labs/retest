@@ -1,3 +1,4 @@
+import { KeyObject } from 'node:crypto'
 import { types } from 'node:util'
 import { formatValue } from '../api/format-value.ts'
 
@@ -194,7 +195,7 @@ function article(name: string): string {
 // Playwright finds any two of the kind equal. An instance of a class with no tag of its own is compared as Playwright
 // compares it (D167), and so is any object that shows keys, as AbortSignal and Event do in Node.
 function refuseInternal(actual: object, expected: object, path: string): void {
-  const tag = tagOf(actual)
+  const tag = kindOf(actual)
   if (tag === 'Object' || tag === 'Arguments' || Array.isArray(actual) || isTypedArray(actual)) return
   if (keysOf(actual).length > 0 || keysOf(expected).length > 0) return
   throw new NotCompared({
@@ -204,6 +205,15 @@ function refuseInternal(actual: object, expected: object, path: string): void {
     why: `MATCHER in Playwright finds any two equal, since ${article(tag)} ${tag} keeps its state where no key shows it.`,
     todo: internalTodo(tag),
   })
+}
+
+// The kind a value shows: its tag, or, for the built-ins Node 24.12 gives no tag of their own, the class it is made by.
+function kindOf(value: object): string {
+  const tag = tagOf(value)
+  if (tag !== 'Object') return tag
+  if (value instanceof URLPattern) return 'URLPattern'
+  if (value instanceof KeyObject) return 'KeyObject'
+  return tag
 }
 
 function internalTodo(tag: string): string {
