@@ -107,7 +107,7 @@ describe('doctor', () => {
       stdout,
       [
         '',
-        '  web   chromium()   ✗ Chromium is not installed. Retest looked in /opt/chromium. Install it, or choose another target.',
+        '  web   chromium()               ✗ Chromium is not installed. Retest looked in /opt/chromium. Install it, or choose another target.',
         '',
         '  1 problem. Fix it and run npx retest doctor again.',
         '',

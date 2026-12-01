@@ -525,22 +525,20 @@ describe('doctor', () => {
     return { rows: checks.map(({ group, subject, ok, text, fix }) => [group, subject, ok, ok ? '' : text, fix ?? '']), launches: launched.browsers.length }
   }
 
-  const webkitRefused = 'A WebKit target needs a build. Give its executablePath, or set RETEST_WEBKIT_BUILD, to an unpacked Playwright WebKit build 2359, the folder or the executable inside it.'
-
-  test('reads an iOS simulator and a macOS target from an empty executor cache under HOME, with the command that builds each, refuses a WebKit target with no build by name, and launches only the Chromium target', { skip: buildPlatform() === 'mac-arm64' ? false : `unverified here: the executors are pinned for macOS arm64, and this machine is ${process.platform} ${process.arch}` }, async (t) => {
+  test('reads an iOS simulator and a macOS target from an empty executor cache under HOME, with the command that builds each, and launches the Chromium and WebKit targets alone', { skip: buildPlatform() === 'mac-arm64' ? false : `unverified here: the executors are pinned for macOS arm64, and this machine is ${process.platform} ${process.arch}` }, async (t) => {
     const home = tempFolder('retest-doctor-home-')
     const { rows, launches } = await doctor({ HOME: home }, (await fakeTools(t)).tools)
     const webkitBuild = rows.find(([group, subject]) => group === 'builds' && subject === 'webkit')
     assert.deepEqual(rows.filter((row) => row !== webkitBuild), [
       ['web', 'chromium()', true, '', ''],
-      ['web', "{ browser: 'webkit' }", false, webkitRefused, ''],
+      ['web', "{ browser: 'webkit' }", true, '', ''],
       ['iphone', "{ platform: 'ios-simulator', device: 'iPhone 17', runtime: '26.0' }", false, "WebDriverAgent 16.13.6 is not built in Retest's cache", 'Run npx retest install webdriveragent to build it from its pinned commit; otherwise the first run builds it.'],
       ['mac', "{ platform: 'macos' }", false, "WebDriverAgentMac (appium-mac2-driver) 4.3.6 is not built in Retest's cache", 'Run npx retest install mac2 to build it from its pinned commit; otherwise the first run builds it.'],
       ['macos', 'Screen Recording', true, '', ''],
     ])
     assert.equal(webkitBuild?.[3], 'WebKit (Playwright build) 26.6 (build 2359) is not installed, and the target names no build')
     assert.equal(webkitBuild?.[4], 'Run npx retest install webkit, then give the target its executablePath or set RETEST_WEBKIT_BUILD.')
-    assert.equal(launches, 1, 'only the Chromium target launched')
+    assert.equal(launches, 2, 'the Chromium and WebKit targets launched, and no native one')
     assert.deepEqual(readdirSync(home), [], 'doctor built, installed and wrote nothing under HOME')
   })
 
@@ -551,15 +549,15 @@ describe('doctor', () => {
       ['mac', "{ platform: 'macos' }", false, 'HOME is not set to an absolute folder, so Retest has no cache to read the WebDriverAgentMac (appium-mac2-driver) 4.3.6 build from.', ''],
     ])
     assert.deepEqual(rows.filter(([group]) => group === 'builds'), [], 'without HOME no builds row is read either')
-    assert.equal(launches, 1, 'only the Chromium target launched')
+    assert.equal(launches, 2, 'the Chromium and WebKit targets launched, and no native one')
   })
 
-  test('on Windows gives each native target the refusal a run gives it, reads no executor and launches only the Chromium target', { skip: windowsOnly('the refusal reads the machine it runs on') }, async () => {
+  test('on Windows gives each native target the refusal a run gives it, reads no executor and launches the browser targets alone', { skip: windowsOnly('the refusal reads the machine it runs on') }, async () => {
     const { rows, launches } = await doctor({})
     assert.deepEqual(rows.filter(([group]) => group === 'iphone' || group === 'mac'), [
       ['iphone', "{ platform: 'ios-simulator', device: 'iPhone 17', runtime: '26.0' }", false, 'apps.iphone is an iOS simulator app, which Retest runs only on a Mac with Xcode.', ''],
       ['mac', "{ platform: 'macos' }", false, 'apps.mac is a macOS app, which Retest runs only on a Mac.', ''],
     ])
-    assert.equal(launches, 1, 'only the Chromium target launched')
+    assert.equal(launches, 2, 'the Chromium and WebKit targets launched, and no native one')
   })
 })
