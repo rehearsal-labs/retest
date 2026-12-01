@@ -351,7 +351,10 @@ export type Verdict =
       intercepted: Taken | null
       partial: Taken | null
       leaving: string | null
-      /** The address of a navigation to another document the page began while armed, which no listener prevented. */
+      /**
+       * The address of a navigation to another document the page began while armed, or else of a form submission it
+       * planned then, whose navigation the browser begins in a later task; either one no listener prevented.
+       */
       navigated: string | null
       erased: number
       focus: string
