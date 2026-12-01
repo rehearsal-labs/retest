@@ -209,7 +209,7 @@ test('agent-device: a secure field the app turns into a text field keeps its val
     const secure = buildTree({ nodes, truncated: false }, platform, keep).tree
     memory.note(secure)
     // Android keeps the same EditText and turns `password` false; iOS gives a TextField with the same identifier.
-    const toggled = nodes.map((node) => (node.password === true ? { ...node, password: false, type: platform === 'android' ? node.type : 'TextField', value: canary } : node))
+    const toggled: SnapshotNode[] = nodes.map((node) => (node.password !== true ? node : platform === 'android' ? { ...node, password: false } : { ...node, password: false, type: 'TextField', value: canary }))
     const shownTree = buildTree({ nodes: toggled, truncated: false }, platform, keep).tree
     const remembered = observeTree(shownTree, password, memory)
     assert.ok(remembered.ok, remembered.ok ? '' : remembered.failure.message)
