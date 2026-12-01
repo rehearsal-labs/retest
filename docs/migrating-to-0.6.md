@@ -53,6 +53,9 @@ chromium({ executablePath: '/opt/chromium/chrome' })
 **What to do:** remove those variables from your CI. To keep browsers in a folder of your own, set Playwright's
 `PLAYWRIGHT_BROWSERS_PATH` when you install them and when you run.
 
+TODO(orchestrator): which program a headless `chromium()` target runs on 0.6.0, and what a target's `headlessShell`
+option does there.
+
 ### A TypeScript project needs Node's types
 
 `page.raw()` returns Playwright's own `Page`, so Retest's published types import `playwright`, whose declarations name
