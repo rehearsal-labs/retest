@@ -349,7 +349,7 @@ function lastBody(selector: string): unknown {
   return typeof last === 'object' && last !== null && 'body' in last ? last.body : undefined
 }
 
-test(`every part Retest writes of its own is read by Playwright 1.65.1 after every chain as that one part, its body whole (${partChains} chains, seed ${partsSeed})`, () => {
+test(`every part Retest writes of its own is read by Playwright 1.65.1 after every chain as that one part, its body whole (${partChains} chains, seed ${partsSeed})`, (t) => {
   state = partsSeed
   const page = new JoinedPage()
   const wrong: string[] = []
@@ -386,5 +386,6 @@ test(`every part Retest writes of its own is read by Playwright 1.65.1 after eve
     }
   }
   assert.deepEqual(wrong.slice(0, 10), [])
+  t.diagnostic(`${partChains} chains: ${joins} joins of Retest's own parts read back`)
   assert.ok(joins > partChains * 16 * 2, `too few joins: ${joins}`)
 })
