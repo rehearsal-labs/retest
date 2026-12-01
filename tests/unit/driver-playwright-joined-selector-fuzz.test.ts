@@ -125,15 +125,25 @@ function recipe(): LocatorRecipe {
 // The parts Retest means each step to be read as, in the order Playwright's client joins them, each named by its engine,
 // and a part that holds a locator (has, hasNot, and, or) with the parts of that locator after it in brackets, as
 // Playwright's parser reads them nested. A pick step's one part is its pick. A label matched whole or by a pattern under
-// Retest's rules also finds a control inside its own label, as an `or` of Retest's own (`byLabel` in finders.ts).
-const labelBranch = 'internal:or(internal:label, internal:and(internal:role, internal:or(internal:role), internal:or(internal:role)))'
-
-function held(steps: readonly InnerStep[], dialect: LocatorDialect | undefined): string {
-  return steps.flatMap((step) => meantParts(step, dialect)).join(', ')
+// Retest's rules also finds a control inside its own label, as an `or` of Retest's own (`byLabel` in finders.ts) built
+// in the scope the label looks in: its locators repeat the steps before the label from the document, as Playwright's
+// `or` and `and` do, less the frames they share with the selector around them, which Playwright's parser leaves out.
+function labelBranch(before: readonly string[]): string {
+  const role = [...before, 'internal:role'].join(', ')
+  const named = [...before, 'internal:role', `internal:or(${role})`, `internal:or(${role})`].join(', ')
+  return `internal:or(${[...before, 'internal:label', `internal:and(${named})`].join(', ')})`
 }
 
-function meantParts(step: LocatorStep, dialect: LocatorDialect | undefined): string[] {
+// A chain of steps from the document or the frame it starts in, each step's parts after those of the steps before it.
+function meantChain(steps: readonly LocatorStep[], dialect: LocatorDialect | undefined): string[] {
+  const parts: string[] = []
+  for (const step of steps) parts.push(...meantParts(step, dialect, [...parts]))
+  return parts
+}
+
+function meantParts(step: LocatorStep, dialect: LocatorDialect | undefined, before: readonly string[]): string[] {
   const joinsText = (value: unknown): boolean => value !== undefined && !(dialect === 'playwright' && value === '')
+  const held = (steps: readonly InnerStep[]): string => meantChain(steps, dialect).join(', ')
   const own = ((): string[] => {
     switch (step.by) {
       case 'testId':
@@ -141,7 +151,7 @@ function meantParts(step: LocatorStep, dialect: LocatorDialect | undefined): str
       case 'role':
         return ['internal:role']
       case 'label':
-        return dialect === 'playwright' || (typeof step.text === 'string' && step.exact === false) ? ['internal:label'] : ['internal:label', labelBranch]
+        return dialect === 'playwright' || (typeof step.text === 'string' && step.exact === false) ? ['internal:label'] : ['internal:label', labelBranch(before)]
       case 'text':
         return ['internal:text']
       case 'placeholder':
@@ -155,15 +165,15 @@ function meantParts(step: LocatorStep, dialect: LocatorDialect | undefined): str
       case 'pick':
         return []
       case 'and':
-        return [`internal:and(${held(step.locator, dialect)})`]
+        return [`internal:and(${held(step.locator)})`]
       case 'or':
-        return [`internal:or(${held(step.locator, dialect)})`]
+        return [`internal:or(${held(step.locator)})`]
       case 'filter':
         return [
           ...(joinsText(step.hasText) ? ['internal:has-text'] : []),
           ...(joinsText(step.hasNotText) ? ['internal:has-not-text'] : []),
-          ...(step.has === undefined ? [] : [`internal:has(${held(step.has, dialect)})`]),
-          ...(step.hasNot === undefined ? [] : [`internal:has-not(${held(step.hasNot, dialect)})`]),
+          ...(step.has === undefined ? [] : [`internal:has(${held(step.has)})`]),
+          ...(step.hasNot === undefined ? [] : [`internal:has-not(${held(step.hasNot)})`]),
           ...(step.visible === undefined ? [] : [lookEngineName]),
         ]
     }
@@ -172,8 +182,8 @@ function meantParts(step: LocatorStep, dialect: LocatorDialect | undefined): str
 }
 
 function meant(built: LocatorRecipe): string[] {
-  const frames = (built.frame ?? []).flatMap((frame) => [...locatorSteps(frameLocator(frame, built)).flatMap((step) => meantParts(step, built.dialect)), 'internal:control'])
-  return [...frames, ...locatorSteps(built).flatMap((step) => meantParts(step, built.dialect))]
+  const frames = (built.frame ?? []).flatMap((frame) => [...meantChain(locatorSteps(frameLocator(frame, built)), built.dialect), 'internal:control'])
+  return [...frames, ...meantChain(locatorSteps(built), built.dialect)]
 }
 
 // What Playwright's parser read: each part by its engine, and a nested locator's parts in brackets after it. Playwright
