@@ -89,6 +89,19 @@ export function isBetweenDocuments(error: unknown): boolean {
   return betweenDocumentsWords.test(message.split('\n')[0] ?? '')
 }
 
+// What each engine says when an element handle's element left with its document: Chrome cannot find the element's
+// context, Firefox the object, and WebKit cannot adopt the element into the document the page holds now.
+const elementGoneWords = /Cannot find context with specified id|Cannot find object with id|Unable to adopt element handle from a different document|Execution context was destroyed|Frame was detached/
+
+/**
+ * Whether a call on an element handle failed because the element left with its document, on any engine.
+ *
+ * @example isElementGone(new Error('elementHandle.$: Unable to adopt element handle from a different document')) // true
+ */
+export function isElementGone(error: unknown): boolean {
+  return elementGoneWords.test(error instanceof Error ? error.message : String(error))
+}
+
 /** Whether a Playwright call stopped because its signal fired. */
 export function isAborted(error: unknown): boolean {
   return error instanceof Error && error.name === 'AbortError'

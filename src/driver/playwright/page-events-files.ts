@@ -12,6 +12,7 @@ import { LaunchError } from '../contract.ts'
 import { oneFileOnly, pickerBefore, pickerDuring } from '../file-chooser.ts'
 import { errorMessage } from '../../protocol/failures.ts'
 import { parse, s } from '../../protocol/schema.ts'
+import { isElementGone } from './errors.ts'
 import { checkSelector, ownPart } from './joined-selector.ts'
 import { loadPlaywright } from './library.ts'
 
@@ -211,8 +212,13 @@ export class PageFileChoosers {
     if (chooser === undefined) return { ok: false, failure: { class: 'usage', message: `Could not ${described}: it is not a picker this page caught, so Retest gave it nothing.`, details: { inputSent: false } } }
     if (command.paths.length > 1 && !chooser.isMultiple()) return { ok: false, failure: oneFileOnly(described, command.paths.length) }
     const input = chooser.element()
-    const listened = parse(listenedSchema, await askInput(input, 'listen', call))
-    if (!listened.ok || !listened.value.value.connected || !listened.value.value.input) {
+    // An input whose document the page left answers no question at all: it is as gone as one the page removed.
+    const asked = await askInput(input, 'listen', call).then((answer) => ({ answer }), (error: unknown) => {
+      if (isElementGone(error)) return undefined
+      throw error
+    })
+    const listened = asked === undefined ? undefined : parse(listenedSchema, asked.answer)
+    if (listened === undefined || !listened.ok || !listened.value.value.connected || !listened.value.value.input) {
       const message = `Could not ${described}: the input it opened for is gone from the page, so Retest gave it nothing.`
       return { ok: false, failure: { class: 'not_actionable', message, details: { inputSent: false } } }
     }

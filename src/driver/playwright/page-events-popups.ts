@@ -1,10 +1,10 @@
-import type { PageNavigation, WebSession } from '../contract.ts'
+import type { PageNavigation, WebEngine, WebSession } from '../contract.ts'
 import type { UnwaitedDialog } from '../dialogs.ts'
 import type { OpenedPopup, PopupArming, PopupEnd, PopupWait, PopupWaitOptions } from '../popups.ts'
 import type { CommandResult } from '../../protocol/commands.ts'
 import type { Failure } from '../../protocol/failures.ts'
 import type { Call } from './call.ts'
-import type { Page } from './library.ts'
+import type { Dialog, Page } from './library.ts'
 import type { PageDialogs } from './page-events-dialogs.ts'
 import type { UnaskedWindows, WindowAllowance } from './page-events-windows.ts'
 import type { RawState } from './raw.ts'
@@ -203,8 +203,13 @@ async function titleOf(popup: Page, shown: string): Promise<string | undefined> 
   }
 }
 
-/** What closing a page needs: the page, its dialogs, and the command's time and input. */
-export type Closing = { readonly page: Page; readonly dialogs: PageDialogs; readonly call: Call }
+/** What closing a page needs: the page, its engine, its dialogs, and the command's time and input. */
+export type Closing = { readonly page: Page; readonly engine: WebEngine; readonly dialogs: PageDialogs; readonly call: Call }
+
+// Playwright's WebKit runs a page's beforeunload handlers when asked to close with them, and then leaves open a page whose
+// handlers asked nothing, popup or not (playwright-core 1.65.1, measured on Linux). How long a close waits there for a
+// beforeunload dialog before it takes the page as asking nothing and closes it without its handlers, which have run.
+const unaskedCloseMs = 2000
 
 /**
  * `close`: closes a page as a person closing it would, its `beforeunload` handlers first,
@@ -212,11 +217,19 @@ export type Closing = { readonly page: Page; readonly dialogs: PageDialogs; read
  * page open, and the close fails at once, saying so. A page still open once the command's time is up fails as a timeout,
  * with its input sent.
  */
-export async function closePage({ page, dialogs, call }: Closing): Promise<CommandResult> {
+export async function closePage({ page, engine, dialogs, call }: Closing): Promise<CommandResult> {
   if (page.isClosed()) return { ok: false, failure: { class: 'not_actionable', message: 'Retest could not close the page: it was closed already.', details: { inputSent: false } } }
   const { promise, resolve } = Promise.withResolvers<CommandResult>()
   const closed = (): void => resolve({ ok: true, kind: 'close' })
   page.once('close', closed)
+  let asked = false
+  const heard = (dialog: Dialog): void => {
+    if (dialog.type() === 'beforeunload') asked = true
+  }
+  page.on('dialog', heard)
+  const unasked = engine !== 'webkit' ? undefined : setTimeout(() => {
+    if (!asked && !page.isClosed()) page.close().catch(() => undefined)
+  }, unaskedCloseMs)
   const stopDialog = dialogs.onClosed(({ type, accepted }) => {
     if (type === 'beforeunload' && !accepted) resolve({ ok: false, failure: keptByBeforeunload('close the page', true) })
   })
@@ -231,8 +244,10 @@ export async function closePage({ page, dialogs, call }: Closing): Promise<Comma
     return await promise
   } finally {
     page.off('close', closed)
+    page.off('dialog', heard)
     stopDialog()
     clearTimeout(timer)
+    clearTimeout(unasked)
   }
 }
 

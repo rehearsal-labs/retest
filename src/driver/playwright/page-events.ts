@@ -272,7 +272,7 @@ export class PageEvents {
 
   /** `close`: closes the page, its `beforeunload` handlers first. */
   closePage(call: Call): Promise<CommandResult> {
-    return closePage({ page: this.#session.page, dialogs: this.#dialogs, call })
+    return closePage({ page: this.#session.page, engine: this.#session.engine, dialogs: this.#dialogs, call })
   }
 
   /**
