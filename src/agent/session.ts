@@ -28,6 +28,7 @@ import { errorMessage, failure, failureSchema } from '../protocol/failures.ts'
 import { parseKey } from '../protocol/keys.ts'
 import { describeLocator, locatorProblem, locatorTexts } from '../protocol/locator.ts'
 import { selectCommandProblem } from '../protocol/option-choices.ts'
+import { ruleRefusal } from '../protocol/rules.ts'
 import { isPlainObject, parse } from '../protocol/schema.ts'
 import { scrollProblem } from '../protocol/scroll-delta.ts'
 import { maxTimeout } from '../protocol/timeouts.ts'
@@ -709,7 +710,8 @@ export class AgentSession {
     const allowed = this.#secrets
     if (allowed !== undefined && !allowed.has(value.secret)) {
       const named = allowed.size === 0 ? 'no secret' : `only ${[...allowed].map((name) => JSON.stringify(name)).join(', ')}`
-      return { ok: false, failure: { ...failure('usage', `Session ${this.sessionId} may type ${named}, so Retest did not type secret(${JSON.stringify(value.secret)}) and read nothing.`), details: { refused: 'secret-not-allowed' } } }
+      const happened = `Session ${this.sessionId} may type ${named}, so Retest did not type secret(${JSON.stringify(value.secret)}) and read nothing.`
+      return { ok: false, failure: ruleRefusal('R1', { class: 'usage', happened, todo: 'Type a secret this session may type, or open a session that may type this one.', details: { refused: 'secret-not-allowed' } }) }
     }
     const appOrigins = this.#baseUrl === undefined ? [] : [originOf(this.#baseUrl)].filter((origin): origin is string => origin !== undefined)
     const resolved = await secrets.resolve({ kind: 'fill', locator, value: { secret: value.secret } }, { pageUrl: this.#page.url, appOrigins, timeoutMs: deadline.commandTimeoutMs, signal })
@@ -788,7 +790,7 @@ export class AgentSession {
   #secretLocatorProblem(locators: readonly LocatorRecipe[]): Failure | undefined {
     const held = locators.flatMap(locatorTexts).find((matched) => this.#host.redactor.holdsValue(matched.text, matched.exact))
     if (held === undefined) return undefined
-    return failure('usage', `Retest did not send this to the page: the locator's ${held.named} holds the value of a secret. Find the element by its test id, or by text that holds no secret.`)
+    return ruleRefusal('R1', { class: 'usage', happened: `Retest did not send this to the page: the locator's ${held.named} holds the value of a secret.`, todo: 'Find the element by its test id, or by text that holds no secret.' })
   }
 
   #redactedPage(page: PageFacts): PageFacts {

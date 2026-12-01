@@ -7,6 +7,7 @@ import type { Schema } from '../protocol/schema.ts'
 import type { EventOfType, TestEvent } from './run-record.ts'
 import { readArtifact } from '../diagnostics/artifact.ts'
 import { evaluationWarnings } from '../evaluation/report.ts'
+import { isRuleId, ruleInMessage, ruleTitle } from '../protocol/rules.ts'
 import { testWarning } from '../protocol/warnings.ts'
 import { s } from '../protocol/schema.ts'
 import { printable, quoteRecorded, titleWithin } from './format.ts'
@@ -214,7 +215,7 @@ export function traceLines(trace: ShortTrace, screen: TraceScreen): string[] {
     ...stepLines(trace),
     ...consoleLines(trace.console),
     ...networkLines(trace.network),
-    labelled('rule', trace.rule ?? 'none'),
+    labelled('rule', trace.rule === null ? 'none' : isRuleId(trace.rule) ? ruleTitle(trace.rule) : trace.rule),
     ...warningLines(trace.warnings),
     ...(trace.otherTests === 0 ? [] : [labelled('others', `${trace.otherTests} more ${trace.otherTests === 1 ? 'test' : 'tests'} did not pass`)]),
     ...screenLines(screen),
@@ -495,7 +496,10 @@ function failedStepOf(steps: readonly ListedStep[], tops: ReadonlyMap<string, st
 
 function failureOf(call: FailedCall | undefined, failure: Failure | undefined): TraceFailure {
   const shown = call?.failure ?? failure
-  const problem = shown === undefined ? undefined : `${shown.class}: ${printable(shown.message.split('\n')[0] ?? '')}`
+  // A refusal in a rule's form names its rule on its first line, which the trace's rule line says already: what
+  // happened is its second.
+  const said = shown === undefined ? undefined : shown.message.split('\n')[ruleInMessage(shown.message) === undefined ? 0 : 1]
+  const problem = shown === undefined ? undefined : `${shown.class}: ${printable(said ?? '')}`
   if (call === undefined) return problem === undefined ? {} : { problem }
   const label = callLabel(call)
   if (call.type === 'assertion.failed' && call.expected !== null && call.actual !== null) return { call: label, expected: expectedShown(call.expected, call.comparison), saw: quoteRecorded(call.actual) }
