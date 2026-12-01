@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { Call } from '../../src/driver/playwright/call.ts'
 import { guardRecordOf, inputGuardFactsOf, judge, keepGuardRecord, needsStrays, pressTaken, takenAroundFrame } from '../../src/driver/playwright/guard.ts'
-import { guardFinderSource, guardInitSource } from '../../src/driver/playwright/guard-source.ts'
+import { guardFinderSource, guardInitSource, guardStraysPassSource } from '../../src/driver/playwright/guard-source.ts'
 
 // How the guard's answers become an action's outcome, without a browser. The guard itself, in the page, is proved on
 // every engine by tests/integration/driver-playwright-guard.test.ts.
@@ -194,7 +194,17 @@ describe('the page sources', () => {
 
   test('parse as scripts', () => {
     assert.doesNotThrow(() => new Function(guardInitSource(names)))
+    assert.doesNotThrow(() => new Function(guardInitSource(names, true)))
+    assert.doesNotThrow(() => new Function(guardStraysPassSource(names)))
     assert.doesNotThrow(() => new Function(`return ${guardFinderSource(names)}`))
+  })
+
+  test('make a guard that lets typing nothing armed go on only when it was made shareable and is told so (lane D9)', () => {
+    assert.match(guardInitSource(names), /createGuard\(P, "retest-report-name", false\)/)
+    assert.match(guardInitSource(names, true), /createGuard\(P, "retest-report-name", true\)/)
+    const passing = guardStraysPassSource(names)
+    assert.ok(passing.includes('"retest-request-name"') && passing.includes('{"op":"strays-pass"}'), 'it sends the guard its command by the bridge')
+    for (const forbidden of ['window.__', 'globalThis.', '.data', '.key ']) assert.ok(!passing.includes(forbidden), `the script holds ${forbidden}`)
   })
 
   test('carry the event names, which is all a page would need to reach the guard', () => {

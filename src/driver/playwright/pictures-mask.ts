@@ -115,26 +115,28 @@ export type MaskBoxes = { readonly ok: true; readonly boxes: readonly LayoutBox[
 export type MaskedPicture = { readonly ok: true; readonly png: Uint8Array; readonly boxes: readonly LayoutBox[] } | { readonly ok: false; readonly failure: Failure }
 
 /**
- * Takes a picture with `take` and reads the boxes of its masks on the page it shows. With `still`, the page's animations
- * are stopped first, as Playwright's `animations: 'disabled'` stops them, the boxes read, the picture taken, and the
- * endless ones played again, whatever the picture did; Playwright's own pass then finds nothing left to stop. Without
- * masks, the picture alone.
+ * Runs `work` with the page's animations stopped, when `still`: stopped first as Playwright's `animations: 'disabled'`
+ * stops them, finite ones finished and endless ones cancelled, then `work`, then the endless ones played again, whatever
+ * `work` did. What `work` measures and the picture it takes then show one page: an element's clip and its masks' boxes
+ * read before Playwright's own pass, which finds nothing left to stop (review finding 4).
  */
-export async function maskedPicture(session: PageSession, options: { readonly masks: readonly LocatorRecipe[] | undefined; readonly still: boolean }, call: Call, take: () => Promise<Uint8Array>): Promise<MaskedPicture> {
-  if (options.masks === undefined || options.masks.length === 0) return { ok: true, png: await take(), boxes: [] }
-  if (!options.still) {
-    const boxes = await maskBoxes(session, options.masks, call)
-    return boxes.ok ? { ok: true, png: await take(), boxes: boxes.boxes } : boxes
-  }
+export async function stilled<T>(session: PageSession, still: boolean, call: Call, work: () => Promise<T>): Promise<T> {
+  if (!still) return work()
   await call.within(registerMaskFinder())
   const id = randomUUID()
   await call.within(session.page.locator(maskSelector({ id, op: 'freeze' })).textContent({ timeout: call.deadline.commandTimeoutMs }))
   try {
-    const boxes = await maskBoxes(session, options.masks, call)
-    return boxes.ok ? { ok: true, png: await take(), boxes: boxes.boxes } : boxes
+    return await work()
   } finally {
     await session.page.locator(maskSelector({ id, op: 'thaw' })).textContent({ timeout: 1000 }).catch(() => undefined)
   }
+}
+
+/** Reads the boxes of a picture's masks, then takes the picture with `take`; without masks, the picture alone. */
+export async function maskedPicture(session: PageSession, masks: readonly LocatorRecipe[] | undefined, call: Call, take: () => Promise<Uint8Array>): Promise<MaskedPicture> {
+  if (masks === undefined || masks.length === 0) return { ok: true, png: await take(), boxes: [] }
+  const boxes = await maskBoxes(session, masks, call)
+  return boxes.ok ? { ok: true, png: await take(), boxes: boxes.boxes } : boxes
 }
 
 function maskSelector(request: Record<string, unknown>): string {

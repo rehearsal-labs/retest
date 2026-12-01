@@ -5,7 +5,7 @@ import type { Writer } from './style.ts'
 import { diagnosticsLocation, diagnosticsTotals } from '../diagnostics/report.ts'
 import { formatLine } from '../protocol/location.ts'
 import { describeLocator } from '../protocol/locator.ts'
-import { describeRawAccess, rawAccessTitle } from '../protocol/raw-access.ts'
+import { countRawPassed, describeRawAccess, passedWithRawAccess, rawAccessTitle, rawPassedSentence, rawPassWords } from '../protocol/raw-access.ts'
 import { countRuleWarned, countWarned, proofNote, warningLines as testWarningLines } from '../protocol/warnings.ts'
 import { describeActionCall, unguardedNote, type ActionEvent } from './actions.ts'
 import { formatInspectCommand } from './commands.ts'
@@ -79,7 +79,7 @@ function renderAgentReport(result: RunResult, record: RunRecord, runFolder: stri
   const cards = failureCards(result, { record, runFolder, targets })
   const narrowed = result.narrowed === undefined ? [] : [`warning: ${describeNarrowed(result.narrowed)}`]
   const baselines = result.baselinesWritten === undefined ? [] : [`baselines: ${describeBaselinesWritten(result.baselinesWritten)}`]
-  const lines = [firstLine(result, targets), ...warnedLine(result), ...narrowed, ...notEnforcedLines(result), ...baselines, ...runFailureLines(result), ...diagnosticsLines(result, runFolder), ...evidenceLines(result)]
+  const lines = [firstLine(result, targets), ...warnedLine(result), ...rawPassedLine(result), ...narrowed, ...notEnforcedLines(result), ...baselines, ...runFailureLines(result), ...diagnosticsLines(result, runFolder), ...evidenceLines(result)]
   for (const card of cards) lines.push(...cardLines(card))
   for (const test of result.files.flatMap((file) => file.tests)) if (test.status === 'passed') lines.push(...warningLines(test))
   for (const test of result.files.flatMap((file) => file.tests)) lines.push(...rawAccessLines(test))
@@ -110,8 +110,8 @@ function evidenceLines(result: RunResult): string[] {
 function firstLine(result: RunResult, targets: RunTargets): string {
   const total = totalTests(result.counts)
   const across = acrossTargets(targetSummaries(result, targets).length)
-  const warned = countWarned(result.files.flatMap((file) => file.tests))
-  const counted = total === 0 ? 'no tests ran' : `${countParts(result.counts, warned).join(', ')} (${total})${across}`
+  const tests = result.files.flatMap((file) => file.tests)
+  const counted = total === 0 ? 'no tests ran' : `${countParts(result.counts, { warned: countWarned(tests), raw: countRawPassed(tests) }).join(', ')} (${total})${across}`
   const notes = runNotes(result).map((note) => `, ${note}`)
   return `retest: ${counted} in ${formatDuration(result.durationMs)}, exit ${result.exitCode}${notes.join('')}`
 }
@@ -185,6 +185,13 @@ function warnedLine(result: RunResult): string[] {
   return [`warning: ${warned === 1 ? '1 test passed with a warning.' : `${warned} tests passed with a warning.`}${note === undefined ? '' : ` ${note}`}`]
 }
 
+// Lane D9 (D151): how many tests passed with raw access and no warning, said once near the top beside the warned ones.
+// It is no rule's warning, and says nothing of proof.
+function rawPassedLine(result: RunResult): string[] {
+  const raw = countRawPassed(result.files.flatMap((file) => file.tests))
+  return raw === 0 ? [] : [`raw: ${rawPassedSentence(raw)}`]
+}
+
 // A passing test's warnings, in one place under the test: its rule's warning, line by line, then its advisory AI checks
 // that did not pass.
 function warningLines(test: TestResult): string[] {
@@ -198,7 +205,6 @@ function notRunLines(test: TestResult, reason: Failure | undefined, targets: Run
   return reason === undefined ? [heading] : [heading, ...indent(failureText(reason))]
 }
 
-// Lane D9: every test that used raw Playwright access, whatever its status, and what it lost.
 // Review finding 11: each action of the test's last attempt that went unguarded, whatever the test's status (D28), so an
 // agent never reads a pass whose input R7's guard on input did not hold as a plain one.
 function unguardedLines(test: TestResult, unguarded: readonly ActionEvent[]): string[] {
@@ -207,9 +213,12 @@ function unguardedLines(test: TestResult, unguarded: readonly ActionEvent[]): st
   return [`unguarded ${formatLine(test.location)} ${titleWithin(test.name, test.describePath)}`, ...actions.map((action) => `  ${describeActionCall(action)} ${unguardedNote}${action.location === undefined ? '' : `  ${formatLine(action.location)}`}`)]
 }
 
+// Lane D9: every test that used raw Playwright access, whatever its status, and what it lost. One that passed with no
+// warning says it passed with raw access.
 function rawAccessLines(test: TestResult): string[] {
   if (test.rawAccess === undefined) return []
-  return [`raw ${formatLine(test.location)} ${titleWithin(test.name, test.describePath)}`, `  ${rawAccessTitle}: ${describeRawAccess(test.rawAccess)}`]
+  const title = passedWithRawAccess(test) ? rawPassWords : rawAccessTitle
+  return [`raw ${formatLine(test.location)} ${titleWithin(test.name, test.describePath)}`, `  ${title}: ${describeRawAccess(test.rawAccess)}`]
 }
 
 // A failure as `class message`, one line per line of its message.

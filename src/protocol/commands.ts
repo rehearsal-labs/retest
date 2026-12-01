@@ -71,8 +71,9 @@ export type PageCommand =
   | { kind: 'press'; locator?: LocatorRecipe; key: string; delay?: number; stroke?: KeyStroke; typed?: TypedAs }
   /** Options chosen with keys; `method: 'selectOption'` for Playwright's forms, whose answer names the values chosen (C-020). */
   | { kind: 'select'; locator: LocatorRecipe; choices: OptionChoiceRecord[]; multiple?: true; method?: 'selectOption' }
-  | ({ kind: 'check'; locator: LocatorRecipe } & Pick<PointerOptions, 'position'>)
-  | ({ kind: 'uncheck'; locator: LocatorRecipe } & Pick<PointerOptions, 'position'>)
+  /** A tick or an untick; `method: 'setChecked'` says the test wrote `setChecked(true)` or `setChecked(false)` (C-018). */
+  | ({ kind: 'check'; locator: LocatorRecipe; method?: 'setChecked' } & Pick<PointerOptions, 'position'>)
+  | ({ kind: 'uncheck'; locator: LocatorRecipe; method?: 'setChecked' } & Pick<PointerOptions, 'position'>)
   | { kind: 'scroll'; locator?: LocatorRecipe; x: number; y: number }
   /**
    * Gives a file input the files, as `inputFilesProblem` checks them, in place of those it held; none clears it.
@@ -269,8 +270,8 @@ export const pageCommandSchema: Schema<PageCommand> = s.discriminatedUnion('kind
     multiple: s.optional(s.literal(true)),
     method: s.optional(s.literal('selectOption')),
   }),
-  s.object({ kind: s.literal('check'), locator: locatorRecipeSchema, position: s.optional(elementPointSchema) }),
-  s.object({ kind: s.literal('uncheck'), locator: locatorRecipeSchema, position: s.optional(elementPointSchema) }),
+  s.object({ kind: s.literal('check'), locator: locatorRecipeSchema, position: s.optional(elementPointSchema), method: s.optional(s.literal('setChecked')) }),
+  s.object({ kind: s.literal('uncheck'), locator: locatorRecipeSchema, position: s.optional(elementPointSchema), method: s.optional(s.literal('setChecked')) }),
   s.object({ kind: s.literal('scroll'), locator: s.optional(locatorRecipeSchema), x: s.number(), y: s.number() }),
   s.object({ kind: s.literal('setInputFiles'), locator: locatorRecipeSchema, files: s.array(inputFileRecordSchema), list: s.optional(s.literal(true)) }),
   s.object({ kind: s.literal('setChooserFiles'), chooser: s.string(), files: s.array(inputFileRecordSchema), list: s.optional(s.literal(true)) }),
@@ -431,10 +432,14 @@ export function describeCommand(command: PageCommand): string {
       const shown = method === 'dblclick' ? options : clickCount === undefined ? options : { ...options, clickCount }
       return `${describeLocator(command.locator)}.${method ?? 'click'}(${describePointerOptions(shown)})`
     }
+    case 'check':
+    case 'uncheck': {
+      if (command.method !== 'setChecked') return `${describeLocator(command.locator)}.${command.kind}(${describePointerOptions(command)})`
+      const options = describePointerOptions(command)
+      return `${describeLocator(command.locator)}.setChecked(${String(command.kind === 'check')}${options === '' ? '' : `, ${options}`})`
+    }
     case 'tap':
     case 'hover':
-    case 'check':
-    case 'uncheck':
       return `${describeLocator(command.locator)}.${command.kind}(${describePointerOptions(command)})`
     case 'press': {
       const key = stringLiteral(shorten(command.key)) + (command.delay === undefined ? '' : `, { delay: ${command.delay} }`)

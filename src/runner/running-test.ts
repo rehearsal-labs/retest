@@ -44,14 +44,14 @@ import { formatSessionId } from '../protocol/evidence.ts'
 import { errorMessage, failure, withAlso, withLocation } from '../protocol/failures.ts'
 import { inputFilesProblem } from '../protocol/files.ts'
 import { pickerRefusal, withPickerAdvice } from '../browser/file-chooser.ts'
-import { answerOf, driverFault } from '../driver/answers.ts'
+import { answerOf, driverFault, inputSaid } from '../driver/answers.ts'
 import { commandCapabilities, locatorFormUndeclared, notSupported, undeclared } from '../driver/capabilities.ts'
 import { pressProblem } from '../protocol/press-keys.ts'
 import { tapRefusal } from './touch-pointer.ts'
-import { pointerRecordOf } from '../protocol/pointer.ts'
+import { pointerOptionsOf, pointerRecordOf } from '../protocol/pointer.ts'
 import { codePlaceholderName, linkName } from '../protocol/inbox.ts'
 import { formatLine } from '../protocol/location.ts'
-import { rawNotDeclared, rawTestSecret } from '../protocol/raw-access.ts'
+import { rawNotDeclared, rawPopupRefusal, rawTestSecret } from '../protocol/raw-access.ts'
 import { isScriptedField } from '../protocol/real-input.ts'
 import { describeLocator, locatorProblem, locatorSteps, locatorTexts } from '../protocol/locator.ts'
 import { observedRecord } from '../protocol/observation-record.ts'
@@ -746,8 +746,15 @@ export class RunningTest {
   // test ends as Retest's own failure, never as the app's (src/driver/answers.ts). A look keeps its answer as it is.
   async #answered(command: PageCommand, page: OwnedPage, signal: AbortSignal, asking: Promise<CommandResult>, lookedFirst = false): Promise<CommandResult> {
     const result = await asking
-    if (isLook(command) || answerOf(command, result, { stopped: signal.aborted, lookedFirst }).answer !== 'fault') return result
-    return { ok: false, failure: driverFault(describeCommand(command), result, page.capabilities) }
+    if (isLook(command)) return result
+    const read = answerOf(command, result, { stopped: signal.aborted, lookedFirst })
+    if (read.answer === 'fault') return { ok: false, failure: driverFault(describeCommand(command), result, page.capabilities) }
+    // R4 (SURFACE part 5): a driver's own time that ran out once, as the driver says, its input was sent or may have been
+    // leaves the action's outcome unknown, which is never the app's failure. One that sent nothing fails the step as a
+    // timeout, and so does one that says nothing of its input, as Retest's own drivers answer, which stay as they were.
+    const said = result.ok ? undefined : inputSaid(result.failure)
+    if (read.answer === 'timeout' && !result.ok && (said === 'sent' || said === 'unknown')) return { ok: false, failure: { ...result.failure, class: 'outcome_unknown' } }
+    return result
   }
 
   // A screenshot look's picture stays in this process: the page takes it, it is kept until the look is served, and the
@@ -1347,13 +1354,16 @@ export class RunningTest {
     const { raw, process } = this.#options
     const refusal = this.#report === undefined ? this.#revocation : failure('usage', 'No test is running, so Retest shared no browser.')
     if (refusal !== undefined) return process.send({ type: 'raw-result', id: message.id, answer: { ok: false, failure: withLocation(refusal, message.location) } })
-    if (!this.#options.pages.has(message.app)) return this.#violation(`asked for the raw page of the app ${JSON.stringify(message.app)}, which this test does not use`)
+    const popup = this.#popupPages.has(message.app)
+    if (!this.#options.pages.has(message.app) && !popup) return this.#violation(`asked for the raw page of the app ${JSON.stringify(message.app)}, which this test does not use`)
     const answer = (given: RawAnswer): void => {
       const located: RawAnswer = given.ok ? given : { ok: false, failure: withLocation(given.failure, message.location) }
       if (!located.ok && this.#revocation === undefined && this.#report === undefined) this.#observed.push(located.failure)
       if (this.#report === undefined && this.#revocation === undefined) process.send({ type: 'raw-result', id: message.id, answer: located })
     }
     if (raw === undefined) return answer({ ok: false, failure: rawNotDeclared() })
+    // Review of phases C and D, finding 13: a window the page opened is refused by name, never a protocol violation.
+    if (popup) return answer({ ok: false, failure: rawPopupRefusal() })
     // Lane D9: only a driver that declares raw access hands a test its own object; any other refuses with the one error.
     const page = this.#options.pages.get(message.app)
     const undeclaredRaw = page === undefined ? undefined : undeclared(page.capabilities, ['raw'])
@@ -1614,7 +1624,7 @@ function actionDetails(command: PageCommand, result: CommandResult, touch: boole
       return { choices: command.choices, ...(command.multiple === true ? listed : {}), ...changedOf(result), ...(command.method === undefined ? {} : { method: command.method }) }
     case 'check':
     case 'uncheck':
-      return { ...changedOf(result), ...(result.ok && 'via' in result && result.via !== undefined ? { via: result.via } : {}), ...(touch ? tapped : {}), ...pointerDetails(command) }
+      return { ...changedOf(result), ...(result.ok && 'via' in result && result.via !== undefined ? { via: result.via } : {}), ...(touch ? tapped : {}), ...pointerDetails(pointerOptionsOf(command)), ...(command.method === undefined ? {} : { method: command.method }) }
     case 'click':
     case 'tap':
     case 'hover':

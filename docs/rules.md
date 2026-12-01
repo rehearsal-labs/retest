@@ -122,9 +122,22 @@ What R1 cannot do:
 - A real page that runs a script a made-up response served is not refused.
 - A page whose opener has closed looks like a page of its own, though the browser may still let the two reach each
   other by name. Retest refuses on the side it can see.
-- Edge draws its own button in a password field that shows what was typed, on a click or on Alt+F8, without changing
-  the field's type. Retest counts a password field on Edge's channels as one that shows its text, and keeps no picture
-  of it while it holds the secret.
+- Once a secret is typed into a page, no route serves a made-up page of that site to it, or to a page linked to it,
+  until the test ends. This holds even after the page has opened another document. So a test that signs in with a
+  secret and then makes up a page of the same site fails under R1. Make up that page in a test that types no secret on
+  its site.
+- In a test with any route, Retest cannot tell where two kinds of page came from: a page a service worker answered,
+  since a route may have filled the worker's cache, and a `blob:` or `data:` page a script made, since the browser does
+  not say which page made it. It counts both as made up. So an app that builds its frames from `blob:` addresses gets
+  its secret refused in a test with a route. Give the target `serviceWorkers: 'block'`, or type the secret in a test
+  with no route.
+- Retest has no list of the public parts of domain names, such as `co.uk`. It counts two hosts as one site when they
+  share their last two labels, so `a.example.co.uk` and `b.other.co.uk` count as one. This can refuse a secret that no
+  page could have read. It never lets one through that a page could read.
+- Edge draws its own button in a password field that shows what was typed, on a click or on Alt+F8. The field's type
+  stays `password`, so Retest cannot see the change. On Edge's channels Retest counts a password field as one that
+  shows its text. It keeps no picture of the field while the secret is in it, so recordings and screenshots there have
+  gaps. In Chromium, Firefox and WebKit a password field's pictures are kept.
 - A run killed outright can leave a browser's profile behind for a moment. The next launch removes Retest's own
   folders. Chrome also leaves a file of its own in the temporary folder, which nothing removes.
 
@@ -266,7 +279,7 @@ To do: name the whole text, or pass a `RegExp` to match a part.
 A test that asks for Playwright's own page with `{ raw: true }` gives up part of the rules. Its result carries
 `rawAccess`, with what it loses: `{ "loses": ["R7", "R8", "calls", "secrets"] }`.
 
-- R7: the guard on input lets the test's own typing through Playwright.
+- R7: from the moment the test calls `page.raw()`, the guard on input lets the test's own typing through Playwright.
 - R8: the dialogs, windows and file pickers the test takes itself are not held to R8.
 - `calls`: Retest records what the page did, not each call the test made through Playwright.
 - `secrets`: no secret is typed. `secret()`, an inbox message's code and its link fail with R1.
