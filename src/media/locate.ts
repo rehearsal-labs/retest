@@ -6,7 +6,7 @@ import { lstat, realpath } from 'node:fs/promises'
 import { sep } from 'node:path'
 import { Deadline } from '../protocol/deadline.ts'
 import { inspectMedia } from '../cli/install/media-record.ts'
-import { mediaTarget } from '../cli/install/media-pins.ts'
+import { mediaMachines, mediaTarget } from '../cli/install/media-pins.ts'
 import { findMediaTool, probeMediaBinary } from '../cli/install/media-tools.ts'
 import { checkFileIdentity, describeRefusal, openRegularFile } from '../shared/regular-file.ts'
 
@@ -62,7 +62,7 @@ async function discoverLocation(options: MediaLocationOptions, deadline: Deadlin
   if (interrupted()) return stopped()
   const env = options.env ?? process.env
   const target = mediaTarget()
-  if (target === undefined) return { ok: false, message: `Retest builds retest-media for macOS arm64, Linux x64 and Windows x64, and this machine is ${process.platform} ${process.arch}, so there is none to find.` }
+  if (target === undefined) return { ok: false, message: `${mediaMachines} This machine is ${process.platform} ${process.arch}, so there is none to find.` }
   const given = options.executable ?? env['RETEST_MEDIA_BINARY']
   let executable: string
   let source: 'setting' | 'environment' | 'cache'

@@ -1,13 +1,13 @@
 import { buildPlatform } from '../../src/cli/install/builds.ts'
 import { mediaTarget } from '../../src/cli/install/media-pins.ts'
 
-// Retest pins its browser builds for macOS arm64, Linux x64 and Windows x64, and its media binary where it has a
+// Retest pins its builds for macOS arm64, Linux x64 and Windows x64, and its media binary where it has a
 // pinned target. On any other machine, such as the Linux arm64 one CI also runs, the product refuses both by name
 // before it reads a cache or starts anything, so a case that needs a pin is skipped by name there: its behaviour does
 // not exist on that machine.
 
 /**
- * The skip for a case that reads this machine's browser pins, or false where Retest pins builds.
+ * The skip for a case that reads this machine's pins, or false where Retest pins builds.
  *
  * @example test('lists the pins', { skip: unpinnedBuilds }, () => {})
  */

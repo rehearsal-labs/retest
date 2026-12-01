@@ -841,12 +841,6 @@ impl Server {
                 .replies
                 .send(&Reply::Leftovers(reply("invalid", Some(message))));
         }
-        #[cfg(windows)]
-        if let Some(message) = windows_name_problem(output) {
-            return self
-                .replies
-                .send(&Reply::Leftovers(reply("invalid", Some(message))));
-        }
         if let Some(user) = self.output_user(output) {
             return self.replies.send(&Reply::Leftovers(reply(
                 "in_use",
@@ -1242,42 +1236,10 @@ fn check_output(output: &str) -> Result<PathBuf, String> {
             output.chars().take(200).collect::<String>()
         ));
     }
-    #[cfg(windows)]
-    if let Some(message) = windows_name_problem(path) {
-        return Err(message);
-    }
     match path.parent() {
         Some(folder) if folder.is_dir() => Ok(path.to_path_buf()),
         _ => Err(format!("the output's folder does not exist: {output}")),
     }
-}
-
-// Why Windows would not take the output's file name as a file of its own: a character it refuses, among them `:`, which
-// names a stream inside another file, or a device name such as `con` or `nul`, with any extension.
-#[cfg(windows)]
-fn windows_name_problem(output: &Path) -> Option<String> {
-    let name = output.file_name()?.to_string_lossy();
-    if name
-        .chars()
-        .any(|character| character < ' ' || "<>:\"|?*".contains(character))
-    {
-        return Some(format!(
-            "the output's file name {name} holds a character Windows refuses in a file name"
-        ));
-    }
-    let stem = name
-        .split('.')
-        .next()
-        .unwrap_or_default()
-        .trim_end_matches(' ');
-    let upper = stem.to_ascii_uppercase();
-    let numbered = |prefix: &str| {
-        upper.strip_prefix(prefix).is_some_and(|number| {
-            number.chars().count() == 1 && "0123456789\u{b9}\u{b2}\u{b3}".contains(number)
-        })
-    };
-    (["CON", "PRN", "AUX", "NUL"].contains(&upper.as_str()) || numbered("COM") || numbered("LPT"))
-        .then(|| format!("the output's file name {name} is a device name on Windows"))
 }
 
 // The encoder's answer to what it can do, asked once in the background as the process starts. Nothing waits for it
@@ -1594,35 +1556,6 @@ mod tests {
             } else {
                 "release"
             }
-        );
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn output_names_windows_refuses_are_refused_by_name() {
-        let folder = std::env::temp_dir();
-        for name in [
-            "con",
-            "NUL",
-            "com1",
-            "Lpt9",
-            "aux.recording",
-            "prn ",
-            "recording:stream",
-            "a?b",
-            "a|b",
-        ] {
-            let refused = check_output(&folder.join(name).to_string_lossy()).expect_err(name);
-            assert!(refused.contains("Windows"), "{refused}");
-        }
-        for name in ["recording-1", "console", "com10", "nullable", "lpt"] {
-            let output = folder.join(name);
-            assert!(check_output(&output.to_string_lossy()).is_ok(), "{name}");
-        }
-        let folder_named = format!("{}\\", folder.join("recording").display());
-        assert!(
-            check_output(&folder_named).is_err(),
-            "a trailing backslash names a folder"
         );
     }
 }

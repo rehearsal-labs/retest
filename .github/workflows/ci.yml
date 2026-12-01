@@ -85,8 +85,8 @@ jobs:
           RETEST_CI_PLATFORM: ${{ inputs.platform }}
           RETEST_CI_TEST_FILES: ${{ inputs.files }}
         run: node scripts/ci/write-test-plan.ts
-      # A crate is built where a user builds it: the supervisor on Windows x64, the media process on Linux x64, macOS
-      # arm64 and Windows x64. Linux arm64 has neither. A focused unit or integration run builds none.
+      # A crate is built where a user builds it: the supervisor on Windows x64, the media process on Linux x64 and macOS
+      # arm64, where phone and Mac apps run. Linux arm64 has neither. A focused unit or integration run builds none.
       - name: Choose the platforms whose Rust builds are checked
         id: rust
         env:
@@ -148,7 +148,7 @@ jobs:
       - name: Install the crates with Rust ${{ env.RETEST_CI_RUST }} and with the current stable
         shell: bash
         env:
-          RETEST_CI_CRATES: ${{ matrix.platform == 'windows-x64' && 'supervisor media' || 'media' }}
+          RETEST_CI_CRATES: ${{ matrix.platform == 'windows-x64' && 'supervisor' || 'media' }}
         run: |
           set -euo pipefail
           case "$RUNNER_OS" in

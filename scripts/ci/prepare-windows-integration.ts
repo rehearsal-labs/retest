@@ -8,8 +8,6 @@ import { archivePath } from '../../src/cli/install/install-archive.ts'
 import { systemUnpackTools } from '../../src/cli/install/unpack.ts'
 import { archiveMatchesPin } from './macos-pins.ts'
 import { windowsArchiveEngines, windowsArchivePin } from './windows-pins.ts'
-import { mediaExecutableName, mediaTarget } from '../../src/cli/install/media-pins.ts'
-import { mediaFolder } from '../../src/cli/install/media-record.ts'
 import { findMediaTool } from '../../src/cli/install/media-tools.ts'
 
 // The Windows twin of prepare-macos-integration.ts. The installer deletes successful downloads, while install.test.ts
@@ -39,15 +37,10 @@ async function prepare(folder: string, environmentFile: string, cache: string | 
     RETEST_TEST_BROWSER_ARCHIVES: folder,
     RETEST_TEST_BROWSER: chrome,
   }
-  // Recordings run on the pinned media process, built from the checked commit's source, and the runner's ffmpeg.
-  const target = mediaTarget()
-  const media = target === undefined ? undefined : mediaFolder(process.env, target)
-  if (target === undefined || media === undefined) throw new Error('No media build target for this machine.')
+  // Recordings use Playwright's own ffmpeg; the tests look at what they wrote with the runner's ffmpeg and ffprobe.
   const ffmpeg = await findMediaTool('ffmpeg', process.env)
   const ffprobe = await findMediaTool('ffprobe', process.env)
   if (ffmpeg === undefined || ffprobe === undefined) throw new Error('Install ffmpeg and ffprobe on PATH before this setup.')
-  environment['RETEST_TEST_MEDIA_BINARY'] = join(media, mediaExecutableName(target))
-  environment['RETEST_MEDIA_BINARY'] = join(media, mediaExecutableName(target))
   environment['RETEST_TEST_FFMPEG'] = ffmpeg
   environment['RETEST_TEST_FFPROBE'] = ffprobe
   for (const engine of windowsArchiveEngines) {

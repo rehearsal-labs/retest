@@ -11,9 +11,9 @@ runs:
       shell: bash
     - run: npm run build
       shell: bash
-    # The supervisor and the media process are built from the checked commit's pinned source with the oldest Rust the
-    # crates support; the image has rustup. ffmpeg and ffprobe come from Chocolatey, as Homebrew gives them on macOS.
-    - name: Install Rust and the recording tools
+    # The supervisor is built from the checked commit's pinned source with the oldest Rust its crate supports; the image
+    # has rustup. ffmpeg and ffprobe, which the tests look at recordings with, come from Chocolatey.
+    - name: Install Rust and the tools the tests read recordings with
       shell: bash
       env:
         RETEST_CI_RUST: '1.88.0'
@@ -27,7 +27,6 @@ runs:
         choco install ffmpeg -y --no-progress
         echo "C:\\ProgramData\\chocolatey\\bin" >> "$GITHUB_PATH"
         "$rust_tools/cargo" fetch --locked --manifest-path supervisor/Cargo.toml
-        "$rust_tools/cargo" fetch --locked --manifest-path media/Cargo.toml
     # The archive cache key comes from the product's own pins. It names every archive's address, size and SHA-256, so a
     # changed pin starts a new cache, and an archive is reused only when its size and SHA-256 match the pin. The archive
     # cache is saved as soon as it is made, so a shard whose tests fail still leaves it; setup-node saves npm's cache
@@ -52,11 +51,11 @@ runs:
         path: ${{ runner.temp }}/retest-archive-cache
         key: ${{ steps.archive-cache.outputs.cache-primary-key }}
     # The installer unpacks with Windows' own tar.exe; the tar a Git shell puts first on PATH is GNU tar.
-    - name: Install the supervisor, Playwright's browsers, the pinned Electron and media
+    - name: Install the supervisor, Playwright's browsers and the pinned Electron
       shell: bash
       env:
         CARGO_NET_OFFLINE: 'true'
-      run: node dist/cli/main.js install supervisor chromium firefox webkit electron media
+      run: node dist/cli/main.js install supervisor chromium firefox webkit electron
     - name: Name Playwright's Chromium and its headless shell to the tests
       shell: bash
       run: node scripts/ci/playwright-paths.ts
@@ -71,13 +70,9 @@ runs:
         cmd //c ver
         powershell -NoProfile -Command '& (Join-Path $env:SystemRoot System32\tar.exe) --version'
         node dist/cli/main.js install --list --verify
-        "$RETEST_TEST_MEDIA_BINARY" --version
         "$RETEST_TEST_FFMPEG" -version | head -1
         "$RETEST_TEST_FFPROBE" -version | head -1
         for variable in RETEST_TEST_BROWSER RETEST_TEST_SECOND_BROWSER RETEST_TEST_ELECTRON; do
           echo "$variable=${!variable}"
           RETEST_CI_BINARY="${!variable}" powershell -NoProfile -Command '(Get-Item -LiteralPath $env:RETEST_CI_BINARY).VersionInfo.ProductVersion'
         done
-    - name: Verify media reply delivery
-      shell: bash
-      run: cargo test --locked --offline --manifest-path media/Cargo.toml replies::tests

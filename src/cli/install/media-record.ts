@@ -14,7 +14,7 @@ import { errorMessage } from '../../protocol/failures.ts'
 import { Deadline } from '../../protocol/deadline.ts'
 import { isMissingFile } from '../../shared/error-code.ts'
 import { checkFileIdentity, readFileSha256, readRecordText } from '../../shared/regular-file.ts'
-import { maximumMediaBinaryBytes, maximumMediaSourceBytes, mediaExecutableName, mediaPrebuiltPins, mediaSourceDigest, mediaSourceFiles, mediaTarget, mediaVersion, minimumRust } from './media-pins.ts'
+import { maximumMediaBinaryBytes, maximumMediaSourceBytes, mediaExecutable, mediaPrebuiltPins, mediaSourceDigest, mediaSourceFiles, mediaTarget, mediaVersion, minimumRust } from './media-pins.ts'
 import { rustAtLeast } from './media-tools.ts'
 
 export type MediaRecord = {
@@ -71,7 +71,7 @@ export async function inspectMedia(env: MediaEnvironment, options: FileReadContr
   if (target === undefined) return undefined
   const folder = mediaFolder(env, target)
   if (folder === undefined) return undefined
-  const executable = mediaExecutableName(target)
+  const executable = mediaExecutable
   const base = { engine: 'media' as const, version: mediaVersion, protocol: MEDIA_PROTOCOL_VERSION, target, folder, executablePath: join(folder, executable) }
   const bad = (problem: string, state: 'damaged' | 'unverifiable' = 'damaged'): MediaInspection => ({ ...base, state, problems: [problem] })
   try {
