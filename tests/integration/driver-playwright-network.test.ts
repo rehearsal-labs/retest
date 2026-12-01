@@ -3,13 +3,18 @@ import type { WebEngine, WebRuntime, WebSession } from '../../src/browser/contra
 import type { DiagnosticSink, Observation } from '../../src/diagnostics/observations.ts'
 import type { Browser } from '../../src/driver/playwright/library.ts'
 import assert from 'node:assert/strict'
+import { once } from 'node:events'
+import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 import { launchPlaywright } from '../../src/driver/playwright/index.ts'
 import { loadPlaywright } from '../../src/driver/playwright/library.ts'
-import { PageDocuments, RouteTable } from '../../src/driver/playwright/network-routes.ts'
+import { documentsOf } from '../../src/driver/playwright/network-documents.ts'
+import { RouteTable } from '../../src/driver/playwright/network-routes.ts'
 import { abortReasons, type AbortReason } from '../../src/protocol/routes.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
+import { sendAction } from '../../src/runner/before-action.ts'
 import { assertOk, browserPath, closeMs, goto, observeUntil, scratchFolder, servePages, setupMs, within } from './browser-harness.ts'
 import { drivenByPlaywright } from './engines.ts'
 
@@ -221,23 +226,25 @@ for (const engine of engines) {
     const page = await context.newPage()
     const errors: unknown[] = []
     const onListenerError = (error: unknown): void => void errors.push(error)
-    const routes = new RouteTable({ interceptor: page, scope: 'page', baseUrl: site.url, onListenerError })
-    const documents = new PageDocuments(page, (request) => routes.markOf(request), onListenerError)
+    const documents = documentsOf(context, onListenerError)
+    documents.follow(page)
+    const routes = new RouteTable({ interceptor: page, scope: 'page', baseUrl: site.url, onListenerError, onAnswered: (request, mark) => (mark.status === undefined ? undefined : documents.served(request, mark.route)) })
     const bound = <T>(work: Promise<T>): Promise<T> => work
     await page.goto('/real')
-    assert.deepEqual(documents.madeUp(), [], 'a page with no route has no made-up document')
+    assert.deepEqual(documents.servedIn(page), [], 'a page with no route has no made-up document')
+    documents.routed()
     assert.deepEqual(await routes.add('**/made-up', { contentType: 'text/html', body: '<!doctype html><title>Made up</title><iframe srcdoc="<p>Written</p>"></iframe>' }, bound), { ok: true })
     assert.deepEqual(await routes.add('**/app.js', { contentType: 'text/javascript', body: 'document.title = "Ran"' }, bound), { ok: true })
     await page.goto('/made-up')
-    const madeUp = documents.madeUp().map(({ url, route, frame }) => ({ url, route, main: frame === page.mainFrame() }))
+    const madeUp = documents.servedIn(page).map(({ url, route, frame }) => ({ url, route, main: frame === page.mainFrame() }))
     assert.deepEqual(madeUp.find((document) => document.main), { url: `${site.url}/made-up`, route: "'**/made-up'", main: true })
     assert.deepEqual(madeUp.filter((document) => !document.main).map((document) => document.route), ["'**/made-up'"], 'the frame the made-up document wrote is made up too')
     await page.goto('/scripted')
     assert.equal(await page.title(), 'Ran', 'the made-up script ran')
-    assert.deepEqual(documents.madeUp(), [], 'a document from the server is not made up because one of its scripts was')
+    assert.deepEqual(documents.servedIn(page), [], 'a document from the server is not made up because one of its scripts was')
     assert.equal((await routes.remove('**/made-up', bound)).ok, true)
     await page.goto('/real')
-    assert.deepEqual(documents.madeUp(), [], 'a real document after a made-up one is not made up')
+    assert.deepEqual(documents.servedIn(page), [], 'a real document after a made-up one is not made up')
     assert.deepEqual(errors, [])
   })
 
@@ -253,10 +260,11 @@ for (const engine of engines) {
     const fill = { kind: 'fill' as const, locator: { by: 'testId' as const, value: 'field' }, value: canary, secret: 'password', allowedOrigins: [site.url] }
 
     assertOk(await goto(page, '/made-up'))
-    const refused = await page.execute(fill, defaultTimeouts.action)
+    // The driver answers the facts of R1's refusal, and the runner words them in the rule's form (lane C4).
+    const refused = await sendAction(page, fill, defaultTimeouts.action)
     assert.equal(refused.ok, false, 'the secret is not typed into a made-up document')
-    assert.deepEqual(refused.ok ? undefined : [refused.failure.class, refused.failure.details], ['not_actionable', { rule: 'R1', madeUp: true, inputSent: false }])
-    assert.match(refused.ok ? '' : refused.failure.message, /the page shows a made-up response/)
+    assert.deepEqual(refused.ok ? undefined : [refused.failure.class, refused.failure.details], ['not_actionable', { rule: 'R1', check: 'made-up-reader', reader: 'field', address: `${site.url}/made-up`, inputSent: false }])
+    assert.match(refused.ok ? '' : refused.failure.message, /^Refused: R1 secret-stays-out\nCould not fill getByTestId\('field'\) with \{\{password\}\}: the field's own document at http:\/\/127\.0\.0\.1:\d+\/made-up shows a made-up response/)
     assert.doesNotMatch(refused.ok ? '' : refused.failure.message, new RegExp(canary))
     assert.equal((await observeUntil(page, 'field', () => true)).value, '', 'nothing was typed')
 
@@ -266,3 +274,60 @@ for (const engine of engines) {
     assert.equal((await observeUntil(page, 'field', () => true)).value, canary, 'the secret is typed into the document from the server')
   })
 }
+
+// Lane B10, finding 13 of the second review: on Chromium a service worker's lines reach the context, which every page
+// of it, a popup included, shares. Each line is recorded once for the context, by its first page's records.
+test("chromium: a service worker's line and request are recorded once, for the page, and not again for its popup", { skip }, async (t) => {
+  const pages: Record<string, { type: string; body: string }> = {
+    '/': { type: 'text/html', body: `<!doctype html><title>Worker</title><p data-testid="status">waiting</p>
+<button data-testid="open" onclick="window.open('/popup')">Open</button><button data-testid="ping">Ping</button>
+<script>let pings = 0
+document.querySelector('[data-testid=ping]').addEventListener('click', () => { pings += 1; const ping = 'ping ' + pings; navigator.serviceWorker.ready.then((registration) => registration.active.postMessage(ping)) })
+navigator.serviceWorker.register('/worker.js').then(() => navigator.serviceWorker.ready).then(() => { document.querySelector('[data-testid=status]').textContent = 'ready' })</script>` },
+    '/worker.js': { type: 'text/javascript', body: "self.addEventListener('message', (event) => { console.log('worker line ' + event.data); fetch('/from-worker?' + encodeURIComponent(event.data)) })" },
+    '/from-worker': { type: 'text/plain', body: 'fetched' },
+    '/popup': { type: 'text/html', body: '<!doctype html><title>Popup</title><p>Popup</p>' },
+  }
+  const server = createServer((request, response) => {
+    const page = pages[(request.url ?? '/').split('?')[0] ?? '/']
+    response.writeHead(page === undefined ? 404 : 200, { 'content-type': page?.type ?? 'text/plain', 'cache-control': 'no-store' })
+    response.end(page?.body ?? 'Not found')
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => {
+    server.closeAllConnections()
+    server.close()
+  })
+  const address = server.address()
+  assert.ok(address !== null && typeof address === 'object')
+  const browser = await started(t, 'chromium')
+  const page = await opened(t, browser, `http://127.0.0.1:${address.port}`)
+  const opener = hearing()
+  await page.collectDiagnostics?.(opener.sink, defaultTimeouts.action)
+  assertOk(await goto(page, '/'))
+  await observeUntil(page, 'status', (seen) => seen.text === 'ready')
+  assert.ok(page.armPopup !== undefined)
+  const arming = await page.armPopup({ timeoutMs: defaultTimeouts.action, setupMs })
+  assert.ok(arming.ok, JSON.stringify(arming))
+  const clicked = page.execute({ kind: 'click', locator: { by: 'testId', value: 'open' } }, defaultTimeouts.action)
+  const waited = await within(arming.opened, defaultTimeouts.action, 'no popup was handed over')
+  assert.ok(waited.ok, JSON.stringify(waited))
+  assertOk(await clicked)
+  const popup = hearing()
+  await waited.popup.page.collectDiagnostics?.(popup.sink, defaultTimeouts.action)
+  assertOk(await page.execute({ kind: 'click', locator: { by: 'testId', value: 'ping' } }, defaultTimeouts.action))
+  // Each ping the page sends is a line of its own, so a click the page heard twice is no copy of a line.
+  const lines = (observations: readonly Observation[]): string[] => observations.flatMap((observation) => (observation.kind === 'console' && observation.text.startsWith('worker line') ? [observation.text] : []))
+  await opener.until((heard) => lines(heard).length > 0, "the page's records hold the worker's line")
+  await delay(500) // a second copy of the line would come in this time, from the popup's records or the page's
+  const shown = (observations: readonly Observation[]): string => JSON.stringify(observations.filter((observation) => observation.kind === 'console' && observation.text.startsWith('worker line')))
+  t.diagnostic(`the page's records: ${shown(opener.observations)}; the popup's: ${shown(popup.observations)}`)
+  assert.deepEqual(lines(opener.observations), [...new Set(lines(opener.observations))], "the page's records hold each of the worker's lines once")
+  assert.deepEqual(lines(popup.observations), [], "the popup's records do not hold them again")
+  // The worker's own request is recorded once too, by the same records.
+  const fetched = (observations: readonly Observation[]): number => observations.filter((observation) => observation.kind === 'request' && observation.url.includes('/from-worker')).length
+  assert.equal(fetched(opener.observations), lines(opener.observations).length, "the page's records hold each of the worker's requests once")
+  assert.equal(fetched(popup.observations), 0, "the popup's records do not hold them again")
+  await waited.popup.page.dispose(closeMs)
+})

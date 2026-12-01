@@ -4,7 +4,9 @@ import type { FakeBrowser, FakeOptions, FakePage } from '../support/fake-browser
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
+import { retestChromiumCapabilities } from '../../src/browser/capabilities.ts'
 import { configFileName, loadConfig } from '../../src/config/load.ts'
+import { declareDriver } from '../../src/driver/capabilities.ts'
 import { runFiles } from '../../src/runner/run.ts'
 import { runLine } from '../../src/runner/run-line.ts'
 import { resolveSecrets } from '../../src/runner/secrets.ts'
@@ -36,9 +38,9 @@ const password = 'line-secret-value-7781'
 
 type Held = { held: HeldPage; page: FakePage; browser: FakeBrowser }
 
-async function heldPage(extra: Partial<RunOptions> & { fake?: FakeOptions } = {}): Promise<Held> {
-  const { fake, ...rest } = extra
-  const root = tempProject({ [configFileName]: config, 'tests/line.retest.ts': tests })
+async function heldPage(extra: Partial<RunOptions> & { fake?: FakeOptions; configSource?: string } = {}): Promise<Held> {
+  const { fake, configSource = config, ...rest } = extra
+  const root = tempProject({ [configFileName]: configSource, 'tests/line.retest.ts': tests })
   const loaded = await loadConfig(join(root, configFileName))
   assert.ok(loaded.ok, loaded.ok ? '' : loaded.failure.message)
   const secrets = resolveSecrets(loaded.config, { RETEST_UNIT_LINE_PASSWORD: password })
@@ -205,6 +207,49 @@ describe('one line of test code on a held page', () => {
     const answer = await runLine(lost.held, "await page.getByTestId('save-task').click()")
     assert.equal(answer.failure?.class, 'session_lost')
     await lost.held.release()
+  })
+})
+
+// C-004: a config that reads test ids from data-test, on a fake page whose driver finds by every locator form, as the
+// Playwright driver's does.
+const testIdConfig = config.replace("apps: { web:", "testIdAttribute: 'data-test',\n  apps: { web:")
+const findsEveryForm: FakeOptions = { capabilities: declareDriver({ driver: 'playwright', drives: 'chromium', who: 'The fake browser' }, [...retestChromiumCapabilities.capabilities, 'locatorForms']) }
+
+function clickedLocators(browser: FakeBrowser): unknown[] {
+  return browser.commands.filter((command) => command.kind === 'click').map((command) => ('locator' in command ? command.locator : undefined))
+}
+
+describe("the config's test id attribute in a line (C-004)", () => {
+  test('a line on a held page reads test ids from the attribute of the config of the run that kept it', async (t) => {
+    const { held, browser } = await heldPage({ configSource: testIdConfig, fake: findsEveryForm })
+    t.after(() => held.release())
+    assert.equal(held.testIdAttribute, 'data-test')
+    const before = clickedLocators(browser).length
+    const answer = await runLine(held, "await page.getByTestId('save-task').click()")
+    assert.equal(answer.status, 'passed', JSON.stringify(answer.failure))
+    assert.deepEqual(clickedLocators(browser).slice(before), [{ by: 'testId', value: 'save-task', attribute: 'data-test' }])
+    const [step] = answer.steps
+    assert.ok(step?.type === 'action.completed')
+    assert.deepEqual(step.locator, { by: 'testId', value: 'save-task' }, 'the line\'s record keeps the locator as the line wrote it')
+  })
+
+  test('a line on a page the caller owns reads test ids from the attribute of the config it is given, and data-testid with none', async () => {
+    const root = tempProject({ [configFileName]: testIdConfig, 'tests/line.retest.ts': tests })
+    const loaded = await loadConfig(join(root, configFileName))
+    assert.ok(loaded.ok, loaded.ok ? '' : loaded.failure.message)
+    const secrets = resolveSecrets(loaded.config, { RETEST_UNIT_LINE_PASSWORD: password })
+    assert.ok(secrets.ok)
+    const { launch, browsers } = fakeLauncher(findsEveryForm)
+    const browser = await launch({ executablePath: '/fake/chromium', logFile: join(newRunFolder(), 'browser.log'), headless: true }, 1000)
+    const page = await browser.newPage({ baseUrl: 'http://127.0.0.1:4173' }, 1000)
+    const configured = await runLine({ page, app: 'web', timeouts: quickTimeouts, apps: { kind: 'config', config: loaded.config, secrets: secrets.secrets } }, "await page.getByTestId('save-task').click()")
+    assert.equal(configured.status, 'passed', JSON.stringify(configured.failure))
+    const bare = await runLine({ page, app: 'web', timeouts: quickTimeouts }, "await page.getByTestId('save-task').click()")
+    assert.equal(bare.status, 'passed', JSON.stringify(bare.failure))
+    const [fake] = browsers
+    assert.ok(fake !== undefined)
+    assert.deepEqual(clickedLocators(fake), [{ by: 'testId', value: 'save-task', attribute: 'data-test' }, { by: 'testId', value: 'save-task' }])
+    await browser.close(1000)
   })
 })
 

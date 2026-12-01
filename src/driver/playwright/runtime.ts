@@ -1,18 +1,21 @@
-import type { NewPageOptions, PageNavigation, PageReading, ProxyOptions, TextQuery, WebEngine, WebRuntime, WebRuntimeIdentity, WebSession } from '../../browser/contract.ts'
+import type { NewPageOptions, PageNavigation, PageReading, ProxyOptions, ResolvedGoto, TextQuery, WebEngine, WebRuntime, WebRuntimeIdentity, WebSession } from '../../browser/contract.ts'
 import type { DriverDeclaration } from '../capabilities.ts'
 import type { CommandResult } from '../../protocol/commands.ts'
 import type { Failure } from '../../protocol/failures.ts'
 import type { NavigationCause, PageFacts } from '../../protocol/page-facts.ts'
+import type { LoadState } from '../../protocol/reads.ts'
 import type { PlaywrightLaunch } from '../choice.ts'
 import type { Browser, BrowserContext, BrowserContextOptions, BrowserServer, BrowserType, Frame, Page, Request, Response } from './library.ts'
 import type { ContextEvents } from './page-events.ts'
 import type { UnaskedWindows } from './page-events-windows.ts'
 import type { RawState, SharedEndpoint } from './raw.ts'
+import type { LaunchFolder } from './runtime-folders.ts'
 import type { NavigationState, PageSession } from './session.ts'
 import { appendFileSync } from 'node:fs'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { BrowserError } from '../../browser/browser-error.ts'
 import { closeGraceMs, LaunchError, webRuntimeIdentity } from '../../browser/contract.ts'
+import { checkExecutable } from '../../browser/executable.ts'
 import { Listeners } from '../../browser/listeners.ts'
 import { originAndPath } from '../../browser/page-url.ts'
 import { Deadline } from '../../protocol/deadline.ts'
@@ -29,11 +32,13 @@ import { closedReason, connectionEnded, failureFromPlaywright, isTimeout, naviga
 import { loadPlaywright, playwrightVersion, quietPlaywright } from './library.ts'
 import { contextRefusal } from './runtime-context.ts'
 import { firefoxPreferences, firstSaveWaitMs, firstSessionSave } from './runtime-firefox.ts'
+import { holdsProfile, launchingInto, makeLaunchFolder, removeAtExit, removeLaunchFolder, sweepLaunchFolders } from './runtime-folders.ts'
 import { giveFixedFont, needsFixedFont } from './runtime-fonts.ts'
 import { rawDialogGraceMs, RawShare } from './raw.ts'
 import { keepBrowserOutput } from './runtime-output.ts'
 import { watchGroup } from './runtime-watch.ts'
 import { readPageText, registerPageReading } from './runtime-page-text.ts'
+import { gotoSchemeRefusal } from '../../protocol/left-out.ts'
 
 // Lane B7, browsers and state: launch, contexts, emulation, saved sign-in state, navigation and its reports, and lost
 // browsers: the launch and the close, a page in a context of its own with a base address, the screen it emulates and the
@@ -83,6 +88,8 @@ export type OpenedPage = {
   readonly unaskedWindows?: UnaskedWindows | undefined
   /** Lane B4: the proxy the page's browser context goes through, when the page was opened with one. */
   readonly proxy?: ProxyOptions | undefined
+  /** Lane D7: the channel the browser was started from, such as `msedge`, when one was named. */
+  readonly channel?: string | undefined
   /** Lane D9: how the page's browser stands with raw access, when it was launched for one raw test alone. */
   readonly raw?: RawState | undefined
 }
@@ -97,15 +104,36 @@ export async function startBrowser(options: PlaywrightLaunch, timeoutMs: number,
   const budget = new Deadline(timeoutMs)
   const note = logNote(options.logFile, options.redact)
   const named = engineNames[options.engine]
+  // A Chromium program the test names is checked before Playwright starts it, as Retest's own launcher checks it, so a
+  // path with no browser says so in Retest's words.
+  if (options.engine === 'chromium' && options.executablePath !== undefined) {
+    try {
+      await checkExecutable(options.executablePath)
+    } catch (error) {
+      note(errorMessage(error))
+      throw error
+    }
+  }
   const library = await loadPlaywright()
   const type: BrowserType = library[options.engine]
+  // Lane B10 (D118): the folders of browsers a run killed outright left go before this one starts, and Playwright makes
+  // this browser's profile and artifacts folders in a folder of this launch's own, which the close removes.
+  for (const problem of await sweepLaunchFolders()) note(problem)
+  const folder = await makeLaunchFolder().catch((error: unknown) => {
+    const message = `${named} did not start on the Playwright driver: Retest could not make the folder for its profile: ${errorMessage(error)}`
+    note(message)
+    throw new LaunchError(message, { cause: error })
+  })
+  const leaveFolder = async (): Promise<void> => {
+    for (const problem of await removeLaunchFolder(folder)) note(problem)
+  }
   let server: BrowserServer
   try {
     await registerPageReading(library)
     // On Windows the runner is put in its job before its first launch, so the browser is born there and Windows ends it
     // with the runner however the runner ends; on macOS and Linux this does nothing.
     prepareOwnedLaunch()
-    server = await type.launchServer({
+    const launch = {
       headless: options.headless,
       ...(options.executablePath === undefined ? {} : { executablePath: options.executablePath }),
       // Lane D5: Chrome's and Edge's channels as Playwright finds them where each installs (C-168).
@@ -119,17 +147,25 @@ export async function startBrowser(options: PlaywrightLaunch, timeoutMs: number,
       timeout: budget.commandTimeoutMs,
       // Firefox keeps no history, session or field values of its pages in its profile (R1, runtime-firefox.ts).
       ...(options.engine === 'firefox' ? { firefoxUserPrefs: { ...firefoxPreferences } } : {}),
-    })
+    }
+    server = await launchingInto(folder, () => type.launchServer(launch))
+    // A program that exits without Retest's close, which removes the folder, still leaves none of it.
+    removeAtExit(folder)
   } catch (error) {
-    const message = launchFailure(named, error, timeoutMs, options.channel)
+    const message = launchFailure(named, error, timeoutMs, options)
     note(message)
+    await leaveFolder()
     throw new LaunchError(message, { cause: error })
   }
+  // The folder is Playwright's only because it reads the temporary folder through `os.tmpdir()` as it launches: a
+  // Playwright that stops doing so leaves this folder empty and its profile where nothing sweeps it, and the log says so.
+  if (!(await holdsProfile(folder))) note(`Playwright made no profile in Retest's folder for this browser, ${folder.path}, so a run killed outright could leave the browser's profile in the temporary folder, where the next launch does not remove it.`)
   const child = server.process()
   keepBrowserOutput([child.stdout, child.stderr], logLine(options.logFile), options.redact)
   const pid = child.pid
   if (pid === undefined) {
     await server.kill().catch(() => undefined)
+    await leaveFolder()
     throw new LaunchError(`${named} did not start on the Playwright driver: it has no process.`)
   }
   // The browser is held as every launch of Retest's is: on Windows in a job of its own, which the run's end reads for
@@ -137,6 +173,7 @@ export async function startBrowser(options: PlaywrightLaunch, timeoutMs: number,
   const problems = holdLaunch(child).capture()
   if (problems.length > 0) {
     await server.kill().catch(() => undefined)
+    await leaveFolder()
     const message = `${named} did not start on the Playwright driver: Retest could not record the browser's processes. ${problems.join(' ')}`
     note(message)
     throw new LaunchError(message)
@@ -156,10 +193,11 @@ export async function startBrowser(options: PlaywrightLaunch, timeoutMs: number,
     // A channel's program is the one Playwright found and started.
     const executablePath = options.executablePath ?? (options.channel === undefined ? type.executablePath() : child.spawnfile)
     note(`Retest started ${reading.product} ${reading.version} on the Playwright driver, Playwright ${playwrightVersion}, as process ${pid}.`)
-    return new PlaywrightBrowser({ engine: options.engine, server, browser, pid, executablePath, note, opener, ...reading, ...(options.shareable === true ? { shareWith: type } : {}) })
+    return new PlaywrightBrowser({ engine: options.engine, server, browser, pid, executablePath, note, opener, folder, ...reading, ...(options.shareable === true ? { shareWith: type } : {}), channel: options.channel })
   } catch (error) {
     await server.kill().catch(() => undefined)
-    const message = launchFailure(named, error, timeoutMs, options.channel)
+    await leaveFolder()
+    const message = launchFailure(named, error, timeoutMs, { channel: options.channel })
     note(message)
     throw new LaunchError(message, { cause: error })
   }
@@ -175,8 +213,12 @@ type BrowserParts = BrowserReading & {
   readonly executablePath: string
   readonly note: (line: string) => void
   readonly opener: PageOpener
+  /** Lane B10: the folder Playwright made the browser's profile and artifacts folders in, which the close removes. */
+  readonly folder: LaunchFolder
   /** Lane D9: the browser was launched for one raw test alone, and shares itself through this type's `connect`. */
   readonly shareWith?: BrowserType
+  /** Lane D7: the channel the browser was started from, when one was named. */
+  readonly channel?: string | undefined
 }
 
 /**
@@ -197,6 +239,8 @@ export class PlaywrightBrowser implements WebRuntime {
   readonly #browser: Browser
   readonly #note: (line: string) => void
   readonly #opener: PageOpener
+  readonly #folder: LaunchFolder
+  readonly #channel: string | undefined
   readonly #losses: Listeners<string>
   #lostReason: string | undefined
   #closeRequested = false
@@ -218,6 +262,8 @@ export class PlaywrightBrowser implements WebRuntime {
     this.#browser = parts.browser
     this.#note = parts.note
     this.#opener = parts.opener
+    this.#folder = parts.folder
+    this.#channel = parts.channel
     this.#losses = new Listeners((error) => this.#note(`A listener of the browser's loss failed: ${errorMessage(error)}`))
     const state: RawState | undefined = parts.shareWith === undefined ? undefined : { shared: false, graceMs: rawDialogGraceMs, note: parts.note }
     this.#raw = state === undefined || parts.shareWith === undefined ? undefined : { state, share: new RawShare({ browser: parts.browser, type: parts.shareWith, engine: parts.engine, state }) }
@@ -281,7 +327,7 @@ export class PlaywrightBrowser implements WebRuntime {
     }
     const { context, page } = opened
     const onListenerError = (error: unknown): void => this.#note(`A listener of a page failed: ${errorMessage(error)}`)
-    return this.#opener.open({ engine: this.#engine, page, context, baseUrl: options.baseUrl, onBrowserLost: (listener) => this.onDisconnect(listener), onListenerError, downloads: options.downloads, note: (line) => this.#note(line), proxy: options.proxy, raw: this.#raw?.state })
+    return this.#opener.open({ engine: this.#engine, page, context, baseUrl: options.baseUrl, onBrowserLost: (listener) => this.onDisconnect(listener), onListenerError, downloads: options.downloads, note: (line) => this.#note(line), proxy: options.proxy, raw: this.#raw?.state, channel: this.#channel })
   }
 
   /**
@@ -307,6 +353,8 @@ export class PlaywrightBrowser implements WebRuntime {
     if (closed !== 'done') await settledWithin(this.#server.kill(), closeGraceMs)
     endGroup(this.pid)
     const ended = await groupEnded(this.pid, closeGraceMs)
+    // The browser's profile and artifacts folders go once nothing of it can write there (D118).
+    if (ended) for (const problem of await removeLaunchFolder(this.#folder)) this.#note(problem)
     this.#lost('Retest closed the browser')
     this.#note(ended ? 'Retest closed the browser.' : `Retest closed the browser, and its process group ${this.pid} was still there ${closeGraceMs} ms later.`)
     if (!ended) throw new BrowserError({ class: 'cleanup_failed', message: `The browser's process group ${this.pid} was still there ${closeGraceMs} ms after Retest ended it.` })
@@ -389,14 +437,24 @@ async function readBrowser(browser: Browser, engine: WebEngine, budget: Deadline
   }
 }
 
+// The line Playwright's launch log keeps for a program that ended before it answered as a browser, in the words of
+// release 1.65.1: `<process did exit: exitCode=9, signal=null>`.
+const processExit = /<process did exit: exitCode=(-?\d+|null), signal=(\w+|null)>/
+
 // Lane D5: a browser that is not installed says how to install it, with the Playwright release the driver runs, since
-// each release starts the builds of its own.
-function launchFailure(named: string, error: unknown, timeoutMs: number, channel: string | undefined): string {
+// each release starts the builds of its own. A program named by its path that ended before it answered as a browser is
+// named, as Retest's own launcher names it.
+function launchFailure(named: string, error: unknown, timeoutMs: number, launch: { readonly channel?: string | undefined; readonly executablePath?: string | undefined }): string {
   if (isTimeout(error)) return `${named} did not start on the Playwright driver within ${timeoutMs} ms.`
+  const exited = launch.executablePath === undefined ? null : processExit.exec(error instanceof Error ? error.message : String(error))
+  if (exited !== null) {
+    const how = exited[1] === 'null' ? `on the signal ${exited[2] ?? 'it was sent'}` : `with code ${exited[1] ?? 'none'}`
+    return `${named} did not start on the Playwright driver: ${launch.executablePath} exited ${how} before it answered as a browser. Pass the path to a ${named} executable.`
+  }
   const missing = /Executable doesn't exist|distribution '[^']+' is not found/.test(playwrightErrorText(error))
   // Playwright ends a missing channel's first line with its own "Failed to launch browser", which the advice replaces.
   const said = missing ? playwrightErrorText(error).replace(/\s*Failed to launch browser\.?$/, '') : playwrightErrorText(error)
-  const install = missing ? ` ${installAdvice(named, channel)}` : ''
+  const install = missing ? ` ${installAdvice(named, launch.channel)}` : ''
   return `${named} did not start on the Playwright driver: ${said}${said.endsWith('.') ? '' : '.'}${install}`
 }
 
@@ -488,7 +546,14 @@ type Working = { readonly commandToken: number | undefined; claimed: boolean; re
 
 // A navigation request of the main frame: what started it, the goto, reload or move through history it is the
 // navigation of, whether an answer came, whether the browser finished or gave it up, and whether its document committed.
-type PendingRequest = { readonly url: string; readonly start: NavigationStart; readonly work: Working | undefined; answered: boolean; ended: boolean; committed: boolean }
+type PendingRequest = { readonly url: string; start: NavigationStart; readonly work: Working | undefined; answered: boolean; ended: boolean; committed: boolean; status?: number }
+
+// A navigation the guard heard the page begin during a command's input, which Playwright has not told of yet.
+type Begun = { readonly url: string; readonly start: NavigationStart; readonly until: number }
+
+// How long a navigation the guard heard begin counts as on its way with no request told: the browser tells of its
+// request within moments, so this bounds only a navigation the page dropped after the guard heard it.
+const begunWaitMs = 2000
 
 // The title of the latest new document, until it settles.
 type PendingTitle = { readonly commit: number; settled: boolean; readonly settle: (title: string | undefined) => void; readonly timer: NodeJS.Timeout }
@@ -510,6 +575,7 @@ const titleReadMs = 1000
 export class NavigationTracker implements NavigationState {
   readonly #page: Page
   readonly #navigations: Listeners<PageNavigation>
+  readonly #addresses: Listeners<string>
   readonly #openingWork: Working[] = []
   readonly #deliveringWork: Working[] = []
   readonly #requests = new Map<Request, PendingRequest>()
@@ -517,12 +583,14 @@ export class NavigationTracker implements NavigationState {
   #url: URL | undefined
   #latestRequest: PendingRequest | undefined
   #latestOpened: Working | undefined
+  #begun: Begun | undefined
   #commits = 0
   #title: PendingTitle | undefined
 
   constructor(page: Page, onListenerError: (error: unknown) => void) {
     this.#page = page
     this.#navigations = new Listeners(onListenerError)
+    this.#addresses = new Listeners(onListenerError)
     this.#url = URL.parse(page.url()) ?? undefined
     const requested = (request: Request): void => this.#requested(request)
     const ended = (request: Request): void => {
@@ -531,7 +599,10 @@ export class NavigationTracker implements NavigationState {
     }
     const answered = (response: Response): void => {
       const pending = this.#requests.get(response.request())
-      if (pending !== undefined) pending.answered = true
+      if (pending === undefined) return
+      pending.answered = true
+      // Lane D6: the status of the answer the document comes from, which its navigation's event records (C-065).
+      pending.status = response.status()
     }
     const navigated = (frame: Frame): void => this.#committed(frame)
     const loaded = (): void => void this.#readTitleWhenSettled(this.#title)
@@ -561,7 +632,25 @@ export class NavigationTracker implements NavigationState {
 
   opening(): string | undefined {
     for (const pending of this.#requests.values()) if (!pending.ended) return pending.url
-    return undefined
+    const begun = this.#begun
+    return begun !== undefined && performance.now() < begun.until ? begun.url : undefined
+  }
+
+  begunBy(commandToken: number | undefined, url: string): void {
+    const start: NavigationStart = commandToken === undefined ? { cause: 'action' } : { cause: 'action', commandToken }
+    const wanted = withoutFragment(URL.parse(url))
+    // A request Playwright told of before the guard was read is the command's too, unless a goto or the command's own
+    // input already claimed it.
+    const told = [...this.#requests.values()].reverse().find((pending) => !pending.committed && withoutFragment(URL.parse(pending.url)) === wanted)
+    if (told !== undefined) {
+      if (told.start.cause === 'page') told.start = start
+      return
+    }
+    this.#begun = { url, start, until: performance.now() + begunWaitMs }
+  }
+
+  stayed(): void {
+    this.#begun = undefined
   }
 
   opened<T>(commandToken: number | undefined, work: () => Promise<T>): Promise<T> {
@@ -594,6 +683,11 @@ export class NavigationTracker implements NavigationState {
     return this.#navigations.add(listener)
   }
 
+  /** Lane D6: hears the main frame's whole address each time it changes, a new query or fragment alone included. */
+  onAddress(listener: (address: string) => void): () => void {
+    return this.#addresses.add(listener)
+  }
+
   /** Stops following the page, and settles a title still waiting as none. */
   stop(): void {
     for (const stop of this.#stops.splice(0)) stop()
@@ -606,7 +700,7 @@ export class NavigationTracker implements NavigationState {
     const redirected = from === null ? undefined : this.#requests.get(from)
     const claimed = redirected === undefined ? this.#claim() : undefined
     const work = redirected?.work ?? claimed?.work
-    const start = redirected?.start ?? claimed?.start ?? this.#delivered()
+    const start = redirected?.start ?? claimed?.start ?? this.#deliveredOrBegun(request.url())
     const pending: PendingRequest = { url: request.url(), start, work, answered: false, ended: false, committed: false }
     if (work !== undefined) work.request = pending
     this.#requests.set(request, pending)
@@ -621,6 +715,15 @@ export class NavigationTracker implements NavigationState {
     return { start: startOf('goto', opening), work: opening }
   }
 
+  // A request no goto made, and none of a command's input being delivered: the command's whose input the guard heard
+  // begin it, or the page's own.
+  #deliveredOrBegun(url: string): NavigationStart {
+    const begun = this.#begun
+    if (this.#deliveringWork.length > 0 || begun === undefined || withoutFragment(URL.parse(url)) !== withoutFragment(URL.parse(begun.url))) return this.#delivered()
+    this.#begun = undefined
+    return begun.start
+  }
+
   // A request no goto made: the action's whose input is being delivered, or the page's own.
   #delivered(): NavigationStart {
     const delivering = this.#deliveringWork.at(-1)
@@ -631,16 +734,21 @@ export class NavigationTracker implements NavigationState {
     if (frame.parentFrame() !== null) return
     const url = URL.parse(frame.url())
     if (url === null) return
+    // Whatever the guard heard begin either committed now or was replaced by what did.
+    this.#begun = undefined
     const previous = this.#url
     const request = this.#requestFor(url)
     if (request !== undefined) request.committed = true
     this.#url = url
     this.#commits += 1
+    // Lane D6: the whole address, each time it changes, a new query or fragment alone included (C-066).
+    if (previous?.href !== url.href) this.#addresses.emit(url.href)
     if (request !== undefined || previous === undefined || previous.origin !== url.origin) {
       this.#forgetUpTo(request)
       this.#title?.settle(undefined)
       const start = request?.start ?? this.#unannounced()
-      this.#navigations.emit({ url: originAndPath(url), title: this.#newTitle(), document: 'new', ...start })
+      const status = request?.status === undefined ? {} : { status: request.status }
+      this.#navigations.emit({ url: originAndPath(url), title: this.#newTitle(), document: 'new', ...start, ...status })
       return
     }
     if (originAndPath(previous) === originAndPath(url)) return
@@ -719,16 +827,18 @@ export class NavigationTracker implements NavigationState {
 
 /**
  * `goto`: opens an address in the main frame and waits for the `load` event of the document it brings, or of a
- * document that replaced it before it loaded, as a client-side redirect does. A move to a fragment of the current
- * document is complete once the browser reports it. An address the browser gets an answer for and opens no document
- * for, as an answer with no content or a download, fails at once, naming it and the page that stayed.
+ * document that replaced it before it loaded, as a client-side redirect does, or for the load state the test named
+ * (C-065), and sends the `Referer` the test gave. A move to a fragment of the current document is complete once the
+ * browser reports it. An address the browser gets an answer for and opens no document for, as an answer with no
+ * content or a download, fails at once, naming it and the page that stayed.
  */
-export async function goto(session: PageSession, url: string, call: Call): Promise<CommandResult> {
-  const target = resolveTarget(url, session.baseUrl)
+export async function goto(session: PageSession, command: ResolvedGoto, call: Call): Promise<CommandResult> {
+  const target = resolveTarget(command.url, session.baseUrl)
   if (!target.ok) return target
   const shown = originAndPath(target.url)
+  const options = { waitUntil: command.waitUntil ?? 'load', ...(command.referer === undefined ? {} : { referer: command.referer }) }
   try {
-    await session.navigation.opened(call.commandToken, () => call.handOver((limits) => session.page.goto(target.url.href, { ...limits, waitUntil: 'load' })))
+    await session.navigation.opened(call.commandToken, () => call.handOver((limits) => session.page.goto(target.url.href, { ...limits, ...options })))
   } catch (error) {
     return { ok: false, failure: await navigationFailure(session, error, 'open', shown, call) }
   }
@@ -738,15 +848,18 @@ export async function goto(session: PageSession, url: string, call: Call): Promi
 
 /**
  * `reload`, `goBack` and `goForward`: the test's own navigations, as a goto is, each waiting for the `load` event of the
- * document it opens. A move through history with no entry that way fails and sends nothing. A navigation the browser
- * gives up without opening a document, as for an answer with no content or a download, fails at once, naming the
- * address it asked for and the page that stayed.
+ * document it opens, or for the load state the test named (C-065). A move through history with no entry that way goes
+ * nowhere and passes, as Playwright's does, and its answer says it stayed. A navigation the browser gives up without
+ * opening a document, as for an answer with no content or a download, fails at once, naming the address it asked for and
+ * the page that stayed.
  */
-export async function history(session: PageSession, kind: 'reload' | 'goBack' | 'goForward', call: Call): Promise<CommandResult> {
+export async function history(session: PageSession, command: { readonly kind: 'reload' | 'goBack' | 'goForward'; readonly waitUntil?: LoadState }, call: Call): Promise<CommandResult> {
+  const { kind } = command
   const before = session.page.url()
   const shown = session.navigation.url ?? 'the page'
   const verb = kind === 'reload' ? 'reload' : kind === 'goBack' ? 'go back to' : 'go forward to'
-  const options = (limits: { readonly timeout: number; readonly signal?: AbortSignal }) => ({ ...limits, waitUntil: 'load' as const })
+  const waitUntil = command.waitUntil ?? 'load'
+  const options = (limits: { readonly timeout: number; readonly signal?: AbortSignal }) => ({ ...limits, waitUntil })
   let moved = true
   try {
     await session.navigation.opened(call.commandToken, () =>
@@ -760,11 +873,9 @@ export async function history(session: PageSession, kind: 'reload' | 'goBack' | 
   } catch (error) {
     return { ok: false, failure: await navigationFailure(session, error, verb, shown, call) }
   }
-  if (!moved) {
-    const where = kind === 'goBack' ? 'back: the page has no earlier' : 'forward: the page has no later'
-    return { ok: false, failure: { class: 'not_actionable', message: `Could not go ${where} entry in its history, so Retest sent nothing.` } }
-  }
   const current = session.navigation.url ?? shown
+  // Lane D6: no entry that way is no failure, as in Playwright, whose goBack() and goForward() answer null (C-065).
+  if (!moved) return { ok: true, kind, url: current, page: await loadedPage(session, current), stayed: true }
   return { ok: true, kind, url: current, page: await loadedPage(session, current) }
 }
 
@@ -779,10 +890,20 @@ async function navigationFailure(session: PageSession, error: unknown, verb: str
     await call.outlast()
     return { class: 'timeout', message: `${address} did not finish loading within ${call.deadline.budgetMs} ms.`, details: { url: address } }
   }
-  const abandoned = await givenUpAddress(session, call)
-  if (abandoned !== undefined) return gaveUp(verb, abandoned, session.navigation.url)
   const errorText = navigationErrorText(error)
+  const abandoned = namesItsReason(errorText) ? undefined : await givenUpAddress(session, call)
+  if (abandoned !== undefined) return gaveUp(verb, abandoned, session.navigation.url)
   return { class: 'not_actionable', message: `Could not ${command}: ${asSentence(errorText)}`, details: { url: address, errorText } }
+}
+
+// Whether the browser named a reason of its own for a navigation it had an answer to: a Chromium code other than its
+// word for an aborted load, as for a proxy that asks for credentials or an error answer with no body, or a Firefox error
+// code. Such a navigation was not given up: the browser opens its error page for it, which Chromium may tell only after
+// the navigation's failure, so its words are quoted, as Retest's own drivers quote them. Chromium's `net::ERR_ABORTED`
+// and Firefox's `NS_BINDING_ABORTED` are their words for an answer with no content; a download is Playwright's
+// "Download is starting" on every engine (Playwright 1.65.1, measured by lane B9 on Linux).
+function namesItsReason(errorText: string): boolean {
+  return /^net::ERR_(?!ABORTED\b)/.test(errorText) || /^NS_ERROR_/.test(errorText)
 }
 
 // How long a failed navigation waits for the browser to tell the answer to its request, which can come a moment after
@@ -826,7 +947,7 @@ type Resolved = { readonly ok: true; readonly url: URL } | { readonly ok: false;
 function resolveTarget(url: string, baseUrl: string | undefined): Resolved {
   const target = URL.parse(url) ?? (baseUrl === undefined ? null : URL.parse(url, baseUrl))
   if (target === null) return { ok: false, failure: { class: 'usage', message: unresolvable(url, baseUrl) } }
-  if (!isWebUrl(target)) return { ok: false, failure: { class: 'unsupported', message: `goto opens http and https addresses, not ${target.protocol} ones.` } }
+  if (!isWebUrl(target)) return { ok: false, failure: { class: 'unsupported', message: gotoSchemeRefusal(target.protocol) } }
   return { ok: true, url: target }
 }
 

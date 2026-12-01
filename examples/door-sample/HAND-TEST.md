@@ -25,7 +25,7 @@ export RETEST_PACKAGE="$PWD/rehearsal-labs-retest-0.0.0.tgz"
 ```sh
 cp -R examples/door-sample ~/lamp-shop-claude
 cd ~/lamp-shop-claude
-npm install --save-dev "$RETEST_PACKAGE" playwright@1.65.1
+npm install --save-dev "$RETEST_PACKAGE"
 npx retest init --yes
 rm -f tests/example.retest.ts HAND-TEST.md
 git init -q && git add -A && git commit -qm "Lamp shop"
@@ -33,7 +33,6 @@ git init -q && git add -A && git commit -qm "Lamp shop"
 
 - `npx retest init --yes` puts the skill in `.claude/skills/retest` for Claude Code and in `.agents/skills/retest` for Codex. It leaves `retest.config.ts` as it is.
 - `HAND-TEST.md` is removed from the copy, so the agent does not read this sheet.
-- `playwright@1.65.1` is installed beside Retest by hand for now. Retest brings it by itself once the old drivers are deleted, at the end of this step.
 - The shop runs in Google Chrome. If Chrome is not installed, `npx playwright install chrome` installs it.
 - Retest's Playwright driver is still behind a switch. Set it in the terminal you start the agent from:
 
@@ -48,7 +47,7 @@ npx retest run tests/checkout.retest.ts:3 --keep
 npx retest session close
 ```
 
-The first command ends with `screen   kept open as session s1`. The second closes it.
+The first command's last line is `screen   kept open as session s1       next: look s1`. The second closes it.
 
 ## 3. Claude Code
 

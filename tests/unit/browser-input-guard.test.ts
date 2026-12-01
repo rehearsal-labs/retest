@@ -95,8 +95,8 @@ test('typing that another element took names where the focus went', () => {
   const failure = guardFailure(seen({ intercepted: { event: 'beforeinput', by: '<input id="other">' } }), fill, save)
   assert.deepEqual(failure, {
     class: 'not_actionable',
-    message: `Could not fill getByTestId('save'): the keyboard focus moved to another element, <input id="other">, before Retest typed. Retest stopped the typing before the page received it.`,
-    details: { check: 'focused', focus: '<input id="other">', event: 'beforeinput' },
+    message: `Refused: R7 real-input\nCould not fill getByTestId('save'): the keyboard focus moved to another element, <input id="other">, before Retest typed. Retest stopped the typing before the page received it.\nWait for what moved the keyboard focus, or find the field again.`,
+    details: { check: 'focused', focus: '<input id="other">', event: 'beforeinput', rule: 'R7' },
   })
 })
 
@@ -114,15 +114,15 @@ test('typing held back from a page that set off for another document names that 
   assert.deepEqual(guardFailure(verdict, bound, save), {
     class: 'not_actionable',
     message:
-      "Could not fill getByTestId('save') with {{password}}: the page started to open https://evil.example before Retest typed. Retest kept the page where it was and did not type {{password}}.",
-    details: { origin: 'https://evil.example', leaving: true },
+      "Refused: R1 secret-stays-out\nCould not fill getByTestId('save') with {{password}}: the page started to open https://evil.example before Retest typed. Retest kept the page where it was and did not type {{password}}.\nWait for the page to finish opening the next address, then fill the field there.",
+    details: { origin: 'https://evil.example', leaving: true, rule: 'R1' },
   })
   const opaque = guardFailure(seen({ leaving: 'null' }), { ...fill, allowedOrigins: [] }, save)
   assert.equal(
     opaque?.message,
-    "Could not fill getByTestId('save') with the text: the page started to open a page with no web origin before Retest typed. Retest kept the page where it was and did not type the text.",
+    "Refused: R1 secret-stays-out\nCould not fill getByTestId('save') with the text: the page started to open a page with no web origin before Retest typed. Retest kept the page where it was and did not type the text.\nWait for the page to finish opening the next address, then fill the field there.",
   )
-  assert.deepEqual(opaque?.details, { origin: null, leaving: true })
+  assert.deepEqual(opaque?.details, { origin: null, leaving: true, rule: 'R1' })
 })
 
 test('input the page answered with a new document leaves the outcome unknown', () => {
@@ -140,8 +140,8 @@ test('typing the new document stopped names that document and says nothing was t
   assert.deepEqual(guardFailure(stopped, { ...fill, secret: 'password', allowedOrigins: ['http://127.0.0.1:4173'] }, save), {
     class: 'not_actionable',
     message:
-      "Could not fill getByTestId('save') with {{password}}: the page moved to https://evil.example before the text arrived. Retest stopped the typing before that document received it, and typed nothing.",
-    details: { origin: 'https://evil.example', moved: true },
+      "Refused: R1 secret-stays-out\nCould not fill getByTestId('save') with {{password}}: the page moved to https://evil.example before the text arrived. Retest stopped the typing before that document received it, and typed nothing.\nWait for the page to finish opening the next address, then fill the field there.",
+    details: { origin: 'https://evil.example', moved: true, rule: 'R1' },
   })
   assert.match(guardFailure(stopped, fill, save)?.message ?? '', /^Could not fill getByTestId\('save'\) with the text: the page moved to https:\/\/evil\.example before/)
   const opaque = guardFailure({ ...stopped, origin: 'null' }, fill, save)
@@ -469,8 +469,8 @@ test('a keydown another element took names it, and says the key was stopped befo
   const failure = keyFailure(seen({ intercepted: { event: 'keydown', by: '<div data-testid="dialog">' } }), 'Enter', search)
   assert.deepEqual(failure, {
     class: 'not_actionable',
-    message: `Could not press Enter on getByLabel('Search'): the keyboard focus moved to another element, <div data-testid="dialog">, before the key arrived. Retest stopped the key before the page received it.`,
-    details: { check: 'focused', focus: '<div data-testid="dialog">', event: 'keydown' },
+    message: `Refused: R7 real-input\nCould not press Enter on getByLabel('Search'): the keyboard focus moved to another element, <div data-testid="dialog">, before the key arrived. Retest stopped the key before the page received it.\nWait for what moved the keyboard focus, or find the element again.`,
+    details: { check: 'focused', focus: '<div data-testid="dialog">', event: 'keydown', rule: 'R7' },
   })
   assert.deepEqual(guardFailure(seen({ intercepted: { event: 'keydown', by: '<div>' } }), press, search)?.class, 'not_actionable')
 })
@@ -543,8 +543,8 @@ test("a select's key that the focus did not take is stopped and names the select
   assert.equal(guardFailure(seen({ reached: ['keydown', 'keypress', 'keyup'] }), typing, country), undefined)
   assert.deepEqual(guardFailure(seen({ intercepted: { event: 'keydown', by: '<input id="next">' } }), typing, country), {
     class: 'not_actionable',
-    message: "Could not select 'Canada' in getByLabel('Country'): the keyboard focus moved to another element, <input id=\"next\">, before a key arrived. Retest stopped the key before the page received it.",
-    details: { check: 'focused', focus: '<input id="next">', event: 'keydown' },
+    message: "Refused: R7 real-input\nCould not select 'Canada' in getByLabel('Country'): the keyboard focus moved to another element, <input id=\"next\">, before a key arrived. Retest stopped the key before the page received it.\nWait for what moved the keyboard focus, or find the field again.",
+    details: { check: 'focused', focus: '<input id="next">', event: 'keydown', rule: 'R7' },
   })
   assert.match(guardFailure({ kind: 'replaced' }, typing, country)?.message ?? '', /^The page moved to a new document while Retest typed to select 'Canada' in getByLabel\('Country'\), so Retest cannot tell what the select chose\.$/)
 })

@@ -4,11 +4,13 @@ import type { FrameSource } from '../media/capture.ts'
 import type { CommandResult, Observation, PageCommand } from '../protocol/commands.ts'
 import type { DialogAnswered, DialogType } from '../protocol/dialogs.ts'
 import type { Failure } from '../protocol/failures.ts'
+import type { InputFileRecord } from '../protocol/files.ts'
 import type { HostCheck, HostCheckRecord } from '../protocol/host-check.ts'
 import type { RecordIdentity } from '../protocol/identity.ts'
-import type { LocatorRecipe, LocatorStep, TextMatch } from '../protocol/locator.ts'
+import type { LocatorRecipe } from '../protocol/locator.ts'
 import type { OptionChoiceRecord } from '../protocol/option-choices.ts'
 import type { PageFacts } from '../protocol/page-facts.ts'
+import type { ElementPoint } from '../protocol/pointer.ts'
 import type { SecretRef } from '../protocol/secret.ts'
 import type { StorageState } from '../protocol/storage-state.ts'
 import type { Requirement } from '../runner/fingerprint.ts'
@@ -20,21 +22,28 @@ import type { CheckIdentity, CheckOutcome } from './checks.ts'
 import type { ElementIdentity, KeyedRead } from './identity.ts'
 import type { ElementRef, ServedLook } from './looks.ts'
 import { withPickerAdvice } from '../browser/file-chooser.ts'
+import { commandCapabilities, locatorFormUndeclared, notSupported, undeclared } from '../driver/capabilities.ts'
 import { Deadline, smallestBudget } from '../protocol/deadline.ts'
-import { describeCommand, pageCommandSchema } from '../protocol/commands.ts'
+import { commandLocators, describeCommand, pageCommandSchema } from '../protocol/commands.ts'
 import { unwaitedDialogMessage, withDialogWords } from '../protocol/dialogs.ts'
 import { errorMessage, failure, failureSchema } from '../protocol/failures.ts'
+import { dragProblem } from '../protocol/drag.ts'
+import { inputFilesProblem } from '../protocol/files.ts'
 import { parseKey } from '../protocol/keys.ts'
-import { describeLocator, everyStep, locatorProblem } from '../protocol/locator.ts'
+import { describeLocator, locatorProblem, locatorTexts } from '../protocol/locator.ts'
 import { selectCommandProblem } from '../protocol/option-choices.ts'
+import { ruleRefusal } from '../protocol/rules.ts'
 import { isPlainObject, parse } from '../protocol/schema.ts'
 import { scrollProblem } from '../protocol/scroll-delta.ts'
 import { maxTimeout } from '../protocol/timeouts.ts'
 import { originOf } from '../protocol/url.ts'
+import { dispatchAction } from '../runner/before-action.ts'
 import { bounded } from '../runner/bounded.ts'
 import { timerMs } from '../runner/timer.ts'
 import { checkIdentity, recordedCheck, runPageCheck } from './checks.ts'
+import { readSessionFiles, sessionFilePaths } from './files.ts'
 import { hasElementIdentity, keepsPlace } from './identity.ts'
+import { frameOptionsProblem, refuseLeftOutSessionMembers } from './left-out.ts'
 import { changedMatches, describeElementRef, elementRecipe, isElementRef, sameMatches, SessionLooks } from './looks.ts'
 import { durableRecipeProblem, keyedRecipeProblem, oneReadRecipeProblem } from './recipes.ts'
 
@@ -54,15 +63,22 @@ export type Placing = Locating | { readonly locator?: undefined; readonly ref?: 
 /**
  * An action an agent sends: the commands a test's page takes, each with a durable `locator` or a look's `ref` where it
  * acts on an element. `fill` types text, or a secret the host holds, by name. Looks are `observe` and `observePage`.
+ * `setInputFiles` gives a file input files, and `chooseFiles` clicks the element and gives the file picker that click
+ * opens its files, each file by its absolute path (C-111, src/agent/files.ts). `dragTo` drags the element to `target`,
+ * a locator or a look's reference.
  */
 export type AgentCommand =
   | { readonly kind: 'goto'; readonly url: string }
   | { readonly kind: 'reload' | 'goBack' | 'goForward' }
-  | ({ readonly kind: 'click' | 'hover' | 'check' | 'uncheck' } & Locating)
+  | ({ readonly kind: 'click'; readonly method?: 'dblclick'; readonly clickCount?: number; readonly position?: ElementPoint } & Locating)
+  | ({ readonly kind: 'hover' | 'check' | 'uncheck' } & Locating)
   | ({ readonly kind: 'fill'; readonly value: string | SecretRef } & Locating)
   | ({ readonly kind: 'select'; readonly choices: readonly OptionChoiceRecord[]; readonly multiple?: true } & Locating)
   | ({ readonly kind: 'press'; readonly key: string } & Placing)
   | ({ readonly kind: 'scroll'; readonly x: number; readonly y: number } & Placing)
+  | ({ readonly kind: 'setInputFiles'; readonly files: string | readonly string[] } & Locating)
+  | ({ readonly kind: 'chooseFiles'; readonly files: string | readonly string[] } & Locating)
+  | ({ readonly kind: 'dragTo'; readonly target: LocatorRecipe | ElementRef; readonly steps?: number } & Locating)
 
 /**
  * How an action went: the page's answer, redacted; how far its input got, as the driver counted it (`not_sent` for an
@@ -196,10 +212,20 @@ type Running = { readonly lane: Lane; readonly stop: AbortController; readonly d
 const answerGraceMs = 1000
 
 // The commands an agent acts with; the two looks have calls of their own.
-const actionKinds: ReadonlySet<string> = new Set(['goto', 'reload', 'goBack', 'goForward', 'fill', 'click', 'hover', 'press', 'select', 'check', 'uncheck', 'scroll'])
+const actionKinds: ReadonlySet<string> = new Set(['goto', 'reload', 'goBack', 'goForward', 'fill', 'click', 'hover', 'press', 'select', 'check', 'uncheck', 'scroll', 'setInputFiles', 'chooseFiles', 'dragTo'])
 const navigationKinds: ReadonlySet<string> = new Set(['goto', 'reload', 'goBack', 'goForward'])
 // The actions that may name an element, and so may take a reference in place of a locator.
-const elementKinds: ReadonlySet<string> = new Set(['fill', 'click', 'hover', 'press', 'select', 'check', 'uncheck', 'scroll'])
+const elementKinds: ReadonlySet<string> = new Set(['fill', 'click', 'hover', 'press', 'select', 'check', 'uncheck', 'scroll', 'setInputFiles', 'chooseFiles', 'dragTo'])
+
+// What a test's page takes that an agent session does not, each refused by its name (C-111): closing the page, a
+// screenshot comparison, and a value from an inbox, which `#browserCommand` refuses as it reads a fill or a goto.
+const refusedKinds: Readonly<Record<string, string>> = {
+  close: 'An agent session does not close its page: the page stays open for its lease. End the session with end().',
+  observeScreenshot: "An agent session does not compare screenshots: a comparison is a test's check, which keeps its baseline. Take a picture of the page with frame().",
+}
+
+// What a page that opened a file picker nobody waited for is told an agent session can do instead (C-111).
+const pickerAdvice = 'Give it files with { kind: "chooseFiles", locator, files }, which clicks and waits for the picker the click opens.'
 
 // Stands in for a reference while the rest of a command is read against the page command schema.
 const placeholderLocator: LocatorRecipe = { by: 'testId', value: 'reference' }
@@ -403,17 +429,71 @@ export class AgentSession {
         pageCommand = withLocator(read.command, target.locator)
         pin = target.key
       }
-      const problem = commandProblem(pageCommand) ?? ('locator' in pageCommand && pageCommand.locator !== undefined ? this.#secretLocatorProblem(pageCommand.locator) : undefined)
+      // A drag's target named by a reference is checked as its source is, then found by its look's recipe: the pinned
+      // call holds the source alone, as a test's drag does (`pinnedKey`).
+      if (read.targetRef !== undefined && pageCommand.kind === 'dragTo') {
+        const target = await this.#target(read.targetRef, deadline, signal)
+        if (!target.ok) return notSent(target.failure)
+        pageCommand = { ...pageCommand, target: target.locator }
+      }
+      const locators = commandLocators(pageCommand)
+      // A click twice fast or at a point (C-024, C-025), a drag and files (C-111) each need their driver's capability,
+      // refused by name without it, as a test's are: never a single click at the centre in its place.
+      const picker = read.chosen === undefined ? undefined : (inputFilesProblem(read.chosen.files, 'chooseFiles') ?? undeclared(this.#page.capabilities, ['filePicker']))
+      const problem = commandProblem(pageCommand) ?? this.#secretLocatorProblem(locators) ?? this.#newerFinderProblem(locators) ?? undeclared(this.#page.capabilities, commandCapabilities(pageCommand)) ?? picker ?? this.#pinnedDragProblem(pageCommand, pin)
       if (problem !== undefined) return notSent(problem)
       const located = 'locator' in pageCommand && pageCommand.locator !== undefined ? { locator: pageCommand.locator } : {}
+      if (read.chosen !== undefined) return { ...(await this.#chooseFiles({ click: pageCommand, pin, chosen: read.chosen, deadline, signal })), ...located, ...this.#dialogsNamed() }
       const browserCommand = await this.#browserCommand(pageCommand, deadline, signal)
       if (!browserCommand.ok) return { ...notSent(browserCommand.failure), ...located }
       const answer = pin === undefined ? await this.#call(browserCommand.command, deadline.commandTimeoutMs, signal) : await this.#callPinned(browserCommand.command, pin, deadline.commandTimeoutMs, signal)
-      // A picker nobody waited for is answered by what an agent session can do, which gives no page files.
-      const advised = withPickerAdvice(answer.result, 'This agent session cannot give a page files.')
+      // A picker nobody waited for is answered with the action that waits for one.
+      const advised = withPickerAdvice(answer.result, pickerAdvice)
       const result = advised.ok ? this.#host.redactor.redactCommandResult(advised) : { ok: false as const, failure: this.#agentFailure(advised.failure) }
       return { result, input: answer.input, ...located, ...this.#dialogsNamed() }
     })
+  }
+
+  // Retest's own drivers pin every element a command names to the one key, so their pinned drag finds its target
+  // "moved" and sends nothing. A drag by reference is the Playwright driver's, whose pin holds the source alone
+  // (`pinnedKey`); on Retest's own drivers it is refused by name, and a drag by locator goes as a test's does.
+  #pinnedDragProblem(command: PageCommand, pin: string | undefined): Failure | undefined {
+    if (command.kind !== 'dragTo' || pin === undefined || this.#page.runnerLooks === true) return undefined
+    const message = `${this.#page.capabilities.who} cannot drag an element named by a reference, so Retest sent nothing. Drag it by its locator, or run with RETEST_DRIVER=playwright.`
+    return { ...failure('unsupported', message), details: { refused: 'pinned-drag', inputSent: false } }
+  }
+
+  // C-111: a click that opens a file picker, armed for before the click, as a test's page.fileChooser() arms, and the
+  // picker given the files by the same command a test's chooser.setFiles() sends. The click goes as any click does,
+  // pinned when a reference named its element. A click that opens no picker in time gives no files and says so.
+  async #chooseFiles(step: { readonly click: PageCommand; readonly pin: string | undefined; readonly chosen: ChosenFiles; readonly deadline: Deadline; readonly signal: AbortSignal }): Promise<AgentAction> {
+    const { click, pin, chosen, deadline, signal } = step
+    const files = this.#page.files
+    if (files === undefined) return notSent(notSupported(this.#page.capabilities, { capability: 'filePicker' }))
+    const staged = sessionFilePaths(chosen.files, 'chooseFiles')
+    if (!staged.ok) return notSent(staged.failure)
+    const clicking = await this.#browserCommand(click, deadline, signal)
+    if (!clicking.ok) return notSent(clicking.failure)
+    const arm = files.armFileChooser()
+    const clicked = pin === undefined ? await this.#call(clicking.command, deadline.commandTimeoutMs, signal) : await this.#callPinned(clicking.command, pin, deadline.commandTimeoutMs, signal)
+    if (!clicked.result.ok) {
+      arm.release()
+      return { result: { ok: false, failure: this.#agentFailure(clicked.result.failure) }, input: clicked.input }
+    }
+    const waitMs = deadline.commandTimeoutMs
+    const stopped = signal.aborted ? Promise.resolve() : new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }))
+    const opened = await bounded(arm.opened, waitMs, stopped)
+    if (opened.status !== 'done') {
+      arm.release()
+      if (opened.status === 'stopped') return { result: { ok: false, failure: abortReason(signal) }, input: clicked.input }
+      const why = opened.status === 'failed' ? errorMessage(opened.error) : `No file picker opened within ${waitMs} ms of the click`
+      const message = `${why}, so Retest gave no files. Check that the element opens one, as an upload button does.`
+      return { result: { ok: false, failure: { ...failure(opened.status === 'failed' ? 'session_lost' : 'timeout', this.#host.redactor.redact(message)), details: { picker: 'none', inputSent: true } } }, input: clicked.input }
+    }
+    const given: BrowserCommand = { kind: 'setChooserFiles', chooser: opened.value.id, files: [...chosen.files], ...(chosen.list ? { list: true as const } : {}), paths: staged.paths, mimeTypes: staged.paths.map(() => null) }
+    const answer = await this.#call(given, deadline.commandTimeoutMs, signal)
+    const result = answer.result.ok ? this.#host.redactor.redactCommandResult(answer.result) : { ok: false as const, failure: this.#agentFailure(answer.result.failure) }
+    return { result, input: clicked.input }
   }
 
   /**
@@ -425,7 +505,7 @@ export class AgentSession {
    */
   recipe(ref: ElementRef, locator: LocatorRecipe, options: CallOptions = {}): Promise<AgentRecipe> {
     return this.#inLane<AgentRecipe>('look', (problem) => ({ ok: false, failure: problem }), async (signal) => {
-      const problem = durableRecipeProblem(locator) ?? this.#secretLocatorProblem(locator)
+      const problem = durableRecipeProblem(locator) ?? this.#secretLocatorProblem([locator]) ?? this.#newerFinderProblem([locator])
       if (problem !== undefined) return { ok: false, failure: problem }
       const deadline = new Deadline(this.#budget(this.#host.timeouts.action, options))
       const resolved = this.#looks.resolve(ref)
@@ -474,6 +554,8 @@ export class AgentSession {
 
   /** One frame of the page, a PNG exactly as the driver encoded it, taken beside any other call. Sends no input. */
   async frame(options: CallOptions = {}): Promise<AgentFramed> {
+    const asked = frameOptionsProblem(options)
+    if (asked !== undefined) return { ok: false, failure: asked }
     const refusal = this.#refusal()
     if (refusal !== undefined) return { ok: false, failure: refusal }
     this.#renewLease()
@@ -685,16 +767,21 @@ export class AgentSession {
     if (command.kind === 'swipe' || command.kind === 'nativeKeyboard' || command.kind === 'nativeAlert' || command.kind === 'tap' || command.kind === 'observe' || command.kind === 'observePage') {
       return { ok: false, failure: failure('unsupported', `An agent session does not send ${describeCommand(command)}.`) }
     }
-    // A file input takes files only from a test, whose run keeps what it gives; an agent session keeps none.
-    if (command.kind === 'setInputFiles' || command.kind === 'setChooserFiles') return { ok: false, failure: failure('unsupported', `An agent session does not send ${describeCommand(command)}.`) }
-    // An agent's action is pinned to the one element it read, and a drag acts on two.
-    if (command.kind === 'dragTo') return { ok: false, failure: failure('unsupported', `An agent session does not send ${describeCommand(command)}.`) }
+    // C-111: a session's files are absolute paths, each checked as a test's are, and never bytes (src/agent/files.ts).
+    if (command.kind === 'setInputFiles' || command.kind === 'setChooserFiles') {
+      const given = sessionFilePaths(command.files, command.kind === 'setInputFiles' ? 'setInputFiles' : 'chooseFiles')
+      return given.ok ? { ok: true, command: { ...command, paths: given.paths, mimeTypes: given.paths.map(() => null) } } : given
+    }
     // An agent session holds the page it opened for its whole lease, so it never closes it.
     if (command.kind === 'close') return { ok: false, failure: failure('unsupported', `An agent session does not send ${describeCommand(command)}: its page stays open for its lease.`) }
     // A screenshot comparison's picture belongs to a test's check, which keeps its baseline; an agent session keeps none.
     if (command.kind === 'observeScreenshot') return { ok: false, failure: failure('unsupported', `An agent session does not send ${describeCommand(command)}.`) }
     // An agent session's page keeps the screen it opened with.
     if (command.kind === 'setViewportSize') return { ok: false, failure: failure('unsupported', `An agent session does not send ${describeCommand(command)}.`) }
+    // Lane D6: the commands a test's page gained in step 2 are a test's; the door's session has its own actions.
+    if (command.kind === 'clear' || command.kind === 'focus' || command.kind === 'blur' || command.kind === 'scrollIntoView' || command.kind === 'observeLoadState') {
+      return { ok: false, failure: failure('unsupported', `An agent session does not send ${describeCommand(command)}.`) }
+    }
     // An agent session holds no inbox, so it has no message whose code or link a command could name.
     if (command.kind === 'goto') return typeof command.url === 'string' ? { ok: true, command: { kind: 'goto', url: command.url } } : { ok: false, failure: failure('unsupported', 'An agent session holds no inbox, so Retest opened no link from one.') }
     if (command.kind !== 'fill') return { ok: true, command }
@@ -706,7 +793,8 @@ export class AgentSession {
     const allowed = this.#secrets
     if (allowed !== undefined && !allowed.has(value.secret)) {
       const named = allowed.size === 0 ? 'no secret' : `only ${[...allowed].map((name) => JSON.stringify(name)).join(', ')}`
-      return { ok: false, failure: { ...failure('usage', `Session ${this.sessionId} may type ${named}, so Retest did not type secret(${JSON.stringify(value.secret)}) and read nothing.`), details: { refused: 'secret-not-allowed' } } }
+      const happened = `Session ${this.sessionId} may type ${named}, so Retest did not type secret(${JSON.stringify(value.secret)}) and read nothing.`
+      return { ok: false, failure: ruleRefusal('R1', { class: 'usage', happened, todo: 'Type a secret this session may type, or open a session that may type this one.', details: { refused: 'secret-not-allowed' } }) }
     }
     const appOrigins = this.#baseUrl === undefined ? [] : [originOf(this.#baseUrl)].filter((origin): origin is string => origin !== undefined)
     const resolved = await secrets.resolve({ kind: 'fill', locator, value: { secret: value.secret } }, { pageUrl: this.#page.url, appOrigins, timeoutMs: deadline.commandTimeoutMs, signal })
@@ -720,7 +808,8 @@ export class AgentSession {
     const token = this.#tokens
     this.#onPage = describeCommand(command)
     try {
-      if (hasDispatch(page)) return await page.dispatch(command, timeoutMs, signal, token)
+      // Lane C2: an action goes after the runner's look, as a test's does; a look or a read goes as it is.
+      if (hasDispatch(page)) return await dispatchAction(page, command, timeoutMs, { signal, commandToken: token })
       const result = await page.execute(command, timeoutMs, signal, token)
       return { result, input: inputOf(command, result) }
     } catch (error) {
@@ -772,14 +861,19 @@ export class AgentSession {
   }
 
   #locatorProblem(locator: LocatorRecipe): Failure | undefined {
-    return locatorProblem(locator) ?? this.#secretLocatorProblem(locator)
+    return locatorProblem(locator) ?? this.#secretLocatorProblem([locator]) ?? this.#newerFinderProblem([locator])
+  }
+
+  // A locator form the page's driver did not declare never reaches its page: the one error, as the runner gives it.
+  #newerFinderProblem(locators: readonly LocatorRecipe[]): Failure | undefined {
+    return locatorFormUndeclared(this.#page.capabilities, locators)
   }
 
   // A locator holding a whole value the host has read could find where a page shows it, so it never reaches the page.
-  #secretLocatorProblem(locator: LocatorRecipe): Failure | undefined {
-    const held = matchedTexts(locator).find((matched) => this.#host.redactor.holdsValue(matched.text, matched.exact))
+  #secretLocatorProblem(locators: readonly LocatorRecipe[]): Failure | undefined {
+    const held = locators.flatMap(locatorTexts).find((matched) => this.#host.redactor.holdsValue(matched.text, matched.exact))
     if (held === undefined) return undefined
-    return failure('usage', `Retest did not send this to the page: the locator's ${held.named} holds the value of a secret. Find the element by its test id, or by text that holds no secret.`)
+    return ruleRefusal('R1', { class: 'usage', happened: `Retest did not send this to the page: the locator's ${held.named} holds the value of a secret.`, todo: 'Find the element by its test id, or by text that holds no secret.' })
   }
 
   #redactedPage(page: PageFacts): PageFacts {
@@ -832,6 +926,9 @@ export class AgentSession {
   }
 }
 
+// C-118 and C-119: a session's downloads() and diagnostics() answer a refusal by name, never a TypeError.
+refuseLeftOutSessionMembers(AgentSession.prototype)
+
 /**
  * Reads an action as an agent sent it, from JSON as much as from code: one of the commands a test's page takes, with a
  * durable `locator` or a look's `ref` where it acts on an element, never both. The rest is read against the page
@@ -839,19 +936,50 @@ export class AgentSession {
  *
  * @example readCommand({ kind: 'click', ref: { sessionId: 'a:b', observationId: 'o1', element: 0 } }).ok // true
  */
-export function readCommand(value: unknown): { ok: true; command: PageCommand; ref?: ElementRef } | { ok: false; failure: Failure } {
+export function readCommand(value: unknown): ReadAction {
   if (!isPlainObject(value)) return { ok: false, failure: failure('usage', 'An action is an object with a kind, such as { kind: "click", locator }.') }
   const { ref, ...rest } = value
   const kind = rest['kind']
+  const refused = typeof kind === 'string' && Object.hasOwn(refusedKinds, kind) ? refusedKinds[kind] : undefined
+  if (typeof kind === 'string' && refused !== undefined) return { ok: false, failure: { ...failure('unsupported', refused), details: { refused: kind } } }
   if (typeof kind !== 'string' || !actionKinds.has(kind)) {
     return { ok: false, failure: failure('usage', `An agent acts with ${[...actionKinds].join(', ')}, and looks with observe() and observePage(), received kind ${JSON.stringify(kind)}.`) }
   }
   if (ref !== undefined && !elementKinds.has(kind)) return { ok: false, failure: failure('usage', `${kind} acts on no element, so it takes no reference.`) }
   if (ref !== undefined && rest['locator'] !== undefined) return { ok: false, failure: failure('usage', 'An action names its element by a locator or by a reference, not both.') }
   if (ref !== undefined && !isElementRef(ref)) return { ok: false, failure: failure('usage', 'An element reference is { sessionId, observationId, element }, as a look hands it out.') }
-  const parsed = parse(pageCommandSchema, ref === undefined ? rest : { ...rest, locator: placeholderLocator })
+  const shaped = shapedAction(kind, rest)
+  if (!shaped.ok) return shaped
+  const parsed = parse(pageCommandSchema, ref === undefined ? shaped.body : { ...shaped.body, locator: placeholderLocator })
   if (!parsed.ok) return { ok: false, failure: failure('usage', `The action is not one Retest can send: ${parsed.issues.map((issue) => `${issue.path} ${issue.message}`).join('; ')}.`) }
-  return ref === undefined ? { ok: true, command: parsed.value } : { ok: true, command: parsed.value, ref }
+  const { targetRef, chosen } = shaped
+  return { ok: true, command: parsed.value, ...(ref === undefined ? {} : { ref }), ...(targetRef === undefined ? {} : { targetRef }), ...(chosen === undefined ? {} : { chosen }) }
+}
+
+/** The files `chooseFiles` gives the picker its click opens, as a page command carries them, and whether they came as a list. */
+export type ChosenFiles = { readonly files: readonly InputFileRecord[]; readonly list: boolean }
+
+/**
+ * An action as `readCommand` read it: the page command, the reference it names its element by, a drag's target named
+ * by a reference, and for `chooseFiles`, the files the picker its click opens gets.
+ */
+export type ReadAction = { ok: true; command: PageCommand; ref?: ElementRef; targetRef?: ElementRef; chosen?: ChosenFiles } | { ok: false; failure: Failure }
+
+// An agent's files and a drag's target, as the page command schema reads them (C-111): files by absolute path become a
+// test's file records, `chooseFiles` becomes the click that opens the picker, and a drag's target named by a reference
+// stands in as a placeholder until the session resolves it.
+function shapedAction(kind: string, rest: Record<string, unknown>): { ok: true; body: Record<string, unknown>; targetRef?: ElementRef; chosen?: ChosenFiles } | { ok: false; failure: Failure } {
+  if (kind === 'setInputFiles' || kind === 'chooseFiles') {
+    const read = readSessionFiles(rest['files'], kind)
+    if (!read.ok) return read
+    const { files: _files, ...others } = rest
+    if (kind === 'chooseFiles') return { ok: true, body: { ...others, kind: 'click' }, chosen: { files: read.files, list: read.list } }
+    return { ok: true, body: { ...others, files: read.files, ...(read.list ? { list: true } : {}) } }
+  }
+  const target = rest['target']
+  if (kind !== 'dragTo' || !isPlainObject(target) || !('observationId' in target)) return { ok: true, body: rest }
+  if (!isElementRef(target)) return { ok: false, failure: failure('usage', "A drag's target is a locator, or an element reference { sessionId, observationId, element } as a look hands it out.") }
+  return { ok: true, body: { ...rest, target: placeholderLocator }, targetRef: target }
 }
 
 /**
@@ -873,15 +1001,18 @@ export function withLocator(command: PageCommand, locator: LocatorRecipe): PageC
     case 'scroll':
     case 'swipe':
     case 'observe':
+    case 'setInputFiles':
+    case 'dragTo':
       return { ...command, locator }
     default:
       return command
   }
 }
 
-// What the test process's own checks refuse, which a session refuses before the page sees the command.
+// What the test process's own checks refuse, which a session refuses before the page sees the command. Every locator
+// the command carries is checked, as the runner checks them (`commandLocators`).
 function commandProblem(command: PageCommand): Failure | undefined {
-  const located = 'locator' in command && command.locator !== undefined ? locatorProblem(command.locator) : undefined
+  const located = commandLocators(command).map(locatorProblem).find((problem) => problem !== undefined)
   if (located !== undefined) return located
   if (command.kind === 'press') {
     const parsed = parseKey(command.key)
@@ -889,30 +1020,9 @@ function commandProblem(command: PageCommand): Failure | undefined {
   }
   if (command.kind === 'select') return selectCommandProblem(command)
   if (command.kind === 'scroll') return scrollProblem(command)
+  if (command.kind === 'dragTo') return dragProblem(command)
+  if (command.kind === 'setInputFiles') return inputFilesProblem(command.files, 'setInputFiles')
   return undefined
-}
-
-type MatchedText = { text: string; exact: boolean; named: 'text' | 'name' | 'pattern' | 'selector' }
-
-// What each step of a locator matches against the page, the steps of its frames included, as the runner reads it for
-// the same guard.
-function matchedTexts(locator: LocatorRecipe): MatchedText[] {
-  return everyStep(locator).flatMap((step: LocatorStep): MatchedText[] => {
-    switch (step.by) {
-      case 'testId':
-        return []
-      case 'css':
-        return [{ text: step.selector, exact: true, named: 'selector' }]
-      case 'role':
-        return step.name === undefined ? [] : [textOf(step.name, step.exact, 'name')]
-      default:
-        return [textOf(step.text, step.exact, 'text')]
-    }
-  })
-}
-
-function textOf(text: TextMatch, exact: boolean | undefined, named: 'text' | 'name'): MatchedText {
-  return typeof text === 'string' ? { text, exact: exact !== false, named } : { text: text.pattern, exact: false, named: 'pattern' }
 }
 
 function notSent(problem: Failure): AgentAction {

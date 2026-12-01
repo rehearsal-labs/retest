@@ -4,6 +4,7 @@ import type { TaskAppMode } from '../../fixtures/task-app/modes.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { emulationFor } from '../../src/config/devices.ts'
+import { ruleMessage } from '../../src/protocol/rules.ts'
 import {
   assertOk,
   byRole,
@@ -156,8 +157,8 @@ test('tap has the same checks as click: an overlay stops it before any touch is 
   assertOk(await goto(page, '/'))
   const failure = failureOf(await tap(page, 'save-task', 500))
   assert.equal(failure.class, 'not_actionable')
-  assert.deepEqual(failure.details, { check: 'hit-target', covering: '<div>', waitedMs: 500 })
-  assert.equal(failure.message, "Could not tap getByTestId('save-task') within 500 ms: another element, <div>, covers its centre.")
+  assert.deepEqual(failure.details, { check: 'hit-target', covering: '<div>', waitedMs: 500, rule: 'R7' })
+  assert.equal(failure.message, ruleMessage('R7', 'refused', { happened: "Could not tap getByTestId('save-task') within 500 ms: another element, <div>, covers its centre.", todo: 'Close what covers it first, or check that it belongs there.' }))
   assert.equal(app.submissions(), 0)
 })
 
@@ -171,7 +172,10 @@ test('a cover that appears when the screen is touched takes the click the tap ma
     failure.message,
     `Could not tap getByTestId('save-task'): it took the touch, but the click that follows a tap went to another element, <div data-testid="cover">. Retest stopped the click before the page received it.`,
   )
-  assert.deepEqual(failure.details, { check: 'hit-target', interceptedBy: '<div data-testid="cover">', event: 'mousedown' })
+  // The Playwright driver's guard also counts the events it stopped.
+  const stopped = drivenByPlaywright() ? { stoppedEvents: failure.details?.['stoppedEvents'] } : {}
+  if (drivenByPlaywright()) assert.ok(typeof stopped.stoppedEvents === 'number' && stopped.stoppedEvents > 0, JSON.stringify(failure.details))
+  assert.deepEqual(failure.details, { check: 'hit-target', interceptedBy: '<div data-testid="cover">', event: 'mousedown', ...stopped })
   assert.equal((await observe(page, 'saved-task')).text, '')
   assert.equal(app.submissions(), 0)
 })

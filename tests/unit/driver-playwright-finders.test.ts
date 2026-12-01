@@ -1,11 +1,14 @@
-import type { BrowserCommand, DispatchedCommand } from '../../src/browser/contract.ts'
+import type { BrowserCommand, DispatchedCommand, PageNavigation } from '../../src/browser/contract.ts'
+import type { Locator } from '../../src/driver/playwright/library.ts'
+import type { PageSession } from '../../src/driver/playwright/session.ts'
 import type { LocatorRecipe } from '../../src/protocol/locator.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
+import { Call } from '../../src/driver/playwright/call.ts'
 import { ChangeCount } from '../../src/driver/playwright/finders-changes.ts'
-import { answerPart, changesPart, collectPart, lookEngineName, lookEngineSource, pinPart, readAnswer } from '../../src/driver/playwright/finders-engine.ts'
+import { answerPart, changesPart, collectPart, lookEngineName, lookEngineSource, pinPart, readAnswer, visiblePart } from '../../src/driver/playwright/finders-engine.ts'
 import { dispatchPinned, pinnedKey } from '../../src/driver/playwright/finders-identity.ts'
-import { spacedPattern } from '../../src/driver/playwright/finders.ts'
+import { readLook, spacedPattern } from '../../src/driver/playwright/finders.ts'
 
 // The parts of the Playwright driver's looks that need no browser: the look engine's source and the selectors that
 // reach it, how its answer is read, the page's change count, and how a pinned command holds its own locator alone.
@@ -20,12 +23,15 @@ describe('the look engine', () => {
   })
 
   test("its selectors name it, and carry only Retest's own request names and keys", () => {
-    assert.equal(lookEngineName, 'retest-look')
-    assert.equal(collectPart('r7', 2), 'retest-look=c:r7:2')
-    assert.equal(answerPart('r7', 3), 'retest-look=a:r7:3:')
-    assert.equal(answerPart('r7', 1, { keyed: true, frameHidden: true, frameCheck: true }), 'retest-look=a:r7:1:khf')
-    assert.equal(pinPart('k1x-4'), 'retest-look=p:k1x-4')
-    assert.equal(changesPart, 'retest-look=n')
+    // The name is made once per process, so no test's string and no page can guess it (phase review, finding 1).
+    assert.match(lookEngineName, /^retest-look-[0-9a-f]{16}$/)
+    assert.equal(collectPart('r7', 2), `${lookEngineName}=c:r7:2`)
+    assert.equal(answerPart('r7', 3), `${lookEngineName}=a:r7:3:`)
+    assert.equal(answerPart('r7', 1, { keyed: true, frameHidden: true, frameCheck: true }), `${lookEngineName}=a:r7:1:khf`)
+    assert.equal(pinPart('k1x-4'), `${lookEngineName}=p:k1x-4`)
+    assert.equal(changesPart, `${lookEngineName}=n`)
+    assert.equal(visiblePart(true), `${lookEngineName}=v:1`)
+    assert.equal(visiblePart(false), `${lookEngineName}=v:0`)
   })
 })
 
@@ -99,5 +105,62 @@ describe('a pinned command', () => {
     assert.equal(dispatched, false)
     assert.equal(answered.input, 'not_sent')
     assert.equal(answered.result.ok ? 'passed' : answered.result.failure.class, 'usage')
+  })
+})
+
+describe('a look the main frame commits during', () => {
+  const answer = (href: string): string => JSON.stringify({
+    reads: [{ count: 1, items: [{ text: 'Saved', visible: true }], single: { visible: true, text: 'Saved', value: null, checked: null, enabled: true } }],
+    page: { href, hrefLength: href.length, title: 'Tasks', titleLength: 5, document: href, changes: 0 },
+  })
+
+  // A page whose one look commits the next document while it reads, then answers as the document being left once
+  // `hold` returns; every later look reads the new document at once.
+  type FakeLocator = { locator(): FakeLocator; or(): FakeLocator; textContent(): Promise<string> }
+
+  function committingPage(hold: () => void): { session: PageSession; locator: Locator } {
+    const listeners = new Set<(navigation: PageNavigation) => void>()
+    let looks = 0
+    const fake: FakeLocator = {
+      locator: () => fake,
+      or: () => fake,
+      textContent: async (): Promise<string> => {
+        looks += 1
+        if (looks > 1) return answer('http://127.0.0.1:4173/new')
+        for (const listener of listeners) listener({ url: 'http://127.0.0.1:4173/new', title: Promise.resolve('Tasks'), cause: 'page', document: 'new' })
+        hold()
+        return answer('http://127.0.0.1:4173/old')
+      },
+    }
+    const navigation = {
+      opening: () => undefined,
+      onNavigation: (listener: (navigation: PageNavigation) => void) => {
+        listeners.add(listener)
+        return () => void listeners.delete(listener)
+      },
+    }
+    // Only what a look of a page outside frames reaches is made; Playwright's own types hold much more.
+    const session = { engine: 'chromium', page: fake, navigation, lost: () => undefined } as unknown as PageSession
+    return { session, locator: fake as unknown as Locator }
+  }
+
+  test('is never returned once the time is up: it fails as a look a navigation held, and reads nothing', async () => {
+    const call = new Call({ timeoutMs: 30 })
+    // The look answers on its deadline: held without letting a timer run, so the answer comes before the time's own end.
+    const { session, locator } = committingPage(() => {
+      while (!call.deadline.reached) continue
+    })
+    const read = await readLook(session, { locator, steps: [] }, { by: 'testId', value: 'status' }, call)
+    assert.equal(read.ok, false, 'the look read during the commit is not returned')
+    assert.deepEqual(read.ok ? undefined : [read.failure.class, read.failure.details], ['timeout', { check: 'navigation', url: 'http://127.0.0.1:4173/new', waitedMs: 30 }])
+    assert.match(read.ok ? '' : read.failure.message, /the page was still opening http:\/\/127\.0\.0\.1:4173\/new, so Retest read nothing/)
+  })
+
+  test('is read again while time is left, in the document that committed', async () => {
+    const call = new Call({ timeoutMs: 5000 })
+    const { session, locator } = committingPage(() => undefined)
+    const read = await readLook(session, { locator, steps: [] }, { by: 'testId', value: 'status' }, call)
+    assert.ok(read.ok, JSON.stringify(read))
+    assert.equal(read.look.page.url, 'http://127.0.0.1:4173/new')
   })
 })

@@ -4,6 +4,7 @@ import type { Schema } from '../protocol/schema.ts'
 import type { ClientAnswer } from './client.ts'
 import type { CallName, LastHolder, LookAnswer, LookConsole, LookNetwork, LookRequest, LookSince, SessionCall, SessionFacts, TreeLine, TryAnswer } from './wire.ts'
 import { formatLine } from '../protocol/location.ts'
+import { ruleInMessage } from '../protocol/rules.ts'
 import { parse } from '../protocol/schema.ts'
 import { failureLabel } from '../reporters/format.ts'
 import { traceLines, traceWidth } from '../reporters/trace.ts'
@@ -132,11 +133,7 @@ function tryText(answer: unknown): AnswerText {
   const passed = tried.status === 'passed'
   const lines = [`The line ${passed ? 'passed' : 'failed'} in ${seconds(tried.durationMs)}.`, ...tried.steps.map((step) => cut(`  ${step.label.padEnd(36)}  ${step.outcome === 'failed' ? `failed after ${seconds(step.durationMs)}` : step.outcome}`, traceWidth))]
   const { failure } = tried
-  if (failure !== undefined) {
-    const words = failureLines(failure)
-    const said = `${failureLabel(failure.class)}: ${words.at(-1) ?? failure.message}`
-    lines.push(...words.slice(0, -1), ...said.split('\n').flatMap((paragraph) => wrapped(paragraph, traceWidth)))
-  }
+  if (failure !== undefined) lines.push(...tryFailureLines(failure))
   if (tried.printed !== undefined) lines.push('It printed:', ...tried.printed.split('\n').map((line) => cut(`  ${line}`, traceWidth)))
   if (passed && tried.failingScreen === true) lines.push(...failingScreenWords)
   else if (tried.keep !== undefined) lines.push('Keep this line in the test:', `  ${tried.keep}`)
@@ -144,6 +141,17 @@ function tryText(answer: unknown): AnswerText {
   else lines.push('A line that failed is never one to keep.')
   lines.push('A try is not a pass. Only run decides whether the test passes.')
   return passed ? { ok: true, text: lines.join('\n') } : { ok: true, text: lines.join('\n'), exitCode: 1 }
+}
+
+// A try's failure. The one error for a capability a driver lacks names itself on its first line ("Not supported: …"),
+// so it stands as it is. A refusal in a rule's form says its rule on its own line first, then what happened under the
+// failure's class; any other failure is worded under its class.
+function tryFailureLines(failure: Failure): string[] {
+  if (failure.class === 'unsupported' && failure.message.startsWith('Not supported: ')) return failure.message.split('\n').flatMap((paragraph) => wrapped(paragraph, traceWidth))
+  const [ruleLine = '', ...happened] = failure.message.split('\n')
+  const words = ruleInMessage(failure.message) === undefined ? failureLines(failure) : [ruleLine, happened.join('\n')]
+  const said = `${failureLabel(failure.class)}: ${words.at(-1) ?? failure.message}`
+  return [...words.slice(0, -1), ...said.split('\n').flatMap((paragraph) => wrapped(paragraph, traceWidth))]
 }
 
 // The look's layout, as the short trace's: two spaces, a label of nine, then the content.

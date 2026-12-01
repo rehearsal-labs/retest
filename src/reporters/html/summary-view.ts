@@ -10,6 +10,7 @@ import { describeFileProblem, runFailureToShow } from '../failure-card.ts'
 import { countParts, describeBaselinesWritten, describeNarrowed, failureLabel, formatDetail, formatDuration, runNotes, testTitle } from '../format.ts'
 import { countHostChecks } from '../host-checks.ts'
 import { describeBrowser, describeNative, describeNotEnforced, targetSummaries, unenforcedTargets, variantLabel } from '../targets.ts'
+import { countRawPassed, rawPassedSentence } from '../../protocol/raw-access.ts'
 import { countRuleWarned, countWarned, proofNote } from '../../protocol/warnings.ts'
 import { codeFrameView, failureView } from './failure-view.ts'
 import { evidenceLabel } from './evidence-status.ts'
@@ -49,7 +50,7 @@ function countsView(context: ReportContext): Markup {
   const { result } = context.input
   const tests = result.files.flatMap((file) => file.tests)
   const summaries = targetSummaries(result, context.targets)
-  const rows: [string, string][] = [['Tests', `${countParts(result.counts, countWarned(tests)).join(' · ') || 'none'}${summaries.length > 1 ? ` across ${summaries.length} targets` : ''}`]]
+  const rows: [string, string][] = [['Tests', `${countParts(result.counts, { warned: countWarned(tests), raw: countRawPassed(tests) }).join(' · ') || 'none'}${summaries.length > 1 ? ` across ${summaries.length} targets` : ''}`]]
   const checks = countChecks(context)
   if (checks.length > 0) rows.push(['Checks', checks.join(' · ')])
   const hostChecks = countHostChecks(tests)
@@ -124,8 +125,10 @@ function noticesView(context: ReportContext): Markup {
   const warned = countWarned(tests)
   const note = proofNote({ ruleWarned: countRuleWarned(tests), warned })
   const warnedNotice = warned === 0 ? undefined : html`<div class="notice notice-error"><a href="#warnings">${warned === 1 ? '1 test passed with a warning.' : `${warned} tests passed with a warning.`}</a>${note === undefined ? '' : ` ${note}`}</div>`
+  const raw = countRawPassed(tests)
+  const rawNotice = raw === 0 ? undefined : html`<div class="notice notice-error"><a href="#raw-access">${rawPassedSentence(raw)}</a></div>`
   const unenforced = unenforcedTargets(result).map(({ target, parts }) => html`<div class="notice notice-error words"><p>Not enforced on ${target}</p>${parts.map((part) => html`<p class="small">${describeNotEnforced(part)}</p>`)}</div>`)
-  return html`${read}${failed}${warnedNotice}${unenforced}${stopped}${incomplete}${narrowed}${baselines}`
+  return html`${read}${failed}${warnedNotice}${rawNotice}${unenforced}${stopped}${incomplete}${narrowed}${baselines}`
 }
 
 /**

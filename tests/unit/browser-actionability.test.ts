@@ -65,7 +65,7 @@ test('failures name the action and the locator as the test wrote them', async ()
   assert.deepEqual(missing, { class: 'not_found', message: "Could not click getByText('Welcome'): no element matched within 50 ms.", details: { waitedMs: 50 } })
 })
 
-test('a point with no element at all is named as such, for any action', async () => {
+test('a point with no element at all is named as such, for any action, and names no rule, as no cover stopped the tap (D151)', async () => {
   const readiness: Readiness = { status: 'blocked', check: 'hit-target', detail: null }
   const failure = await failureFor(readiness, password, { action: 'tap', multiline: false }, 50)
   assert.deepEqual(failure, {
@@ -99,8 +99,8 @@ test('an observed cover remains the refusal when the final read times out at the
     ok: false,
     failure: {
       class: 'not_actionable',
-      message: `Could not check getByTestId('covered') within 300 ms: another element, <span class="cover" data-testid="cover">, covers its centre.`,
-      details: { check: 'hit-target', covering: '<span class="cover" data-testid="cover">', waitedMs: 300 },
+      message: `Refused: R7 real-input\nCould not check getByTestId('covered') within 300 ms: another element, <span class="cover" data-testid="cover">, covers its centre.\nClose what covers it first, or check that it belongs there.`,
+      details: { check: 'hit-target', covering: '<span class="cover" data-testid="cover">', waitedMs: 300, rule: 'R7' },
     },
   })
   assert.equal(reads, 2)
@@ -132,8 +132,8 @@ test('a fill bound to origins asks the page to check them, and a page on another
   assert.deepEqual(failure, {
     class: 'not_actionable',
     message:
-      "Could not fill getByTestId('password') with {{password}}: the page is on https://evil.example, and {{password}} may be typed only on http://127.0.0.1:4173, https://login.example. Retest did not type it.",
-    details: { origin: 'https://evil.example' },
+      "Refused: R1 secret-stays-out\nCould not fill getByTestId('password') with {{password}}: the page is on https://evil.example, and {{password}} may be typed only on http://127.0.0.1:4173, https://login.example. Retest did not type it.\nAdd https://evil.example to secretOrigins.password in the config if the secret belongs there.",
+    details: { origin: 'https://evil.example', rule: 'R1' },
   })
   assert.ok(ms < 1000, 'a refusal is not waited on')
   const [call] = sent.filter((params) => isObject(params) && 'functionDeclaration' in params)
@@ -146,10 +146,10 @@ test('a page that set off for another document as the field took focus fails at 
   const failure = await failureFor({ status: 'refused', origin: 'http://localhost:4173', leaving: true }, password, intent)
   assert.equal(
     failure.message,
-    "Could not fill getByLabel('Password') with {{password}}: the page started to open http://localhost:4173 before Retest typed. Retest kept the page where it was and did not type {{password}}.",
+    "Refused: R1 secret-stays-out\nCould not fill getByLabel('Password') with {{password}}: the page started to open http://localhost:4173 before Retest typed. Retest kept the page where it was and did not type {{password}}.\nWait for the page to finish opening the next address, then fill the field there.",
   )
   const nowhere = await failureFor({ status: 'refused', origin: 'null', leaving: false }, password, intent)
-  assert.match(nowhere.message, /: the page is on a page with no web origin, and no origin may take \{\{password\}\}\. Retest did not type it\.$/)
+  assert.match(nowhere.message, /: the page is on a page with no web origin, and no origin may take \{\{password\}\}\. Retest did not type it\.\nFill the field on a page of an origin it may be typed on\.$/)
 })
 
 test('each action sends the page what it needs, and a fill without origins sends null in their place', async () => {
@@ -277,8 +277,8 @@ test('a press on an element sends its checks to the page and names the key in ev
   const unfocused = await failureFor({ status: 'blocked', check: 'focused', detail: null }, byTestId, intent, 50)
   assert.deepEqual(unfocused, {
     class: 'not_actionable',
-    message: "Could not press Shift+Tab on getByTestId('password') within 50 ms: it did not keep the keyboard focus.",
-    details: { check: 'focused', covering: null, waitedMs: 50 },
+    message: "Refused: R7 real-input\nCould not press Shift+Tab on getByTestId('password') within 50 ms: it did not keep the keyboard focus.\nCheck what moves the keyboard focus away from the element.",
+    details: { check: 'focused', covering: null, waitedMs: 50, rule: 'R7' },
   })
 })
 

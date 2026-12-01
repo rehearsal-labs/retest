@@ -1,18 +1,23 @@
 import type { ElementRef } from '../../src/agent/looks.ts'
-import type { AgentSession } from '../../src/agent/session.ts'
-import type { CapturedFrame } from '../../src/media/capture.ts'
+import type { AgentAction, AgentSession } from '../../src/agent/session.ts'
+import type { CaptureMode, CapturedFrame } from '../../src/media/capture.ts'
 import type { LocatorRecipe } from '../../src/protocol/locator.ts'
 import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { isRecord } from '../../src/browser/cdp/message.ts'
 import { IsolatedWorld } from '../../src/browser/isolated-world.ts'
 import { prepareFunction } from '../../src/browser/page-scripts.ts'
 import { keptLooks } from '../../src/agent/looks.ts'
+import { frameRoute } from '../../src/driver/playwright/capture-frames.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { openApp, servePages } from './browser-harness.ts'
 import { filesHolding } from './cli-harness.ts'
 import { agentHost, assertActed, engineName, onlyElement, openOn, pinsOn, signIn, TASK_APP_PASSWORD, waitForText } from './agent-harness.ts'
+import { drivenByPlaywright } from './engines.ts'
 
 // Agent sessions on a real browser, the engine tests/integration/engines.ts names (Chrome unless a file of an engine of
 // its own imports this one): distinct discovery and reproduction sessions, saved sign-in reused only where the host
@@ -59,6 +64,13 @@ async function posted(site: { posts(path: string): number }, path: string, count
 
 function clicks(site: { posts(path: string): number }): Record<string, number> {
   return Object.fromEntries(['save', 'cancel', 'archive', 'delete-1', 'delete-2'].map((name) => [name, site.posts(`/clicked/${name}`)]))
+}
+
+// The mode a page's frames come in: Chrome's screencast on Retest's own Chromium driver and a loop of screenshots on its
+// Firefox and WebKit drivers; on the Playwright driver the route lane B5 chose for the engine and the system.
+function captureMode(): CaptureMode {
+  if (drivenByPlaywright()) return frameRoute(engineName())
+  return engineName() === 'chromium' ? 'screencast' : 'screenshot-loop'
 }
 
 test('discovery and reproduction are distinct sessions: saved sign-in reaches only the session the host restores it into', async (t) => {
@@ -244,24 +256,157 @@ test('on a driver that pins, fields put in another order while an action waits f
   let typed: Awaited<ReturnType<AgentSession['act']>>
   const typing = session.act({ kind: 'fill', ref: second.ref, value: 'meant for f-2' }, { timeoutMs: defaultTimeouts.action })
   try {
-    await Promise.race([waited.promise, typing.then((result) => {
-      assert.ok(observedWaiting, `the fill ended before it waited for its read-only field: ${JSON.stringify(result)}`)
-    })])
+    if (drivenByPlaywright()) {
+      // Playwright's own wait for the read-only field is heard by no page script: a fill still unanswered a second
+      // after it began, its field read-only all that while, is one that waits for that field.
+      const settled = await Promise.race([typing.then(() => true), sleep(1000).then(() => false)]) // long enough for the hand-over's one look
+      assert.equal(settled, false, 'the fill ended before it waited for its read-only field')
+    } else {
+      await Promise.race([waited.promise, typing.then((result) => {
+        assert.ok(observedWaiting, `the fill ended before it waited for its read-only field: ${JSON.stringify(result)}`)
+      })])
+    }
     pages['/sort-permitted'] = 'sort'
     typed = await typing
   } finally {
     observing.mock.restore()
   }
+  t.diagnostic(`the pinned fill answered: ${JSON.stringify(typed)}`)
+  // What the pin holds first: nothing reached any field, the pinned one or the one now in its place.
   assert.ok(!typed.result.ok)
   assert.equal(typed.input, 'not_sent')
-  assert.equal(typed.result.failure.class, 'not_actionable', typed.result.failure.message)
-  assert.deepEqual(typed.result.failure.details, { refused: 'moved', inputSent: false })
   await waitForOrder(session, ['f-3', 'f-1', 'f-2'])
   for (const field of ['f-1', 'f-2', 'f-3']) {
     const value = await session.observe({ by: 'testId', value: field })
     assert.ok(value.ok)
     assert.equal(value.look.observation.value, '', `${field} holds nothing`)
   }
+  // Then why: the pinned field was moved from the fill's place.
+  assert.equal(typed.result.failure.class, 'not_actionable', typed.result.failure.message)
+  assert.deepEqual(typed.result.failure.details, { refused: 'moved', inputSent: false }, typed.result.failure.message)
+})
+
+// C-024 and C-025 in sessions: a session clicks twice fast and at a point of an element, through the driver's own guard,
+// as a test does; a driver that declares neither refuses each by name, and sends nothing.
+const pointer = `<!doctype html><title>Pointer</title>
+<button type="button" data-testid="twice" ondblclick="document.querySelector('[data-testid=said]').textContent = 'double-clicked'">Twice</button>
+<div data-testid="pad" style="width: 200px; height: 100px; background: #ddd" onclick="document.querySelector('[data-testid=said]').textContent = 'at ' + event.offsetX + ',' + event.offsetY"></div>
+<p data-testid="said">nothing yet</p>`
+
+test('C-024 and C-025: a session clicks twice fast and at a point, or is refused by name where its driver has neither', async (t) => {
+  const site = await servePages(t, { '/pointer': pointer })
+  const { host } = await agentHost(t)
+  const session = await openOn(host, { app: 'web', purpose: 'discovery', baseUrl: site.url })
+  assertActed(await session.act({ kind: 'goto', url: '/pointer' }), 'opened the page')
+  const twice = await session.act({ kind: 'click', locator: { by: 'testId', value: 'twice' }, clickCount: 2, method: 'dblclick' })
+  if (drivenByPlaywright()) {
+    assertActed(twice, 'double-clicked')
+    await waitForText(session, { by: 'testId', value: 'said' }, 'double-clicked')
+  }
+  const point = await session.act({ kind: 'click', locator: { by: 'testId', value: 'pad' }, position: { x: 30, y: 20 } })
+  if (drivenByPlaywright()) {
+    assertActed(point, 'clicked at a point')
+    await waitForText(session, { by: 'testId', value: 'said' }, 'at 30,20')
+    return
+  }
+  // Retest's own Chromium driver declares neither, so each is refused by name and nothing reaches the page.
+  for (const [answer, capability] of [[twice, 'doubleClick'], [point, 'clickAt']] as const) {
+    assert.ok(!answer.result.ok)
+    assert.deepEqual([answer.result.failure.class, answer.result.failure.details?.['capability'], answer.input], ['unsupported', capability, 'not_sent'], answer.result.failure.message)
+  }
+  await waitForText(session, { by: 'testId', value: 'said' }, 'nothing yet')
+})
+
+// C-111 in sessions: a session gives a file input files by path, gives the picker a click opens its files, and drags one
+// element to another, through the same commands a test sends, each refused by name where its driver lacks it. The
+// files' bytes never cross the session's calls: an answer names each file by its name, size and type.
+const files = `<!doctype html><title>Files and drag</title>
+<label>Report <input type="file" data-testid="report" onchange="document.querySelector('[data-testid=report-name]').textContent = this.files[0]?.name ?? 'none'"></label>
+<p data-testid="report-name">none</p>
+<input type="file" id="hidden-upload" hidden onchange="document.querySelector('[data-testid=uploaded]').textContent = [...this.files].map((file) => file.name).join(', ')">
+<button type="button" data-testid="upload" onclick="document.getElementById('hidden-upload').click()">Upload</button>
+<p data-testid="uploaded">none</p>
+<div data-testid="card" draggable="true" style="width: 120px; height: 40px; background: #cde">Card</div>
+<div data-testid="slot" style="width: 200px; height: 80px; margin-top: 40px; background: #eee" ondragover="event.preventDefault()" ondrop="event.preventDefault(); this.textContent = 'dropped'">Drop here</div>`
+
+test('C-111: a session gives an input files by path, gives the picker a click opens its files, and drags, or is refused by name where its driver has none', async (t) => {
+  const site = await servePages(t, { '/files': files })
+  const { host } = await agentHost(t)
+  const folder = mkdtempSync(join(tmpdir(), 'retest-agent-files-'))
+  t.after(() => rmSync(folder, { recursive: true, force: true }))
+  const report = join(folder, 'quarterly-report.txt')
+  writeFileSync(report, 'files-canary-6613 for the session test')
+  const session = await openOn(host, { app: 'web', purpose: 'discovery', baseUrl: site.url })
+  assertActed(await session.act({ kind: 'goto', url: '/files' }), 'opened the page')
+  const declared = session.page.capabilities.capabilities
+  const refusedAs = (answer: Awaited<ReturnType<AgentSession['act']>>, capability: string): void => {
+    assert.ok(!answer.result.ok)
+    assert.deepEqual([answer.result.failure.class, answer.result.failure.details?.['capability'], answer.input], ['unsupported', capability, 'not_sent'], answer.result.failure.message)
+  }
+
+  const input = await onlyElement(session, { by: 'testId', value: 'report' })
+  const given = await session.act({ kind: 'setInputFiles', ref: input, files: [report] })
+  if (declared.has('setInputFiles')) {
+    assertActed(given, 'gave the input a file')
+    await waitForText(session, { by: 'testId', value: 'report-name' }, 'quarterly-report.txt')
+    assert.ok(given.result.ok && given.result.kind === 'setInputFiles')
+    assert.deepEqual(given.result.files?.map((file) => [file.name, file.size]), [['quarterly-report.txt', 38]], 'the answer names the file by its name and size')
+  } else refusedAs(given, 'setInputFiles')
+
+  const chosen = await session.act({ kind: 'chooseFiles', locator: { by: 'testId', value: 'upload' }, files: report })
+  if (declared.has('filePicker')) {
+    assertActed(chosen, 'gave the picker a file')
+    await waitForText(session, { by: 'testId', value: 'uploaded' }, 'quarterly-report.txt')
+  } else refusedAs(chosen, 'filePicker')
+
+  const card = { by: 'testId', value: 'card' } as const
+  const slot = { by: 'testId', value: 'slot' } as const
+  const dragged = await session.act({ kind: 'dragTo', ref: await onlyElement(session, card), target: slot })
+  if (!declared.has('dragTo')) refusedAs(dragged, 'dragTo')
+  else if (session.page.runnerLooks === true) {
+    assertActed(dragged, 'dragged the card to the slot')
+    await waitForText(session, slot, 'dropped')
+  } else {
+    // Retest's own drivers pin both of a drag's elements to one key, so a drag by reference is refused by name there,
+    // and a drag by locator goes as a test's does.
+    assert.ok(!dragged.result.ok)
+    assert.deepEqual([dragged.result.failure.class, dragged.result.failure.details?.['refused'], dragged.input], ['unsupported', 'pinned-drag', 'not_sent'], dragged.result.failure.message)
+    assertActed(await session.act({ kind: 'dragTo', locator: card, target: slot }), 'dragged the card to the slot by its locator')
+    await waitForText(session, slot, 'dropped')
+  }
+
+  for (const answer of [given, chosen, dragged]) assert.equal(JSON.stringify(answer).includes('files-canary-6613'), false, "no answer holds the file's bytes")
+})
+
+// An action as an agent's JSON can hold it, outside AgentCommand's type: act reads every action it is given.
+function actAsJson(session: AgentSession, action: Record<string, unknown>): Promise<AgentAction> {
+  return Reflect.apply(session.act, session, [action])
+}
+
+// C-111: what a test's page takes and a session does not is refused by name, before anything reaches the page: closing
+// the page, a screenshot comparison, and a code or a link from an inbox.
+test('C-111: a session refuses by name to close its page, to compare a screenshot, and to use an inbox value', async (t) => {
+  const site = await servePages(t, { '/files': files })
+  const { host } = await agentHost(t)
+  const session = await openOn(host, { app: 'web', purpose: 'discovery', baseUrl: site.url })
+  assertActed(await session.act({ kind: 'goto', url: '/files' }), 'opened the page')
+  for (const [action, refused, words] of [
+    [{ kind: 'close' }, 'close', /does not close its page: the page stays open for its lease/],
+    [{ kind: 'observeScreenshot', name: 'files' }, 'observeScreenshot', /does not compare screenshots/],
+  ] as const) {
+    const answer = await actAsJson(session, action)
+    assert.ok(!answer.result.ok)
+    assert.deepEqual([answer.result.failure.class, answer.result.failure.details?.['refused'], answer.input], ['unsupported', refused, 'not_sent'])
+    assert.match(answer.result.failure.message, words)
+  }
+  const code = await actAsJson(session, { kind: 'fill', locator: { by: 'testId', value: 'report' }, value: { inbox: 'web', message: 'm1', code: 1 } })
+  const link = await actAsJson(session, { kind: 'goto', url: { inbox: 'web', message: 'm1', link: 1 } })
+  for (const [answer, words] of [[code, /holds no inbox, so Retest typed no code from one/], [link, /holds no inbox, so Retest opened no link from one/]] as const) {
+    assert.ok(!answer.result.ok)
+    assert.deepEqual([answer.result.failure.class, answer.input], ['unsupported', 'not_sent'])
+    assert.match(answer.result.failure.message, words)
+  }
+  assert.equal(session.state, 'open', 'the page is still open')
 })
 
 test('a stale reference is refused and sends nothing: another document, a changed list, an expired look', async (t) => {
@@ -390,7 +535,7 @@ test("the browser frame source carries the session's identity and keeps its fram
   assert.ok(granted.ok, granted.ok ? '' : granted.failure.message)
   const frames: CapturedFrame[] = []
   const started = await granted.source.start({ fps: 5, clock: () => Math.round(performance.now() * 1000), deliver: (frame) => frames.push(frame), ended: () => undefined, timeoutMs: defaultTimeouts.setup })
-  assert.deepEqual(started, { ok: true, mode: engineName() === 'chromium' ? 'screencast' : 'screenshot-loop' })
+  assert.deepEqual(started, { ok: true, mode: captureMode() })
   assertActed(await session.act({ kind: 'click', locator: { by: 'testId', value: 'grow' } }), 'changed the page')
   const deadline = performance.now() + 5000
   while (frames.length === 0 && performance.now() < deadline) await sleep(50)
@@ -398,7 +543,8 @@ test("the browser frame source carries the session's identity and keeps its fram
   const [frame] = frames
   assert.ok(frame !== undefined, 'the source handed over a frame')
   assert.deepEqual(frame.identity, { testId: 'discovery', attemptId: session.identity.owner.attemptId, app: 'web', sessionId: session.sessionId })
-  if (engineName() === 'chromium') {
+  // Every frame of the Playwright driver is a JPEG, from its stream or its screenshots.
+  if (drivenByPlaywright() || engineName() === 'chromium') {
     assert.equal(frame.format, 'jpeg')
     assert.deepEqual([...frame.bytes.subarray(0, 3)], [0xff, 0xd8, 0xff], 'a JPEG as the browser encoded it')
   } else {
@@ -416,7 +562,7 @@ test('ending a session stops its granted frame source and refuses another source
   assert.ok(granted.ok, granted.ok ? '' : granted.failure.message)
   let delivered = 0
   assert.deepEqual(await granted.source.start({ fps: 5, clock: () => Math.round(performance.now() * 1000), deliver: () => { delivered += 1 }, ended: () => undefined, timeoutMs: defaultTimeouts.setup }),
-    { ok: true, mode: engineName() === 'chromium' ? 'screencast' : 'screenshot-loop' })
+    { ok: true, mode: captureMode() })
   const deadline = performance.now() + 5000
   while (delivered === 0 && performance.now() < deadline) await sleep(20)
   assert.ok(delivered > 0, 'the source actually captured this session')

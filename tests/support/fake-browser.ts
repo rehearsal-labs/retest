@@ -284,7 +284,7 @@ export class FakePage implements OwnedPage {
       case 'dragTo':
         return { ok: false, failure: { class: 'unsupported', message: `The fake page cannot ${describeCommand(command)}.` } }
     }
-    const testId = command.locator.by === 'testId' ? command.locator.value : undefined
+    const testId = plainTestId(command.locator)
     const touch = this.options.emulation?.touch === true
     if (testId === undefined || (command.kind === 'tap' && !touch)) {
       return { ok: false, failure: { class: 'unsupported', message: `The fake page cannot ${describeCommand(command)}.` } }
@@ -404,12 +404,13 @@ export class FakePage implements OwnedPage {
       this.pressed.push({ key })
       return { ok: true, kind: 'press', ...facts }
     }
-    if (locator.by !== 'testId') return { ok: false, failure: { class: 'unsupported', message: `The fake page cannot ${describeCommand(command)}.` } }
+    const pressedId = plainTestId(locator)
+    if (pressedId === undefined) return { ok: false, failure: { class: 'unsupported', message: `The fake page cannot ${describeCommand(command)}.` } }
     const missing = await this.#find(command, locator, timeoutMs, signal)
     if (missing !== undefined) return missing
     const facts = this.#facts()
-    this.pressed.push({ key, testId: locator.value })
-    if (key === 'Enter' && locator.value === 'task-title') this.#click('save-task')
+    this.pressed.push({ key, testId: pressedId })
+    if (key === 'Enter' && pressedId === 'task-title') this.#click('save-task')
     return { ok: true, kind: 'press', ...facts }
   }
 
@@ -418,7 +419,8 @@ export class FakePage implements OwnedPage {
     const { locator, choices } = command
     const missing = await this.#find(command, locator, timeoutMs, signal)
     if (missing !== undefined) return missing
-    const select = locator.by === 'testId' ? this.selects.get(locator.value) : undefined
+    const selectId = plainTestId(locator)
+    const select = selectId === undefined ? undefined : this.selects.get(selectId)
     const described = describeLocator(locator)
     if (select === undefined) return { ok: false, failure: { class: 'unsupported', message: `${described} is not a <select>.` } }
     if (command.multiple === true && !select.multiple) {
@@ -443,7 +445,7 @@ export class FakePage implements OwnedPage {
     const { locator, kind } = command
     const missing = await this.#find(command, locator, timeoutMs, signal)
     if (missing !== undefined) return missing
-    const testId = locator.by === 'testId' ? locator.value : undefined
+    const testId = plainTestId(locator)
     const control = testId === undefined ? undefined : this.checkboxes.get(testId)
     const described = describeLocator(locator)
     if (testId === undefined || control === undefined) return { ok: false, failure: { class: 'unsupported', message: `${described} is not a checkbox or a radio button.` } }
@@ -474,7 +476,8 @@ export class FakePage implements OwnedPage {
     const missing = await this.#find(command, locator, timeoutMs, signal)
     if (missing !== undefined) return missing
     const facts = this.#facts()
-    this.scrolled.push({ ...(locator.by === 'testId' ? { testId: locator.value } : {}), x, y })
+    const scrolledId = plainTestId(locator)
+    this.scrolled.push({ ...(scrolledId === undefined ? {} : { testId: scrolledId }), x, y })
     return { ok: true, kind: 'scroll', ...facts }
   }
 
@@ -568,7 +571,8 @@ export class FakePage implements OwnedPage {
   // Undefined when exactly one element matches; otherwise the failure an action gets.
   async #find(action: BrowserCommand, recipe: LocatorRecipe, timeoutMs: number, signal: AbortSignal | undefined): Promise<CommandResult | undefined> {
     const locator = describeLocator(recipe)
-    const count = recipe.by === 'testId' ? this.#elements(recipe.value).length : 0
+    const foundId = plainTestId(recipe)
+    const count = foundId === undefined ? 0 : this.#elements(foundId).length
     if (count > 1) return { ok: false, failure: { class: 'ambiguous', message: `${locator} matched ${count} elements.` } }
     if (count === 1) return undefined
     if (await this.#waitUnlessStopped(timeoutMs, signal)) return this.#stop(action, signal)
@@ -595,8 +599,10 @@ function option(label: string, value: string): FakeOption {
   return { label, value }
 }
 
+// The fake page takes select()'s two forms; the parent refuses the others for a driver without selectOption's.
 function matchesChoice(each: FakeOption, choice: OptionChoiceRecord): boolean {
-  return 'label' in choice ? each.label === choice.label : each.value === choice.value
+  if ('label' in choice) return each.label === choice.label
+  return 'value' in choice && each.value === choice.value
 }
 
 /**
@@ -677,4 +683,10 @@ export function fakeLauncher(options: FakeOptions = {}): { launch: LaunchBrowser
     return browser
   }
   return { launch, browsers }
+}
+
+// The test id a recipe finds by, when it is plain text: the fake page knows its elements by test id, never by a pattern
+// or another attribute (C-004).
+function plainTestId(recipe: LocatorRecipe): string | undefined {
+  return recipe.by === 'testId' && typeof recipe.value === 'string' ? recipe.value : undefined
 }

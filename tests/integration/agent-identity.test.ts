@@ -12,6 +12,7 @@ import { prepareFunction } from '../../src/browser/page-scripts.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { launch, observe, openPage, servePages } from './browser-harness.ts'
 import { engineName, pinningEngines } from './agent-harness.ts'
+import { drivenByPlaywright } from './engines.ts'
 
 // Element identity on a real browser, through the driver's page alone: the keyed read and the pinned dispatch the agent
 // sessions consume (`ElementIdentity` in the browser contract). Every case asserts which engines offer it, so an engine
@@ -41,6 +42,14 @@ const swapping = `<!doctype html>
 
 const deletes: LocatorRecipe = { by: 'role', role: 'button', name: 'Delete' }
 const textboxes: LocatorRecipe = { by: 'css', selector: '[data-testid=fields] > input' }
+
+// On the Playwright driver the fill hands its pinned field to Playwright's own wait, which no page script hears: a fill
+// still unanswered a second after it began, its field read-only all that while, is one that waits for that field, since
+// it can only end sooner by failing.
+async function stillWaiting(typing: Promise<unknown>): Promise<void> {
+  const settled = await Promise.race([typing.then(() => true), sleep(1000).then(() => false)]) // long enough for the hand-over's one look
+  assert.equal(settled, false, 'The pinned fill ended before it waited for its read-only field.')
+}
 
 // The page under test with its element identity, or undefined after skipping the case by name.
 async function identityPage(t: TestContext, browser: OwnedBrowser, baseUrl: string): Promise<(OwnedPage & ElementIdentity) | undefined> {
@@ -140,7 +149,9 @@ test('element identity on a real page of the engine under test', async (outer) =
     assert.equal(checked.input, 'sent', 'the click went, to the pinned box')
     assert.equal(checked.result.failure.class, 'not_actionable', checked.result.failure.message)
     assert.deepEqual(checked.result.failure.details, { check: 'state', inputSent: true })
-    assert.match(checked.result.failure.message, /no longer found the element it clicked/)
+    // Retest's own drivers say the pinned box went from its place; the Playwright driver reads the pinned box itself,
+    // which stayed unchecked. Neither confirms the check by the box now in its place.
+    assert.match(checked.result.failure.message, drivenByPlaywright() ? /Retest clicked it once, and it stayed unchecked\./ : /no longer found the element it clicked/)
     assert.equal((await observe(page, { by: 'testId', value: 'box-b' })).checked, false, 'the pinned box stayed unchecked')
     assert.equal((await observe(page, { by: 'testId', value: 'box-a' })).checked, true)
   })
@@ -170,19 +181,26 @@ test('element identity on a real page of the engine under test', async (outer) =
     let typed: Awaited<ReturnType<ElementIdentity['dispatchTo']>>
     const typing = page.dispatchTo({ kind: 'fill', locator: { ...textboxes, pick: 1 }, value: 'meant for f-2' }, secondKey, 5000)
     try {
-      await Promise.race([waited.promise, typing.then(() => {
-        assert.ok(observedWaiting, 'The pinned fill ended before it waited for its read-only field.')
-      })])
+      if (drivenByPlaywright()) await stillWaiting(typing)
+      else {
+        await Promise.race([waited.promise, typing.then(() => {
+          assert.ok(observedWaiting, 'The pinned fill ended before it waited for its read-only field.')
+        })])
+      }
       pages['/sort-permitted'] = 'sort'
       typed = await typing
     } finally {
       observing.mock.restore()
     }
+    t.diagnostic(`the pinned fill answered: ${JSON.stringify(typed)}`)
+    // What the pin holds first: nothing reached any field, the pinned one or the one now in its place.
     assert.ok(!typed.result.ok)
-    assert.deepEqual([typed.result.failure.class, typed.result.failure.details, typed.input], ['not_actionable', { refused: 'moved', inputSent: false }, 'not_sent'], typed.result.failure.message)
+    assert.equal(typed.input, 'not_sent', typed.result.failure.message)
     const [after] = await keysOf(page, [textboxes])
     assert.deepEqual(after?.keys, [before.keys[2], before.keys[0], before.keys[1]], 'the page sorted the fields after the first read, while the fill waited')
     for (const field of ['f-1', 'f-2', 'f-3']) assert.equal((await observe(page, { by: 'testId', value: field })).value, '', `${field} holds nothing`)
+    // Then why: the pinned field was moved from the fill's place.
+    assert.deepEqual([typed.result.failure.class, typed.result.failure.details, typed.input], ['not_actionable', { refused: 'moved', inputSent: false }, 'not_sent'], typed.result.failure.message)
   })
 
   await outer.test('a key read in an earlier document names nothing in the next, even on the same page showing the same', async (t) => {

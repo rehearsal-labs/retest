@@ -12,6 +12,7 @@ import type { CheckRecord } from '../protocol/locator-checks.ts'
 import type { Timeouts } from '../protocol/timeouts.ts'
 import type { PopupAnswer, PopupRecord } from '../protocol/popups.ts'
 import type { RawAnswer } from '../protocol/raw-access.ts'
+import type { ReadAnswer, ReadRequest, ReadValue } from '../protocol/reads.ts'
 import type { Work } from './command-lanes.ts'
 import type { JoinedRaw, PlaywrightPage } from './raw-page.ts'
 import type { RunTime } from './run-time.ts'
@@ -22,7 +23,8 @@ import { Deadline, elapsedMs, smallestBudget } from '../protocol/deadline.ts'
 import { failure, withAlso, withLocation } from '../protocol/failures.ts'
 import { formatLine } from '../protocol/location.ts'
 import { rawNotDeclared } from '../protocol/raw-access.ts'
-import { readCallOptions } from './call-options.ts'
+import { ruleRefusal } from '../protocol/rules.ts'
+import { readCallOptions, type ReadCallOptions } from './call-options.ts'
 import { CommandLanes } from './command-lanes.ts'
 import { callInScope, currentScope, type Scope } from './context.ts'
 import { failureFrom, fromEarlierTest, RetestError } from './failure.ts'
@@ -49,6 +51,11 @@ export type TestRunOptions = {
   time?: RunTime
   /** Lane D9: the test asked for raw Playwright access with `{ raw: true }`. */
   raw?: boolean
+  /**
+   * The whole address of each app's page whose driver tells it, redacted, from the `run` message, which `page.url()`
+   * reads at once (lane D6, C-066); `notePageAddress` keeps it current.
+   */
+  addresses?: Readonly<Record<string, string>>
 }
 
 /**
@@ -129,7 +136,8 @@ type WaitRequest = { kind: 'wait'; waitForEvent?: true } | { kind: 'stop'; wait:
 /** How a test ended, as the child reports it. */
 export type Verdict = { status: 'passed' | 'failed'; failure?: Failure; assertionCount: number; durationMs: number }
 
-type ActionCommand = Exclude<PageCommand, { kind: 'observe' | 'observePage' | 'observeLayout' | 'observeScreenshot' }>
+/** A page command a test's action sends: every command but a look. */
+export type ActionCommand = Exclude<PageCommand, { kind: 'observe' | 'observePage' | 'observeLayout' | 'observeScreenshot' | 'observeLoadState' }>
 type Progress = { readonly observed: boolean; readonly settled: boolean }
 type Tracked = Work & { kind: 'action' | 'assertion' | 'read' | 'step'; operation: Progress }
 type Ending = { kind: 'returned' } | { kind: 'threw'; error: unknown } | { kind: 'aborted' }
@@ -172,6 +180,9 @@ export class TestRun {
   readonly #acting = new Map<string, Promise<void>>()
   readonly #filesRequests = new Map<number, (answer: FilesAnswer) => void>()
   readonly #routeChanges = new Map<number, (answer: RouteReply) => void>()
+  readonly #reads = new Map<number, (answer: ReadAnswer) => void>()
+  // The whole address of each app's page, on a driver that tells it, as the parent last said it committed (C-066).
+  readonly #addresses: Map<string, string>
   // Lane D9: each app's share of the browser launched for this test alone, by app, joined once; and the parent's answers.
   readonly #rawJoins = new Map<string, Promise<JoinedRaw>>()
   readonly #rawAnswers = new Map<number, (answer: RawAnswer) => void>()
@@ -195,6 +206,57 @@ export class TestRun {
     this.time = options.time ?? hostTime
     this.#startedAt = this.time.now()
     this.#deadline = new Deadline(options.timeouts.test, { startedAt: this.#startedAt, clock: this.time.now })
+    this.#addresses = new Map(Object.entries(options.addresses ?? {}))
+  }
+
+  /**
+   * The whole address of an app's page as the parent last told it, redacted, or undefined for a page whose driver does not
+   * tell it, whose address is read with a look (lane D6, C-066).
+   */
+  address(app: string): string | undefined {
+    return this.#addresses.get(app)
+  }
+
+  /** Keeps the address an app's page committed, as the parent tells it, for `page.url()` to read at once. */
+  notePageAddress(app: string, url: string): void {
+    this.#addresses.set(app, url)
+  }
+
+  /**
+   * Asks the parent for a read of an app's page or of an element, or for a wait (lane D6): the parent looks itself
+   * through the looks it serves and records, until it can answer or `timeoutMs` runs out, and answers with the value
+   * alone, which `take` turns into what the test's method gives. It runs as `read` does: at once, on no app where an
+   * action is running. A failure is the parent's own.
+   */
+  requestRead<T>(app: string, request: ReadRequest, timeoutMs: number, label: string, take: (value: ReadValue) => T): Operation<T> {
+    const location = this.location()
+    return this.read(app, label, location, async () => {
+      const id = this.#options.nextCommandId()
+      const stepId = currentScope()?.stepId
+      const { promise, resolve } = Promise.withResolvers<ReadAnswer>()
+      this.#reads.set(id, resolve)
+      this.#options.send({
+        type: 'read',
+        testId: this.testId,
+        attemptId: this.attemptId,
+        id,
+        app,
+        request,
+        timeoutMs,
+        ...(location === undefined ? {} : { location }),
+        ...(stepId === undefined ? {} : { stepId }),
+      })
+      const answer = await promise
+      if (!answer.ok) throw this.fail(withLocation(answer.failure, location))
+      return take(answer.value)
+    })
+  }
+
+  resolveRead(id: number, answer: ReadAnswer): void {
+    const resolve = this.#reads.get(id)
+    if (resolve === undefined) return
+    this.#reads.delete(id)
+    resolve(answer)
   }
 
   /** The apps the parent opened for the test, in order: its declared apps, or its default app. */
@@ -718,9 +780,24 @@ export class TestRun {
    * config's budget, inside the test's time (C-169); without one, the page's default time does, when the test set one.
    */
   action(app: string, command: ActionCommand, location: SourceLocation | undefined, options?: unknown): Operation<void> {
+    return this.actionRead(app, command, location, readCallOptions(calledMethod(command), options))
+  }
+
+  /**
+   * `action`, with its options already read by the method that took them, as a pointer action reads its button,
+   * modifiers, position, click count and delay beside its time (C-017); a refusal rejects the action as `action` does.
+   */
+  actionRead(app: string, command: ActionCommand, location: SourceLocation | undefined, read: ReadCallOptions): Operation<void> {
+    return this.actionAnswered<void>(app, command, { location, read }, () => undefined)
+  }
+
+  /**
+   * `actionRead`, resolved with what `answer` makes of the page's answer, as `selectOption` resolves with the values it
+   * chose (C-020).
+   */
+  actionAnswered<T>(app: string, command: ActionCommand, { location, read }: { readonly location: SourceLocation | undefined; readonly read: ReadCallOptions }, answer: (result: Extract<CommandResult, { ok: true }>) => T): Operation<T> {
     const work = { label: describeCommand(command), location }
-    const operation = this.#track<void>('action', work)
-    const read = readCallOptions(calledMethod(command), options)
+    const operation = this.#track<T>('action', work)
     if (!read.ok) {
       const refused = failure('usage', read.problem, location)
       operation.reject(this.#refusal() ?? this.fail(read.rule === undefined ? refused : { ...refused, details: { rule: read.rule } }))
@@ -742,7 +819,7 @@ export class TestRun {
       this.#lanes.endAction(app, work)
       if (result.ok) {
         acting.end()
-        operation.resolve()
+        operation.resolve(answer(result))
         return
       }
       const problem = this.fail(withLocation(result.failure, location))
@@ -955,8 +1032,9 @@ export class TestRun {
 
   #whileReading(work: Work): RetestError | undefined {
     if (currentScope()?.reading !== true) return undefined
-    const message = `expect.poll() calls its function again on every look, so the function may only read. ${work.label} on ${this.describeLine(work.location)} would run again each time.`
-    return this.fail(failure('usage', message, work.location))
+    // R5: an action repeated inside a check could turn a failure into a pass (lane C4).
+    const happened = `expect.poll() calls its function again on every look, so the function may only read. ${work.label} on ${this.describeLine(work.location)} would run again each time.`
+    return this.fail(ruleRefusal('R5', { class: 'usage', happened, todo: 'Take the action out of the function, and run it once before expect.poll().', location: work.location }))
   }
 
   // An action needs the app to itself; an assertion's look only needs no action running there.
@@ -964,12 +1042,10 @@ export class TestRun {
     const running = this.#lanes.blocking(app, kind)
     if (running === undefined) return undefined
     const runningLine = this.describeLine(running.location)
-    const message = [
-      `${capitalize(runningLine)} (${running.label}) was still running when ${this.describeLine(next.location)} (${next.label}) sent the next command to ${app}.`,
-      `Retest sends one command at a time to each app. Add await on ${runningLine}.`,
-    ].join(' ')
+    const happened = `${capitalize(runningLine)} (${running.label}) was still running when ${this.describeLine(next.location)} (${next.label}) sent the next command to ${app}. Retest sends one command at a time to each app.`
     const details = { running: lineOrNull(running.location), next: lineOrNull(next.location) }
-    return this.fail({ ...failure('concurrent_commands', message, next.location), details })
+    // R2: a second command sent while one runs fails, in the rule's form (lane C4).
+    return this.fail(ruleRefusal('R2', { class: 'concurrent_commands', happened, todo: `Add await on ${runningLine}.`, details, location: next.location }))
   }
 
   // A test that made no check is not failed here: the runner counts the checks it judged and decides whether a pass
@@ -1003,15 +1079,16 @@ export class TestRun {
     this.#tracked = []
     return tracked.flatMap((work) => {
       const where = this.describeLine(work.location)
+      // R2: a forgotten await fails, in the rule's form (lane C4).
       if (work.kind !== 'step' && !work.operation.observed) {
-        const message =
+        const words =
           work.kind === 'assertion'
-            ? `${work.label} on ${where} never ran because nothing awaited it. Add await before expect().`
-            : `${work.label} on ${where} was never awaited. Add await before it.`
-        return [failure('not_awaited', message, work.location)]
+            ? { happened: `${work.label} on ${where} never ran because nothing awaited it.`, todo: 'Add await before expect().' }
+            : { happened: `${work.label} on ${where} was never awaited.`, todo: 'Add await before it.' }
+        return [ruleRefusal('R2', { class: 'not_awaited', ...words, location: work.location })]
       }
       if (work.operation.settled) return []
-      return [failure('not_awaited', `${work.label} on ${where} was still running when ${what} returned. Add await before it.`, work.location)]
+      return [ruleRefusal('R2', { class: 'not_awaited', happened: `${work.label} on ${where} was still running when ${what} returned.`, todo: 'Add await before it.', location: work.location })]
     })
   }
 }
@@ -1025,13 +1102,23 @@ function capitalize(text: string): string {
 function calledMethod(command: ActionCommand): string {
   switch (command.kind) {
     case 'press':
+      // Lane D3: the page keyboard's other members are presses too (C-023).
+      if (command.stroke !== undefined) return `keyboard.${command.stroke}`
+      if (command.typed !== undefined) return command.typed === 'keys' ? 'keyboard.type' : 'keyboard.insertText'
       return command.locator === undefined ? 'keyboard.press' : 'press'
+    case 'fill':
+      return command.sequentially === true ? 'pressSequentially' : 'fill'
+    case 'check':
+    case 'uncheck':
+      return command.method ?? command.kind
     case 'nativeKeyboard':
       return `keyboard.${command.operation}`
     case 'nativeAlert':
       return `alert.${command.operation}`
     case 'setChooserFiles':
       return 'setFiles'
+    case 'scrollIntoView':
+      return 'scrollIntoViewIfNeeded'
     default:
       return command.kind
   }

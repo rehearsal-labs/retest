@@ -90,7 +90,8 @@ test('names are compared with the ends trimmed and each run of whitespace read a
   assert.deepEqual(await texts(page, byRole('button', 'Archive   task')), ['archive'])
 })
 
-test('role leaves out elements that are aria-hidden, not displayed, hidden, invisible or inert', async (t) => {
+// C-001: the title says both drivers' outcomes; Retest's own leave an inert element out, the Playwright driver finds it.
+test('role leaves out what aria-hidden, display, hidden and visibility hide, and an inert element on Retest\'s own drivers; the Playwright driver finds the inert one (C-001)', async (t) => {
   const page = await locatorsPage(t)
   if (drivenByPlaywright()) {
     // Playwright's role finder leaves out what aria-hidden, display, hidden and visibility hide, but not what inert
@@ -177,7 +178,8 @@ test('label finds a form control by each source of its name, and reads its value
   }
 })
 
-test('label matches only form controls, never a button with the same name, and skips a hidden field', async (t) => {
+// C-003 and C-170: the title says both drivers' outcomes.
+test('label finds form controls; Retest\'s own drivers skip a button with the same name and a hidden field, the Playwright driver finds both (C-003, C-170)', async (t) => {
   const page = await locatorsPage(t)
   assert.equal((await observe(page, byRole('button', 'Email'))).count, 1)
   if (drivenByPlaywright()) {

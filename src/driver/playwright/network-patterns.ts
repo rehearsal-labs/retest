@@ -1,3 +1,8 @@
+// Ported from Playwright 1.65.1, `packages/isomorphic/urlMatch.ts` (https://github.com/microsoft/playwright): its
+// `urlMatches`, `resolveGlobBase` and `globToRegexPattern`.
+// Copyright (c) Microsoft Corporation.
+// Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). See NOTICE.
+
 import type { RoutePattern, UrlPatternParts } from '../../protocol/routes.ts'
 
 // Which addresses a route's pattern matches on the Playwright driver: Playwright's own rules (C-041), as release 1.65.1

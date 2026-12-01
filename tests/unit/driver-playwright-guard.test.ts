@@ -3,8 +3,8 @@ import type { LocatorRecipe } from '../../src/protocol/locator.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { Call } from '../../src/driver/playwright/call.ts'
-import { guardRecordOf, inputGuardFactsOf, judge, keepGuardRecord, needsStrays, pressTaken } from '../../src/driver/playwright/guard.ts'
-import { guardFinderSource, guardInitSource } from '../../src/driver/playwright/guard-source.ts'
+import { guardRecordOf, inputGuardFactsOf, judge, keepGuardRecord, needsStrays, pressTaken, takenAroundFrame } from '../../src/driver/playwright/guard.ts'
+import { guardFinderSource, guardInitSource, guardStraysPassSource } from '../../src/driver/playwright/guard-source.ts'
 
 // How the guard's answers become an action's outcome, without a browser. The guard itself, in the page, is proved on
 // every engine by tests/integration/driver-playwright-guard.test.ts.
@@ -29,6 +29,7 @@ function seen(overrides: Partial<Extract<Verdict, { status: 'seen' }>> = {}): Ve
     intercepted: null,
     partial: null,
     leaving: null,
+    navigated: null,
     erased: 0,
     focus: '<input data-testid="field">',
     strays: none,
@@ -68,11 +69,11 @@ describe('a press', () => {
     assert.equal(judged.kind === 'failed' && judged.failure.class, 'outcome_unknown')
   })
 
-  test('stopped until the time ran out names the element on top and how many events were stopped', () => {
+  test("stopped until the time ran out names the element on top and how many events were stopped, as R7's refusal of a cover that stays", () => {
     assert.deepEqual(pressTaken({ recipe: save, action: 'click' }, { kind: 'again', landedOn: '<div id="cover">', event: 'pointerdown' }, 6), {
       class: 'not_actionable',
-      message: `Could not click getByTestId('save'): another element, <div id="cover">, was on top of it each time Retest pressed. Retest stopped each press before the page received it.`,
-      details: { check: 'hit-target', interceptedBy: '<div id="cover">', event: 'pointerdown', stoppedEvents: 6 },
+      message: `Refused: R7 real-input\nCould not click getByTestId('save'): another element, <div id="cover">, was on top of it each time Retest pressed. Retest stopped each press before the page received it.\nClose what covers it first, or check that it belongs there.`,
+      details: { check: 'hit-target', interceptedBy: '<div id="cover">', event: 'pointerdown', stoppedEvents: 6, rule: 'R7' },
     })
   })
 })
@@ -99,8 +100,8 @@ describe('typing', () => {
       kind: 'failed',
       failure: {
         class: 'not_actionable',
-        message: `Could not fill getByTestId('field'): the keyboard focus moved to another element, <input id="b">, before Retest typed. Retest stopped the typing before the page received it.`,
-        details: { check: 'focused', focus: '<input id="b">', event: 'beforeinput' },
+        message: `Refused: R7 real-input\nCould not fill getByTestId('field'): the keyboard focus moved to another element, <input id="b">, before Retest typed. Retest stopped the typing before the page received it.\nWait for what moved the keyboard focus, or find the field again.`,
+        details: { check: 'focused', focus: '<input id="b">', event: 'beforeinput', rule: 'R7' },
       },
     })
   })
@@ -111,8 +112,8 @@ describe('typing', () => {
       kind: 'failed',
       failure: {
         class: 'not_actionable',
-        message: `Could not fill getByTestId('field') with {{password}}: the page started to open https://elsewhere.example before Retest typed. Retest kept the page where it was and did not type {{password}}.`,
-        details: { origin: 'https://elsewhere.example', leaving: true },
+        message: `Refused: R1 secret-stays-out\nCould not fill getByTestId('field') with {{password}}: the page started to open https://elsewhere.example before Retest typed. Retest kept the page where it was and did not type {{password}}.\nWait for the page to finish opening the next address, then fill the field there.`,
+        details: { origin: 'https://elsewhere.example', leaving: true, rule: 'R1' },
       },
     })
   })
@@ -125,8 +126,8 @@ describe('typing', () => {
       kind: 'failed',
       failure: {
         class: 'not_actionable',
-        message: `Could not fill getByTestId('field') with {{password}}: the keyboard focus moved into a frame of http://127.0.0.1:5001 before the text arrived. Retest stopped the typing before that frame received it, and typed nothing.`,
-        details: { check: 'focused', frame: 'http://127.0.0.1:5001', event: 'beforeinput' },
+        message: `Refused: R7 real-input\nCould not fill getByTestId('field') with {{password}}: the keyboard focus moved into a frame of http://127.0.0.1:5001 before the text arrived. Retest stopped the typing before that frame received it, and typed nothing.\nWait for what moved the keyboard focus, or find the field again.`,
+        details: { check: 'focused', frame: 'http://127.0.0.1:5001', event: 'beforeinput', rule: 'R7' },
       },
     })
   })
@@ -156,8 +157,8 @@ describe('typing', () => {
       kind: 'failed',
       failure: {
         class: 'not_actionable',
-        message: `Could not fill getByTestId('field') with {{password}}: the page moved to http://127.0.0.1:5002 before the text arrived. Retest stopped the typing before that document received it, and typed nothing.`,
-        details: { origin: 'http://127.0.0.1:5002', moved: true },
+        message: `Refused: R1 secret-stays-out\nCould not fill getByTestId('field') with {{password}}: the page moved to http://127.0.0.1:5002 before the text arrived. Retest stopped the typing before that document received it, and typed nothing.\nWait for the page to finish opening the next address, then fill the field there.`,
+        details: { origin: 'http://127.0.0.1:5002', moved: true, rule: 'R1' },
       },
     })
   })
@@ -175,7 +176,8 @@ describe('a key', () => {
 
   test('that another element would have taken fails at once', () => {
     const judged = judge(seen({ intercepted: { event: 'keydown', by: '<input id="b">' } }), arming('press'), undefined)
-    assert.equal(judged.kind === 'failed' && judged.failure.message, `Could not press the key on getByTestId('field'): the keyboard focus moved to another element, <input id="b">, before the key arrived. Retest stopped the key before the page received it.`)
+    assert.equal(judged.kind === 'failed' && judged.failure.message, `Refused: R7 real-input\nCould not press the key on getByTestId('field'): the keyboard focus moved to another element, <input id="b">, before the key arrived. Retest stopped the key before the page received it.\nWait for what moved the keyboard focus, or find the element again.`)
+    assert.equal(judged.kind === 'failed' && judged.failure.details?.['rule'], 'R7')
   })
 })
 
@@ -193,7 +195,17 @@ describe('the page sources', () => {
 
   test('parse as scripts', () => {
     assert.doesNotThrow(() => new Function(guardInitSource(names)))
+    assert.doesNotThrow(() => new Function(guardInitSource(names, true)))
+    assert.doesNotThrow(() => new Function(guardStraysPassSource(names)))
     assert.doesNotThrow(() => new Function(`return ${guardFinderSource(names)}`))
+  })
+
+  test('make a guard that lets typing nothing armed go on only when it was made shareable and is told so (lane D9)', () => {
+    assert.match(guardInitSource(names), /createGuard\(P, "retest-report-name", false\)/)
+    assert.match(guardInitSource(names, true), /createGuard\(P, "retest-report-name", true\)/)
+    const passing = guardStraysPassSource(names)
+    assert.ok(passing.includes('"retest-request-name"') && passing.includes('{"op":"strays-pass"}'), 'it sends the guard its command by the bridge')
+    for (const forbidden of ['window.__', 'globalThis.', '.data', '.key ']) assert.ok(!passing.includes(forbidden), `the script holds ${forbidden}`)
   })
 
   test('carry the event names, which is all a page would need to reach the guard', () => {
@@ -209,6 +221,17 @@ describe('the page sources', () => {
     assert.deepEqual(source.match(/console\.\w+/g), ['console.debug'])
     assert.ok(source.includes('"retest-report-name"'), 'the report carries a name no page knows')
   })
+})
+
+test("a click a frame heard nothing of, whose press the page's own guard stopped on a cover over the frame, may go again", () => {
+  const inFrame = judge(seen(), arming('click'), undefined)
+  assert.equal(inFrame.kind, 'failed')
+  const around = seen({ pressesStopped: 1, stopped: 3, intercepted: { event: 'pointerdown', by: '<div data-testid="cover">' } })
+  assert.deepEqual(takenAroundFrame(inFrame, seen(), around, 'click'), { kind: 'again', landedOn: '<div data-testid="cover">', event: 'pointerdown' })
+  assert.deepEqual(takenAroundFrame(inFrame, seen({ moveReached: true }), around, 'click'), { kind: 'again', landedOn: '<div data-testid="cover">', event: 'pointerdown' }, 'the mouse reached the frame and brought the cover up')
+  assert.equal(takenAroundFrame(inFrame, seen(), seen(), 'click'), inFrame, 'a page whose guard stopped nothing leaves the judgement as it was')
+  const reachedInFrame = seen({ pressesReached: 1 })
+  assert.equal(takenAroundFrame(inFrame, reachedInFrame, around, 'click'), inFrame, 'a press the frame heard is judged by the frame alone')
 })
 
 describe("what the guard did for a command (review of phase B, finding 3)", () => {

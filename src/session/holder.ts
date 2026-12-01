@@ -652,7 +652,9 @@ export class SessionHolder {
     this.#renewKept(screen)
     const { page } = screen
     if (call.call === 'try') return tryLine({ session: screen.id, on: page, redactor: page.redactor }, call.args, signal)
-    const look: LookScreen = { id: screen.id, app: screen.app, page: page.page, redactor: page.redactor, readWithinMs: page.timeouts.action, watch: screen.watch, kept: screen.from, looked: screen.looked }
+    // The run's own config named the attribute its test ids were read from, which the held page carries (C-004).
+    const attribute = page.testIdAttribute === undefined ? {} : { testIdAttribute: page.testIdAttribute }
+    const look: LookScreen = { id: screen.id, app: screen.app, page: page.page, redactor: page.redactor, readWithinMs: page.timeouts.action, watch: screen.watch, kept: screen.from, looked: screen.looked, ...attribute }
     const answer = await lookAt(look, call.args, signal)
     if (answer.ok) screen.looked = true
     return answer
@@ -669,7 +671,10 @@ export class SessionHolder {
         const on: LinePage = { page: held.session.page, app: held.app, timeouts: bound.timeouts, apps: { kind: 'config', config: bound.loaded, secrets: held.lineSecrets }, openedAt: held.openedAt, redactor: held.redactor }
         return await tryLine({ session: held.id, on, redactor: held.redactor }, call.args, signal)
       }
-      const look: LookScreen = { id: held.id, app: held.app, page: held.session.page, redactor: held.redactor, readWithinMs: bound.timeouts.action, watch: held.watch, looked: held.looked }
+      // The project's config, which the holder read, names the attribute a test id is read from (C-004); a line reads it
+      // from the same config through `apps`.
+      const attribute = bound.loaded.testIdAttribute === undefined ? {} : { testIdAttribute: bound.loaded.testIdAttribute }
+      const look: LookScreen = { id: held.id, app: held.app, page: held.session.page, redactor: held.redactor, readWithinMs: bound.timeouts.action, watch: held.watch, looked: held.looked, ...attribute }
       const answer = await lookAt(look, call.args, signal)
       if (answer.ok) held.looked = true
       return answer

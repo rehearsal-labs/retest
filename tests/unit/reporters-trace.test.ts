@@ -126,6 +126,12 @@ describe('the short trace', () => {
     assert.equal(shortLocator({ by: 'testId', value: 'notice', within: [{ by: 'css', selector: 'main' }] }), 'testId "notice"')
     assert.equal(shortLocator({ by: 'text', text: { pattern: '^Order #', flags: 'i' }, pick: 'first' }), 'text /^Order #/i.first()')
     assert.equal(shortLocator({ by: 'label', text: 'Card number' }), 'label "Card number"')
+    assert.equal(shortLocator({ by: 'altText', text: 'Company logo' }), 'altText "Company logo"')
+    assert.equal(shortLocator({ by: 'xpath', selector: '//main' }), 'xpath "//main"')
+  })
+
+  test('writes a locator whose last step narrows the one before whole, since that step says nothing alone', () => {
+    assert.equal(shortLocator({ by: 'filter', hasText: 'Milk', within: [{ by: 'role', role: 'listitem' }] }), "getByRole('listitem').filter({ hasText: 'Milk' })")
   })
 })
 
@@ -165,7 +171,7 @@ describe('the short trace of a run', () => {
     const lines = traceLines(trace, { kind: 'not-kept', reason: 'Every test passed, so no page was kept.' })
     fitsOneScreen(lines)
     assert.match(lines[0] ?? '', new RegExp(`^WARNING opens the page and checks nothing +${runFile.replaceAll('.', '\\.')}:${lineOf("test('opens the page and checks nothing'")} +0:0\\d$`))
-    assert.ok(lines.includes('  rule     R2'), lines.join('\n'))
+    assert.ok(lines.includes('  rule     R2 must-check'), lines.join('\n'))
     const warning = lines.slice(lines.findIndex((line) => line.startsWith('  warning')))
     assert.match(warning.join(' ').replace(/\s+/g, ' '), /warning R2 must-check: There are no checks in this test\. Add an expect\(\) on the page for what the person should see at the end\./)
   })

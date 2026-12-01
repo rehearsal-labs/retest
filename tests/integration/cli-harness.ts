@@ -8,16 +8,17 @@ import assert from 'node:assert/strict'
 import { execFile, execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { mkdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
 import { agentVariables } from '../../src/cli/agent-detection.ts'
 import { locateSupervisor } from '../../src/cli/install/supervisor-locate.ts'
 import { retestEventSchema } from '../../src/protocol/events.ts'
+import { layoutMatchers } from '../../src/protocol/layout-checks.ts'
 import { runResultSchema } from '../../src/protocol/result.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { childLogFile, eventsFile, resultFile, statesFolder } from '../../src/protocol/run-folder.ts'
@@ -30,7 +31,7 @@ import { readEvents as readInterruptedEvents } from '../../src/store/read-run-fo
 import { npmCommand } from '../support/npm-command.ts'
 import { tempFolder } from '../support/temp-folder.ts'
 import { browserPath, groupExists, processesUsing, waitForGroupEnd } from './browser-harness.ts'
-import { engineUnderTest, type TestEngine } from './engines.ts'
+import { drivenByPlaywright, engineUnderTest, type TestEngine } from './engines.ts'
 
 export const repositoryRoot: string = fileURLToPath(new URL('../../', import.meta.url))
 
@@ -101,8 +102,10 @@ const releaseWaitMs = 5000
 export async function scratchFolder(t: TestContext, prefix = 'retest-cli-'): Promise<string> {
   const folder = tempFolder(prefix)
   // On Windows a file in the folder can still be held for a moment after the command and what it started have ended,
-  // and refuses removal meanwhile (EBUSY), so the removal is asked again then.
-  t.after(() => rm(folder, { recursive: true, force: true, ...(process.platform === 'win32' ? { maxRetries: 10 } : {}) }))
+  // and refuses removal meanwhile (EBUSY). Everywhere, a test's process left by a run killed outright writes Node's
+  // compile cache into the folder as it exits, which can land while the folder is removed (ENOTEMPTY, seen on macOS).
+  // The removal is asked again then.
+  t.after(() => rm(folder, { recursive: true, force: true, maxRetries: 10 }))
   return folder
 }
 
@@ -567,7 +570,7 @@ export function assertJudged(events: readonly RetestEvent[]): void {
   for (const [index, event] of events.entries()) {
     if (event.type !== 'assertion.passed') continue
     const passed = `assertion.passed ${event.matcher} at sequence ${event.sequence}`
-    if (/^(not\.)?(toOverlap|toOverflowViewport|toHaveClippedText|toScrollHorizontally)$/.test(event.matcher)) {
+    if (layoutMatchers.some((matcher) => event.matcher === matcher || event.matcher === `not.${matcher}`)) {
       assert.equal(event.judgedBy, 'parent', `${passed} was judged by the parent`)
       assert.match(event.observationId ?? '', /^o\d+$/, `${passed} names the layout look it rested on`)
       assert.ok(event.layout !== undefined, `${passed} records what that look measured`)
@@ -616,9 +619,23 @@ export async function assertReleased(retest: RetestProcess, events: readonly Ret
   if (output !== undefined) assert.deepEqual(statesLeftIn(output), [], 'no saved sign-in state is left in the run folder')
 }
 
-/** The Retest browser profiles in a folder. */
+/** The browser profiles a run of Retest made in a folder: its own, and on the Playwright driver Playwright's. */
 export function profilesIn(folder: string): string[] {
-  return readdirSync(folder).filter((name) => name.startsWith(profilePrefix))
+  return readdirSync(folder).filter((name) => name.startsWith(profilePrefix) || (drivenByPlaywright() && holdsPlaywrightProfile(join(folder, name))))
+}
+
+// On the Playwright driver a browser's profile is the folder Playwright makes for it, inside the folder of its launch,
+// which is Retest's own (lane B10, D118); the launch's folder stands for the profile.
+const launchFolder = /^retest-browser-\d+-[A-Za-z0-9]{6}$/
+const playwrightProfile = /^playwright_(?:chromium|firefox|webkit)dev_profile-/
+
+function holdsPlaywrightProfile(path: string): boolean {
+  if (!launchFolder.test(basename(path))) return false
+  try {
+    return readdirSync(path).some((name) => playwrightProfile.test(name))
+  } catch {
+    return false
+  }
 }
 
 /** Everything in a folder that Retest names as its own: browser profiles, and any other `retest-` folder or file. */
@@ -836,7 +853,7 @@ export type HostScript = {
  */
 export function hostScript(script: HostScript): string {
   return `import type { Reporter } from '@rehearsal-labs/retest/runner'
-import { chrome, defineConfig } from '@rehearsal-labs/retest'
+import { chrome, defineConfig, firefox, webkit } from '@rehearsal-labs/retest'
 import { resolveSecrets, runFiles, validateConfig } from '@rehearsal-labs/retest/runner'
 
 const outputDir = process.argv.at(-1) ?? ''
@@ -1110,7 +1127,11 @@ export function typecheck(compiler: string, project: string, tsconfig = 'tsconfi
   return runProgram(process.execPath, [compiler, '-p', tsconfig, '--pretty', 'false'], project)
 }
 
-export type Packed = { tarball: string; npmEnv: NodeJS.ProcessEnv }
+export type Packed = { tarball: string; npmEnv: NodeJS.ProcessEnv; dependencies: Readonly<Record<string, string>> }
+
+// Retest's dependency, playwright, and its own, playwright-core (D146): an install here never reaches the network, so
+// each is packed from this checkout's node_modules and the project's overrides point the dependency at that tarball.
+const packedDependencies = ['playwright-core', 'playwright'] as const
 
 /**
  * Builds Retest and packs it into `folder`, with an npm cache of its own there, which keeps every install away
@@ -1124,7 +1145,16 @@ export async function packRetest(folder: string): Promise<Packed> {
   assertSucceeded(await runNpm(['pack', '--pack-destination', pack], repositoryRoot, npmEnv), 'npm pack')
   const [tarball, ...others] = readdirSync(pack)
   assert.ok(tarball !== undefined && others.length === 0, 'npm pack made one tarball')
-  return { tarball: join(pack, tarball), npmEnv }
+  const dependencies: Record<string, string> = {}
+  await mkdir(join(folder, 'dependencies'), { recursive: true })
+  for (const name of packedDependencies) {
+    const source = join(repositoryRoot, 'node_modules', name)
+    const packed = await runNpm(['pack', '--ignore-scripts', '--pack-destination', join(folder, 'dependencies'), source], repositoryRoot, npmEnv)
+    assertSucceeded(packed, `npm pack ${name}`)
+    const file = packed.stdout.trim().split('\n').at(-1) ?? ''
+    dependencies[name] = join(folder, 'dependencies', file)
+  }
+  return { tarball: join(pack, tarball), npmEnv, dependencies }
 }
 
 /**
@@ -1143,10 +1173,25 @@ export function installedRetest(project: string, platform: NodeJS.Platform = pro
   return [process.execPath, join(installed, bin)]
 }
 
-/** Installs the packed tarball into a project with no network. */
+/**
+ * Installs the packed tarball into a project with no network. On the Playwright driver the project also gets this
+ * checkout's `playwright`, as `npm install playwright` would give it: Retest keeps the package among its development
+ * dependencies until the old drivers go (decision D42), so an installed Retest finds it only beside itself.
+ */
 export async function installPacked(project: string, packed: Packed): Promise<void> {
+  await overrideDependencies(project, packed)
   const install = ['install', '--offline', '--no-audit', '--no-fund', packed.tarball]
   assertSucceeded(await runNpm(install, project, packed.npmEnv), 'npm install --offline')
+}
+
+// Points the project's overrides at the tarballs of Retest's dependencies, so an offline install takes them as npm would
+// take them from the registry: beside Retest in node_modules, and listed by nothing of the project's own.
+async function overrideDependencies(project: string, packed: Packed): Promise<void> {
+  const path = join(project, 'package.json')
+  const manifest: unknown = existsSync(path) ? JSON.parse(await readFile(path, 'utf8')) : {}
+  assert.ok(typeof manifest === 'object' && manifest !== null, `${path} holds an object`)
+  const overrides = Object.fromEntries(Object.entries(packed.dependencies).map(([name, tarball]) => [name, `file:${tarball}`]))
+  await writeFile(path, `${JSON.stringify({ ...manifest, overrides }, null, 2)}\n`)
 }
 
 /**

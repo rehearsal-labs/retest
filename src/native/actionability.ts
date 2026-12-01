@@ -9,6 +9,7 @@ import type { ExecutorAnswer, ExecutorElements, ExecutorSession, JsonValue, Rect
 import { waitBeforeRead, waitUntilDeadline } from '../assertions/wait-before-read.ts'
 import { describeEmptyStep, describeLocator } from '../protocol/locator.ts'
 import { quoteText } from '../protocol/text.ts'
+import { ruleRefusal } from '../protocol/rules.ts'
 import { alertsOf, blockingAlert, describeAlert } from './alerts.ts'
 import { coveringKeyboard } from './keyboard.ts'
 import { describeElement, enabledReading, identifierOf, locate, platformName, predicateFor, resolutionPlan, visibilityReading } from './locators.ts'
@@ -465,11 +466,22 @@ function unreadyFailure(last: Unready, subject: ActionSubject, needs: ActionNeed
     const detail = last.detail === undefined ? '' : ` ${capitalise(last.detail)}.`
     return { class: 'not_found', message: `Could not ${action}: no element matched within ${waitedMs} ms.${step === undefined ? '' : ` ${step}`}${unverified}${detail}`, details: { waitedMs } }
   }
-  return {
-    class: 'not_actionable',
-    message: `Could not ${action} within ${waitedMs} ms: ${becauseOf[last.check]}: ${last.detail}.`,
-    details: { check: last.check, waitedMs },
-  }
+  const happened = `Could not ${action} within ${waitedMs} ms: ${becauseOf[last.check]}: ${last.detail}.`
+  const details = { check: last.check, waitedMs }
+  // R8: an alert nobody waited for stops the input. R7: something over the element, the software keyboard or another
+  // window, stops it, which Retest refuses itself. Each in the rule's form (lane C4). An element not yet visible, enabled
+  // or still is waited for as any driver waits, and reading the app's tree is neither, so those name no rule (D151).
+  if (last.check === 'alert') return ruleRefusal('R8', { class: 'not_actionable', happened, todo: reachAdvice[last.check], details })
+  if (last.check === 'hittable' || last.check === 'keyboard' || last.check === 'front') return ruleRefusal('R7', { class: 'not_actionable', happened, todo: reachAdvice[last.check], details })
+  return { class: 'not_actionable', message: happened, details }
+}
+
+// What to do about an element of an app a person could not reach, by the check that names a rule.
+const reachAdvice: Readonly<Record<Extract<Check, 'alert' | 'keyboard' | 'hittable' | 'front'>, string>> = {
+  alert: 'If the alert belongs there, answer it first.',
+  keyboard: 'Dismiss the software keyboard, then act on the element.',
+  hittable: 'Check what lies over the element, and act once a person could tap it.',
+  front: 'Bring the app to the front with nothing over it, then act on it.',
 }
 
 function capitalise(text: string): string {

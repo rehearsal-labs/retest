@@ -7,6 +7,8 @@ import type { Schema } from '../protocol/schema.ts'
 import type { EventOfType, TestEvent } from './run-record.ts'
 import { readArtifact } from '../diagnostics/artifact.ts'
 import { evaluationWarnings } from '../evaluation/report.ts'
+import { describeLocator } from '../protocol/locator.ts'
+import { isRuleId, ruleInMessage, ruleTitle } from '../protocol/rules.ts'
 import { testWarning } from '../protocol/warnings.ts'
 import { s } from '../protocol/schema.ts'
 import { printable, quoteRecorded, titleWithin } from './format.ts'
@@ -214,7 +216,7 @@ export function traceLines(trace: ShortTrace, screen: TraceScreen): string[] {
     ...stepLines(trace),
     ...consoleLines(trace.console),
     ...networkLines(trace.network),
-    labelled('rule', trace.rule ?? 'none'),
+    labelled('rule', trace.rule === null ? 'none' : isRuleId(trace.rule) ? ruleTitle(trace.rule) : trace.rule),
     ...warningLines(trace.warnings),
     ...(trace.otherTests === 0 ? [] : [labelled('others', `${trace.otherTests} more ${trace.otherTests === 1 ? 'test' : 'tests'} did not pass`)]),
     ...screenLines(screen),
@@ -495,7 +497,10 @@ function failedStepOf(steps: readonly ListedStep[], tops: ReadonlyMap<string, st
 
 function failureOf(call: FailedCall | undefined, failure: Failure | undefined): TraceFailure {
   const shown = call?.failure ?? failure
-  const problem = shown === undefined ? undefined : `${shown.class}: ${printable(shown.message.split('\n')[0] ?? '')}`
+  // A refusal in a rule's form names its rule on its first line, which the trace's rule line says already: what
+  // happened is its second.
+  const said = shown === undefined ? undefined : shown.message.split('\n')[ruleInMessage(shown.message) === undefined ? 0 : 1]
+  const problem = shown === undefined ? undefined : `${shown.class}: ${printable(said ?? '')}`
   if (call === undefined) return problem === undefined ? {} : { problem }
   const label = callLabel(call)
   if (call.type === 'assertion.failed' && call.expected !== null && call.actual !== null) return { call: label, expected: expectedShown(call.expected, call.comparison), saw: quoteRecorded(call.actual) }
@@ -537,10 +542,13 @@ function callLabel(call: Call): string {
  */
 export function shortLocator(recipe: LocatorRecipe): string {
   const { within: _within, dialect: _dialect, frame: _frame, ...step } = recipe
-  return `${shortStep(step)}${pickWords(step.pick)}`
+  const finder = shortFinder(step)
+  return finder === undefined ? describeLocator(recipe) : `${finder}${pickWords(step.pick)}`
 }
 
-function shortStep(step: LocatorStep): string {
+// A finder's step, short; a step that narrows the one before (a pick, a filter, and, or) says nothing alone, so the
+// recipe is then written whole.
+function shortFinder(step: LocatorStep): string | undefined {
   switch (step.by) {
     case 'role':
       return step.name === undefined ? step.role : `${step.role} ${textWords(step.name)}`
@@ -552,8 +560,19 @@ function shortStep(step: LocatorStep): string {
       return `text ${textWords(step.text)}`
     case 'placeholder':
       return `placeholder ${textWords(step.text)}`
+    case 'altText':
+      return `altText ${textWords(step.text)}`
+    case 'title':
+      return `title ${textWords(step.text)}`
     case 'css':
       return `css ${textWords(step.selector)}`
+    case 'xpath':
+      return `xpath ${textWords(step.selector)}`
+    case 'pick':
+    case 'filter':
+    case 'and':
+    case 'or':
+      return undefined
   }
 }
 

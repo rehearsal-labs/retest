@@ -1,10 +1,10 @@
 import type { AriaRole } from '../../protocol/aria-role.ts'
 import type { Failure } from '../../protocol/failures.ts'
-import type { LocatorPick, LocatorRecipe } from '../../protocol/locator.ts'
+import type { LocatorDialect, LocatorPick, LocatorRecipe, LocatorStep } from '../../protocol/locator.ts'
 import type { Locator, Page } from './library.ts'
 import { locatorProblem, locatorSteps } from '../../protocol/locator.ts'
 import { pinnedTo } from './finders-identity.ts'
-import { frameScope, stepFinder } from './finders.ts'
+import { frameScope, stepIn } from './finders.ts'
 
 // The one entry point every lane uses to turn a locator recipe into Playwright locators. It checks the recipe as the
 // parent does, finds the frame the recipe names, and builds one step after another, each inside the elements the step
@@ -12,13 +12,32 @@ import { frameScope, stepFinder } from './finders.ts'
 // finders.ts; this file only composes them, and only the foundation changes it. The building is written over any
 // locator type with Playwright's finders, so a test can follow it with no browser.
 
+/** The options Playwright's `getByRole` takes. */
+export type RoleFinderOptions = {
+  name?: string | RegExp
+  description?: string | RegExp
+  exact?: boolean
+  checked?: boolean
+  disabled?: boolean
+  expanded?: boolean
+  includeHidden?: boolean
+  level?: number
+  pressed?: boolean
+  selected?: boolean
+}
+
+/** What Playwright's `filter()` keeps of a locator's matches, as a step's filter asks it. */
+export type FilterOptions<L> = { has?: L; hasNot?: L; hasText?: string | RegExp; hasNotText?: string | RegExp }
+
 /** Where a step looks, written as the finders Playwright's page, frames and locators share. */
 export interface FinderScope<L> {
-  getByRole(role: AriaRole, options?: { name?: string | RegExp; exact?: boolean }): L
-  getByTestId(testId: string): L
+  getByRole(role: AriaRole, options?: RoleFinderOptions): L
+  getByTestId(testId: string | RegExp): L
   getByText(text: string | RegExp, options?: { exact?: boolean }): L
   getByLabel(text: string | RegExp, options?: { exact?: boolean }): L
   getByPlaceholder(text: string | RegExp, options?: { exact?: boolean }): L
+  getByAltText(text: string | RegExp, options?: { exact?: boolean }): L
+  getByTitle(text: string | RegExp, options?: { exact?: boolean }): L
   locator(selector: string): L
 }
 
@@ -27,9 +46,22 @@ export interface Matches<L> extends FinderScope<L> {
   first(): L
   last(): L
   nth(index: number): L
+  /** The matches a filter keeps, as Playwright's `filter()` keeps them. */
+  filter(options: FilterOptions<L>): L
+  /** The matches `locator` finds too, as Playwright's `and()` keeps them. */
+  and(locator: L): L
+  /** These matches and those `locator` finds, as Playwright's `or()` gives them. */
+  or(locator: L): L
   /** The frame the element holds, as a scope its own steps look in, as Playwright's `contentFrame()` gives it. */
   contentFrame(): FinderScope<L>
 }
+
+/**
+ * What every step of a recipe is built with: the rules it finds by, and where the locators a step holds start, which is
+ * the page itself, since Playwright reads them from each match or from the document the recipe finds in, never through
+ * the frames on the recipe's path.
+ */
+export type StepContext<L> = { readonly dialect: LocatorDialect | undefined; readonly root: FinderScope<L> }
 
 /**
  * One step of a located recipe: what it keeps after its pick, and what it matched before the pick, which an empty look
@@ -63,20 +95,31 @@ export function locateIn<L extends Matches<L>>(scope: FinderScope<L>, recipe: Lo
   if (problem !== undefined) return { ok: false, failure: problem }
   const framed = frameScope(scope, recipe)
   if (!framed.ok) return framed
-  return { ok: true, ...buildSteps(framed.scope, recipe) }
+  return { ok: true, ...buildSteps(framed.scope, recipe, scope) }
 }
 
 /**
- * Builds each step of a recipe inside the one before it, starting in `scope`, with each step's pick.
+ * Builds each step of a recipe after the one before it, starting in `scope`, with each step's pick. `root` is the page
+ * the locators a step holds start in, `scope` itself when it is the page.
  *
  * @example buildSteps(page, { by: 'text', text: 'Save', within: [{ by: 'testId', value: 'dialog' }] }).locator // page.getByTestId('dialog').getByText('Save', { exact: true })
  */
-export function buildSteps<L extends Matches<L>>(scope: FinderScope<L>, recipe: LocatorRecipe): { readonly locator: L; readonly steps: readonly LocatedStep<L>[] } {
+export function buildSteps<L extends Matches<L>>(scope: FinderScope<L>, recipe: LocatorRecipe, root: FinderScope<L> = scope): { readonly locator: L; readonly steps: readonly LocatedStep<L>[] } {
+  return buildStepList(scope, locatorSteps(recipe), { dialect: recipe.dialect, root })
+}
+
+/**
+ * Builds steps one after another, starting in `scope`: a finder inside what the step before kept, any other step on
+ * those matches themselves (`stepIn`), each with its pick.
+ *
+ * @example buildStepList(page, [{ by: 'role', role: 'listitem' }, { by: 'pick', pick: 1 }], { dialect: undefined, root: page }).locator // page.getByRole('listitem').nth(1)
+ */
+export function buildStepList<L extends Matches<L>>(scope: FinderScope<L>, list: readonly LocatorStep[], context: StepContext<L>): { readonly locator: L; readonly steps: readonly LocatedStep<L>[] } {
   const steps: LocatedStep<L>[] = []
   let within: FinderScope<L> = scope
   let last: L | undefined
-  for (const step of locatorSteps(recipe)) {
-    const matched = stepFinder(within, step, recipe.dialect)
+  for (const step of list) {
+    const matched = stepIn(within, last, step, context)
     const kept = withPick(matched, step.pick)
     steps.push({ kept, matched, pick: step.pick })
     within = kept

@@ -101,8 +101,8 @@ export const refusedTry: TryAnswer = {
   steps: [{ label: 'click button "Pay now"', outcome: 'failed', durationMs: 10_004 }],
   failure: {
     class: 'not_actionable',
-    message: 'Could not click getByRole(\'button\', { name: \'Pay now\' }): another element, <button class="cookies-choice">, covers its centre.',
-    details: { check: 'hit-target', covering: '<button class="cookies-choice">', rule: 'R7 real-input' },
+    message: 'Refused: R7 real-input\nCould not click getByRole(\'button\', { name: \'Pay now\' }): another element, <button class="cookies-choice">, covers its centre.\nClose what covers it first, or check that it belongs there.',
+    details: { check: 'hit-target', covering: '<button class="cookies-choice">', rule: 'R7' },
   },
   durationMs: 10_820,
 }
@@ -114,6 +114,7 @@ export const refusedTryText: readonly string[] = [
   'Refused: R7 real-input',
   'Not actionable: Could not click getByRole(\'button\', { name: \'Pay now\' }):',
   'another element, <button class="cookies-choice">, covers its centre.',
+  'Close what covers it first, or check that it belongs there.',
   'A line that failed is never one to keep.',
   'A try is not a pass. Only run decides whether the test passes.',
 ]

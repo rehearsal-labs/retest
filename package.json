@@ -65,6 +65,7 @@
     "LICENSE",
     "skill/SKILL.md",
     "skill/references/*.md",
+    "NOTICE",
     "src/cli/install/media-notices.txt",
     "src/cli/install/licences/**"
   ],
@@ -82,6 +83,9 @@
     "test": "npm run test:unit && npm run test:types && npm run test:integration",
     "bench": "node benchmarks/run.ts",
     "proof:webkit": "node --conditions=retest-source proofs/webkit/run.ts"
+  },
+  "dependencies": {
+    "playwright": "1.65.1"
   },
   "peerDependencies": {
     "@ai-sdk/anthropic": "^4.0.71",
@@ -110,7 +114,6 @@
   "devDependencies": {
     "@types/node": "24.19.0",
     "agent-device": "0.21.36",
-    "playwright": "1.65.1",
     "typescript": "6.0.3",
     "typescript-7": "npm:typescript@7.0.2"
   }

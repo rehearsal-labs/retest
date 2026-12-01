@@ -52,6 +52,27 @@ describe('the words of a look and a try', () => {
     assert.deepEqual(answerText({ call: 'try', args: { line: passedTry.keep ?? '' } }, { ok: true, answer: passedTry }, now), { ok: true, text: passedTryText.join('\n') })
   })
 
+  test("a try the page's driver could not take gives the one error for the capability as it stands, with no class before it", () => {
+    const answer: TryAnswer = {
+      session: 's1',
+      status: 'failed',
+      steps: [{ label: 'click testId "twice"', outcome: 'failed', durationMs: 4 }],
+      failure: { class: 'unsupported', message: "Not supported: doubleClick\nRetest's own Chromium driver cannot double-click.\nRun this test on a target whose driver can double-click.", details: { capability: 'doubleClick', driver: 'retest', drives: 'chromium', inputSent: false } },
+      durationMs: 120,
+    }
+    const words = answerText({ call: 'try', args: { line: 'x' } }, { ok: true, answer }, now)
+    assert.equal(words.exitCode, 1)
+    assert.deepEqual(words.text.split('\n'), [
+      'The line failed in 0.1s.',
+      `  ${'click testId "twice"'.padEnd(36)}  failed after 0.0s`,
+      'Not supported: doubleClick',
+      "Retest's own Chromium driver cannot double-click.",
+      'Run this test on a target whose driver can double-click.',
+      'A line that failed is never one to keep.',
+      'A try is not a pass. Only run decides whether the test passes.',
+    ])
+  })
+
   test('a try a rule refused names the rule, gives nothing to keep, and exits 1, as a failed test does', () => {
     assert.deepEqual(answerText({ call: 'try', args: { line: "await page.getByRole('button', { name: 'Pay now' }).click()" } }, { ok: true, answer: refusedTry }, now), { ok: true, text: refusedTryText.join('\n'), exitCode: 1 })
   })

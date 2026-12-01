@@ -193,17 +193,23 @@ test('a proxy password, two judge keys and two typed secrets reach no file, no r
   assert.equal(through.failure?.message, `Could not open ${app.url}/ through the proxy http://127.0.0.1:${closedPort}/: ${chromeSaid}. The proxy failed, not the app.`)
   assert.equal(through.failure?.details?.['proxy'], `http://127.0.0.1:${closedPort}/`)
   const evaluations: EvaluationRecord[] = result.evaluations ?? []
+  // C-063: the page's two fields are password inputs, which the Playwright driver reads before the first key and after
+  // the last, so the screenshot of them holding the secrets as dots goes to the judge. Retest's own drivers read no field,
+  // so the policy withholds it there.
   assert.deepEqual(
     evaluations.map((each) => [each.checkId, each.source, each.judge, each.verdict]),
     [
-      ['evaluation-1', 'test', 'anthropic', 'error'],
+      ['evaluation-1', 'test', 'anthropic', onPlaywright ? 'pass' : 'error'],
       ['evaluation-2', 'test', 'anthropic', 'pass'],
       ['evaluation-3', 'test', 'openai', 'pass'],
       ['host-greeting', 'host', 'openai', 'pass'],
     ],
   )
-  assert.equal(evaluations[0]?.reason, 'Retest withheld this capture of web by policy: the secret "password" was typed into a field Retest could not read, and the field had not been seen to stop showing it.')
-  assert.deepEqual(evaluations[0]?.evidence, [], 'the refused secret scene supplies no pixels to the judge')
+  if (onPlaywright) assert.deepEqual(evaluations[0]?.evidence.map((evidence) => evidence.kind), ['screenshot'], 'the masked fields are kept for the judge')
+  else {
+    assert.equal(evaluations[0]?.reason, 'Retest withheld this capture of web by policy: the secret "password" was typed into a field Retest could not read, and the field had not been seen to stop showing it.')
+    assert.deepEqual(evaluations[0]?.evidence, [], 'the refused secret scene supplies no pixels to the judge')
+  }
   const web = result.diagnostics?.find((summary) => summary.app === 'web')
   assert.ok(web?.path !== undefined && web.console.state === 'complete' && web.network.state === 'complete', JSON.stringify(result.diagnostics))
 

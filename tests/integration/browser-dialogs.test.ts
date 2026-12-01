@@ -10,7 +10,7 @@ import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { assertOk, check, click, failureOf, goto, launch, observe, observeUntil, openApp, openPage, scratchFolder, sharedBrowser, timed, within } from './browser-harness.ts'
-import { drivenByPlaywright, engineAbsence, launchTestElectron } from './engines.ts'
+import { drivenByPlaywright, engineAbsence, engineUnderTest, launchTestElectron } from './engines.ts'
 import { agentHost, assertActed, openOn, TASK_APP_PASSWORD, waitForText } from './agent-harness.ts'
 
 // JavaScript dialogs on Chrome, against the driver: a page armed for a dialog hands it over while the action that
@@ -125,8 +125,8 @@ test('a dialog nothing waited for fails its click at once, is dismissed, and the
   assert.ok(ms < 1500, `the click should fail at once, took ${ms} ms of its 5000`)
   assert.deepEqual(failureOf(result), {
     class: 'not_actionable',
-    message: "The page opened a confirm dialog while Retest tried to click getByTestId('confirm'). Retest dismissed it. To answer it, wrap the action in page.dialog().",
-    details: { dialog: 'confirm', dialogMessage: 'Delete this task?', answered: 'dismissed', command: "click getByTestId('confirm')", inputSent: true },
+    message: "Refused: R8 nothing-unasked\nThe page opened a confirm dialog while Retest tried to click getByTestId('confirm'). Retest dismissed it.\nTo answer it, wrap the action in page.dialog().",
+    details: { dialog: 'confirm', dialogMessage: 'Delete this task?', answered: 'dismissed', command: "click getByTestId('confirm')", inputSent: true, rule: 'R8' },
   })
   assert.deepEqual(heard, [{ type: 'confirm', message: 'Delete this task?', answered: 'dismissed', during: true }])
   const { value: status, ms: lookMs } = await timed(observe(page, 'status'))
@@ -180,7 +180,7 @@ test('an agent session hears every dialog Retest answered: one during an action 
   assert.equal(confirmed.input, 'sent')
   assert.deepEqual(confirmed.result, {
     ok: false,
-    failure: { class: 'not_actionable', message: "The page showed a confirm dialog that says \"Delete this task?\" while Retest tried to click getByTestId('confirm'). Retest answered no.", details: { dialog: 'confirm', answered: 'dismissed', inputSent: true } },
+    failure: { class: 'not_actionable', message: "The page showed a confirm dialog that says \"Delete this task?\" while Retest tried to click getByTestId('confirm'). Retest answered no.", details: { dialog: 'confirm', answered: 'dismissed', inputSent: true, rule: 'R8' } },
   })
   assert.equal(confirmed.dialogs, undefined, 'a dialog during an action is named in its failure, and not again')
   await waitForText(session, { by: 'testId', value: 'status' }, 'Kept')
@@ -229,6 +229,13 @@ test('two dialogs in a row are handed over by two waits, the second armed while 
   assert.equal((await observe(page, 'status')).text, 'Second accepted')
 })
 
+// A page cannot word its beforeunload dialog. Chrome and WebKit hand it over with no message; Playwright's Firefox gives
+// its own sentence, which the dialog carries as Playwright gives it (Firefox answered no dialog on Retest's own driver).
+function beforeunloadMessage(): string {
+  if (!drivenByPlaywright() || engineUnderTest().name !== 'firefox') return ''
+  return 'This page is asking you to confirm that you want to leave \u2014 information you\u2019ve entered may not be saved.'
+}
+
 test('a beforeunload dialog from goto is handed over; accepted, the page leaves, and dismissed, the page stays', async (t) => {
   const page = await dialogsPage(t)
   assertOk(await check(page, 'guard'))
@@ -237,7 +244,7 @@ test('a beforeunload dialog from goto is handed over; accepted, the page leaves,
   assert.ok(staying.ok)
   const leaving = goto(page, '/dialogs/next')
   const kept = await openedDialog(staying.opened)
-  assert.deepEqual([kept.type, kept.message, kept.defaultValue], ['beforeunload', '', ''])
+  assert.deepEqual([kept.type, kept.message, kept.defaultValue], ['beforeunload', beforeunloadMessage(), ''])
   await answer(page, kept, false)
   const refused = failureOf(await leaving)
   assert.equal(refused.class, 'not_actionable', JSON.stringify(refused))
@@ -259,7 +266,7 @@ test('a beforeunload dialog nothing waited for is accepted, so the goto leaves, 
   assertOk(await check(page, 'guard'))
   const failed = failureOf(await goto(page, '/dialogs/next'))
   assert.equal(failed.class, 'not_actionable')
-  assert.match(failed.message, /^The page opened a beforeunload dialog while Retest tried to open http:\/\/127\.0\.0\.1:\d+\/dialogs\/next\. Retest accepted it, so the page could leave\. To answer it, wrap the action in page\.dialog\(\)\.$/)
+  assert.match(failed.message, /^Refused: R8 nothing-unasked\nThe page opened a beforeunload dialog while Retest tried to open http:\/\/127\.0\.0\.1:\d+\/dialogs\/next\. Retest accepted it, so the page could leave\.\nTo answer it, wrap the action in page\.dialog\(\)\.$/)
   await observeUntil(page, 'arrived', (seen) => seen.text === 'Arrived')
 })
 

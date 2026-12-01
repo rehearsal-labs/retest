@@ -168,7 +168,11 @@ test('a killed browser tells each disconnect listener once, including one added 
   assert.match(reasons[0] ?? '', killed)
 })
 
-test('killing the browser while an action waits for its element fails as a lost session', async (t) => {
+// Retest's own driver waits for the element itself, so a browser lost during that wait sent nothing. On the Playwright
+// driver the wait and the click are one call to Playwright (V5), and from the moment the call is handed over its input
+// counts as unknown until Playwright answers; a browser that goes while the call is out leaves no answer to read (D168).
+// The run's exit for such a test, 2, is gate C's R4 case in rules.test.ts.
+test('killing the browser while an action waits for its element ends the wait: lost before input, or unknown on the Playwright driver', async (t) => {
   const site = await servePages(t, { '/': FAR_AND_DISABLED })
   const browser = await launch(t)
   const page = await openPage(t, browser, site.url)
@@ -178,8 +182,13 @@ test('killing the browser while an action waits for its element fails as a lost 
   await crashBrowser(browser)
   const { value, ms } = await clicking
   const failure = failureOf(value)
-  assert.equal(failure.class, 'session_lost')
-  assert.match(failure.message, /^Retest lost the page before it could click getByTestId\('far'\): /)
+  if (drivenByPlaywright()) {
+    assert.equal(failure.class, 'outcome_unknown', failure.message)
+    assert.match(failure.message, /^Retest lost the page after it began to click getByTestId\('far'\), so it cannot tell whether that took effect: /)
+  } else {
+    assert.equal(failure.class, 'session_lost', failure.message)
+    assert.match(failure.message, /^Retest lost the page before it could click getByTestId\('far'\): /)
+  }
   assert.ok(ms < 3000, `the loss should end the wait, took ${ms} ms`)
 })
 
@@ -220,7 +229,10 @@ test('a click stopped before it pressed ends at once, sends nothing and says so'
   assert.equal(site.posts('/clicked'), 1, 'only the later click reached the button')
 })
 
-test('a click stopped after its press was sent is never released, and says the press was sent', async (t) => {
+// Retest's own driver sends a click as its own steps and sends nothing after a stop. On the Playwright driver the click
+// is one call to Playwright's server, which finishes a click it has begun, so the page may hear the release and the
+// click after the stop (V5, D168). Either way the failure says the press went and may have taken effect (R4).
+test("a click stopped after its press was sent says the press was sent, and on Retest's own driver is never released", async (t) => {
   const site = await servePages(t, { '/': BUSY_ON_PRESS })
   const browser = await launch(t)
   const page = await openPage(t, browser, site.url)
@@ -240,7 +252,12 @@ test('a click stopped after its press was sent is never released, and says the p
   })
   assert.ok(ms < 1500, `the click should end while the page is still busy, took ${ms} ms`)
   // The page answers once its press handler returns; a release sent before the stop would have been handled first.
-  assert.equal((await observe(page, 'status')).text, 'pressed')
+  const status = (await observe(page, 'status')).text
+  if (drivenByPlaywright()) {
+    assert.ok(status === 'pressed' || status === 'pressed released clicked', `the page shows ${status}`)
+    return
+  }
+  assert.equal(status, 'pressed')
   assert.equal((await observe(page, 'status')).text, 'pressed')
 })
 

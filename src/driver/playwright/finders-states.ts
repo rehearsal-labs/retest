@@ -1,3 +1,9 @@
+// Ported from Playwright 1.65.1's injected script, `packages/injected/src/roleUtils.ts`, `domUtils.ts` and
+// `injectedScript.ts` (https://github.com/microsoft/playwright): `getAriaRole`, `getAriaDisabled`, `getReadonly`,
+// `retarget` and the `expect` of each matcher.
+// Copyright (c) Microsoft Corporation.
+// Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). See NOTICE.
+
 // Lane D2: what a check reads of the one element a look found, written into the look engine (finders-engine.ts), so it
 // runs in Playwright's own world in the same task as the rest of the look. Nothing here calls a function the page's own
 // scripts can replace: Playwright's world has its own `Element.prototype`, `getComputedStyle` and `document`.
@@ -9,6 +15,11 @@
 // - `valueOf`: `toHaveValue` follows a `<label>` to its control, as Playwright's `to.have.value` does (C-046): an element
 //   that is not a field, a button, a link or a checkable control, and is inside a label with a control, reads that
 //   control. Only `<input>`, `<textarea>` and `<select>` have a value.
+// - `checkedOf`: checked as Playwright's `elementState('checked')` reads it: the element, or the button, checkbox or radio
+//   around it, or the control its label names, is a checkbox or radio `<input>`, read by its own state, or has a role
+//   that takes `aria-checked` (a checkbox, a switch, a radio, an option, a tree item and their menu kinds, implicit
+//   roles included), read as checked only when `aria-checked` is true, so mixed is not checked. Any other element has
+//   no checked state: null.
 // - `enabledOf`: disabled as Playwright's `elementState('disabled')` reads it (C-047): the element, or the button,
 //   checkbox or radio around it, or the control its label names, is a native control that is disabled, on its own, in
 //   a disabled `<optgroup>` or in a disabled `<fieldset>` outside its legend; or its role is one that takes
@@ -19,9 +30,14 @@
 //   read only: null, as Playwright refuses it.
 // - `emptyOf`: an `<input>` or `<textarea>` with no value, or any other element whose `textContent` is only spaces.
 // - `focusedOf`: the active element of its document or shadow root, in a document that has the focus.
-// - `viewportRatioOf`: the part of the element's box the viewport shows, as an IntersectionObserver gives it to
-//   Playwright, worked out at once: its box cut by every element whose overflow it is inside of and that clips it, then
-//   by the frame's viewport. An element with no box shows none; one of no size shows all of itself when it is in view.
+// - `imageOf`: for `toBeLoaded`, an `<img>`, or the `<img>` of a `<picture>`, by this world's own `complete`,
+//   `naturalWidth`, `naturalHeight`, `currentSrc` and `loading` getters and its box; a page that redefines them on its
+//   own world's prototype, or on the element there, changes nothing read here. Any other element is named, with whether
+//   it shows a CSS background image.
+// - `inViewOf` and `frameViewOf`: for `toBeInViewport`, the element's box and the part of it its own document shows, cut
+//   by every element whose overflow it is inside of and that clips it, then by the document's viewport; and, for each
+//   frame on a look's path, the part of the frame its parent shows. Retest's own process puts the parts together, up to
+//   the top page's viewport, as an IntersectionObserver with no root gives Playwright (finders-viewport.ts).
 export const checkStatesSource: string = String.raw`
   const tagOf = (element) => {
     const name = element.tagName
@@ -222,6 +238,13 @@ export const checkStatesSource: string = String.raw`
     const target = retarget(element)
     return ['INPUT', 'TEXTAREA', 'SELECT'].includes(tagOf(target)) ? target.value : null
   }
+  const checkedRoles = ['checkbox', 'menuitemcheckbox', 'option', 'radio', 'switch', 'menuitemradio', 'treeitem']
+  const checkedOf = (element) => {
+    const target = retarget(element)
+    if (tagOf(target) === 'INPUT' && ['checkbox', 'radio'].includes(target.type)) return target.checked
+    if (checkedRoles.includes(roleOf(target) || '')) return (target.getAttribute('aria-checked') || '').toLowerCase() === 'true'
+    return null
+  }
   const enabledOf = (element) => !ariaDisabled(retarget(element))
   const editableOf = (element) => {
     const target = retarget(element)
@@ -239,13 +262,11 @@ export const checkStatesSource: string = String.raw`
   const holdsPlaced = (style) =>
     style.transform !== 'none' || style.perspective !== 'none' || style.filter !== 'none' || (style.backdropFilter && style.backdropFilter !== 'none') ||
     /paint|layout|strict|content/.test(style.contain || '') || /transform|perspective|filter/.test(style.willChange || '')
-  const viewportRatioOf = (element) => {
-    if (element.getClientRects().length === 0) return 0
-    const box = element.getBoundingClientRect()
-    let left = box.left
-    let top = box.top
-    let right = box.right
-    let bottom = box.bottom
+  // The part of a box its own document shows: cut by every element whose overflow it is inside of and that clips it,
+  // which elements hold it decided by the position of the element the box is of, then by the document's viewport. The
+  // edges cross for a box none of which is shown.
+  const shownPartOf = (element, box) => {
+    let { left, top, right, bottom } = box
     let placed = getComputedStyle(element).position
     for (let current = parentOrHost(element); current; current = parentOrHost(current)) {
       const style = getComputedStyle(current)
@@ -270,18 +291,47 @@ export const checkStatesSource: string = String.raw`
     const standards = document.compatMode !== 'BackCompat'
     const width = standards ? root.clientWidth : innerWidth
     const height = standards ? root.clientHeight : innerHeight
-    left = Math.max(left, 0)
-    top = Math.max(top, 0)
-    right = Math.min(right, width)
-    bottom = Math.min(bottom, height)
-    const area = box.width * box.height
-    if (area === 0) return left <= right && top <= bottom ? 1 : 0
-    if (right <= left || bottom <= top) return 0
-    return Math.min(1, ((right - left) * (bottom - top)) / area)
+    return { left: Math.max(left, 0), top: Math.max(top, 0), right: Math.min(right, width), bottom: Math.min(bottom, height) }
+  }
+  // For toBeInViewport: the element's box and the part of it its document shows, or null for an element laid out nowhere.
+  const inViewOf = (element) => {
+    if (element.getClientRects().length === 0) return null
+    const rect = element.getBoundingClientRect()
+    const box = { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom }
+    return { box, shown: shownPartOf(element, box) }
+  }
+  // For toBeInViewport inside a frame: where the frame's document starts in this document's viewport, the corner of the
+  // frame's content box, and the part of that content box this document shows.
+  const frameViewOf = (element) => {
+    const rect = element.getBoundingClientRect()
+    const style = getComputedStyle(element)
+    const padding = (side) => parseFloat(style.getPropertyValue('padding-' + side)) || 0
+    const x = rect.left + element.clientLeft + padding('left')
+    const y = rect.top + element.clientTop + padding('top')
+    const content = { left: x, top: y, right: x + element.clientWidth - padding('left') - padding('right'), bottom: y + element.clientHeight - padding('top') - padding('bottom') }
+    return { x, y, shown: shownPartOf(element, content) }
   }
   const attributeOf = (element, name) => {
     if (element instanceof HTMLInputElement && element.type === 'password' && name.toLowerCase() === 'value') return { withheld: 'password' }
     return { attribute: element.getAttribute(name) }
+  }
+  // How the one match's picture stands, read through this world's own image getters, which no script of the page reaches.
+  const imageOf = (element) => {
+    const target = tagOf(element) === 'PICTURE' ? element.querySelector('img') || element : element
+    if (target instanceof HTMLImageElement) {
+      const box = target.getBoundingClientRect()
+      const root = document.documentElement
+      const standards = document.compatMode !== 'BackCompat'
+      const width = standards ? root.clientWidth : innerWidth
+      const height = standards ? root.clientHeight : innerHeight
+      return {
+        kind: 'image', complete: target.complete, naturalWidth: target.naturalWidth, naturalHeight: target.naturalHeight,
+        asked: target.currentSrc !== '', lazy: target.loading === 'lazy',
+        offscreen: box.bottom <= 0 || box.right <= 0 || box.top >= height || box.left >= width, width: box.width, height: box.height,
+      }
+    }
+    const what = target instanceof HTMLInputElement && target.type === 'image' ? 'input-image' : target instanceof SVGImageElement ? 'svg-image' : 'element'
+    return { kind: 'other', what, tag: target.localName, background: getComputedStyle(target).backgroundImage !== 'none' }
   }
   // The facts a check asked for, of the one match, read now.
   const factsOf = (element, wanted) => {
@@ -289,10 +339,10 @@ export const checkStatesSource: string = String.raw`
     if (wanted.editable) facts.editable = editableOf(element)
     if (wanted.empty) facts.empty = emptyOf(element)
     if (wanted.focused) facts.focused = focusedOf(element)
-    if (wanted.viewport) facts.viewportRatio = viewportRatioOf(element)
     if (typeof wanted.attribute === 'string') Object.assign(facts, attributeOf(element, wanted.attribute))
     if (typeof wanted.css === 'string') facts.css = getComputedStyle(element).getPropertyValue(wanted.css)
     if (wanted.id) facts.id = element.id
+    if (wanted.image) facts.image = imageOf(element)
     return facts
   }
 `

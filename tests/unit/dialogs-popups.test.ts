@@ -35,21 +35,21 @@ describe('the sentence for a dialog nothing waited for', () => {
   test('names its kind, its text, the command and how Retest answered it', () => {
     assert.equal(
       unwaitedDialogMessage({ type: 'confirm', text: 'Delete this task?', answered: 'dismissed', command: "click getByTestId('delete')" }),
-      'The page opened a confirm dialog that says "Delete this task?" while Retest tried to click getByTestId(\'delete\'). Retest dismissed it. To answer it, wrap the action in page.dialog().',
+      'Refused: R8 nothing-unasked\nThe page opened a confirm dialog that says "Delete this task?" while Retest tried to click getByTestId(\'delete\'). Retest dismissed it.\nTo answer it, wrap the action in page.dialog().',
     )
   })
 
   test('leaves out text a dialog does not have, and says a beforeunload was accepted so the page could leave', () => {
     assert.equal(
       unwaitedDialogMessage({ type: 'beforeunload', text: '', answered: 'accepted', command: 'open http://127.0.0.1:4173/next' }),
-      'The page opened a beforeunload dialog while Retest tried to open http://127.0.0.1:4173/next. Retest accepted it, so the page could leave. To answer it, wrap the action in page.dialog().',
+      'Refused: R8 nothing-unasked\nThe page opened a beforeunload dialog while Retest tried to open http://127.0.0.1:4173/next. Retest accepted it, so the page could leave.\nTo answer it, wrap the action in page.dialog().',
     )
   })
 
   test('says no action was running when none was, with an article for a kind that starts with a vowel', () => {
     assert.equal(
       unwaitedDialogMessage({ type: 'alert', text: 'Later', answered: 'dismissed' }),
-      'The page opened an alert dialog that says "Later" while no action was running. Retest dismissed it. To answer it, wrap the action that opens it in page.dialog().',
+      'Refused: R8 nothing-unasked\nThe page opened an alert dialog that says "Later" while no action was running. Retest dismissed it.\nTo answer it, wrap the action that opens it in page.dialog().',
     )
   })
 })
@@ -59,15 +59,15 @@ describe('a failed command names the dialog that opened during it', () => {
 
   test('the page keeps the text apart, and the parent quotes it once every value is hidden', () => {
     const failure = unwaitedDialogFailure("click getByTestId('delete')", dialog, true)
-    assert.equal(failure.message, "The page opened a confirm dialog while Retest tried to click getByTestId('delete'). Retest dismissed it. To answer it, wrap the action in page.dialog().")
+    assert.equal(failure.message, "Refused: R8 nothing-unasked\nThe page opened a confirm dialog while Retest tried to click getByTestId('delete'). Retest dismissed it.\nTo answer it, wrap the action in page.dialog().")
     assert.equal(failure.details?.['dialogMessage'], 'Delete hunter2?')
     const told = withDialogText({ ok: false, failure }, (text) => text.replaceAll('hunter2', '{{password}}'))
     assert.deepEqual(told, {
       ok: false,
       failure: {
         class: 'not_actionable',
-        message: 'The page opened a confirm dialog that says "Delete {{password}}?" while Retest tried to click getByTestId(\'delete\'). Retest dismissed it. To answer it, wrap the action in page.dialog().',
-        details: { dialog: 'confirm', answered: 'dismissed', inputSent: true },
+        message: 'Refused: R8 nothing-unasked\nThe page opened a confirm dialog that says "Delete {{password}}?" while Retest tried to click getByTestId(\'delete\'). Retest dismissed it.\nTo answer it, wrap the action in page.dialog().',
+        details: { dialog: 'confirm', answered: 'dismissed', inputSent: true, rule: 'R8' },
       },
     })
   })
@@ -101,7 +101,7 @@ describe('a failed command names the dialog that opened during it', () => {
     assert.deepEqual(withDialogWords(failure, (text) => text, 'agent'), {
       class: 'not_actionable',
       message: "The page showed a confirm dialog that says \"Delete this task?\" while Retest tried to click getByTestId('delete'). Retest answered no.",
-      details: { dialog: 'confirm', answered: 'dismissed', inputSent: true },
+      details: { dialog: 'confirm', answered: 'dismissed', inputSent: true, rule: 'R8' },
     })
     assert.equal(unwaitedDialogMessage({ type: 'beforeunload', text: '', answered: 'accepted', reader: 'agent' }), 'The page showed a beforeunload dialog between commands. Retest answered yes, so the page could leave.')
     assert.equal(unwaitedDialogMessage({ type: 'alert', text: 'Hi', answered: 'dismissed', popup: true, reader: 'agent' }), 'A page this page opened showed an alert dialog that says "Hi" between commands. Retest closed it.')
@@ -620,7 +620,7 @@ describe("the parent's side of a test's dialogs, over a scripted host", () => {
     scripted.state.commandsSent = true
     page.answered({ type: 'alert', message: 'Later', answered: 'dismissed', during: false })
     assert.deepEqual(scripted.observed, [
-      { class: 'not_actionable', message: 'The page opened an alert dialog that says "Later" while no action was running. Retest dismissed it. To answer it, wrap the action that opens it in page.dialog().', details: { dialog: 'alert', answered: 'dismissed' } },
+      { class: 'not_actionable', message: 'Refused: R8 nothing-unasked\nThe page opened an alert dialog that says "Later" while no action was running. Retest dismissed it.\nTo answer it, wrap the action that opens it in page.dialog().', details: { dialog: 'alert', answered: 'dismissed', rule: 'R8' } },
     ])
   })
 })

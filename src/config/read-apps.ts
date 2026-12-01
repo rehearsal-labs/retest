@@ -17,6 +17,7 @@ import { folderKey } from '../runner/resources.ts'
 import { errorMessage } from '../protocol/failures.ts'
 import { resolve } from 'node:path'
 import { describeChoices, describeValue, isPlainObject, parse, s } from '../protocol/schema.ts'
+import { rawAccessHas } from '../protocol/raw-access.ts'
 import { maxTimeout } from '../protocol/timeouts.ts'
 import { suggest } from '../cli/suggest.ts'
 import { deviceNames, isDeviceName } from './devices.ts'
@@ -289,7 +290,28 @@ function readTargetShape(entry: unknown, path: Path, problems: Problems): Parsed
 // knows, taken out after its problem. A native or Electron target's keys are read as they are.
 function browserShape(shape: Record<string, unknown>, path: Path, problems: Problems): Record<string, unknown> {
   if (Object.hasOwn(shape, 'platform') || shape['browser'] === 'electron') return shape
-  return checkedDeviceName(withoutRefusedKeys(shape, path, problems), path, problems)
+  return checkedDeviceName(withoutProxySignIn(withoutRefusedKeys(shape, path, problems), path, problems), path, problems)
+}
+
+// Retest signs in to no proxy (C-081, which stays out): a proxy that asks for a sign-in gets no answer to its 407, and
+// the page's requests through it fail. Playwright's proxy option signs in with `username` and `password`, so each is refused by name where the
+// config names it, and taken out before the schema reads the proxy. No message quotes either value.
+const proxySignIn = `is refused: Retest does not sign in to a proxy, so every request through a proxy that asks for a sign-in fails. Give a proxy that needs no sign-in. ${rawAccessHas("a proxy's sign-in")}`
+
+/**
+ * A target's keys with a sign-in its proxy names taken out, after a problem for each, by name.
+ *
+ * @example withoutProxySignIn({ proxy: { server: 'http://p.local', username: 'ada' } }, ['apps', 'web'], problems) // { proxy: { server: 'http://p.local' } }
+ */
+export function withoutProxySignIn(shape: Record<string, unknown>, path: Path, problems: Problems): Record<string, unknown> {
+  const proxy = shape['proxy']
+  if (!isPlainObject(proxy)) return shape
+  const kept: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(proxy)) {
+    if (key === 'username' || key === 'password') problems.add([...path, 'proxy', key], proxySignIn)
+    else kept[key] = value
+  }
+  return { ...shape, proxy: kept }
 }
 
 /**
@@ -475,7 +497,7 @@ function loadProxy(proxy: ParsedProxy, path: Path, problems: Problems): LoadedPr
 function proxyServer(text: string, path: Path, problems: Problems): string | undefined {
   const url = URL.parse(text)
   if (url !== null && (url.username !== '' || url.password !== '')) {
-    problems.add(path, 'holds a user name or password, and Retest does not sign in to a proxy. Give the address alone')
+    problems.add(path, `holds a user name or password, and Retest does not sign in to a proxy. Give the address alone, of a proxy that needs no sign-in. ${rawAccessHas("a proxy's sign-in")}`)
     return undefined
   }
   const bare = url !== null && (url.pathname === '' || url.pathname === '/') && url.search === '' && url.hash === ''

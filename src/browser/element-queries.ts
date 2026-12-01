@@ -427,7 +427,7 @@ export function describeAction(intent: ActionIntent, locator: LocatorRecipe | un
  * @example describeChoices({ action: 'select', choices: [{ label: 'Red' }], multiple: true, multiline: false }) // "['Red']"
  */
 export function describeChoices({ choices, multiple }: Extract<ActionIntent, { action: 'select' }>): string {
-  return multiple ? `[${choices.map(describeOptionChoice).join(', ')}]` : describeOptionChoices(choices)
+  return multiple ? `[${choices.map((choice) => describeOptionChoice(choice)).join(', ')}]` : describeOptionChoices(choices)
 }
 
 // What the page script needs of the intent. A check names the state it asks for; the verb is only for messages.

@@ -63,7 +63,7 @@ test('toHaveURL fails naming both addresses', async ({ page }) => {
   await expect(page).toHaveURL('/lookup/history/two', { timeout: 300 })
 })
 
-test('goBack with no earlier entry fails and sends nothing', async ({ page }) => {
+test('goBack with no earlier entry sends nothing', async ({ page }) => {
   await page.goBack()
 })
 

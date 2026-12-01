@@ -10,6 +10,13 @@ import { s, type Schema } from './schema.ts'
  */
 export type UrlPatternParts = { protocol: string; username: string; password: string; hostname: string; port: string; pathname: string; search: string; hash: string }
 
+/**
+ * A URL pattern as a test makes one with `new URLPattern(…)`, by the parts Retest reads of it. The public types name it
+ * by these members, not by the global `URLPattern`, which a project's TypeScript may not declare; a test passes a
+ * `URLPattern`, and anything else is refused as it runs.
+ */
+export type UrlPatternObject = { readonly [Part in keyof UrlPatternParts]: string } & { test(input: string, baseURL?: string): boolean }
+
 /** A `URLPattern` as the wire carries it: its parts, since no object of the test's process crosses. */
 export type UrlPatternRecord = { urlPattern: UrlPatternParts }
 
@@ -126,7 +133,7 @@ export const urlPatternPartsSchema: Schema<UrlPatternParts> = s.object({
   hash: s.string(),
 })
 
-const routePatternSchema: Schema<RoutePattern> = s.union([s.string(), textPatternSchema, s.object({ urlPattern: urlPatternPartsSchema })])
+export const routePatternSchema: Schema<RoutePattern> = s.union([s.string(), textPatternSchema, s.object({ urlPattern: urlPatternPartsSchema })])
 const contextScope = s.optional(s.literal('context'))
 
 export const routeAnswerRecordSchema: Schema<RouteAnswerRecord> = s.union([

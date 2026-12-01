@@ -16,6 +16,18 @@ const webKitPhone = {
   message: "Not supported: touch\nRetest's own WebKit driver cannot emulate a touch screen.\nGive this WebKit target a viewport, or a screen with isMobile and touch false.",
   details: { capability: 'touch', driver: 'retest', drives: 'webkit', inputSent: false },
 }
+// On the Playwright driver a phone's layout is refused on Firefox as the page opens, and on WebKit a phone's layout takes
+// no mouse wheel; each is the one error.
+const firefoxMobileLayout = {
+  class: 'unsupported',
+  message: 'Not supported: mobileLayout\nThe Playwright driver on Firefox cannot lay a page out as a phone does, which Playwright does not support on Firefox.\nGive this Firefox target a screen with isMobile false, or run it on Chromium or WebKit.',
+  details: { capability: 'mobileLayout', driver: 'playwright', drives: 'firefox', inputSent: false },
+}
+const webKitMobileWheel = {
+  class: 'unsupported',
+  message: "Not supported: scroll\nThe Playwright driver on WebKit cannot scroll getByTestId('terms') with the mouse wheel on a page laid out as a phone, which Playwright does not support on WebKit.\nScroll with keys there, give this WebKit target a screen with isMobile false, or run it on Chromium.",
+  details: { capability: 'scroll', driver: 'playwright', drives: 'webkit', inputSent: true },
+}
 const firefoxToggle = 'Firefox cannot verify the native option holding keyboard focus before toggling it. A move can leave that focus unchanged, so Retest refuses multiple-select keyboard input before an unrequested option could be selected'
 const toggleInstead = 'Choose one option at a time, or run this test on Chromium.'
 const titleWithEscape = '\u009bBell tab \u001b[2J'
@@ -75,7 +87,7 @@ export const suiteDifferences: readonly SuiteDifference[] = [
     case: ['fill stops the typing when the focus moves after Retest focused the field, and names where it went', 'Release checklist'],
     reason: 'Firefox types a fill key by key, so the first event the input guard stops is keydown rather than the beforeinput of text Chrome inserts.',
     documented: { item: 1, title: 'Typing is key by key, so a stopped fill names `keydown`.' },
-    observed: { check: 'focused', focus: '<input data-testid="other">', event: 'keydown' },
+    observed: { check: 'focused', focus: '<input data-testid="other">', event: 'keydown', rule: 'R7' },
   },
   {
     engine: 'firefox',
@@ -143,6 +155,24 @@ export const suiteDifferences: readonly SuiteDifference[] = [
     reason: "Retest's WebKit driver has no mobile layout and no touch screen, so a page asked to emulate a phone is refused as it opens.",
     documented: { item: 6, title: 'No phone or touch screen.' },
     observed: { plain: 'moved by 60', phone: { refused: webKitPhone } },
+  },
+  {
+    engine: 'firefox',
+    driver: 'playwright',
+    suite: 'browser-actions',
+    case: ['a scroll delta is in CSS pixels, also on a phone page zoomed out to fit, where the wheel still scrolls'],
+    reason: "Playwright's Firefox has no mobile layout, so the Playwright driver refuses a page asked to lay out as a phone as it opens.",
+    documented: { item: 18, title: "On the Playwright driver, a phone's layout is refused." },
+    observed: { plain: 'moved by 60', phone: { refused: firefoxMobileLayout } },
+  },
+  {
+    engine: 'webkit',
+    driver: 'playwright',
+    suite: 'browser-actions',
+    case: ['a scroll delta is in CSS pixels, also on a phone page zoomed out to fit, where the wheel still scrolls'],
+    reason: "Playwright's WebKit turns no mouse wheel on a page laid out as a phone, and Playwright has no touch drag there, so the Playwright driver refuses the scroll as the one error.",
+    documented: { item: 18, title: 'On the Playwright driver, a page laid out as a phone takes no mouse wheel.' },
+    observed: { plain: 'moved by 60', phone: { refused: webKitMobileWheel } },
   },
   {
     engine: 'firefox',
@@ -409,6 +439,15 @@ export const suiteDifferences: readonly SuiteDifference[] = [
     observed: 0,
   },
   {
+    engine: 'webkit',
+    driver: 'playwright',
+    suite: 'browser-secrets',
+    case: ['a fill bound to its origin still lets the page move within the document, and leave once the text has arrived', 'the page leaves after receiving the text once', 'the text reached one request'],
+    reason: "Playwright's WebKit cancels the request a page sends just before it leaves in some runs and sends it in others, by the engine's own timing, so the text reaches no request or one, never two.",
+    documented: { item: 17, title: 'On the Playwright driver, a request the page starts as it leaves may be cancelled.' },
+    observed: 'no request or one',
+  },
+  {
     engine: 'firefox',
     suite: 'browser-actions',
     case: ['a click that opens an alert nothing waited for fails at once, and the next command and a screenshot do not wait on it'],
@@ -558,7 +597,7 @@ export const suiteDifferences: readonly SuiteDifference[] = [
     case: ["one of Playwright's phones by name lays the page out at its screen (C-076)"],
     reason: "Playwright does not lay a page out as a phone's on Firefox, so the driver refuses a phone by name rather than open a page that only looks like one.",
     documented: { item: 5, title: 'No phone or touch screen.' },
-    observed: { refused: 'The Playwright driver cannot lay a page out as a phone does on Firefox, which Playwright does not support there. Give this Firefox target a screen with isMobile false, or run it on Chromium or WebKit.' },
+    observed: { refused: firefoxMobileLayout.message },
   },
 ]
 

@@ -8,6 +8,8 @@ import { describeLocator } from '../protocol/locator.ts'
 import { s } from '../protocol/schema.ts'
 import { secretPlaceholder } from '../protocol/secret.ts'
 import { shorten } from '../protocol/text.ts'
+import { focusMovedRefusal } from '../protocol/real-input.ts'
+import { ruleRefusal } from '../protocol/rules.ts'
 import { CdpAbortedError, CdpTimeoutError } from './cdp/errors.ts'
 import { describeAction, pageSelectionSchema, selectionOf } from './element-queries.ts'
 import { isGoneContext } from './isolated-world.ts'
@@ -335,12 +337,10 @@ export function keyFailure(verdict: GuardVerdict, key: string, locator: LocatorR
     }
   }
   const { reached, intercepted, landed } = verdict
+  // R7: a key the guard stopped because the focus moved to another element first (D151).
   if (intercepted !== null) {
-    return {
-      class: 'not_actionable',
-      message: `Could not press ${pressed}: the keyboard focus moved to another element, ${intercepted.by}, before the key arrived. Retest stopped the key before the page received it.`,
-      details: { check: 'focused', focus: intercepted.by, event: intercepted.event },
-    }
+    const happened = `Could not press ${pressed}: the keyboard focus moved to another element, ${intercepted.by}, before the key arrived. Retest stopped the key before the page received it.`
+    return focusMovedRefusal(happened, { check: 'focused', focus: intercepted.by, event: intercepted.event }, 'element')
   }
   if (reached.some((event) => firstEvents.press.includes(event))) return undefined
   const destination = locator === undefined ? "the page's document" : "the element's document"
@@ -398,11 +398,8 @@ export function selectKeyFailure(verdict: GuardVerdict, intent: Extract<ActionIn
   }
   const { reached, intercepted, landed } = verdict
   if (intercepted !== null) {
-    return {
-      class: 'not_actionable',
-      message: `Could not ${action}: the keyboard focus moved to another element, ${intercepted.by}, before a key arrived. Retest stopped the key before the page received it.`,
-      details: { check: 'focused', focus: intercepted.by, event: intercepted.event },
-    }
+    const happened = `Could not ${action}: the keyboard focus moved to another element, ${intercepted.by}, before a key arrived. Retest stopped the key before the page received it.`
+    return focusMovedRefusal(happened, { check: 'focused', focus: intercepted.by, event: intercepted.event }, 'field')
   }
   if (reached.some((event) => firstEvents.press.includes(event))) return undefined
   return {
@@ -451,11 +448,8 @@ function elementOf(locator: LocatorRecipe | undefined): LocatorRecipe {
 }
 
 function typingTaken(target: string, { event, by }: Interception): Failure {
-  return {
-    class: 'not_actionable',
-    message: `Could not fill ${target}: the keyboard focus moved to another element, ${by}, before Retest typed. Retest stopped the typing before the page received it.`,
-    details: { check: 'focused', focus: by, event },
-  }
+  const happened = `Could not fill ${target}: the keyboard focus moved to another element, ${by}, before Retest typed. Retest stopped the typing before the page received it.`
+  return focusMovedRefusal(happened, { check: 'focused', focus: by, event }, 'field')
 }
 
 // An opaque origin, such as `about:blank`'s, arrives as `'null'`.
@@ -463,11 +457,12 @@ function typingStopped(origin: string, intent: ActionIntent, locator: LocatorRec
   const text = intent.secret === undefined ? 'the text' : secretPlaceholder(intent.secret)
   const opaque = origin === 'null'
   const where = opaque ? 'a page with no web origin' : origin
-  return {
-    class: 'not_actionable',
-    message: `Could not fill ${describeLocator(locator)} with ${text}: the page moved to ${where} before the text arrived. Retest stopped the typing before that document received it, and typed nothing.`,
-    details: { origin: opaque ? null : origin, moved: true },
-  }
+  const happened = `Could not fill ${describeLocator(locator)} with ${text}: the page moved to ${where} before the text arrived. Retest stopped the typing before that document received it, and typed nothing.`
+  const details = { origin: opaque ? null : origin, moved: true }
+  // R1: a secret, or text bound to origins, never reaches another document, in the rule's form every web driver shares
+  // (lane C4). Plain text the page moved away from is not R1's.
+  if (intent.secret === undefined && intent.allowedOrigins === undefined) return { class: 'not_actionable', message: happened, details }
+  return ruleRefusal('R1', { class: 'not_actionable', happened, todo: 'Wait for the page to finish opening the next address, then fill the field there.', details })
 }
 
 function settled<T>(promise: Promise<T>): Promise<Settled<T>> {

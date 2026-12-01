@@ -4,7 +4,7 @@ import type { PopupArming, PopupWaitOptions } from '../../browser/popups.ts'
 import type { CommandResult } from '../../protocol/commands.ts'
 import type { DialogType } from '../../protocol/dialogs.ts'
 import type { Failure } from '../../protocol/failures.ts'
-import type { Call } from './call.ts'
+import { Call } from './call.ts'
 import type { Dialog, Download, FileChooser, Page } from './library.ts'
 import type { UnaskedWindows } from './page-events-windows.ts'
 import type { RawState } from './raw.ts'
@@ -37,6 +37,8 @@ import { answerWhenLeft, dialogKind } from './raw.ts'
 
 // How long one read that lets the browser's word of a picker arrive may take; past it, the action answers as it is.
 const heardOutReadMs = 250
+// What the end-of-body ask keeps back of its time, so the count is handed over before the runner stops waiting.
+const unaskedMarginMs = 50
 
 // Whether `reading` settles within `timeoutMs`; what it gives or throws is not needed.
 async function boundedRead(reading: Promise<unknown>, timeoutMs: number): Promise<void> {
@@ -206,6 +208,8 @@ export class PageEvents {
       gesture?.(call.inputSent)
     }
     const during = dialogs()
+    // A navigation the guard heard begin, whose beforeunload the test dismissed, will not happen.
+    if (during.kept) this.#session.navigation.stayed()
     const held = this.#dialogs.held
     if (!result.ok && held !== undefined) return { ok: false, failure: heldByDialog(described, held.type, call.inputSent) }
     if (during.unwaited !== undefined) {
@@ -219,6 +223,16 @@ export class PageEvents {
     const elsewhere = result.ok || result.failure.class !== 'timeout' ? undefined : this.#heldElsewhere()
     if (!result.ok && elsewhere !== undefined) return { ok: false, failure: withDialogElsewhere(result.failure, elsewhere) }
     return result
+  }
+
+  /** The kind of the dialog the test was given and has not answered, which holds the page, or undefined. */
+  heldDialog(): DialogType | undefined {
+    return this.#dialogs.held?.type
+  }
+
+  /** Hears each `beforeunload` dialog the test dismisses, which keeps the page where it was. Returns a stop. */
+  onPageKept(listener: () => void): () => void {
+    return this.#dialogs.onPageKept(listener)
   }
 
   armDialog(timeoutMs: number, signal?: AbortSignal): DialogArming {
@@ -240,9 +254,11 @@ export class PageEvents {
   /** The page's file pickers, and, on a page with a downloads folder, the downloads its context makes. */
   get files(): FilesCapability {
     const armFileChooser = (): ChooserArm => this.#choosers.armFileChooser()
-    // Lane C2: Playwright tells of a picker after a step of its own, so the count is taken once that word is heard.
-    const unasked = async (): Promise<number> => {
-      await this.#heardOut()
+    // Lane C2: Playwright tells of a picker after a step of its own, so the count is taken once that word is heard. Review
+    // finding 4: the count is already in Retest's process, so the reads that let that word arrive take only the time the
+    // ask gives them, and the count is handed over whether or not they came back: a picker already heard is never lost.
+    const unasked = async (timeoutMs: number): Promise<number> => {
+      await this.#heardOut(new Call({ timeoutMs: Math.max(1, timeoutMs - unaskedMarginMs) }))
       return this.#choosers.takeUnexpected()
     }
     if (this.#folder === undefined) return { armFileChooser, unasked }

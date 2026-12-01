@@ -42,9 +42,11 @@ const declarations: Readonly<Record<string, DriverDeclaration>> = {
 }
 
 test('the list holds the capabilities SURFACE.md part 5 names, each once, by group', () => {
-  assert.deepEqual(Object.keys(capabilityGroups), ['actions', 'navigation', 'pageOpens', 'network', 'environment', 'secrets', 'capture', 'apps', 'raw'])
+  assert.deepEqual(Object.keys(capabilityGroups), ['actions', 'navigation', 'finding', 'pageOpens', 'network', 'environment', 'secrets', 'capture', 'apps', 'raw'])
   assert.equal(new Set(capabilityNames).size, capabilityNames.length)
-  assert.equal(capabilityNames.length, 52)
+  // Lane D7 (C-061) adds three of a picture: masks painted over it, animations and the caret held still, CSS scale.
+  // Lane D6 adds three: a load state other than load, a Referer of the test's own, and the reads of an element.
+  assert.equal(capabilityNames.length, 59)
   assert.ok(isCapability('swipe'))
   assert.ok(isCapability('extra.biometrics'))
   assert.equal(isCapability('Swipe'), false)
@@ -86,6 +88,17 @@ test('a command needs the capability of its action, frames for a locator in a fr
     [{ kind: 'goBack' }, ['navigate']],
     [{ kind: 'click', locator: button }, ['click']],
     [{ kind: 'click', locator: framed }, ['click', 'frames']],
+    [{ kind: 'click', locator: button, method: 'dblclick', clickCount: 2 }, ['click', 'doubleClick']],
+    [{ kind: 'click', locator: button, clickCount: 1, button: 'left', modifiers: [] }, ['click']],
+    [{ kind: 'click', locator: button, clickCount: 3, position: { x: 4, y: 2 }, button: 'right', modifiers: ['Shift'], delay: 50 }, ['click', 'doubleClick', 'clickAt', 'extra.mouseButton', 'extra.clickModifiers', 'extra.inputDelay']],
+    [{ kind: 'hover', locator: button, modifiers: ['Alt'], position: { x: 0, y: 0 } }, ['hover', 'clickAt', 'extra.clickModifiers']],
+    [{ kind: 'check', locator: framed, position: { x: 1, y: 1 } }, ['check', 'clickAt', 'frames']],
+    [{ kind: 'press', key: 'Shift', stroke: 'down' }, ['press', 'extra.everyKey', 'holdKeys']],
+    [{ kind: 'press', key: 'Enter', stroke: 'up' }, ['press', 'holdKeys']],
+    [{ kind: 'press', key: 'Release notes', typed: 'keys', delay: 20 }, ['press', 'typeKeys', 'extra.inputDelay']],
+    [{ kind: 'press', key: 'F1', typed: 'text' }, ['press', 'typeKeys']],
+    [{ kind: 'fill', locator: button, value: 'Ada', sequentially: true }, ['fill', 'typeKeys']],
+    [{ kind: 'fill', locator: button, value: { secret: 'password' }, sequentially: true, delay: 10 }, ['fill', 'secretFill', 'typeKeys', 'extra.inputDelay']],
     [{ kind: 'fill', locator: button, value: 'Ada' }, ['fill']],
     [{ kind: 'fill', locator: button, value: { secret: 'password' } }, ['fill', 'secretFill']],
     [{ kind: 'select', locator: button, choices: [{ label: 'Canada' }] }, ['selectOption']],
@@ -101,12 +114,21 @@ test('a command needs the capability of its action, frames for a locator in a fr
     [{ kind: 'observeLayout' }, ['layout']],
     [{ kind: 'observeScreenshot', name: 'home' }, []],
     [{ kind: 'observeScreenshot', name: 'save', locator: button }, ['elementPicture']],
+    [{ kind: 'goto', url: '/', waitUntil: 'load' }, ['navigate']],
+    [{ kind: 'goto', url: '/', waitUntil: 'networkidle', referer: 'https://example.com/' }, ['navigate', 'loadStates', 'referer']],
+    [{ kind: 'reload', waitUntil: 'commit' }, ['navigate', 'loadStates']],
+    [{ kind: 'clear', locator: button }, ['fill']],
+    [{ kind: 'focus', locator: framed }, ['focus', 'frames']],
+    [{ kind: 'blur', locator: button }, ['focus']],
+    [{ kind: 'scrollIntoView', locator: button }, ['scroll']],
+    [{ kind: 'observeLoadState', state: 'domcontentloaded' }, ['loadStates']],
+    [{ kind: 'observe', locator: button, facts: { textContent: true } }, ['elementReads']],
   ]
   for (const [command, needed] of cases) assert.deepEqual(commandCapabilities(command), needed, command.kind)
 })
 
 test('every declaration names only capabilities of the list, and none no command of Retest reaches today', () => {
-  const unreachable: readonly Capability[] = ['doubleClick', 'clickAt', 'longPress', 'holdKeys', 'typeKeys', 'focus', 'clock', 'pdf', 'fullPagePicture', 'pageTree', 'reset']
+  const unreachable: readonly Capability[] = ['longPress', 'clock', 'pdf', 'fullPagePicture', 'pageTree', 'reset']
   for (const [name, declaration] of Object.entries(declarations)) {
     for (const capability of declaration.capabilities) assert.ok(isCapability(capability), `${name} declares ${capability}`)
     for (const capability of unreachable) assert.equal(declaration.capabilities.has(capability), false, `${name} declares ${capability}`)
@@ -117,7 +139,7 @@ test('the Playwright driver declares what each engine does: no phone layout on F
   for (const engine of ['chromium', 'firefox', 'webkit'] as const) {
     const declared = playwrightCapabilities(engine, 'linux')
     assert.equal(declared.who, `The Playwright driver on ${{ chromium: 'Chromium', firefox: 'Firefox', webkit: 'WebKit' }[engine]}`)
-    for (const capability of ['click', 'dragTo', 'dialogs', 'frames', 'routes', 'proxy', 'touch', 'keyGuard', 'popupBlocker', 'secretFill'] as const) assert.ok(declared.capabilities.has(capability), `${engine} ${capability}`)
+    for (const capability of ['click', 'dragTo', 'dialogs', 'frames', 'routes', 'proxy', 'touch', 'keyGuard', 'popupBlocker', 'secretFill', 'focus', 'loadStates', 'referer', 'elementReads'] as const) assert.ok(declared.capabilities.has(capability), `${engine} ${capability}`)
     for (const capability of ['swipe', 'longPress', 'pdf', 'keyboard', 'alerts'] as const) assert.equal(declared.capabilities.has(capability), false, `${engine} ${capability}`)
   }
   assert.equal(playwrightOnFirefox.capabilities.has('mobileLayout'), false)
@@ -204,4 +226,18 @@ test('a declaration is frozen and keeps what it was given', () => {
   const declared = declareDriver({ driver: 'playwright', drives: 'webkit', who: 'The Playwright driver on WebKit' }, ['click', 'extra.inspector'])
   assert.ok(Object.isFrozen(declared))
   assert.deepEqual([...declared.capabilities], ['click', 'extra.inspector'])
+})
+
+test('the Playwright driver presses twice, at a point, with any button, holding keys and waiting before each release; no other driver does (lane D3)', () => {
+  const pointer = ['doubleClick', 'clickAt', 'extra.mouseButton', 'extra.clickModifiers', 'extra.inputDelay', 'extra.everyKey', 'holdKeys', 'typeKeys', 'extra.selectOptionForms'] as const
+  for (const [name, declaration] of Object.entries(declarations)) {
+    for (const capability of pointer) assert.equal(declaration.capabilities.has(capability), declaration.driver === 'playwright', `${name} ${capability}`)
+  }
+  // A driver that has none says so with the one error, in its own words for each.
+  const said = (capability: Capability): string => notSupported(retestChromiumCapabilities, { capability }).message
+  assert.equal(said('doubleClick'), "Not supported: doubleClick\nRetest's own Chromium driver cannot double-click.\nRun this test on a target whose driver can double-click.")
+  assert.equal(said('clickAt'), "Not supported: clickAt\nRetest's own Chromium driver cannot click at a point of an element.\nRun this test on a target whose driver can click at a point of an element.")
+  assert.equal(said('extra.mouseButton'), "Not supported: extra.mouseButton\nRetest's own Chromium driver cannot press the right or the middle mouse button.\nClick with the left button.")
+  assert.equal(said('extra.clickModifiers'), "Not supported: extra.clickModifiers\nRetest's own Chromium driver cannot hold keys such as Shift through a click or a hover.\nRun this test on a target whose driver can hold keys such as Shift through a click or a hover.")
+  assert.equal(said('extra.inputDelay'), "Not supported: extra.inputDelay\nRetest's own Chromium driver cannot wait between a press and its release.\nLeave out delay.")
 })

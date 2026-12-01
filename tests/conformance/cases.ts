@@ -2,6 +2,7 @@ import type { ExitCode } from '../../src/protocol/events.ts'
 import type { FailureClass, FailureDetail } from '../../src/protocol/failures.ts'
 import type { NavigationCause, NavigationDocument } from '../../src/protocol/page-facts.ts'
 import type { Timeouts } from '../../src/protocol/timeouts.ts'
+import { drivenByPlaywright } from '../integration/engines.ts'
 
 // The fixed list of conformance cases for the first release's browser scope, run on Chrome, Firefox and WebKit by
 // `tests/conformance/run.ts` and checked by `tests/integration/conformance-<engine>.test.ts`. Each case is a test in a
@@ -85,6 +86,8 @@ export type AppCounter = { readonly of: 'saves'; readonly title: string } | { re
  * - `choices`: each select, check and uncheck the test completed, in order, with whether it changed the control and
  *   how its input reached the page, `null` where the record leaves either out.
  * - `not-completed`: no action with this command completed.
+ * - `stayed`: one action with this command completed, and its record says it went nowhere, as a `goBack` or `goForward`
+ *   with no page that way does on the Playwright driver (C-065).
  * - `sent-nothing`: no action of the test was started at all.
  * - `own-sessions`: every look names its app's session, and no look of one app shows another app's account.
  * - `steps`: the test's steps in order, each with how it finished; a hook's step is named by its hook.
@@ -107,6 +110,7 @@ export type Fact =
   | { readonly kind: 'fills'; readonly secrets: readonly (string | null)[] }
   | { readonly kind: 'choices'; readonly choices: readonly (readonly [command: string, changed: boolean | null, input: string | null])[] }
   | { readonly kind: 'not-completed'; readonly command: string }
+  | { readonly kind: 'stayed'; readonly command: string }
   | { readonly kind: 'sent-nothing' }
   | { readonly kind: 'own-sessions'; readonly accounts: Readonly<Record<string, string>> }
   | { readonly kind: 'steps'; readonly steps: readonly (readonly [name: string, status: string])[] }
@@ -377,14 +381,25 @@ const navigation: TestCase[] = inFile('Navigation', 'web', 'navigation.retest.ts
     }),
     facts: [{ kind: 'deadline', ms: 300 }],
   },
-  {
-    test: 'goBack with no earlier entry fails and sends nothing',
-    outcome: fails('goBack', 'not_actionable', { at: { holding: 'goBack()' }, message: /no earlier entry in its history, so Retest sent nothing\.$/ }),
-    facts: [
-      { kind: 'at-once', withinMs: 1000 },
-      { kind: 'navigations', navigations: [] },
-    ],
-  },
+  // C-065 and D143: with no page that way, the Playwright driver's goBack sends nothing, leaves the page where it is and
+  // passes, as Playwright's does, and its step records `stayed`; Retest's own drivers fail it and send nothing.
+  drivenByPlaywright()
+    ? {
+        test: 'goBack with no earlier entry sends nothing',
+        outcome: passes,
+        facts: [
+          { kind: 'navigations', navigations: [] },
+          { kind: 'stayed', command: 'goBack' },
+        ],
+      }
+    : {
+        test: 'goBack with no earlier entry sends nothing',
+        outcome: fails('goBack', 'not_actionable', { at: { holding: 'goBack()' }, message: /no earlier entry in its history, so Retest sent nothing\.$/ }),
+        facts: [
+          { kind: 'at-once', withinMs: 1000 },
+          { kind: 'navigations', navigations: [] },
+        ],
+      },
   {
     test: 'a page that never finishes loading fails when its navigation time runs out',
     outcome: fails('goto', 'timeout', { at: { holding: "goto('/hang'" } }),
@@ -1038,13 +1053,19 @@ const workflow: TestCase[] = [
     'f08-lists.retest.ts',
     [
       { test: 'reads the table row by row and finds a member by name', outcome: passes },
+      // D122 and D146: a row is found by its name. On the Playwright driver the row shown is found and the check passes;
+      // Retest's own drivers, whose tree gives a row no name, refuse it by name at once. Both hold until those drivers go.
       {
         test: 'a table row found by its name is refused by name at once',
-        outcome: errs('toBeVisible', 'unsupported', {
-          at: { holding: "getByRole('row', { name: secondRow })" },
-          message: /^getByRole\('row', \{ name \}\) finds no row on a web page: /,
-        }),
-        facts: [{ kind: 'at-once', withinMs: 1000 }],
+        ...(drivenByPlaywright()
+          ? { outcome: passes }
+          : {
+              outcome: errs('toBeVisible', 'unsupported', {
+                at: { holding: "getByRole('row', { name: secondRow })" },
+                message: /^getByRole\('row', \{ name \}\) finds no row on a web page: /,
+              }),
+              facts: [{ kind: 'at-once', withinMs: 1000 }],
+            }),
       },
       { test: 'sorts the table by name one way and then the other', outcome: passes },
       {

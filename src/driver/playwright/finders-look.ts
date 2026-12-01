@@ -3,13 +3,15 @@ import type { EmptyStep, LocatorRecipe, LocatorStep } from '../../protocol/locat
 import type { PageFacts } from '../../protocol/page-facts.ts'
 import type { Call } from './call.ts'
 import type { AnswerFlags, EngineAnswer } from './finders-engine.ts'
+import type { Edges, FrameView } from './finders-viewport.ts'
 import type { Frame, Locator, Page, Request } from './library.ts'
 import type { FinderScope, LocatedStep } from './locators.ts'
 import type { PageSession } from './session.ts'
 import { pageFactsOf } from '../../browser/document-facts.ts'
-import { describeFrames, describeStep, everyStep, frameLocator, stringLiteral } from '../../protocol/locator.ts'
+import { describeFrames, describeStep, everyStep, frameLocator, stringLiteral, writtenXPath } from '../../protocol/locator.ts'
 import { Refusal } from './errors.ts'
 import { answerPart, collectPart, newRequest, readAnswer } from './finders-engine.ts'
+import { frameWindow } from './finders-viewport.ts'
 import { buildSteps } from './locators.ts'
 
 // How a look reaches the page: the look engine's one call for a set of located recipes, the frames on a recipe's path
@@ -46,22 +48,32 @@ export function pageOfAnswer(answer: EngineAnswer): PageFacts {
  * whether a frame on the way is hidden, so that nothing inside it reads as shown; or, when one of the frames is not
  * there, which one, as the empty step a look reports. `page` is the page's own address and title, read in the page's
  * document with the first frame's element. A frame's element that matches several elements, or one that holds no frame,
- * is refused at once, by a `Refusal` the command words.
+ * is refused at once, by a `Refusal` the command words. With `view`, for `toBeInViewport` (lane D2), each frame's element
+ * is read for the part of the frame its parent shows, and `window` is the part of the innermost frame's viewport a person
+ * could see, in that frame's own coordinates (finders-viewport.ts).
  */
 export type FramePath =
-  | { readonly found: true; readonly scope: FinderScope<Locator>; readonly hidden: boolean; readonly page: PageFacts | undefined; readonly documents: readonly string[] }
+  | {
+      readonly found: true
+      readonly scope: FinderScope<Locator>
+      readonly hidden: boolean
+      readonly page: PageFacts | undefined
+      readonly documents: readonly string[]
+      readonly window?: Edges | undefined
+    }
   | { readonly found: false; readonly empty: EmptyStep; readonly page: PageFacts | undefined }
 
-export async function enterFrames(page: Page, recipe: LocatorRecipe, call: Call): Promise<FramePath> {
+export async function enterFrames(page: Page, recipe: LocatorRecipe, call: Call, { view = false }: { readonly view?: boolean } = {}): Promise<FramePath> {
   const path = recipe.frame ?? []
   let scope: FinderScope<Locator> = page
   let hidden = false
   let shownPage: PageFacts | undefined
   // The address of each frame's document on the way, as the look of the frame inside it read it.
   const documents: string[] = []
+  const views: FrameView[] = []
   for (const [place, frame] of path.entries()) {
-    const built = buildSteps(scope, frameLocator(frame, recipe))
-    const answer = await lookOnce(scope, [{ kept: built.locator, steps: built.steps }], { frameCheck: true }, call)
+    const built = buildSteps(scope, frameLocator(frame, recipe), page)
+    const answer = await lookOnce(scope, [{ kept: built.locator, steps: built.steps }], { frameCheck: true, frameView: view }, call)
     if (place === 0) shownPage = pageOfAnswer(answer)
     else documents.push(answer.page.href)
     const [read] = answer.reads
@@ -77,9 +89,13 @@ export async function enterFrames(page: Page, recipe: LocatorRecipe, call: Call)
     if (facts === undefined) throw new Error('The look engine answered no frame facts for a frame')
     if (!facts.isFrame) throw notAFrame(named, place, facts.element)
     hidden ||= !facts.visible
+    if (view) {
+      if (facts.view === undefined) throw new Error('The look engine answered no view of a frame')
+      views.push(facts.view)
+    }
     scope = built.locator.contentFrame()
   }
-  return { found: true, scope, hidden, page: shownPage, documents }
+  return { found: true, scope, hidden, page: shownPage, documents, ...(view ? { window: frameWindow(views) } : {}) }
 }
 
 /**
@@ -88,6 +104,9 @@ export async function enterFrames(page: Page, recipe: LocatorRecipe, call: Call)
  */
 export class FrameNavigations {
   readonly #pending = new Map<Request, Frame>()
+  // Navigations the guard heard a frame's document begin, by that document's address, until Playwright tells of their
+  // request, the frame commits, or a short time passes.
+  readonly #begun = new Map<string, { readonly url: string; readonly until: number }>()
 
   constructor(page: Page, onListenerError: (error: unknown) => void) {
     const guarded = <T>(listener: (value: T) => void) => (value: T): void => {
@@ -100,6 +119,7 @@ export class FrameNavigations {
     const ended = guarded((request: Request) => this.#pending.delete(request))
     const settled = guarded((frame: Frame) => {
       for (const [request, asked] of this.#pending) if (asked === frame) this.#pending.delete(request)
+      this.#begun.delete(withoutFragment(frame.url()))
     })
     page.on('request', guarded((request: Request) => this.#requested(request)))
     page.on('requestfinished', ended)
@@ -112,7 +132,20 @@ export class FrameNavigations {
   openingIn(documents: readonly string[]): string | undefined {
     const shown = new Set(documents.map(withoutFragment))
     for (const [request, frame] of this.#pending) if (shown.has(withoutFragment(frame.url()))) return request.url()
+    for (const document of shown) {
+      const begun = this.#begun.get(document)
+      if (begun !== undefined && performance.now() < begun.until) return begun.url
+    }
     return undefined
+  }
+
+  /**
+   * The guard heard the document at `documentHref`, in a frame, begin a navigation to `url` during a command's input:
+   * until Playwright tells of its request, or the frame commits, a look into that document waits, for a short time at
+   * most, as it waits for a navigation it was told of.
+   */
+  begun(documentHref: string, url: string): void {
+    this.#begun.set(withoutFragment(documentHref), { url, until: performance.now() + begunWaitMs })
   }
 
   #requested(request: Request): void {
@@ -124,9 +157,15 @@ export class FrameNavigations {
       // A request with no frame, as a service worker's, opens no frame's document.
       return
     }
-    if (frame.parentFrame() !== null) this.#pending.set(request, frame)
+    if (frame.parentFrame() === null) return
+    this.#pending.set(request, frame)
+    this.#begun.delete(withoutFragment(frame.url()))
   }
 }
+
+// How long a navigation the guard heard a frame's document begin holds looks with no request told: the browser tells of
+// its request within moments, so this bounds only a navigation the page dropped after the guard heard it.
+const begunWaitMs = 2000
 
 const frameNavigations = new WeakMap<PageSession, FrameNavigations>()
 
@@ -182,22 +221,25 @@ function notAFrame(frame: string, place: number, element: string): Refusal {
 
 // The words Playwright 1.65.1 and the three engines use for a selector they cannot read: Playwright's own parser, or the
 // browser's when Playwright hands it a part, as Chromium's and Firefox's "is not a valid selector" and WebKit's
-// SyntaxError, "The string did not match the expected pattern".
-const unreadableWords = /SyntaxError|is not a valid selector|while parsing css selector|Error while parsing selector|Unexpected token/
+// SyntaxError, "The string did not match the expected pattern". An XPath the browser cannot read is a SyntaxError on
+// all three, and Chromium says it "is not a valid XPath expression".
+const unreadableWords = /SyntaxError|is not a valid selector|is not a valid XPath expression|while parsing css selector|Error while parsing selector|Unexpected token/
+
+type SelectorStep = Extract<LocatorStep, { by: 'css' | 'xpath' }>
 
 /**
- * The refusal of a look whose CSS the page cannot read, naming the first CSS step it cannot, or undefined when `error`
- * is about something else. Each CSS step of the recipes is tried alone, in the page, to find the one; the selector is
- * the test's own, so it is quoted.
+ * The refusal of a look whose CSS or XPath the page cannot read, naming the first such step it cannot, or undefined when
+ * `error` is about something else. Each CSS and XPath step of the recipes, those of the locators they hold included, is
+ * tried alone, in the page, to find the one; the selector is the test's own, so it is quoted.
  */
 export async function unreadableSelector(page: Page, recipes: readonly LocatorRecipe[], error: unknown, call: Call): Promise<Refusal | undefined> {
   if (!unreadableWords.test(firstLine(error))) return undefined
-  const steps = recipes.flatMap((recipe) => everyStep(recipe).flatMap((step) => (step.by === 'css' ? [{ step, recipe }] : [])))
+  const steps = recipes.flatMap((recipe) => everyStep(recipe).flatMap((step) => (step.by === 'css' || step.by === 'xpath' ? [{ step, recipe }] : [])))
   const [first] = steps
   if (first === undefined) return undefined
   for (const candidate of steps) {
     try {
-      await call.within(page.locator(candidate.step.selector).count())
+      await call.within(page.locator(selectorOf(candidate.step)).count())
     } catch (tried) {
       if (unreadableWords.test(firstLine(tried))) return unreadable(candidate.step, candidate.recipe)
     }
@@ -205,11 +247,18 @@ export async function unreadableSelector(page: Page, recipes: readonly LocatorRe
   return unreadable(first.step, first.recipe)
 }
 
-function unreadable(step: Extract<LocatorStep, { by: 'css' }>, recipe: LocatorRecipe): Refusal {
+function selectorOf(step: SelectorStep): string {
+  return step.by === 'xpath' ? `xpath=${step.selector}` : step.selector
+}
+
+function unreadable(step: SelectorStep, recipe: LocatorRecipe): Refusal {
   const selector = describeStep(step, recipe.dialect)
-  return new Refusal('A CSS selector the page cannot read', ({ command }): Failure => ({
+  const kind = step.by === 'xpath' ? 'XPath' : 'CSS selector'
+  const written = step.by === 'xpath' ? writtenXPath(step.selector) : step.selector
+  const valid = step.by === 'xpath' ? 'is not a valid XPath expression' : 'is not a valid selector'
+  return new Refusal(`A ${kind} the page cannot read`, ({ command }): Failure => ({
     class: 'usage',
-    message: `Could not ${command}: the page cannot read the CSS selector in ${selector}. ${stringLiteral(step.selector)} is not a valid selector.`,
+    message: `Could not ${command}: the page cannot read the ${kind} in ${selector}. ${stringLiteral(written)} ${valid}.`,
     details: { selector },
   }))
 }

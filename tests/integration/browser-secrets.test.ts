@@ -11,6 +11,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { isRecord } from '../../src/browser/cdp/message.ts'
 import { registrationFunction, verdictFunction } from '../../src/browser/page-scripts.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
+import { sendAction } from '../../src/runner/before-action.ts'
 import { TASK_APP_PASSWORD } from '../../fixtures/task-app/sign-in.ts'
 import {
   assertOk,
@@ -32,7 +33,7 @@ import {
   type Target,
 } from './browser-harness.ts'
 import { engineExpectations } from './engine-expectations.ts'
-import { launchWithGate, protocolOnly } from './engines.ts'
+import { drivenByPlaywright, engineUnderTest, launchWithGate, protocolOnly } from './engines.ts'
 
 const value = 'hunter2-never-shown'
 const secret = 'password'
@@ -63,9 +64,10 @@ function launched(): OwnedBrowser {
   return browser
 }
 
+// A secret fill as a run sends it: the runner looks for the field first (lane C2), then the page types.
 function fillSecret(page: OwnedPage, target: Target, typed: string, timeoutMs = 2000, signal?: AbortSignal): Promise<CommandResult> {
   const locator = typeof target === 'string' ? byTestId(target) : target
-  return page.execute({ kind: 'fill', locator, value: typed, secret }, timeoutMs, signal)
+  return sendAction(page, { kind: 'fill', locator, value: typed, secret }, timeoutMs, signal === undefined ? {} : { signal })
 }
 
 // A failure is written to events, results and reports, so the value must be nowhere in it.
@@ -128,12 +130,12 @@ test('a dialog that opens while a secret is typed names the secret by its label'
   const failure = hidden(await fillSecret(page, 'field', value, 5000))
   engineCase.assertOutcome(t, { class: failure.class, message: failure.message }, {
     class: 'not_actionable',
-    message: "The page opened an alert dialog while Retest tried to fill getByTestId('field') with {{password}}. Retest dismissed it. To answer it, wrap the action in page.dialog().",
+    message: "Refused: R8 nothing-unasked\nThe page opened an alert dialog while Retest tried to fill getByTestId('field') with {{password}}. Retest dismissed it.\nTo answer it, wrap the action in page.dialog().",
   })
 })
 
 function fillBound(page: OwnedPage, allowedOrigins: readonly string[], timeoutMs = 2000): Promise<CommandResult> {
-  return page.execute({ kind: 'fill', locator: byTestId('field'), value, secret, allowedOrigins }, timeoutMs)
+  return sendAction(page, { kind: 'fill', locator: byTestId('field'), value, secret, allowedOrigins }, timeoutMs)
 }
 
 // The POST requests to `path` the server has counted once there are `count` of them, or once `timeoutMs` has passed.
@@ -165,8 +167,8 @@ test('a page that sets off for another origin as the field takes focus is kept w
     const failure = hidden(filling)
     assert.deepEqual(failure, {
       class: 'not_actionable',
-      message: `Could not fill getByTestId('field') with {{password}}: the page started to open ${elsewhere.url} before Retest typed. Retest kept the page where it was and did not type {{password}}.`,
-      details: { origin: elsewhere.url, leaving: true },
+      message: `Refused: R1 secret-stays-out\nCould not fill getByTestId('field') with {{password}}: the page started to open ${elsewhere.url} before Retest typed. Retest kept the page where it was and did not type {{password}}.\nWait for the page to finish opening the next address, then fill the field there.`,
+      details: { origin: elsewhere.url, leaving: true, rule: 'R1' },
     })
   })
   // A cancelled navigation is over: the page hears of it, and never opens the other origin afterwards. Each check is a
@@ -195,8 +197,8 @@ test('a page already on another origin is refused by the page itself, whatever t
   const failure = hidden(await fillBound(page, [allowed, allowed]))
   assert.deepEqual(failure, {
     class: 'not_actionable',
-    message: `Could not fill getByTestId('field') with {{password}}: the page is on ${site.url}, and {{password}} may be typed only on ${allowed}. Retest did not type it.`,
-    details: { origin: site.url },
+    message: `Refused: R1 secret-stays-out\nCould not fill getByTestId('field') with {{password}}: the page is on ${site.url}, and {{password}} may be typed only on ${allowed}. Retest did not type it.\nAdd ${site.url} to secretOrigins.password in the config if the secret belongs there.`,
+    details: { origin: site.url, rule: 'R1' },
   })
   assert.equal((await observe(page, 'field')).value, '')
   assert.equal(site.posts('/typed'), 0)
@@ -223,7 +225,12 @@ test('a fill bound to its origin still lets the page move within the document, a
       await observeUntil(page, 'done', (seen) => seen.text === 'Done')
     })
     await checks.test('the text reached one request', (each) => {
-      engineCase.assertOutcome(each, site.posts('/typed'), 1)
+      // Playwright's WebKit cancels the page's request as it leaves in some runs and not in others, by the engine's
+      // own timing (docs/compatibility/webkit.md item 17), so there the case observes that no second request came.
+      const posts = site.posts('/typed')
+      const racing = drivenByPlaywright() && engineUnderTest().name === 'webkit' && posts <= 1
+      const observed: number | string = racing ? 'no request or one' : posts
+      engineCase.assertOutcome(each, observed, 1)
     })
   })
 })
@@ -293,8 +300,8 @@ test('a fill that begins while the page is opening another document waits for th
   const failure = hidden(await fillBound(page, [site.url], 5000))
   assert.deepEqual(failure, {
     class: 'not_actionable',
-    message: `Could not fill getByTestId('field') with {{password}}: the page is on ${elsewhere.url}, and {{password}} may be typed only on ${site.url}. Retest did not type it.`,
-    details: { origin: elsewhere.url },
+    message: `Refused: R1 secret-stays-out\nCould not fill getByTestId('field') with {{password}}: the page is on ${elsewhere.url}, and {{password}} may be typed only on ${site.url}. Retest did not type it.\nAdd ${elsewhere.url} to secretOrigins.password in the config if the secret belongs there.`,
+    details: { origin: elsewhere.url, rule: 'R1' },
   })
   assert.equal((await observe(page, 'field')).value, '', 'the field of the document that arrived is empty')
   assert.deepEqual([site.posts('/typed'), elsewhere.posts('/typed')], [0, 0])
@@ -349,8 +356,8 @@ test('a document that arrives while the text is on its way never receives it, an
     const failure = hidden(filled)
     assert.deepEqual(failure, {
       class: 'not_actionable',
-      message: `Could not fill getByTestId('field') with {{password}}: the page moved to ${elsewhere.url} before the text arrived. Retest stopped the typing before that document received it, and typed nothing.`,
-      details: { origin: elsewhere.url, moved: true },
+      message: `Refused: R1 secret-stays-out\nCould not fill getByTestId('field') with {{password}}: the page moved to ${elsewhere.url} before the text arrived. Retest stopped the typing before that document received it, and typed nothing.\nWait for the page to finish opening the next address, then fill the field there.`,
+      details: { origin: elsewhere.url, moved: true, rule: 'R1' },
     })
   })
   await t.test('the field of the replacement document is empty', async () => {

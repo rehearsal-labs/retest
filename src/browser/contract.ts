@@ -2,6 +2,7 @@ import type { NativeExecutionIdentity } from '../native/identity.ts'
 import type { NativeAppSession, NativeSessionOptions, NativeCapture, UnknownOutcome } from '../native/session.ts'
 import type { NativeUnknownOutcome } from '../native/interaction-session.ts'
 import type { FrameSource } from '../media/capture.ts'
+import type { SecretFieldWatch } from '../media/policy.ts'
 import type { DriverDeclaration } from '../driver/capabilities.ts'
 import type { RecordIdentity } from '../protocol/identity.ts'
 import type { DiagnosticCollection, DiagnosticSink } from '../diagnostics/observations.ts'
@@ -12,6 +13,7 @@ import type { Failure } from '../protocol/failures.ts'
 import type { TextQuery } from '../protocol/host-check.ts'
 import type { LocatorRecipe } from '../protocol/locator.ts'
 import type { NavigationCause, NavigationDocument, PageFacts } from '../protocol/page-facts.ts'
+import type { LoadState } from '../protocol/reads.ts'
 import type { StorageState } from '../protocol/storage-state.ts'
 import type { PictureRequest, TakenPicture } from './screenshot.ts'
 import type { DialogArming, DialogReply, UnwaitedDialog } from './dialogs.ts'
@@ -176,6 +178,8 @@ export type PageNavigation = {
   cause: NavigationCause
   document: NavigationDocument
   commandToken?: number
+  /** The HTTP status of the response the new document came from, on a driver that tells it (C-065). */
+  status?: number
 }
 
 /**
@@ -190,13 +194,13 @@ export type PageNavigation = {
  * still arrive while the text is on its way, its own guard stops the text. In every case the fill fails with
  * `not_actionable` naming the origin, and the text reaches no document Retest did not check.
  */
-export type ResolvedFill = { kind: 'fill'; locator: LocatorRecipe; value: string; secret?: string; allowedOrigins?: readonly string[] }
+export type ResolvedFill = { kind: 'fill'; locator: LocatorRecipe; value: string; secret?: string; allowedOrigins?: readonly string[]; sequentially?: true; delay?: number }
 
 /**
  * A `goto` whose target is an address. The parent reads a link from an inbox, and checks its origin may open it,
  * before the page sees the command, so the page never holds a link reference.
  */
-export type ResolvedGoto = { kind: 'goto'; url: string }
+export type ResolvedGoto = { kind: 'goto'; url: string; waitUntil?: LoadState; referer?: string }
 
 /**
  * A `setInputFiles`, or a file picker's `setFiles`, whose files are absolute paths on this machine: the parent checks
@@ -212,10 +216,18 @@ export type ResolvedInputFiles = Extract<PageCommand, { kind: 'setInputFiles' | 
  * among them, is as the test sent it.
  */
 export type BrowserCommand =
-  | Exclude<PageCommand, { kind: 'fill' | 'goto' | 'swipe' | 'nativeKeyboard' | 'nativeAlert' | 'setInputFiles' | 'setChooserFiles' | 'observeScreenshot' | 'setViewportSize' }>
+  | Exclude<PageCommand, { kind: 'fill' | 'goto' | 'swipe' | 'nativeKeyboard' | 'nativeAlert' | 'setInputFiles' | 'setChooserFiles' | 'observeScreenshot' | 'setViewportSize' | 'check' | 'uncheck' | 'clear' | AddedCommand['kind'] }>
   | ResolvedFill
   | ResolvedGoto
   | ResolvedInputFiles
+  | ResolvedTick
+
+/**
+ * A `check` or `uncheck` as the page runs it. `tap` says the runner decided that its click is a tap, since the app's
+ * target emulates a touch screen (R7, lane C2). A driver that leaves the look to the runner (`runnerLooks`) taps or
+ * clicks as told; Retest's own drivers decide it themselves until they are deleted.
+ */
+export type ResolvedTick = Extract<PageCommand, { kind: 'check' | 'uncheck' }> & { readonly tap?: true }
 
 /**
  * How long `close` waits for a browser's process group to go once it has been killed. A killed process takes a
@@ -369,6 +381,20 @@ export interface OwnedPage extends NavigationCapability, StorageStateCapability 
    */
   readonly runnerLooks?: true
   /**
+   * Lane C4, review finding 2: whether this page's context emulates a touch screen, as Retest opened it; a popup shares
+   * its opener's context and answers the same. On a driver that leaves the look to the runner, a click on such a page is
+   * sent as a tap (R7), so the runner asks the page the action is for, every time. Absent on drivers that tap by
+   * themselves.
+   */
+  emulatesTouch?(timeoutMs: number): Promise<boolean>
+  /**
+   * Lane C4, review finding 7: the runner's look before an action at the element the action is for, on a driver that
+   * leaves the look to the runner and offers element identity. It is `execute({ kind: 'observe' })` in every way, held
+   * as every look is, and it also gives the key of each element it lists, as a keyed read does, so the runner hands the
+   * action to the element it judged through `dispatchTo`.
+   */
+  lookToAct?(recipe: LocatorRecipe, timeoutMs: number, signal?: AbortSignal): Promise<KeyedLook>
+  /**
    * What the driver's guard on input did for the command whose answer `result` is, read in the same process as the
    * answer arrives: how many input events it stopped before the page heard them, and whether it was in place in every
    * document the input went to (D28, D46). Undefined for a command that sent no input through a guard. The runner writes
@@ -381,6 +407,12 @@ export interface OwnedPage extends NavigationCapability, StorageStateCapability 
    * no input. Absent on a driver that has only `screenshot`, whose comparisons take the viewport alone.
    */
   takePicture?(request: PictureRequest, timeoutMs: number, signal?: AbortSignal): Promise<TakenPicture>
+  /**
+   * Lane D7 (C-063, C-064), a capability of a page that declares `secretFieldMask`: the page's next secret fill reads its
+   * field with `watch` just before the first key, and from the last key on reads it again and again while `watch` asks,
+   * so the pixel policy keeps a password field's pictures and ends a stretch when the field is gone, empty or masked.
+   */
+  watchSecretFill?(watch: SecretFieldWatch): void
   /** Disposes the page's browser context. */
   dispose(timeoutMs: number): Promise<void>
   /**
@@ -444,7 +476,34 @@ export interface OwnedPage extends NavigationCapability, StorageStateCapability 
    * with. Answers as `execute` does. A page without the method cannot change its size, and the runner says so by name.
    */
   setViewportSize?(size: { readonly width: number; readonly height: number }, timeoutMs: number, signal?: AbortSignal): Promise<CommandResult>
+  /**
+   * A command added in step 2, run within `timeoutMs` and answered as `execute` answers (lane D6): `focus`, `blur` and
+   * `scrollIntoView` of the one element a locator finds, and the wait of `observeLoadState`. The runner calls it only
+   * for a capability the driver declared, after its own look before the action; a page without it is refused by name.
+   * With `key`, the element that look judged (review finding 7), the command acts on that node or on none, as
+   * `dispatchTo` holds an action to it.
+   */
+  executeAdded?(command: AddedCommand, timeoutMs: number, signal?: AbortSignal, commandToken?: number, key?: string): Promise<CommandResult>
+  /**
+   * The main frame's whole address as of its latest commit, query and fragment included, as the driver has it now, on a
+   * driver that tells it (lane D6, C-066). The runner hands it, redacted, to the test's `page.url()`, which reads it at
+   * once. Absent on Retest's own drivers, whose `page.url()` reads the page as before.
+   */
+  readonly address?: string | undefined
+  /**
+   * Tells the main frame's whole address each time it changes: a new document, a move within one, and a new query or
+   * fragment alone, which is no navigation. Returns a function that stops telling. A capability of the drivers that have
+   * `address` (lane D6, C-066).
+   */
+  onAddress?(listener: (address: string) => void): () => void
 }
+
+/**
+ * A command added in step 2 that only a driver declaring its capability takes, through `executeAdded`, never through
+ * `execute` (lane D6): moving the focus onto an element (`focus`) or off it (`blur`), scrolling an element into view,
+ * and waiting for a load state of the page's document. A `clear` reaches a page as the `fill('')` it is.
+ */
+export type AddedCommand = Extract<PageCommand, { kind: 'focus' | 'blur' | 'scrollIntoView' | 'observeLoadState' }>
 
 /** What a guard on input did for one command: the input events it stopped, and whether it was in place throughout. */
 export type InputGuardFacts = { readonly stoppedEvents: number; readonly inPlace: boolean }
@@ -509,6 +568,9 @@ export interface FilesCapability {
  * lists, in the same order.
  */
 export type KeyedRead = { readonly observation: Observation; readonly keys: readonly string[] }
+
+/** A look's answer, as `observe` gives it, and the key of each element it lists; no key when it failed. */
+export type KeyedLook = { readonly result: CommandResult; readonly keys: readonly string[] }
 
 /** A keyed read of several locators, taken at once, and the page it read; or why there is none. */
 export type KeyedReading = { readonly ok: true; readonly reads: readonly KeyedRead[]; readonly page?: PageFacts } | { readonly ok: false; readonly failure: Failure }

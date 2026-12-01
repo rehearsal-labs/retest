@@ -1,3 +1,4 @@
+import type { OwnedPage } from '../../src/browser/contract.ts'
 import type { Capability } from '../../src/driver/capabilities.ts'
 import type { CommandResult, PageCommand } from '../../src/protocol/commands.ts'
 import type { LocatorRecipe } from '../../src/protocol/locator.ts'
@@ -87,6 +88,34 @@ for (const [why, answer] of faults) {
     assert.deepEqual(observed.map((problem) => problem.class), ['outcome_unknown'])
   })
 }
+
+// Review finding 12: a page whose `setViewportSize` answers `answer`; every other member is the fake page's own.
+function resizingTo(answer: CommandResult): (page: OwnedPage) => OwnedPage {
+  return (page) =>
+    new Proxy(page, {
+      get: (target, key) => {
+        if (key === 'setViewportSize') return async () => answer
+        const value: unknown = Reflect.get(target, key, target)
+        return typeof value === 'function' ? value.bind(target) : value
+      },
+    })
+}
+
+test("setViewportSize's answer is read on the closed list: one that says another command was done is a fault of the driver", async () => {
+  const scripted = await scriptedTest({ wrap: resizingTo({ ok: true, kind: 'click' }) })
+  const resized = await scripted.command(1, { kind: 'setViewportSize', width: 412, height: 915 })
+  assert.ok(!resized.ok)
+  assert.equal(resized.failure.class, 'outcome_unknown')
+  assert.deepEqual([resized.failure.details?.['driverFault'], resized.failure.details?.['answered']], [true, 'click'])
+  const observed = (await scripted.finish()).observed ?? []
+  assert.deepEqual(observed.map((problem) => problem.class), ['outcome_unknown'])
+})
+
+test("setViewportSize's answer on the closed list is kept as the driver gave it", async () => {
+  const scripted = await scriptedTest({ wrap: resizingTo({ ok: true, kind: 'setViewportSize' }) })
+  assert.deepEqual(await scripted.command(1, { kind: 'setViewportSize', width: 412, height: 915 }), { ok: true, kind: 'setViewportSize' })
+  await scripted.finish()
+})
 
 test('an answer on the closed list is kept as the driver gave it', async () => {
   const covered: CommandResult = { ok: false, failure: { class: 'not_actionable', message: 'Something covers it.', details: { inputSent: false } } }
