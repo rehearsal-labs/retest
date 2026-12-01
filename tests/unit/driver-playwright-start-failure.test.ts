@@ -11,11 +11,11 @@ import { unixOnly } from '../support/platform-skip.ts'
 // words for each cause, and the fix, the two AppArmor commands on Ubuntu 23.10 and later included.
 
 // The files as Ubuntu 24.04 shows them to a user's shell, and as a Docker container on that host shows them.
-const ubuntu: Record<string, string> = {
+const ubuntuFiles: Record<string, string> = {
   '/proc/sys/kernel/apparmor_restrict_unprivileged_userns': '1\n',
   '/proc/self/attr/apparmor/current': 'unconfined\n',
 }
-const dockerOnUbuntu: Record<string, string> = {
+const dockerOnUbuntuFiles: Record<string, string> = {
   '/proc/sys/kernel/apparmor_restrict_unprivileged_userns': '1\n',
   '/proc/self/attr/apparmor/current': 'docker-default (enforce)\n\0',
   '/.dockerenv': '',
@@ -31,9 +31,9 @@ function reader(files: Record<string, string>, asked: string[] = []): (path: str
 describe('readSandboxSystem', () => {
   test('reads the restriction, its own label and the container markers, as the kernel words them', async () => {
     const asked: string[] = []
-    assert.deepEqual(await readSandboxSystem('linux', reader(ubuntu, asked)), { userNamespaceRestriction: '1', appArmorLabel: 'unconfined', container: false })
+    assert.deepEqual(await readSandboxSystem('linux', reader(ubuntuFiles, asked)), { userNamespaceRestriction: '1', appArmorLabel: 'unconfined', container: false })
     assert.deepEqual(asked.toSorted(), ['/.dockerenv', '/proc/self/attr/apparmor/current', '/proc/sys/kernel/apparmor_restrict_unprivileged_userns', '/run/.containerenv'])
-    assert.deepEqual(await readSandboxSystem('linux', reader(dockerOnUbuntu)), { userNamespaceRestriction: '1', appArmorLabel: 'docker-default (enforce)', container: true })
+    assert.deepEqual(await readSandboxSystem('linux', reader(dockerOnUbuntuFiles)), { userNamespaceRestriction: '1', appArmorLabel: 'docker-default (enforce)', container: true })
     assert.equal((await readSandboxSystem('linux', reader({ '/run/.containerenv': 'engine="podman-5.0.0"\n' }))).container, true)
   })
 
@@ -44,7 +44,7 @@ describe('readSandboxSystem', () => {
   test('reads nothing outside Linux', async () => {
     const asked: string[] = []
     for (const platform of ['darwin', 'win32'] as const) {
-      assert.deepEqual(await readSandboxSystem(platform, reader(ubuntu, asked)), { userNamespaceRestriction: undefined, appArmorLabel: undefined, container: false })
+      assert.deepEqual(await readSandboxSystem(platform, reader(ubuntuFiles, asked)), { userNamespaceRestriction: undefined, appArmorLabel: undefined, container: false })
     }
     assert.deepEqual(asked, [])
   })
