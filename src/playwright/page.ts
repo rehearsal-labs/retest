@@ -13,11 +13,10 @@ export type Unanswered = unknown
 export type SelectOptionChoice = { readonly label: string } | { readonly value: string }
 
 /**
- * The options `getByRole` takes for `Role`. A table row takes no name, since Chrome gives a row no name from its cells
- * where Playwright does; the call is refused by name when it runs, and its type says so first. A role whose type is a
- * union of several takes a name, and is refused when it runs if it is a row.
+ * The options `getByRole` takes for `Role`: the same for every role. A table row takes a name, found by its cells' text
+ * on the Playwright driver as Playwright finds it (D163); Retest's own drivers refuse a row by name when it runs.
  */
-export type RoleOptionsFor<Role extends AriaRole> = Role extends 'row' ? Omit<RoleOptions, 'name'> & { readonly name?: undefined } : RoleOptions
+export type RoleOptionsFor<Role extends AriaRole> = Role extends AriaRole ? RoleOptions : never
 
 /**
  * The finders a Playwright test file uses, on a page and on a locator. On a locator, each finds elements inside those
