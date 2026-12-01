@@ -1643,6 +1643,11 @@ A test that runs out of time ends its file's process, because its code may still
 
 If a browser is lost, the page reports what happened to its command: `session_lost` when the input was never sent, and `outcome_unknown` when it was. Later tests on that browser do not run. Tests on the run's other browsers still do.
 
+Two things here differ from Retest 0.5.2 on the Playwright driver, where an action's wait for its element and its input are one call to Playwright:
+
+- A browser lost while that call is out, even while it still waits for its element, reports `outcome_unknown`, where 0.5.2 reported `session_lost`.
+- A click stopped after its press went may still be released and complete, since Playwright finishes a click it has begun, where 0.5.2 never sent the release. The failure still says the input may have taken effect, and the test does not pass.
+
 ### Passes, failures and warnings
 
 A test ends in one of three ways.
