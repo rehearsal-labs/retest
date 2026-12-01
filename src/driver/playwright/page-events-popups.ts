@@ -209,8 +209,9 @@ async function titleOf(popup: Page, shown: string): Promise<string | undefined> 
 export type Closing = { readonly page: Page; readonly engine: WebEngine; readonly dialogs: PageDialogs; readonly call: Call }
 
 // Playwright's WebKit runs a page's beforeunload handlers when asked to close with them, and then leaves open a page whose
-// handlers asked nothing, popup or not (playwright-core 1.65.1, measured on Linux), so Retest closes such a page without
-// them, once they have run. The page's guard counts the window's beforeunload events and answers on the page's main
+// handlers asked nothing, popup or not, so Retest closes such a page without them, once they have run. WebKit itself
+// closes a page whose handlers keep it busy, after about 50 ms and with no dialog, asking or not (playwright-core 1.65.1
+// alone, measured on Linux; Windows does the same through Retest). The page's guard counts the window's beforeunload events and answers on the page's main
 // thread, so an answer counting one more than before the close request comes after the handlers and after the dialog one
 // of them asked for. A page answering with none dispatched is closed too once the close was asked two seconds before the
 // read was sent, for a WebKit that dispatches none. A read the page does not answer, as while a handler runs, decides

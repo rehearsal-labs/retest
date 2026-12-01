@@ -49,8 +49,7 @@ const alerting = `<!doctype html><title>Alerting</title><button data-testid="ale
 // page busy for 400 ms before it asks, which WebKit's own driver met as a close passing without the dialog.
 const guarded = `<!doctype html><title>Guarded</title><button data-testid="touch" onclick="document.querySelector('[data-testid=touched]').textContent = 'Touched'">Touch</button><p data-testid="touched">Untouched</p>
 <script>addEventListener('beforeunload', (event) => { const end = performance.now() + 400; while (performance.now() < end) {} event.preventDefault(); event.returnValue = 'Leave?' })</script>`
-// Two handlers that keep the page busy for 2.5 s, longer than WebKit's close once waited for a dialog before it closed the
-// page without its handlers (lane E): one asks after it, the other asks nothing.
+// Two handlers that keep the page busy for 2.5 s (lane E): one asks after it, the other asks nothing.
 const slowHandler = (asks: boolean): string => `<!doctype html><title>Slow</title><button data-testid="touch" onclick="document.querySelector('[data-testid=touched]').textContent = 'Touched'">Touch</button><p data-testid="touched">Untouched</p>
 <script>addEventListener('beforeunload', (event) => { const end = performance.now() + 2500; while (performance.now() < end) {} ${asks ? "event.preventDefault(); event.returnValue = 'Leave?'" : ''} })</script>`
 const picker = `<!doctype html><title>Picker</title><input type="file" hidden data-testid="input"><button data-testid="upload" onclick="document.querySelector('[data-testid=input]').click()">Upload</button><pre data-testid="heard"></pre>
@@ -316,9 +315,9 @@ for (const { engine, label } of engines) {
     assert.deepEqual(await within(popup.gone, defaultTimeouts.cleanup, 'the closed popup is not gone'), { kind: 'closed' })
   })
 
-  // On WebKit a close takes the page as asking nothing only once its guard counted the beforeunload event and answered
-  // after it, never after a fixed wait, so a dialog that comes late is still the test's to answer (the re-check of lane
-  // E, finding 4).
+  // A close waits for a slow handler's dialog wherever the browser does: Chromium shows it, and Firefox and WebKit close
+  // such a page themselves. On WebKit Retest's own close of a page that asked nothing waits for no fixed time (the
+  // re-check of lane E, finding 4).
   test(`${label}: a popup whose beforeunload handler runs 2.5 s and asks stays when its dialog is dismissed, and one that asks nothing closes`, async (t) => {
     const site = await serve(t)
     const { browser } = await launched(t, engine)
@@ -330,9 +329,10 @@ for (const { engine, label } of engines) {
     assert.ok(arming.ok)
     const closing = asking.page.execute({ kind: 'close' }, defaultTimeouts.action)
     const wait = await arming.opened
-    if (engine === 'firefox') {
-      // Firefox lets a page's beforeunload handlers run for about a second and then closes the page without asking, as
-      // measured on Windows and Linux: Retest asks nothing of its own there, and the close is done.
+    if (engine !== 'chromium') {
+      // The browser itself closes a page whose beforeunload handlers keep it busy, with no dialog: Firefox after about a
+      // second, WebKit after about 50 ms, as Playwright 1.65.1 alone does on Linux and Windows (lane E). Retest asks
+      // nothing of its own there, and the close is done.
       assert.ok(!wait.ok, JSON.stringify(wait))
       assert.deepEqual(await closing, { ok: true, kind: 'close' })
     } else {
