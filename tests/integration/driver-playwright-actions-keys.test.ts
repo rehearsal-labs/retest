@@ -175,3 +175,73 @@ test('a key whose press opens another document before its release reached its fi
   assertOk(await page.execute({ kind: 'press', locator: field, key: 'Enter', delay: 500 }, defaultTimeouts.action))
   await observeUntil(page, 'next', (seen) => seen.count === 1)
 })
+
+// Lane R3 (review 3, findings 3 and 10): text typed key by key stops at the key before which the page set off for
+// another document or moved the keyboard focus. Nothing more is sent, and the step's outcome is unknown, naming how many
+// characters went and never which. A secret holds the page until its last character is in the field, so the page that
+// tries to leave stays. On the page's keyboard, keys follow the focus, as a person's do; only a page that leaves stops them.
+const cutAfterThree = (then: 'leave' | 'focus'): string => `<input data-testid="field" aria-label="Field"><input data-testid="other" aria-label="Other"><script>
+  const typedInto = document.querySelector('[data-testid="field"]')
+  typedInto.addEventListener('input', () => {
+    if (typedInto.value.length !== 3) return
+    ${then === 'leave' ? "location.assign('/home')" : 'document.querySelector(\'[data-testid="other"]\').focus()'}
+  })
+</script>`
+
+async function typedSite(t: TestContext, then: 'leave' | 'focus'): Promise<{ readonly page: OwnedPage; readonly origin: string }> {
+  const site = await servePages(t, {
+    '/': `<!doctype html><meta charset="utf-8"><body>${cutAfterThree(then)}${heard}</body>`,
+    '/home': `<!doctype html><meta charset="utf-8"><body><p data-testid="home">Home</p>${heard}</body>`,
+  })
+  const opened = await openPage(t, browser(), site.url)
+  assertOk(await goto(opened, '/'))
+  return { page: opened, origin: new URL(site.url).origin }
+}
+
+const typedKinds: readonly (readonly [string, (origin: string) => BrowserCommand])[] = [
+  ['a secret typed key by key', (origin) => ({ kind: 'fill', locator: field, value: 'abcdefgh', secret: 'pin', allowedOrigins: [origin], sequentially: true, delay: 50 })],
+  ['a value typed key by key', () => ({ kind: 'fill', locator: field, value: 'abcdefgh', sequentially: true, delay: 50 })],
+  ["text typed on the page's keyboard", () => ({ kind: 'press', key: 'abcdefgh', typed: 'keys', delay: 50 })],
+]
+
+async function typedNow(page: OwnedPage, command: BrowserCommand): Promise<CommandResult> {
+  if (command.kind === 'press') assertOk(await run(page, { kind: 'click', locator: field }))
+  return run(page, command)
+}
+
+for (const [written, commandOf] of typedKinds) {
+  test(`${written} stops at the key before which the page set off for another document, and says how many characters went`, { skip }, async (t) => {
+    const { page, origin } = await typedSite(t, 'leave')
+    const result = await typedNow(page, commandOf(origin))
+    const secret = written.startsWith('a secret')
+    // A secret holds the page where it is; any other text lets it go, and the next document hears nothing of the rest.
+    const where = secret ? 'field' : 'home'
+    if (!secret) await observeUntil(page, 'home', (seen) => seen.count === 1)
+    const seen = { result, field: secret ? (await observe(page, 'field')).value : undefined, heard: await heardOf(page) }
+    t.diagnostic(`${engineUnderTest().label}, ${written}: ${JSON.stringify(seen)}`)
+    const failure = failureOf(result)
+    assert.equal(failure.class, 'outcome_unknown', JSON.stringify(failure))
+    assert.equal(failure.details?.['typed'], 3, JSON.stringify(failure))
+    assert.match(failure.message, /3 characters/)
+    assert.ok(!/abc|defgh/.test(failure.message), 'the failure names how many characters went, never which')
+    if (secret) assert.equal(seen.field, 'abc', `the ${where} holds the three characters that went`)
+    if (!secret) assert.deepEqual(seen.heard.filter((note) => note.startsWith('keydown:') || note.startsWith('input@')), [], 'the next document heard none of the rest')
+  })
+
+  test(`${written} after the page moved the focus ${written.startsWith('text') ? 'follows the focus, as a person types' : 'stops at the key, and says how many characters went'}`, { skip }, async (t) => {
+    const { page, origin } = await typedSite(t, 'focus')
+    const result = await typedNow(page, commandOf(origin))
+    const values = { field: (await observe(page, 'field')).value, other: (await observe(page, 'other')).value }
+    t.diagnostic(`${engineUnderTest().label}, ${written}: ${JSON.stringify({ result, ...values })}`)
+    if (written.startsWith('text')) {
+      assertOk(result)
+      assert.deepEqual(values, { field: 'abc', other: 'defgh' })
+      return
+    }
+    const failure = failureOf(result)
+    assert.equal(failure.class, 'outcome_unknown', JSON.stringify(failure))
+    assert.equal(failure.details?.['typed'], 3, JSON.stringify(failure))
+    assert.ok(!/abc|defgh/.test(failure.message), 'the failure names how many characters went, never which')
+    assert.deepEqual(values, { field: 'abc', other: '' }, 'nothing went to the field the focus moved to')
+  })
+}
