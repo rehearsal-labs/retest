@@ -69,6 +69,7 @@ const optionsOf: Readonly<Record<string, Readonly<Record<string, OptionsAt>>>> =
     tap: { index: 0, keys: [...timeout, 'modifiers', 'position'], call: 'tap(options)' },
     check: { index: 0, keys: [...timeout, 'position'], call: 'check(options)' },
     uncheck: { index: 0, keys: [...timeout, 'position'], call: 'uncheck(options)' },
+    setChecked: { index: 1, keys: [...timeout, 'position'], call: 'setChecked(checked, options)' },
     fill: { index: 1, keys: timeout, call: 'fill(value, options)' },
     press: { index: 1, keys: [...timeout, 'delay'], call: 'press(key, options)' },
     pressSequentially: { index: 1, keys: [...timeout, 'delay'], call: 'pressSequentially(text, options)' },

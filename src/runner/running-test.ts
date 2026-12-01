@@ -1558,7 +1558,7 @@ function actionDetails(command: PageCommand, result: CommandResult, touch: boole
       return { choices: command.choices, ...(command.multiple === true ? listed : {}), ...changedOf(result), ...(command.method === undefined ? {} : { method: command.method }) }
     case 'check':
     case 'uncheck':
-      return { ...changedOf(result), ...(result.ok && 'via' in result && result.via !== undefined ? { via: result.via } : {}), ...(touch ? tapped : {}), ...pointerDetails(command) }
+      return { ...changedOf(result), ...(result.ok && 'via' in result && result.via !== undefined ? { via: result.via } : {}), ...(touch ? tapped : {}), ...pointerDetails(command), ...(command.method === undefined ? {} : { method: command.method }) }
     case 'click':
     case 'tap':
     case 'hover':

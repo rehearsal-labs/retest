@@ -10,6 +10,7 @@ import { filesRefused } from '../browser/file-chooser.ts'
 import { originAndPath } from '../browser/page-url.ts'
 import { notSupported, undeclared } from '../driver/capabilities.ts'
 import { errorMessage, failure, failureSchema } from '../protocol/failures.ts'
+import { rawAccessHas } from '../protocol/raw-access.ts'
 import { parse } from '../protocol/schema.ts'
 import { downloadFileName } from '../store/artifacts.ts'
 import { bounded } from './bounded.ts'
@@ -367,6 +368,8 @@ function describeProgress({ receivedBytes, totalBytes }: { receivedBytes: number
 function fileProblem(path: string): string | undefined {
   try {
     const stats = statSync(path)
+    // Lane D3 (C-029): a folder upload stays out of Retest's own API.
+    if (stats.isDirectory()) return `received ${path}, which is a folder. Retest gives an input files, never a folder. ${rawAccessHas('folder uploads')}`
     return stats.isFile() ? undefined : `received ${path}, which is not a file.`
   } catch {
     return `found no file at ${path}.`

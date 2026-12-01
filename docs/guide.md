@@ -1169,7 +1169,10 @@ await download.saveAs('./out/tasks.csv') // a copy, for the test's own checks
 
 `setInputFiles(files)` gives an `<input type="file">` the files, in place of those it held:
 
-- It takes a path, a file by content, `{ name, mimeType?, content }`, or a list of them. `content` is text, written as UTF-8, or bytes. An empty list clears the input.
+- It takes a path, a file by content, `{ name, mimeType?, content }` or Playwright's `{ name, mimeType?, buffer }`, or a list of them. `content` is text, written as UTF-8, or bytes; `buffer` is bytes. An empty list clears the input.
+- The files given by content in one call hold at most 50 MiB together, as Playwright allows. More fails `usage` before anything is sent, naming the size: "setInputFiles() takes files given by content of at most 50 MiB in one call, together, received 61.0 MiB. Write a larger file to disk and give its path." No file is cut short.
+- A file's bytes go only to the file Retest writes for the browser. The action's event, the reports and the logs name the file and its size, never its bytes.
+- A folder is refused by name, `usage`: "setInputFiles() received /work/tests/photos, which is a folder. Retest gives an input files, never a folder. Raw Playwright access has folder uploads: give the test { raw: true } and call page.raw()." 
 - A path is read against the folder of the file that makes the call, as an import is. A path with no file at it fails `usage`, naming the path.
 - Retest writes a file given by content to `uploads/<attempt>/` in the run folder, for the browser to read. It removes the folder when the test ends, and the test never learns the path.
 - The input must be there and enabled. It need not be visible, since an upload input often hides behind a button. A missing or disabled input is waited for until the action budget runs out.

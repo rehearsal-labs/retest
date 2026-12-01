@@ -95,7 +95,21 @@ export function inputFilesProblem(files: readonly InputFileRecord[], method: str
     const problem = 'path' in file ? pathProblem(file, platform) : contentProblem(file)
     if (problem !== undefined) return failure('usage', `${method}() ${problem}`)
   }
-  return undefined
+  // Lane D3 (C-029): the bytes cross from the test's process to the runner as data, so one call carries at most so many.
+  const bytes = files.reduce((total, file) => total + ('base64' in file ? base64Bytes(file.base64) : 0), 0)
+  if (bytes <= maxContentBytes) return undefined
+  return failure('usage', `${method}() takes files given by content of at most ${maxContentBytes / mebibyte} MiB in one call, together, received ${(bytes / mebibyte).toFixed(1)} MiB. Write a larger file to disk and give its path.`)
+}
+
+const mebibyte = 1024 * 1024
+
+/** The most bytes the files given by content in one call may hold together: 50 MiB, as Playwright allows. */
+export const maxContentBytes: number = 50 * mebibyte
+
+// How many bytes a base64 text holds.
+function base64Bytes(base64: string): number {
+  const padding = base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0
+  return (base64.length / 4) * 3 - padding
 }
 
 function pathProblem({ path, folder }: Extract<InputFileRecord, { path: string }>, platform: NodeJS.Platform): string | undefined {
