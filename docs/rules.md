@@ -1,5 +1,5 @@
 <!--
-Gate C (lane C4): each rule's named test, which passes on Chromium, Firefox and WebKit on the Playwright driver.
+Gate C (lane C4): each rule's named test, which passes on Chromium, Firefox and WebKit.
 The suite is tests/integration/rules.test.ts; firefox-rules.test.ts and webkit-rules.test.ts run it on those engines.
 Each case reaches the part of Retest that holds its rule, so it fails if that part breaks.
 
@@ -85,7 +85,7 @@ Add the origin to secretOrigins if it belongs there.
 ```
 
 **Pictures.** A screenshot check while a typed secret may still show on screen is refused under R1, and no picture is
-kept. On the Playwright driver a password field's pictures are kept, since the browser draws dots. A field that shows
+kept. A password field's pictures are kept, since the browser draws dots. A field that shows
 its text is withheld from just before the first key until Retest sees it empty, gone or hiding its text again.
 
 **Values.** Retest never writes down what a password field holds, or a secure text field of a phone or Mac app, even
@@ -94,8 +94,7 @@ it is empty or holds nothing but `{{name}}` placeholders. A read never gives the
 the other reads of such a field are refused under R1. A check of the value, as `toHaveValue()`, still judges the real
 value, inside Retest's own process.
 
-On the Playwright driver Retest also leaves out what such a field gives away beside its value, in every record and
-every answer to the test:
+Retest also leaves out what such a field gives away beside its value, in every record and every answer to the test:
 
 - `value`, `aria-valuetext` and `aria-valuenow`, always.
 - Any other attribute, a style property or the id, when it holds the field's value: at least four letters or digits,
@@ -111,15 +110,13 @@ Retest does not read the attribute "maxlength" of a field it typed a secret into
 
 **Which fields count as password fields:**
 
-- On the Playwright driver, a field whose type is `password`, now or at any earlier look of its document, in every frame
+- On a web page, a field whose type is `password`, now or at any earlier look of its document, in every frame
   and every open shadow root. A field that takes a password field's place counts too, as when a "show password" button
   swaps in a text field: it takes the place when it shares the password field's name, id, label, `aria-label` or
   placeholder, or when it stands where a password field stood that left the page, in the same parent. When in doubt,
   Retest counts it.
 - On a phone or a Mac app, a secure text field, now or at any earlier look of the session, and a field that has its
   identifier, or its label, placeholder and place.
-- On Retest's own drivers, a field whose type is `password`, now or at an earlier look, in the document the look reads
-  and its open shadow roots.
 
 **Made-up pages.** A secret is refused where a page a made-up response served could read the field, such as a page a
 route answered. The failure says which page: `details.check` is `made-up-reader`, `details.reader` names it, and
@@ -195,9 +192,6 @@ What R1 cannot do:
   counts a password field as one that shows its text, so recordings and screenshots there have gaps.
 - A recording starts again 300 ms after the field reads empty. The wait held in every measurement on GitHub's machines,
   and a measurement is not a proof.
-- Retest's own drivers note no other frame before a look and no field that takes a password field's place, and write a
-  field's value with each secret replaced by `{{name}}`. A form of the secret the page made, such as one with spaces
-  added, is written as it is.
 - A run killed outright can leave a browser's profile behind for a moment; the next launch removes Retest's own
   folders. Chrome also leaves a file of its own in the temporary folder, which nothing removes.
 
@@ -235,8 +229,8 @@ To do: check on the page what the model was asked about, as with `toHaveText()` 
 
 What Retest could not finish, such as a lost browser or an input that may not have arrived, never reads as a pass.
 
-A step Retest could not finish fails as `outcome_unknown` or `session_lost`, and says how far its input got. On the
-Playwright driver, once an action is handed to Playwright its input is unknown until Playwright answers, so a browser
+A step Retest could not finish fails as `outcome_unknown` or `session_lost`, and says how far its input got. Once an
+action is handed to Playwright its input is unknown until Playwright answers, so a browser
 lost while an action waits, or an action whose time ran out after its input went, gives `outcome_unknown`. An action
 still running when the test's body ends makes the test `outcome_unknown`. A test that did not run is `not_run`, never
 passed. R4 raises no refusal of its own: it decides how an unfinished step is counted.
@@ -384,9 +378,6 @@ list of the parts left out, and the reports print a line for each, such as
 | --- | --- |
 | The Playwright driver on Chromium, Firefox and WebKit | Nothing |
 | The Playwright driver on an Electron app | Nothing. A window the app opens by itself is not R8's |
-| Retest's own Chromium driver | Nothing |
-| Retest's own Firefox and WebKit drivers | R8 `window`: neither blocks a window the page opens with no click |
-| Retest's own driver on an Electron app | Nothing. A window the app opens by itself is not R8's |
 | The iOS simulator and macOS app drivers | Nothing |
 | agent-device on Android and iOS | R8 `dialog`: it does not answer the system's alerts yet |
 
