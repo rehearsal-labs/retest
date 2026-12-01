@@ -17,6 +17,7 @@ import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { serveScene } from '../../fixtures/evaluation-corpus/capture/scenes.ts'
 import { webRuntimeIdentity } from '../../src/driver/contract.ts'
+import { frameRoute } from '../../src/driver/playwright/capture-frames.ts'
 import { AttemptEvaluations } from '../../src/evaluation/attempt.ts'
 import { CallBudget, defaultEvaluationLimits } from '../../src/evaluation/budget.ts'
 import { Judges } from '../../src/evaluation/judges.ts'
@@ -207,6 +208,16 @@ test(`checks over frames of a real ${engine} recording`, async (t) => {
   assert.ok(held.started === true, 'the recording started')
   // The recording's kept frames, as a check asks the recorder for them.
   const recorded = { frames: (request: FrameSequenceRequest, timeoutMs: number) => media.frames('frames', request, timeoutMs) }
+  // A frame stream sends a frame only as the page paints. Waits for a frame delivered from `fromUs` on, then until none
+  // has come for 300 ms, so the newest frame stays the newest while a check reads it.
+  const framesSettledSince = async (fromUs: number): Promise<void> => {
+    const until = performance.now() + defaultTimeouts.action
+    const newestAt = (): number => delivered.at(-1)?.atUs ?? -1
+    while (newestAt() < fromUs || clockUs() - newestAt() < 300_000) {
+      assert.ok(performance.now() < until, `the page's frames did not settle within ${defaultTimeouts.action} ms: ${JSON.stringify(delivered.slice(-3))}`)
+      await delay(20) // a look at the frames delivered so far, until a paint's frame came and none followed
+    }
+  }
 
   // Step "save": the toast comes 300 ms after the click and goes 900 ms later. A later paint places the step's frames.
   await act(page, 'fill', 'Release checklist')
@@ -246,6 +257,15 @@ test(`checks over frames of a real ${engine} recording`, async (t) => {
 
   await t.test('the latest frame of a running recording is pending, so it is named and never sent', async (t) => {
     const { evaluations, calls } = harness(t, appPage, recordings, clockMs)
+    // On a frame stream the last 1.5 s hold the newest frame only if the page painted in them, and the case before can
+    // take longer than that on a slow machine. So the page paints here, and focus leaves the field so its caret paints no
+    // more. A loop of screenshots sends a frame on each of its ticks.
+    if (frameRoute(engine) === 'screencast') {
+      await act(page, 'fill', 'Typed just before the newest frame')
+      const tabbedFrom = clockUs()
+      assert.ok((await page.execute({ kind: 'press', locator: titleField, key: 'Tab' }, defaultTimeouts.action)).ok, 'focus leaves the blinking title field')
+      await framesSettledSince(tabbedFrom)
+    }
     const record = await check(evaluations, [{ kind: 'recording', app: 'web', lastMs: 1500 }])
     const [evidence] = record.evidence
     assert.ok(evidence !== undefined)
