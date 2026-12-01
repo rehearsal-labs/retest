@@ -12,6 +12,7 @@ import { LaunchError } from '../../browser/contract.ts'
 import { oneFileOnly, pickerBefore, pickerDuring } from '../../browser/file-chooser.ts'
 import { errorMessage } from '../../protocol/failures.ts'
 import { parse, s } from '../../protocol/schema.ts'
+import { checkSelector, ownPart } from './joined-selector.ts'
 import { loadPlaywright } from './library.ts'
 
 // File pickers and downloads on the Playwright driver, on Chromium, Firefox and WebKit alike (R8). Playwright catches a
@@ -30,6 +31,9 @@ import { loadPlaywright } from './library.ts'
 
 /** The name of Retest's finder that reads a file input's files in Playwright's own world, made once per process. */
 const filesEngine = `retest-files-${randomBytes(8).toString('hex')}`
+
+/** The name of the files finder in this process. */
+export const filesEngineName: string = filesEngine
 
 // The finder's source, run in Playwright's own world of each document. `listen:<id>` starts hearing the input's next
 // `change` on its window, before the page's own listeners on the input run, since a page often clears an input it has
@@ -102,11 +106,22 @@ const readSchema = s.object({ id: s.string(), value: s.object({ heard: s.nullabl
 
 let asked = 0
 
+/**
+ * The files finder's one part, sent alone as an element handle's query: the verb and the number of the ask.
+ *
+ * @example filesPart('read', 3) // 'retest-files-3f9c…=read:3'
+ */
+export function filesPart(verb: 'listen' | 'read', asked: number): string {
+  return ownPart(filesEngine, `${verb}:${asked}`)
+}
+
 // Asks Retest's finder about the input `handle` names, in Playwright's own world of its frame, and reads its answer.
 async function askInput(handle: ElementHandle, verb: 'listen' | 'read', call: Call): Promise<unknown> {
   await call.within(filesFinder(await loadPlaywright()))
   asked += 1
-  const answer = await call.within(handle.$(`${filesEngine}=${verb}:${asked}`))
+  const selector = filesPart(verb, asked)
+  checkSelector(selector, [filesEngine])
+  const answer = await call.within(handle.$(selector))
   if (answer === null) return undefined
   try {
     const text = await call.within(answer.textContent())

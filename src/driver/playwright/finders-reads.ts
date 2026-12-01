@@ -8,7 +8,7 @@ import type { PageSession } from './session.ts'
 import { DeadlineReached } from './call.ts'
 import { isTimeout, Refusal } from './errors.ts'
 import { lookEngineName, markPart } from './finders-engine.ts'
-import { checkJoined } from './joined-selector.ts'
+import { ownPartIn } from './joined-selector.ts'
 import { locate } from './locators.ts'
 
 // Lane D6 (C-069): what a read of the test's asks of a look beyond what every look reads, read in the same task as the
@@ -43,9 +43,9 @@ export async function markSecretField(session: PageSession, command: ResolvedFil
   if (command.secret === undefined) return undefined
   const located = locate(session.page, command.locator)
   if (!located.ok) return undefined
-  const marking = located.locator.locator(markPart)
+  let marking: Locator
   try {
-    checkJoined(located.locator, marking, [lookEngineName])
+    marking = ownPartIn(located.locator, lookEngineName, markPart)
   } catch (error) {
     if (!(error instanceof Refusal)) throw error
     return {

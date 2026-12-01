@@ -26,7 +26,7 @@ import { movedRefusal, pinnedKey } from './finders-identity.ts'
 import { enterFrames, firstEmptyStep, frameNavigationsOf, lookOnce, pageOfAnswer, unreadableSelector } from './finders-look.ts'
 import { withBox } from './finders-reads.ts'
 import { inViewRatio } from './finders-viewport.ts'
-import { checkJoined } from './joined-selector.ts'
+import { ownPartIn } from './joined-selector.ts'
 import { testIdSelector } from './test-id-selector.ts'
 import { buildStepList, buildSteps, locate } from './locators.ts'
 
@@ -428,11 +428,7 @@ const frameNoteMs = 500
 async function notePasswordFieldsInFrames(session: PageSession): Promise<void> {
   const frames = session.page.frames()
   if (frames.length <= 1) return
-  const notes = frames.map((frame) => {
-    const noting = frame.locator(notePasswordsPart)
-    checkJoined(frame, noting, [lookEngineName])
-    return noting
-  })
+  const notes = frames.map((frame) => ownPartIn(frame, lookEngineName, notePasswordsPart))
   await Promise.all(
     notes.map(async (noting) => {
       let timer: NodeJS.Timeout | undefined

@@ -9,6 +9,7 @@ import { documentFactsSchema } from '../../browser/document-facts.ts'
 import { layoutReadingSchema } from '../../browser/layout.ts'
 import { layoutFunction } from '../../browser/page-scripts.ts'
 import { parse, s } from '../../protocol/schema.ts'
+import { orIn, ownPart, ownPartIn } from './joined-selector.ts'
 import { loadPlaywright } from './library.ts'
 
 // Lane B5's way of reading the page where its own scripts cannot fake it, for the layout checks and the clip of an
@@ -22,6 +23,9 @@ import { loadPlaywright } from './library.ts'
 
 // The finder's name, made once per process, so no page can name it.
 const engineName = `retest-measure-${randomBytes(8).toString('hex')}`
+
+/** The name of the measure's selector engine in this process. */
+export const measureEngineName: string = engineName
 
 // The finder's source. Its state lives in its closure, one per document and world; a read is keyed by an id, since
 // Playwright may run one query more than once, and a repeat answers with the first answer.
@@ -144,6 +148,16 @@ const answerSchema = s.union([
 ])
 
 /**
+ * One part of the measure's selector: the measure's `id` and `request` as JSON in base64url, which holds no character
+ * Playwright's splitter reads.
+ *
+ * @example measurePart('5f0c…', { op: 'begin' }) // 'retest-measure-3f9c…=eyJpZCI6…'
+ */
+export function measurePart(id: string, request: Record<string, unknown>): string {
+  return ownPart(engineName, Buffer.from(JSON.stringify({ id, ...request })).toString('base64url'))
+}
+
+/**
  * Reads a document once in Playwright's utility world: the layout of each target and the document around it, as the
  * layout checks measure it, with `words` read when a check needs them and at most `limit` elements inside each target.
  * `scope` is the page, or the frame whose document the targets are in, which the targets' own steps start in too.
@@ -155,20 +169,20 @@ const answerSchema = s.union([
 export async function measurePage(scope: FinderScope<Locator>, targets: readonly MeasuredTarget[], options: { readonly words: boolean; readonly limit: number; readonly eachMost?: number }, call: Call): Promise<MeasuredPage> {
   await call.within(registered())
   const id = randomUUID()
-  const selector = (request: Record<string, unknown>): string => `${engineName}=${Buffer.from(JSON.stringify({ id, ...request })).toString('base64url')}`
-  let read = scope.locator(selector({ op: 'begin' }))
+  const part = (request: Record<string, unknown>): string => measurePart(id, request)
+  let read = ownPartIn(scope, engineName, part({ op: 'begin' }))
   const slots: string[] = []
   targets.forEach((target, index) => {
     const slot = `t${index}`
     slots.push(slot)
-    read = read.or(target.locator.locator(selector({ op: 'mark', slot })))
+    read = orIn(read, ownPartIn(target.locator, engineName, part({ op: 'mark', slot })))
     target.steps.forEach((step, place) => {
-      read = read.or(step.kept.locator(selector({ op: 'mark', slot: `t${index}s${place}kept` })))
-      if (step.pick !== undefined) read = read.or(step.matched.locator(selector({ op: 'mark', slot: `t${index}s${place}matched` })))
+      read = orIn(read, ownPartIn(step.kept, engineName, part({ op: 'mark', slot: `t${index}s${place}kept` })))
+      if (step.pick !== undefined) read = orIn(read, ownPartIn(step.matched, engineName, part({ op: 'mark', slot: `t${index}s${place}matched` })))
     })
   })
   const each = options.eachMost === undefined ? {} : { each: true, eachMost: options.eachMost }
-  const measured = read.locator(selector({ op: 'measure', targets: slots, words: options.words, limit: options.limit, ...each }))
+  const measured = ownPartIn(read, engineName, part({ op: 'measure', targets: slots, words: options.words, limit: options.limit, ...each }))
   const text = await measured.textContent({ timeout: call.deadline.commandTimeoutMs })
   const answer = parse(answerSchema, text === null ? null : JSON.parse(text))
   if (!answer.ok) throw new Error(`Retest's layout look answered what Retest cannot read: ${answer.issues.map((issue) => `${issue.path} ${issue.message}`).join('; ')}`)
