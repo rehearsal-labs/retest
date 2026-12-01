@@ -103,8 +103,9 @@ test('a click another element took fails the check by its name, and its state is
     ok: false,
     failure: {
       class: 'not_actionable',
-      message: `Could not check getByTestId('agree'): another element, <div class="cookie-banner">, was on top of it when Retest pressed. Retest stopped the click before the page received it.`,
-      details: { check: 'hit-target', interceptedBy: '<div class="cookie-banner">', event: 'pointerdown' },
+      // The guard stopped the press another element took, so R7 names it (D151, review 3 finding 7).
+      message: `Refused: R7 real-input\nCould not check getByTestId('agree'): another element, <div class="cookie-banner">, was on top of it when Retest pressed. Retest stopped the click before the page received it.\nClose what covers it first, or check that it belongs there.`,
+      details: { check: 'hit-target', interceptedBy: '<div class="cookie-banner">', event: 'pointerdown', rule: 'R7' },
     },
   })
   assert.equal(sent.filter(({ params }) => JSON.stringify(params).includes('function checked')).length, 0)

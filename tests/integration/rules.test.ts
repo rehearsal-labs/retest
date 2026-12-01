@@ -34,6 +34,7 @@ const names = {
   r5: 'R5: a failed check the test caught still fails the test',
   r6: 'R6: toHaveURL() with a function is refused, since only the runner judges the page',
   r6Forged: "R6: a pass the test's process sends itself, on a look where the element was hidden, is refused by the runner",
+  r6End: "R6: a click the test's process sends after it said the test had ended is refused, and the test fails",
   r7: 'R7: force is refused by name, and the page hears no click',
   r8: 'R8: an alert nobody waited for fails the click that opened it',
   r9: "R9: a name that is only part of an element's, in another case, finds nothing and clicks nothing",
@@ -46,6 +47,7 @@ const page = `<!doctype html>
 <button type="button" data-testid="save">Save</button>
 <button type="button" data-testid="pay">Pay now</button>
 <button type="button" data-testid="partial">Not saved yet</button>
+<button type="button" data-testid="late">Late</button>
 <label>Password <input type="password" data-testid="password"></label>
 <p data-testid="status">Ready</p>
 <p data-testid="echo"></p>
@@ -55,6 +57,7 @@ const byTestId = (id) => document.querySelector('[data-testid="' + id + '"]')
 byTestId('password').addEventListener('input', () => { byTestId('echo').textContent = byTestId('password').value })
 byTestId('save').addEventListener('click', () => fetch('/clicked', { method: 'POST' }))
 byTestId('partial').addEventListener('click', () => fetch('/partial', { method: 'POST' }))
+byTestId('late').addEventListener('click', () => fetch('/late', { method: 'POST' }))
 byTestId('pay').addEventListener('click', () => { alert('Card declined'); byTestId('status').textContent = 'Paid' })
 </script>
 </body>
@@ -172,6 +175,26 @@ test(${JSON.stringify(names.r6Forged)}, async ({ page }) => {
 })
 `
 
+// R6's second file says the test ended itself, after a check that passed, and sends a click in the same turn, as a file
+// that lies about when its test ended would. The runner ends the file's process with the test, so this test too has a
+// file of its own.
+const forgedEndTests = `import { expect, test } from '@rehearsal-labs/retest'
+
+let scope = {}
+
+process.on('message', (message) => {
+  if (message !== null && typeof message === 'object' && message.type === 'run') scope = { testId: message.testId, attemptId: message.attemptId }
+})
+
+test(${JSON.stringify(names.r6End)}, async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByTestId('status')).toHaveText('Ready')
+  process.send({ type: 'test-finished', ...scope, status: 'passed', assertionCount: 1, durationMs: 1 })
+  process.send({ type: 'command', ...scope, id: 9002, app: 'web', command: { kind: 'click', locator: { by: 'testId', value: 'late' } }, timeoutMs: 5000 })
+  await new Promise(() => {})
+})
+`
+
 // R4's page tells the server of the press with a request that waits for its answer, then never returns, so the click is
 // still with the page when the browser is killed.
 const freezeOnPress = `<!doctype html>
@@ -239,6 +262,7 @@ test(`gate C: each trust rule holds through a whole run on ${engine.label}`, asy
     'tests/process-tree.ts': processTree,
     'tests/rules.retest.ts': tests(elsewhere),
     'tests/forged.retest.ts': forgedTests,
+    'tests/forged-end.retest.ts': forgedEndTests,
   })
   const run = await runProject(t, root, { env: { ...engine.environment, RETEST_RULES_PASSWORD: password, RETEST_RULES_JUDGE_KEY: 'sk-rules-judge-1f3a' } })
   assert.equal(run.exit.code, 1, run.stderr)
@@ -273,6 +297,10 @@ test(`gate C: each trust rule holds through a whole run on ${engine.label}`, asy
     assertRefused(run, names.r6Forged, { rule: 'R6', title: 'runner-judges', class: 'test_error', words: /\nThe process for this file sent assertion\.passed for expect\(getByTestId\('later'\)\)\.toBeVisible\(\), which fails on o\d+, the look it named, where 1 element matched\.\nCheck the page with Retest's expect\(\), whose look Retest judges itself\.$/ })
     const forged = testNamed(run, names.r6Forged)
     assert.deepEqual(eventsOf(run.events, 'assertion.passed').filter((event) => event.testId === forged.testId), [], 'no pass is written for the claim')
+  })
+  await t.test(names.r6End, () => {
+    assertRefused(run, names.r6End, { rule: 'R6', title: 'runner-judges', class: 'test_error', words: /\nThe process for this file sent getByTestId\('late'\)\.click\(\) after it said the test had ended, so Retest did not take it\.\nLet Retest's own calls end the test, which they do when its function returns\.$/ })
+    assert.equal(site.posts('/late'), 0, 'the page heard no click')
   })
   await t.test(names.r7, () => {
     assertRefused(run, names.r7, { rule: 'R7', title: 'real-input', class: 'usage', words: /\nclick\(\) has no force option: Retest acts only on an element a person could reach\.\nWait for the element with expect\(\), or close what covers it first\.$/ })

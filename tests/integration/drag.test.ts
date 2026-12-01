@@ -56,8 +56,8 @@ test('a run drags by HTML drag and drop and by the mouse, and its events, report
   assert.deepEqual([covered.status, covered.failure?.class], ['failed', 'not_actionable'])
   assert.equal(
     covered.failure?.message,
-    // A cover R7 names, in the rule's form (D151).
-    `Refused: R7 real-input\nCould not drag getByTestId('data-source') to getByTestId('locked-slot') within 500 ms: another element, <div class="overlay" data-testid="overlay">, covers the centre of getByTestId('locked-slot').\nClose what covers it first, or check that it belongs there.`,
+    // A cover the wait found is the wait failing, with no rule (D151, review 3 finding 7).
+    `Could not drag getByTestId('data-source') to getByTestId('locked-slot') within 500 ms: another element, <div class="overlay" data-testid="overlay">, covers the centre of getByTestId('locked-slot').`,
   )
   const failed = eventsOf(run.events, 'action.failed').filter((event) => event.testId === covered.testId)
   assert.deepEqual(failed.map(({ command, drag }) => ({ command, drag })), [{ command: 'dragTo', drag: { target: { by: 'testId', value: 'locked-slot' } } }])

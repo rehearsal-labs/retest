@@ -8,7 +8,7 @@ import { describeLocator } from '../protocol/locator.ts'
 import { s } from '../protocol/schema.ts'
 import { secretPlaceholder } from '../protocol/secret.ts'
 import { shorten } from '../protocol/text.ts'
-import { focusMovedRefusal } from '../protocol/real-input.ts'
+import { coveredAdvice, focusMovedRefusal } from '../protocol/real-input.ts'
 import { ruleRefusal } from '../protocol/rules.ts'
 import { CdpAbortedError, CdpTimeoutError } from './cdp/errors.ts'
 import { describeAction, pageSelectionSchema, selectionOf } from './element-queries.ts'
@@ -300,12 +300,10 @@ export function wheelFailure(verdict: GuardVerdict, locator: LocatorRecipe | und
   const target = locator === undefined ? 'the page' : describeLocator(locator)
   if (verdict.kind !== 'seen') return movedAway('scroll', target)
   const { reached, intercepted, landed } = verdict
+  // The guard stopped the wheel another element took, so R7 names it (D151, review 3 finding 7).
   if (intercepted !== null) {
-    return {
-      class: 'not_actionable',
-      message: `Could not scroll ${target}: another element, ${intercepted.by}, took the wheel. Retest stopped it before the page received it, and nothing scrolled.`,
-      details: { check: 'hit-target', interceptedBy: intercepted.by, event: intercepted.event },
-    }
+    const happened = `Could not scroll ${target}: another element, ${intercepted.by}, took the wheel. Retest stopped it before the page received it, and nothing scrolled.`
+    return ruleRefusal('R7', { class: 'not_actionable', happened, todo: coveredAdvice, details: { check: 'hit-target', interceptedBy: intercepted.by, event: intercepted.event } })
   }
   if (reached.some((event) => firstEvents.scroll.includes(event))) return undefined
   const where = locator === undefined ? 'the viewport' : target
@@ -364,12 +362,10 @@ export function hoverFailure(verdict: GuardVerdict, locator: LocatorRecipe): Fai
   if (verdict.kind === 'unregistered') return beforeInputFailure(`hover ${target}`)
   if (verdict.kind !== 'seen') return movedAway('hover', target)
   const { reached, intercepted, landed } = verdict
+  // The guard stopped the mouse events another element took, so R7 names it (D151, review 3 finding 7).
   if (intercepted !== null) {
-    return {
-      class: 'not_actionable',
-      message: `Could not hover ${target}: another element, ${intercepted.by}, was at its centre when the mouse arrived. Retest stopped the mouse events before the page's listeners heard them.`,
-      details: { check: 'hit-target', interceptedBy: intercepted.by, event: intercepted.event },
-    }
+    const happened = `Could not hover ${target}: another element, ${intercepted.by}, was at its centre when the mouse arrived. Retest stopped the mouse events before the page's listeners heard them.`
+    return ruleRefusal('R7', { class: 'not_actionable', happened, todo: coveredAdvice, details: { check: 'hit-target', interceptedBy: intercepted.by, event: intercepted.event } })
   }
   if (reached.some((event) => firstEvents.hover.includes(event))) return undefined
   return {
@@ -409,9 +405,11 @@ export function selectKeyFailure(verdict: GuardVerdict, intent: Extract<ActionIn
   }
 }
 
+// The guard stopped the input another element took, so R7 names it, as the Playwright driver's guard does (D151, review 3
+// finding 7).
 function pointerTaken({ verb, pointer }: PointerInput, target: string, { event, by }: Interception): Failure {
   const details = { check: 'hit-target', interceptedBy: by, event }
-  const failure = (reason: string): Failure => ({ class: 'not_actionable', message: `Could not ${verb} ${target}: ${reason}`, details })
+  const failure = (reason: string): Failure => ruleRefusal('R7', { class: 'not_actionable', happened: `Could not ${verb} ${target}: ${reason}`, todo: coveredAdvice, details })
   const { noun, done } = pointerWords[pointer]
   switch (pointerStages[pointer][event]) {
     case 'press':

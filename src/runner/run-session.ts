@@ -144,15 +144,16 @@ const finishMarginMs = 5000
 
 // How long an attempt that ended as lost waits for its browser's own word of the loss. A page and its browser hear a
 // killed browser from the same closed connection, so the browser's word follows within milliseconds; one second leaves
-// room for a loaded machine. A browser that is still there, as after an outcome the page could not tell, costs that
-// attempt this second at most and never holds the run.
+// room for a loaded machine. A browser that is still there costs that attempt this second at most and never holds the
+// run.
 const lossHearingMs = 1000
 
 // Whether an attempt's verdict is its page answering that it was lost, in the words every web driver shares
-// (`connectionEnded`): lost before its input, or after it with the outcome unknown, with the reason in its details.
+// (`connectionEnded`): lost before its input, or after it with the outcome unknown, marked `lost` in its details. An
+// outcome the guard could not tell carries a reason too, with the browser alive, and is no loss (review 3, finding 8).
 function pageLost(verdict: Failure | undefined): boolean {
   if (verdict === undefined || (verdict.class !== 'session_lost' && verdict.class !== 'outcome_unknown')) return false
-  return typeof verdict.details?.['reason'] === 'string'
+  return verdict.details?.['lost'] === true
 }
 
 // Why a page a test's page opened has no diagnostics: Retest watches only the pages a test begins with.
@@ -1336,7 +1337,8 @@ export class RunSession {
     } finally {
       running.close()
     }
-    const observed = [...(report.observed ?? []), ...(checked?.failure === undefined ? [] : [checked.failure])]
+    // A word the test's process sent after its report was written fails the test as the report's own failures do (R6).
+    const observed = [...(report.observed ?? []), ...running.sentAfterReport, ...(checked?.failure === undefined ? [] : [checked.failure])]
     // A page a test's page opened is neither recorded nor watched for diagnostics, and its records say so.
     for (const popup of popups.all()) {
       const root = this.#popupRoots.get(popup.app) ?? popup.app

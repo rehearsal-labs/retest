@@ -198,6 +198,6 @@ test('a click on a button inside a root that an element of the root covers is re
   const covered = await click(page, byTestId('covered'), 600)
   assert.ok(!covered.ok, JSON.stringify(covered))
   assert.equal(covered.failure.class, 'not_actionable')
-  // A cover R7 names (D151).
-  assert.deepEqual(covered.failure.details, { check: 'hit-target', covering: '<span data-testid="overlay">', waitedMs: 600, rule: 'R7' })
+  // A cover the wait found is the wait failing, with no rule (D151, review 3 finding 7).
+  assert.deepEqual(covered.failure.details, { check: 'hit-target', covering: '<span data-testid="overlay">', waitedMs: 600 })
 })

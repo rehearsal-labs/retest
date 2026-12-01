@@ -8,7 +8,7 @@ import type { PageSession } from './session.ts'
 import { describeLocator, stringLiteral } from '../../protocol/locator.ts'
 import { scriptedFields } from '../../protocol/real-input.ts'
 import { shorten } from '../../protocol/text.ts'
-import { afterInput, awaitReady, deliverUnguarded, thrownFailure } from './actions.ts'
+import { afterInputAnswered, awaitReady, deliverUnguarded, thrownFailure } from './actions.ts'
 
 // Lane D3 (C-014): R7's named exception. A date, time, month, week, datetime-local, range or colour field has no
 // keyboard route that works alike in every browser, so Playwright's fill sets its value by script and sends the page
@@ -47,7 +47,10 @@ export async function setByScript(session: PageSession, command: ResolvedFill, {
   if (!sent.ok) return { ok: false, failure: await thrownFailure(session, call, sent.error, action, located) }
   // Read back from the field the value went to while it is there, else through the test's own locator (`afterInput`): a
   // page that draws the field again as it changes shows the value in the field now in its place.
-  const held = await heldValue(await afterInput(session, command.locator, located), call)
+  // A page that does not answer whether the field is still there is asked again within the time; one that never answers
+  // is read as nothing, and the value is then unknown (R4).
+  const at = await afterInputAnswered(session, command.locator, located, call)
+  const held = 'locator' in at ? await heldValue(at.locator, call) : undefined
   const wanted = command.value.trim()
   // The answer names the field's type, which the runner judges against R7's exception (review finding 10).
   if (held !== undefined && sameValue(type, held, wanted)) return { ok: true, kind: 'fill', input: 'script', field: type, ...(page === undefined ? {} : { page }) }

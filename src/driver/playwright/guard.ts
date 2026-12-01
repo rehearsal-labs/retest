@@ -880,23 +880,19 @@ function recipeOf(arming: Pick<Arming, 'recipe'>): LocatorRecipe {
 
 // An opaque origin, such as `about:blank`'s, arrives as `'null'`.
 // A pointer action during which the page set off for another document while the guard held input it had stopped: the
-// guard cancelled that navigation, so the page stayed, which the action says (review of phase B, finding 7).
+// guard cancelled that navigation, so the page stayed, which the action says (review of phase B, finding 7). The guard
+// stopped the input another element took, so R7 names it (D151, review 3 finding 7).
 function navigationHeld(arming: Pick<Arming, 'action'>, target: string, origin: string): Failure {
-  return {
-    class: 'not_actionable',
-    message: `Could not ${arming.action} ${target}: while Retest held back input another element took, the page set off for ${originName(origin)}, and Retest cancelled that navigation, so the page stayed where it was.`,
-    details: { check: 'navigation', cancelled: originDetail(origin) },
-  }
+  const happened = `Could not ${arming.action} ${target}: while Retest held back input another element took, the page set off for ${originName(origin)}, and Retest cancelled that navigation, so the page stayed where it was.`
+  return ruleRefusal('R7', { class: 'not_actionable', happened, todo: coveredAdvice, details: { check: 'navigation', cancelled: originDetail(origin) } })
 }
 
-// A gesture of several presses whose first reached the element and a later one another element took.
+// A gesture of several presses whose first reached the element and a later one another element took. The guard
+// stopped that press, so R7 names it (D151, review 3 finding 7).
 function laterPressTaken(arming: Pick<Arming, 'action'>, target: string, taken: { readonly event: string; readonly by: string }, stoppedEvents: number): Failure {
   const noun = arming.action === 'tap' ? 'touch' : 'press'
-  return {
-    class: 'not_actionable',
-    message: `Could not ${arming.action} ${target}: it took a ${noun}, but another element, ${taken.by}, took a later one. Retest stopped that ${noun} before the page received it.`,
-    details: { check: 'hit-target', interceptedBy: taken.by, event: taken.event, stoppedEvents },
-  }
+  const happened = `Could not ${arming.action} ${target}: it took a ${noun}, but another element, ${taken.by}, took a later one. Retest stopped that ${noun} before the page received it.`
+  return ruleRefusal('R7', { class: 'not_actionable', happened, todo: coveredAdvice, details: { check: 'hit-target', interceptedBy: taken.by, event: taken.event, stoppedEvents } })
 }
 
 function originName(origin: string): string {
@@ -927,7 +923,8 @@ function releaseTaken(arming: Pick<Arming, 'action'>, target: string, taken: { r
     : taken.event === 'click' || taken.event === 'dblclick'
       ? `it took the ${noun} and the release, but the click went to another element, ${taken.by}. Retest stopped the click before the page received it.`
       : `it took the ${noun}, but another element, ${taken.by}, took the release. Retest stopped the release and the click before the page received them.`
-  return { class: 'not_actionable', message: `Could not ${arming.action} ${target}: ${reason}`, details: { check: 'hit-target', interceptedBy: taken.by, event: taken.event, stoppedEvents } }
+  // The guard stopped the release or the click another element took, so R7 names it (D151, review 3 finding 7).
+  return ruleRefusal('R7', { class: 'not_actionable', happened: `Could not ${arming.action} ${target}: ${reason}`, todo: coveredAdvice, details: { check: 'hit-target', interceptedBy: taken.by, event: taken.event, stoppedEvents } })
 }
 
 /**
@@ -952,19 +949,20 @@ export function pressTaken(arming: Pick<Arming, 'recipe' | 'action'>, again: Ext
 /**
  * The failure for an action whose press the guard stopped on another element, after which Playwright's own wait found
  * that element still over it until the time ran out: worded as Playwright's wait failed, with the press the guard
- * stopped in its details. Nothing of it reached the page.
+ * stopped in its details. Nothing of it reached the page. A cover that stays at which the guard stopped a press is R7's
+ * (D151), where Playwright's wait finding a cover with no press stopped is not.
  *
- * @example coverStayed({ recipe, action: 'click' }, { kind: 'again', landedOn: '<div id="cover">', event: 'pointerdown' }, 3, 10000).details // { check: 'hit-target', covering: '<div id="cover">', waitedMs: 10000, interceptedBy: '<div id="cover">', event: 'pointerdown', stoppedEvents: 3 }
+ * @example coverStayed({ recipe, action: 'click' }, { kind: 'again', landedOn: '<div id="cover">', event: 'pointerdown' }, 3, 10000).details // { check: 'hit-target', covering: '<div id="cover">', waitedMs: 10000, rule: 'R7', interceptedBy: '<div id="cover">', event: 'pointerdown', stoppedEvents: 3 }
  */
 export function coverStayed(arming: Pick<Arming, 'recipe' | 'action'>, taken: Extract<Judged, { kind: 'again' }>, stoppedEvents: number, waitedMs: number): Failure {
   const target = arming.recipe === undefined ? 'the page' : describeLocator(arming.recipe)
-  const failure = notReady(`${arming.action} ${target}`, 'hit-target', taken.landedOn, waitedMs)
+  const failure = notReady(`${arming.action} ${target}`, 'hit-target', taken.landedOn, waitedMs, { stopped: true })
   return { ...failure, details: { ...failure.details, interceptedBy: taken.landedOn, event: taken.event, stoppedEvents } }
 }
 
 // The guard's own unknown outcome names why under `why`, never `reason`: a page that answers it was lost, in the
-// words every web driver shares (`connectionEnded`), is the one whose details hold `reason`, and the run waits for its
-// browser's word of the loss only then (review 3, finding 8).
+// words every web driver shares (`connectionEnded`), is the one whose details hold `reason` and `lost`, and the run
+// waits for its browser's word of the loss only then (review 3, finding 8).
 function unknownOutcome(arming: Pick<Arming, 'action'>, target: string, why: string): Failure {
   const verb = arming.action === 'press' ? 'press a key on' : arming.action
   return {

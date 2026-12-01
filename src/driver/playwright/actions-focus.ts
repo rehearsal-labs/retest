@@ -30,14 +30,16 @@ export async function focusCommand(session: PageSession, command: FocusCommand, 
   const found = await findOne(session, command.locator, call)
   if (!found.ok) return found
   if (command.kind === 'focus') {
-    // Before any input: a pinned element the page moved meanwhile ends the wait at once, as moved or stale.
-    const reachable = await awaitReady(session, found.locator, action, { enabled: false, editable: false, hit: true, focus: false }, call, { recipe: command.locator })
+    // Before any input: a pinned element the page moved meanwhile ends the wait at once, as moved or stale. The focus goes,
+    // as a key does, only to an element a person could reach, which Playwright's own focus() does not ask, so R7 names
+    // every check it fails (D151).
+    const reachable = await awaitReady(session, found.locator, action, { enabled: false, editable: false, hit: true, focus: false }, call, { key: true, recipe: command.locator })
     if (!reachable.ok) return reachable
   }
   try {
     const failure = await call.handOver(async (limits) => {
       if (command.kind === 'focus') {
-        const moved = await awaitReady(session, found.locator, action, { enabled: false, editable: false, hit: true, focus: true }, call)
+        const moved = await awaitReady(session, found.locator, action, { enabled: false, editable: false, hit: true, focus: true }, call, { key: true })
         return moved.ok ? undefined : moved.failure
       }
       if (command.kind === 'blur') await found.locator.blur(limits)

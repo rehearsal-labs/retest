@@ -52,6 +52,8 @@ export class ScriptedProcess implements TestProcess {
     this.sent.push(message)
     this.#onSend(message)
     if (message.type === 'command-result') this.#answer(message.id).resolve(message.result)
+    // As the real process does, it says back at once that it heard the end, after anything the test delivered before.
+    if (message.type === 'end-heard') queueMicrotask(() => this.deliver({ type: 'end-heard', testId: message.testId, attemptId: message.attemptId }))
   }
 
   kill(): Promise<ProcessExit> {

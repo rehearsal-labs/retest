@@ -463,7 +463,8 @@ export const commandResultSchema: Schema<CommandResult> = s.union([
 
 /**
  * Names a page command the way a test writes it. A `fill` value is never shown; a secret shows its name, and a code
- * or a link from an inbox its placeholder. A long `press` key or option is cut short, as messages cut any text.
+ * or a link from an inbox its placeholder. Text typed on the page's keyboard shows only its length, as its record does.
+ * A long `press` key or option is cut short, as messages cut any text.
  *
  * @example describeCommand({ kind: 'click', locator: { by: 'testId', value: 'save-task' } }) // "getByTestId('save-task').click()"
  */

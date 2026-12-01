@@ -54,14 +54,15 @@ describe('a press', () => {
     assert.deepEqual(judge(seen({ pressesStopped: 1, stopped: 3, intercepted: cover }), arming('click'), undefined), { kind: 'again', landedOn: '<div id="cover">', event: 'pointerdown' })
   })
 
-  test('that started on the element and was released on another went half, and fails at once', () => {
+  // The guard stopped the release another element took, so R7 names it (D151, review 3 finding 7).
+  test('that started on the element and was released on another went half, and fails at once under R7', () => {
     const judged = judge(seen({ pressesReached: 1, stopped: 2, partial: { event: 'pointerup', by: '<div id="cover">' } }), arming('click'), undefined)
     assert.deepEqual(judged, {
       kind: 'failed',
       failure: {
         class: 'not_actionable',
-        message: `Could not click getByTestId('save'): it took the press, but another element, <div id="cover">, took the release. Retest stopped the release and the click before the page received them.`,
-        details: { check: 'hit-target', interceptedBy: '<div id="cover">', event: 'pointerup', stoppedEvents: 2 },
+        message: `Refused: R7 real-input\nCould not click getByTestId('save'): it took the press, but another element, <div id="cover">, took the release. Retest stopped the release and the click before the page received them.\nClose what covers it first, or check that it belongs there.`,
+        details: { check: 'hit-target', interceptedBy: '<div id="cover">', event: 'pointerup', stoppedEvents: 2, rule: 'R7' },
       },
     })
   })
@@ -262,22 +263,22 @@ describe('a pointer action (review of phase B, findings 7 and 10)', () => {
       kind: 'failed',
       failure: {
         class: 'not_actionable',
-        message: "Could not click getByTestId('save'): while Retest held back input another element took, the page set off for http://127.0.0.1:5000, and Retest cancelled that navigation, so the page stayed where it was.",
-        details: { check: 'navigation', cancelled: 'http://127.0.0.1:5000' },
+        message: "Refused: R7 real-input\nCould not click getByTestId('save'): while Retest held back input another element took, the page set off for http://127.0.0.1:5000, and Retest cancelled that navigation, so the page stayed where it was.\nClose what covers it first, or check that it belongs there.",
+        details: { check: 'navigation', cancelled: 'http://127.0.0.1:5000', rule: 'R7' },
       },
     })
     const hovered = judge(seen({ movesStopped: 1, stopped: 1, intercepted: cover, leaving: 'http://127.0.0.1:5000' }), arming('hover'), undefined)
     assert.equal(hovered.kind === 'failed' && hovered.failure.details?.['check'], 'navigation')
   })
 
-  test('of several presses whose first reached and a later one another element took did not reach whole', () => {
+  test('of several presses whose first reached and a later one another element took did not reach whole, under R7', () => {
     const judged = judge(seen({ pressesReached: 1, pressesStopped: 1, stopped: 3, intercepted: cover }), arming('click'), undefined)
     assert.deepEqual(judged, {
       kind: 'failed',
       failure: {
         class: 'not_actionable',
-        message: `Could not click getByTestId('save'): it took a press, but another element, <div id="cover">, took a later one. Retest stopped that press before the page received it.`,
-        details: { check: 'hit-target', interceptedBy: '<div id="cover">', event: 'pointerdown', stoppedEvents: 3 },
+        message: `Refused: R7 real-input\nCould not click getByTestId('save'): it took a press, but another element, <div id="cover">, took a later one. Retest stopped that press before the page received it.\nClose what covers it first, or check that it belongs there.`,
+        details: { check: 'hit-target', interceptedBy: '<div id="cover">', event: 'pointerdown', stoppedEvents: 3, rule: 'R7' },
       },
     })
   })
