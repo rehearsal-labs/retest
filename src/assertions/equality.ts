@@ -36,7 +36,7 @@ function membersOf(mode: Mode): Mode {
 type Stacks = { readonly actual: object[]; readonly expected: object[] }
 
 /** The values `toEqual` and `toStrictEqual` refuse by name, and nothing else (D167). */
-export const refusedKinds = ['ArrayBuffer', 'DataView', 'Promise', 'WeakMap', 'WeakSet', 'WeakRef', 'Blob', 'File', 'errors', 'one way'] as const
+export const refusedKinds = ['ArrayBuffer', 'SharedArrayBuffer', 'DataView', 'Promise', 'WeakMap', 'WeakSet', 'WeakRef', 'Blob', 'File', 'errors', 'one way'] as const
 
 /** One of `refusedKinds`. */
 export type RefusedKind = (typeof refusedKinds)[number]
@@ -186,6 +186,7 @@ const bytes: Broken = {
 
 const brokenBuiltIns: Readonly<Record<string, Broken>> = {
   ArrayBuffer: bytes,
+  SharedArrayBuffer: { ...bytes, kind: 'SharedArrayBuffer', what: 'a SharedArrayBuffer', why: "MATCHER in Playwright finds any two equal, since a buffer's bytes are not in its keys." },
   DataView: { ...bytes, kind: 'DataView', what: 'a DataView', todo: 'Compare a view of its bytes, such as expect(new Uint8Array(view.buffer)).MATCHER(new Uint8Array([1, 2])).' },
   Blob: { kind: 'Blob', what: 'a Blob', why: 'MATCHER in Playwright finds any two Blobs equal, since what a Blob holds is not in its keys.', todo: "Compare its text, such as expect(await blob.text()).toBe('Saved')." },
   File: { kind: 'File', what: 'a File', why: 'MATCHER in Playwright finds any two Files equal, since what a File holds is not in its keys.', todo: "Compare its name and text, such as expect(await file.text()).toBe('Saved')." },

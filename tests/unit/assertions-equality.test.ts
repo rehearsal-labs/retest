@@ -41,7 +41,7 @@ describe('C-051: toEqual and toStrictEqual against Playwright Test 1.65.1', () =
   }
 
   test('Retest refuses exactly the kinds D167 names, and the table meets every one of them', () => {
-    assert.deepEqual([...refusedKinds], ['ArrayBuffer', 'DataView', 'Promise', 'WeakMap', 'WeakSet', 'WeakRef', 'Blob', 'File', 'errors', 'one way'])
+    assert.deepEqual([...refusedKinds], ['ArrayBuffer', 'SharedArrayBuffer', 'DataView', 'Promise', 'WeakMap', 'WeakSet', 'WeakRef', 'Blob', 'File', 'errors', 'one way'])
     assert.deepEqual([...refusedInTable].sort(), [...refusedKinds].sort())
   })
 
