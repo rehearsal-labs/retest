@@ -223,7 +223,7 @@ test('an Electron app is driven through the same locators, actions and checks as
     [names.goto]: drivenByPlaywright() ? ['failed', 'not_actionable'] : ['error', 'unsupported'],
     [names.secret]: ['failed', 'not_actionable'],
     [names.closed]: ['error', 'session_lost'],
-  })
+  }, Object.values(names).map((name) => `${name}: ${testNamed(run, name).failure?.message ?? 'no failure'} (line ${testNamed(run, name).failure?.location?.line ?? '?'})`).join('\n'))
   assert.equal(run.exit.code, 1, `a failed check decides the exit code before the errors do. ${run.stderr}`)
 
   // Diagnostics are collected from the window as from a browser's page: the console lines the window wrote once capture
