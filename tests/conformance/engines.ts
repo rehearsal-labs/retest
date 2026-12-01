@@ -56,5 +56,5 @@ export function engineSetup(engine: Engine): EngineSetup {
     }
   }
   // Playwright's own Firefox and WebKit builds, on every system, which the driver finds itself.
-  return { available: true, environment: {}, notes: [`The Playwright driver ran Playwright's own ${engineNames[engine]} build.`] }
+  return { available: true, environment: {}, notes: [`Retest ran Playwright's own ${engineNames[engine]} build.`] }
 }
