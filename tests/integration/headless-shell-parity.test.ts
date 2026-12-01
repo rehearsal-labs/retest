@@ -231,8 +231,7 @@ test('a window the page opens has the same fate on the shell as on Chrome, and o
   const served = await serve(t)
   const root = await project(t, served)
   const run = await runProject(t, root, { timeouts: budgets(), args: ['--grep', '/window/'] })
-  // Retest's own Chromium driver lets Chrome's blocker decide, or closes the shell's window before it runs. On the
-  // Playwright driver Retest closes every window with no input of its own behind it, the same on both (decision D48).
+  // Retest closes every window with no input of its own behind it, the same on both (decision D48).
   const blocked = "The page opened a window without a click, a tap or a key press behind it. A person's browser blocks such a window, so Retest closed it, and no page opened."
   const recorded = /the page opened http:\/\/127\.0\.0\.1:\d+\/opened-unasked without a click, a tap or a key press behind it; Retest closed it/
   for (const app of ['full', 'shell']) {

@@ -121,7 +121,7 @@ test("a frame of the page's own process is answered by the page's routes", async
   assert.equal((await counts())['GET /routes/api/frame'], undefined)
 })
 
-// Retest's own Chromium driver answers no frame of another site; Playwright answers every frame of the page (C-040).
+// Playwright answers every frame of the page, one of another site too (C-040).
 test("a frame of another site is answered by the page's routes, as Playwright answers every frame", async (t) => {
   const { page, app, counts } = await routesPage(t)
   await addRoute(page, '**/api/frame', { body: 'mocked frame' })
@@ -204,7 +204,7 @@ test('Firefox and WebKit answer routes too, and take them away again', { skip: e
   }
 })
 
-// Retest's own Chromium driver gives such a status the phrase "Status 599"; Playwright gives it "Unknown" on every engine.
+// Playwright gives such a status the phrase "Unknown" on every engine.
 test('a status Chrome has no phrase of its own for still answers the request, with a plain phrase', async (t) => {
   const { page, counts } = await routesPage(t)
   assertOk(await goto(page, '/routes'))
@@ -251,8 +251,8 @@ test('a redirect a route answers is marked on its own hop, and the page that fol
   assert.equal((await counts())['GET /routes/api/tasks'], 2, 'the page load and the jump each reached the server for the task list')
 })
 
-// A popup shares its opener's routes on Retest's own Chromium driver. On Playwright a page's routes answer that page alone,
-// and a popup has routes of its own (C-042), so its task list comes from the server.
+// A page's routes answer that page alone, and a popup has routes of its own (C-042), so its task list comes from the
+// server.
 test('a page the page opens has routes of its own, so its requests go past the routes of the page that opened it', async (t) => {
   const { page, counts } = await routesPage(t)
   await addRoute(page, '**/api/tasks', { abort: 'connectionrefused' })

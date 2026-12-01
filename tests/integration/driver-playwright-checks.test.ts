@@ -10,8 +10,7 @@ import { engineUnderTest } from './engines.ts'
 // Firefox and WebKit on the Playwright driver. A check about one element fails ambiguous on the first look that finds
 // several; text is compared as Playwright's checks compare it; a value is read through a label; aria-disabled counts
 // only on roles that take it; the options Playwright's checks take; the matchers that read one more fact of the element,
-// each read where the page's scripts cannot reach; the value matchers; and what is refused by name. With the switch off,
-// Retest's own Chromium driver judges the same checks that need no new fact alike, and refuses the others by name.
+// each read where the page's scripts cannot reach; the value matchers; and what is refused by name.
 
 // engines.ts names one engine per process through RETEST_TEST_ENGINE; this file drives each in one process, so it reads
 // each one's entry by name once, before any test runs, and puts the variable back as it found it.

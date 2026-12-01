@@ -1174,9 +1174,8 @@ export function installedRetest(project: string, platform: NodeJS.Platform = pro
 }
 
 /**
- * Installs the packed tarball into a project with no network. On the Playwright driver the project also gets this
- * checkout's `playwright`, as `npm install playwright` would give it: Retest keeps the package among its development
- * dependencies until the old drivers go (decision D42), so an installed Retest finds it only beside itself.
+ * Installs the packed tarball into a project with no network. Retest's one dependency, `playwright`, and its own come
+ * from tarballs of this checkout's, which the project's overrides point at, as an offline install takes them.
  */
 export async function installPacked(project: string, packed: Packed): Promise<void> {
   await overrideDependencies(project, packed)
