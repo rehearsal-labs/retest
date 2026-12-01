@@ -4,11 +4,11 @@ import { describeInputFiles, fileRecordSchema, inputFileRecordSchema, type FileR
 import { describeInboxReference, inboxCodeRefSchema, inboxLinkRefSchema, type InboxCodeRef, type InboxLinkRef } from './inbox.ts'
 import { layoutLookSchema, type LayoutLook } from './layout.ts'
 import { lookFactsSchema, observedFactsSchema, type LookFacts, type ObservedFacts } from './look-facts.ts'
-import { describeLocator, emptyStepSchema, locatorRecipeSchema, stringLiteral, type EmptyStep, type LocatorRecipe } from './locator.ts'
+import { defaultTestIdAttribute, describeLocator, emptyStepSchema, locatorRecipeSchema, stringLiteral, testIdStepsNamed, type EmptyStep, type LocatorRecipe } from './locator.ts'
 import { describeOptionChoice, describeOptionChoices, optionChoiceRecordSchema, type OptionChoiceRecord } from './option-choices.ts'
 import { pageFactsSchema, type PageFacts } from './page-facts.ts'
 import { clickCountSchema, delaySchema, describePointerOptions, elementPointSchema, modifiersSchema, mouseButtonSchema, type PointerOptions } from './pointer.ts'
-import { s, type Schema } from './schema.ts'
+import { parse, s, type Schema } from './schema.ts'
 import { screenshotLookSchema, type PictureOptions, type ScreenshotLook } from './screenshot.ts'
 import { describeScrollDelta } from './scroll-delta.ts'
 import { secretRefSchema, type SecretRef } from './secret.ts'
@@ -505,4 +505,17 @@ export function commandLocators(command: PageCommand): LocatorRecipe[] {
   const layout = command.kind === 'observeLayout' ? [...(command.other === undefined ? [] : [command.other]), ...(command.also ?? [])] : []
   const named = command.kind === 'observeLayout' ? [...own, ...layout] : command.kind === 'dragTo' ? [...own, command.target] : [...own, ...masked]
   return named.flatMap((locator) => [...(locator.frame ?? []), locator])
+}
+
+/**
+ * The command with each test id step of every locator it carries reading `attribute`, the config's `testIdAttribute`
+ * (C-004); the command itself for the default attribute. The runner writes it in for a web page before its own checks,
+ * so they see the attribute the driver will read.
+ *
+ * @example withTestIdAttributeIn({ kind: 'click', locator: { by: 'testId', value: 'save' } }, 'data-test').locator // { by: 'testId', value: 'save', attribute: 'data-test' }
+ */
+export function withTestIdAttributeIn(command: PageCommand, attribute: string): PageCommand {
+  if (attribute === defaultTestIdAttribute) return command
+  const read = parse(pageCommandSchema, testIdStepsNamed(command, attribute))
+  return read.ok ? read.value : command
 }

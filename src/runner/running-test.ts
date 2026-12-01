@@ -36,7 +36,7 @@ import type { ProcessEvent, TestFileMessage, TestFileProcess } from './test-file
 import { hostTime } from '../api/run-time.ts'
 import { checkShapeProblem, runCheck } from '../assertions/check-loop.ts'
 import { refusedAnswer } from '../evaluation/attempt.ts'
-import { commandLocators, describeCommand, isNavigationKind } from '../protocol/commands.ts'
+import { commandLocators, describeCommand, isNavigationKind, withTestIdAttributeIn } from '../protocol/commands.ts'
 import { Deadline, elapsedMs, monotonicClock, smallestBudget } from '../protocol/deadline.ts'
 import { dragProblem } from '../protocol/drag.ts'
 import { formatSessionId } from '../protocol/evidence.ts'
@@ -126,6 +126,11 @@ export type RunningTestOptions = {
    * Without it, `page.raw()` is refused by name.
    */
   raw?: AttemptRaw
+  /**
+   * The attribute a web page's test ids are read from, when the config's `testIdAttribute` names one other than
+   * `data-testid` (C-004). The runner writes it into each test id step of a command to a web page.
+   */
+  testIdAttribute?: string
 }
 
 /**
@@ -658,7 +663,11 @@ export class RunningTest {
   // its own unredacted text.
   async #run(entry: InFlight, budgetMs: number): Promise<CommandResult> {
     const { message, page, stop, commandToken } = entry
-    const { command } = message
+    // C-004: the config's test id attribute is written into every test id step of a command to a web page, so the
+    // runner's checks, its look before an action and the driver read it. The test's own records keep the command as the
+    // test wrote it, so a look and the assertion on it still name one locator. A native app's test ids are not attributes.
+    const testIdAttribute = this.#options.testIdAttribute
+    const command = testIdAttribute === undefined || page instanceof NativePageAdapter ? message.command : withTestIdAttributeIn(message.command, testIdAttribute)
     // A driver whose finder names a table row from its cells, as Playwright's does, takes a row by name (lane B1).
     const rows = page instanceof NativePageAdapter || page.runnerLooks === true ? undefined : namedRowProblem(command)
     // A command whose capability the page's driver did not declare never reaches the page (src/driver/capabilities.ts);

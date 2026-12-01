@@ -27,7 +27,7 @@ function afterwards(run: FinishedRun, name: string): [string | undefined, string
   const { testId } = testNamed(run, name)
   return eventsOf(run.events, 'assertion.passed')
     .filter((event) => event.testId === testId)
-    .map((event) => [event.locator?.by === 'testId' ? event.locator.value : undefined, event.actual?.text])
+    .map((event) => [event.locator?.by === 'testId' && typeof event.locator.value === 'string' ? event.locator.value : undefined, event.actual?.text])
 }
 
 test('select chooses by label, by value and from a list with the keyboard; check and uncheck click once, through a label when the control is hidden; failures send nothing the page hears', async (t) => {

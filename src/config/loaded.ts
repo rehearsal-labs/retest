@@ -147,6 +147,8 @@ export type LoadedConfig = {
   readonly runs: readonly Readonly<Variant>[]
   readonly secrets: ReadonlyMap<string, LoadedSecret>
   readonly inboxes?: ReadonlyMap<string, LoadedInbox>
+  /** The attribute a web page's test ids are read from, when the config names one other than `data-testid` (C-004). */
+  readonly testIdAttribute?: string
   readonly tags?: readonly string[]
   readonly states?: readonly string[]
   readonly locks?: readonly string[]

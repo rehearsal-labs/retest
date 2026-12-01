@@ -4,7 +4,7 @@ import { describe, test } from 'node:test'
 import { test as retestTest } from '../../src/index.ts'
 import { AppContext, AppFrame, AppLocator, AppPage } from '../../src/api/app-page.ts'
 import { RetestError } from '../../src/api/failure.ts'
-import { isLeftOut, leftOutMembers, leftOutMessage } from '../../src/api/left-out.ts'
+import { isLeftOut, leftOutMembers, leftOutMessage, leftOutOptionMessage, leftOutOptions } from '../../src/api/left-out.ts'
 import { guard } from '../../src/playwright/not-yet.ts'
 import { inProcessRun, pageWithText } from '../support/api/in-process-run.ts'
 
@@ -70,6 +70,24 @@ describe('a member Retest leaves out', () => {
       })
     }
   }
+
+  // C-034: runBeforeUnload stays out of 0.6.0, refused as a left-out option is.
+  test('page.close({ runBeforeUnload }) fails by name, with any value, and closes nothing', async () => {
+    for (const value of [true, false]) {
+      const { runPage, commands } = inProcessRun(file, page)
+      const verdict = await runPage(({ page: handle }) => Reflect.apply(Reflect.get(handle, 'close'), handle, [{ runBeforeUnload: value }]))
+      assert.equal(verdict.failure?.class, 'unsupported')
+      assert.equal(
+        verdict.failure?.message,
+        'page.close({ runBeforeUnload }) is not in Retest. Retest\'s close() runs the page\'s beforeunload handlers first, as a person closing it would. Leave the option out. Raw Playwright access has page.close({ runBeforeUnload }): give the test { raw: true } and call page.raw().',
+      )
+      assert.deepEqual(verdict.failure?.details, { member: 'page.close({ runBeforeUnload })' })
+      assert.deepEqual(commands, [])
+    }
+    const close = leftOutOptions.find((entry) => entry.member === 'page.close')
+    assert.ok(close !== undefined)
+    assert.equal(leftOutOptionMessage(close), "page.close({ runBeforeUnload }) is not in Retest. Retest's close() runs the page's beforeunload handlers first, as a person closing it would. Leave the option out. Raw Playwright access has page.close({ runBeforeUnload }): give the test { raw: true } and call page.raw().")
+  })
 
   test('reads as Playwright names it, says why where that helps, and what to use instead', () => {
     assert.equal(

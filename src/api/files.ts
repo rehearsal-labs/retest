@@ -11,6 +11,7 @@ import { inputFilesProblem } from '../protocol/files.ts'
 import { isArray, isPlainObject } from '../protocol/schema.ts'
 import { readCallOptions } from './call-options.ts'
 import { formatValue } from './format-value.ts'
+import { refuseLeftOut } from './left-out.ts'
 import { misuse } from './misuse.ts'
 
 /** The test, app and recipe behind a locator, as giving files to it needs them. */
@@ -208,3 +209,8 @@ function readInputFile(item: unknown, folder: string): InputFileRecord | string 
   if (bytes === undefined) return `takes a file's content as text or bytes, received ${formatValue(content)}.`
   return { name, ...(mimeType === undefined ? {} : { mimeType }), base64: bytes.toString('base64') }
 }
+
+// Playwright's members of a download and a file picker that Retest leaves out fail by name where they are used, and
+// stay out of the types (left-out.ts, C-030).
+refuseLeftOut(AppDownload.prototype, 'download')
+refuseLeftOut(AppFileChooser.prototype, 'fileChooser')

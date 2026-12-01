@@ -366,7 +366,7 @@ const capabilityWords: Readonly<Record<NamedCapability, Words>> = {
   address: { cannot: "read the page's address" },
   title: { cannot: "read the page's title" },
   locatorForms: {
-    cannot: "find with Playwright's locator forms: XPath, filter(), and(), or(), getByAltText(), getByTitle(), getByRole()'s states and description, or a choice after a choice",
+    cannot: "find with Playwright's locator forms: XPath, filter(), and(), or(), getByAltText(), getByTitle(), getByRole()'s states and description, a choice after a choice, a RegExp in getByTestId() or a testIdAttribute",
     instead: 'Run this test on the Playwright driver: set RETEST_DRIVER=playwright.',
   },
   dialogs: { cannot: 'hand a test its dialogs' },
