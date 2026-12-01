@@ -133,6 +133,6 @@ describe("an agent session's files and drags (C-111)", () => {
     assert.ok(slot !== undefined)
     await session.act({ kind: 'dragTo', locator: { by: 'testId', value: 'card' }, target: slot.ref })
     const dragged = page.commands.filter((command) => command.kind === 'dragTo')
-    assert.deepEqual(dragged.map((command) => ('target' in command ? [command.locator, command.target] : [])), [[{ by: 'testId', value: 'card' }, { by: 'testId', value: 'slot', pick: 0 }]])
+    assert.deepEqual(dragged.map((command) => ('target' in command ? [command.locator, command.target] : [])), [[{ by: 'testId', value: 'card' }, { by: 'testId', value: 'slot' }]])
   })
 })
