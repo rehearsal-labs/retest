@@ -156,8 +156,8 @@ Service workers, in a test with a route:
 
 - A page a service worker answered counts as made up, since a route may have filled the worker's cache. So does a
   `blob:` or `data:` page a script made. An app that builds its frames from `blob:` addresses gets its secret refused.
-- After the secret is typed, a page a service worker answers into the field's windows fails the test under R1 and names
-  the worker.
+- After the secret is typed, a route does not answer a service worker's own request of the field's site with a page,
+  and a page a service worker answers into the field's windows fails the test under R1 and names the worker.
 - On Chromium, where a route can fill a worker's cache, the secret is refused before any key while a service worker of
   the field's site is registered. On Firefox and WebKit a route never reaches a worker's own requests, so they keep the
   check after the secret.
