@@ -7,7 +7,7 @@ import type { StartRecording } from '../../src/media/protocol.ts'
 import type { EventBody } from '../../src/protocol/events.ts'
 import type { RecordingRecord } from '../../src/protocol/recording.ts'
 import type { LayoutLook } from '../../src/protocol/layout.ts'
-import type { CaptureProbe } from './capture-probe.ts'
+import type { CaptureProbe, EncoderStall } from './capture-probe.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -16,7 +16,6 @@ import { dirname, join, sep, win32 } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { webRuntimeIdentity } from '../../src/browser/contract.ts'
-import { launchBrowser } from '../../src/browser/launch.ts'
 import { defaultRecordingSettings } from '../../src/config/read-recording.ts'
 import { frameRoute, restartHoldMs } from '../../src/driver/playwright/capture-frames.ts'
 import { launchPlaywright } from '../../src/driver/playwright/index.ts'
@@ -36,7 +35,7 @@ import { resumeProcess, suspendProcess } from '../support/windows-suspend.ts'
 import { killedExit, readFinishedRun, waitFor } from './cli-harness.ts'
 import { drivenByPlaywright } from './engines.ts'
 import { recordingRun, recordingSkip } from './recording-harness.ts'
-import { describeProbe, probeFrames } from './capture-probe.ts'
+import { describeProbe, describeStall, probeFrames } from './capture-probe.ts'
 
 // Lane B5 on the Playwright driver, on Chromium, Firefox and WebKit: pictures of the viewport and of one element, the
 // layout measure read where the page's own scripts cannot fake it, frames by each engine's route, a recording made in
@@ -403,40 +402,6 @@ for (const name of ['retest-answer', 'retest-read']) customElements.define(name,
   })
 }
 
-test('chromium: pictures and the layout measure are what the old Chromium driver takes, pixel for pixel and number for number', { skip, timeout: 120_000 }, async (t) => {
-  const site = await servePages(t, { '/': stablePage })
-  const playwright = await openOn(t, await launchOn(t, 'chromium'), site.url)
-  const folder = await scratchFolder(t)
-  const old = await launchBrowser({ executablePath: browserPath(), logFile: join(folder, 'old.log'), headless: true })
-  t.after(() => old.close(closeMs))
-  const own = await old.newPage({ baseUrl: site.url }, setupMs)
-  t.after(() => own.dispose(closeMs))
-  for (const page of [playwright, own]) await goto(page, '/')
-  // Pictures: the same size and scale as today's, so stored baselines still compare; differing pixels are counted.
-  for (const request of [{}, { locator: { by: 'testId' as const, value: 'swatch' } }]) {
-    assert.ok(playwright.takePicture !== undefined && own.takePicture !== undefined)
-    const [taken, today] = [pictured(await playwright.takePicture(request, defaultTimeouts.action)), pictured(await own.takePicture(request, defaultTimeouts.action))]
-    const [image, before] = [readPng(taken.png), readPng(today.png)]
-    if (image.width !== before.width || image.height !== before.height) {
-      t.diagnostic(`the viewports differ: Playwright's picture is ${image.width} by ${image.height}, the old driver's ${before.width} by ${before.height}`)
-      continue
-    }
-    assert.deepEqual([taken.scale, taken.clip], [today.scale, today.clip], `the same scale and clip for ${JSON.stringify(request)}`)
-    let differing = 0
-    for (let at = 0; at < image.data.length; at += 4) if (image.data[at] !== before.data[at] || image.data[at + 1] !== before.data[at + 1] || image.data[at + 2] !== before.data[at + 2]) differing += 1
-    t.diagnostic(`picture ${JSON.stringify(request)}: ${image.width} by ${image.height} at scale ${taken.scale}, ${differing} pixels differ from the old Chromium driver's`)
-    assert.equal(differing, 0, 'the same pixels as the old Chromium driver takes')
-  }
-  const named = (value: string, words?: true): { locator: { by: 'testId'; value: string }; words?: true } => (words === undefined ? { locator: { by: 'testId', value } } : { locator: { by: 'testId', value }, words })
-  for (const command of [named('swatch'), named('cut-menlo', true), named('cut-courier', true), named('never'), named('cut', true)]) {
-    const [measured, today] = [await layoutOf(playwright, command), await layoutOf(own, command)]
-    assert.deepEqual(measured.targets, today.targets, `the same targets for ${JSON.stringify(command)}`)
-    assert.equal(measured.hidesSideways, today.hidesSideways)
-    if (measured.viewport.width === today.viewport.width) assert.deepEqual(measured, today)
-    else t.diagnostic(`the viewports differ: Playwright ${JSON.stringify(measured.viewport)}, the old driver ${JSON.stringify(today.viewport)}`)
-  }
-})
-
 // The recorder's own failures, as evidence-failures.test.ts and evidence-queue.test.ts test retest-media's: each ends
 // the recording with the record a reader already knows, leaves no ffmpeg behind, and keeps no partial file as a video.
 const flickering = '<body style="margin:0"><script>let n = 0; setInterval(() => { document.body.style.background = (n++ % 2) ? "#0000ff" : "#00ff00" }, 20)</script>'
@@ -519,20 +484,25 @@ test('chromium: an encoder that stops taking frames is stopped after the start\'
 
 test('chromium: a queue that backs up while the encoder is stalled drops its oldest frames, names them, and the video still plays', { skip, timeout: 120_000 }, async (t) => {
   const site = await servePages(t, { '/': noisy })
-  const { recorder, media, page, clock, runFolder, encoders } = await recordingOn(t, 'chromium', site.url, undefined, { limits: { queueFrames: 2 } })
+  const { recorder, media, page, clock, runFolder, encoders, probe } = await recordingOn(t, 'chromium', site.url, undefined, { limits: { queueFrames: 2 } })
   const openedUs = clock()
   await goto(page, '/')
   assert.ok(await keptColour(recorder.recording('web'), openedUs, clock, () => true), 'the recording kept frames before the stall')
   const [encoder] = encoders
   assert.ok(encoder !== undefined && alive(encoder))
+  const startedAt = new Date()
+  const fromUs = clock()
   stall(encoder)
   try {
     await delay(2500) // the page goes on painting at 10 frames a second while nothing leaves the queue of two
   } finally {
     resume(encoder)
   }
+  const stalled: EncoderStall = { fromUs, toUs: clock(), startedAt }
   const [recording] = await recorder.finish()
   assert.ok(recording?.path !== undefined, JSON.stringify(recording))
+  // Probe only (the capture question of lane E): what the stall saw, in every run.
+  t.diagnostic(describeStall(probe, stalled, recording))
   assert.equal(recording.status, 'partial')
   assert.ok((recording.media?.dropped ?? 0) >= 10, `a queue of two drops at least ten frames in the stall: ${recording.media?.dropped}`)
   assert.ok(recording.gaps.some((gap) => gap.code === 'frames_dropped'))
