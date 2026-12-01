@@ -145,8 +145,6 @@ test('reports word a dialog and a popup as the test sees them, page text quoted 
   assert.equal(escaped.includes('\u009b'), false)
 })
 
-// A browser connection whose transport answers every command at once, refusing those the test names, and whose events
-const turn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve))
 
 // A page that opens popups when the test says so: each wait it is armed for settles with the popup the test hands it,
 // or with the reason its signal was stopped.

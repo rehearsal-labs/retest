@@ -3,44 +3,14 @@ import { test } from 'node:test'
 import { readDragOptions } from '../../src/api/drag.ts'
 import { commandLocators, describeCommand } from '../../src/protocol/commands.ts'
 import { describeDragArguments, dragProblem } from '../../src/protocol/drag.ts'
-import { describeRoutePattern, describeRouteRequest, describeRouteSummary, globSource, routeMatches, samePattern, summarizeRouteAnswer } from '../../src/protocol/routes.ts'
+import { describeRoutePattern, describeRouteRequest, describeRouteSummary, routeMatches, samePattern, summarizeRouteAnswer } from '../../src/protocol/routes.ts'
 import { answersDocument } from '../../src/driver/playwright/network-routes.ts'
 import { describeRouteChange } from '../../src/reporters/routes.ts'
 import { Redactor } from '../../src/runner/redactor.ts'
 import { workerAfterSecret } from '../../src/runner/routes.ts'
 
-// The pure parts of routes and drags: which addresses a glob or an expression matches, how a route and a drag are
-// written in steps and reports, how a drag's options are read, and what a route's answer means under R1.
-
-const page = 'http://127.0.0.1:4173'
-
-test('** matches any run of characters and * any run without a slash, against the whole address', () => {
-  const cases: [string, string, boolean][] = [
-    ['**/api/tasks', `${page}/api/tasks`, true],
-    ['**/api/tasks', `${page}/v1/api/tasks`, true],
-    ['**/api/tasks', `${page}/api/tasks?page=2`, false],
-    ['**/api/tasks*', `${page}/api/tasks?page=2`, true],
-    ['**/api/*', `${page}/api/tasks`, true],
-    ['**/api/*', `${page}/api/tasks/7`, false],
-    ['**/api/**', `${page}/api/tasks/7`, true],
-    [`${page}/api/tasks`, `${page}/api/tasks`, true],
-    [`${page}/api/tasks`, `${page}/api/tasks/7`, false],
-    ['http://*/api/tasks', `${page}/api/tasks`, true],
-    ['http://*/api/tasks', 'https://127.0.0.1:4173/api/tasks', false],
-    ['**/a.b?c', `${page}/a.b?c`, true],
-    ['**/a.b?c', `${page}/aXb?c`, false],
-    ['**/(x)+[y]', `${page}/(x)+[y]`, true],
-  ]
-  for (const [glob, url, expected] of cases) assert.equal(routeMatches(glob, url), expected, `${glob} against ${url}`)
-  assert.equal(globSource('**/api/*'), '^.*\\/api\\/[^/]*$')
-})
-
-test('a regular expression is searched for anywhere in the address, with its own flags, and a g flag carries nothing over', () => {
-  const pattern = { pattern: '\\/api\\/TASKS\\/\\d+$', flags: 'gi' }
-  assert.equal(routeMatches(pattern, `${page}/api/tasks/7`), true)
-  assert.equal(routeMatches(pattern, `${page}/api/tasks/7`), true)
-  assert.equal(routeMatches(pattern, `${page}/api/tasks`), false)
-})
+// The pure parts of routes and drags: how a route and a drag are written in steps and reports, how a drag's options are
+// read, and what a route's answer means under R1. Playwright matches a route's addresses itself.
 
 test('a change to the routes is written as the test wrote the call, and a URL pattern by its parts that are not *', () => {
   const urlPattern = { protocol: 'https', username: '*', password: '*', hostname: 'example.com', port: '', pathname: '/books/:id', search: '*', hash: '*' }
