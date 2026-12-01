@@ -76,7 +76,7 @@ describe('the session extras that stay out of 0.6.0', () => {
   })
 
   test("C-115: a proxy or emulation on a session's open request is refused by name, and nothing is launched", async (t) => {
-    const emulation = 'emulation for an agent session is not in Retest. A session opens on the viewport its request names.'
+    const emulation = 'emulation for an agent session is not in Retest. A session opens on the viewport its request names'
     assert.equal(openProblem(request({ proxy: { server: 'http://proxy.test:3128' } }), targets)?.message, 'The open request: proxy: a proxy for an agent session is not in Retest.')
     for (const key of ['emulation', 'isMobile', 'hasTouch', 'deviceScaleFactor', 'userAgent', 'locale', 'timezoneId', 'colorScheme']) {
       assert.equal(openProblem(request({ [key]: true }), targets)?.message, `The open request: ${key}: ${emulation}.`, key)

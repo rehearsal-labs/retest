@@ -126,6 +126,12 @@ describe('the short trace', () => {
     assert.equal(shortLocator({ by: 'testId', value: 'notice', within: [{ by: 'css', selector: 'main' }] }), 'testId "notice"')
     assert.equal(shortLocator({ by: 'text', text: { pattern: '^Order #', flags: 'i' }, pick: 'first' }), 'text /^Order #/i.first()')
     assert.equal(shortLocator({ by: 'label', text: 'Card number' }), 'label "Card number"')
+    assert.equal(shortLocator({ by: 'altText', text: 'Company logo' }), 'altText "Company logo"')
+    assert.equal(shortLocator({ by: 'xpath', selector: '//main' }), 'xpath "//main"')
+  })
+
+  test('writes a locator whose last step narrows the one before whole, since that step says nothing alone', () => {
+    assert.equal(shortLocator({ by: 'filter', hasText: 'Milk', within: [{ by: 'role', role: 'listitem' }] }), "getByRole('listitem').filter({ hasText: 'Milk' })")
   })
 })
 

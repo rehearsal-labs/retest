@@ -7,6 +7,7 @@ import type { Schema } from '../protocol/schema.ts'
 import type { EventOfType, TestEvent } from './run-record.ts'
 import { readArtifact } from '../diagnostics/artifact.ts'
 import { evaluationWarnings } from '../evaluation/report.ts'
+import { describeLocator } from '../protocol/locator.ts'
 import { isRuleId, ruleInMessage, ruleTitle } from '../protocol/rules.ts'
 import { testWarning } from '../protocol/warnings.ts'
 import { s } from '../protocol/schema.ts'
@@ -541,10 +542,13 @@ function callLabel(call: Call): string {
  */
 export function shortLocator(recipe: LocatorRecipe): string {
   const { within: _within, dialect: _dialect, frame: _frame, ...step } = recipe
-  return `${shortStep(step)}${pickWords(step.pick)}`
+  const finder = shortFinder(step)
+  return finder === undefined ? describeLocator(recipe) : `${finder}${pickWords(step.pick)}`
 }
 
-function shortStep(step: LocatorStep): string {
+// A finder's step, short; a step that narrows the one before (a pick, a filter, and, or) says nothing alone, so the
+// recipe is then written whole.
+function shortFinder(step: LocatorStep): string | undefined {
   switch (step.by) {
     case 'role':
       return step.name === undefined ? step.role : `${step.role} ${textWords(step.name)}`
@@ -564,6 +568,11 @@ function shortStep(step: LocatorStep): string {
       return `css ${textWords(step.selector)}`
     case 'xpath':
       return `xpath ${textWords(step.selector)}`
+    case 'pick':
+    case 'filter':
+    case 'and':
+    case 'or':
+      return undefined
   }
 }
 
