@@ -372,7 +372,8 @@ for (const engine of engines) {
       /^getByLabel\('Card'\) has a value Retest does not write down, since it is the value of a field Retest typed a secret into \(R1\), expected "wrong"\./,
     )
     const checked = eventsOf(finished.events, 'assertion.passed').filter((event) => event.testId === testIdOf(finished, names.secretCheck))
-    assert.deepEqual(checked.map((event) => [event.matcher, event.actual?.text]), [['toHaveValue', ''], ['toHaveValue', '{{card}}']])
+    // An empty password field's value is withheld too (D143); the card field Retest typed a secret into shows its name.
+    assert.deepEqual(checked.map((event) => [event.matcher, event.actual?.text]), [['toHaveValue', 'withheld: the value of a password field (R1)'], ['toHaveValue', '{{card}}']])
     const failedCheck = eventsOf(finished.events, 'assertion.failed').find((event) => event.testId === testIdOf(finished, names.secretCheck))
     assert.equal(failedCheck?.actual?.text, 'withheld: the value of a field Retest typed a secret into (R1)')
     const cardLooks = eventsOf(finished.events, 'observation').filter((event) => event.testId === testIdOf(finished, names.secretCheck) && event.observed.valueWithheld !== undefined)
