@@ -440,7 +440,7 @@ export class AgentSession {
       // A click twice fast or at a point (C-024, C-025), a drag and files (C-111) each need their driver's capability,
       // refused by name without it, as a test's are: never a single click at the centre in its place.
       const picker = read.chosen === undefined ? undefined : (inputFilesProblem(read.chosen.files, 'chooseFiles') ?? undeclared(this.#page.capabilities, ['filePicker']))
-      const problem = commandProblem(pageCommand) ?? this.#secretLocatorProblem(locators) ?? this.#newerFinderProblem(locators) ?? undeclared(this.#page.capabilities, commandCapabilities(pageCommand)) ?? picker
+      const problem = commandProblem(pageCommand) ?? this.#secretLocatorProblem(locators) ?? this.#newerFinderProblem(locators) ?? undeclared(this.#page.capabilities, commandCapabilities(pageCommand)) ?? picker ?? this.#pinnedDragProblem(pageCommand, pin)
       if (problem !== undefined) return notSent(problem)
       const located = 'locator' in pageCommand && pageCommand.locator !== undefined ? { locator: pageCommand.locator } : {}
       if (read.chosen !== undefined) return { ...(await this.#chooseFiles({ click: pageCommand, pin, chosen: read.chosen, deadline, signal })), ...located, ...this.#dialogsNamed() }
@@ -452,6 +452,15 @@ export class AgentSession {
       const result = advised.ok ? this.#host.redactor.redactCommandResult(advised) : { ok: false as const, failure: this.#agentFailure(advised.failure) }
       return { result, input: answer.input, ...located, ...this.#dialogsNamed() }
     })
+  }
+
+  // Retest's own drivers pin every element a command names to the one key, so their pinned drag finds its target
+  // "moved" and sends nothing. A drag by reference is the Playwright driver's, whose pin holds the source alone
+  // (`pinnedKey`); on Retest's own drivers it is refused by name, and a drag by locator goes as a test's does.
+  #pinnedDragProblem(command: PageCommand, pin: string | undefined): Failure | undefined {
+    if (command.kind !== 'dragTo' || pin === undefined || this.#page.runnerLooks === true) return undefined
+    const message = `${this.#page.capabilities.who} cannot drag an element named by a reference, so Retest sent nothing. Drag it by its locator, or run with RETEST_DRIVER=playwright.`
+    return { ...failure('unsupported', message), details: { refused: 'pinned-drag', inputSent: false } }
   }
 
   // C-111: a click that opens a file picker, armed for before the click, as a test's page.fileChooser() arms, and the

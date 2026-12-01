@@ -359,11 +359,21 @@ test('C-111: a session gives an input files by path, gives the picker a click op
     await waitForText(session, { by: 'testId', value: 'uploaded' }, 'quarterly-report.txt')
   } else refusedAs(chosen, 'filePicker')
 
-  const dragged = await session.act({ kind: 'dragTo', ref: await onlyElement(session, { by: 'testId', value: 'card' }), target: { by: 'testId', value: 'slot' } })
-  if (declared.has('dragTo')) {
+  const card = { by: 'testId', value: 'card' } as const
+  const slot = { by: 'testId', value: 'slot' } as const
+  const dragged = await session.act({ kind: 'dragTo', ref: await onlyElement(session, card), target: slot })
+  if (!declared.has('dragTo')) refusedAs(dragged, 'dragTo')
+  else if (session.page.runnerLooks === true) {
     assertActed(dragged, 'dragged the card to the slot')
-    await waitForText(session, { by: 'testId', value: 'slot' }, 'dropped')
-  } else refusedAs(dragged, 'dragTo')
+    await waitForText(session, slot, 'dropped')
+  } else {
+    // Retest's own drivers pin both of a drag's elements to one key, so a drag by reference is refused by name there,
+    // and a drag by locator goes as a test's does.
+    assert.ok(!dragged.result.ok)
+    assert.deepEqual([dragged.result.failure.class, dragged.result.failure.details?.['refused'], dragged.input], ['unsupported', 'pinned-drag', 'not_sent'], dragged.result.failure.message)
+    assertActed(await session.act({ kind: 'dragTo', locator: card, target: slot }), 'dragged the card to the slot by its locator')
+    await waitForText(session, slot, 'dropped')
+  }
 
   for (const answer of [given, chosen, dragged]) assert.equal(JSON.stringify(answer).includes('files-canary-6613'), false, "no answer holds the file's bytes")
 })
