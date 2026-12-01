@@ -29,6 +29,7 @@ import { readDragOptions } from './drag.ts'
 import { download, fileChooser, setInputFiles } from './files.ts'
 import { formatValue } from './format-value.ts'
 import { inboxCodeReference, inboxLinkReference } from './inbox.ts'
+import { refuseLeftOut } from './left-out.ts'
 import { filterStep, pickedRecipe, roleRecipe, scopedRecipe, selectorRecipe, testIdRecipe, textRecipe, withStep } from './locator-recipes.ts'
 import { misuse } from './misuse.ts'
 import { route, unroute, unrouteAll } from './route.ts'
@@ -860,3 +861,9 @@ function readViewportSize(size: unknown, run: TestRun): { width: number; height:
 function isPixels(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1
 }
+
+// Playwright's members Retest leaves out fail by name where they are used, and stay out of the types (left-out.ts).
+refuseLeftOut(AppPage.prototype, 'page')
+refuseLeftOut(AppLocator.prototype, 'locator')
+refuseLeftOut(AppFrame.prototype, 'frameLocator')
+refuseLeftOut(AppContext.prototype, 'context')

@@ -152,11 +152,17 @@ function readAnswer(text: string | null): ReadAnswer {
  *
  * @example stateOf({ known: true, kind: 'input', inputType: 'password', connected: true, empty: false, changes: 0 }) // 'masks'
  */
-export function stateOf(answer: ReadAnswer): FieldRead['state'] {
+export function stateOf(answer: ReadAnswer, browser: { readonly reveals: boolean } = { reveals: false }): FieldRead['state'] {
   if (!answer.known) return 'ended'
   if (answer.empty) return 'empty'
   if (!answer.connected) return 'gone'
-  return masks(answer) ? 'masks' : 'shows'
+  return masks(answer) && !browser.reveals ? 'masks' : 'shows'
+}
+
+// Review finding 10: Edge draws its own button in a password field that shows what was typed, without changing the
+// field's type, so on Edge's channels a password field counts as one that shows its text.
+function revealsPasswords(session: PageSession): boolean {
+  return session.channel?.startsWith('msedge') === true
 }
 
 function masks(answer: FieldAnswer): boolean {
@@ -165,7 +171,7 @@ function masks(answer: FieldAnswer): boolean {
 
 function factOf(session: PageSession, answer: FieldAnswer): FieldFact {
   const { engine } = session
-  if (answer.kind === 'input') return { kind: 'web', engine, element: 'input', inputType: answer.inputType ?? 'text' }
+  if (answer.kind === 'input') return { kind: 'web', engine, element: 'input', inputType: answer.inputType ?? 'text', ...(revealsPasswords(session) ? { reveals: true as const } : {}) }
   return { kind: 'web', engine, element: answer.kind }
 }
 
@@ -249,7 +255,7 @@ async function readOnce(session: PageSession, field: Watched): Promise<FieldWatc
   }
   const changed = answer.known && answer.changes > field.changes
   if (answer.known) field.changes = answer.changes
-  const told = tell(stateOf(answer), changed)
+  const told = tell(stateOf(answer, { reveals: revealsPasswords(session) }), changed)
   if (told === 'done' && answer.known) void frame.locator(selector({ op: 'forget', token })).textContent({ timeout: readTimeoutMs }).catch(() => undefined)
   return told
 }

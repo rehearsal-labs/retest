@@ -105,6 +105,7 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
       context: opened.context,
       baseUrl: opened.baseUrl,
       proxy: opened.proxy,
+      channel: opened.channel,
       navigation,
       lost: () => loss.reason,
       onListenerError: opened.onListenerError,

@@ -16,8 +16,18 @@ import type { BrowserContext, Frame, Page, Request, Response } from './library.t
 //   document again, with an answer that looks like the server's, as WebKit does after `unroute` on Playwright 1.65.1,
 //   so Retest cannot tell it from the made-up one;
 // - Retest cannot tell where it came from: it committed before the answer to its navigation arrived, or it is a
-//   document Retest saw no navigation of.
+//   document Retest saw no navigation of; a service worker answered its navigation, whose cache a route of the context
+//   may have filled (review finding 3); or it is a `blob:` or `data:` document Retest saw no navigation of, which a
+//   script of any document could have made, since Playwright names no creator (finding 7).
 // A move within a document, such as `history.pushState`, keeps the document's own standing.
+//
+// A document can read another when the two are of one site, not only of one origin: two documents of sibling hosts that
+// both set `document.domain` to their common domain read each other (review finding 8). One site here is the same scheme
+// and either the same host, one host within the other, or the same last two labels of the host; without the public
+// suffix list that errs only towards counting a document. An address by IP is its own site.
+//
+// From the moment a secret is typed into a page, no route serves a document of the field's site to that page's group
+// of windows for the rest of the test (D150, review finding 2): `refusesDocument` says which secret refuses it.
 
 /** A document that can read a secret's field and that a made-up response served, or that Retest cannot tell from one. */
 export type MadeUpReader = {
@@ -32,25 +42,30 @@ export type MadeUpReader = {
   /** The pattern of the route that served it, when a route did. */
   readonly route?: string
   /** Why Retest cannot tell it from a made-up document, when it cannot. */
-  readonly untold?: 'served-before' | 'unanswered'
+  readonly untold?: 'served-before' | Untold
 }
+
+/** Why Retest cannot tell where a document came from: no answer it saw, a service worker's, or a script's `blob:` or `data:`. */
+export type Untold = 'unanswered' | 'service-worker' | 'created'
 
 /** What Retest knows of the document a frame shows, as of the latest commit it heard. */
 type Standing = {
   readonly url: string
   /** The pattern of the route that served the document, or the document that wrote it. */
   readonly route?: string
-  /** Retest cannot tell where the document came from. */
-  readonly untold?: true
+  /** Retest cannot tell where the document came from, and why. */
+  readonly untold?: Untold
   /** The navigation whose answer had not arrived when its document committed; its answer settles the standing. */
   readonly waiting?: Request
 }
 
 /** A navigation of a frame on its way: its request, its address, and once answered, the route that answered it, if one did. */
-type Arrival = { readonly request: Request; readonly url: string; answered: boolean; route: string | undefined }
+type Arrival = { readonly request: Request; readonly url: string; answered: boolean; route: string | undefined; fromWorker: boolean }
 
 // Addresses with no answer from the network: their document is written by the document that opened it.
 const unaddressed = /^(?:about|javascript):/i
+// Addresses a script makes: a document there is whatever the script that made it wrote.
+const created = /^(?:blob|data):/i
 // How many navigations whose frame Playwright cannot name yet are kept, to be placed once it can.
 const unplacedMost = 64
 
@@ -80,6 +95,8 @@ export class ContextDocuments {
   readonly #servedAddresses = new Set<string>()
   #unplaced: Arrival[] = []
   #routed = false
+  // Pages a secret was typed into, the site of the field, and the secret's name (D150).
+  readonly #typed: { readonly page: Page; readonly site: string; readonly secret: string }[] = []
 
   constructor(context: BrowserContext, onListenerError: (error: unknown) => void) {
     this.#context = context
@@ -110,6 +127,36 @@ export class ContextDocuments {
     this.#waiting.clear()
   }
 
+  /**
+   * Notes that `secret` is about to be typed into a field in the frame `field` of `page`, before Retest checks one last
+   * time that no made-up document can read it. Answers a function that takes the note back, for a fill that types nothing.
+   */
+  async secretTyped(page: Page, field: Frame | undefined, secret: string): Promise<() => void> {
+    const site = (await this.#originOf(field ?? page.mainFrame())) ?? page.mainFrame().url()
+    const typed = { page, site, secret }
+    this.#typed.push(typed)
+    return () => {
+      const index = this.#typed.indexOf(typed)
+      if (index !== -1) this.#typed.splice(index, 1)
+    }
+  }
+
+  /**
+   * The name of the secret whose typing refuses a route's answer to `request` (D150): a navigation of the site of a
+   * field a secret was typed into, in that page or a page of its group of windows. A navigation whose page Playwright
+   * cannot name yet, such as a popup's first, is refused too, since Retest cannot tell which group it joins.
+   */
+  async refusesDocument(request: Request): Promise<string | undefined> {
+    if (!request.isNavigationRequest()) return undefined
+    const page = frameOf(request)?.page()
+    for (const typed of this.#typed) {
+      if (typed.page.isClosed() || !sameSite(typed.site, request.url())) continue
+      if (page === undefined || page === typed.page) return typed.secret
+      if ((await groupOf(typed.page)).some(({ member }) => member === page)) return typed.secret
+    }
+    return undefined
+  }
+
   /** Notes that a route answered `request` with a response, as `route` names it. */
   served(request: Request, route: string): void {
     this.#served.set(request, route)
@@ -130,12 +177,12 @@ export class ContextDocuments {
   }
 
   /**
-   * The first document that can read a field in the frame `field` of `page` and that a made-up response served, or that
-   * Retest cannot tell from one; undefined when there is none, and always in a context that never had a route. The
-   * documents that can read it are those of the field's origin in every page that shares the field's page's group of
-   * windows (D117, D136): the page itself, the pages along its chain of openers, the pages it opened and theirs, and the
-   * other pages opened from the same pages, any of which can reach it through `window.opener` or by its name. With no
-   * frame for the field its origin is unknown, and every document of those pages counts.
+   * The first document that can read a field in the frame `field` of `page` and that a made-up response served, is on
+   * its way from one, or that Retest cannot tell from one; undefined when there is none, and always in a context that
+   * never had a route. The documents that can read it are those of the field's site in every page that shares the field's
+   * page's group of windows (D117, D136, D150): the page itself, the pages along its chain of openers, the pages it opened
+   * and theirs, and the other pages opened from the same pages, any of which can reach it through `window.opener` or by
+   * its name. With no frame for the field its origin is unknown, and every document of those pages counts.
    */
   async readerOf(page: Page, field: Frame | undefined): Promise<MadeUpReader | undefined> {
     if (!this.#routed) return undefined
@@ -149,7 +196,7 @@ export class ContextDocuments {
       for (const frame of member.frames()) {
         if (frame === field) continue
         const other = await this.#originOf(frame)
-        if (origin !== undefined && other !== undefined && other !== origin) continue
+        if (origin !== undefined && other !== undefined && !sameSite(other, origin)) continue
         const madeUp = await this.#madeUp(frame, member, whose)
         if (madeUp !== undefined) return madeUp
       }
@@ -167,7 +214,11 @@ export class ContextDocuments {
     const standing = await this.#standing(frame, page)
     if (standing.route !== undefined) return { frame, url, whose, route: standing.route }
     if (this.#servedAddresses.has(withoutFragment(url))) return { frame, url, whose, untold: 'served-before' }
-    if (standing.untold === true || standing.waiting !== undefined) return { frame, url, whose, untold: 'unanswered' }
+    if (standing.untold !== undefined || standing.waiting !== undefined) return { frame, url, whose, untold: standing.untold ?? 'unanswered' }
+    // A made-up document on its way to the frame reads the field as soon as it commits.
+    const arriving = this.#arriving.get(frame)
+    const route = arriving === undefined ? undefined : this.#served.get(arriving.request)
+    if (arriving !== undefined && route !== undefined) return { frame, url: arriving.url, whose, route }
     return undefined
   }
 
@@ -194,16 +245,18 @@ export class ContextDocuments {
       const parent = frame.parentFrame()
       return inherited(url, shown ?? (parent === null ? undefined : this.#localStanding(parent)))
     }
+    // A document a script made, heard arriving or not, is never a move within the one before it.
+    if (created.test(url)) return { url, untold: 'created' }
     const arriving = this.#arriving.get(frame)
     if (arriving !== undefined && sameDocument(arriving.url, url)) return standingOf(url, arriving)
     // A commit Retest did not hear, after a document it knows: a move within that document.
     if (shown !== undefined) return { ...shown, url }
-    return { url, untold: true }
+    return { url, untold: 'unanswered' }
   }
 
   #requested(request: Request): void {
     if (!request.isNavigationRequest() || request.serviceWorker() !== null) return
-    const arrival: Arrival = { request, url: request.url(), answered: false, route: undefined }
+    const arrival: Arrival = { request, url: request.url(), answered: false, route: undefined, fromWorker: false }
     this.#arrivals.set(request, arrival)
     // Navigations made earlier are placed first, so none of them takes the place of this one.
     this.#place()
@@ -216,6 +269,7 @@ export class ContextDocuments {
     if (arrival === undefined) return
     arrival.answered = true
     arrival.route = this.#served.get(request)
+    arrival.fromWorker = response.fromServiceWorker()
     this.#place()
     // A document that committed before its answer arrived is settled by it.
     const frame = frameOf(request)
@@ -231,6 +285,10 @@ export class ContextDocuments {
     const url = frame.url()
     const arriving = this.#arriving.get(frame)
     const previous = this.#shown.get(frame)
+    if (created.test(url)) {
+      if (arriving !== undefined && sameDocument(arriving.url, url)) this.#arriving.delete(frame)
+      return void this.#shown.set(frame, { url, untold: 'created' })
+    }
     if (arriving !== undefined && sameDocument(arriving.url, url)) {
       this.#arriving.delete(frame)
       this.#shown.set(frame, standingOf(url, arriving))
@@ -242,7 +300,7 @@ export class ContextDocuments {
       return
     }
     if (previous !== undefined) return void this.#shown.set(frame, { ...previous, url })
-    this.#shown.set(frame, arriving === undefined ? { url, untold: true } : { ...standingOf(arriving.url, arriving), url })
+    this.#shown.set(frame, arriving === undefined ? { url, untold: 'unanswered' } : { ...standingOf(arriving.url, arriving), url })
   }
 
   // Places each navigation whose frame Playwright could not name when it was made, as for a popup not yet set up.
@@ -288,15 +346,17 @@ export class ContextDocuments {
 
 // A document's standing from the navigation that brought it.
 function standingOf(url: string, arrival: Arrival): Standing {
+  if (created.test(url)) return { url, untold: 'created' }
   if (!arrival.answered) return { url, waiting: arrival.request }
-  return arrival.route === undefined ? { url } : { url, route: arrival.route }
+  if (arrival.route !== undefined) return { url, route: arrival.route }
+  return arrival.fromWorker ? { url, untold: 'service-worker' } : { url }
 }
 
 // A document with no address of its own stands as the document that wrote it.
 function inherited(url: string, writer: Standing | undefined): Standing {
   if (writer === undefined) return { url }
-  const untold = writer.untold === true || writer.waiting !== undefined
-  return { url, ...(writer.route === undefined ? {} : { route: writer.route }), ...(untold ? { untold: true as const } : {}) }
+  const untold = writer.untold ?? (writer.waiting === undefined ? undefined : 'unanswered')
+  return { url, ...(writer.route === undefined ? {} : { route: writer.route }), ...(untold === undefined ? {} : { untold }) }
 }
 
 /**
@@ -349,6 +409,32 @@ export function frameOf(request: Request): Frame | undefined {
   } catch {
     return undefined
   }
+}
+
+/**
+ * Whether two addresses or origins are of one site, as far as `document.domain` could join them (review finding 8): the
+ * same scheme, and the same host, one host within the other, or the same last two labels. An IP address is a site of
+ * its own; an address with no origin, such as `data:`, matches only itself. Errs towards one site.
+ *
+ * @example sameSite('https://app.test', 'https://login.app.test/x') // true
+ */
+export function sameSite(left: string, right: string): boolean {
+  const first = URL.parse(left)
+  const second = URL.parse(right)
+  if (first === null || second === null || first.origin === 'null' || second.origin === 'null') return left === right
+  if (first.protocol !== second.protocol) return false
+  const [one, other] = [first.hostname, second.hostname]
+  if (one === other) return true
+  if (isAddress(one) || isAddress(other)) return false
+  return one.endsWith(`.${other}`) || other.endsWith(`.${one}`) || lastTwo(one) === lastTwo(other)
+}
+
+function isAddress(host: string): boolean {
+  return /^\d+\.\d+\.\d+\.\d+$/.test(host) || host.startsWith('[')
+}
+
+function lastTwo(host: string): string {
+  return host.split('.').slice(-2).join('.')
 }
 
 function sameDocument(left: string, right: string): boolean {

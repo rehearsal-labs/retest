@@ -89,12 +89,31 @@ address. `reader` is one of these:
 | `reader` | The document that can read the field |
 | --- | --- |
 | `field` | The field's own document |
-| `frame` | A frame of the page, of the field's origin |
+| `frame` | A frame of the page, of the field's site |
 | `opener` | A page along the chain of pages that opened this one |
 | `popup` | A page this one opened |
 | `by-name` | Another page opened from the same pages, which can reach this one by name |
 | `served-before` | A page at an address a route served earlier in this test, which the browser can show again from its cache |
 | `untold` | A document Retest saw no answer for, so it cannot tell whether a made-up response served it |
+| `service-worker` | A document a service worker answered, in a test with a route, which may have filled the worker's cache |
+| `created` | A `blob:` or `data:` document a script made, in a test with a route: Retest cannot tell which document wrote it |
+
+A document counts when it is of the field's site, not only of its origin. Two pages of sibling hosts, such as
+`app.example` and `login.app.example`, can read each other once both set `document.domain`. So a real page with a
+made-up frame of a sibling host is refused. An address by IP is a site of its own.
+
+The check is asked twice: before the first key, and again at the moment of typing. From that moment, until the test
+ends, no route serves a made-up document of the field's site to that page. This also holds for the pages it opened
+and the pages that opened it. The request fails, and the test fails under R1:
+
+```
+Refused: R1 secret-stays-out
+context.route('**/help') made up http://127.0.0.1:3000/help, after {{password}} was typed into a page whose fields a document there could read. Retest did not serve it, so the page saw a network error.
+Make up http://127.0.0.1:3000/help in a test that types no secret on its site.
+```
+
+`details.check` is then `made-up-after-secret`. A route that answers with a script, data or a picture is served as
+before: only a document counts.
 
 What R1 cannot do:
 
@@ -103,6 +122,9 @@ What R1 cannot do:
 - A real page that runs a script a made-up response served is not refused.
 - A page whose opener has closed looks like a page of its own, though the browser may still let the two reach each
   other by name. Retest refuses on the side it can see.
+- Edge draws its own button in a password field that shows what was typed, on a click or on Alt+F8, without changing
+  the field's type. Retest counts a password field on Edge's channels as one that shows its text, and keeps no picture
+  of it while it holds the secret.
 - A run killed outright can leave a browser's profile behind for a moment. The next launch removes Retest's own
   folders. Chrome also leaves a file of its own in the temporary folder, which nothing removes.
 

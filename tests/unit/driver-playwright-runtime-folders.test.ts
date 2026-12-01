@@ -2,11 +2,11 @@ import type { TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import os, { tmpdir } from 'node:os'
+import os, { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import { launchingInto, makeLaunchFolder, removeLaunchFolder, sweepFoldersIn } from '../../src/driver/playwright/runtime-folders.ts'
+import { folderOwner, launchingInto, makeLaunchFolder, ownedHere, removeLaunchFolder, sweepFoldersIn } from '../../src/driver/playwright/runtime-folders.ts'
 
 // Lane B10 (D118): the folder each Playwright launch makes its profile and artifacts folders in, and the sweep that
 // removes the folders a run killed outright left. Nothing but such a folder of a process that is gone is ever removed.
@@ -21,12 +21,12 @@ function scratch(t: TestContext): string {
 
 // A folder as a launch of process `pid` leaves it, with a profile holding a file, and an owner file naming `owner`, or
 // none.
-function launchFolder(parent: string, pid: number, options: { readonly owner?: number | 'none'; readonly suffix?: string } = {}): string {
+function launchFolder(parent: string, pid: number, options: { readonly owner?: number | 'none'; readonly suffix?: string; readonly record?: Record<string, unknown> } = {}): string {
   const path = join(parent, `retest-browser-${pid}-${options.suffix ?? 'Ab12Cd'}`)
   mkdirSync(join(path, 'playwright_firefoxdev_profile-XyZ123'), { recursive: true })
   writeFileSync(join(path, 'playwright_firefoxdev_profile-XyZ123', 'cookies.sqlite'), 'session')
   const owner = options.owner ?? pid
-  if (owner !== 'none') writeFileSync(join(path, ownerFile), JSON.stringify({ version: 1, pid: owner }))
+  if (owner !== 'none') writeFileSync(join(path, ownerFile), JSON.stringify(options.record ?? { ...folderOwner(), pid: owner }))
   return path
 }
 
@@ -63,6 +63,25 @@ describe('the sweep of the folders a run killed outright left', () => {
     assert.deepEqual(await sweepFoldersIn(parent), [])
     assert.ok(existsSync(unnamed) && existsSync(other))
     for (const name of names) assert.ok(existsSync(join(parent, name)), name)
+  })
+
+  // Lane D7, review finding 9: a run in another container that shares the temporary folder looks gone to a process id
+  // alone, so the owner file names the host, and on Linux the process-id namespace and the boot, and a doubt keeps it.
+  test('keeps a folder of another host, of another process-id namespace or boot, and one whose record names neither', async (t) => {
+    const parent = scratch(t)
+    const pid = endedPid()
+    const here = folderOwner()
+    const elsewhere = launchFolder(parent, pid, { suffix: 'Cd56Ef', record: { ...here, pid, host: `not-${hostname()}` } })
+    const older = launchFolder(parent, pid, { suffix: 'Gh78Ij', record: { version: 1, pid } })
+    const kept = [elsewhere, older]
+    if (here.pidNamespace !== undefined) kept.push(launchFolder(parent, pid, { suffix: 'Kl90Mn', record: { ...here, pid, pidNamespace: 'pid:[1]' } }))
+    if (here.boot !== undefined) kept.push(launchFolder(parent, pid, { suffix: 'Op12Qr', record: { ...here, pid, boot: 'another-boot' } }))
+    assert.deepEqual(await sweepFoldersIn(parent), [])
+    for (const path of kept) assert.ok(existsSync(path), path)
+    assert.equal(ownedHere({ ...here, pid }, pid), true)
+    assert.equal(ownedHere({ ...here, pid: pid + 1 }, pid), false)
+    assert.equal(here.host, hostname())
+    if (process.platform === 'linux') assert.ok(here.pidNamespace !== undefined && here.boot !== undefined, 'Linux names its namespace and boot')
   })
 
   test('keeps a link named as such a folder, and what it points at', { skip: process.platform === 'win32' ? 'a link to a folder needs rights Windows gives few users' : false }, async (t) => {

@@ -3,6 +3,7 @@ import type { EmptyStep, LocatorRecipe, LocatorStep } from '../../protocol/locat
 import type { PageFacts } from '../../protocol/page-facts.ts'
 import type { Call } from './call.ts'
 import type { AnswerFlags, EngineAnswer } from './finders-engine.ts'
+import type { Edges, FrameView } from './finders-viewport.ts'
 import type { Frame, Locator, Page, Request } from './library.ts'
 import type { FinderScope, LocatedStep } from './locators.ts'
 import type { PageSession } from './session.ts'
@@ -10,6 +11,7 @@ import { pageFactsOf } from '../../browser/document-facts.ts'
 import { describeFrames, describeStep, everyStep, frameLocator, stringLiteral, writtenXPath } from '../../protocol/locator.ts'
 import { Refusal } from './errors.ts'
 import { answerPart, collectPart, newRequest, readAnswer } from './finders-engine.ts'
+import { frameWindow } from './finders-viewport.ts'
 import { buildSteps } from './locators.ts'
 
 // How a look reaches the page: the look engine's one call for a set of located recipes, the frames on a recipe's path
@@ -46,22 +48,32 @@ export function pageOfAnswer(answer: EngineAnswer): PageFacts {
  * whether a frame on the way is hidden, so that nothing inside it reads as shown; or, when one of the frames is not
  * there, which one, as the empty step a look reports. `page` is the page's own address and title, read in the page's
  * document with the first frame's element. A frame's element that matches several elements, or one that holds no frame,
- * is refused at once, by a `Refusal` the command words.
+ * is refused at once, by a `Refusal` the command words. With `view`, for `toBeInViewport` (lane D2), each frame's element
+ * is read for the part of the frame its parent shows, and `window` is the part of the innermost frame's viewport a person
+ * could see, in that frame's own coordinates (finders-viewport.ts).
  */
 export type FramePath =
-  | { readonly found: true; readonly scope: FinderScope<Locator>; readonly hidden: boolean; readonly page: PageFacts | undefined; readonly documents: readonly string[] }
+  | {
+      readonly found: true
+      readonly scope: FinderScope<Locator>
+      readonly hidden: boolean
+      readonly page: PageFacts | undefined
+      readonly documents: readonly string[]
+      readonly window?: Edges | undefined
+    }
   | { readonly found: false; readonly empty: EmptyStep; readonly page: PageFacts | undefined }
 
-export async function enterFrames(page: Page, recipe: LocatorRecipe, call: Call): Promise<FramePath> {
+export async function enterFrames(page: Page, recipe: LocatorRecipe, call: Call, { view = false }: { readonly view?: boolean } = {}): Promise<FramePath> {
   const path = recipe.frame ?? []
   let scope: FinderScope<Locator> = page
   let hidden = false
   let shownPage: PageFacts | undefined
   // The address of each frame's document on the way, as the look of the frame inside it read it.
   const documents: string[] = []
+  const views: FrameView[] = []
   for (const [place, frame] of path.entries()) {
     const built = buildSteps(scope, frameLocator(frame, recipe), page)
-    const answer = await lookOnce(scope, [{ kept: built.locator, steps: built.steps }], { frameCheck: true }, call)
+    const answer = await lookOnce(scope, [{ kept: built.locator, steps: built.steps }], { frameCheck: true, frameView: view }, call)
     if (place === 0) shownPage = pageOfAnswer(answer)
     else documents.push(answer.page.href)
     const [read] = answer.reads
@@ -77,9 +89,13 @@ export async function enterFrames(page: Page, recipe: LocatorRecipe, call: Call)
     if (facts === undefined) throw new Error('The look engine answered no frame facts for a frame')
     if (!facts.isFrame) throw notAFrame(named, place, facts.element)
     hidden ||= !facts.visible
+    if (view) {
+      if (facts.view === undefined) throw new Error('The look engine answered no view of a frame')
+      views.push(facts.view)
+    }
     scope = built.locator.contentFrame()
   }
-  return { found: true, scope, hidden, page: shownPage, documents }
+  return { found: true, scope, hidden, page: shownPage, documents, ...(view ? { window: frameWindow(views) } : {}) }
 }
 
 /**

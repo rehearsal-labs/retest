@@ -6,6 +6,7 @@ import type { FinderStep, InnerStep, LocatorDialect, LocatorRecipe, LocatorStep,
 import type { PageFacts } from '../../protocol/page-facts.ts'
 import type { EngineAnswer, EngineRead } from './finders-engine.ts'
 import type { LookTarget } from './finders-look.ts'
+import type { Edges } from './finders-viewport.ts'
 import type { Locator } from './library.ts'
 import type { FilterOptions, FinderScope, Located, LocatedStep, Matches, RoleFinderOptions, StepContext } from './locators.ts'
 import type { PageSession } from './session.ts'
@@ -22,6 +23,7 @@ import { changeCountOf, noteChanges, waitAfter } from './finders-changes.ts'
 import { visiblePart } from './finders-engine.ts'
 import { movedRefusal, pinnedKey } from './finders-identity.ts'
 import { enterFrames, firstEmptyStep, frameNavigationsOf, lookOnce, pageOfAnswer, unreadableSelector } from './finders-look.ts'
+import { inViewRatio } from './finders-viewport.ts'
 import { buildStepList, buildSteps, locate } from './locators.ts'
 
 // Lane B1, looks and finders: how one step of a recipe becomes a Playwright finder, frames, shadow roots, whole-text
@@ -345,10 +347,12 @@ async function readOnce(session: PageSession, reads: readonly Read[], framed: bo
   let hidden = false
   let page: PageFacts | undefined
   let documents: string[] = []
+  // For toBeInViewport, the part of the innermost frame's viewport a person could see (lane D2).
+  let frameArea: Edges | undefined
   if (framed) {
     // Follows the page's frames from this look on, so a frame that sets off from now is known to the check below.
     frameNavigationsOf(session)
-    const path = await enterFrames(session.page, first.recipe, call)
+    const path = await enterFrames(session.page, first.recipe, call, { view: first.facts?.viewport === true })
     if (!path.found) {
       const unseen = (): { observation: Observation; keys: string[] } => ({ observation: { ...emptyObservation(), emptyStep: path.empty }, keys: [] })
       return { reads: reads.map(unseen), page: path.page ?? (await pageFacts(session, call)) }
@@ -357,6 +361,7 @@ async function readOnce(session: PageSession, reads: readonly Read[], framed: bo
     hidden = path.hidden
     page = path.page
     documents = [...path.documents]
+    frameArea = path.window
   }
   const targets: LookTarget[] = reads.map(({ located }) => ({ kept: located.steps.at(-1)?.kept ?? located.locator, steps: located.steps }))
   const answer = await lookOnce(scope, targets, { keyed, frameHidden: hidden, facts: noLookFacts(first.facts) ? undefined : first.facts }, call)
@@ -365,16 +370,18 @@ async function readOnce(session: PageSession, reads: readonly Read[], framed: bo
     const target = targets[index]
     if (target === undefined) throw new Error('The look engine answered a read for no locator')
     const empty = read.count === 0 ? await firstEmptyStep(target.steps, call) : undefined
-    observed.push({ observation: observationOf(read, empty === undefined ? {} : { emptyStep: empty }), keys: read.keys ?? [] })
+    observed.push({ observation: observationOf(read, empty === undefined ? {} : { emptyStep: empty }, frameArea), keys: read.keys ?? [] })
   }
   if (framed) return { reads: observed, page: page ?? (await pageFacts(session, call)), documents: [...documents, answer.page.href] }
   return { reads: observed, page: pageOfAnswer(answer), changes: noteChanges(session, answer) }
 }
 
-function observationOf(read: EngineRead, empty: Pick<Observation, 'emptyStep'>): Observation {
+function observationOf(read: EngineRead, empty: Pick<Observation, 'emptyStep'>, frameArea: Edges | undefined): Observation {
   const { count, items, single } = read
-  // Lane D2: the facts a check asked for, the one match's and each listed match's class attribute.
-  const facts = { ...single?.facts, ...(read.classes === undefined ? {} : { classes: read.classes }) }
+  // Lane D2: the facts a check asked for, the one match's and each listed match's class attribute, and the part of the
+  // one match a person could see, its own document's part cut by the frames on the way.
+  const inView = single?.inView === undefined ? {} : { viewportRatio: inViewRatio(single.inView, frameArea) }
+  const facts = { ...single?.facts, ...inView, ...(read.classes === undefined ? {} : { classes: read.classes }) }
   return {
     count,
     visible: single?.visible ?? null,
