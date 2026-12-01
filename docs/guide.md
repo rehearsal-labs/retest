@@ -1537,7 +1537,7 @@ How the picture is taken, on the Playwright driver:
 - `maskColor` is the mask's colour, as `'#rrggbb'` or `'#rgb'`. It is `'#ff00ff'` when left out, as in Playwright.
 - A mask can hide the very part of the page that broke. Mask only what changes on its own, and keep the mask small.
 - Retest paints the masks itself, on the picture's pixels in its own process, at the boxes Playwright's own isolated world reads. Playwright's own `mask` option puts an element into the page, which the page's styles and scripts can reach. Here the page can change neither the boxes Retest reads nor what it paints.
-- `animations` is `'disabled'` or `'allow'`. Disabled, Playwright finishes the page's finite animations and puts the endless ones back to their start for the picture.
+- `animations` is `'disabled'` or `'allow'`. Disabled, Playwright finishes the page's finite animations and puts the endless ones back to their start for the picture. Retest stops them the same way before it measures an element or a mask, in every frame and every open shadow root. An animation inside a closed shadow root is out of reach of both, so a picture that shows it never settles, as in Playwright.
 - `caret` is `'hide'` or `'initial'`.
 - `scale` is `'css'`, one picture pixel for each CSS pixel, or `'device'`, one for each pixel of the screen. A baseline keeps the scale it was taken at: 1 at `'css'`.
 - Left out, these are Playwright's choices: `animations: 'disabled'`, `caret: 'hide'`, `scale: 'css'`.
