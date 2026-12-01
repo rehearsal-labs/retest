@@ -1613,7 +1613,7 @@ export class RunningTest {
  * @example unanswered('The browser had not answered when the test ended, so whether the action took effect is unknown.', undefined).details // { inputSent: true }
  */
 function unanswered(message: string, location: SourceLocation | undefined): Failure & { readonly class: 'outcome_unknown'; readonly details: { readonly inputSent: true } } {
-  return { ...failure('outcome_unknown', message, location), details: { inputSent: true } }
+  return { class: 'outcome_unknown', message, ...(location === undefined ? {} : { location }), details: { inputSent: true } }
 }
 
 // What a command's events record of its page: the page it went to as the page read it, or, when the page said
