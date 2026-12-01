@@ -8,7 +8,7 @@ import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { readPng } from '../../src/shared/png.ts'
-import { budgets, configSource, eventsOf, runProject, testNamed, writeProject } from './cli-harness.ts'
+import { budgets, configSource, eventsOf, resultOf, runProject, testNamed, writeProject } from './cli-harness.ts'
 import { drivenByPlaywright } from './engines.ts'
 
 // Lane G5, C-037, the picture half: `toHaveScreenshot` of an element inside a frame, and inside a frame inside a frame,
@@ -155,7 +155,8 @@ for (const engine of engines) {
     })
     const env = { RETEST_FRAMES_PASSWORD: value }
     const written = await runProject(t, root, { timeouts, env, args: ['--grep', '/baseline/', '--update-screenshots'] })
-    assert.equal(written.exit.code, 0, written.stderr)
+    const notWritten = resultOf(written).files.flatMap((each) => each.tests).filter((each) => each.status !== 'passed')
+    assert.deepEqual(notWritten.map((each) => `${each.name}: ${each.failure?.message ?? each.status}`), [], 'every baseline was written')
     const run = await runProject(t, root, { timeouts, env })
 
     await t.test('each baseline is its element, whole', () => {
