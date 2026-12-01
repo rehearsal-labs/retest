@@ -63,6 +63,15 @@ function runEnvironment(t: TestContext): Record<string, string> {
   return { ...secrets, XDG_RUNTIME_DIR: folder }
 }
 
+// How many sockets a folder holds, none while it is not there yet.
+function socketsIn(folder: string): number {
+  try {
+    return readdirSync(folder).filter((name) => name.endsWith('.sock')).length
+  } catch {
+    return 0
+  }
+}
+
 // Every line of the browsers' logs, so a case can read what Retest noted of a shared browser.
 function logLines(output: string): string[] {
   const folder = join(output, 'logs')
@@ -225,16 +234,19 @@ test('holds the page', { raw: true }, async ({ page }) => {
     const started = await startRun(t, { cwd: root, browser: false, files: ['tests/raw.retest.ts'], timeouts: budgets({ test: 60_000 }), env: environment })
     const browser = await started.retest.waitForEvent('browser.started')
     await started.retest.waitForEvent('action.completed', (event) => event.command === 'goto')
-    await delay(1500) // the test's process joins its browser once its goto is done, and holds the page a moment later
-    assert.ok(groupAlive(browser.pid), 'the raw browser runs while its test holds the page')
     // Condition 3: on Linux and macOS the socket lies in Playwright's folder for it, which only this user can open, and no
     // other user can change a folder above it (finding 14 of the review of phases C and D: Retest set nothing in its own
-    // environment for it).
+    // environment for it). The test's process asks for the page once its goto is done, and the share makes the socket
+    // after that, so the case waits for the socket rather than a fixed time; Windows' pipe has no folder to wait on.
     const [folder] = socketFolders({ ...process.env, ...environment }, process.platform, started.retest.tmp)
+    if (folder === undefined) await delay(1500) // the test's process joins its browser once its goto is done, and holds the page a moment later
+    const waited = performance.now()
+    while (folder !== undefined && socketsIn(folder) === 0 && performance.now() - waited < 15_000) await delay(100) // the share makes the socket on its own time
     if (folder !== undefined) {
+      assert.equal(socketsIn(folder), 1, `one socket in ${folder} within 15 s of the goto`)
       assert.equal(statSync(folder).mode & 0o777, 0o700)
-      assert.equal(readdirSync(folder).filter((name) => name.endsWith('.sock')).length, 1, `one socket in ${folder}`)
     }
+    assert.ok(groupAlive(browser.pid), 'the raw browser runs while its test holds the page')
     // Condition 2: no secret in the browser's launch environment, which every program of this user can read on Linux.
     if (process.platform === 'linux') assert.equal(readFileSync(`/proc/${browser.pid}/environ`).includes(password), false, "the raw browser's environment holds no secret")
     started.retest.killOutright()
