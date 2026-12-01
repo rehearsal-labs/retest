@@ -1,5 +1,7 @@
 import type { ElementRef } from '../../src/agent/looks.ts'
 import type { AgentAction, AgentSession } from '../../src/agent/session.ts'
+import type { AgentLauncher, AgentLaunchers } from '../../src/agent/targets.ts'
+import type { NewPageOptions, OwnedBrowser } from '../../src/browser/contract.ts'
 import type { CaptureMode, CapturedFrame } from '../../src/media/capture.ts'
 import type { LocatorRecipe } from '../../src/protocol/locator.ts'
 import assert from 'node:assert/strict'
@@ -17,7 +19,7 @@ import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { openApp, servePages } from './browser-harness.ts'
 import { filesHolding } from './cli-harness.ts'
 import { agentHost, assertActed, engineName, onlyElement, openOn, pinsOn, signIn, TASK_APP_PASSWORD, waitForText } from './agent-harness.ts'
-import { drivenByPlaywright } from './engines.ts'
+import { drivenByPlaywright, engineUnderTest } from './engines.ts'
 
 // Agent sessions on a real browser, the engine tests/integration/engines.ts names (Chrome unless a file of an engine of
 // its own imports this one): distinct discovery and reproduction sessions, saved sign-in reused only where the host
@@ -377,6 +379,55 @@ test('C-111: a session gives an input files by path, gives the picker a click op
   }
 
   for (const answer of [given, chosen, dragged]) assert.equal(JSON.stringify(answer).includes('files-canary-6613'), false, "no answer holds the file's bytes")
+})
+
+// Review 3, finding 13: a session's action on a look's element goes after the runner's look before an action, as a
+// test's does, so on a page with a touch screen the runner turns its click into a tap. A session opens with no touch
+// screen (C-115 stays out), so this test's own launcher opens the session's page with one, as a device target's is. The
+// page marks a touch and a mouse press on its button in the order they come: a tap is a touch first, then the mouse
+// events a browser sends after it; a mouse click is a mouse press alone.
+const touchPage = `<!doctype html><title>Touch</title>
+<button type="button" data-testid="press" ontouchstart="mark('touch')" onmousedown="mark('mouse')">Press</button>
+<p data-testid="heard">nothing yet</p>
+<script>
+  const heard = []
+  function mark(kind) {
+    if (!heard.includes(kind)) heard.push(kind)
+    document.querySelector('[data-testid=heard]').textContent = heard.join(' then ')
+  }
+</script>`
+
+// The browser a launcher started, every page of it opened with a touch screen, as a device target's pages are.
+function withTouch(browser: OwnedBrowser): OwnedBrowser {
+  const touch = { viewport: { width: 800, height: 600 }, deviceScaleFactor: 1, touch: true, isMobile: false }
+  return new Proxy(browser, {
+    get(target, name) {
+      if (name === 'newPage') return (options: NewPageOptions, timeoutMs: number) => target.newPage({ ...options, emulation: touch }, timeoutMs)
+      const value: unknown = Reflect.get(target, name, target)
+      return typeof value === 'function' ? value.bind(target) : value
+    },
+  })
+}
+
+const touchSkip = drivenByPlaywright() ? false : "On Retest's own drivers the driver decides a tap itself; the runner turns a click into one on the Playwright driver."
+
+test("a click by a look's reference on a page with a touch screen is heard as a touch, as a test's click is (review 3, finding 13)", { skip: touchSkip }, async (t) => {
+  const site = await servePages(t, { '/touch': touchPage })
+  const engine = engineUnderTest()
+  const touchLaunch: AgentLauncher = async (launchOptions, timeoutMs) => withTouch(await engine.launch(launchOptions, timeoutMs))
+  const launchers: AgentLaunchers = { [engine.name]: touchLaunch }
+  const { host } = await agentHost(t, { launchers })
+  const session = await openOn(host, { app: 'web', purpose: 'discovery', baseUrl: site.url })
+  assertActed(await session.act({ kind: 'goto', url: '/touch' }), 'opened the page')
+  const pressed = await session.act({ kind: 'click', ref: await onlyElement(session, { by: 'testId', value: 'press' }) })
+  assertActed(pressed, 'pressed the button by its reference')
+  const heard = { by: 'testId', value: 'heard' } as const
+  for (const deadline = performance.now() + 10_000; ; await sleep(100)) { // polls the page as waitForText does, up to ten seconds
+    const observed = await session.observe(heard)
+    const text = observed.ok ? observed.look.observation.text : ''
+    if (text.startsWith('touch')) break
+    assert.ok(performance.now() < deadline, `the page heard a touch first, not ${JSON.stringify(text)}`)
+  }
 })
 
 // An action as an agent's JSON can hold it, outside AgentCommand's type: act reads every action it is given.

@@ -18,6 +18,7 @@ import type { Redactor } from '../runner/redactor.ts'
 import type { ResourceLease } from '../runner/resources.ts'
 import type { SecretFiller } from '../runner/secrets.ts'
 import type { SessionLease } from '../runner/sessions.ts'
+import type { LookingPage } from '../runner/before-action.ts'
 import type { CheckIdentity, CheckOutcome } from './checks.ts'
 import type { ElementIdentity, KeyedRead } from './identity.ts'
 import type { ElementRef, ServedLook } from './looks.ts'
@@ -847,17 +848,53 @@ export class AgentSession {
     return named.length === 0 ? {} : { dialogs: named }
   }
 
-  // The driver's pinned call, with a throw read as the page's answer as for any other call.
+  // An action on a look's element goes after the runner's look before an action, as an action by locator does (`#call`)
+  // and as a test's does: the runner asks the page whether it emulates a touch screen and turns a click into a tap, judges
+  // R7 and R8, and words a refusal the driver gave as facts in its rule's form. The action stays pinned to the element
+  // the look listed: every send goes to `key` alone. The runner looks again after an answer that the element moved, to
+  // pin to what is there now, which a test's action may do and a session's may not: a look that finds another element at
+  // the place ends the action at once, with the driver's own "moved" answer when it gave one, and nothing sent. A throw is
+  // the page's answer, as for any call.
   async #callPinned(command: BrowserCommand, key: string, timeoutMs: number, signal: AbortSignal): Promise<DispatchedCommand> {
     const identity = this.#identity
+    const page = this.#page
     if (identity === undefined) return { result: { ok: false, failure: failure('unsupported', `The ${this.engine} driver cannot pin an element.`) }, input: 'not_sent' }
     this.#tokens += 1
     this.#onPage = describeCommand(command)
+    // Ends the runner's looking once a look found another element: the runner hands back the answer it has when stopped.
+    const settled = new AbortController()
+    const stop = (): void => settled.abort(signal.reason)
+    if (signal.aborted) stop()
+    else signal.addEventListener('abort', stop, { once: true })
+    let lastMoved: DispatchedCommand | undefined
+    const toPin = async (told: BrowserCommand, ms: number, token?: number): Promise<DispatchedCommand> => {
+      const sent = await identity.dispatchTo(told, key, ms, settled.signal, token)
+      if (!sent.result.ok && sent.result.failure.details?.['refused'] === 'moved') lastMoved = sent
+      return sent
+    }
+    const elsewhere = (): Promise<DispatchedCommand> => {
+      settled.abort(failure('interrupted', 'The look found another element at the place of the one the action is pinned to.'))
+      const moved: DispatchedCommand = { result: { ok: false, failure: { ...failure('not_actionable', `Could not ${describeCommand(command)}: it finds another element than the one Retest was asked to act on, which the page moved or replaced, and Retest sent nothing to it.`), details: { refused: 'moved', inputSent: false } } }, input: 'not_sent' }
+      return Promise.resolve(lastMoved ?? moved)
+    }
+    const emulatesTouch = page.emulatesTouch?.bind(page)
+    const lookToAct = page.lookToAct?.bind(page)
+    const openingDocument = page.openingDocument?.bind(page)
+    const pinned: LookingPage & Pick<WebSession, 'dispatch'> = {
+      execute: (sent, ms, stopped, token) => page.execute(sent, ms, stopped, token),
+      ...(openingDocument === undefined ? {} : { openingDocument }),
+      ...(page.runnerLooks === true ? { runnerLooks: true as const } : {}),
+      ...(emulatesTouch === undefined ? {} : { emulatesTouch }),
+      ...(lookToAct === undefined ? {} : { lookToAct }),
+      dispatch: (told, ms, _stopped, token) => toPin(told, ms, token),
+      dispatchTo: (told, found, ms, _stopped, token) => (found === key ? toPin(told, ms, token) : elsewhere()),
+    }
     try {
-      return await identity.dispatchTo(command, key, timeoutMs, signal, this.#tokens)
+      return await dispatchAction(pinned, command, timeoutMs, { signal: settled.signal, commandToken: this.#tokens })
     } catch (error) {
       return { result: { ok: false, failure: failure('outcome_unknown', `The browser call for ${describeCommand(command)} failed: ${errorMessage(error)}`) }, input: 'unknown' }
     } finally {
+      signal.removeEventListener('abort', stop)
       this.#onPage = undefined
     }
   }
