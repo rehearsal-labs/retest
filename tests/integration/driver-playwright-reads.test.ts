@@ -4,6 +4,7 @@ import type { EngineName, TestEngine } from './engines.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { HELD_IMAGE_MS, READS_TITLE } from '../../fixtures/task-app/reads-page.ts'
+import { leftOutMembers, leftOutMessage } from '../../src/api/left-out.ts'
 import { openApp } from './browser-harness.ts'
 import { configSource, eventsOf, filesHolding, runProject, testNamed, textHolds, writeProject, type FinishedRun } from './cli-harness.ts'
 import { drivenByPlaywright, engineUnderTest } from './engines.ts'
@@ -397,11 +398,14 @@ for (const engine of engines) {
     const plain = ending(finished, names.focusPlain)
     assert.deepEqual([plain.class, plain.details?.['rule'], plain.details?.['check']], ['not_actionable', 'R7', 'focused'], JSON.stringify(plain))
 
-    for (const [name, member] of [[names.content, 'page.content()'], [names.ariaSnapshot, 'locator.ariaSnapshot()']] as const) {
+    // Each is a row of the one table of what Retest leaves out, refused in its words (src/api/left-out.ts).
+    for (const [name, owner, member] of [[names.content, 'page', 'content'], [names.ariaSnapshot, 'locator', 'ariaSnapshot']] as const) {
+      const row = leftOutMembers[owner].find((each) => each.name === member)
+      assert.ok(row !== undefined, `${owner}.${member} is a row of the table`)
       const refused = ending(finished, name)
       assert.equal(refused.class, 'unsupported', name)
-      assert.ok(refused.message?.startsWith(`${member} is not in Retest. `), name)
-      assert.ok(refused.message?.endsWith(` Raw Playwright access has ${member}: give the test { raw: true } and call page.raw().`), name)
+      assert.equal(refused.message, leftOutMessage(owner, row), name)
+      assert.ok(refused.message?.endsWith(` Raw Playwright access has ${owner}.${member}(): give the test { raw: true } and call page.raw().`), name)
     }
   })
 
