@@ -13,7 +13,8 @@ import { drivenByPlaywright } from './engines.ts'
 import { textHolds } from './secret-search.ts'
 
 // A try line on a screen a run kept may use the members phase D added, as a test may: dblclick(), selectOption(),
-// setChecked() and the checks of what they did, each through `retest session try`. On Retest's own drivers, which
+// setChecked(), the checks of what they did and a read, each through `retest session try`. A read of the field a
+// secret was typed into, or of a password field, is refused. On Retest's own drivers, which
 // declare no double click, dblclick() is refused by name. A value check that fails on the field the test typed a secret
 // into prints the secret's name, never its value, on either driver (R1); on a password field it prints the field's
 // value today, the second test's finding. Each command is a process of its own, as a coding agent runs them.
@@ -108,7 +109,7 @@ async function keptScreen(t: TestContext): Promise<Kept> {
 // A failed value check on the field a secret was typed into, worded with the secret's name.
 const secretCheck = "await expect(page.getByTestId('code')).toHaveValue('nothing like it', { timeout: 1000 })" // fails on purpose, well within the line's time
 
-test("a try line on a kept screen uses dblclick, selectOption, setChecked and their checks, and a failed value check prints no secret's value", { timeout: 600_000 }, async (t) => {
+test("a try line on a kept screen uses dblclick, selectOption, setChecked, their checks and a read, and prints no secret's or password field's value", { timeout: 600_000 }, async (t) => {
   const { command, printed, close } = await keptScreen(t)
   if (drivenByPlaywright()) {
     for (const line of [
@@ -132,9 +133,23 @@ test("a try line on a kept screen uses dblclick, selectOption, setChecked and th
   const checked = await command('retest session try toHaveValue on the secret', ['session', 'try', secretCheck])
   assert.equal(checked.code, 1, `${checked.stdout}${checked.stderr}`)
   assert.match(checked.stdout, /has value "\{\{code\}\}"/, "the secret's value reads as its name")
+  // A read (C-069) answers with what the page shows, which the line prints; it never reads the field a secret was typed
+  // into, nor a password field (R1), on either driver.
+  if (drivenByPlaywright()) {
+    const read = await command('retest session try a read', ['session', 'try', "console.log('read:', await page.getByTestId('said').textContent())"])
+    assert.equal(read.code, 0, `${read.stdout}${read.stderr}`)
+    assert.match(read.stdout, /\n {2}read: Clicked twice\n/)
+  }
+  for (const testId of ['code', 'password']) {
+    const line = `console.log('read:', await page.getByTestId('${testId}').inputValue())`
+    const refused = await command(`retest session try inputValue on ${testId}`, ['session', 'try', line])
+    assert.equal(refused.code, 1, `the read of ${testId} is refused\n${refused.stdout}${refused.stderr}`)
+  }
   assert.equal((await command('retest session look', ['session', 'look'])).code, 0)
   await close()
-  assert.equal(printed.some((text) => textHolds(text, token)), false, "nothing any command printed holds the secret's value in any form")
+  for (const [value, what] of [[token, "the secret's value"], [password, "the password field's value"]] as const) {
+    assert.equal(printed.some((text) => textHolds(text, value)), false, `nothing any command printed holds ${what} in any form`)
+  }
 })
 
 // Found on 1 December 2026 on both drivers, and reported: a failed value check prints a password field's value, as a
