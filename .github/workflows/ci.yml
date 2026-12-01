@@ -265,7 +265,9 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.commit.outputs.macos) }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: ${{ matrix.lane == 'native' && 75 || 20 }}
+    # A web shard's set-up takes about six minutes; the longest file, diagnostics-engines, is planned alone at about 500
+    # seconds, so 25 minutes keeps every shard, set-up included, within two thirds of its limit.
+    timeout-minutes: ${{ matrix.lane == 'native' && 75 || 25 }}
     env:
       RETEST_TEST_BROWSER: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
     steps:

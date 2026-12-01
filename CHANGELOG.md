@@ -120,7 +120,7 @@ These go with the old drivers, the last step of this release's build.
 
 ### Continuous integration
 
-- A run of every suite on every platform plans 151 jobs. Counted the same way at the start of the old drivers' deletion it planned 126. The unit files take 26 shards, where they took 31. Integration takes 48 on Linux, 32 on macOS and 36 on Windows: the driver runs Firefox and WebKit on every system, and the recorded macOS times were corrected. No shard is planned past two thirds of its time limit; the longest is `diagnostics-engines` alone, about 500 seconds on macOS and 520 on Windows.
+- A run of every suite on every platform plans 151 jobs. Counted the same way at the start of the old drivers' deletion it planned 126. The unit files take 26 shards, where they took 31. Integration takes 48 on Linux, 32 on macOS and 36 on Windows: the driver runs Firefox and WebKit on every system, and the recorded macOS times were corrected. No shard is planned past two thirds of its time limit, set-up included; the longest is `diagnostics-engines` alone, about 500 seconds on macOS and 520 on Windows, and a macOS web shard's limit is now 25 minutes.
 - The hand-started Ubuntu sandbox job goes with the AppArmor commands it proved.
 
 ## 0.5.2
