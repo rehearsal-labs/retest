@@ -1028,11 +1028,13 @@ Each press is real input and goes through the guard on input, as a plain click d
 - On a touch screen, where a click is a tap, a double click, the right or middle button and a delay fail `unsupported` before anything is sent: a tap has none of them. `position` and `modifiers` go with the tap.
 - `check()` and `uncheck()` at a point of a hidden control, which Retest clicks through its label, fail `unsupported`: the point is the control's, and the label is clicked instead. Leave out `position`, or click the label at a point of its own.
 
-A value out of range fails `usage` at the call, naming the option and what it takes, and nothing is sent: a `clickCount` of 4, a `delay` above 10000, a point that is negative or not a number, a modifier written twice, or an option the action does not take. Three of Playwright's options are left out, each refused by name as `usage`, with a type error that says the same:
+A value out of range fails `usage` at the call, naming the option and what it takes, and nothing is sent: a `clickCount` of 4, a `delay` above 10000, a point that is negative or not a number, a modifier written twice, or an option the action does not take. Five of Playwright's options are left out, each refused by name as `usage`, with a type error that says the same:
 
 - `trial`: "click() takes no trial option: Retest runs an action only for real. Check that the element is ready with expect(), such as toBeVisible() or toBeEnabled()."
 - `noWaitAfter`: "click() takes no noWaitAfter option: a navigation the action starts is the action's own, and the next look waits for its document."
 - `signal`: "click() takes no signal option: an action ends when its time does, and the test's own time ends it."
+- `steps`: "click() takes no steps option: Retest moves the mouse to the element's point in one move."
+- `scroll`: "click() takes no scroll option: Retest scrolls the element into view when it is not, as a person would. To check that it is in view already, use expect(locator).toBeInViewport()."
 
 Each ends with "Raw Playwright access has trial: give the test { raw: true } and call page.raw()." with the option's own name.
 
