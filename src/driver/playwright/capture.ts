@@ -9,6 +9,7 @@ import type { EmptyStep, LocatorRecipe } from '../../protocol/locator.ts'
 import type { PageFacts } from '../../protocol/page-facts.ts'
 import type { ScreenshotTarget } from '../../protocol/screenshot.ts'
 import type { MeasuredPage, MeasuredTarget } from './capture-measure.ts'
+import type { CDPSession } from './library.ts'
 import type { PageSession } from './session.ts'
 import { pageFactsOf } from '../../browser/document-facts.ts'
 import { originAndPath } from '../../browser/page-url.ts'
@@ -19,6 +20,7 @@ import { layoutLimits } from '../../protocol/layout.ts'
 import { describeLocator, sameFramePath } from '../../protocol/locator.ts'
 import { defaultMaskColor } from '../../protocol/screenshot.ts'
 import { Call } from './call.ts'
+import { chromeSessionOf } from './chrome-capture.ts'
 import { measurePage } from './capture-measure.ts'
 import { pageFrameSource } from './capture-frames.ts'
 import { placedElement, within } from './pictures-frames.ts'
@@ -64,7 +66,8 @@ export async function screenshot(session: PageSession, timeoutMs: number): Promi
   const command = 'take a screenshot'
   const lost = session.lost()
   if (lost !== undefined) throw new BrowserError(connectionEnded(command, false, lost))
-  if (session.engine === 'chromium' && session.navigation.opening() !== undefined) return chromeCapture(session, call, timeoutMs)
+  const chrome = chromeSessionOf(session.page)
+  if (chrome !== undefined && session.navigation.opening() !== undefined) return chromeCapture(session, chrome, call, timeoutMs)
   for (;;) {
     try {
       return await session.page.screenshot({ type: 'png', ...asShown, timeout: call.deadline.commandTimeoutMs })
@@ -79,20 +82,14 @@ export async function screenshot(session: PageSession, timeoutMs: number): Promi
   }
 }
 
-// Lane G5, C-062: while a Chromium page opens another document, Playwright's screenshot first asks the page for its
-// layout, which the page being left does not answer until the next document is there: no answer in 4000 ms, measured on
-// Linux with Chrome 158, for as long as the server held the document. Chrome's own capture of its view answered in 14 ms
-// then, so the picture is that capture: the viewport as shown, at the device scale, as `asShown` takes it. Firefox and
-// WebKit answered Playwright's screenshot in 8 to 24 ms in the same state, so they keep it.
-async function chromeCapture(session: PageSession, call: Call, timeoutMs: number): Promise<Uint8Array> {
+// Lane G5, C-062: a Chromium page opening another document is pictured by Chrome's own capture of its view, through the
+// session the page was given as it appeared (chrome-capture.ts): the viewport as shown, at the device scale, as `asShown`
+// takes it. Firefox and WebKit answered Playwright's screenshot in 8 to 24 ms in the same state, so they keep it.
+async function chromeCapture(session: PageSession, held: Promise<CDPSession>, call: Call, timeoutMs: number): Promise<Uint8Array> {
   try {
-    const chrome = await call.within(session.context.newCDPSession(session.page))
-    try {
-      const { data } = await call.within(chrome.send('Page.captureScreenshot', { format: 'png' }))
-      return Buffer.from(data, 'base64')
-    } finally {
-      await chrome.detach().catch(() => undefined)
-    }
+    const chrome = await call.within(held)
+    const { data } = await call.within(chrome.send('Page.captureScreenshot', { format: 'png' }))
+    return Buffer.from(data, 'base64')
   } catch (error) {
     throw new BrowserError(failureFromPlaywright(error, { command: 'take a screenshot', timeoutMs, inputSent: false, lost: session.lost() }), { cause: error })
   }

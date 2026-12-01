@@ -11,6 +11,8 @@ import { lookEngineName, lookEngineSource } from './finders-engine.ts'
 export type { Browser, BrowserContext, BrowserContextOptions, BrowserServer, BrowserType, Dialog, Download, ElectronApplication, ElementHandle, FileChooser, Frame, Locator, Page, Request } from 'playwright'
 // Lane B4: what made-up responses and the console and network records are read from; lane B7: a goto's answer.
 export type { ConsoleMessage, JSHandle, Response, Route } from 'playwright'
+// Lane G5: the session to Chrome a Chromium page is pictured through while it opens another document (chrome-capture.ts).
+export type { CDPSession } from 'playwright'
 
 /** The `playwright` library as Retest loads it. */
 export type Playwright = typeof PlaywrightLibrary
