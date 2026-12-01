@@ -459,12 +459,25 @@ export async function reasonForTimeout(session: PageSession, command: BrowserCom
   if (failure.class !== 'timeout' || failure.details?.['inputSent'] !== false || session.lost() !== undefined || !isPointerCommand(command)) return failure
   const located = locate(session.page, command.locator)
   if (!located.ok) return failure
+  // An element in a frame the page hides is shown to its own document, so the look, which knows the frames on its way,
+  // reads that first, as the wait for a frame's element does (driver-playwright-finders-frames-firefox on Linux arm64).
+  if ((command.locator.frame ?? []).length > 0 && (await hiddenByItsFrames(session, located, command.locator))) return notReady(described, 'visible', null, budgetMs)
   const at = command.position
   const ask: ReadinessAsk = { enabled: command.kind !== 'hover', editable: false, hit: true, focus: false, ...(at === undefined ? {} : { at }) }
   const read = await readOrNothing(located.locator, { read: 'ready', ask }, readinessSchema, new Call({ timeoutMs: reasonReadMs }))
   if (read === undefined || read.ok) return failure
   if ((command.kind === 'check' || command.kind === 'uncheck') && read.check === 'visible') return failure
   return notReady(described, read.check, read.covering, budgetMs, at === undefined ? {} : { at })
+}
+
+// Whether a look, on a short time of its own, reads the element hidden: in a frame, by a frame on its way as well.
+async function hiddenByItsFrames(session: PageSession, located: Extract<Located, { ok: true }>, recipe: LocatorRecipe): Promise<boolean> {
+  try {
+    const read = await readLook(session, located, recipe, new Call({ timeoutMs: reasonReadMs }))
+    return read.ok && read.look.observation.count === 1 && read.look.observation.visible === false
+  } catch {
+    return false
+  }
 }
 
 // Playwright's WebKit touches the screen at the element's place on the page as if it were not zoomed, so on a page zoomed
