@@ -103,7 +103,19 @@ export function describeBrowserInstall(browser: InstalledBrowser, result: Browse
 function playwrightCli(): string {
   const require = createRequire(import.meta.url)
   const manifest = require.resolve('playwright/package.json')
-  const read: unknown = JSON.parse(readFileSync(manifest, 'utf8'))
+  return installerOf(manifest, JSON.parse(readFileSync(manifest, 'utf8')))
+}
+
+/**
+ * The command line of the playwright package whose package.json is `manifest`, read as `read`. Another release than the
+ * one Retest drives is refused by name, as an npm override can install one: its installer would put browsers where the
+ * driver does not look for them.
+ *
+ * @example installerOf('/app/node_modules/playwright/package.json', { version: '1.65.1', bin: { playwright: 'cli.js' } }) // '/app/node_modules/playwright/cli.js'
+ */
+export function installerOf(manifest: string, read: unknown): string {
+  const version = typeof read === 'object' && read !== null ? Reflect.get(read, 'version') : undefined
+  if (version !== playwrightVersion) throw new Error(`${manifest} is the playwright package at ${typeof version === 'string' ? `release ${version}` : 'no release it names'}, and Retest drives release ${playwrightVersion}, whose browsers another release's installer does not install`)
   const bin = typeof read === 'object' && read !== null ? Reflect.get(read, 'bin') : undefined
   const named = typeof bin === 'object' && bin !== null ? Reflect.get(bin, 'playwright') : undefined
   if (typeof named !== 'string') throw new Error(`${manifest} names no playwright command`)

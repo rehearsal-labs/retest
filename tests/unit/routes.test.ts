@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { readDragOptions } from '../../src/api/drag.ts'
 import { commandLocators, describeCommand } from '../../src/protocol/commands.ts'
 import { describeDragArguments, dragProblem } from '../../src/protocol/drag.ts'
-import { describeRoutePattern, describeRouteRequest, describeRouteSummary, routeMatches, samePattern, summarizeRouteAnswer } from '../../src/protocol/routes.ts'
+import { describeRoutePattern, describeRouteRequest, describeRouteSummary, samePattern, summarizeRouteAnswer } from '../../src/protocol/routes.ts'
 import { answersDocument } from '../../src/driver/playwright/network-routes.ts'
 import { describeRouteChange } from '../../src/reporters/routes.ts'
 import { Redactor } from '../../src/runner/redactor.ts'
@@ -18,7 +18,6 @@ test('a change to the routes is written as the test wrote the call, and a URL pa
   assert.equal(describeRouteRequest({ kind: 'add', pattern: '/api/tasks', answer: {}, scope: 'context' }), "context.route('/api/tasks')")
   assert.equal(describeRouteRequest({ kind: 'remove', pattern: { pattern: 'tasks$', flags: 'i' } }), 'page.unroute(/tasks$/i)')
   assert.equal(describeRouteRequest({ kind: 'removeAll', scope: 'context' }), 'context.unrouteAll()')
-  assert.equal(routeMatches({ urlPattern }, 'https://example.com/books/7'), true)
   assert.equal(samePattern({ urlPattern }, { urlPattern: { ...urlPattern } }), true)
   assert.equal(samePattern({ urlPattern }, { urlPattern: { ...urlPattern, pathname: '/books' } }), false)
   assert.equal(samePattern({ urlPattern }, '/books/:id'), false)

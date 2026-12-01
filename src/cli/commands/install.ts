@@ -1,4 +1,4 @@
-import type { BuildEngine, BuildPlatform } from '../install/builds.ts'
+import type { BuildEngine, BuildPlatform, CacheFolders } from '../install/builds.ts'
 import type { Command } from '../command.ts'
 import { buildEngines, buildPlatform, cacheFolders, cacheVariable, findPin, inspectBuilds, unpinnedMessage } from '../install/builds.ts'
 import { createStyle } from '../../reporters/style.ts'
@@ -60,8 +60,14 @@ export const installCommand: Command = {
     if (parsed.flag('with-deps') && (listing || !engines.some(isInstalledBrowser))) throw new UsageError('--with-deps goes with a browser to install.')
     // A browser is Playwright's, for any machine Playwright installs on; a pinned build is for the machines Retest pins.
     const platform = buildPlatform()
-    const folders = cacheFolders(dependencies.env)
-    if (folders === undefined) throw new CliError(`${cacheVariable()} is not set to an absolute folder, so Retest has no cache folder to install into or read.`)
+    // Retest's cache holds the builds it pins; Playwright's installer keeps the browsers in a folder of its own, so an
+    // install of browsers alone needs no cache of Retest's.
+    const found = cacheFolders(dependencies.env)
+    const cache = (): CacheFolders => {
+      if (found === undefined) throw new CliError(`${cacheVariable()} is not set to an absolute folder, so Retest has no cache folder to install into or read.`)
+      return found
+    }
+    if (listing || !engines.every(isInstalledBrowser)) cache()
     const style = createStyle(shouldUseColor(dependencies.stdout, dependencies.env), terminalMarks(dependencies.stdout, dependencies.env))
     // The installers and their listings load only when install runs, not with every other command.
     const [{ installBrowser }, { installArchive }, { installExecutor }, { systemUnpackTools }, { installMedia }, { inspectMedia }, { renderMediaInstall, renderMediaListing }, { installSupervisor }, { inspectSupervisor }, { renderSupervisorInstall, renderSupervisorListing }] = await Promise.all([
@@ -78,6 +84,7 @@ export const installCommand: Command = {
     ])
     if (listing) {
       const known = pinnedPlatform(platform)
+      const folders = cache()
       const inspections = await inspectBuilds(known, folders, { verify: parsed.flag('verify') })
       const media = await inspectMedia(dependencies.env, { verify: parsed.flag('verify') })
       const supervisor = await inspectSupervisor(dependencies.env, { verify: parsed.flag('verify') })
@@ -123,8 +130,8 @@ export const installCommand: Command = {
         if (!detail.has(line)) dependencies.stdout.write(`  ${style.dim(line)}\n`)
       }
       const result = pin.kind === 'archive'
-        ? await installArchive({ pin, folders, mirror: mirror === '' ? undefined : mirror, signal: dependencies.signal, tools: systemUnpackTools, platform: process.platform, version: dependencies.version, report })
-        : await installExecutor({ pin, folders, home, signal: dependencies.signal, report })
+        ? await installArchive({ pin, folders: cache(), mirror: mirror === '' ? undefined : mirror, signal: dependencies.signal, tools: systemUnpackTools, platform: process.platform, version: dependencies.version, report })
+        : await installExecutor({ pin, folders: cache(), home, signal: dependencies.signal, report })
       dependencies.stdout.write(describeResult(engine, result, style))
       if (!result.ok) failed = true
     }
@@ -154,5 +161,5 @@ function pinnedPlatform(platform: BuildPlatform | undefined): BuildPlatform {
 }
 
 function unpinnedMachine(): string {
-  return `Retest pins builds for macOS arm64, Linux x64 and Windows x64, and this machine is ${process.platform} ${process.arch}.`
+  return `Retest pins builds for macOS arm64 and Windows x64, and this machine is ${process.platform} ${process.arch}.`
 }

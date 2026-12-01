@@ -43,9 +43,10 @@ target it writes. `npx playwright@1.65.1 install` does the same.
 
 ### The variables for Retest's own browsers are gone
 
-`RETEST_CHROMIUM`, `RETEST_HEADLESS_SHELL`, `RETEST_WEBKIT_BUILD`, `RETEST_FIREFOX_ROUTE` and `RETEST_DOWNLOAD_MIRROR`
-no longer do anything, and neither does Retest's own browser cache. Firefox and WebKit are Playwright's own builds, not
-Mozilla's Firefox 158.0.1 or WebKit build 2359.
+`RETEST_CHROMIUM`, `RETEST_HEADLESS_SHELL`, `RETEST_WEBKIT_BUILD` and `RETEST_FIREFOX_ROUTE` no longer do anything, and
+neither does Retest's own browser cache. `RETEST_DOWNLOAD_MIRROR` now reaches only what `retest install` still fetches
+itself, Electron and the phone tools, since Playwright's installer fetches the browsers. Firefox and WebKit are
+Playwright's own builds, not Mozilla's Firefox 158.0.1 or WebKit build 2359.
 
 ```ts
 // Still works for a Chromium of your own:
@@ -53,7 +54,21 @@ chromium({ executablePath: '/opt/chromium/chrome' })
 ```
 
 **What to do:** remove those variables from your CI. To keep browsers in a folder of your own, set Playwright's
-`PLAYWRIGHT_BROWSERS_PATH` when you install them and when you run.
+`PLAYWRIGHT_BROWSERS_PATH` when you install them and when you run. To fetch browsers through a mirror, use Playwright's
+`PLAYWRIGHT_DOWNLOAD_HOST`.
+
+### A Firefox or WebKit program must be Playwright's
+
+Playwright starts only its own builds of Firefox and WebKit. A `firefox()` target whose `executablePath` names Mozilla's
+Firefox, or a `webkit()` target whose `executablePath` names a build's folder, ran on 0.5.2 and now fails at its setup:
+
+```
+/Applications/Firefox.app/Contents/MacOS/firefox is not Playwright's build of Firefox, the one Firefox Playwright starts.
+```
+
+**What to do:** leave `executablePath` out to run the build `npx retest install firefox` or `webkit` installs, or name the
+program inside Playwright's build: `firefox` beside its `playwright.cfg`, and for WebKit `pw_run.sh` on Linux,
+`Playwright.app/Contents/MacOS/Playwright` on macOS and `Playwright.exe` on Windows.
 
 ### A headless `chromium()` target runs Playwright's Chromium
 
@@ -102,7 +117,24 @@ artifacts/<attempt>/<app>/thumbnail-recording-1.png
 
 **What to do:** nothing for browsers. A program that opens these files by name reads `.png` thumbnails, and a player
 must play VP9. Phones and Mac apps keep Retest's own recorder, so `retest install media` and the `media` option of
-`runFiles` stay for them.
+`runFiles` stay for them, on macOS and Linux.
+
+### `retest install media` refuses on Windows
+
+No phone or Mac app runs on Windows, so Retest's recorder is not built for it, and `retest install media` refuses there,
+says why, and exits 2. A step such as `npx retest install chromium media` fails on Windows for that reason.
+
+**What to do:** leave `media` out of a Windows install step.
+
+### On Ubuntu, the AppArmor commands name Playwright's Chromium
+
+On Ubuntu 23.10 and later, outside a container, a Chromium whose sandbox AppArmor refuses still stops with Chrome's own
+words and two commands that write and load a profile for it. They now name the program Playwright started: for a headless
+`chromium()` target, its headless shell under `~/.cache/ms-playwright`. A profile written for Retest's own Chromium on
+0.5.2 does not cover it.
+
+**What to do:** run the two commands the failure prints, once on each machine and again after Retest moves to another
+release of Playwright, whose browsers live in folders of their own.
 
 ## What runs differently, with no change to a test
 

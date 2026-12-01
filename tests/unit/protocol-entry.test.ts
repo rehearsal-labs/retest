@@ -43,6 +43,15 @@ describe('package subpaths', () => {
     assert.equal('LaunchError' in runner, false)
   })
 
+  // A JavaScript host written for 0.5.2 may still pass its launcher third, which no type stops it from doing.
+  test('runFiles refuses a browser launcher passed as a third argument, before it starts anything', async () => {
+    const called: Promise<unknown> = Reflect.apply(runner.runFiles, undefined, [{ files: [], rootDir: '/nowhere', outputDir: '/nowhere/out' }, [], async () => ({})])
+    await assert.rejects(called, {
+      name: 'TypeError',
+      message: 'runFiles takes two arguments, the options and the reporters: Retest starts every browser through Playwright, and takes no browser launcher of your own since 0.6.0. Remove the third argument (docs/migrating-to-0.6.md).',
+    })
+  })
+
   // A host builds its config in memory, and every secret it has may be a function.
   test('the runner entry resolves the secrets of a config object', async () => {
     const validated = runner.validateConfig(

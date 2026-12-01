@@ -468,7 +468,7 @@ const stackReader = String.raw`<script>
   window.__keep = () => { window.__found.push(new Error().stack.filter(Boolean).map(String).join('\n')) }
 </script>`
 
-test('chromium: a page that reads the functions on its stack, from a focus listener or a prototype trap, holds no function of the guard and no name of its bridge', { skip: false}, async (t) => {
+test('chromium: a page that reads the functions on its stack, from a focus listener or a prototype trap, holds no function of the guard and no name of its bridge', async (t) => {
   const site = await serve(t, {
     // A focus listener: a secret fill focuses the field inside the guard's own arming.
     '/focus': `<!doctype html><meta charset="utf-8">${stackReader}<input id="a" data-testid="a"><script>document.getElementById('a').addEventListener('focus', () => window.__keep())</script>`,

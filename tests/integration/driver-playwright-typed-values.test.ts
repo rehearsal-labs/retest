@@ -176,7 +176,7 @@ const passwordActual = 'withheld: the value of a password field (R1)'
 const withheldNote = 'Retest writes [withheld] in place of the text of a field it typed a secret into (R1).'
 
 for (const engine of engines) {
-  test(`${engine.label}: what a page makes of a typed secret or a password reaches no record`, { skip: false}, async (t) => {
+  test(`${engine.label}: what a page makes of a typed secret or a password reaches no record`, async (t) => {
     const app = await openApp(t)
     const finished = await run(t, engine, app)
     assert.equal(finished.exit.code, 1, finished.stderr)

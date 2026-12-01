@@ -73,7 +73,7 @@ function engineRow(report: EngineReport): string {
   const browsers = report.browsers.map((browser) => `${browser.product} ${browser.version} (\`${browser.executablePath}\`)`).join('; ')
   const asDeclared = report.cases.filter((each) => each.differences.length === 0).length
   const runsAsDeclared = report.groups.filter((group) => group.problems.length === 0).length
-  const notes = report.notes === undefined ? '' : ` ${report.notes.join(' ')}`
+  const notes = report.notes === undefined ? '' : `. ${report.notes.join(' ')}`
   return `| ${name} | yes${cell(notes)} | ${cell(browsers)} | ${asDeclared} of ${report.cases.length} cases; ${runsAsDeclared} of ${report.groups.length} runs |`
 }
 
@@ -138,14 +138,15 @@ function cell(text: string): string {
   return text.replaceAll('\n', ' ').replaceAll('|', '\\|')
 }
 
-// The commit the run's source came from, and whether the tree held changes beyond it, which the run also ran.
+// The commit the run's source came from, and whether the tree held changes beyond it, which the run also ran. In
+// docker/linux/run.sh's image, which holds no git folder, the script names it in RETEST_SOURCE_COMMIT.
 function commit(): string {
   try {
     const git = (args: readonly string[]): string => execFileSync('git', args, { cwd: repositoryRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
     const head = git(['rev-parse', '--short', 'HEAD'])
     return git(['status', '--porcelain']) === '' ? head : `${head} with uncommitted changes`
   } catch {
-    return 'unknown'
+    return process.env['RETEST_SOURCE_COMMIT'] || 'unknown'
   }
 }
 

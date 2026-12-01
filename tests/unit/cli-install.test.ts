@@ -8,7 +8,7 @@ import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { after, afterEach, before, beforeEach, describe, test } from 'node:test'
 import { buildFolder, buildPlatform, cacheFolders, cacheVariable, findPin } from '../../src/cli/install/builds.ts'
-import { describeBrowserInstall } from '../../src/cli/install/browser-install.ts'
+import { describeBrowserInstall, installerOf } from '../../src/cli/install/browser-install.ts'
 import { describeResult } from '../../src/cli/install/report.ts'
 import { createStyle } from '../../src/reporters/style.ts'
 import { tempFolder } from '../support/temp-folder.ts'
@@ -240,5 +240,16 @@ describe('retest install', () => {
     const result = await install(['electron'], homeEnvironment(tempFolder('retest-install-home-')), controller.signal)
     assert.equal(result.code, 130)
     assert.equal(fetches, 0)
+  })
+})
+
+describe("Playwright's installer", () => {
+  test('is the command of the playwright package at the release Retest drives, and another release is refused by name', () => {
+    const manifest = '/app/node_modules/playwright/package.json'
+    assert.equal(installerOf(manifest, { version: '1.65.1', bin: { playwright: 'cli.js' } }), join('/app/node_modules/playwright', 'cli.js'))
+    assert.throws(() => installerOf(manifest, { version: '1.64.0', bin: { playwright: 'cli.js' } }), {
+      message: `${manifest} is the playwright package at release 1.64.0, and Retest drives release 1.65.1, whose browsers another release's installer does not install`,
+    })
+    assert.throws(() => installerOf(manifest, { bin: { playwright: 'cli.js' } }), /at no release it names/)
   })
 })

@@ -486,7 +486,11 @@ function retestIdentity(result: RunResult): { version: string; commit: string; c
   const commit = spawnSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: repositoryRoot, encoding: 'utf8' })
   // Untracked files count: a new source file the run loaded is as much a change as an edited one.
   const status = spawnSync('git', ['status', '--porcelain'], { cwd: repositoryRoot, encoding: 'utf8' })
-  return { version: result.retestVersion, commit: commit.status === 0 ? commit.stdout.trim() : 'unknown', changed: status.status === 0 && status.stdout.trim() !== '' }
+  if (commit.status === 0) return { version: result.retestVersion, commit: commit.stdout.trim(), changed: status.status === 0 && status.stdout.trim() !== '' }
+  // docker/linux/run.sh's image holds no git folder, so the script names the commit, and any changes beyond it.
+  const named = process.env['RETEST_SOURCE_COMMIT'] ?? ''
+  const changes = ' with uncommitted changes'
+  return { version: result.retestVersion, commit: named === '' ? 'unknown' : named.replace(changes, ''), changed: named.endsWith(changes) }
 }
 
 // ---- Reading what each runner wrote ----

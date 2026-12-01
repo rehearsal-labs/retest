@@ -10,6 +10,7 @@ import type { ContextEvents } from './page-events.ts'
 import type { UnaskedWindows } from './page-events-windows.ts'
 import type { RawState, SharedEndpoint } from './raw.ts'
 import type { LaunchFolder } from './runtime-folders.ts'
+import type { StartFailureExplanation } from './start-failure.ts'
 import type { OwnedProcessGroup } from '../../shared/process-ownership.ts'
 import type { NavigationState, PageSession } from './session.ts'
 import { appendFileSync } from 'node:fs'
@@ -18,7 +19,7 @@ import { dirname } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { BrowserError } from '../browser-error.ts'
 import { closeGraceMs, LaunchError, webRuntimeIdentity } from '../contract.ts'
-import { checkExecutable } from './executable.ts'
+import { checkEngineProgram, checkExecutable } from './executable.ts'
 import { Listeners } from './listeners.ts'
 import { originAndPath } from '../../shared/page-url.ts'
 import { Deadline } from '../../protocol/deadline.ts'
@@ -44,6 +45,7 @@ import { keepBrowserOutput } from './runtime-output.ts'
 import { watchGroup } from './runtime-watch.ts'
 import { readPageText, registerPageReading } from './runtime-page-text.ts'
 import { pageTitle } from './page-title.ts'
+import { commandLines, explainStartFailure, launchedProgram, readStartAttempt } from './start-failure.ts'
 import { gotoSchemeRefusal } from '../../protocol/left-out.ts'
 
 // Lane B7, browsers and state: launch, contexts, emulation, saved sign-in state, navigation and its reports, and lost
@@ -114,11 +116,12 @@ export async function startBrowser(options: PlaywrightLaunch, timeoutMs: number,
     throw new LaunchError(`${named} did not start on the Playwright driver: Retest could not make the folder of its log ${options.logFile}: ${errorMessage(error)}`, { cause: error })
   })
   const note = logNote(options.logFile, options.redact)
-  // A Chromium program the test names is checked before Playwright starts it, as Retest's own launcher checks it, so a
-  // path with no browser says so in Retest's words.
-  if (options.engine === 'chromium' && options.executablePath !== undefined) {
+  // A program the test names is checked before Playwright starts it, so a path with no browser, a folder, or a Firefox
+  // that is not Playwright's own build says so at once in Retest's words, where Playwright would wait out its time.
+  if (options.executablePath !== undefined) {
     try {
-      await checkExecutable(options.executablePath)
+      if (options.engine === 'chromium') await checkExecutable(options.executablePath)
+      else await checkEngineProgram(options.engine, options.executablePath)
     } catch (error) {
       note(errorMessage(error))
       throw error
@@ -162,10 +165,12 @@ export async function startBrowser(options: PlaywrightLaunch, timeoutMs: number,
     // A program that exits without Retest's close, which removes the folder, still leaves none of it.
     removeAtExit(folder)
   } catch (error) {
-    const message = launchFailure(named, error, timeoutMs, options)
+    const explained = options.engine === 'chromium' && !isTimeout(error) ? await explainLaunch(error, options.executablePath) : undefined
+    const message = launchFailure(named, error, timeoutMs, options, explained)
     note(message)
     await leaveFolder()
-    throw new LaunchError(message, { cause: error })
+    // The commands go last, each on a line of its own, so nothing after them breaks one when it is copied.
+    throw new LaunchError(`${message}${commandLines(explained)}`, { cause: error })
   }
   // The folder is Playwright's only because it reads the temporary folder through `os.tmpdir()` as it launches: a
   // Playwright that stops doing so leaves this folder empty and its profile where nothing sweeps it, and the log says so.
@@ -351,8 +356,8 @@ export class PlaywrightBrowser implements WebRuntime {
    * profile, then every process left in the group. Firefox is ended at once instead of asked to quit: as it quits it
    * writes its session, the addresses of the pages it was closing among it on Linux and Windows, into its profile
    * (R1, runtime-firefox.ts), and a test browser has nothing to save. Waits up to `closeGraceMs` for the group to go,
-   * however small the budget is, and on Windows the rest of the budget, at least `jobEndWaitMs`, for the processes the
-   * browser started, before its folder is removed. A second call waits for the first.
+   * however small the budget is, and on Windows what is left of both for the processes the browser started, before its
+   * folder is removed. A second call waits for the first.
    */
   close(timeoutMs: number): Promise<void> {
     this.#closing ??= this.#close(timeoutMs)
@@ -362,6 +367,8 @@ export class PlaywrightBrowser implements WebRuntime {
   async #close(timeoutMs: number): Promise<void> {
     this.#closeRequested = true
     const budget = new Deadline(timeoutMs)
+    // What a close may take in all: its budget and the grace it waits beyond it for the group, which every caller allows.
+    const whole = new Deadline(timeoutMs + closeGraceMs)
     // Lane D9: Retest's own connection to a shared browser ends first, and the folder its socket lay in goes.
     if (this.#raw !== undefined) await settledWithin(this.#raw.share.close(), budget.remainingMs)
     const graceful = this.#engine !== 'firefox'
@@ -371,7 +378,7 @@ export class PlaywrightBrowser implements WebRuntime {
     endGroup(this.pid)
     const ended = await groupEnded(this.pid, closeGraceMs)
     // The browser's profile and artifacts folders go once nothing of it can write there (D118).
-    if (ended && (await this.#jobEmptied(Math.max(budget.remainingMs, jobEndWaitMs)))) for (const problem of await removeLaunchFolder(this.#folder)) this.#note(problem)
+    if (ended && (await this.#jobEmptied(whole.remainingMs))) for (const problem of await removeLaunchFolder(this.#folder)) this.#note(problem)
     this.#lost('Retest closed the browser')
     this.#note(ended ? 'Retest closed the browser.' : `Retest closed the browser, and its process group ${this.pid} was still there ${closeGraceMs} ms later.`)
     if (!ended) throw new BrowserError({ class: 'cleanup_failed', message: `The browser's process group ${this.pid} was still there ${closeGraceMs} ms after Retest ended it.` })
@@ -489,8 +496,9 @@ const processExit = /<process did exit: exitCode=(-?\d+|null), signal=(\w+|null)
 // Lane D5: a browser that is not installed says how to install it, with retest install, which runs the installer of
 // the Playwright release the driver runs, since each release starts the builds of its own. A program named by its path
 // that ended before it answered as a browser is named.
-function launchFailure(named: string, error: unknown, timeoutMs: number, launch: { readonly channel?: string | undefined; readonly executablePath?: string | undefined }): string {
+function launchFailure(named: string, error: unknown, timeoutMs: number, launch: { readonly channel?: string | undefined; readonly executablePath?: string | undefined }, explained?: StartFailureExplanation): string {
   if (isTimeout(error)) return `${named} did not start on the Playwright driver within ${timeoutMs} ms.`
+  if (explained !== undefined) return `${named} did not start on the Playwright driver: ${explained.text}`
   const exited = launch.executablePath === undefined ? null : processExit.exec(error instanceof Error ? error.message : String(error))
   if (exited !== null) {
     const how = exited[1] === 'null' ? `on the signal ${exited[2] ?? 'it was sent'}` : `with code ${exited[1] ?? 'none'}`
@@ -501,6 +509,14 @@ function launchFailure(named: string, error: unknown, timeoutMs: number, launch:
   const said = missing ? playwrightErrorText(error).replace(/\s*Failed to launch browser\.?$/, '') : playwrightErrorText(error)
   const install = missing ? ` ${installAdvice(named, launch.channel)}` : ''
   return `${named} did not start on the Playwright driver: ${said}${said.endsWith('.') ? '' : '.'}${install}`
+}
+
+// Chrome's own words for why it stopped, which Playwright's launch error carries among the browser's output, and the
+// program it started, so the advice names the file an AppArmor profile must name (start-failure.ts).
+async function explainLaunch(error: unknown, executablePath: string | undefined): Promise<StartFailureExplanation | undefined> {
+  const text = error instanceof Error ? error.message : String(error)
+  const program = executablePath ?? launchedProgram(text)
+  return program === undefined ? undefined : explainStartFailure(text, await readStartAttempt(program))
 }
 
 /**
@@ -564,10 +580,6 @@ export async function groupEnded(pid: number, waitMs: number): Promise<boolean> 
   }
   return true
 }
-
-// The least a close waits on Windows for the processes a browser started to end, once its own process has: on a loaded
-// Windows runner one second was not enough for Chrome's or Firefox's.
-const jobEndWaitMs = 5000
 
 // How a promise ended within `waitMs`: done, failed, or still going. A failure after that is dropped.
 async function settledWithin(work: Promise<unknown>, waitMs: number): Promise<'done' | 'failed' | 'timed_out'> {

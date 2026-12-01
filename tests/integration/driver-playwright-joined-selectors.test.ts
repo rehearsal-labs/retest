@@ -49,7 +49,7 @@ after(async () => {
   await browser?.close()
 })
 
-test("the stand-in joins each recipe's selector as Playwright's own client joins it", { skip: false}, () => {
+test("the stand-in joins each recipe's selector as Playwright's own client joins it", () => {
   assert.ok(page !== undefined)
   const standIn = new JoinedPage()
   for (const recipe of recipes) {

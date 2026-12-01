@@ -196,7 +196,7 @@ Retest is added at the caret of the version that runs `init`, such as `^0.5.2`; 
 
 When it adds a package, `init` then runs the project's install with its package manager, which prints its own output: `npm install`, `pnpm install`, `yarn install` or `bun install`. The package manager is the one `packageManager` in `package.json` names, else the one whose lock file is in the folder, else the one that started `init`, such as `pnpm dlx`, else npm. If the install fails, `init` exits with code 2 and says which command to run yourself; the files it wrote stay. `--install` runs the install even when no package was added.
 
-It asks questions only at a terminal where no coding agent is detected. Each question has a flag: `--app name=url`, `--start "command"`, `--browser chromium|chrome|edge|firefox|webkit`, and `--install` or `--no-install` for the install, which is asked last and is yes unless you say no. `--yes` takes the default for every question without a flag, so it installs. Where `init` asks nothing and `--yes` is not given, a question without a flag gets no answer: the install does not run, and the next steps start with its command. The default browser is the first one installed where Retest looks: Chrome, then Edge, then Chromium from `RETEST_CHROMIUM`. Firefox and WebKit run; choosing one adds a note with the command that installs it.
+It asks questions only at a terminal where no coding agent is detected. Each question has a flag: `--app name=url`, `--start "command"`, `--browser chromium|chrome|edge|firefox|webkit`, and `--install` or `--no-install` for the install, which is asked last and is yes unless you say no. `--yes` takes the default for every question without a flag, so it installs. Where `init` asks nothing and `--yes` is not given, a question without a flag gets no answer: the install does not run, and the next steps start with its command. The default browser is Google Chrome. Firefox and WebKit run; choosing one adds a note with the command that installs it.
 
 A project that does not say `"type": "module"` in `package.json` gets a note: add it, or Node guesses each test file's module format and warns that it did.
 
@@ -2152,7 +2152,7 @@ Run the example from its folder in another:
 cd examples/tasks
 export TASK_APP_URL=http://127.0.0.1:53124
 export TASK_APP_PASSWORD='correct horse battery staple'
-export RETEST_CHROMIUM=/path/to/chromium   # the second desktop browser
+node --conditions=retest-source ../../src/cli/main.ts install chromium   # Playwright's Chromium, the second desktop browser
 node --conditions=retest-source ../../src/cli/main.ts run
 node ../../node_modules/typescript/bin/tsc -p tsconfig.json
 ```
@@ -2948,11 +2948,12 @@ To run it against the fixtures, from a project that installed the packed tarball
 ```sh
 node fixtures/task-app/cli.ts --require-header x-retest-proxy --outbox /tmp/outbox.txt   # prints $APP
 node fixtures/proxy/cli.ts                                                                  # prints $PROXY
-export RETEST_CHROMIUM=/path/to/chrome-for-testing HOST_PASSWORD='correct horse battery staple' HOST_TOKEN=host-only
+npx retest install chromium                                                                 # Playwright's Chromium, which host.ts runs
+export HOST_PASSWORD='correct horse battery staple' HOST_TOKEN=host-only
 node host.ts "$APP" "$PROXY" /tmp/outbox.txt /tmp/host-run
 ```
 
-The first two commands run from this repository. The app refuses every request without the header the proxy adds, so a page that loads came through the proxy. `host.ts` prints the folder it wrote the test into, as `root <folder>`, and leaves it there, since `inspect` shows the test's code from it. Against `--mode wrong-page`, where a save leaves the page on `/drafts`, the same run fails with `host_check_failed` and exit 1.
+The first two commands run from this repository, and the rest from the project. The app refuses every request without the header the proxy adds, so a page that loads came through the proxy. `host.ts` prints the folder it wrote the test into, as `root <folder>`, and leaves it there, since `inspect` shows the test's code from it. Against `--mode wrong-page`, where a save leaves the page on `/drafts`, the same run fails with `host_check_failed` and exit 1.
 
 ## Exit codes
 

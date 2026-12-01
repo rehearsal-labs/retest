@@ -272,7 +272,7 @@ function testIdOf(finished: FinishedRun, name: string): string {
 }
 
 for (const engine of engines) {
-  test(`${engine.label}: navigation and page reads on the Playwright driver`, { skip: false}, async (t) => {
+  test(`${engine.label}: navigation and page reads on the Playwright driver`, async (t) => {
     const app = await openApp(t)
     const finished = await run(t, engine, app, playwrightTests(app))
     assert.equal(finished.exit.code, 1, finished.stderr)

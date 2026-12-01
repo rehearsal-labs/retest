@@ -8,7 +8,8 @@ The founder publishes the first version, 0.1.0, by hand. Every later version goe
 
 1. Choose a commit on `main`. Write down its full 40-character SHA.
 2. Choose a version above every version on npm, written `X.Y.Z`. Retest publishes no prereleases.
-3. Open Actions, choose Promote, run it from `main`, and enter the commit and the version.
+3. When the commit changes the door for coding agents, run its hand test, `examples/door-sample/HAND-TEST.md`, in Claude Code and in Codex.
+4. Open Actions, choose Promote, run it from `main`, and enter the commit and the version.
 
 From a terminal:
 
