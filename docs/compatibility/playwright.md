@@ -79,10 +79,6 @@ Any count here describes this corpus only.
 | F7.3-text | the Business plan shows a seats choice that the other plans hide, naming each option by its text | passes | passed | passed | yes |  | yes |
 | F9.3-text | a genre filter narrows a search, naming the genre by its text | passes | passed | passed | yes |  | yes |
 
-On Retest's own drivers, which go in this release, F8.1 is a declared gap. These drivers refuse getByRole('row', { name }) by name: Chrome's accessibility tree gives a table row no name from its cells, where Playwright names it from them.
-
-On Retest's own drivers, which go in this release, F4.1-text, F5.1-text, F7.1-text, F7.3-text and F9.3-text are declared gaps. These drivers refuse selectOption with a bare string by name: they choose an option by its label or its value, never by either.
-
 ## Not in the corpus
 
 | Case | Test | Why |
