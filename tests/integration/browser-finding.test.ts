@@ -358,8 +358,8 @@ test("getByTestId reads the config's attribute and takes a RegExp, and getByText
   assert.deepEqual(clicks.map((event) => event.locator), [{ by: 'testId', value: 'save' }])
 })
 
-// Each case's result: passed on the Playwright driver, refused by name where the case says, and on Retest's own drivers
-// refused with the one error naming the member the case needs.
+// Each case's result: passed on the Playwright driver, or failed where the case says it must, refused by name where the
+// case says, and on Retest's own drivers refused with the one error naming the member the case needs.
 async function checkCases(t: TestContext, results: readonly TestResult[], chosen: readonly Case[]): Promise<void> {
   for (const each of chosen) {
     const result = results.find((found) => found.name === each.name)
@@ -372,6 +372,8 @@ async function checkCases(t: TestContext, results: readonly TestResult[], chosen
       engineCase.assertOutcome(sub, observed, expected)
       if (each.refused !== undefined) assert.match(result.failure?.message ?? '', each.refused)
       else if (refused) assert.match(result.failure?.message ?? '', new RegExp(`^Not supported: locatorForms\\nRetest's own \\S+ driver cannot find with ${escaped(each.member ?? '')}\\.\\nRun this test on the Playwright driver: set RETEST_DRIVER=playwright\\.$`))
+      // A check that must fail fails because it found the one item it says is not there.
+      else if (each.fails === true) assert.match(result.failure?.message ?? '', /\) matched 1 element, expected 0\. Looked \d+ times? in \d+ ms\.$/)
       else assert.equal(result.failure, undefined, result.failure?.message)
     })
   }
