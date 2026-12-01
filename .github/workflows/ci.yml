@@ -274,10 +274,6 @@ jobs:
           ref: ${{ needs.commit.outputs.commit }}
           persist-credentials: false
       - uses: ./.github/actions/setup-macos-integration
-      # Chromium runs at RETEST_TEST_BROWSER; Firefox and WebKit are Playwright's own builds.
-      - name: Install Playwright's Firefox and WebKit
-        shell: bash
-        run: npx playwright install firefox webkit
       # A re-run of this job runs only the files none of its earlier attempts passed; their kept results say which did.
       - name: Read which files earlier attempts of this job passed
         if: ${{ github.run_attempt != '1' }}
@@ -331,10 +327,6 @@ jobs:
           ref: ${{ needs.commit.outputs.commit }}
           persist-credentials: false
       - uses: ./.github/actions/setup-windows-integration
-      # Chromium runs at RETEST_TEST_BROWSER; Firefox and WebKit are Playwright's own builds.
-      - name: Install Playwright's Firefox and WebKit
-        shell: bash
-        run: npx playwright install firefox webkit
       # A re-run of this job runs only the files none of its earlier attempts passed; their kept results say which did.
       - name: Read which files earlier attempts of this job passed
         if: ${{ github.run_attempt != '1' }}

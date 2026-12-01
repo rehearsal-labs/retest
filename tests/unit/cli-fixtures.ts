@@ -35,7 +35,6 @@ export type FakeOptions = {
   /** The config every load returns. */
   config?: LoadedConfig
   loadConfig?: CliDependencies['loadConfig']
-  resolveExecutable?: CliDependencies['resolveExecutable']
   launchBrowser?: CliDependencies['launchBrowser']
   probeReady?: CliDependencies['probeReady']
   startAppServer?: CliDependencies['startAppServer']
@@ -70,7 +69,6 @@ export function fakeCli(options: FakeOptions): FakeCli {
       if (config === undefined) throw new Error('This test does not expect a config.')
       return { ok: true, config }
     },
-    resolveExecutable: options.resolveExecutable ?? unexpected('an executable lookup'),
     launchBrowser: options.launchBrowser ?? unexpected('a browser launch'),
     probeReady: options.probeReady ?? unexpected('a probe'),
     startAppServer: options.startAppServer ?? unexpected('an app server'),

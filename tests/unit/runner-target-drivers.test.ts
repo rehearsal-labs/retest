@@ -12,7 +12,7 @@ import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { BrowserPool } from '../../src/runner/browser-pool.ts'
 import { targetDriver } from '../../src/runner/target-drivers.ts'
 import { fakeLauncher } from '../support/fake-browser.ts'
-import { fakeExecutable, runProject, tempProject } from '../support/project.ts'
+import { runProject, tempProject } from '../support/project.ts'
 import { unixOnly, windowsOnly } from '../support/platform-skip.ts'
 import { eventsOfType, quickTimeouts } from '../support/run-harness.ts'
 import { tempFolder } from '../support/temp-folder.ts'
@@ -78,8 +78,7 @@ describe('the driver a target needs', () => {
     const launched = fakeLauncher()
     const pool = new BrowserPool({
       launch: launched.launch,
-      findExecutable: fakeExecutable,
-      logFile: (appName, target) => `/logs/${appName}-${target}.log`,
+        logFile: (appName, target) => `/logs/${appName}-${target}.log`,
       headless: true,
       named: true,
       timeouts: quickTimeouts,
@@ -512,7 +511,6 @@ describe('doctor', () => {
     const checks = await runChecks(config(), {
       ...(tools === undefined ? {} : { tools }),
       dependencies: {
-        resolveExecutable: (target) => ({ ok: true, path: target.browser === 'chromium' ? (target.executablePath ?? '/fake/chromium') : `/fake/${target.browser}` }),
         launchBrowser: (options, timeoutMs) => launched.launch({ ...options, executablePath: options.executablePath ?? `/fake/${options.engine}` }, timeoutMs),
         probeReady: async () => true,
         startAppServer: () => Promise.reject(new Error('no server is started')),
@@ -528,16 +526,13 @@ describe('doctor', () => {
   test('reads an iOS simulator and a macOS target from an empty executor cache under HOME, with the command that builds each, and launches the Chromium and WebKit targets alone', { skip: buildPlatform() === 'mac-arm64' ? false : `unverified here: the executors are pinned for macOS arm64, and this machine is ${process.platform} ${process.arch}` }, async (t) => {
     const home = tempFolder('retest-doctor-home-')
     const { rows, launches } = await doctor({ HOME: home }, (await fakeTools(t)).tools)
-    const webkitBuild = rows.find(([group, subject]) => group === 'builds' && subject === 'webkit')
-    assert.deepEqual(rows.filter((row) => row !== webkitBuild), [
+    assert.deepEqual(rows, [
       ['web', 'chromium()', true, '', ''],
       ['web', "{ browser: 'webkit' }", true, '', ''],
       ['iphone', "{ platform: 'ios-simulator', device: 'iPhone 17', runtime: '26.0' }", false, "WebDriverAgent 16.13.6 is not built in Retest's cache", 'Run npx retest install webdriveragent to build it from its pinned commit; otherwise the first run builds it.'],
       ['mac', "{ platform: 'macos' }", false, "WebDriverAgentMac (appium-mac2-driver) 4.3.6 is not built in Retest's cache", 'Run npx retest install mac2 to build it from its pinned commit; otherwise the first run builds it.'],
       ['macos', 'Screen Recording', true, '', ''],
     ])
-    assert.equal(webkitBuild?.[3], 'WebKit (Playwright build) 26.6 (build 2359) is not installed, and the target names no build')
-    assert.equal(webkitBuild?.[4], 'Run npx retest install webkit, then give the target its executablePath or set RETEST_WEBKIT_BUILD.')
     assert.equal(launches, 2, 'the Chromium and WebKit targets launched, and no native one')
     assert.deepEqual(readdirSync(home), [], 'doctor built, installed and wrote nothing under HOME')
   })

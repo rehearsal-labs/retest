@@ -9,7 +9,7 @@ import { runFiles } from '../../src/runner/run.ts'
 import { runLine } from '../../src/runner/run-line.ts'
 import { resolveSecrets } from '../../src/runner/secrets.ts'
 import { fakeLauncher } from '../support/fake-browser.ts'
-import { fakeExecutable, tempProject } from '../support/project.ts'
+import { tempProject } from '../support/project.ts'
 import { newRunFolder, quickTimeouts } from '../support/run-harness.ts'
 
 // One line of test code run on a page a run kept open, and on a page the caller owns, on the fake browser. Real Chrome
@@ -60,7 +60,6 @@ async function heldPage(extra: Partial<RunOptions> & { fake?: FakeOptions } = {}
     },
     [],
     launch,
-    fakeExecutable,
   )
   assert.ok(run.held !== undefined, run.notHeld)
   const [browser] = browsers

@@ -6,7 +6,6 @@ import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { test } from 'node:test'
 import { TASK_APP_PASSWORD } from '../../fixtures/task-app/sign-in.ts'
-import { headlessShellPath } from '../support/test-browser.ts'
 import { openApp } from './browser-harness.ts'
 import { budgets, configSource, eventsOf, finishRun, repositoryRoot, resultOf, runCli, runProject, showEndingAfterFinishing, startRun, testNamed, writeProject } from './cli-harness.ts'
 

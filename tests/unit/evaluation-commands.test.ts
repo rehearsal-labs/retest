@@ -70,7 +70,6 @@ process.exit(1)
       cwd: root,
       config,
       env: { [variable]: key },
-      resolveExecutable: () => ({ ok: true, path: '/fake/chromium' }),
       launchBrowser: async (launch) => {
         launches.push(launch)
         return fakeBrowser(launch.executablePath)

@@ -30,7 +30,7 @@ import { resolveSecrets } from '../../src/runner/secrets.ts'
 import { SessionBudget } from '../../src/runner/sessions.ts'
 import { RunStore } from '../../src/store/run-store.ts'
 import { FakeBrowser, fakeLauncher } from '../support/fake-browser.ts'
-import { fakeExecutable, tempProject } from '../support/project.ts'
+import { tempProject } from '../support/project.ts'
 import { newRunFolder, quickTimeouts, readEvents } from '../support/run-harness.ts'
 import { unixOnly } from '../support/platform-skip.ts'
 import { tempFolder } from '../support/temp-folder.ts'
@@ -833,7 +833,7 @@ async function runWith(root: string, files: readonly string[], options: RunWith 
   }
   const launchElectron = electron === undefined ? {} : { launchElectron: electron.launch }
   try {
-    const result = await new RunSession({ options: runOptions, reporters: reporters ?? [], launch, findExecutable: fakeExecutable, store, ...launchElectron }).run()
+    const result = await new RunSession({ options: runOptions, reporters: reporters ?? [], launch, store, ...launchElectron }).run()
     return { result, events: readEvents(folder).events, browsers }
   } finally {
     store.close()

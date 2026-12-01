@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { constants } from 'node:fs'
 import { appendFile, copyFile, mkdir, rm } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join } from 'node:path'
-import { buildFolder, buildPlatform, cacheFolders, describePin, installedExecutablePath, treeFolder } from '../../src/browser/builds.ts'
+import { buildFolder, buildPlatform, cacheFolders, describePin, installedExecutablePath } from '../../src/browser/builds.ts'
 import { downloadFile } from '../../src/cli/install/download.ts'
 import { archivePath } from '../../src/cli/install/install-archive.ts'
 import { mediaTarget } from '../../src/cli/install/media-pins.ts'
@@ -22,9 +22,6 @@ async function prepare(folder: string, environmentFile: string, cache: string | 
   if (buildPlatform() !== 'mac-arm64') throw new Error('This setup requires macOS arm64.')
   const version = execFileSync('/usr/bin/sw_vers', ['-productVersion'], { encoding: 'utf8', timeout: 5000 }).trim()
   const parts = /^(\d+)\.(\d+)(?:\.\d+)?$/.exec(version)
-  if (parts === null || Number(parts[1]) < 26 || (Number(parts[1]) === 26 && Number(parts[2]) < 5)) {
-    throw new Error(`WebKit build 2359 needs macOS 26.5 or later, and this runner is ${version}.`)
-  }
   process.stdout.write(`Preparing pinned integration prerequisites on macOS ${version} ${process.arch}\n`)
   const folders = cacheFolders(process.env)
   const target = mediaTarget()
@@ -38,20 +35,12 @@ async function prepare(folder: string, environmentFile: string, cache: string | 
   await mkdir(folder)
   const environment: Record<string, string> = {
     RETEST_TEST_BROWSER_ARCHIVES: folder,
-    RETEST_FIREFOX_ROUTE: 'spawn',
     RETEST_TEST_MEDIA_BINARY: join(media, 'retest-media'),
     RETEST_MEDIA_BINARY: join(media, 'retest-media'),
     RETEST_TEST_FFMPEG: ffmpeg,
     RETEST_FFMPEG: ffmpeg,
     RETEST_TEST_FFPROBE: ffprobe,
   }
-  const executableVariables = {
-    chromium: 'RETEST_TEST_SECOND_BROWSER',
-    'headless-shell': 'RETEST_TEST_HEADLESS_SHELL',
-    firefox: 'RETEST_TEST_FIREFOX',
-    webkit: 'RETEST_TEST_WEBKIT',
-    electron: 'RETEST_TEST_ELECTRON',
-  } as const
   for (const engine of macosArchiveEngines) {
     const pin = macosArchivePin(engine)
     const size = pin.archive.size
@@ -92,12 +81,8 @@ async function prepare(folder: string, environmentFile: string, cache: string | 
     const cachedArchive = archivePath(folders, pin)
     await mkdir(dirname(cachedArchive), { recursive: true })
     await copyFile(fixture, cachedArchive, constants.COPYFILE_EXCL)
-    const build = buildFolder(folders, pin)
-    const executable = engine === 'webkit' ? join(build, treeFolder) : installedExecutablePath(build, pin)
-    environment[executableVariables[engine]] = executable
-    // The shell's comparison with Chrome needs Chrome for Testing of the shell's release, which the test browser is not.
-    if (engine === 'chromium') environment['RETEST_TEST_CHROME_FOR_TESTING'] = executable
-    if (engine === 'electron') environment['RETEST_TEST_ELECTRON_ARCHIVE'] = fixture
+    environment['RETEST_TEST_ELECTRON'] = installedExecutablePath(buildFolder(folders, pin), pin)
+    environment['RETEST_TEST_ELECTRON_ARCHIVE'] = fixture
   }
   const lines = Object.entries(environment).map(([name, value]) => {
     if (/[\r\n]/.test(value)) throw new Error(`The CI path for ${name} contains a line break.`)

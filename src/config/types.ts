@@ -128,16 +128,13 @@ export type ChromiumTarget = ChromiumOptions & { readonly browser: 'chromium' }
 export type ChromeTarget = BrandedOptions & { readonly browser: 'chrome' }
 export type EdgeTarget = BrandedOptions & { readonly browser: 'edge' }
 /**
- * Firefox, driven over WebDriver BiDi on macOS on Apple silicon. Without `executablePath` a run uses the pinned build in
- * Retest's cache, when one is there, or Firefox where macOS installs it. A Firefox target takes a viewport; a proxy, or
- * a device or emulation beyond a viewport at a pixel ratio of 1, fails the test's setup by name.
+ * Firefox: Playwright's own build, which `retest install firefox` installs, or the build at `executablePath`. Playwright
+ * lays no page out as a phone does on Firefox, so a screen with `isMobile` fails the test's setup by name.
  */
 export type FirefoxTarget = EngineOptions & { readonly browser: 'firefox' }
 /**
- * Playwright's WebKit build, driven over its inspector pipe on macOS. `executablePath` names the unpacked build's folder
- * or the executable inside it, and falls back to the RETEST_WEBKIT_BUILD environment variable; Retest looks nowhere
- * else. A WebKit target takes a viewport, or a screen with a pixel ratio and a user agent; a mobile layout, a touch screen
- * or a proxy fails the test's setup by name.
+ * WebKit: Playwright's own build, which `retest install webkit` installs, or the build at `executablePath`, on macOS,
+ * Linux and Windows. A proxy fails the test's setup by name on macOS, where WebKit puts it in place too late.
  */
 export type WebKitTarget = EngineOptions & { readonly browser: 'webkit' }
 export type WebTargetConfig = ChromiumTarget | ChromeTarget | EdgeTarget | FirefoxTarget | WebKitTarget

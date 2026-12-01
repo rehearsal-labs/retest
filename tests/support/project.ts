@@ -1,7 +1,6 @@
-import type { LoadedChromiumTarget, LoadedConfig } from '../../src/config/loaded.ts'
+import type { LoadedConfig } from '../../src/config/loaded.ts'
 import type { Timeouts } from '../../src/protocol/timeouts.ts'
 import type { Reporter } from '../../src/reporters/reporter.ts'
-import type { FindExecutable } from '../../src/runner/browser-pool.ts'
 import type { ChildOutput, ResolvedSecret, RunOptions, Selection } from '../../src/runner/contract.ts'
 import type { FakeOptions } from './fake-browser.ts'
 import type { RunRecord } from './run-harness.ts'
@@ -45,7 +44,6 @@ export type ProjectRunOptions = {
   timeouts?: Partial<Timeouts>
   reporters?: Reporter[]
   signal?: AbortSignal
-  findExecutable?: FindExecutable
 } & Pick<RunOptions, 'hostChecks' | 'hostEvaluations' | 'testEnvironment' | 'workers' | 'browsers' | 'forbidOnly'>
 
 export type ProjectRecord = RunRecord & { root: string; config: LoadedConfig }
@@ -77,14 +75,8 @@ export async function runProject(root: string, options: ProjectRunOptions): Prom
     },
     options.reporters ?? [],
     launch,
-    options.findExecutable ?? fakeExecutable,
   )
   const { events, lines } = readEvents(folder)
   return { result, events, lines, folder, browsers, output, written: readResult(folder), root, config: loaded.config }
 }
 
-/** Resolves a target the way the real finder would name it, without looking at the machine. */
-export const fakeExecutable: FindExecutable = async (target: LoadedChromiumTarget) => {
-  if (target.browser === 'chromium') return { ok: true, path: target.executablePath ?? '/fake/chromium' }
-  return { ok: true, path: `/fake/${target.browser}-${target.channel}` }
-}

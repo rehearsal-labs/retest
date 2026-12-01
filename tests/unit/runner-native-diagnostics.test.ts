@@ -25,7 +25,7 @@ import { resolveSecrets } from '../../src/runner/secrets.ts'
 import { rebuildRecordedResult } from '../../src/store/rebuild-result.ts'
 import { RunStore } from '../../src/store/run-store.ts'
 import { fakeLauncher } from '../support/fake-browser.ts'
-import { fakeExecutable, tempProject } from '../support/project.ts'
+import { tempProject } from '../support/project.ts'
 import { newRunFolder, quickTimeouts, readEvents } from '../support/run-harness.ts'
 import { tempFolder } from '../support/temp-folder.ts'
 import { FakeApp } from './native-interaction-fake.ts'
@@ -308,7 +308,7 @@ test('reads the desk', { apps: ['desk'] }, async ({ desk }) => {
     const store = RunStore.create(folder)
     const options = { files: ['tests/app.retest.ts'], rootDir: root, apps: { kind: 'config' as const, config: loaded.config, secrets: secrets.secrets }, timeouts: { ...quickTimeouts, setup: 5000, action: 3000, assertion: 3000, cleanup: 5000, test: 15_000 }, outputDir: folder, headless: true, workers: 1, signal: new AbortController().signal }
     try {
-      const result = await new RunSession({ options, reporters: [], launch: fakeLauncher().launch, findExecutable: fakeExecutable, store, native: { start, launchWithLogs } }).run()
+      const result = await new RunSession({ options, reporters: [], launch: fakeLauncher().launch, store, native: { start, launchWithLogs } }).run()
       assert.equal(result.exitCode, 0, JSON.stringify(result.files))
     } finally {
       store.close()

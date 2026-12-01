@@ -426,7 +426,7 @@ export class BrowserPool {
     const headless = this.#options.headless && driver.target.headless
     // Lane D5: Chrome and Edge start from Playwright's channels, where each installs (C-168).
     const channel = playwrightChannel(driver.target)
-    const executablePath = channel === undefined ? driver.target.executablePath : undefined
+    const executablePath = channel === undefined && 'executablePath' in driver.target ? driver.target.executablePath : undefined
     // Lane D5: a device by name is Playwright's, with Playwright's sizes (C-076).
     const device = typeof driver.target.emulate === 'string' ? await namedDevice(playwright, app.name, driver.target) : undefined
     if (device !== undefined && !device.ok) return device

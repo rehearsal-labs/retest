@@ -19,7 +19,7 @@ import { SessionBudget } from '../../src/runner/sessions.ts'
 import { rebuildResult } from '../../src/store/rebuild-result.ts'
 import { fakeBrowserCapabilities, fakeLauncher } from '../support/fake-browser.ts'
 import createFakeEvaluator from '../support/fake-evaluator.ts'
-import { fakeExecutable, tempProject } from '../support/project.ts'
+import { tempProject } from '../support/project.ts'
 import { newRunFolder, quickTimeouts, readEvents, readResult } from '../support/run-harness.ts'
 
 // The replay lifecycle through a whole run, on the fake browser: the host's preparation and cleanup around each
@@ -83,7 +83,6 @@ async function run(root: string, files: string[], options: Partial<RunOptions> &
     },
     [],
     launch,
-    fakeExecutable,
   )
   return { result, events: readEvents(folder).events, browsers, written: readResult(folder) }
 }
@@ -320,7 +319,6 @@ describe('the execution record and credentials', () => {
       },
       [],
       launch,
-      fakeExecutable,
     )
     return { result, folder }
   }
@@ -417,9 +415,9 @@ describe('sessions and the contexts that hold them', () => {
       lastRunFile: false,
       sessions: sessions(owner),
     })
-    const stopped = runFiles(options('tests/a.retest.ts', 'owner-a', stop.signal), [watcher], first.launch, fakeExecutable)
+    const stopped = runFiles(options('tests/a.retest.ts', 'owner-a', stop.signal), [watcher], first.launch)
     await reserved.promise
-    const next = runFiles(options('tests/b.retest.ts', 'owner-b', new AbortController().signal), [], second.launch, fakeExecutable)
+    const next = runFiles(options('tests/b.retest.ts', 'owner-b', new AbortController().signal), [], second.launch)
     await sleep(300)
     stop.abort('SIGINT')
     const [a, b] = await Promise.all([stopped, next])

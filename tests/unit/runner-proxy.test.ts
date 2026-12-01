@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { runFiles } from '../../src/runner/run.ts'
 import { fakeLauncher } from '../support/fake-browser.ts'
-import { fakeExecutable, runProject, tempProject } from '../support/project.ts'
+import { runProject, tempProject } from '../support/project.ts'
 import { eventsOfType, newRunFolder, quickTimeouts, readEvents } from '../support/run-harness.ts'
 
 const config = `import { app, chromium, defineConfig } from '@rehearsal-labs/retest'
@@ -80,7 +80,6 @@ describe('a proxy address that holds credentials', () => {
       { files: ['tests/a.retest.ts'], rootDir: root, apps: { kind: 'config', config: loaded, secrets: new Map() }, timeouts: quickTimeouts, outputDir: folder, headless: true, signal: new AbortController().signal },
       [],
       launch,
-      fakeExecutable,
     )
     const { lines } = readEvents(folder)
     assert.equal(result.exitCode, 0)

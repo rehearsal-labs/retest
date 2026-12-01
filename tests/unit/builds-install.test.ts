@@ -108,15 +108,6 @@ describe('installing an archive build', () => {
     assert.equal(refused.ok, false)
     assert.deepEqual(refused.ok ? undefined : refused.notices, { lead: 'Stand-in 1.0.0 for macOS arm64 is published without these licence notices, and Retest installs it only once they ship with it:', files: [{ path: 'licenses/NOTICE.txt', title: 'the notice it must carry', licence: 'BSD-2-Clause', published: false }] })
     assert.match(refused.ok ? '' : refused.message, /licenses\/NOTICE\.txt \(the notice it must carry\)/)
-    const real = findPin('webkit', 'mac-arm64')
-    assert.ok(real?.kind === 'archive')
-    const shown: string[] = []
-    const webkit = await installArchive({ pin: { ...real, archive: { format: 'zip', url: real.archive.url } }, folders, mirror, signal: new AbortController().signal, tools: systemUnpackTools, platform: process.platform, version: '0.0.0-test', report: line => shown.push(line) })
-    assert.equal(webkit.ok, false)
-    assert.match(webkit.ok ? '' : webkit.message, /^No checksum is pinned/)
-    assert.ok(real.licences.inspected)
-    for (const file of real.licences.files.filter(file => file.bundled !== undefined)) assert.ok(shown.some(line => line.includes(file.path) && line.includes(file.sha256 ?? 'missing checksum')), file.path)
-    assert.ok(shown.some(line => line.includes(real.sourceCode?.revision ?? 'missing revision')))
     assert.equal(requests.length, before, 'the server was never asked')
     assert.equal(existsSync(folders.browsers), false, 'the cache was not even made')
   })
@@ -175,7 +166,7 @@ describe('installing an archive build', () => {
     await mkdir(downloads, { recursive: true })
     const gone = gonePid()
     const left = `${archivePath(folders, pin)}.partial-${gone}`
-    const otherBuild = join(downloads, `firefox-133.0.3-mac-arm64-Firefox 133.0.3.dmg.partial-${gone}`)
+    const otherBuild = join(downloads, `electron-43.0.0-mac-arm64-electron-v43.0.0-darwin-arm64.zip.partial-${gone}`)
     const live = `${archivePath(folders, pin)}.partial-${process.ppid}`
     for (const path of [left, otherBuild, live]) await writeFile(path, 'half a download')
     await install(folders, pin).done
@@ -238,7 +229,7 @@ describe('installing an archive build', () => {
     failRemovals(t, (path, count) => path === staging && count > 1)
     const missing = join(tempFolder('retest-no-tools-'), 'missing')
     const lines: string[] = []
-    const result = await installArchive({ pin, folders, mirror, signal: new AbortController().signal, tools: { ditto: missing, unzip: missing, hdiutil: missing, tar: missing }, platform: process.platform, version: '0.0.0-test', report: (line) => lines.push(line) })
+    const result = await installArchive({ pin, folders, mirror, signal: new AbortController().signal, tools: { ditto: missing, unzip: missing, tar: missing }, platform: process.platform, version: '0.0.0-test', report: (line) => lines.push(line) })
     assert.equal(result.ok, false)
     const message = result.ok ? '' : result.message
     assert.match(message, new RegExp(`^Unpacking .+ The verified archive is kept at ${escape(archivePath(folders, pin))} for the next attempt\\. Retest could not remove ${escape(staging)}: EIO: the removal was refused\\. Remove it by hand\\.$`))
@@ -261,12 +252,12 @@ describe('installing an archive build', () => {
 
   test('downloads to a name of its own beside the builds', () => {
     const folders = { browsers: '/cache/retest/browsers', executors: '/cache/retest/native-executors' }
-    const firefox = findPin('firefox', 'mac-arm64')
-    assert.ok(firefox?.kind === 'archive')
-    assert.equal(archivePath(folders, firefox), join('/cache/retest/browsers', 'downloads', 'firefox-158.0.1-mac-arm64-Firefox 158.0.1.dmg'))
-    const windows = findPin('firefox', 'win-x64')
+    const electron = findPin('electron', 'mac-arm64')
+    assert.ok(electron?.kind === 'archive')
+    assert.equal(archivePath(folders, electron), join('/cache/retest/browsers', 'downloads', 'electron-44.5.1-mac-arm64-electron-v44.5.1-darwin-arm64.zip'))
+    const windows = findPin('electron', 'win-x64')
     assert.ok(windows?.kind === 'archive')
-    assert.equal(archivePath(folders, windows), join('/cache/retest/browsers', 'downloads', 'firefox-158.0.1-win-x64-Firefox Setup 158.0.1.exe'))
+    assert.equal(archivePath(folders, windows), join('/cache/retest/browsers', 'downloads', 'electron-44.5.1-win-x64-electron-v44.5.1-win32-x64.zip'))
   })
 })
 

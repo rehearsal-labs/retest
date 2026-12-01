@@ -1,4 +1,4 @@
-import type { BuildPin } from '../../src/browser/builds.ts'
+import type { ArchivePin, BuildPin } from '../../src/browser/builds.ts'
 import type { LoadedConfig } from '../../src/config/loaded.ts'
 import assert from 'node:assert/strict'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
@@ -34,138 +34,79 @@ afterEach(() => {
 const project = tempFolder('retest-doctor-builds-')
 const archive = { size: 7, sha256: sha256Hex('stand-in archive') }
 
-// Stand-in pins for each engine a target can name, on macOS arm64, so the rows can be shown on any machine.
+// A stand-in Electron pin on macOS arm64, so the rows can be shown on any machine. The browsers are Playwright's, and
+// get no row.
 function pinsFor(): BuildPin[] {
-  return [
-    standInPin({ sha256: archive.sha256 }, { engine: 'chromium', title: 'Chrome for Testing' }),
-    standInPin({ sha256: archive.sha256 }, { engine: 'electron', title: 'Electron' }),
-    standInPin({ sha256: archive.sha256 }, { engine: 'firefox', title: 'Firefox' }),
-    standInPin({}, { engine: 'webkit', title: 'WebKit', licences: { inspected: true, files: [{ path: 'licenses/NOTICE.txt', title: 'a notice the build lacks', licence: 'LGPL-2.1', published: false }] } }),
-  ]
+  return [standInPin({ sha256: archive.sha256 }, { engine: 'electron', title: 'Electron' })]
 }
 
 function rows(config: LoadedConfig, env: Record<string, string>, pins = pinsFor(), driven?: () => boolean) {
   return checkBuilds(config, env, { pins, platform: 'mac-arm64', ...(driven === undefined ? {} : { driven }) })
 }
 
+function electronPin(pins: readonly BuildPin[]): ArchivePin {
+  const [pin] = pins
+  assert.ok(pin?.kind === 'archive')
+  return pin
+}
+
 describe("doctor's builds rows", () => {
-  test('name a build Retest installed that a target runs, with its version and checksum', async () => {
+  test('name the Electron build Retest installed that a target runs, with its version and checksum', async () => {
     const { home, folders } = temporaryCache()
     const pins = pinsFor()
-    const [chromiumPin] = pins
-    assert.ok(chromiumPin?.kind === 'archive')
-    const { folder } = await installStandIn(folders, chromiumPin, archive)
-    const executablePath = installedExecutablePath(folder, chromiumPin)
-    const config = loadedConfig(project, { apps: { web: chromium({ executablePath }) } })
+    const pin = electronPin(pins)
+    const { folder } = await installStandIn(folders, pin, archive)
+    const executablePath = installedExecutablePath(folder, pin)
+    const config = loadedConfig(project, { apps: { desk: electron({ executablePath, appPath: '/work/app' }) } })
     assert.deepEqual(await rows(config, homeEnvironment(home), pins), [
-      { group: 'builds', subject: 'chromium', ok: true, text: `Chrome for Testing 1.0.0, installed by Retest · sha256 ${archive.sha256.slice(0, 12)}`, detail: executablePath },
+      { group: 'builds', subject: 'electron', ok: true, text: `Electron 1.0.0, installed by Retest · sha256 ${archive.sha256.slice(0, 12)}`, detail: executablePath },
     ])
-    assert.deepEqual(await rows(config, { ...homeEnvironment(home), RETEST_CHROMIUM: '/elsewhere' }, pins), await rows(config, homeEnvironment(home), pins), "the target's own path wins over RETEST_CHROMIUM")
-    const fromVariable = loadedConfig(project, { apps: { web: chromium({ headlessShell: false }) } })
-    assert.equal((await rows(fromVariable, { ...homeEnvironment(home), RETEST_CHROMIUM: executablePath }, pins))[0]?.text, `Chrome for Testing 1.0.0, installed by Retest · sha256 ${archive.sha256.slice(0, 12)}`)
+    assert.deepEqual(await rows(config, {}, pins), [], 'without a home folder there is no cache to read')
   })
 
   test('say a configured path wins over an installed build, and say nothing of one when none is installed', async () => {
     const { home, folders } = temporaryCache()
-    const elsewhere = join(tempFolder('retest-own-browser-'), 'chrome')
-    await writeFile(elsewhere, 'a browser of my own')
-    const config = loadedConfig(project, { apps: { web: chromium({ executablePath: elsewhere }) } })
+    const elsewhere = join(tempFolder('retest-own-electron-'), 'Electron')
+    await writeFile(elsewhere, 'an Electron of my own')
+    const config = loadedConfig(project, { apps: { desk: electron({ executablePath: elsewhere, appPath: '/work/app' }) } })
     assert.deepEqual(await rows(config, homeEnvironment(home)), [], 'nothing installed, nothing to say')
     const pins = pinsFor()
-    const [chromiumPin] = pins
-    assert.ok(chromiumPin?.kind === 'archive')
-    await installStandIn(folders, chromiumPin, archive)
-    assert.deepEqual(await rows(config, homeEnvironment(home), pins), [{ group: 'builds', subject: 'chromium', ok: true, text: 'found at a configured path, which wins over the installed Chrome for Testing 1.0.0', detail: elsewhere }])
-    const missingPath = loadedConfig(project, { apps: { web: chromium({ executablePath: '/nonexistent/chrome' }) } })
+    await installStandIn(folders, electronPin(pins), archive)
+    assert.deepEqual(await rows(config, homeEnvironment(home), pins), [{ group: 'builds', subject: 'electron', ok: true, text: 'found at a configured path, which wins over the installed Electron 1.0.0', detail: elsewhere }])
+    const missingPath = loadedConfig(project, { apps: { desk: electron({ executablePath: '/nonexistent/Electron', appPath: '/work/app' }) } })
     assert.deepEqual(await rows(missingPath, homeEnvironment(home), pins), [], "a path with nothing at it is left to the target's own row")
-  })
-
-  test('point a chromium() target that runs Chrome for Testing with no path at the installed build, or say it is not installed and how to install it', async () => {
-    const { home, folders } = temporaryCache()
-    const config = loadedConfig(project, { apps: { web: chromium({ headlessShell: false }) } })
-    assert.deepEqual(await rows(config, homeEnvironment(home)), [
-      { group: 'builds', subject: 'chromium', ok: false, text: 'Chrome for Testing 1.0.0 is not installed, and the target names no build', fix: 'Run npx retest install chromium.' },
-    ])
-    const real = await checkBuilds(config, homeEnvironment(home), { platform: 'mac-arm64' })
-    assert.deepEqual(real, [
-      { group: 'builds', subject: 'chromium', ok: false, text: 'Chrome for Testing 153.0.8010.12 is not installed, and the target names no build', fix: 'Run npx retest install chromium.' },
-    ], 'with the real pin, the row names the usable install command')
-    const pins = pinsFor()
-    const [chromiumPin] = pins
-    assert.ok(chromiumPin?.kind === 'archive')
-    const { folder } = await installStandIn(folders, chromiumPin, archive)
-    assert.deepEqual(await rows(config, homeEnvironment(home), pins), [
-      { group: 'builds', subject: 'chromium', ok: true, text: `Chrome for Testing 1.0.0, installed by Retest · sha256 ${archive.sha256.slice(0, 12)}; the target runs it, since it names no executablePath`, detail: installedExecutablePath(folder, chromiumPin) },
-    ])
-    assert.deepEqual(await rows(config, {}, pins), [], 'without a home folder there is no cache to read')
   })
 
   test('name what no longer matches in an installed build a target runs, with the fix', async () => {
     const { home, folders } = temporaryCache()
     const pins = pinsFor()
-    const electronPin = pins[1]
-    assert.ok(electronPin?.kind === 'archive')
-    const { folder } = await installStandIn(folders, electronPin, archive)
+    const pin = electronPin(pins)
+    const { folder } = await installStandIn(folders, pin, archive)
     await rm(join(folder, 'build/LICENSE'))
-    const config = loadedConfig(project, { apps: { desk: electron({ executablePath: installedExecutablePath(folder, electronPin), appPath: '/work/app' }) } })
+    const config = loadedConfig(project, { apps: { desk: electron({ executablePath: installedExecutablePath(folder, pin), appPath: '/work/app' }) } })
     const [row] = await rows(config, homeEnvironment(home), pins)
     assert.equal(row?.ok, false)
     assert.match(row?.text ?? '', /^Electron 1\.0\.0 in .+ does not match its record: .+LICENSE is missing\.$/)
     assert.equal(row?.fix, `Remove ${folder} and run npx retest install electron again.`)
   })
 
-  test('leave a Firefox target with no path to its driver, and give a WebKit one with no build the reason install refuses it', async () => {
+  test('never call a build of a pin install refuses installed', async () => {
     const { home, folders } = temporaryCache()
-    const config = loadedConfig(project, { apps: { web: app({ targets: { firefox: { browser: 'firefox' }, webkit: { browser: 'webkit' } } }) } })
-    const driven = (): boolean => true
-    assert.deepEqual(await rows(config, homeEnvironment(home), pinsFor(), driven), [
-      { group: 'builds', subject: 'webkit', ok: false, text: 'WebKit 1.0.0 is not installed, and the target names no build', fix: 'npx retest install webkit refuses it: WebKit 1.0.0 for macOS arm64 is published without these licence notices: licenses/NOTICE.txt (a notice the build lacks). Retest installs it only once they ship with it. Give the target an executablePath instead.' },
-    ])
-    const pins = pinsFor()
-    const firefoxPin = pins[2]
-    assert.ok(firefoxPin?.kind === 'archive')
-    const { folder } = await installStandIn(folders, firefoxPin, archive)
-    assert.deepEqual((await rows(config, homeEnvironment(home), pins, driven))[0], { group: 'builds', subject: 'firefox', ok: true, text: `Firefox 1.0.0, installed by Retest · sha256 ${archive.sha256.slice(0, 12)}; the target runs it, since it names no executablePath`, detail: installedExecutablePath(folder, firefoxPin) })
-    assert.deepEqual(await checkBuilds(config, homeEnvironment(home), { pins, platform: 'linux-x64', driven }), [], 'no row for an engine with no pin on this platform')
+    // The folder holds every file its record names, as a hand-filled cache can; the pin is one install refuses.
+    const refused = standInPin({}, { engine: 'electron', title: 'Electron' })
+    const { folder } = await installStandIn(folders, refused, archive)
+    const executablePath = installedExecutablePath(folder, refused)
+    const config = loadedConfig(project, { apps: { desk: electron({ executablePath, appPath: '/work/app' }) } })
+    const checks = await rows(config, homeEnvironment(home), [refused])
+    assert.deepEqual(checks, [{ group: 'builds', subject: 'electron', ok: true, text: `found at a configured path in ${folder}, which holds a build Retest does not install and never checked`, detail: executablePath }])
   })
 
-  test('read a WebKit build named by RETEST_WEBKIT_BUILD, the folder or the executable, as a configured path', async () => {
-    const { home, folders } = temporaryCache()
-    const webkit = standInPin({ sha256: archive.sha256 }, { engine: 'webkit', title: 'WebKit' })
-    const { folder } = await installStandIn(folders, webkit, archive)
-    const config = loadedConfig(project, { apps: { web: app({ targets: { webkit: { browser: 'webkit' } } }) } })
-    const expected = [{ group: 'builds', subject: 'webkit', ok: true, text: `WebKit 1.0.0, installed by Retest · sha256 ${archive.sha256.slice(0, 12)}`, detail: installedExecutablePath(folder, webkit) }]
-    assert.deepEqual(await rows(config, { ...homeEnvironment(home), RETEST_WEBKIT_BUILD: join(folder, 'build') }, [webkit], () => true), expected)
-    assert.deepEqual(await rows(config, { ...homeEnvironment(home), RETEST_WEBKIT_BUILD: installedExecutablePath(folder, webkit) }, [webkit], () => true), expected)
-  })
-
-  test('never call a build of a pin install refuses installed, and give it a fix the install accepts', async () => {
-    const { home, folders } = temporaryCache()
-    // The folders hold every file their records name, as a hand-filled cache can; the pins are ones install refuses.
-    const chromiumPin = standInPin({}, { engine: 'chromium', title: 'Chrome for Testing' })
-    const webkitPin = standInPin({ sha256: archive.sha256 }, { engine: 'webkit', title: 'WebKit', licences: { inspected: true, files: [{ path: 'LICENSE', title: 'a notice the published build lacks', licence: 'LGPL-2.1', published: false }] } })
-    const pins = [chromiumPin, webkitPin]
-    const chromiumFolder = (await installStandIn(folders, chromiumPin, archive)).folder
-    const webkitFolder = (await installStandIn(folders, webkitPin, archive)).folder
-    const webkitPath = installedExecutablePath(webkitFolder, webkitPin)
-    const config = loadedConfig(project, { apps: { web: app({ targets: { chromium: chromium({ headlessShell: false }), webkit: { browser: 'webkit', executablePath: webkitPath } } }) } })
-    const checks = await rows(config, homeEnvironment(home), pins, () => true)
-    assert.deepEqual(checks, [
-      { group: 'builds', subject: 'chromium', ok: false, text: `Chrome for Testing 1.0.0 is not installed: ${chromiumFolder} holds a build Retest did not install or check, and no run launches it`, fix: `Remove ${chromiumFolder}. npx retest install chromium refuses it: No checksum is pinned for the archive of Chrome for Testing 1.0.0 for macOS arm64, so Retest has nothing to check a download against and downloads nothing. Give the target an executablePath instead.` },
-      { group: 'builds', subject: 'webkit', ok: true, text: `found at a configured path in ${webkitFolder}, which holds a build Retest does not install and never checked`, detail: webkitPath },
-    ])
-    for (const check of checks) assert.ok(!check.text.includes('installed by Retest'), check.text)
-    await rm(join(chromiumFolder, 'build/LICENSE'))
-    const [damaged] = await rows(config, homeEnvironment(home), pins, () => true)
-    assert.ok(!(damaged?.fix ?? '').includes('install chromium again'), 'no fix runs an install that refuses')
-  })
-
-  test('give no row to Chrome or Edge, which run the browser the machine has, or to a target doctor refuses', async () => {
+  test("give no row to a browser, which is Playwright's, or to a target doctor refuses", async () => {
     const { home } = temporaryCache()
-    const branded = loadedConfig(project, { apps: { web: app({ targets: { chrome: chrome(), beta: chrome({ channel: 'beta' }) } }) } })
-    assert.deepEqual(await rows(branded, homeEnvironment(home), pinsFor(), () => true), [])
-    const firefox = loadedConfig(project, { apps: { web: app({ targets: { firefox: { browser: 'firefox' } } }) } })
-    assert.deepEqual(await rows(firefox, homeEnvironment(home), pinsFor(), () => false), [], 'a target with no driver is refused by its own row, and nothing is added for it')
+    const browsers = loadedConfig(project, { apps: { web: app({ targets: { chromium: chromium(), chrome: chrome(), beta: chrome({ channel: 'beta' }), firefox: { browser: 'firefox' }, webkit: { browser: 'webkit' } } }) } })
+    assert.deepEqual(await rows(browsers, homeEnvironment(home), pinsFor(), () => true), [])
+    const desk = loadedConfig(project, { apps: { desk: electron({ executablePath: '/opt/Electron', appPath: '/work/app' }) } })
+    assert.deepEqual(await rows(desk, homeEnvironment(home), pinsFor(), () => false), [], 'a target with no driver is refused by its own row, and nothing is added for it')
   })
 
   test('check a native target as a run drives it, by the executor build in the cache, and start nothing', async (t) => {
@@ -188,7 +129,6 @@ describe("doctor's builds rows", () => {
     const checks = await runChecks(config, {
       tools: fake.tools,
       dependencies: {
-        resolveExecutable: () => assert.fail('a native target resolves no browser'),
         launchBrowser: async (options) => {
           launched.push(options.executablePath)
           return fakeBrowser(options.executablePath)
@@ -214,7 +154,6 @@ describe("doctor's builds rows", () => {
     const config = loadedConfig(project, { apps: { web: chrome() } })
     const checks = await runChecks(config, {
       dependencies: {
-        resolveExecutable: () => ({ ok: true, path: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' }),
         launchBrowser: async (options) => fakeBrowser(options.executablePath),
         probeReady: async () => true,
         startAppServer: () => Promise.reject(new Error('no server is started')),

@@ -4,19 +4,17 @@ import { lstat } from 'node:fs/promises'
 import { findPin, pinRefusal, readFileSha256 } from '../../src/browser/builds.ts'
 import { minimumRust } from '../../src/cli/install/media-pins.ts'
 
-// The pinned builds a macOS integration shard prepares, read from the product's own pins: the browser archives and the
-// key of the cache that keeps them, and the Rust version setup installs. The key names exactly what the cache holds,
+// The pinned builds a macOS integration shard prepares, read from the product's own pins: the Electron archive and the
+// key of the cache that keeps it, and the Rust version setup installs. The browsers are Playwright's, which
+// `retest install` installs. The key names exactly what the cache holds,
 // so a changed pin starts a new cache and never restores an old archive; no version is written a second time in the
 // workflow.
 
 /** An engine a macOS integration shard installs an archive build of. */
-export type MacosArchiveEngine = Extract<ArchiveEngine, 'chromium' | 'headless-shell' | 'firefox' | 'webkit' | 'electron'>
+export type MacosArchiveEngine = ArchiveEngine
 
-/**
- * The archive builds each macOS integration shard downloads and installs. A headless chromium() target runs the headless
- * shell, which `retest install chromium` installs beside Chrome for Testing.
- */
-export const macosArchiveEngines: readonly MacosArchiveEngine[] = ['chromium', 'headless-shell', 'firefox', 'webkit', 'electron']
+/** The archive builds each macOS integration shard downloads and installs. */
+export const macosArchiveEngines: readonly MacosArchiveEngine[] = ['electron']
 
 /**
  * The macOS arm64 archive pin of `engine`, refused when it is missing or its notices are incomplete.

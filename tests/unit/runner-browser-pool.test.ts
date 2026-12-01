@@ -10,7 +10,6 @@ import { BrowserError } from '../../src/driver/browser-error.ts'
 import { playwrightDevice } from '../../src/driver/playwright/browsers-context.ts'
 import { BrowserPool } from '../../src/runner/browser-pool.ts'
 import { fakeLauncher } from '../support/fake-browser.ts'
-import { fakeExecutable } from '../support/project.ts'
 import { quickTimeouts } from '../support/run-harness.ts'
 
 function appOf(name: string, ...targets: LoadedTarget[]): LoadedApp {
@@ -27,7 +26,6 @@ function pool(overrides: Partial<BrowserPoolOptions> = {}): { pool: BrowserPool;
   const lost: string[] = []
   const options: BrowserPoolOptions = {
     launch: launched.launch,
-    findExecutable: fakeExecutable,
     logFile: (app, target) => `/logs/${app}-${target}.log`,
     headless: true,
     named: true,
@@ -131,7 +129,7 @@ describe('BrowserPool', () => {
     assert.equal(own.launched.browsers[0]?.launchOptions.headless, false)
   })
 
-  test('a browser that fails to launch, or cannot be found, fails every app target that needs it without trying again', async () => {
+  test('a browser that fails to launch fails every app target that needs it without trying again', async () => {
     let attempts = 0
     const failing = pool({
       launch: async () => {
@@ -147,10 +145,6 @@ describe('BrowserPool', () => {
       { class: 'setup_failed', message: 'No browser at /fake/stable.' },
     ])
     assert.equal(attempts, 1)
-    const missing = pool({ findExecutable: async () => ({ ok: false, failure: { class: 'setup_failed', message: 'Chrome Beta is not installed.' } }) })
-    const opened = await missing.pool.ensure(web, stable)
-    assert.deepEqual(opened, { ok: false, failure: { class: 'setup_failed', message: 'Chrome Beta is not installed.' } })
-    assert.equal(missing.launched.browsers.length, 0)
   })
 
   test('a lost browser is not launched again: later tests are told it was lost, and the pool says so once', async () => {

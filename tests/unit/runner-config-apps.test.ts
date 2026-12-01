@@ -7,7 +7,6 @@ import { playwrightDevice } from '../../src/driver/playwright/browsers-context.t
 import { lastRunFile, lastRunSchema } from '../../src/protocol/last-run.ts'
 import { targetBrowserLogFile } from '../../src/protocol/run-folder.ts'
 import { parse } from '../../src/protocol/schema.ts'
-import { findTargetExecutable } from '../../src/runner/target-executable.ts'
 import { runProject, tempProject } from '../support/project.ts'
 import { eventsOfType } from '../support/run-harness.ts'
 
@@ -249,16 +248,18 @@ describe('the command line', () => {
   })
 })
 
-describe('a target whose browser cannot be found', () => {
+describe('a target whose browser does not start', () => {
   test('keeps the tests that need it from running, with the reason, and the run exits 2', async () => {
     const config = `${imports}
 export default defineConfig({ apps: { web: chromium({ baseUrl: 'http://127.0.0.1:4173', executablePath: '/nowhere/chromium' }) } })
 `
+    // The driver checks the program before it starts it (src/driver/playwright/executable.ts); the fake says what it says.
+    const missing = (path: string): string => `No browser at ${path}. Pass the path to a Chromium or Chrome executable.`
     const record = await runProject(tempProject({ 'retest.config.ts': config, 'tests/matrix.retest.ts': matrixTests }), {
       files: ['tests/matrix.retest.ts'],
-      findExecutable: findTargetExecutable,
+      fake: { launchFailsAt: (path) => (path.endsWith('nowhere/chromium') ? missing(path) : undefined) },
     })
-    const reason = { class: 'setup_failed', message: `No browser at ${resolve(record.root, '/nowhere/chromium')}, the path executablePath gives. Install one there, or change the path.` }
+    const reason = { class: 'setup_failed', message: missing(resolve(record.root, '/nowhere/chromium')) }
     assert.deepEqual(record.result.files[0]?.tests.map((result) => [result.status, result.failure]), [['not_run', reason], ['not_run', reason]])
     assert.deepEqual([record.result.exitCode, record.result.failure], [2, reason])
     assert.equal(record.browsers.length, 0)

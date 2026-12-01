@@ -13,7 +13,6 @@ import { listWords } from '../../shared/list-words.ts'
 import { parseArguments } from '../arguments.ts'
 import { CliError, UsageError } from '../errors.ts'
 import { licenceSummary } from '../install/report.ts'
-import { readZipMember } from '../install/zip-member.ts'
 import { suggest } from '../suggest.ts'
 
 export const licencesCommand: Command = {
@@ -160,12 +159,7 @@ export async function readCheckedNotice(read: PositionedRead, size: number, chec
   return { ok: true, bytes }
 }
 
-/** The member of Firefox's omni.ja that is its about:license page. */
-const firefoxLicencePage = 'chrome/toolkit/content/global/license.html'
-
-// Firefox keeps its notice page in omni.ja. Read the archive from the checked descriptor before asking the host
-// unzip to print that one member from a private copy, or on Windows, which has no unzip, reading the member from the
-// checked bytes. No path from a build becomes a command or archive member name.
+// A notice is read from the checked descriptor, and printed only once its checksum holds.
 async function readNoticeFile(path: string, file: LicenceFile, checksum: string | undefined, signal: AbortSignal): Promise<NoticeText> {
   if (checksum === undefined) return { ok: false, problem: `${file.path}: no notice checksum is recorded.` }
   const opened = await openRegularFile(path)
@@ -180,19 +174,5 @@ async function readNoticeFile(path: string, file: LicenceFile, checksum: string 
   } finally {
     await opened.handle.close()
   }
-  if (!file.path.endsWith('/omni.ja')) return { ok: true, text: bytes.toString('utf8') }
-  if (process.platform === 'win32') {
-    const page = readZipMember(bytes, firefoxLicencePage, 16 * 1024 * 1024 - 1)
-    return page.ok && page.bytes.length > 0 ? { ok: true, text: page.bytes.toString('utf8') } : { ok: false, problem: `${file.path}: its licence page could not be read completely.` }
-  }
-  const folder = await mkdtemp(join(tmpdir(), 'retest-licences-'))
-  try {
-    const archive = join(folder, 'omni.ja')
-    await writeFile(archive, bytes, { mode: 0o600, flag: 'wx' })
-    const result = await runCommand('/usr/bin/unzip', ['-p', archive, firefoxLicencePage], { timeoutMs: 10_000, signal })
-    if (result.code !== 0 || result.cleanupProblems.length > 0 || result.stdout.length >= 16 * 1024 * 1024 || result.stdout === '') return { ok: false, problem: `${file.path}: its licence page could not be read completely.` }
-    return { ok: true, text: result.stdout }
-  } finally {
-    await rm(folder, { recursive: true, force: true })
-  }
+  return { ok: true, text: bytes.toString('utf8') }
 }

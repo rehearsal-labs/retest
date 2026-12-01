@@ -17,19 +17,10 @@ import { unixOnly } from '../support/platform-skip.ts'
 import { answering, fakeCli } from './cli-fixtures.ts'
 import { plain, temporaryFolder } from './reporters-fixtures.ts'
 
-const chromePath = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
-
-// Chrome is installed; Edge and a Chromium from RETEST_CHROMIUM are not.
-const chromeOnly: CliDependencies['resolveExecutable'] = (target) =>
-  target.browser === 'chrome'
-    ? { ok: true, path: chromePath }
-    : { ok: false, failure: { class: 'setup_failed', message: `${target.browser} is not installed.` }, tried: [] }
-
 type InitOptions = {
   prompt?: Prompt
   isTTY?: boolean
   env?: Environment
-  resolveExecutable?: CliDependencies['resolveExecutable']
   signal?: AbortSignal
   version?: string
   /** How the install ends, or what it does as it runs; it exits 0 unless given. */
@@ -44,7 +35,7 @@ async function init(project: string, args: string[], options: InitOptions = {}) 
     installs.push({ command: request.command.text, cwd: request.cwd })
     return install(request)
   }
-  const fake = fakeCli({ cwd: project, resolveExecutable: chromeOnly, runInstall, ...rest })
+  const fake = fakeCli({ cwd: project, runInstall, ...rest })
   const code = await fake.cli(['init', ...args])
   return { code, stdout: fake.stdout.text, stderr: fake.stderr.text, installs }
 }
@@ -279,9 +270,9 @@ describe('init without questions', () => {
     assert.equal(code, 0)
     const config = read(project, 'retest.config.ts')
     assert.match(config, /^import \{ chromium, defineConfig \} from '@rehearsal-labs\/retest'\n/)
-    assert.match(config, /\n {4}\/\/ chromium\(\) runs the browser RETEST_CHROMIUM points to, unless you add executablePath\.\n {4}admin: chromium\(\{\n/)
+    assert.match(config, /\n {4}\/\/ chromium\(\) runs Playwright's Chromium, which npx retest install chromium installs, unless you add executablePath\.\n {4}admin: chromium\(\{\n/)
     assert.match(config, /\n {6}baseUrl: 'http:\/\/localhost:4000',\n {6}start: \{ command: 'npm run dev', ready: 'http:\/\/localhost:4000' \},\n/)
-    assert.match(stdout, /\n\n {2}Set RETEST_CHROMIUM to the browser's path, here and in CI: chromium\(\) runs the browser it points to\.\n\n {2}Next\n/)
+    assert.match(stdout, /\n\n {2}chromium\(\) runs Playwright's Chromium\. Install it with npx retest install --with-deps chromium\.\n\n {2}Next\n/)
   })
 
   test('an address alone names the app web; quotes in a command are escaped', async () => {
@@ -314,15 +305,10 @@ describe('init without questions', () => {
     assert.match(read(defaults, 'retest.config.ts'), /start: \{ command: 'npm run dev', ready: 'http:\/\/localhost:3000' \}/)
   })
 
-  test('takes the first browser installed where Retest looks, and Chrome when none is', async () => {
-    const edgeOnly: CliDependencies['resolveExecutable'] = (target) =>
-      target.browser === 'edge' ? { ok: true, path: '/Applications/Microsoft Edge.app' } : { ok: false, failure: { class: 'setup_failed', message: 'no' }, tried: [] }
-    const withEdge = temporaryFolder()
-    await init(withEdge, ['--yes'], { resolveExecutable: edgeOnly })
-    assert.match(read(withEdge, 'retest.config.ts'), /web: edge\(\{/)
-    const none = temporaryFolder()
-    await init(none, ['--yes'], { resolveExecutable: () => ({ ok: false, failure: { class: 'setup_failed', message: 'no' }, tried: [] }) })
-    assert.match(read(none, 'retest.config.ts'), /web: chrome\(\{/)
+  test('takes Chrome unless a browser is named', async () => {
+    const project = temporaryFolder()
+    await init(project, ['--yes'])
+    assert.match(read(project, 'retest.config.ts'), /web: chrome\(\{/)
   })
 
   test('rejects an --app that is not an http or https address', async () => {
@@ -343,8 +329,8 @@ describe('init at a terminal', () => {
     assert.deepEqual(prompt.questions, [
       '  What should the tests open? (http://localhost:3000) › ',
       '  How do you start the app? (none) › ',
-      `  Which browser: chromium, chrome, edge, firefox or webkit? (chrome, found at ${chromePath}) › `,
-      `  Answer chromium, chrome, edge, firefox or webkit. Did you mean edge?\n  Which browser: chromium, chrome, edge, firefox or webkit? (chrome, found at ${chromePath}) › `,
+      '  Which browser: chromium, chrome, edge, firefox or webkit? (chrome) › ',
+      '  Answer chromium, chrome, edge, firefox or webkit. Did you mean edge?\n  Which browser: chromium, chrome, edge, firefox or webkit? (chrome) › ',
       '  Install @rehearsal-labs/retest, typescript and @types/node with npm install? (yes) › ',
     ])
     assert.deepEqual(installs, [{ command: 'npm install', cwd: project }], 'enter takes yes')
@@ -384,7 +370,7 @@ describe('init at a terminal', () => {
         return undefined
       },
     }
-    const fake = fakeCli({ cwd: project, resolveExecutable: chromeOnly, prompt, isTTY: true, signal: controller.signal })
+    const fake = fakeCli({ cwd: project, prompt, isTTY: true, signal: controller.signal })
     assert.equal(await fake.cli(['init']), 130)
     assert.equal(fake.stderr.text, 'Stopped. Nothing was written.\n')
     assert.deepEqual(snapshot(project), {})

@@ -2,8 +2,7 @@ import { constants, existsSync } from 'node:fs'
 import { appendFile, copyFile, mkdir, rm } from 'node:fs/promises'
 import { release, version } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
-import { buildFolder, buildPlatform, cacheFolders, describePin, installedExecutablePath } from '../../src/browser/builds.ts'
-import { resolveExecutable, systemHost } from '../../src/browser/executables.ts'
+import { buildFolder, buildPlatform, cacheFolders, describePin, environmentVariable, installedExecutablePath } from '../../src/browser/builds.ts'
 import { downloadFile } from '../../src/cli/install/download.ts'
 import { archivePath } from '../../src/cli/install/install-archive.ts'
 import { systemUnpackTools } from '../../src/cli/install/unpack.ts'
@@ -31,22 +30,15 @@ async function prepare(folder: string, environmentFile: string, cache: string | 
 
   // mkdir refuses a reused fixture folder; exclusive copies never overwrite another install's archive.
   await mkdir(folder)
-  // The browser files run on the runner's own Google Chrome, as macOS runs them on the Chrome in /Applications, found
-  // where Windows installs it; the files that need a second Chromium build run on the pinned Chrome for Testing. The
+  // The browser files run on the runner's own Google Chrome, as macOS runs them on the Chrome in /Applications. The
   // windows-2025 image installs Chrome machine-wide from Google's enterprise installer, under Program Files.
-  const chrome = resolveExecutable({ product: 'chrome' }, systemHost())
-  if (!chrome.ok) throw new Error(chrome.failure.message)
+  const programs = environmentVariable(process.env, 'ProgramFiles', 'win32') ?? 'C:\\Program Files'
+  const chrome = join(programs, 'Google', 'Chrome', 'Application', 'chrome.exe')
+  if (!existsSync(chrome)) throw new Error(`No Google Chrome at ${chrome}, where the windows-2025 image installs it.`)
   const environment: Record<string, string> = {
     RETEST_TEST_BROWSER_ARCHIVES: folder,
-    RETEST_FIREFOX_ROUTE: 'spawn',
-    RETEST_TEST_BROWSER: chrome.path,
+    RETEST_TEST_BROWSER: chrome,
   }
-  const executableVariables = {
-    chromium: 'RETEST_TEST_SECOND_BROWSER',
-    'headless-shell': 'RETEST_TEST_HEADLESS_SHELL',
-    firefox: 'RETEST_TEST_FIREFOX',
-    electron: 'RETEST_TEST_ELECTRON',
-  } as const
   // Recordings run on the pinned media process, built from the checked commit's source, and the runner's ffmpeg.
   const target = mediaTarget()
   const media = target === undefined ? undefined : mediaFolder(process.env, target)
@@ -97,11 +89,8 @@ async function prepare(folder: string, environmentFile: string, cache: string | 
     const cachedArchive = archivePath(folders, pin)
     await mkdir(dirname(cachedArchive), { recursive: true })
     await copyFile(fixture, cachedArchive, constants.COPYFILE_EXCL)
-    const executable = installedExecutablePath(buildFolder(folders, pin), pin)
-    environment[executableVariables[engine]] = executable
-    // The shell's comparison with Chrome needs Chrome for Testing of the shell's release, which the test browser is not.
-    if (engine === 'chromium') environment['RETEST_TEST_CHROME_FOR_TESTING'] = executable
-    if (engine === 'electron') environment['RETEST_TEST_ELECTRON_ARCHIVE'] = fixture
+    environment['RETEST_TEST_ELECTRON'] = installedExecutablePath(buildFolder(folders, pin), pin)
+    environment['RETEST_TEST_ELECTRON_ARCHIVE'] = fixture
   }
   const lines = Object.entries(environment).map(([name, value]) => {
     if (/[\r\n]/.test(value)) throw new Error(`The CI path for ${name} contains a line break.`)

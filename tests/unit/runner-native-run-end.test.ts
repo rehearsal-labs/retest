@@ -30,7 +30,7 @@ import { RunningTest } from '../../src/runner/running-test.ts'
 import { resolveSecrets } from '../../src/runner/secrets.ts'
 import { SessionBudget } from '../../src/runner/sessions.ts'
 import { FakeBrowser } from '../support/fake-browser.ts'
-import { fakeExecutable, tempProject } from '../support/project.ts'
+import { tempProject } from '../support/project.ts'
 import { newRunFolder, quickTimeouts, readEvents, runSupportFiles } from '../support/run-harness.ts'
 import { ScriptedProcess, scriptedTest } from '../support/scripted-process.ts'
 import { tempFolder } from '../support/temp-folder.ts'
@@ -158,7 +158,7 @@ export default defineConfig({ apps: { web: chromium({ baseUrl: 'http://127.0.0.1
     const watcher = { name: 'watcher', onEvent: (event: RetestEvent) => { if (event.type === 'session.released') openAtRelease.push(...pages.map((page) => !page.disposed)) }, onRunEnd: () => undefined }
     const folder = newRunFolder()
     const budget = new SessionBudget({ perOwner: 1, host: 1 })
-    const result = await runFiles({ files: ['tests/a.retest.ts'], rootDir: root, apps: { kind: 'config', config: loaded.config, secrets: secrets.secrets }, timeouts: { ...quickTimeouts, setup: 5000 }, outputDir: folder, headless: true, workers: 1, signal: stop.signal, lastRunFile: false, sessions: { owner: 'agent-1', budget, waitMs: 2000 } }, [watcher], launch, fakeExecutable)
+    const result = await runFiles({ files: ['tests/a.retest.ts'], rootDir: root, apps: { kind: 'config', config: loaded.config, secrets: secrets.secrets }, timeouts: { ...quickTimeouts, setup: 5000 }, outputDir: folder, headless: true, workers: 1, signal: stop.signal, lastRunFile: false, sessions: { owner: 'agent-1', budget, waitMs: 2000 } }, [watcher], launch)
     assert.equal(result.exitCode, 130)
     assert.equal(pages.length, 1)
     assert.deepEqual(openAtRelease, [false], 'the context was closed before its session went back')

@@ -28,7 +28,7 @@ import { sha256Hex } from '../../src/shared/sha256.ts'
 import { RunStore } from '../../src/store/run-store.ts'
 import { FakeBrowser, fakeLauncher } from '../support/fake-browser.ts'
 import { unixOnly } from '../support/platform-skip.ts'
-import { fakeExecutable, tempProject } from '../support/project.ts'
+import { tempProject } from '../support/project.ts'
 import { newRunFolder, quickTimeouts, readEvents } from '../support/run-harness.ts'
 import { tempFolder } from '../support/temp-folder.ts'
 import { escapePattern } from './builds-fixtures.ts'
@@ -192,15 +192,10 @@ function electronPool(setup: PoolSetup = {}) {
   const announced: StartedTarget[] = []
   const lost: [FakeElectron | undefined, string][] = []
   const browsers = fakeLauncher()
-  const executables: string[] = []
   const target = setup.target ?? desktopTarget
   const app: LoadedApp = { name: 'desktop', targets: new Map<string, LoadedTarget>([[target.name, target]]) }
   const pool = new BrowserPool({
     launch: browsers.launch,
-    findExecutable: async (found) => {
-      executables.push(found.name)
-      return { ok: true, path: '/fake/chromium' }
-    },
     logFile: (appName, targetName) => `/run/logs/browser-${appName}-${targetName}.log`,
     headless: true,
     named: true,
@@ -220,7 +215,7 @@ function electronPool(setup: PoolSetup = {}) {
       return started
     },
   })
-  return { pool, app, target, apps, announced, lost, browsers: browsers.browsers, executables }
+  return { pool, app, target, apps, announced, lost, browsers: browsers.browsers }
 }
 
 describe('the pool and an Electron target', () => {
@@ -260,7 +255,7 @@ describe('the pool and an Electron target', () => {
     await pool.close()
   })
   test('the first launch is the setup, every later test gets a launch of its own, and each launch is told', async () => {
-    const { pool, app, target, apps, announced, browsers, executables } = electronPool()
+    const { pool, app, target, apps, announced, browsers } = electronPool()
     pool.warm(app, target)
     const first = await pool.ensure(app, target)
     assert.ok(first.ok)
@@ -292,7 +287,7 @@ describe('the pool and an Electron target', () => {
       { info, userAgent: apps[1]?.userAgent, pid: 7002, instance: 2, engine: 'chromium' },
     ])
     assert.deepEqual(pool.started, [announced[0]], 'the result lists the target once')
-    assert.deepEqual([browsers.length, executables.length], [0, 0], 'no browser stands in, and no browser executable is looked for')
+    assert.equal(browsers.length, 0, 'no browser stands in')
     assert.equal(pool.connected(first.value.browser), true)
   })
 
@@ -403,7 +398,7 @@ test('reads the app', async ({ page }) => {
     const options = { files: ['tests/desktop.retest.ts'], rootDir: root, apps: { kind: 'config' as const, config: loaded.config, secrets: secrets.secrets }, timeouts: quickTimeouts, outputDir: folder, headless: true, workers: 1, signal: new AbortController().signal }
     const launchApp = async (launched: ElectronLaunchOptions) => new FakeElectron(launched, 7000 + launched.launch)
     try {
-      const result = await new RunSession({ options, reporters: [], launch: fakeLauncher().launch, findExecutable: fakeExecutable, store, launchElectron: launchApp }).run()
+      const result = await new RunSession({ options, reporters: [], launch: fakeLauncher().launch, store, launchElectron: launchApp }).run()
       assert.equal(result.exitCode, 0, JSON.stringify(result.files))
     } finally {
       store.close()

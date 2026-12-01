@@ -1,18 +1,9 @@
-import type { FileHandle } from 'node:fs/promises'
 import type { ArchiveFormat } from '../../browser/builds.ts'
-import { createReadStream, createWriteStream } from 'node:fs'
-import { lstat, mkdtemp, open, realpath, rmdir } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join, win32 } from 'node:path'
-import { pipeline } from 'node:stream/promises'
-import { setTimeout as sleep } from 'node:timers/promises'
-import { crc32 } from 'node:zlib'
+import { lstat } from 'node:fs/promises'
+import { win32 } from 'node:path'
 import { environmentVariable } from '../../browser/builds.ts'
 import { describeCommand, runCommand } from '../../native/processes.ts'
-import { Deadline } from '../../protocol/deadline.ts'
-import { errorMessage } from '../../protocol/failures.ts'
-import { errorCode, isMissingFile } from '../../shared/error-code.ts'
-import { removePath } from './file-changes.ts'
+import { isMissingFile } from '../../shared/error-code.ts'
 
 // Unpacks a zip whose checksum was already verified, with the system's own tools: ditto on macOS, unzip on Linux, and on
 // Windows its own tar.exe, which is libarchive's bsdtar. Nothing is unpacked before its bytes match the pin, and

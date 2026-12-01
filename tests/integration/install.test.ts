@@ -23,14 +23,14 @@ function noReport(line: string): void {
   assert.fail(`The unpack reported: ${line}`)
 }
 
-// `retest install` against a stand-in archive server this test runs on 127.0.0.1: the real pinned browsers, the
-// Electron 44.5.1 archive from its proof cache, and small stand-in builds made here. Publisher archives are local
-// fixtures; nothing is fetched from a publisher. The checks unpack with the system's own ditto and hdiutil, so they run on macOS arm64 and are
-// skipped by name elsewhere. Their Windows twins, further down, unpack with Windows' own tar.exe and run on Windows x64.
+// `retest install` against a stand-in archive server this test runs on 127.0.0.1: the Electron 44.5.1 archive from its
+// proof cache, and small stand-in builds made here. Publisher archives are local fixtures; nothing is fetched from a
+// publisher. The checks unpack with the system's own ditto, so they run on macOS arm64 and are skipped by name
+// elsewhere. Their Windows twins, further down, unpack with Windows' own tar.exe and run on Windows x64.
 
 const electronArchive = process.env['RETEST_TEST_ELECTRON_ARCHIVE'] ?? join(homedir(), 'Library/Caches/retest-proofs/electron/44.5.1/electron-v44.5.1-darwin-arm64.zip')
 const electronRoute = '/github.com/electron/electron/releases/download/v44.5.1/electron-v44.5.1-darwin-arm64.zip'
-const unverified = buildPlatform() === 'mac-arm64' ? false : `unverified: the install checks unpack with macOS's ditto and hdiutil, and this machine is ${process.platform} ${process.arch}`
+const unverified = buildPlatform() === 'mac-arm64' ? false : `unverified: the install checks unpack with macOS's ditto, and this machine is ${process.platform} ${process.arch}`
 
 type Route = (request: IncomingMessage, response: ServerResponse) => void
 const routes = new Map<string, Route>()
@@ -175,149 +175,6 @@ describe('installing the pinned Electron from a stand-in mirror', { skip: unveri
 // Real publisher archives are explicit local fixtures. This suite never fetches a publisher and never supplies
 // substitute bytes. Use the existing proof cache, or name another local fixture folder with RETEST_TEST_BROWSER_ARCHIVES.
 const browserArchives = process.env['RETEST_TEST_BROWSER_ARCHIVES'] ?? join(homedir(), 'Library/Caches/retest-proofs/downloads')
-const browserProofLogs = process.env['RETEST_TEST_INSTALL_LOGS']
-
-// Serves the real archive of Chrome's headless shell for a platform from the local fixtures, and gives its route.
-function serveShellArchive(platform: 'mac-arm64' | 'win-x64'): string {
-  const pin = findPin('headless-shell', platform)
-  assert.ok(pin?.kind === 'archive')
-  const archiveName = decodeURIComponent(new URL(pin.archive.url).pathname.split('/').at(-1) ?? assert.fail('an archive name'))
-  const archive = join(browserArchives, `headless-shell-${platform}-${archiveName}`)
-  assert.ok(existsSync(archive), `The real archive is required at ${archive}`)
-  const route = `/${new URL(pin.archive.url).host}${new URL(pin.archive.url).pathname}`
-  serveFile(route, archive)
-  return route
-}
-
-describe('installing the three pinned browsers from real publisher archives on a local mirror', { skip: unverified }, () => {
-  const home = tempFolder('retest-browser-install-home-')
-  const folders = cacheFolders({ HOME: home }) ?? assert.fail('a cache')
-  const env = { HOME: home, NO_COLOR: '1', RETEST_DOWNLOAD_MIRROR: '', RETEST_CHROMIUM: '' }
-
-  before(() => {
-    env.RETEST_DOWNLOAD_MIRROR = mirror
-    routes.set('/doctor-app', (_request, response) => {
-      response.setHeader('content-type', 'text/html')
-      response.end('<!doctype html><title>Install doctor fixture</title>')
-    })
-  })
-
-  for (const engine of ['chromium', 'firefox', 'webkit'] as const) {
-    test(`${engine}: install, list, verify, repeat without fetching, and doctor`, async t => {
-      const pin = findPin(engine, 'mac-arm64')
-      assert.ok(pin?.kind === 'archive' && pin.licences.inspected)
-      assert.ok(browserArchives !== undefined)
-      const archiveName = decodeURIComponent(new URL(pin.archive.url).pathname.split('/').at(-1) ?? assert.fail('an archive name'))
-      const archive = join(browserArchives, `${engine}-mac-arm64-${archiveName}`)
-      assert.ok(existsSync(archive), `The real archive is required at ${archive}`)
-      const route = `/${new URL(pin.archive.url).host}${new URL(pin.archive.url).pathname}`
-      serveFile(route, archive)
-      // `install chromium` fetches what a default run needs: Chrome for Testing, then Chrome's headless shell.
-      const fetched = engine === 'chromium' ? [route, serveShellArchive('mac-arm64')] : [route]
-      const save = async (name: string, result: Awaited<ReturnType<typeof runCli>>) => {
-        if (browserProofLogs !== undefined) {
-          await mkdir(browserProofLogs, { recursive: true })
-          await writeFile(join(browserProofLogs, `${engine}-${name}.log`), `exit: ${result.exit.code}; signal: ${result.exit.signal}
-${result.stdout}
-${result.stderr}`)
-        }
-      }
-      const start = requests.length
-      const installed = await runCli(t, ['install', engine], { env })
-      await save('install', installed)
-      assert.equal(installed.exit.code, 0, `${installed.stdout}
-${installed.stderr}`)
-      assert.deepEqual(requestsSince(start), fetched, 'one request for each archive reaches the local mirror')
-      assert.match(installed.stdout, new RegExp(`✓ ${engine} +`))
-      assert.ok(installed.stdout.includes(`archive SHA-256 ${pin.archive.sha256}`))
-      assert.equal(existsSync(archivePath(folders, pin)), false, 'the installer deletes its archive')
-      const record = await readInstalledRecord(buildFolder(folders, pin))
-      assert.ok(record.kind === 'found')
-      if (browserProofLogs !== undefined) await writeFile(join(browserProofLogs, `${engine}-build-record.json`), `${JSON.stringify(record.record, null, 2)}\n`)
-      assert.deepEqual(record.record.archive, { size: statSync(archive).size, sha256: pin.archive.sha256 })
-      assert.equal(record.record.executable.sha256, pin.executable.sha256)
-      assert.deepEqual(record.record.files.map(file => [file.path, file.sha256]), pin.files.map(file => [file.path, file.sha256]))
-      assert.deepEqual(record.record.licences.map(file => [file.path, file.sha256]), pin.licences.files.map(file => [file.path, file.sha256]))
-      assert.deepEqual(record.record.sourceCode, pin.sourceCode)
-      assert.equal((await inspectBuild(pin, folders, { verify: true })).state, 'installed')
-      if (engine === 'firefox') assert.deepEqual(readdirSync(join(buildFolder(folders, pin), 'build')), ['Firefox.app'], 'only the disk image app is installed')
-      if (engine === 'webkit') {
-        const notices = pin.licences.files.filter(file => file.bundled !== undefined)
-        assert.equal(notices.length, 9)
-        const notice = `WebKit is open source. Its licence notices are kept with the build in ${join(buildFolder(folders, pin), 'build', 'licenses')}; \`retest licences webkit\` prints them.`
-        assert.deepEqual(installed.stdout.split('\n').map(line => line.trim()).filter(line => /licence/i.test(line)), [notice], 'install prints exactly the founder-requested notice message')
-        for (const file of notices) assert.equal(installed.stdout.includes(file.sha256 ?? assert.fail('a notice checksum')), false, 'notice hashes belong to the structured list')
-      }
-      const listed = await runCli(t, ['install', '--list', '--json'], { env })
-      await save('list', listed)
-      assert.equal(listed.exit.code, 0, listed.stderr)
-      const document: unknown = JSON.parse(listed.stdout)
-      assert.ok(isPlainObject(document) && isArray(document['builds']))
-      const row = document['builds'].find(build => isPlainObject(build) && build['engine'] === engine)
-      assert.ok(isPlainObject(row))
-      assert.deepEqual([row['state'], row['sha256']], ['installed', pin.archive.sha256])
-      assert.deepEqual(row['licences'], pin.licences, 'the structured list retains every notice path, identifier, checksum and bundled source')
-      assert.deepEqual(row['sourceCode'], pin.sourceCode, 'the structured list retains source and patches pointers')
-      if (engine === 'webkit') {
-        const notices = await runCli(t, ['licences', 'webkit'], { env })
-        await save('licences', notices)
-        assert.equal(notices.exit.code, 0, notices.stderr)
-        assert.deepEqual(notices.stdout.split('\n').filter(line => line.startsWith('--- ')), pin.licences.files.map(file => `--- ${file.path} (${file.licence}) ---`), 'every published and supplied notice is available in order')
-        for (const file of pin.licences.files) {
-          const bytes: Buffer = readFileSync(join(buildFolder(folders, pin), 'build', file.path))
-          assert.equal(sha256Hex(bytes), file.sha256, file.path)
-          assert.ok(notices.stdout.includes(`--- ${file.path} (${file.licence}) ---\n${bytes.toString('utf8').replace(/\n?$/, '\n')}`), `${file.path}: the command prints the actual installed notice`)
-        }
-        assert.ok(pin.sourceCode !== undefined)
-        assert.ok(notices.stdout.endsWith(`Source ${pin.sourceCode.repository}/tree/${pin.sourceCode.revision}\nPatches ${pin.sourceCode.patches}\n`), 'the full notice command retains source and patches at the end')
-      }
-      const verified = await runCli(t, ['install', '--list', '--verify'], { env })
-      await save('verify', verified)
-      assert.equal(verified.exit.code, 0, verified.stdout)
-      assert.ok(lines(verified.stdout).some(line => line.startsWith(`${engine} |`) && line.includes('✓ installed') && line.includes(pin.archive.sha256 ?? assert.fail('an archive checksum'))))
-      const again = await runCli(t, ['install', engine], { env })
-      await save('repeat', again)
-      assert.equal(again.exit.code, 0, again.stdout)
-      assert.ok(again.stdout.includes('was already installed'))
-      assert.deepEqual(requestsSince(start), fetched, 'list, verify and repeat fetch nothing')
-      const executable = engine === 'webkit' ? join(buildFolder(folders, pin), 'build') : installedExecutablePath(buildFolder(folders, pin), pin)
-      const root = await writeProject(t, {
-        'retest.config.ts': `import { app, defineConfig } from '@rehearsal-labs/retest'
-export default defineConfig({ apps: { web: app({ baseUrl: ${JSON.stringify(`${mirror}/doctor-app`)}, targets: { ${engine}: { browser: '${engine}', executablePath: ${JSON.stringify(executable)} } } }) } })
-`,
-      })
-      const doctor = await runCli(t, ['doctor'], { cwd: root, env })
-      await save('doctor', doctor)
-      assert.equal(doctor.exit.code, 0, `${doctor.stdout}
-${doctor.stderr}`)
-      assert.match(doctor.stdout, new RegExp(`builds +${engine} +✓ .+installed by Retest`))
-      if (engine === 'webkit') assert.ok(lines(doctor.stdout).includes(`builds | webkit | ✓ ${describePin(pin)}, installed by Retest · sha256 ${pin.archive.sha256?.slice(0, 12) ?? assert.fail('an archive checksum')}; licence notices present and verified | ${installedExecutablePath(buildFolder(folders, pin), pin)}`), doctor.stdout)
-      assert.deepEqual(requestsSince(start), [...fetched, '/doctor-app'], 'doctor reads the fixture URL once and fetches no archive')
-    })
-  }
-})
-
-describe('what retest install refuses, and what run and doctor never do', { skip: unverified }, () => {
-  // A headless chromium() target that names no browser, with Chrome for Testing and its headless shell pinned: run and
-  // doctor say what is missing, and neither installs it.
-  test('a run and doctor name the usable install command and fetch and install nothing', async (t) => {
-    const home = tempFolder('retest-install-home-')
-    const env = { HOME: home, NO_COLOR: '1', RETEST_DOWNLOAD_MIRROR: mirror, RETEST_CHROMIUM: '' }
-    const start = requests.length
-    const root = await writeProject(t, {
-      'retest.config.ts': `import { chromium, defineConfig } from '@rehearsal-labs/retest'\n\nexport default defineConfig({ apps: { web: chromium({ baseUrl: 'http://127.0.0.1:9' }) } })\n`,
-      'tests/one.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'\n\ntest('opens', async ({ page }) => {\n  await page.goto('/')\n  await expect(page).toHaveTitle('x')\n})\n`,
-    })
-    const doctor = await runCli(t, ['doctor'], { cwd: root, env })
-    assert.equal(doctor.exit.code, 2, 'chromium() names no browser here')
-    assert.match(doctor.stdout, /chromium\(\) +✗ A headless chromium\(\) target runs Chrome's headless shell, which is not installed: run npx retest install chromium\./)
-    assert.match(doctor.stdout, /builds +headless-shell +✗ Chrome Headless Shell 153\.0\.8010\.12 is not installed, and the target names no build\n +Run npx retest install chromium\./)
-    const run = await runCli(t, ['run', '--reporter', 'agent'], { cwd: root, env })
-    assert.equal(run.exit.code, 2, `${run.stdout}\n${run.stderr}`)
-    assert.deepEqual(requestsSince(start), [], 'not one request reached the mirror')
-    assert.equal(existsSync(join(home, 'Library', 'Caches', 'retest')), false, 'nothing was written to the cache')
-  })
-})
 
 describe('installing stand-in builds through the install itself', { skip: unverified }, () => {
   const executableText = '#!/bin/sh\necho "stand-in build ran"\n'
@@ -472,64 +329,6 @@ describe('installing stand-in builds through the install itself', { skip: unveri
     assert.deepEqual(readdirSync(folders.browsers).sort(), ['downloads'])
   })
 
-  test('copies the app out of a disk image, detaches it, and records the build', async () => {
-    const folder = tempFolder('retest-stand-in-image-')
-    const source = join(folder, 'volume')
-    await mkdir(join(source, 'Stand-in.app/Contents/MacOS'), { recursive: true })
-    await mkdir(join(source, 'Stand-in.app/Contents/Resources'), { recursive: true })
-    await writeFile(join(source, 'Stand-in.app/Contents/MacOS/stand-in'), executableText)
-    await chmod(join(source, 'Stand-in.app/Contents/MacOS/stand-in'), 0o755)
-    await writeFile(join(source, 'Stand-in.app/Contents/Resources/LICENSE'), licenceText)
-    await writeFile(join(source, 'Read me.txt'), 'not part of the app')
-    const image = join(folder, 'Stand-in 2.0.0.dmg')
-    execFileSync('/usr/bin/hdiutil', ['create', '-quiet', '-fs', 'HFS+', '-volname', 'Stand-in', '-srcfolder', source, '-format', 'UDZO', image])
-    const bytes = readFileSync(image)
-    const route = '/example.invalid/Stand-in%202.0.0.dmg'
-    serveFile(route, image)
-    const url = 'https://example.invalid/Stand-in%202.0.0.dmg'
-    const pin = pinOf({ url, sha256: sha256Hex(bytes), size: bytes.length }, {
-      archive: { format: 'dmg', app: 'Stand-in.app', url, sha256: sha256Hex(bytes), size: bytes.length },
-      licences: { inspected: true, files: [{ path: 'Stand-in.app/Contents/Resources/LICENSE', title: 'the licence of the stand-in', licence: 'MIT', sha256: sha256Hex(licenceText), published: true }] },
-    })
-    const mountsBefore = imageMounts()
-    const folders = cache()
-    const result = await install(folders, pin).done
-    assert.ok(result.ok, result.ok ? '' : result.message)
-    assert.deepEqual(readdirSync(join(buildFolder(folders, pin), 'build')), ['Stand-in.app'], 'only the app is copied out of the image')
-    assert.equal(spawnSync(result.inspection.executablePath ?? '', { encoding: 'utf8' }).stdout, 'stand-in build ran\n')
-    assert.deepEqual(imageMounts(), mountsBefore, 'the image is detached again')
-    assert.deepEqual(readdirSync(tmpdir()).filter((name) => name.startsWith('retest-install-image-')), [], 'its mount point is removed')
-  })
-
-  // hdiutil hands an attach to a system helper that can finish it after hdiutil is ended. Before the fix, a stop 100 ms
-  // into the attach of this image left it mounted on this Mac, and every later attach of it failed as busy.
-  test('leaves no disk image attached when a stop lands during its attach, whenever it lands', { timeout: 180_000 }, async () => {
-    const folder = tempFolder('retest-stopped-image-')
-    const source = join(folder, 'volume')
-    await mkdir(join(source, 'Stand-in.app/Contents/MacOS'), { recursive: true })
-    await writeFile(join(source, 'Stand-in.app/Contents/MacOS/blob'), randomBytes(20 * 1024 * 1024))
-    const image = join(folder, 'Stopped 1.0.0.dmg')
-    execFileSync('/usr/bin/hdiutil', ['create', '-quiet', '-fs', 'HFS+', '-volname', 'Stopped', '-srcfolder', source, '-format', 'UDZO', image])
-    const attachedFrom = (): string[] => execFileSync('/usr/bin/hdiutil', ['info'], { encoding: 'utf8' }).split('\n').filter((line) => line.includes(ownedTemporaryRoot))
-    const mountPoints = (): string[] => readdirSync(tmpdir()).filter((name) => name.startsWith('retest-install-image-'))
-    const pointsBefore = new Set(mountPoints())
-    assert.deepEqual(attachedFrom(), [], 'nothing of this test is attached before it starts')
-    // The first attach of a new image spends its time checking the image, where a stop ends it cleanly; once it has
-    // been attached whole, later attaches reach the mount within these delays.
-    const whole = join(tempFolder('retest-stopped-into-'), 'build')
-    await mkdir(whole)
-    assert.equal(await unpackArchive({ archive: image, format: { format: 'dmg', app: 'Stand-in.app' }, into: whole, platform: 'darwin', tools: systemUnpackTools, signal: new AbortController().signal, timeoutMs: 60_000, report: noReport }), undefined, 'the image unpacks whole when nothing stops it')
-    for (const delay of [40, 60, 80, 100, 120, 150, 200, 300]) {
-      const controller = new AbortController()
-      const timer = setTimeout(() => controller.abort(), delay)
-      const into = join(tempFolder('retest-stopped-into-'), 'build')
-      await mkdir(into)
-      await unpackArchive({ archive: image, format: { format: 'dmg', app: 'Stand-in.app' }, into, platform: 'darwin', tools: systemUnpackTools, signal: controller.signal, timeoutMs: 60_000, report: noReport })
-      clearTimeout(timer)
-      assert.deepEqual(attachedFrom(), [], `nothing is left attached after a stop at ${delay} ms`)
-      assert.deepEqual(mountPoints().filter((name) => !pointsBefore.has(name)), [], `no mount point is left after a stop at ${delay} ms`)
-    }
-  })
 })
 
 // Windows keeps a user's caches in the local application data folder, so a home of the test's own names that too.
@@ -543,14 +342,14 @@ function windowsHome(prefix: string): { readonly env: Record<string, string>; re
   return { env, folders: cacheFolders(env) ?? assert.fail('a cache under the test home') }
 }
 
-describe('installing the three pinned Windows builds from real publisher archives on a local mirror', { skip: onWindows }, () => {
+describe('installing the pinned Windows Electron from its real publisher archive on a local mirror', { skip: onWindows }, () => {
   const { env, folders } = windowsHome('retest-windows-install-home-')
 
   before(() => {
     assert.ok(supervisorBinary !== undefined, 'The CLI under test has a home of its own: set RETEST_SUPERVISOR_BINARY to the installed retest-supervisor.exe, as scripts/ci/prepare-windows-integration.ts does.')
   })
 
-  for (const engine of ['chromium', 'firefox', 'electron'] as const) {
+  for (const engine of ['electron'] as const) {
     test(`${engine}: install, list, verify and repeat without fetching`, { timeout: 300_000 }, async (t) => {
       const pin = findPin(engine, 'win-x64')
       assert.ok(pin?.kind === 'archive' && pin.licences.inspected)
@@ -559,9 +358,8 @@ describe('installing the three pinned Windows builds from real publisher archive
       assert.ok(existsSync(archive), `The real archive is required at ${archive}; scripts/ci/prepare-windows-integration.ts puts it there.`)
       const route = `/${new URL(pin.archive.url).host}${new URL(pin.archive.url).pathname}`
       serveFile(route, archive)
-      // `install chromium` fetches what a default run needs: Chrome for Testing, then Chrome's headless shell.
-      const fetched = engine === 'chromium' ? [route, serveShellArchive('win-x64')] : [route]
-      const run = { ...env, RETEST_DOWNLOAD_MIRROR: mirror, RETEST_CHROMIUM: '' }
+      const fetched = [route]
+      const run = { ...env, RETEST_DOWNLOAD_MIRROR: mirror }
       const start = requests.length
       const installed = await runCli(t, ['install', engine], { env: run })
       assert.equal(installed.exit.code, 0, `${installed.stdout}\n${installed.stderr}`)
@@ -570,7 +368,7 @@ describe('installing the three pinned Windows builds from real publisher archive
       assert.ok(installed.stdout.includes(`archive SHA-256 ${pin.archive.sha256}`), installed.stdout)
       assert.equal(existsSync(archivePath(folders, pin)), false, 'the installer deletes its archive')
       const executable = installedExecutablePath(buildFolder(folders, pin), pin)
-      assert.ok(executable.endsWith(`\\${engine === 'chromium' ? 'chrome' : engine}.exe`), executable)
+      assert.ok(executable.endsWith(`\\${engine}.exe`), executable)
       assert.ok(installed.stdout.includes(executable), installed.stdout)
       const record = await readInstalledRecord(buildFolder(folders, pin))
       assert.ok(record.kind === 'found')
@@ -579,9 +377,7 @@ describe('installing the three pinned Windows builds from real publisher archive
       assert.deepEqual(record.record.executable, { path: pin.executable.path, sha256: pin.executable.sha256 })
       assert.deepEqual(record.record.licences.map((file) => [file.path, file.sha256]), pin.licences.files.map((file) => [file.path, file.sha256]))
       if (pin.treeSha256 !== undefined) assert.equal(record.record.tree.sha256, pin.treeSha256, 'the unpacked build reads as the one unpacked when it was pinned')
-      if (engine === 'firefox') assert.deepEqual(readdirSync(join(buildFolder(folders, pin), 'build')), ['core'], 'only the core folder of the installer is installed, and setup.exe is left in it')
       assert.equal((await inspectBuild(pin, folders, { verify: true })).state, 'installed')
-      assert.deepEqual(readdirSync(tmpdir()).filter((name) => name.startsWith('retest-install-installer-')), [], 'the copy of the archive inside an installer is removed')
       const listed = await runCli(t, ['install', '--list', '--json'], { env: run })
       assert.equal(listed.exit.code, 0, listed.stderr)
       const document: unknown = JSON.parse(listed.stdout)
@@ -600,25 +396,6 @@ describe('installing the three pinned Windows builds from real publisher archive
     })
   }
 
-  test('reads the notices of the installed Chrome for Testing and Firefox, the Firefox page out of omni.ja', { timeout: 60_000 }, async (t) => {
-    for (const [engine, notice] of [['chromium', '--- chrome-win64/ABOUT ('], ['firefox', '--- core/omni.ja (']] as const) {
-      const pin = findPin(engine, 'win-x64')
-      assert.ok(pin !== undefined)
-      assert.equal((await inspectBuild(pin, folders)).state, 'installed', `the ${engine} case above installed ${describePin(pin)}`)
-      const notices = await runCli(t, ['licences', engine], { env })
-      assert.equal(notices.exit.code, 0, notices.stdout)
-      assert.ok(notices.stdout.includes(notice), notices.stdout.slice(0, 500))
-      if (engine === 'firefox') assert.match(notices.stdout, /<html lang="en">[\s\S]+about:license#top/, 'the complete licence page, not ZIP bytes')
-    }
-  })
-
-  test('refuses WebKit by name, and fetches nothing for it', async (t) => {
-    const start = requests.length
-    const refused = await runCli(t, ['install', 'webkit'], { env: { ...env, RETEST_DOWNLOAD_MIRROR: mirror } })
-    assert.equal(refused.exit.code, 2)
-    assert.match(refused.stdout, /✗ webkit +Retest does not run WebKit on Windows, so there is no WebKit build to install\.\n/)
-    assert.deepEqual(requestsSince(start), [])
-  })
 })
 
 describe('installing Windows stand-in builds through the install itself', { skip: onWindows }, () => {
@@ -679,22 +456,6 @@ describe('installing Windows stand-in builds through the install itself', { skip
     assert.deepEqual(readdirSync(folders.browsers).sort(), ['downloads', 'electron-2.0.0-win-x64'], 'no staging folder is left')
   })
 
-  test('installs only the named folder of a self-extracting installer, leaving setup.exe in it', async () => {
-    const stub = Buffer.concat([Buffer.from('MZ'), Buffer.alloc(4096, 0x90)])
-    const entries = { 'core/stand-in.exe': executableText, 'core/LICENSE': licenceText, 'setup.exe': 'the installer itself' }
-    const archive = await packed('Stand-in Setup 2.0.0.exe', '7zip', entries, ['core', 'setup.exe'], stub)
-    const { folders } = windowsHome('retest-windows-stand-in-home-')
-    const pin = pinOf(archive, {
-      archive: { format: 'exe', folder: 'core', url: archive.url, sha256: archive.sha256, size: archive.size },
-      executable: { path: 'core/stand-in.exe', sha256: sha256Hex(executableText) },
-      licences: { inspected: true, files: [{ path: 'core/LICENSE', title: 'the licence of the stand-in', licence: 'MIT', sha256: sha256Hex(licenceText), published: true }] },
-    })
-    const result = await install(folders, pin).done
-    assert.ok(result.ok, result.ok ? '' : result.message)
-    assert.deepEqual(readdirSync(join(buildFolder(folders, pin), 'build')), ['core'])
-    assert.equal((await inspectBuild(pin, folders, { verify: true })).state, 'installed')
-  })
-
   test('refuses a zip without a licence notice the pin names, and keeps a verified archive tar.exe could not unpack', async () => {
     const withoutLicence = await packed('no-licence-2.0.0.zip', 'zip', { 'stand-in/stand-in.exe': executableText }, ['stand-in'])
     const first = windowsHome('retest-windows-stand-in-home-')
@@ -722,12 +483,6 @@ function lockState(path: string): { readonly generation: number; readonly releas
   const value: unknown = JSON.parse(readFileSync(join(path, `${generation}.json`), 'utf8'))
   const token = typeof value === 'object' && value !== null && 'token' in value && typeof value.token === 'string' ? value.token : ''
   return { generation, released: names.includes(`${generation}.${token}.released`) }
-}
-
-// The mount points of disk images attached under the temporary folder, as hdiutil lists them.
-function imageMounts(): string[] {
-  const listed = execFileSync('/usr/bin/hdiutil', ['info'], { encoding: 'utf8' })
-  return listed.split('\n').filter((line) => line.includes('retest-install-image-'))
 }
 
 // The port the stand-in server listens on.

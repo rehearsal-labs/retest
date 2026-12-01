@@ -97,7 +97,7 @@ async function askAnswers(flags: AnswerFlags, context: AskContext): Promise<Init
   const defaults: AnswerDefaults = {
     url: 'http://localhost:3000',
     ...(start === undefined ? {} : { start }),
-    browser: flags.browser ?? 'chromium',
+    browser: flags.browser ?? 'chrome',
   }
   return gatherAnswers({ flags, defaults, prompt: dependencies.prompt, interactive: context.interactive })
 }

@@ -20,7 +20,7 @@ import { RunSession } from '../../src/runner/run-session.ts'
 import { resolveSecrets } from '../../src/runner/secrets.ts'
 import { RunStore } from '../../src/store/run-store.ts'
 import { fakeLauncher } from '../support/fake-browser.ts'
-import { fakeExecutable, tempProject } from '../support/project.ts'
+import { tempProject } from '../support/project.ts'
 import { newRunFolder, quickTimeouts, readEvents } from '../support/run-harness.ts'
 import { FakeApp } from './native-interaction-fake.ts'
 
@@ -189,7 +189,7 @@ export async function standInRun(t: TestContext, { platform = 'ios-simulator', s
   }
   let result: RunResult
   try {
-    result = await new RunSession({ options, reporters: [], launch: fakeLauncher().launch, findExecutable: fakeExecutable, store, native: { start } }).run()
+    result = await new RunSession({ options, reporters: [], launch: fakeLauncher().launch, store, native: { start } }).run()
   } finally {
     store.close()
   }

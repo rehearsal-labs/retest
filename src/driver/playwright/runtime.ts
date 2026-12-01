@@ -193,8 +193,9 @@ export async function startBrowser(options: PlaywrightLaunch, timeoutMs: number,
     if (options.engine === 'firefox' && !(await firstSessionSave(child.spawnargs, Math.min(firstSaveWaitMs, budget.remainingMs)))) {
       note(`Firefox's session store made no first save within ${firstSaveWaitMs} ms of the launch, so a later save could write the addresses of pages a test closed into its profile.`)
     }
-    // A channel's program is the one Playwright found and started.
-    const executablePath = options.executablePath ?? (options.channel === undefined ? type.executablePath() : child.spawnfile)
+    // A channel's program, and Chromium's, which may be its headless shell, are the ones Playwright found and started.
+    const started = options.channel !== undefined || options.engine === 'chromium'
+    const executablePath = options.executablePath ?? (started ? child.spawnfile : type.executablePath())
     note(`Retest started ${reading.product} ${reading.version} on the Playwright driver, Playwright ${playwrightVersion}, as process ${pid}.`)
     return new PlaywrightBrowser({ engine: options.engine, server, browser, pid, executablePath, note, opener, folder, ...reading, ...(options.shareable === true ? { shareWith: type } : {}), channel: options.channel })
   } catch (error) {
@@ -453,9 +454,9 @@ async function readBrowser(browser: Browser, engine: WebEngine, budget: Deadline
 // release 1.65.1: `<process did exit: exitCode=9, signal=null>`.
 const processExit = /<process did exit: exitCode=(-?\d+|null), signal=(\w+|null)>/
 
-// Lane D5: a browser that is not installed says how to install it, with the Playwright release the driver runs, since
-// each release starts the builds of its own. A program named by its path that ended before it answered as a browser is
-// named, as Retest's own launcher names it.
+// Lane D5: a browser that is not installed says how to install it, with retest install, which runs the installer of
+// the Playwright release the driver runs, since each release starts the builds of its own. A program named by its path
+// that ended before it answered as a browser is named.
 function launchFailure(named: string, error: unknown, timeoutMs: number, launch: { readonly channel?: string | undefined; readonly executablePath?: string | undefined }): string {
   if (isTimeout(error)) return `${named} did not start on the Playwright driver within ${timeoutMs} ms.`
   const exited = launch.executablePath === undefined ? null : processExit.exec(error instanceof Error ? error.message : String(error))

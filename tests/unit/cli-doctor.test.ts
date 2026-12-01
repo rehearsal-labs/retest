@@ -8,6 +8,7 @@ import { dirname, join, sep } from 'node:path'
 import { beforeEach, describe, test } from 'node:test'
 import { LaunchError } from '../../src/driver/contract.ts'
 import { app, chrome, chromium, env } from '../../src/config/define.ts'
+import { installAdvice } from '../../src/driver/playwright/runtime.ts'
 import { AppServerError } from '../../src/runner/app-server.ts'
 import { escapePattern } from './builds-fixtures.ts'
 import { fakeBrowser, fakeCli, loadedConfig, type FakeOptions } from './cli-fixtures.ts'
@@ -18,7 +19,6 @@ const ready = 'http://localhost:3000'
 const project = temporaryFolder()
 writeFileSync(`${project}/retest.config.ts`, '')
 
-const found: CliDependencies['resolveExecutable'] = () => ({ ok: true, path: chromePath })
 const doctorLogs = join(project, '.retest', 'doctor')
 
 // A browser writes its log as it starts, which makes the folder the log is in.
@@ -33,7 +33,6 @@ function recorded(options: Partial<FakeOptions> & { config: LoadedConfig }) {
   const calls: Calls = { launches: [], starts: [], stops: 0, probes: [] }
   const fake = fakeCli({
     cwd: project,
-    resolveExecutable: found,
     launchBrowser: async (launch) => {
       calls.launches.push(launch)
       writeLog(launch.logFile)
@@ -94,26 +93,17 @@ describe('doctor', () => {
     assert.match(stdout, /\n {8}npm run dev {14}✓ already running, http:\/\/localhost:3000 answered\n/)
   })
 
-  test('a missing browser is reported with its fix, and nothing is launched for it', async () => {
-    const resolveExecutable: FakeOptions['resolveExecutable'] = () => ({
-      ok: false,
-      failure: { class: 'setup_failed', message: 'Chromium is not installed. Retest looked in /opt/chromium. Install it, or choose another target.' },
-      tried: ['/opt/chromium'],
-    })
+  test("a browser that is not installed is reported in the driver's words, with the command that installs it", async () => {
+    const missing = `Chromium did not start on the Playwright driver: Executable doesn't exist at /home/ada/.cache/ms-playwright/chromium-1200/chrome-linux64/chrome. ${installAdvice('Chromium', undefined)}`
+    const launchBrowser: FakeOptions['launchBrowser'] = async (launch) => {
+      writeLog(launch.logFile)
+      throw new LaunchError(missing)
+    }
     const config = loadedConfig(project, { apps: { web: chromium() } })
-    const { code, stdout, calls } = await doctor({ config, resolveExecutable })
+    const { code, stdout } = await doctor({ config, launchBrowser })
     assert.equal(code, 2)
-    assert.equal(
-      stdout,
-      [
-        '',
-        '  web   chromium()               ✗ Chromium is not installed. Retest looked in /opt/chromium. Install it, or choose another target.',
-        '',
-        '  1 problem. Fix it and run npx retest doctor again.',
-        '',
-      ].join('\n'),
-    )
-    assert.equal(calls.launches.length, 0)
+    assert.ok(stdout.includes(`✗ ${missing}\n`), stdout)
+    assert.match(stdout, /Install it with npx retest install chromium\.\n/)
   })
 
   test('a browser that does not start points to its log, which is kept', async () => {
