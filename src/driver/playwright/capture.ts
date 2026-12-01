@@ -56,13 +56,15 @@ export function comparedAs(request: PictureRequest): { animations: 'disabled' | 
 
 /**
  * A PNG of the page's viewport within `timeoutMs`, at the page's device scale. Sends no input. A page that cannot be
- * pictured throws a `BrowserError` with the failure.
+ * pictured throws a `BrowserError` with the failure. A Chromium page opening another document is pictured by Chrome's
+ * own capture (C-062).
  */
 export async function screenshot(session: PageSession, timeoutMs: number): Promise<Uint8Array> {
   const call = new Call({ timeoutMs })
   const command = 'take a screenshot'
   const lost = session.lost()
   if (lost !== undefined) throw new BrowserError(connectionEnded(command, false, lost))
+  if (session.engine === 'chromium' && session.navigation.opening() !== undefined) return chromeCapture(session, call, timeoutMs)
   for (;;) {
     try {
       return await session.page.screenshot({ type: 'png', ...asShown, timeout: call.deadline.commandTimeoutMs })
@@ -74,6 +76,25 @@ export async function screenshot(session: PageSession, timeoutMs: number): Promi
       }
       throw new BrowserError(failureFromPlaywright(error, { command, timeoutMs, inputSent: false, lost: session.lost() }), { cause: error })
     }
+  }
+}
+
+// Lane G5, C-062: while a Chromium page opens another document, Playwright's screenshot first asks the page for its
+// layout, which the page being left does not answer until the next document is there: no answer in 4000 ms, measured on
+// Linux with Chrome 158, for as long as the server held the document. Chrome's own capture of its view answered in 14 ms
+// then, so the picture is that capture: the viewport as shown, at the device scale, as `asShown` takes it. Firefox and
+// WebKit answered Playwright's screenshot in 8 to 24 ms in the same state, so they keep it.
+async function chromeCapture(session: PageSession, call: Call, timeoutMs: number): Promise<Uint8Array> {
+  try {
+    const chrome = await call.within(session.context.newCDPSession(session.page))
+    try {
+      const { data } = await call.within(chrome.send('Page.captureScreenshot', { format: 'png' }))
+      return Buffer.from(data, 'base64')
+    } finally {
+      await chrome.detach().catch(() => undefined)
+    }
+  } catch (error) {
+    throw new BrowserError(failureFromPlaywright(error, { command: 'take a screenshot', timeoutMs, inputSent: false, lost: session.lost() }), { cause: error })
   }
 }
 

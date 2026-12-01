@@ -15,8 +15,10 @@ import { drivenByPlaywright } from './engines.ts'
 
 // Lane G5, C-062: when a test runs out of time while its page opens another document, the failure picture on the
 // Playwright driver gets the cleanup budget, not the one second Retest 0.5.1 gave Chrome's own capture as a workaround
-// for its stalling. First the measure: how long Playwright's screenshot takes on each engine while the page waits for a
-// document whose answer the server holds back. Then the row's case: a test out of time on such a page keeps its picture.
+// for its stalling. First the measure: how long the driver's screenshot takes on each engine while the page waits for a
+// document whose answer the server holds back. On Chromium that is Chrome's own capture, since Playwright's screenshot
+// waits there for the page's layout until the document arrives (capture.ts). Then the row's case: a test out of time on
+// such a page keeps its picture.
 
 const engines: readonly WebEngine[] = ['chromium', 'firefox', 'webkit']
 const skip = drivenByPlaywright() ? false : 'lane G5 tests the Playwright driver, and RETEST_DRIVER is not playwright'
@@ -47,7 +49,7 @@ async function serve(t: TestContext): Promise<string> {
 }
 
 for (const engine of engines) {
-  test(`${engine}: Playwright's screenshot of a page that is opening another document answers well within the cleanup budget`, { skip, timeout: 120_000 }, async (t) => {
+  test(`${engine}: the driver's screenshot of a page that is opening another document answers well within the cleanup budget`, { skip, timeout: 120_000 }, async (t) => {
     const baseUrl = await serve(t)
     const folder = await scratchFolder(t)
     const browser = await launchPlaywright({ engine, ...(engine === 'chromium' ? { executablePath: browserPath() } : {}), headless: true, logFile: join(folder, 'browser.log') }, setupMs)

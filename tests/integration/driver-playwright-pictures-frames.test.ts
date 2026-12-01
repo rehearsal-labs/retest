@@ -46,6 +46,7 @@ const served: Record<string, string> = {
   '/cross-frame': html(`<script>document.write('<iframe id="outer" src="' + location.href.replace('localhost', '127.0.0.1').replace('/cross-frame', '/inner') + '" style="position:absolute;left:20px;top:20px;width:300px;height:200px;border:0"></iframe>')</script>`),
   '/secret-frames': html(`${frame('field-frame', '/field', 'left:0;top:0;width:300px;height:60px')}${frame('outer', '/inner', 'left:0;top:80px;width:300px;height:200px')}`),
   '/field': html('<label>Name <input></label>'),
+  '/secret-page': html(`<label style="position:absolute;left:0;top:0">Name <input></label>${frame('outer', '/inner', 'left:0;top:80px;width:300px;height:200px')}`),
 }
 
 const tests = `import { expect, secret, test } from '@rehearsal-labs/retest'
@@ -85,6 +86,12 @@ test("a secret typed in one frame keeps the picture of another frame's element",
   await page.goto('/secret-frames')
   await page.frameLocator('#field-frame').getByLabel('Name').fill(secret('password'))
   await expect(page.frameLocator('#outer').getByTestId('swatch')).toHaveScreenshot('secret')
+})
+
+test("a secret typed in the page keeps the picture of a frame's element", async ({ page }) => {
+  await page.goto('/secret-page')
+  await page.getByLabel('Name').fill(secret('password'))
+  await expect(page.frameLocator('#outer').getByTestId('swatch')).toHaveScreenshot('secret-page')
 })
 `
 
@@ -132,6 +139,12 @@ function passed(run: FinishedRun, name: string): EventOf<'assertion.passed'> {
   return event
 }
 
+function withheld(run: FinishedRun, name: string): void {
+  const result = testNamed(run, name)
+  assert.deepEqual([result.status, result.failure?.class], ['error', 'unsupported'], JSON.stringify(result.failure))
+  assert.match(result.failure?.message ?? '', /the secret "password" was typed into a field that shows its text/)
+}
+
 for (const engine of engines) {
   test(`${engine}: toHaveScreenshot of an element inside frames, measured in the top page's coordinates`, { skip, timeout: 300_000 }, async (t) => {
     const baseUrl = await serve(t)
@@ -175,10 +188,15 @@ for (const engine of engines) {
       passed(run, 'an element in a frame of another site matches its baseline')
     })
 
-    await t.test("a secret typed in one frame withholds the picture of another frame's element", () => {
-      const result = testNamed(run, "a secret typed in one frame keeps the picture of another frame's element")
-      assert.deepEqual([result.status, result.failure?.class], ['error', 'unsupported'], JSON.stringify(result.failure))
-      assert.match(result.failure?.message ?? '', /the secret "password" was typed into a field that shows its text/)
+    // On Firefox the fill into a frame is refused before the picture: the guard reads the keyboard focus on <body>
+    // (R7). That is the fill's, not the picture's, and the lane's report names it.
+    const fillsInFrames = engine === 'firefox' ? 'Firefox refuses the fill into a frame first: the focus reads <body>' : false
+    await t.test("a secret typed in one frame withholds the picture of another frame's element", { skip: fillsInFrames }, () => {
+      withheld(run, "a secret typed in one frame keeps the picture of another frame's element")
+    })
+
+    await t.test("a secret typed in the page withholds the picture of a frame's element", () => {
+      withheld(run, "a secret typed in the page keeps the picture of a frame's element")
     })
   })
 }
