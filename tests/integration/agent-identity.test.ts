@@ -43,6 +43,14 @@ const swapping = `<!doctype html>
 const deletes: LocatorRecipe = { by: 'role', role: 'button', name: 'Delete' }
 const textboxes: LocatorRecipe = { by: 'css', selector: '[data-testid=fields] > input' }
 
+// On the Playwright driver the fill hands its pinned field to Playwright's own wait, which no page script hears: a fill
+// still unanswered a second after it began, its field read-only all that while, is one that waits for that field, since
+// it can only end sooner by failing.
+async function stillWaiting(typing: Promise<unknown>): Promise<void> {
+  const settled = await Promise.race([typing.then(() => true), sleep(1000).then(() => false)]) // long enough for the hand-over's one look
+  assert.equal(settled, false, 'The pinned fill ended before it waited for its read-only field.')
+}
+
 // The page under test with its element identity, or undefined after skipping the case by name.
 async function identityPage(t: TestContext, browser: OwnedBrowser, baseUrl: string): Promise<(OwnedPage & ElementIdentity) | undefined> {
   const page = await openPage(t, browser, baseUrl)
@@ -173,14 +181,18 @@ test('element identity on a real page of the engine under test', async (outer) =
     let typed: Awaited<ReturnType<ElementIdentity['dispatchTo']>>
     const typing = page.dispatchTo({ kind: 'fill', locator: { ...textboxes, pick: 1 }, value: 'meant for f-2' }, secondKey, 5000)
     try {
-      await Promise.race([waited.promise, typing.then(() => {
-        assert.ok(observedWaiting, 'The pinned fill ended before it waited for its read-only field.')
-      })])
+      if (drivenByPlaywright()) await stillWaiting(typing)
+      else {
+        await Promise.race([waited.promise, typing.then(() => {
+          assert.ok(observedWaiting, 'The pinned fill ended before it waited for its read-only field.')
+        })])
+      }
       pages['/sort-permitted'] = 'sort'
       typed = await typing
     } finally {
       observing.mock.restore()
     }
+    t.diagnostic(`the pinned fill answered: ${JSON.stringify(typed)}`)
     assert.ok(!typed.result.ok)
     assert.deepEqual([typed.result.failure.class, typed.result.failure.details, typed.input], ['not_actionable', { refused: 'moved', inputSent: false }, 'not_sent'], typed.result.failure.message)
     const [after] = await keysOf(page, [textboxes])
