@@ -39,7 +39,8 @@ describe('package subpaths', () => {
     assert.equal(typeof runner.collectFiles, 'function')
     assert.equal(typeof runner.validateConfig, 'function')
     assert.equal(new runner.RunFolderError('taken').name, 'RunFolderError')
-    assert.equal(new runner.LaunchError('no browser').failure.class, 'setup_failed')
+    // A host passes no launcher of its own, so the entry has nothing a launcher throws (C-154).
+    assert.equal('LaunchError' in runner, false)
   })
 
   // A host builds its config in memory, and every secret it has may be a function.
