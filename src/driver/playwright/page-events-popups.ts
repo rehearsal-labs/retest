@@ -25,8 +25,8 @@ import { blockedWindow, blockedWindowNote, windowAddress } from './page-events-w
 // one is judged at once by R8's window rule (page-events-windows.ts): a window with no click, tap or key press of
 // Retest's behind it is closed, as a person's browser blocks it, and a wait for it fails. A kept one is set up as a page
 // of its own the moment Playwright tells of it, so its dialogs, pickers and navigations are heard from then on. The one
-// a test waits for goes to it; any other is kept beside its opener, its dialogs answered and told as its opener's, and
-// closed with it.
+// a test waits for goes to it, to the oldest wait when several wait; any other is kept beside its opener, its dialogs
+// answered and told as its opener's, and closed with it.
 
 /** What a page's popups need: the page, its windows, how a popup becomes a page of its own, and where to tell things. */
 export type PagePopupsOptions = {
@@ -58,7 +58,8 @@ export class PagePopups {
   readonly #options: PagePopupsOptions
   // The pages this page opened while nothing waited, kept until this page is disposed.
   readonly #unwaited = new Set<WebSession>()
-  #waiter: Waiter | undefined
+  // The waits armed now, oldest first: each takes its own window, in the order the windows open (C-089).
+  readonly #waiters: Waiter[] = []
   #lostReason: string | undefined
 
   constructor(options: PagePopupsOptions) {
@@ -67,12 +68,13 @@ export class PagePopups {
   }
 
   /**
-   * Arms the page for the next page it opens. The wait settles with that page, or fails when its time runs out, when
-   * `signal` aborts, when the page opens a window Retest blocks, or when this page goes. One wait at a time.
+   * Arms the page for the next page it opens that no wait armed before this one takes. The wait settles with that page,
+   * or fails when its time runs out, when `signal` aborts, when the page opens a window Retest blocks while this is the
+   * oldest wait, or when this page goes. Several waits may be armed at once (C-089): the oldest takes the first window
+   * the page opens after it began, the next one the next window.
    */
   arm({ timeoutMs, signal }: PopupWaitOptions): Promise<PopupArming> {
     if (this.#lostReason !== undefined) return Promise.resolve({ ok: false, failure: lost(this.#lostReason) })
-    if (this.#waiter !== undefined) return Promise.resolve({ ok: false, failure: { class: 'usage', message: 'page.popup() is already waiting for a page on this page. Await it before the next one.' } })
     const deadline = new Deadline(timeoutMs, { signal })
     const { promise, resolve } = Promise.withResolvers<PopupWait>()
     const timer = setTimeout(() => settle({ ok: false, failure: { class: 'timeout', message: `No page opened within ${deadline.budgetMs} ms.` } }), deadline.waitToEndMs)
@@ -81,23 +83,24 @@ export class PagePopups {
     const take = (): void => {
       clearTimeout(timer)
       signal?.removeEventListener('abort', stop)
-      if (this.#waiter === waiter) this.#waiter = undefined
+      const index = this.#waiters.indexOf(waiter)
+      if (index >= 0) this.#waiters.splice(index, 1)
     }
     const waiter: Waiter = { armedAt: this.#options.windows.now(), settle: (wait) => settle(wait), take }
     const settle = (wait: PopupWait): void => {
       take()
       resolve(wait)
     }
-    this.#waiter = waiter
+    this.#waiters.push(waiter)
     if (signal?.aborted === true) stop()
     else signal?.addEventListener('abort', stop, { once: true })
     return Promise.resolve({ ok: true, opened: promise })
   }
 
-  /** This page went away: a wait fails with the reason, and the pages it opens from now on are left alone. */
+  /** This page went away: every wait fails with the reason, and the pages it opens from now on are left alone. */
   lost(reason: string): void {
     this.#lostReason ??= reason
-    this.#waiter?.settle({ ok: false, failure: lost(reason) })
+    for (const waiter of [...this.#waiters]) waiter.settle({ ok: false, failure: lost(reason) })
   }
 
   /** Closes the pages this page opened while nothing waited, within `timeoutMs`, as this page is disposed. */
@@ -107,10 +110,12 @@ export class PagePopups {
     await Promise.all(pages.map((page) => page.dispose(timeoutMs).catch(() => undefined)))
   }
 
-  // Every page this page opens is judged at once: blocked and closed, or set up as a page of its own and kept.
+  // Every page this page opens is judged at once: blocked and closed, or set up as a page of its own and kept. The oldest
+  // wait is the one a window answers: it takes a window kept, and fails for one blocked (R8).
   #opened(popup: Page): void {
     if (this.#lostReason !== undefined) return
-    const judged = this.#options.windows.opened(this.#waiter?.armedAt)
+    const oldest = this.#waiters[0]
+    const judged = this.#options.windows.opened(oldest?.armedAt)
     if (judged.verdict === 'blocked' && this.#options.unasked.target === 'electron') return this.#options.unasked.keep(popup)
     // Lane D9: a raw test's own input reaches the page through Playwright, which Retest does not see, so a window with no
     // input of Retest's behind it may be the test's: it is kept as a page of its own, and noted.
@@ -122,18 +127,17 @@ export class PagePopups {
       const url = popup.url()
       popup.close().catch(() => undefined)
       this.#options.note?.(blockedWindowNote(url))
-      this.#waiter?.settle({ ok: false, failure: blockedWindow() })
+      oldest?.settle({ ok: false, failure: blockedWindow() })
       return
     }
     // The address the popup stands on now: a first document it committed before it was handed over has been told already.
     const initial = popup.url()
     const page = this.#options.open(popup)
     // Playwright can tell of a window after the next action began, so a wait takes only a window that input sent after
-    // it began let through.
-    const waiter = this.#waiter
-    if (waiter === undefined || judged.gestureAt < waiter.armedAt) return this.#keepUnwaited(popup, page)
-    waiter.take()
-    waiter.settle({ ok: true, popup: this.#handed(popup, page, initial) })
+    // it began let through. The waits are oldest first, so when the oldest began after that input, every other did too.
+    if (oldest === undefined || judged.gestureAt < oldest.armedAt) return this.#keepUnwaited(popup, page)
+    oldest.take()
+    oldest.settle({ ok: true, popup: this.#handed(popup, page, initial) })
   }
 
   // A page nothing waited for is kept, so its dialogs are answered, and each is told as this page's.
