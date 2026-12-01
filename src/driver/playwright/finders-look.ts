@@ -12,6 +12,7 @@ import { describeFrames, describeStep, everyStep, frameLocator, stringLiteral, w
 import { Refusal } from './errors.ts'
 import { answerPart, collectPart, newRequest, readAnswer } from './finders-engine.ts'
 import { frameWindow } from './finders-viewport.ts'
+import { traceFrame } from './frame-trace.ts'
 import { buildSteps } from './locators.ts'
 
 // How a look reaches the page: the look engine's one call for a set of located recipes, the frames on a recipe's path
@@ -125,9 +126,11 @@ export class FrameNavigations {
       const frame = this.#pending.get(request)
       if (frame === undefined) return
       this.#pending.delete(request)
+      traceFrame(`finished ${request.url()} in ${frame.url()}`)
       this.#begun.set(withoutFragment(frame.url()), { url: request.url(), until: performance.now() + begunWaitMs, frame })
     })
     const settled = guarded((frame: Frame) => {
+      if (frame.parentFrame() !== null) traceFrame(`committed ${frame.url()}`)
       for (const [request, asked] of this.#pending) if (asked === frame) this.#pending.delete(request)
       this.#begun.delete(withoutFragment(frame.url()))
       for (const [document, begun] of this.#begun) if (begun.frame === frame) this.#begun.delete(document)
@@ -156,6 +159,7 @@ export class FrameNavigations {
    * most, as it waits for a navigation it was told of.
    */
   begun(documentHref: string, url: string): void {
+    traceFrame(`begun ${url} from ${documentHref}`)
     this.#begun.set(withoutFragment(documentHref), { url, until: performance.now() + begunWaitMs })
   }
 
@@ -169,6 +173,7 @@ export class FrameNavigations {
       return
     }
     if (frame.parentFrame() === null) return
+    traceFrame(`request ${request.url()} in ${frame.url()}`)
     this.#pending.set(request, frame)
     this.#begun.delete(withoutFragment(frame.url()))
   }
