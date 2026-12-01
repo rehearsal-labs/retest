@@ -1,3 +1,4 @@
+import type { WithheldValue } from '../../protocol/look-facts.ts'
 import type { ObservedRecord } from '../../protocol/observation-record.ts'
 import type { EventOfType, TestEvent } from '../../reporters/run-record.ts'
 import { isDeepStrictEqual } from 'node:util'
@@ -89,7 +90,15 @@ export function describeObserved(observed: ObservedRecord): string {
   if (observed.visible === false) facts.push('hidden')
   if (observed.text !== null) facts.push(`text ${quoteRecorded(observed.text)}`)
   if (observed.value !== null) facts.push(`value ${quoteRecorded(observed.value)}`)
+  // R1 (D143): the record keeps no value of a password field, nor of a field Retest typed a secret into, and says so.
+  else if (observed.valueWithheld !== undefined) facts.push(withheldValues[observed.valueWithheld])
   return facts.join(', ')
+}
+
+const withheldValues: Readonly<Record<WithheldValue, string>> = {
+  password: 'a password field, its value withheld',
+  secret: 'a field Retest typed a secret into, its value withheld',
+  secure: 'a secure text field, its value withheld',
 }
 
 function listItems(items: ObservedRecord['items'], count: number): string {

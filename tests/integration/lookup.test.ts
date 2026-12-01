@@ -34,7 +34,7 @@ test('scoped locators, picks, CSS, placeholders, patterns, state and page matche
     'reload, back and forward move through the history, and the page reads its address and title',
     'hover moves the mouse onto an element, again at the same place, and onto a disabled one',
     'shortcuts hold their modifiers, and the editing ones edit',
-    'toHaveURL compares the whole address, query and fragment included, and page.url() reads origin and path',
+    'toHaveURL compares the whole address, query and fragment included, and page.url() reads the address',
   ]) {
     const [status, kind, message] = outcome(run, name)
     assert.equal(status, 'passed', `${name}: ${kind} ${message}`)
@@ -137,7 +137,10 @@ test('scoped locators, picks, CSS, placeholders, patterns, state and page matche
   ])
 
   const reloads = eventsOf(run.events, 'action.completed').filter((event) => ['reload', 'goBack', 'goForward', 'hover'].includes(event.command))
-  assert.deepEqual(reloads.map((event) => event.command), ['goBack', 'goForward', 'goBack', 'reload', 'hover', 'hover', 'hover'])
+  // C-065: on the Playwright driver the goBack with no earlier entry completes, staying where it is; on Retest's own
+  // drivers it fails and sends nothing.
+  const moves = drivenByPlaywright() ? ['goBack', 'goForward', 'goBack', 'reload', 'goBack'] : ['goBack', 'goForward', 'goBack', 'reload']
+  assert.deepEqual(reloads.map((event) => event.command), [...moves, 'hover', 'hover', 'hover'])
   const navigations = eventsOf(run.events, 'navigation').filter((event) => event.testId === testNamed(run, 'reload, back and forward move through the history, and the page reads its address and title').testId)
   assert.ok(navigations.filter((event) => event.cause === 'goto').length >= 5, 'goto, back, forward and reload each opened a page as the test asked')
 })

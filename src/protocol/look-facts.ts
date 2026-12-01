@@ -56,6 +56,15 @@ export type ElementBox = { x: number; y: number; width: number; height: number }
 export type WithheldFact = 'password' | 'secret'
 
 /**
+ * Why a look's value is withheld from every record (R1, D143): a web password field's (`password`), a field's Retest
+ * typed a secret into (`secret`), or a phone's or a Mac app's secure text field's (`secure`), whatever its platform gave.
+ */
+export const withheldValues = ['password', 'secret', 'secure'] as const
+
+/** One of `withheldValues`. */
+export type WithheldValue = (typeof withheldValues)[number]
+
+/**
  * What a look read of the facts it was asked for. `editable`, `empty`, `focused`, `viewportRatio`, `attribute`, `css`,
  * `id`, `textContent`, `innerText`, `inputValue` and `box` are the one match's, and absent unless exactly one element
  * matched. `editable` says whether the match takes typing, or why not, `disabled` before `read-only`, and is null for an

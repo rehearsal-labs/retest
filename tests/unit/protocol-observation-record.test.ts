@@ -8,6 +8,7 @@ import {
   observedRecordSchema,
   observedTextLimit,
   valueWithheldFromRecord,
+  withValueWithheld,
 } from '../../src/protocol/observation-record.ts'
 import { parse } from '../../src/protocol/schema.ts'
 import { observationOf } from '../support/observation.ts'
@@ -61,23 +62,41 @@ describe('observedRecord', () => {
     })
   })
 
-  test('R1: the value of a password field or a secret field is left out unless it is empty or only placeholders', () => {
-    const field = (value: string | null, valueWithheld?: 'password' | 'secret') => ({ ...observationOf([{ text: '', visible: true }], value), ...(valueWithheld === undefined ? {} : { valueWithheld }) })
+  test("R1 (D143): a password field's value is left out whatever it holds, and a secret field's unless it is empty or only placeholders", () => {
+    const field = (value: string | null, valueWithheld?: 'password' | 'secret' | 'secure') => ({ ...observationOf([{ text: '', visible: true }], value), ...(valueWithheld === undefined ? {} : { valueWithheld }) })
     const reversed = observedRecord(field('eulav-2424-drac', 'secret'))
     assert.equal(reversed.value, null)
     assert.equal(reversed.valueWithheld, 'secret')
     assert.equal(JSON.stringify(reversed).includes('eulav'), false)
     assert.deepEqual(parse(observedRecordSchema, JSON.parse(JSON.stringify(reversed))), { ok: true, value: reversed })
-    assert.equal(observedRecord(field('typed-by-the-page', 'password')).valueWithheld, 'password')
-    for (const value of ['', '{{password}}', '{{card}}{{password}}']) {
-      const kept = observedRecord(field(value, 'password'))
+    // The page's own value, plain text the test typed, a placeholder or nothing: a password field's value is never written.
+    for (const value of ['pw-canary-4471-xj', 'plain-typed', '', '{{password}}']) {
+      const record = observedRecord(field(value, 'password'))
+      assert.deepEqual([record.value, record.valueWithheld], [null, 'password'], value)
+    }
+    for (const value of ['', '{{card}}', '{{card}}{{password}}']) {
+      const kept = observedRecord(field(value, 'secret'))
       assert.deepEqual([kept.value?.text, kept.valueWithheld], [value, undefined], value)
     }
+    // A native secure text field's too, whatever its platform gave, even nothing, so the record says so either way.
+    for (const value of ['pw-canary-4471-xj', '\u2022\u2022\u2022\u2022', '', null]) {
+      const record = observedRecord(field(value, 'secure'))
+      assert.deepEqual([record.value, record.valueWithheld], [null, 'secure'], String(value))
+    }
     assert.deepEqual(
-      [field('Ada'), field('Ada {{card}}', 'secret'), field('{{card', 'secret'), field(null, 'password')].map(valueWithheldFromRecord),
-      [undefined, 'secret', 'secret', undefined],
+      [field('Ada'), field('Ada {{card}}', 'secret'), field('{{card', 'secret'), field(null, 'password'), field('', 'password'), field(null, 'secure'), field(null, 'secret')].map(valueWithheldFromRecord),
+      [undefined, 'secret', 'secret', 'password', 'password', 'secure', undefined],
     )
     assert.equal(parse(observedRecordSchema, { ...reversed, valueWithheld: 'other' }).ok, false)
+  })
+
+  test('R1 (D143): an observation leaves Retest with the value withheld as the record withholds it, and keeps the rest', () => {
+    const look = { ...observationOf([{ text: '', visible: true }], 'pw-canary-4471-xj'), valueWithheld: 'password' as const }
+    assert.deepEqual(withValueWithheld(look), { ...look, value: null })
+    const plain = observationOf([{ text: '', visible: true }], 'Ada')
+    assert.equal(withValueWithheld(plain), plain)
+    const placeholder = { ...observationOf([{ text: '', visible: true }], '{{card}}'), valueWithheld: 'secret' as const }
+    assert.equal(withValueWithheld(placeholder), placeholder)
   })
 
   test('the schema refuses a record that is not what a look saw', () => {

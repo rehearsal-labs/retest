@@ -3,7 +3,7 @@ import { failureSchema, type Failure } from './failures.ts'
 import { describeInputFiles, fileRecordSchema, inputFileRecordSchema, type FileRecord, type InputFileRecord } from './files.ts'
 import { describeInboxReference, inboxCodeRefSchema, inboxLinkRefSchema, type InboxCodeRef, type InboxLinkRef } from './inbox.ts'
 import { layoutLookSchema, type LayoutLook } from './layout.ts'
-import { lookFactsSchema, observedFactsSchema, type LookFacts, type ObservedFacts, type WithheldFact } from './look-facts.ts'
+import { lookFactsSchema, observedFactsSchema, withheldValues, type LookFacts, type ObservedFacts, type WithheldValue } from './look-facts.ts'
 import { defaultTestIdAttribute, describeLocator, emptyStepSchema, locatorRecipeSchema, stringLiteral, testIdStepsNamed, type EmptyStep, type LocatorRecipe } from './locator.ts'
 import { describeOptionChoice, describeOptionChoices, optionChoiceRecordSchema, type OptionChoiceRecord } from './option-choices.ts'
 import { pageFactsSchema, type PageFacts } from './page-facts.ts'
@@ -175,11 +175,11 @@ export type Observation = {
   emptyStep?: EmptyStep
   facts?: ObservedFacts
   /**
-   * Lane D6, R1: the one match's `value` is a password field's, or a field's Retest typed a secret into. Retest's own
-   * process judges it as it is, and never writes it down, nor hands it to the test file's process, unless it is empty or
-   * only the placeholders of secrets Retest knows (`valueWithheldFromRecord`).
+   * R1 (D143): the one match's `value` is a password field's, a field's Retest typed a secret into, or a native secure
+   * text field's. Retest's own process judges it as it is, and writes it down nowhere, nor hands it to the test file's
+   * process or the door, as `valueWithheldFromRecord` says.
    */
-  valueWithheld?: WithheldFact
+  valueWithheld?: WithheldValue
 }
 
 /** A part of a look at the page: its address or its title. */
@@ -385,7 +385,7 @@ export const observationSchema: Schema<Observation> = s.object({
   itemsTruncated: s.boolean(),
   emptyStep: s.optional(emptyStepSchema),
   facts: s.optional(observedFactsSchema),
-  valueWithheld: s.optional(s.enum(['password', 'secret'])),
+  valueWithheld: s.optional(s.enum(withheldValues)),
 })
 
 const pageLookPartSchema: Schema<PageLookPart> = s.enum(['url', 'title'])
