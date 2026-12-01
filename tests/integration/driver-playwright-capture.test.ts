@@ -699,14 +699,6 @@ async function keptTimeline(recording: AttemptRecording | undefined, fromUs: num
   return sequence.frames.map((frame) => ({ captureUs: frame.captureUs, colour: meanColour(frame.bytes), fate: frame.fate }))
 }
 
-// Each kept frame from `fromUs` to `toUs`: when it was captured, its mean colour and its fate.
-async function keptTimeline(recording: AttemptRecording | undefined, fromUs: number, toUs: number): Promise<{ readonly captureUs: number; readonly colour: Colour; readonly fate: string }[]> {
-  assert.ok(recording?.state === 'recording', 'the recording keeps its frames')
-  const sequence = await recording.store.frames({ fromUs, toUs, maxFrames: 64, maxWidth: 8, maxHeight: 6 }, closeMs)
-  assert.equal(sequence.status, 'ok', sequence.message)
-  return sequence.frames.map((frame) => ({ captureUs: frame.captureUs, colour: meanColour(frame.bytes), fate: frame.fate }))
-}
-
 // Whether the kept frames come to hold one from `fromUs` on that `shows` a colour, within a navigation's budget.
 async function keptColour(recording: AttemptRecording | undefined, fromUs: number, clock: () => number, shows: (colour: Colour) => boolean): Promise<boolean> {
   const deadline = new Deadline(defaultTimeouts.navigation)
