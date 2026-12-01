@@ -24,7 +24,7 @@ const framesLooked = playwright || engineUnderTest().name === 'chromium'
  * One test of the file: its name, its body, and the member that fails it first on Retest's own drivers; or, for a test
  * every driver refuses at the call, the words its refusal says.
  */
-type Case = { readonly name: string; readonly body: string; readonly member?: string; readonly refused?: RegExp }
+type Case = { readonly name: string; readonly body: string; readonly member?: string; readonly refused?: RegExp; readonly fails?: true }
 
 const cases: readonly Case[] = [
   {
@@ -188,6 +188,74 @@ const cases: readonly Case[] = [
     body: `  await expect(page.locator('/*"*/li:has-text("Saved")/*"*/')).toHaveCount(1)`,
   },
   {
+    name: "a pattern with the u or v flag and a quote keeps the steps after it, which find what they say (third review, finding 2)",
+    member: 'filter()',
+    body: `  const items = page.getByRole('list', { name: 'Quotes' }).getByRole('listitem')
+  const found = items.filter({ hasText: /Ada's task/u })
+  await expect(found.filter({ hasText: "Ada's task Done" })).toHaveCount(1)
+  await expect(found.filter({ hasText: /Done/ })).toHaveCount(1)
+  // R9: 'Done' is not the item's whole text, so no item keeps it, whatever the pattern before it holds.
+  await expect(found.filter({ hasText: 'Done' })).toHaveCount(0)`,
+  },
+  {
+    name: "a negative check after a pattern with the u or v flag and a quote fails where the item is there (third review, finding 2)",
+    member: 'filter()',
+    fails: true,
+    body: `  const found = page.getByRole('list', { name: 'Quotes' }).getByRole('listitem').filter({ hasText: /Ada's task/u })
+  await expect(found.filter({ hasText: "Ada's task Done" })).toHaveCount(0)`,
+  },
+  {
+    name: "a pattern with the u or v flag and a double quote keeps the steps after it, which find what they say (third review, finding 2)",
+    member: 'filter()',
+    body: `  const items = page.getByRole('list', { name: 'Quotes' }).getByRole('listitem')
+  const found = items.filter({ hasText: /Say "hi"/u })
+  await expect(found.filter({ hasText: 'Say "hi" Done' })).toHaveCount(1)
+  await expect(found.filter({ hasText: /Done/ })).toHaveCount(1)
+  // R9: 'Done' is not the item's whole text, so no item keeps it, whatever the pattern before it holds.
+  await expect(found.filter({ hasText: 'Done' })).toHaveCount(0)`,
+  },
+  {
+    name: "a negative check after a pattern with the u or v flag and a double quote fails where the item is there (third review, finding 2)",
+    member: 'filter()',
+    fails: true,
+    body: `  const found = page.getByRole('list', { name: 'Quotes' }).getByRole('listitem').filter({ hasText: /Say "hi"/u })
+  await expect(found.filter({ hasText: 'Say "hi" Done' })).toHaveCount(0)`,
+  },
+  {
+    name: "a pattern with the u or v flag and a backtick keeps the steps after it, which find what they say (third review, finding 2)",
+    member: 'filter()',
+    body: `  const items = page.getByRole('list', { name: 'Quotes' }).getByRole('listitem')
+  const found = items.filter({ hasText: /Run \`make\`/v })
+  await expect(found.filter({ hasText: 'Run \`make\` Done' })).toHaveCount(1)
+  await expect(found.filter({ hasText: /Done/ })).toHaveCount(1)
+  // R9: 'Done' is not the item's whole text, so no item keeps it, whatever the pattern before it holds.
+  await expect(found.filter({ hasText: 'Done' })).toHaveCount(0)`,
+  },
+  {
+    name: "a negative check after a pattern with the u or v flag and a backtick fails where the item is there (third review, finding 2)",
+    member: 'filter()',
+    fails: true,
+    body: `  const found = page.getByRole('list', { name: 'Quotes' }).getByRole('listitem').filter({ hasText: /Run \`make\`/v })
+  await expect(found.filter({ hasText: 'Run \`make\` Done' })).toHaveCount(0)`,
+  },
+  {
+    name: "a pattern with the u or v flag and a >> keeps the steps after it, which find what they say (third review, finding 2)",
+    member: 'filter()',
+    body: `  const items = page.getByRole('list', { name: 'Quotes' }).getByRole('listitem')
+  const found = items.filter({ hasText: /a >> b/v })
+  await expect(found.filter({ hasText: 'Pipe a >> b Done' })).toHaveCount(1)
+  await expect(found.filter({ hasText: /Done/ })).toHaveCount(1)
+  // R9: 'Done' is not the item's whole text, so no item keeps it, whatever the pattern before it holds.
+  await expect(found.filter({ hasText: 'Done' })).toHaveCount(0)`,
+  },
+  {
+    name: "a negative check after a pattern with the u or v flag and a >> fails where the item is there (third review, finding 2)",
+    member: 'filter()',
+    fails: true,
+    body: `  const found = page.getByRole('list', { name: 'Quotes' }).getByRole('listitem').filter({ hasText: /a >> b/v })
+  await expect(found.filter({ hasText: 'Pipe a >> b Done' })).toHaveCount(0)`,
+  },
+  {
     name: "locator() refuses an engine of Playwright's that runs in the page's own world (finding 1, R6)",
     refused: /^locator\(\) takes a CSS or XPath selector, received "_react=Checkout"\. _react= is one of Playwright's selector engines, which Retest does not take/,
     body: `  await expect(page.locator('_react=Checkout')).toHaveCount(0)`,
@@ -290,8 +358,8 @@ test("getByTestId reads the config's attribute and takes a RegExp, and getByText
   assert.deepEqual(clicks.map((event) => event.locator), [{ by: 'testId', value: 'save' }])
 })
 
-// Each case's result: passed on the Playwright driver, refused by name where the case says, and on Retest's own drivers
-// refused with the one error naming the member the case needs.
+// Each case's result: passed on the Playwright driver, or failed where the case says it must, refused by name where the
+// case says, and on Retest's own drivers refused with the one error naming the member the case needs.
 async function checkCases(t: TestContext, results: readonly TestResult[], chosen: readonly Case[]): Promise<void> {
   for (const each of chosen) {
     const result = results.find((found) => found.name === each.name)
@@ -299,11 +367,13 @@ async function checkCases(t: TestContext, results: readonly TestResult[], chosen
     await t.test(each.name, (sub) => {
       const observed: Record<string, string> = result.failure === undefined ? { status: result.status } : { status: result.status, failure: result.failure.class }
       const refused = !playwright && each.member !== undefined
-      const expected: Record<string, string> = each.refused !== undefined ? { status: 'failed', failure: 'usage' } : refused ? { status: 'error', failure: 'unsupported' } : { status: 'passed' }
+      const expected: Record<string, string> = each.refused !== undefined ? { status: 'failed', failure: 'usage' } : refused ? { status: 'error', failure: 'unsupported' } : each.fails === true ? { status: 'failed', failure: 'check_failed' } : { status: 'passed' }
       if (result.failure !== undefined) sub.diagnostic(`the test's failure: ${result.failure.message}`)
       engineCase.assertOutcome(sub, observed, expected)
       if (each.refused !== undefined) assert.match(result.failure?.message ?? '', each.refused)
       else if (refused) assert.match(result.failure?.message ?? '', new RegExp(`^Not supported: locatorForms\\nRetest's own \\S+ driver cannot find with ${escaped(each.member ?? '')}\\.\\nRun this test on the Playwright driver: set RETEST_DRIVER=playwright\\.$`))
+      // A check that must fail fails because it found the one item it says is not there.
+      else if (each.fails === true) assert.match(result.failure?.message ?? '', /\) matched 1 element, expected 0\. Looked \d+ times? in \d+ ms\.$/)
       else assert.equal(result.failure, undefined, result.failure?.message)
     })
   }
