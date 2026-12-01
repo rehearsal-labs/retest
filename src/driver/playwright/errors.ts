@@ -3,7 +3,7 @@ import { originAndPath } from '../../browser/page-url.ts'
 import { failureSchema } from '../../protocol/failures.ts'
 import { parse } from '../../protocol/schema.ts'
 import { DeadlineReached } from './call.ts'
-import { pinGoneText } from './finders-engine.ts'
+import { pinGoneText } from './pin-gone.ts'
 
 // How a Playwright error becomes a Retest failure. Playwright's own message never goes into a failure whole: its call
 // log can name a full address with its query, and a later line can quote page text. Only `playwrightErrorText`, the

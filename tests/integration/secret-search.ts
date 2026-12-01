@@ -33,6 +33,17 @@ function formsOf(value: string): Form[] {
 }
 
 /**
+ * A value as a page may remake it before it shows or keeps it: as given, in groups of four parted by spaces as a card
+ * number is, reversed, upper-cased and lower-cased. Each is searched for in every form and part, as the value is.
+ *
+ * @example reformattedForms('4242424242424242') // ['4242424242424242', '4242 4242 4242 4242', '2424242424242424']
+ */
+export function reformattedForms(value: string): string[] {
+  const grouped = value.replace(/(.{4})(?=.)/g, '$1 ')
+  return [...new Set([value, grouped, [...value].reverse().join(''), value.toUpperCase(), value.toLowerCase()])]
+}
+
+/**
  * Whether `text` holds `value` in any form or part.
  *
  * @example textHolds('typed {{email}}', 'ada.canary@example.com') // false

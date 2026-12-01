@@ -6,7 +6,7 @@ import { actionEngineName, actionPart } from '../../src/driver/playwright/action
 import { measureEngineName, measurePart } from '../../src/driver/playwright/capture-measure.ts'
 import { Refusal } from '../../src/driver/playwright/errors.ts'
 import { frameScope } from '../../src/driver/playwright/finders.ts'
-import { answerPart, changesPart, collectPart, lookEngineName, markPart, pinnedAnywherePart, pinPart, visiblePart } from '../../src/driver/playwright/finders-engine.ts'
+import { answerPart, changesPart, collectPart, lookEngineName, markPart, notePasswordsPart, pinnedAnywherePart, pinPart, visiblePart } from '../../src/driver/playwright/finders-engine.ts'
 import { guardEngineName, guardPart } from '../../src/driver/playwright/guard.ts'
 import { checkSelector, orIn, ownPartIn } from '../../src/driver/playwright/joined-selector.ts'
 import { locateIn } from '../../src/driver/playwright/locators.ts'
@@ -328,6 +328,7 @@ function ownParts(): OwnPart[] {
     { name: 'pinPart', engine: lookEngineName, part: pinPart(key), sent: `p:${key}`, read: asWritten },
     { name: 'pinnedAnywherePart', engine: lookEngineName, part: pinnedAnywherePart(key), sent: `q:${key}`, read: asWritten },
     { name: 'markPart', engine: lookEngineName, part: markPart, sent: 'm', read: asWritten },
+    { name: 'notePasswordsPart', engine: lookEngineName, part: notePasswordsPart, sent: 'w', read: asWritten },
     { name: 'changesPart', engine: lookEngineName, part: changesPart, sent: 'n', read: asWritten },
     { name: 'actionPart select', engine: actionEngineName, part: actionPart({ read: 'select', choices, multiple, runs: true }), sent: { read: 'select', choices, multiple, runs: true }, read: fromPercent },
     { name: 'actionPart selection', engine: actionEngineName, part: actionPart({ read: 'selection', choices }), sent: { read: 'selection', choices }, read: fromPercent },
@@ -387,5 +388,5 @@ test(`every part Retest writes of its own is read by Playwright 1.65.1 after eve
   }
   assert.deepEqual(wrong.slice(0, 10), [])
   t.diagnostic(`${partChains} chains: ${joins} joins of Retest's own parts read back`)
-  assert.ok(joins > partChains * 16 * 2, `too few joins: ${joins}`)
+  assert.ok(joins > partChains * 17 * 2, `too few joins: ${joins}`)
 })

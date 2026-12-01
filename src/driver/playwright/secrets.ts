@@ -184,7 +184,7 @@ async function fieldFrame(session: PageSession, recipe: LocatorRecipe, field: Lo
 function readerKind(reader: MadeUpReader): MadeUpReaderKind {
   if (reader.untold === 'served-before') return 'served-before'
   if (reader.untold === 'unanswered') return 'untold'
-  if (reader.untold === 'service-worker' || reader.untold === 'created') return reader.untold
+  if (reader.untold === 'service-worker' || reader.untold === 'created' || reader.untold === 'site-worker') return reader.untold
   const kinds = { field: 'field', frame: 'frame', opener: 'opener', opened: 'popup', related: 'by-name' } as const
   return kinds[reader.whose]
 }
