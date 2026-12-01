@@ -9,7 +9,6 @@ import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { assertOk, check, click, failureOf, fill, goto, observe, observeUntil, openApp, openPage, servePages, setupMs, sharedBrowser, within } from './browser-harness.ts'
-import { engineUnderTest } from './engines.ts'
 
 // The pages a page opens, on Chrome, against the driver: a page armed for a popup hands over the next page it opens,
 // held before its first document, so the popup's first page has Retest's input guard as much as any other. The popup
@@ -155,13 +154,11 @@ test('a popup is a web session of its own: it can be named and pictured, apart f
 // driver's, which read each engine's own list of browsing contexts; on the Playwright driver they run on every engine,
 // and a page that is gone is told by the beats it no longer sends.
 
-// On WebKit the fill answers that it typed the text, and the field of the replaced document stays empty: a defect of the
-// Playwright driver this case found when it came back from Retest's own WebKit driver, which held it (lane E report).
-const replacedTyping = engineUnderTest().name === 'webkit' ? 'open defect on WebKit: a fill into the document that replaced a popup\'s first answers ok, and the field stays empty' : false
-
-test("a popup window.open sends to its opener's origin takes typing, keys and clicks in the document that replaced its first", { skip: replacedTyping }, async (t) => {
+test("a popup window.open sends to its opener's origin takes typing, keys and clicks in the document that replaced its first", async (t) => {
   // The form's own capturing listener on its window stops every key from going further, so only a guard whose relays
-  // came before it, on the window the popup kept, hears the keys.
+  // came before it, on the window the popup kept, hears the keys. On WebKit Playwright makes a guard for each of the
+  // window's documents, and the second, never armed, stopped the text the first had heard arrive: the fill answered done
+  // with the field empty (lane E). A window holds one guard now.
   const site = await servePages(t, {
     '/': '<!doctype html><title>Opener</title><button data-testid="open" onclick="window.open(\'/form\')">Open</button>',
     '/form': '<!doctype html><title>Form</title><script>for (const type of [\'keydown\', \'keyup\']) addEventListener(type, (event) => event.stopImmediatePropagation(), true)</script><input data-testid="name" autocomplete="off"><button data-testid="show" onclick="document.querySelector(\'[data-testid=shown]\').textContent = document.querySelector(\'[data-testid=name]\').value">Show</button><p data-testid="shown"></p>',

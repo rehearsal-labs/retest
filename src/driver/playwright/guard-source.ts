@@ -36,6 +36,7 @@ const captureSource = String.raw`function capturePrimordials() {
     charCodeAt: String.prototype.charCodeAt,
     toLowerCase: String.prototype.toLowerCase,
     addEventListener: EventTarget.prototype.addEventListener,
+    removeEventListener: EventTarget.prototype.removeEventListener,
     dispatchEvent: EventTarget.prototype.dispatchEvent,
     preventDefault: Event.prototype.preventDefault,
     stopImmediatePropagation: Event.prototype.stopImmediatePropagation,
@@ -117,7 +118,8 @@ const captureSource = String.raw`function capturePrimordials() {
     window,
     // The window's document as it is now. On Firefox a frame of the page's own origin keeps the window of its first,
     // empty document, and Playwright runs no init script for the document that replaces it, so the guard made for the
-    // empty document is the frame's guard and must read the document the window holds when it is asked (lane G5).
+    // empty document is the frame's guard and must read the document the window holds when it is asked (lane G5). A
+    // window window.open opened keeps it on WebKit too, where the init script runs again and makes no second guard.
     // The window's document is an own accessor of every window, which no page can redefine.
     windowDocument: getter(window, 'document'),
     document,
@@ -846,6 +848,7 @@ const guardSource = String.raw`function createGuard(P, reportName, shareable) {
     else if (op === 'aim') result = aim(target)
     else if (op === 'verdict') result = verdict(request)
     else if (op === 'stray') result = make([['status', 'stray'], ['documentId', documentId], ['strays', strayAnswer()]])
+    else if (op === 'present') result = make([['status', 'present']])
     else if (op === 'strays-pass' && shareable === true) {
       straysPass = true
       result = make([['status', 'passing']])
@@ -864,7 +867,8 @@ const guardSource = String.raw`function createGuard(P, reportName, shareable) {
 
 /**
  * The init script: makes the guard of each document and frame before its own scripts run, and answers the bridge's
- * request event, which it stops before any other listener can hear it. It puts nothing on the window. With `shareable`,
+ * request event, which it stops before any other listener can hear it. A document that keeps the window of the empty
+ * document before it keeps that document's guard, and the script makes none. It puts nothing on the window. With `shareable`,
  * the browser may be shared with a raw test (lane D9): the guard then takes one more command, `strays-pass`, after which
  * a key or text that reaches the document with nothing armed goes on, since it is the test's own typing, which Retest
  * never arms. Until that command, and in every other browser, such typing is stopped; armed input is guarded as ever.
@@ -875,9 +879,24 @@ export function guardInitSource(names: BridgeNames, shareable = false): string {
   const capture = ${captureSource}
   const createGuard = ${guardSource}
   const P = capture()
-  const guard = createGuard(P, ${JSON.stringify(names.report)}, ${shareable ? 'true' : 'false'})
   const options = P.create(null)
   options.capture = true
+  // One guard to a window. A window keeps the guard of its first, empty document when a document of the same origin
+  // replaces that one, and on WebKit, in a window window.open opened, Playwright runs this script again for the new
+  // document: a second guard there, never armed, would stop as stray the text the first was armed for, after the first
+  // had heard it arrive. The first guard answers the bridge and stops each request before any later listener hears it,
+  // so a request this script's own listener hears finds no guard, and one it does not hear finds one, which stays.
+  let unanswered = false
+  const onUnanswered = () => {
+    unanswered = true
+  }
+  P.apply(P.addEventListener, P.window, [${JSON.stringify(names.request)}, onUnanswered, options])
+  const present = P.create(null)
+  present.detail = '{"op":"present"}'
+  P.apply(P.dispatchEvent, P.window, [new P.CustomEventConstructor(${JSON.stringify(names.request)}, present)])
+  P.apply(P.removeEventListener, P.window, [${JSON.stringify(names.request)}, onUnanswered, options])
+  if (!unanswered) return
+  const guard = createGuard(P, ${JSON.stringify(names.report)}, ${shareable ? 'true' : 'false'})
   const onRequest = (event) => {
     P.apply(P.stopImmediatePropagation, event, [])
     const command = P.apply(P.customEventDetail, event, [])

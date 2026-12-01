@@ -212,6 +212,12 @@ describe('the page sources', () => {
     for (const forbidden of ['window.__', 'globalThis.', '.data', '.key ']) assert.ok(!passing.includes(forbidden), `the script holds ${forbidden}`)
   })
 
+  test('make no second guard in a window that has one: the init script asks the bridge before it makes one (lane E)', () => {
+    const source = guardInitSource(names)
+    const asked = source.indexOf('{"op":"present"}')
+    assert.ok(asked > 0 && asked < source.lastIndexOf('createGuard(P, "retest-report-name"'), 'it asks before it makes a guard')
+  })
+
   test('carry the event names, which is all a page would need to reach the guard', () => {
     assert.ok(guardInitSource(names).includes('"retest-request-name"') && guardInitSource(names).includes('"retest-reply-name"'))
     assert.ok(guardFinderSource(names).includes('"retest-request-name"') && guardFinderSource(names).includes('"retest-reply-name"'))
