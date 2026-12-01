@@ -35,7 +35,8 @@ const served: Record<string, string> = {
   '/nested': html(frame('outer', '/middle', 'left:10px;top:10px;width:340px;height:260px')),
   '/middle': html(frame('inner', '/inner', 'left:20px;top:20px;width:300px;height:200px')),
   '/tall-frame': html(frame('outer', '/tall', 'left:20px;top:20px;width:300px;height:150px')),
-  '/tall': html(`<div style="height:600px"></div>${swatchAt('left:30px;top:640px')}<div style="height:600px"></div>`),
+  // Below the frame's fold, yet inside the top page's viewport: only the frame's own box says it is not shown.
+  '/tall': html(`<div style="height:900px"></div>${swatchAt('left:30px;top:200px')}`),
   '/moving-frame': html(frame('outer', '/moving', 'left:20px;top:20px;width:340px;height:120px')),
   '/moving': `<!doctype html><style>@keyframes slide { from { left: 10px } to { left: 260px } }
 #slider { position: absolute; top: 20px; left: 10px; width: 60px; height: 60px; background: rgb(255,0,0); animation: slide 2s linear infinite }</style>
