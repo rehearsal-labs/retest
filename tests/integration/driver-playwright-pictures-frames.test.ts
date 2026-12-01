@@ -156,10 +156,13 @@ for (const engine of engines) {
     const env = { RETEST_FRAMES_PASSWORD: value }
     const written = await runProject(t, root, { timeouts, env, args: ['--grep', '/baseline/', '--update-screenshots'] })
     assert.equal(written.exit.code, 0, written.stderr)
-    assert.deepEqual(eventsOf(written.events, 'baseline.written').map((event) => [event.name, event.width, event.height]).toSorted(), [
-      ['cross', 120, 80], ['framed', 120, 80], ['masked', 200, 100], ['moving', 60, 60], ['nested', 120, 80], ['tall', 120, 80],
-    ])
     const run = await runProject(t, root, { timeouts, env })
+
+    await t.test('each baseline is its element, whole', () => {
+      assert.deepEqual(eventsOf(written.events, 'baseline.written').map((event) => [event.name, event.width, event.height]).toSorted(), [
+        ['cross', 120, 80], ['framed', 120, 80], ['masked', 200, 100], ['moving', 60, 60], ['nested', 120, 80], ['tall', 120, 80],
+      ])
+    })
 
     await t.test('an element in a frame, and in a frame inside a frame, is pictured whole and nothing around it', () => {
       for (const name of ['framed', 'nested']) assert.equal(share(baselineOf(root, engine, name), isSwatch), 1, `${name}: every pixel is the swatch`)
