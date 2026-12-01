@@ -1,7 +1,5 @@
 import type { TestContext } from 'node:test'
-import type { OwnedBrowser, OwnedPage } from '../../src/browser/contract.ts'
 import type { AriaRole } from '../../src/protocol/aria-role.ts'
-import type { CommandResult } from '../../src/protocol/commands.ts'
 import type { LocatorRecipe } from '../../src/protocol/locator.ts'
 import type { EngineDifference } from './driver-playwright-finders-roles.ts'
 import assert from 'node:assert/strict'
@@ -9,7 +7,7 @@ import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { test } from 'node:test'
 import { ariaRoles } from '../../src/protocol/aria-role.ts'
-import { closeMs, servePages, setupMs } from './browser-harness.ts'
+import { servePages } from './browser-harness.ts'
 import { playwrightContracts, playwrightRoleTable } from './driver-playwright-finders-roles.ts'
 
 // Role membership on Chrome and WebKit, read side by side: each element kind the WebKit review and its fix read, on a
@@ -244,9 +242,6 @@ const namesLookups: readonly (readonly [AriaRole, string])[] = [
 ]
 
 const allCases: readonly Case[] = [...cases, { html: namesPage, named: namesLookups }]
-
-/** What one lookup answered: a count, or the class and named role of a failure. */
-type Answer = { readonly count: number } | { readonly failure: string; readonly role: unknown; readonly message: string }
 
 /** Every lookup a case makes: each ARIA role with no name, then its named and label lookups. */
 function lookupsOf(entry: Case): LocatorRecipe[] {
