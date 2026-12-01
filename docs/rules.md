@@ -143,6 +143,13 @@ What R1 cannot do:
   not say which page made it. It counts both as made up. So an app that builds its frames from `blob:` addresses gets
   its secret refused in a test with a route. Give the target `serviceWorkers: 'block'`, or type the secret in a test
   with no route.
+- The same holds after the secret is typed, on the Playwright driver. A route's answer that a browser could show as a
+  page, to a service worker's own request of the field's site, is not served while the field's page is open. A page a
+  service worker answers into the field's page, or a page linked to it, fails the test under R1 and names the worker:
+  "A service worker answered … after {{password}} was typed into a page whose fields a document there could read." By
+  then the page has arrived, and nothing can stop it from reading the field. On Chromium a worker's cache that a route
+  filled earlier serves such a page; on Firefox and WebKit a route never reaches a worker's own requests. Give the
+  target `serviceWorkers: 'block'` to keep this from happening.
 - Retest has no list of the public parts of domain names, such as `co.uk`. It counts two hosts as one site when they
   share their last two labels, so `a.example.co.uk` and `b.other.co.uk` count as one. This can refuse a secret that no
   page could have read. It never lets one through that a page could read.
