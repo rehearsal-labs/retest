@@ -1717,6 +1717,7 @@ Playwright's members that Retest leaves out of its own objects fail `unsupported
 
 - The page: `evaluate()`, `evaluateHandle()`, `waitForFunction()`, `addInitScript()`, `addScriptTag()`, `exposeFunction()`, `exposeBinding()`, `waitForRequest()`, `waitForResponse()`, `routeWebSocket()`, `routeFromHAR()`, `setContent()`, `request`, `setExtraHTTPHeaders()`, `mouse`, `touchscreen`, `addLocatorHandler()`, `removeLocatorHandler()`, `bringToFront()`, `dragAndDrop()`, `clock`, `pdf()`, `screenshot()`, `opener()`, `content()`, `emulateMedia()`, `frames()`, `mainFrame()` and `workers()`.
 - A locator: `evaluate()`, `evaluateAll()`, `evaluateHandle()`, `elementHandle()`, `elementHandles()`, `highlight()`, `screenshot()` and `type()`.
+- A frame locator: `first()`, `last()`, `nth()` and `owner()`. Name the one frame in the selector of `page.frameLocator()` instead, and find the frame's element with a locator of its own.
 - `page.context()`: `pages()`, `request`, `cookies()`, `addCookies()`, `clearCookies()`, `setExtraHTTPHeaders()`, `grantPermissions()`, `clearPermissions()`, `routeFromHAR()`, `routeWebSocket()`, `addInitScript()`, `exposeFunction()` and `exposeBinding()`.
 
 `test.beforeAll()`, `afterAll()`, `extend()`, `use()`, `fixme()`, `fail()`, `slow()`, `info()`, `test.describe.configure()` and `test.step.skip()` fail the same way and say what to write instead. Raw access gives Playwright's page, not its test runner, so their refusals do not mention it.

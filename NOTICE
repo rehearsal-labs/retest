@@ -1,0 +1,28 @@
+Retest
+
+This product includes code ported from Playwright (https://github.com/microsoft/playwright), release 1.65.1.
+Playwright is Copyright (c) Microsoft Corporation and licensed under the Apache License, Version 2.0
+(http://www.apache.org/licenses/LICENSE-2.0). Each port below names the Playwright file it comes from; its source
+path is under src/ in the repository and its built path under dist/ in the published package.
+
+1. protocol/css-tokens.ts (dist/protocol/css-tokens.js)
+   A port of Playwright's CSS tokenizer, packages/isomorphic/cssTokenizer.ts. That file states its own licence and
+   origin, quoted as its header writes them:
+     "The code in this file is licensed under the CC0 license.
+     http://creativecommons.org/publicdomain/zero/1.0/
+     It is free to use for any purpose. No attribution, permission, or reproduction of this license is required."
+     "Original at https://github.com/tabatkins/parse-css"
+
+2. protocol/locator.ts (dist/protocol/locator.js), the block from its selector-parser comment to cssPartProblem
+   A port of parseSelectorString from packages/isomorphic/selectorParser.ts, and of the pseudo-class name check of
+   parseCSS with customCSSNames from packages/isomorphic/cssParser.ts and selectorParser.ts.
+   Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
+
+3. driver/playwright/network-patterns.ts (dist/driver/playwright/network-patterns.js)
+   A port of urlMatches, resolveGlobBase and globToRegexPattern from packages/isomorphic/urlMatch.ts.
+   Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
+
+4. driver/playwright/finders-states.ts (dist/driver/playwright/finders-states.js)
+   A port of getAriaRole, getAriaDisabled, getReadonly, retarget and the expect of each matcher from Playwright's
+   injected script: packages/injected/src/roleUtils.ts, domUtils.ts and injectedScript.ts.
+   Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.

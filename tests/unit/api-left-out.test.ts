@@ -2,7 +2,7 @@ import type { LeftOutMember, LeftOutOwner } from '../../src/api/left-out.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { test as retestTest } from '../../src/index.ts'
-import { AppContext, AppLocator, AppPage } from '../../src/api/app-page.ts'
+import { AppContext, AppFrame, AppLocator, AppPage } from '../../src/api/app-page.ts'
 import { RetestError } from '../../src/api/failure.ts'
 import { isLeftOut, leftOutMembers, leftOutMessage } from '../../src/api/left-out.ts'
 import { guard } from '../../src/playwright/not-yet.ts'
@@ -33,7 +33,7 @@ function thrownBy(work: () => unknown): RetestError {
 }
 
 // The objects a test reaches inside a run, whose refusals carry the raw access sentence.
-const owners: readonly Extract<LeftOutOwner, 'page' | 'locator' | 'context'>[] = ['page', 'locator', 'context']
+const owners: readonly Extract<LeftOutOwner, 'page' | 'locator' | 'frameLocator' | 'context'>[] = ['page', 'locator', 'frameLocator', 'context']
 
 describe('a member Retest leaves out', () => {
   for (const owner of owners) {
@@ -41,7 +41,7 @@ describe('a member Retest leaves out', () => {
       test(`${owner}.${member.name} fails by name inside a test, with the raw access sentence, and sends nothing`, async () => {
         const { runPage, commands } = inProcessRun(file, page)
         const verdict = await runPage(({ page: handle }) => {
-          const target = owner === 'page' ? handle : owner === 'locator' ? handle.getByTestId('save') : handle.context()
+          const target = { page: handle, locator: handle.getByTestId('save'), frameLocator: handle.frameLocator('iframe'), context: handle.context() }[owner]
           return use(target, member)
         })
         assert.equal(verdict.failure?.class, 'unsupported', `${owner}.${member.name}`)
@@ -81,7 +81,7 @@ describe('a member Retest leaves out', () => {
   })
 
   test("is none of the members Retest has, stays out of every object's own keys, and keeps instanceof", async () => {
-    const prototypes: Readonly<Record<'page' | 'locator' | 'context', object>> = { page: AppPage.prototype, locator: AppLocator.prototype, context: AppContext.prototype }
+    const prototypes: Readonly<Record<(typeof owners)[number], object>> = { page: AppPage.prototype, locator: AppLocator.prototype, frameLocator: AppFrame.prototype, context: AppContext.prototype }
     for (const owner of owners) {
       for (const member of leftOutMembers[owner]) {
         const descriptor = Object.getOwnPropertyDescriptor(prototypes[owner], member.name)
