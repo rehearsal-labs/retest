@@ -2,22 +2,27 @@ import type { PlaywrightOutcome, RetestOutcome } from '../support/equality-pairs
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { expect } from '../../src/index.ts'
-import { looseDifference, NotCompared, strictDifference } from '../../src/assertions/equality.ts'
+import { looseDifference, NotCompared, refusedKinds, strictDifference } from '../../src/assertions/equality.ts'
 import { equalCheck, notComparedBy, strictEqualCheck } from '../../src/assertions/value-checks.ts'
 import { inProcessRun } from '../support/api/in-process-run.ts'
 import { equalityPairs } from '../support/equality-pairs.ts'
 
-// Lane D2, C-051: toEqual and toStrictEqual compare as Playwright Test 1.65.1 does, and refuse by name what Playwright
-// would compare by its own keys alone. Playwright's outcomes are data measured at that release (equality-pairs.ts).
+// Lane D2, C-051 and D167: toEqual and toStrictEqual compare as Playwright Test 1.65.1 does, instances of classes
+// included, and refuse by name only where Playwright's own answer is broken or meaningless. Playwright's outcomes are
+// data measured at that release (equality-pairs.ts).
 
 const file = 'tests/equality.retest.ts'
+
+// The kinds each comparison of the table refused, gathered as the table runs.
+const refusedInTable = new Set<string>()
 
 function outcome(difference: (actual: unknown, expected: unknown) => string | undefined, [actual, expected]: readonly [unknown, unknown]): RetestOutcome {
   try {
     return difference(actual, expected) === undefined ? 'equal' : 'unequal'
   } catch (error) {
-    if (error instanceof NotCompared) return 'refused'
-    throw error
+    if (!(error instanceof NotCompared)) throw error
+    refusedInTable.add(error.kind)
+    return 'refused'
   }
 }
 
@@ -34,6 +39,11 @@ describe('C-051: toEqual and toStrictEqual against Playwright Test 1.65.1', () =
       }
     })
   }
+
+  test('Retest refuses exactly the kinds D167 names, and the table meets every one of them', () => {
+    assert.deepEqual([...refusedKinds], ['ArrayBuffer', 'SharedArrayBuffer', 'DataView', 'Promise', 'WeakMap', 'WeakSet', 'WeakRef', 'Blob', 'File', 'errors', 'one way'])
+    assert.deepEqual([...refusedInTable].sort(), [...refusedKinds].sort())
+  })
 
   test('the table holds every kind the brief names', () => {
     const names = equalityPairs.map((pair) => pair.name).join('\n')
@@ -54,17 +64,11 @@ describe('where two values differ, and why one is not compared', () => {
     assert.equal(looseDifference(new Error('x'), new Error('y')), '.message')
   })
 
-  test('each refusal says what Playwright would leave unseen and what to compare instead', () => {
-    class Point {
-      readonly x: number
-      constructor(x: number) {
-        this.x = x
-      }
-    }
+  test("each refusal says why Playwright's answer is not taken and what to compare instead", () => {
     const refusal = (check: ReturnType<typeof equalCheck>, actual: unknown): string | undefined => notComparedBy(check, actual)
     assert.equal(
-      refusal(equalCheck({ items: [new Point(1)] }), { items: [new Point(1)] }),
-      'toEqual does not compare an instance of Point in Retest, found at items[0]: toEqual in Playwright compares only its own keys, so what a class keeps in private fields or works out in getters is never compared. Compare the fields you mean as a plain object, such as expect({ ...point }).toEqual({ x: 1, y: 2 }).',
+      refusal(equalCheck({ items: [Promise.resolve(1)] }), { items: [Promise.resolve(1)] }),
+      'toEqual does not compare a Promise in Retest, found at items[0]: toEqual in Playwright finds any two Promises equal. Await it, then compare its value.',
     )
     assert.equal(
       refusal(strictEqualCheck(new Uint8Array([1]).buffer), new Uint8Array([2]).buffer),
@@ -80,29 +84,42 @@ describe('where two values differ, and why one is not compared', () => {
     )
     assert.equal(
       refusal(equalCheck(new Set([{ x: 1 }, { y: 2 }])), new Set([{ x: 1 }, { x: 1 }])),
-      'toEqual does not compare these two Sets in Retest: each member of the first has an equal one in the second, but not each of the second in the first, and toEqual in Playwright reads them one way only. Compare them as arrays in one order, such as expect([...first].sort()).toEqual([...second].sort()).',
+      'toEqual does not compare these two Sets in Retest: each member of the first has an equal one in the second, but not each of the second in the first, and toEqual in Playwright reads them one way only, so its answer turns on which value it is given first. Compare them as arrays in one order, such as expect([...first].sort()).toEqual([...second].sort()).',
     )
     assert.equal(refusal(equalCheck({ x: 1 }), { x: 1 }), undefined)
+    assert.equal(refusal(equalCheck(new TypeError('x')), new Error('x')), undefined, "toEqual leaves an error's class to its rule for every object, as Playwright's")
   })
 })
 
-describe('a value not compared, through expect', () => {
-  test('fails as unsupported by name, at once, negated or not, and soft or not', async () => {
+describe('toEqual and toStrictEqual through expect', () => {
+  test('instances of a class compare by their own keys, as in Playwright, and toStrictEqual also by their class', async () => {
     class Task {
       readonly title: string
       constructor(title: string) {
         this.title = title
       }
     }
+    const { runPage } = inProcessRun(file, () => undefined)
+    const verdict = await runPage(() => {
+      expect(new Task('a')).toEqual({ title: 'a' })
+      expect(new Task('a')).toStrictEqual(new Task('a'))
+      expect(new Task('a')).not.toStrictEqual({ title: 'a' })
+      expect(new Task('a')).not.toEqual(new Task('b'))
+      expect([new Task('a')]).toContainEqual({ title: 'a' })
+    })
+    assert.equal(verdict.failure, undefined)
+  })
+
+  test('a value not compared fails as unsupported by name, at once, negated or not, and soft or not', async () => {
     for (const call of [
-      () => expect(new Task('a')).toEqual({ title: 'a' }),
-      () => expect(new Task('a')).not.toStrictEqual(new Task('b')),
-      () => expect.soft([new Task('a')]).toContainEqual({ title: 'a' }),
+      () => expect(new Blob(['a'])).toEqual(new Blob(['a'])),
+      () => expect(new WeakMap()).not.toStrictEqual(new WeakMap()),
+      () => expect.soft([new Blob(['a'])]).toContainEqual(new Blob(['a'])),
     ]) {
       const { runPage } = inProcessRun(file, () => undefined)
       const verdict = await runPage(() => call())
       assert.equal(verdict.failure?.class, 'unsupported')
-      assert.match(verdict.failure?.message ?? '', /^to(Strict)?(Contain)?Equal does not compare an instance of Task in Retest/)
+      assert.match(verdict.failure?.message ?? '', /^to(Strict)?(Contain)?Equal does not compare a (Blob|WeakMap) in Retest/)
       assert.match(String(verdict.failure?.details?.['matcher']), /toEqual|toStrictEqual|toContainEqual/)
     }
   })

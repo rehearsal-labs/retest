@@ -296,8 +296,14 @@ describe('C-048, C-049: the matchers send what Retest judges, and refuse what st
 describe('C-050: the value matchers Playwright Test has', () => {
   test('each passes on what it names, negated too, and is written as the test wrote it', async () => {
     const { runPage, events } = inProcessRun(file, () => undefined)
+    class Task {
+      readonly title: string
+      constructor(title: string) {
+        this.title = title
+      }
+    }
     const verdict = await runPage(() => {
-      expect({ title: 'a', tags: [1] }).toStrictEqual({ title: 'a', tags: [1] })
+      expect(new Task('a')).toStrictEqual(new Task('a'))
       callLoosely(expect({ a: 1 }).not, 'toStrictEqual', [{ a: 1, b: undefined }])
       expect({ a: 1 }).toEqual({ a: 1 })
       expect([{ a: 1 }]).toContainEqual({ a: 1 })
