@@ -1,4 +1,3 @@
-import type { IntervalHistogram } from 'node:perf_hooks'
 import type { CaptureStats, FrameSource } from '../../src/media/capture.ts'
 import type { RecordingRecord } from '../../src/protocol/recording.ts'
 import { monitorEventLoopDelay } from 'node:perf_hooks'
@@ -16,7 +15,7 @@ export type CaptureProbe = {
   startedUs?: number
   /** The source's own counts, once it was stopped. */
   stats?: CaptureStats
-  readonly loop: IntervalHistogram
+  readonly loop: ReturnType<typeof monitorEventLoopDelay>
 }
 
 /**
