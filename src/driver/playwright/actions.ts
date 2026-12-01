@@ -6,7 +6,7 @@ import type { PageFacts } from '../../protocol/page-facts.ts'
 import type { Schema } from '../../protocol/schema.ts'
 import type { Check } from './actions-failures.ts'
 import type { ActionRead, ReadinessAsk } from './actions-world.ts'
-import type { Call, CallLimits, InputReadingOf } from './call.ts'
+import type { CallLimits, InputReadingOf } from './call.ts'
 import type { BrowserContext, Locator } from './library.ts'
 import type { GuardRecord, GuardTarget } from './guard.ts'
 import type { Located } from './locators.ts'
@@ -22,9 +22,9 @@ import { reachAdviceFor } from '../../protocol/real-input.ts'
 import { ruleRefusal } from '../../protocol/rules.ts'
 import { lastFailedCheck, notReady, unfit, type Where } from './actions-failures.ts'
 import { labelOf, readInPlaywrightWorld } from './actions-world.ts'
-import { DeadlineReached } from './call.ts'
+import { Call, DeadlineReached } from './call.ts'
 import { connectionEnded, failureFromPlaywright, isTimeout, Refusal } from './errors.ts'
-import { heldKeys, inputActionOf, sendPointer, trialPointer, type PointerCall } from './actions-pointer.ts'
+import { heldKeys, inputActionOf, sendPointer, type PointerCall } from './actions-pointer.ts'
 import { scriptedTypes, setByScript } from './actions-script.ts'
 import { readLook } from './finders.ts'
 import { pinnedKey } from './finders-identity.ts'
@@ -244,19 +244,41 @@ export async function stillOneMatch(session: PageSession, located: Extract<Locat
 }
 
 /**
- * Inside a pinned command, whether its element is still the one its locator finds, asked when a wait before input finds
- * no element at the pinned place. Another element in its place throws the pinned command's refusal as moved, as
- * `readLook` throws it; none or several answer `stale`; either way nothing was sent. Undefined while it is still the one,
- * and for a command that is not pinned.
+ * Inside a pinned command, whether its element is still the one its locator finds, asked while a wait of Retest's own
+ * before input finds no element at the pinned place and time is left. Another element in its place throws the pinned
+ * command's refusal as moved, as `readLook` throws it; none or several answer `stale`; either way nothing was sent.
+ * Undefined while it is still the one, for a command that is not pinned, and for a look the time or the page cut short,
+ * which says nothing of the pin, so the wait goes on and ends with what it read.
  *
  * @example const gone = await pinnedGone(session, command.locator, call) // undefined, or `stale` with nothing sent
  */
 export async function pinnedGone(session: PageSession, recipe: LocatorRecipe, call: Call): Promise<Failure | undefined> {
-  if (pinnedKey(recipe) === undefined) return undefined
+  if (pinnedKey(recipe) === undefined || call.deadline.reached) return undefined
   const located = locate(session.page, recipe)
-  if (!located.ok) return located.failure
-  const still = await stillOneMatch(session, located, recipe, call)
-  return still.ok ? undefined : still.failure
+  if (!located.ok) return undefined
+  let still: Awaited<ReturnType<typeof stillOneMatch>>
+  try {
+    still = await stillOneMatch(session, located, recipe, call)
+  } catch (error) {
+    if (error instanceof Refusal) throw error
+    return undefined
+  }
+  return still.ok || still.failure.details?.['stale'] !== true ? undefined : still.failure
+}
+
+/**
+ * `pinnedGone` once Playwright's own wait gave up, having sent nothing, with a short time of its own: the pinned
+ * command's refusal as moved, or `stale`, answered as the command's; undefined while the element is still the one.
+ */
+async function pinnedGoneAfter(session: PageSession, recipe: LocatorRecipe, action: string): Promise<Failure | undefined> {
+  if (pinnedKey(recipe) === undefined) return undefined
+  const call = new Call({ timeoutMs: explainingMs })
+  try {
+    return await pinnedGone(session, recipe, call)
+  } catch (error) {
+    if (!(error instanceof Refusal)) return undefined
+    return error.failureFor({ command: action, timeoutMs: call.deadline.budgetMs, inputSent: false })
+  }
 }
 
 /**
@@ -342,57 +364,16 @@ export async function pointerInput(session: PageSession, call: Call, { action, l
   const sending: PointerCall = pointer ?? { action, options: {} }
   const held = heldKeys(sending.options)
   const target = held.length === 0 ? { recipe, locator, action } : { recipe, locator, action, heldKeys: held }
-  // Inside a pinned command, Playwright's own wait runs first as a trial, which sends nothing, while a watch asks whether
-  // the pinned element is still the one at its place: one moved or gone ends the action at once, nothing sent.
-  const waited = await waitPinned(session, call, { locator, recipe, sending, named })
-  if (waited !== undefined) return waited
   const sent = await deliver(session, call, target, inputActionOf(sending), (limits) => sendPointer(locator, sending, limits))
   const failure = await sentFailure(session, call, sent, { action: named, located: locator, renamed, at: sending.options.position })
   if (failure === undefined) return undefined
+  // Inside a pinned command, Playwright's own wait that gave up having sent nothing may have waited for an element the
+  // page moved or replaced meanwhile: the answer then says so, never a reason read before the move.
+  if (!call.inputSent) {
+    const moved = await pinnedGoneAfter(session, recipe, named)
+    if (moved !== undefined) return moved
+  }
   return mayStillHold(await coverOverFrame(session, recipe, named, failure), sending.options.modifiers ?? [])
-}
-
-/** A pointer call before its trial: the element, its locator, the call and how failures name it. */
-type PinnedPointer = { readonly locator: Locator; readonly recipe: LocatorRecipe; readonly sending: PointerCall; readonly named: string }
-
-/**
- * Inside a pinned command, Playwright's own wait before a pointer call, run as a trial that sends nothing, while a watch
- * asks, as a wait of Retest's own does (`pinnedGone`), whether the pinned element is still the one at its place. One moved
- * or gone stops the trial at once and answers moved or `stale`, never a reason read before the move and never the whole
- * time. A trial that fails otherwise answers as the call would, from its call log; one that passes leaves the call to
- * go. Outside a pinned command there is no trial.
- */
-async function waitPinned(session: PageSession, call: Call, { locator, recipe, sending, named }: PinnedPointer): Promise<Failure | undefined> {
-  if (pinnedKey(recipe) === undefined) return undefined
-  const stopped = new AbortController()
-  let moved: Failure | undefined
-  let watching = true
-  const watch = async (): Promise<void> => {
-    for (let attempt = 0; watching && !call.deadline.reached; attempt += 1) {
-      await call.pause(Math.min(firstPauseMs * 2 ** attempt, longestPauseMs))
-      if (!watching) return
-      try {
-        moved = await pinnedGone(session, recipe, call)
-      } catch (error) {
-        if (!(error instanceof Refusal)) return
-        moved = error.failureFor({ command: named, timeoutMs: call.deadline.budgetMs, inputSent: false })
-      }
-      if (moved !== undefined) return stopped.abort(new Error('The pinned element was moved or replaced.'))
-    }
-  }
-  // A look still running when the trial ends is let go; what it finds then is not read.
-  void watch().catch(() => undefined)
-  const { timeout, signal } = call.limits
-  try {
-    await trialPointer(locator, sending, { timeout, signal: signal === undefined ? stopped.signal : AbortSignal.any([signal, stopped.signal]) })
-    return undefined
-  } catch (error) {
-    if (stopped.signal.aborted && moved !== undefined) return moved
-    // A trial the wait gave up on is worded as the call's own failure would be, a cover over a frame named as such.
-    return await coverOverFrame(session, recipe, named, await thrownFailure(session, call, error, named, locator, { at: sending.options.position }))
-  } finally {
-    watching = false
-  }
 }
 
 // Playwright's WebKit touches the screen at the element's place on the page as if it were not zoomed, so on a page zoomed

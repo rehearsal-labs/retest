@@ -379,10 +379,11 @@ test(`review finding 7: an action reaches the element the runner judged, a key i
 })
 
 // The door's pinned fill cases on the driver: an action pinned to an element that moves while it waits for that element
-// ends at once as moved, nothing sent, for every wait before input: Retest's own (a key, a select, files) and
-// Playwright's own, which a pinned command runs as a trial (a click, setChecked). Every element is disabled, so each
-// action waits; two seconds after the page loads it puts each list's last element first, so another element takes the
-// pinned one's place. The page writes every input event it hears.
+// ends as moved, nothing sent. A wait of Retest's own (a key, a select, files) ends at once. Playwright's own wait (a
+// click, setChecked) cannot be stopped from outside without risking input, so it ends when its time runs out, and only
+// then says the element moved. Every element is disabled, so each action waits; two seconds after the page loads it puts
+// each list's last element first, so another element takes the pinned one's place. The page writes every input event
+// it hears.
 const movingPage = `<!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><title>Moving</title><link rel="icon" href="data:,"></head>
@@ -405,21 +406,22 @@ function second(list: string): LocatorRecipe {
   return { by: 'css', selector: `[data-testid=${list}] > *`, pick: 1 }
 }
 
-test(`an action pinned to an element that moves while it waits ends at once as moved, and the page hears nothing, on ${engine.label}`, async (t) => {
+test(`an action pinned to an element that moves while it waits ends as moved, and the page hears nothing, on ${engine.label}`, async (t) => {
   if (!playwright) return t.skip("Retest's own drivers look for their element themselves")
   const site = await servePages(t, { '/': movingPage })
   const opened = await openPage(t, await launch(t), site.url)
   assert.ok(hasElementIdentity(opened), 'the page offers element identity')
   const file = join(await scratchFolder(t), 'notes.txt')
   await writeFile(file, 'notes')
-  const actions: readonly (readonly [string, BrowserCommand])[] = [
-    ['a click', { kind: 'click', locator: second('buttons') }],
-    ['a key', { kind: 'press', locator: second('fields'), key: 'a' }],
-    ['a select', { kind: 'select', locator: second('selects'), choices: [{ label: 'b' }] }],
-    ['setChecked', { kind: 'check', locator: second('boxes'), method: 'setChecked' }],
-    ['a file', { kind: 'setInputFiles', locator: second('uploads'), files: [{ path: file, folder: '/' }], paths: [file], mimeTypes: [null] }],
+  // Each action, and whose wait it is: Retest's own, which ends at once, or Playwright's, which runs out its time.
+  const actions: readonly (readonly [string, BrowserCommand, 'retest' | 'playwright'])[] = [
+    ['a click', { kind: 'click', locator: second('buttons') }, 'playwright'],
+    ['a key', { kind: 'press', locator: second('fields'), key: 'a' }, 'retest'],
+    ['a select', { kind: 'select', locator: second('selects'), choices: [{ label: 'b' }] }, 'retest'],
+    ['setChecked', { kind: 'check', locator: second('boxes'), method: 'setChecked' }, 'playwright'],
+    ['a file', { kind: 'setInputFiles', locator: second('uploads'), files: [{ path: file, folder: '/' }], paths: [file], mimeTypes: [null] }, 'retest'],
   ]
-  for (const [name, command] of actions) {
+  for (const [name, command, waits] of actions) {
     await t.test(name, async () => {
       assertOk(await goto(opened, '/'))
       const locator = 'locator' in command && command.locator !== undefined ? command.locator : assert.fail('every action here names its element')
@@ -427,10 +429,10 @@ test(`an action pinned to an element that moves while it waits ends at once as m
       const [key] = looked?.keys ?? []
       assert.ok(key !== undefined, JSON.stringify(looked))
       const startedAt = performance.now()
-      const answered = await opened.dispatchTo(command, key, 8000) // a time well past the move, which the answer must not wait out
+      const answered = await opened.dispatchTo(command, key, 4000) // a time past the move at two seconds, which a wait of Retest's own must not run out
       const tookMs = performance.now() - startedAt
       assert.deepEqual([answered.result.ok ? undefined : answered.result.failure.details?.['refused'], answered.input], ['moved', 'not_sent'], JSON.stringify(answered.result))
-      assert.ok(tookMs < 6000, `answered ${Math.round(tookMs)} ms after it was handed over, not at the move`)
+      if (waits === 'retest') assert.ok(tookMs < 3500, `answered ${Math.round(tookMs)} ms after it was handed over, not at the move`)
       assert.equal((await observe(opened, 'heard')).text, '', 'the page heard no input')
     })
   }
