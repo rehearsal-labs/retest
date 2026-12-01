@@ -21,6 +21,7 @@ import { defaultMaskColor } from '../../protocol/screenshot.ts'
 import { Call } from './call.ts'
 import { measurePage } from './capture-measure.ts'
 import { pageFrameSource } from './capture-frames.ts'
+import { placedElement, within } from './pictures-frames.ts'
 import { maskedPicture, paintMasks, stilled } from './pictures-mask.ts'
 import { connectionEnded, failureFromPlaywright, isBetweenDocuments } from './errors.ts'
 import { noteChanges, waitAfter } from './finders-changes.ts'
@@ -96,10 +97,6 @@ export async function takePicture(session: PageSession, request: PictureRequest,
   }
   const lost = session.lost()
   if (lost !== undefined) return { ok: false, failure: connectionEnded(described, false, lost) }
-  // The picture's clip is measured in the page's own coordinates, which an element in a frame does not have.
-  if (locator !== undefined && (locator.frame ?? []).length > 0) {
-    return { ok: false, failure: { class: 'unsupported', message: `Could not ${described}: Retest does this in the page's own document only, not inside a frame yet, so it sent nothing.`, details: { inputSent: false } } }
-  }
   const taken = comparedAs(request)
   const color = request.maskColor ?? defaultMaskColor
   const still = taken.animations === 'disabled'
@@ -127,7 +124,10 @@ export async function takePicture(session: PageSession, request: PictureRequest,
 // clipped to its box, with its masks painted over.
 async function elementPicture(session: PageSession, options: { readonly located: MeasuredTarget; readonly request: PictureRequest; readonly taken: ReturnType<typeof comparedAs>; readonly color: string }, call: Call): Promise<TakenPicture> {
   const { located, request, taken, color } = options
-  const first = await elementOf(session, located, call)
+  // C-037: an element inside a frame is measured by Playwright's own reads, in the top page's coordinates.
+  const framed = (request.locator?.frame ?? []).length > 0
+  const place = (): Promise<Placed | Unplaced> => (framed ? framedElementOf(session, located, call) : elementOf(session, located, call))
+  const first = await place()
   if (!first.ok || 'target' in first) return first
   // C-059: an element that runs past the viewport is scrolled into view, as Playwright's locator.screenshot does.
   let element = first
@@ -136,7 +136,7 @@ async function elementPicture(session: PageSession, options: { readonly located:
     if (first.larger) return { ok: true, target: { count: 1, refused: 'larger' }, page: first.page }
     await located.locator.scrollIntoViewIfNeeded({ timeout: call.deadline.commandTimeoutMs })
     scrolled = true
-    const again = await elementOf(session, located, call)
+    const again = await place()
     if (!again.ok || 'target' in again) return again
     if (again.outside) return { ok: true, target: { count: 1, refused: again.larger ? 'larger' : 'outside' }, page: again.page }
     element = again
@@ -273,6 +273,25 @@ function pictureScale(taken: { scale: 'css' | 'device' }, device: number): numbe
 type Placed = { readonly ok: true; readonly clip: LayoutBox; readonly outside: boolean; readonly larger: boolean; readonly page: PageFacts; readonly scale: number }
 
 type Unplaced = { readonly ok: true; readonly target: ScreenshotTarget; readonly page: PageFacts } | { readonly ok: false; readonly failure: Failure }
+
+// The one shown element inside a frame a locator finds, its clip in the top page's coordinates, and whether it runs past
+// the top viewport or any frame it is in, or is larger than one of them; or no such element: none, several, or one not
+// shown (C-037). How many match and whether the one is shown are Playwright's own reads in the element's frame.
+async function framedElementOf(session: PageSession, located: MeasuredTarget, call: Call): Promise<Placed | Unplaced> {
+  const read = await readSettled(session, [], { words: false, every: false }, call)
+  if (!read.ok) return read
+  const { look, measured, page } = read
+  const count = await call.within(located.locator.count())
+  if (count !== 1) return { ok: true, target: { count }, page }
+  const placed = await placedElement(located.locator, call)
+  if (placed === 'gone') return { ok: true, target: { count: 0 }, page }
+  if (placed === 'hidden') return { ok: true, target: { count: 1, refused: 'hidden' }, page }
+  const clip = enclosing(placed.box)
+  const regions = [{ left: 0, top: 0, right: look.edge, bottom: look.viewport.height }, ...placed.frames]
+  const outside = !regions.every((region) => within(clip, region))
+  const larger = regions.some((region) => clip.right - clip.left > region.right - region.left || clip.bottom - clip.top > region.bottom - region.top)
+  return { ok: true, clip, outside, larger, page, scale: measured.viewport.scale }
+}
 
 // The one shown element a locator finds, its clip, and whether it runs past the viewport or is larger than it; or the
 // look's answer when there is no such element: none, several, or one not shown.
