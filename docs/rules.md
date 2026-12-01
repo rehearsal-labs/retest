@@ -82,6 +82,11 @@ Add the origin to secretOrigins if it belongs there.
 
 A screenshot check while a typed secret may still show on screen is refused under R1 too, and no picture is kept.
 
+A read never gives the test the value of a password field, nor what a field Retest typed a secret into holds, whatever
+the page made of the secret: `inputValue()` and the other reads of such a field are refused under R1. A check of such a
+field's value, as `toHaveValue()`, judges the real value. Retest writes the value down only when it is empty or holds
+only `{{name}}` placeholders, and otherwise writes that it is withheld.
+
 Retest also refuses a secret where a document a made-up response served can read the field, such as a page a route
 answered. `details.check` is then `made-up-reader`, `details.reader` says which document, and `details.address` is its
 address. `reader` is one of these:
@@ -201,8 +206,8 @@ To do: let a failure stand, and fix what failed.
 Only Retest's own process decides that a test passed, on a look it took itself.
 
 A check that takes the test's own function as its judge is refused, as `toHaveURL(predicate)` or a predicate for
-`page.waitForEvent()`. A pass the test's process sends for a check of the page that Retest did not judge, or on a look
-where the check fails, is refused too, and the test ends with `test_error`.
+`page.waitForEvent()` or `page.waitForURL()`. A pass the test's process sends for a check of the page that Retest did
+not judge, or on a look where the check fails, is refused too, and the test ends with `test_error`.
 
 ```
 Refused: R6 runner-judges
@@ -221,6 +226,7 @@ R7 names what Retest itself refuses or stops:
 
 - `force`.
 - A key to an element that is hidden or disabled. Playwright's own press would send it.
+- `focus()` to an element that is hidden, disabled or covered, or that cannot take the focus.
 - Input to a field that does not keep the keyboard focus.
 - Text or a key that would have landed in another element, or in a frame, because the keyboard focus moved before it
   arrived. Retest's guard stops it before the page hears it.

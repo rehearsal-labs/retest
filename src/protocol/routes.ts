@@ -133,7 +133,7 @@ export const urlPatternPartsSchema: Schema<UrlPatternParts> = s.object({
   hash: s.string(),
 })
 
-const routePatternSchema: Schema<RoutePattern> = s.union([s.string(), textPatternSchema, s.object({ urlPattern: urlPatternPartsSchema })])
+export const routePatternSchema: Schema<RoutePattern> = s.union([s.string(), textPatternSchema, s.object({ urlPattern: urlPatternPartsSchema })])
 const contextScope = s.optional(s.literal('context'))
 
 export const routeAnswerRecordSchema: Schema<RouteAnswerRecord> = s.union([
