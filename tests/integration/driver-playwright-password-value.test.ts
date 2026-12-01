@@ -160,9 +160,14 @@ for (const engine of engines) {
       if (onPlaywright) assert.deepEqual([refused.class, refused.details?.['rule'], refused.details?.['withheld']], ['usage', 'R1', 'password'], `${name}: ${JSON.stringify(refused)}`)
       else assert.deepEqual([refused.class, refused.details?.['capability']], ['unsupported', 'elementReads'], `${name}: ${JSON.stringify(refused)}`)
     }
+    // The attribute check fails on the Playwright driver saying it does not read the attribute, with none received; Retest's
+    // own driver refuses it by name before any look.
     const attributeCheck = ending(finished, names.attributeCheck)
-    assert.equal(attributeCheck.class, 'unsupported', JSON.stringify(attributeCheck))
-    if (onPlaywright) assert.match(attributeCheck.message ?? '', /^Retest does not read the value attribute of a password field, since a page can keep what was typed there \(R1\)\./)
+    if (onPlaywright) {
+      assert.equal(attributeCheck.class, 'check_failed', JSON.stringify(attributeCheck))
+      assert.match(attributeCheck.message ?? '', /^Retest does not read the value attribute of a password field, since a page can keep what was typed there \(R1\)\./)
+      assert.equal(attributeCheck.details?.['received'], null)
+    } else assert.equal(attributeCheck.class, 'unsupported', JSON.stringify(attributeCheck))
 
     // inspect names the withheld value where it would have printed one.
     const inspected = await runCli(t, ['inspect', finished.output, '--test', `${file} > ${names.failing}`], { env: { NO_COLOR: '1' } })
