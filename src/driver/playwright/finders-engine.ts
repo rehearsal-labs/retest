@@ -185,6 +185,12 @@ export const lookEngineSource: string = String.raw`(() => {
       // A filter's visible: the element itself, when it is shown as a look reads it for toBeVisible, or hidden for v:0.
       if (kind === 'v') return root instanceof Element && isVisible(root) === (request === '1') ? [root] : []
       if (kind === 'n') return [answerElement({ reads: [], page: facts() })]
+      // The door's tree (tree.ts): every field under the root that is a password field now or was one at any look of this
+      // document (R1, D143), noting the document's password fields first, as every look does.
+      if (kind === 'w') {
+        notePasswordFields()
+        return typeof root.querySelectorAll === 'function' ? [...root.querySelectorAll('input')].filter(isPasswordField) : []
+      }
       throw new Error('Retest asked its look engine for something it does not know')
     },
   }
@@ -321,6 +327,17 @@ export function visiblePart(shown: boolean): string {
  */
 export function pinPart(key: string): string {
   return `${lookEngineName}=p:${key}`
+}
+
+/**
+ * The selector of every field that is a password field now, or was one at any look of its document, as the look engine
+ * remembers them (R1, D143): the door's tree reads it, so a field a "show password" button turned to text keeps its
+ * value out of the tree as it does out of every look.
+ *
+ * @example passwordFieldsPart() // 'retest-look-3f9c…=w'
+ */
+export function passwordFieldsPart(): string {
+  return `${lookEngineName}=w`
 }
 
 /**

@@ -141,7 +141,7 @@ async function session(t: TestContext, engine: WebEngine): Promise<void> {
   assert.match(look.stdout, new RegExp(`\\n {2}page {5}${site.url.replaceAll('.', '\\.')}/ {2}"Sign in · Door test"\\n`))
   if (drivenByPlaywright()) {
     assert.match(look.stdout, /\n {13}textbox "Email": \{\{email\}\}\n/, 'the typed secret is in the field, and reads as its name')
-    assert.match(look.stdout, /\n {13}textbox "Password" \[password\]: filled, not shown\n/, 'a password field says it is filled, never with what')
+    assert.match(look.stdout, /\n {13}textbox "Password" \[password\]: value withheld\n/, 'a password field says its value is withheld, never what it holds')
     assert.match(look.stdout, /\n {11}form "Sign in"\n/)
   } else {
     assert.match(look.stdout, /\n {2}tree {5}not read\. The page's tree needs the Playwright driver/)

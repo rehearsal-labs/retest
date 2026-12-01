@@ -8,6 +8,7 @@ import { describeLocator } from '../../protocol/locator.ts'
 import { isPlainObject } from '../../protocol/schema.ts'
 import { Call } from './call.ts'
 import { connectionEnded, failureFromPlaywright, isBetweenDocuments } from './errors.ts'
+import { passwordFieldsPart } from './finders-engine.ts'
 import { locate } from './locators.ts'
 
 // The page as a short tree of roles and names, for the door's look: what a person can act on and what announces
@@ -19,9 +20,12 @@ import { locate } from './locators.ts'
 // look takes them out here, before anything leaves this file. Which field is a password field is asked of Playwright's
 // own selectors, which run in its utility world on every engine, apart from the page's world: each listed element is
 // found again by the reference the snapshot gave it, and matched against `input[type="password" i]`, an attribute no
-// script of the page's own can fake there. A field that cannot be found again keeps no value. The value of every
-// password field of the document is read too, so a value that turns up anywhere else in the tree, as another element's
-// name, is taken out as well. The values never leave this file. A frame's content is not read: a frame is listed alone.
+// script of the page's own can fake there, or against the look engine's memory of the fields that were password fields
+// at any look of the document, so a field a "show password" button turned to text is still one (R1, D143). A password
+// field's value is withheld whatever it holds, as every look withholds it. A field that cannot be found again keeps no
+// value. The value of every password field of the document is read too, so a value that turns up anywhere else in the
+// tree, as another element's name, is taken out as well. The values never leave this file. A frame's content is not
+// read: a frame is listed alone.
 
 /** What a look reads: the whole page, or the one element `within` finds; and the most nodes it keeps. */
 export type TreeRequest = { readonly within?: LocatorRecipe; readonly limit: number }
@@ -30,8 +34,8 @@ export type TreeRequest = { readonly within?: LocatorRecipe; readonly limit: num
  * One node of the tree: its role and its accessible name, as Playwright computes them; how deep it sits among the
  * listed nodes that hold others (a dialog, a region, a form, a navigation); the value a field holds, or the text an
  * element that announces itself shows; its states, as Playwright writes them (`checked`, `disabled`, `level=1`); and,
- * for a password field, whether it is filled, never its value. `unread` marks a field whose value Retest did not show,
- * since it could not tell whether it was a password field.
+ * for a password field, `valueWithheld`, with no value at all, filled or not. `unread` marks a field whose value Retest did
+ * not show, since it could not tell whether it was a password field.
  */
 export type TreeNode = {
   readonly role: string
@@ -39,7 +43,7 @@ export type TreeNode = {
   readonly depth: number
   readonly value?: string
   readonly states: readonly string[]
-  readonly password?: 'filled' | 'empty'
+  readonly valueWithheld?: 'password'
   readonly unread?: true
 }
 
@@ -242,7 +246,8 @@ type Checked = { readonly marks: ReadonlyMap<number, { readonly password: boolea
 
 // A password field, as the browser itself decides it: an input whose type is the keyword password, matched as HTML
 // matches an enumerated attribute, in any case. CSS reads the attribute in Playwright's utility world, through open
-// shadow roots, where no script of the page's own can change what it reads.
+// shadow roots, where no script of the page's own can change what it reads. The look engine adds every field that was
+// one at any look of the document.
 const passwordFields = 'input[type="password" i]'
 
 // The most password fields whose values are taken out of the rest of the tree.
@@ -251,7 +256,7 @@ const passwordFieldsRead = 20
 // Asks, for every kept node that shows a value, whether the element its reference names is a password field, and reads
 // every password field's value, each through Playwright's own selectors and nothing of the page's.
 async function checkPasswords(page: Page, kept: readonly Listed[], call: Call): Promise<Checked> {
-  const fields = page.locator(passwordFields)
+  const fields = page.locator(passwordFields).or(page.locator(passwordFieldsPart()))
   const marks = new Map<number, { password: boolean }>()
   for (const [index, listed] of kept.entries()) {
     if (listed.node.ref === undefined || (listed.value === undefined && !fieldRoles.has(listed.node.role))) continue
@@ -275,10 +280,10 @@ function shownNode(listed: Listed, index: number, checked: Checked): TreeNode {
   const { node, depth, value } = listed
   const base = { role: node.role, name: withoutPasswords(node.name, checked.passwords), depth, states: node.states }
   const mark = checked.marks.get(index)
-  // The snapshot read the field's value as its text; it says only whether there is one.
-  if (mark?.password === true) return { ...base, password: value === undefined || value === '' ? 'empty' : 'filled' }
+  // The snapshot read the field's value as its text; it is withheld whatever it holds, nothing included.
+  if (mark?.password === true) return { ...base, valueWithheld: 'password' }
   if (value === undefined) return base
-  if (checked.passwords.includes(value)) return { ...base, password: 'filled' }
+  if (checked.passwords.includes(value)) return { ...base, valueWithheld: 'password' }
   if (mark === undefined && fieldRoles.has(node.role)) return { ...base, unread: true }
   return { ...base, value: withoutPasswords(value, checked.passwords) }
 }
