@@ -239,10 +239,13 @@ async function leftAfter(t: TestContext, started: Started, waitMs: number): Prom
 // the pids of a program and of what is recorded beneath it, only the processes that may be that program's: the first
 // process above one that is not of the build's folder is the program, a process recorded beneath it, or launchd, which
 // starts macOS's helpers and takes in what a killed program left. A browser another live program started, as another copy
-// of this file running at the same time does, is that program's, and is left out (repeat runs on macOS, 2 December).
+// of this file running at the same time does, is that program's, and is left out (repeat runs on macOS, 2 December). So
+// is a process in the group of a WebKit browser none of ours, as another copy's browser is in the moment after that
+// copy's program ended and before its group is ended, when launchd holds it (the re-check of lane E, finding 6).
 async function webKitHelpers(engine: Engine, ours?: ReadonlySet<number>): Promise<readonly OwnedProcessIdentity[]> {
   if (engine !== 'webkit' || process.platform !== 'darwin') return []
-  const folder = dirname(await playwrightExecutable('webkit'))
+  const program = await playwrightExecutable('webkit')
+  const folder = dirname(program)
   const { stdout } = await promisify(execFile)('ps', ['-axww', '-o', 'pid=,ppid=,pgid=,command='], { maxBuffer: 256 * 1024 * 1024 })
   const table = new Map(stdout.split('\n').flatMap((line) => {
     const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/.exec(line)
@@ -257,7 +260,11 @@ async function webKitHelpers(engine: Engine, ours?: ReadonlySet<number>): Promis
     for (let seen = 0; parent !== undefined && ofBuild(parent) && !ours.has(parent.pid) && seen < 32; seen++) parent = table.get(parent.parentPid)
     return parent === undefined || parent.pid === 1 || ours.has(parent.pid)
   }
-  return [...table.values()].filter((entry) => ofBuild(entry) && mayBeOurs(entry))
+  const inAnothersGroup = (entry: OwnedProcessIdentity): boolean => {
+    const leader = table.get(entry.groupId)
+    return ours !== undefined && leader !== undefined && !ours.has(leader.pid) && leader.command.startsWith(program)
+  }
+  return [...table.values()].filter((entry) => ofBuild(entry) && mayBeOurs(entry) && !inAnothersGroup(entry))
 }
 
 // Makes the browser's main process stop answering without ending it: stopped on macOS and Linux, suspended on Windows.

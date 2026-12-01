@@ -164,6 +164,12 @@ describe('browser context settings', () => {
     )
   })
 
+  test('headlessShell, which Chromium no longer needs, is refused by name in a config no type check reads', () => {
+    assert.deepEqual(problems({ apps: { web: { browser: 'chromium', headlessShell: true } } }), [
+      'apps.web.headlessShell: is no longer needed: Playwright picks the headless build of Chromium itself. Leave out headlessShell',
+    ])
+  })
+
   test('an Electron target takes no context settings, and its keys read as they always have', () => {
     assert.deepEqual(problems({ apps: { desk: { browser: 'electron', executablePath: 'electron', appPath: 'app', locale: 'de-DE', recordHar: {} } } }), [
       'apps.desk.locale: unknown key',

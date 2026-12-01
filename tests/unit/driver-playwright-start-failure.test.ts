@@ -213,4 +213,9 @@ describe('launchedProgram', () => {
     assert.equal(launchedProgram(error), '/home/runner/.cache/ms-playwright/chromium-1234/chrome-linux64/chrome')
     assert.equal(launchedProgram('browserType.launchServer: Executable doesn\'t exist'), undefined)
   })
+
+  test('reads a path with a space in it whole, up to the first switch, and a program started with none', () => {
+    assert.equal(launchedProgram('Call log:\n  - <launching> /home/ada lovelace/.cache/ms-playwright/chromium-1234/chrome-linux64/chrome --disable-field-trial-config --headless\n'), '/home/ada lovelace/.cache/ms-playwright/chromium-1234/chrome-linux64/chrome')
+    assert.equal(launchedProgram('Call log:\n  - <launching> /opt/chrome/chrome\n  - <launched> pid=4242'), '/opt/chrome/chrome')
+  })
 })
