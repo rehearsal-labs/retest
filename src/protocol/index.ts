@@ -125,5 +125,5 @@ export { isWarned, mustCheckRule, testWarning, testWarningSchema } from './warni
 export { isRuleId, ruleIds, ruleLine, ruleMessage, ruleOf, ruleRefusal, ruleTitle, trustRules } from './rules.ts'
 export type { RuleId, RuleRefusal, RuleVoice, RuleWords, TrustRule } from './rules.ts'
 export type { TestWarning } from './warnings.ts'
-export { describeRawAccess, rawAccessUsed } from './raw-access.ts'
+export { describeRawAccess, passedWithRawAccess, rawAccessUsed } from './raw-access.ts'
 export type { RawAccessLoss, RawAccessRecord } from './raw-access.ts'
