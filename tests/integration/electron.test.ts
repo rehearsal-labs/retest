@@ -263,7 +263,7 @@ test('an Electron app is driven through the same locators, actions and checks as
   assert.deepEqual([...readFileSync(join(run.output, screenshot.path)).subarray(0, 4)], [0x89, 0x50, 0x4e, 0x47])
 
   assert.match(testNamed(run, names.goto).failure?.message ?? '', drivenByPlaywright() ? /^Could not open https:\/\/example\.test\/: net::ERR_NAME_NOT_RESOLVED/ : /^goto\(\) is not available on the Electron app desktop \(target electron\): the app has no address/)
-  assert.match(testNamed(run, names.secret).failure?.message ?? '', /^Retest did not type the secret "password"/)
+  assert.match(testNamed(run, names.secret).failure?.message ?? '', /^Refused: R1 secret-stays-out\nRetest did not type the secret "password"/)
   assert.deepEqual(filesHolding(run.output, password), [], 'the secret reached no file of the run, the app data included')
   assert.match(testNamed(run, names.closed).failure?.message ?? '', /The Electron app closed its first window, which was the test's page; only a window page\.popup\(\) gave the test is still within its reach\.$/)
 
