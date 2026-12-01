@@ -63,15 +63,19 @@ export function playwrightCapabilities(engine: WebEngine, platform: NodeJS.Platf
 /**
  * What the Playwright driver declares for the windows of an Electron app: what it does on Chromium, but an emulated
  * screen, a touch screen and its taps, a proxy and a popup blocker, since the app shows its own windows, sends its
- * requests its own way and opens a window by itself as a matter of course (DECISIONS.md D104), and raw access, since
- * Playwright has no way to share an Electron app (probe A5, question 6).
+ * requests its own way and opens a window by itself as a matter of course (DECISIONS.md D104); a saved sign-in state,
+ * since the app keeps its own storage and saving one stays out of 0.6.0 (C-096); and raw access, since Playwright has no
+ * way to share an Electron app (probe A5, question 6).
  */
 export const playwrightElectronCapabilities: DriverDeclaration = declareDriver(
   {
     driver: 'playwright',
     drives: 'electron',
     who: 'The Playwright driver on an Electron app',
-    advice: { raw: { cannot: "share the app with the test's process, which Playwright has no way to do", instead: 'Take { raw: true } out of the test.' } },
+    advice: {
+      raw: { cannot: "share the app with the test's process, which Playwright has no way to do", instead: 'Take { raw: true } out of the test.' },
+      savedState: { cannot: 'save or restore a sign-in state in an app that keeps its own storage', instead: "Set userDataDir to keep the app's data from one launch to the next." },
+    },
   },
-  everyEngine.filter((capability) => !['emulation', 'touch', 'popupBlocker'].includes(capability)),
+  everyEngine.filter((capability) => !['emulation', 'touch', 'popupBlocker', 'savedState'].includes(capability)),
 )
