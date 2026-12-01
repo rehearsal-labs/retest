@@ -383,7 +383,9 @@ test('choosing several options in a WebKit list never selects an option nobody a
     const { result, heard } = await choose(holds, wanted)
     assert.ok(!result.ok, JSON.stringify(result))
     assert.equal(result.failure.class, 'unsupported')
-    assert.match(result.failure.message, /touch neither end, so the keys would select an option nobody asked for on the way, which the page would hear\. Retest typed nothing\.$/)
+    // Lane C1's one error: the capability, what the driver cannot do, and what to do instead.
+    assert.match(result.failure.message, /^Not supported: selectOption\n.*touch neither end, so the keys would select an option nobody asked for on the way\.\nChoose options next to each other, or from an end of the list, or run this test on Chromium\.$/)
+    assert.equal(result.failure.details?.['inputSent'], false)
     assert.deepEqual(heard, [], 'the page heard nothing')
   }
 })
