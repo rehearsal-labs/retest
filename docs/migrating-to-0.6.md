@@ -277,7 +277,9 @@ retest run --update-screenshots
 Also new for pictures: an element inside a frame, or a frame inside a frame, has its picture, where 0.5.2 refused it. A
 page with an endless CSS animation now settles, since the animation is stopped, and animations inside open shadow roots
 stop too. An element larger than the viewport fails by name, where Playwright would take it whole. `maskColor` takes
-only `'#rrggbb'` or `'#rgb'`.
+only `'#rrggbb'` or `'#rgb'`, and a mask inside a frame is painted over what its frames show. `fullPage`, `clip`,
+`omitBackground`, `stylePath` and `signal` fail by name, with where raw Playwright access has them. On Chromium, a test
+out of time while its page opens another document keeps its failure picture, where 0.5.2 gave up after one second.
 
 **What to do:** write those baselines again with the command above, look at them, and commit them. To keep a Chromium
 baseline at the device's scale, give the check `scale: 'device'`.
@@ -289,7 +291,11 @@ engine draws it as dots. A field that shows its text is withheld from just befor
 empty, gone or masking again, so a sign-in that takes its form off the page no longer hides the rest of the recording.
 A "show password" switch withholds everything since the read before it. On Edge's channels a password field counts as
 one that shows its text, since Edge can show the password without changing the field's type. An inbox switches this
-policy on too: a screenshot check while a code from an email is on screen ends the test as an error.
+policy on too: a screenshot check while a code from an email is on screen ends the test as an error. A capture waits for
+the field's next read, every 40 ms, and one still waiting after 2 seconds is withheld, which can leave a gap in a
+recording. A secret typed into a field that shows its text withholds the picture of an element in any frame of the page.
+An AI check's screenshot of a password field holding a secret now goes to its judge, since the field shows dots.
+Retest's own drivers keep 0.5.2's rule: every secret is withheld until the page opens another document.
 
 **What to do:** nothing, unless a test took a screenshot while a code from an inbox was on screen.
 
@@ -486,7 +492,8 @@ link to a page already visited no longer shows as visited on Firefox.
 ### What a killed run leaves
 
 A run killed outright leaves no browser and no app server running. Retest's own launch folders a killed run leaves are
-removed at the next launch. 0.5.2 kept a dead run's browser profile.
+removed at the next launch, only when their owner file names this machine, and on Linux this process namespace and
+boot, and the owner is gone. 0.5.2 kept a dead run's browser profile.
 
 **What to do:** nothing.
 
@@ -518,6 +525,7 @@ Could not fill getByLabel('Password') with {{password}}: a page this one opened 
 Type the secret on a page the app's own server sent, with no route or HAR answering it in this test.
 ```
 
+The made-up check is asked again at the moment of typing, so a made-up page that arrives in between is refused too.
 `details.check` is `made-up-reader`, and `details.reader` names the document: `field`, `frame`, `opener`, `popup`,
 `by-name`, `served-before`, `untold`, `service-worker`, `created` or `site-worker`. After a secret, a refused route
 answer reads `details.check: 'made-up-after-secret'`.
