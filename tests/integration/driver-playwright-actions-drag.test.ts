@@ -7,9 +7,10 @@ import { drivenByPlaywright } from './engines.ts'
 
 // A drag whose time runs out between its press and its drop, on the Playwright driver, on the engine RETEST_TEST_ENGINE
 // names (review of phase B, finding 4). The card goes from the left to the far zone over a middle zone that also takes
-// drops, and the middle zone's first dragover keeps the page busy for a second and a half, longer than the drag's time.
-// Retest lets the drag go with a time of its own, cancels it, and stops its release, so neither zone takes a drop, the
-// drag ends outcome_unknown, and the page takes input again.
+// drops, and the middle zone's first dragover keeps the page busy for two and a half seconds, longer than the drag's
+// time. Retest lets the drag go with a time of its own, cancels it, and stops its release, so neither zone takes a drop,
+// the drag ends outcome_unknown, and the page takes input again. The drag has a second and a half: with 700 ms a busy
+// macOS runner ran out of it before the HTML drag began, and Retest then rightly said the drag went by the mouse.
 
 const skip = drivenByPlaywright() ? false : 'this drag runs on the Playwright driver; run with RETEST_DRIVER=playwright'
 // With the switch off every case here skips, so no browser starts for them, and an engine with no build of Retest's own
@@ -34,7 +35,7 @@ const board = `<!doctype html><meta charset="utf-8"><body>
       event.preventDefault()
       if (zone !== 'middle' || !busy) return
       busy = false
-      const until = Date.now() + 1500
+      const until = Date.now() + 2500
       while (Date.now() < until) {}
     })
     by(zone).addEventListener('drop', (event) => {
@@ -58,7 +59,7 @@ async function textOf(page: OwnedPage, testId: string): Promise<string | null> {
 
 test('a drag whose time runs out over a zone that takes drops drops nothing there or anywhere, ends outcome_unknown, and the page takes input again', { skip }, async (t) => {
   const page = await boardPage(t)
-  const result = await page.execute({ kind: 'dragTo', locator: byTestId('card'), target: byTestId('far') }, 700)
+  const result = await page.execute({ kind: 'dragTo', locator: byTestId('card'), target: byTestId('far') }, 1500) // the drag is meant to run out of time inside the busy dragover
   assert.deepEqual(failureOf(result), {
     class: 'outcome_unknown',
     message: "Retest began to drag getByTestId('card') to getByTestId('far'), but the time ran out before the drop. Retest let the button go and stopped its release before the page received it, so nothing was dropped. What the page made of the moves cannot be told.",

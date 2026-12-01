@@ -4,7 +4,7 @@ import type { CommandResult } from '../../src/protocol/commands.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
-import { assertOk, byTestId, failureOf, goto, observe, openPage, servePages, sharedBrowser } from './browser-harness.ts'
+import { assertOk, byTestId, failureOf, goto, observe, observeUntil, openPage, servePages, sharedBrowser } from './browser-harness.ts'
 import { drivenByPlaywright, engineUnderTest } from './engines.ts'
 
 // Keys on the Playwright driver (lane D3: C-022, C-023), on the engine RETEST_TEST_ENGINE names: every key Playwright
@@ -158,4 +158,20 @@ test('a secret typed key by key goes through the checks of a fill, one character
   assert.equal(away.details?.['origin'], origin, JSON.stringify(away))
   assert.ok(!away.message.includes('pin-7f3a'), 'the failure never holds the secret')
   assert.equal((await observe(page, 'field')).value, 'pin-7f3a')
+})
+
+// Conformance F9.1 on WebKit: Enter in a search field submits its form, and the next document can open before the key's
+// release, which then lands there, where nothing heard the key go down. The key reached its field, so the press passes;
+// that release, stopped in the next document, is no key the page moved away from. The key is held so the next document
+// opens before the release on every engine.
+test('a key whose press opens another document before its release reached its field, and the press passes', { skip }, async (t) => {
+  const site = await servePages(t, {
+    '/': '<!doctype html><meta charset="utf-8"><form action="/next"><input data-testid="field" name="q" aria-label="Query"></form>',
+    '/next?q=garden': '<!doctype html><meta charset="utf-8"><title>Next</title><p data-testid="next">Next</p>',
+  })
+  const page = await openPage(t, browser(), site.url)
+  assertOk(await goto(page, '/'))
+  assertOk(await page.execute({ kind: 'fill', locator: field, value: 'garden' }, defaultTimeouts.action))
+  assertOk(await page.execute({ kind: 'press', locator: field, key: 'Enter', delay: 500 }, defaultTimeouts.action))
+  await observeUntil(page, 'next', (seen) => seen.count === 1)
 })

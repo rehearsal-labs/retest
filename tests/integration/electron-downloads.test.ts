@@ -260,7 +260,13 @@ test("an Electron window's downloads are kept in the run folder, and what the ap
   assert.deepEqual(filesHolding(run.output, token), [], 'the secret reached no file of the run')
 
   // A window in a session of its own: refused by name, and its launch's record says its downloads go the app's way.
-  assert.equal(testNamed(run, names.partition).failure?.message, "The first window of the Electron app parted is in a session of its own, as a partition makes, and Retest sets where downloads go only in the app's default session, so it waited for none.")
+  // On the Playwright driver it is the one error of a capability the case lacks (lane C1).
+  assert.equal(
+    testNamed(run, names.partition).failure?.message,
+    playwright
+      ? "Not supported: downloads\nThe Playwright driver on an Electron app cannot save the downloads of the first window of the Electron app parted, which is in a session of its own, as a partition makes, since Retest sets where downloads go only in the app's default session.\nRun this test on a target whose driver can save downloads."
+      : "The first window of the Electron app parted is in a session of its own, as a partition makes, and Retest sets where downloads go only in the app's default session, so it waited for none.",
+  )
   const [parted] = windowsRecords(run, 'parted')
   assert.deepEqual(parted?.notes?.filter((note) => note.includes('session')), ["the first window is not in the app's default session, so Retest neither saves nor refuses its downloads: they go the app's own way"])
 

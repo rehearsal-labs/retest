@@ -150,7 +150,8 @@ test('a target that leaves the page during a drag by the handle: Retest releases
   assert.equal(await textOf(page, 'order'), 'vanish dropped nowhere')
 })
 
-test('Firefox and WebKit refuse dragTo by name, and send nothing', async (t) => {
+// C-027: the title says both drivers' outcomes.
+test('dragTo on Firefox and WebKit: Retest\'s own drivers refuse it by name and send nothing, the Playwright driver drags (C-027)', async (t) => {
   for (const [engine, label] of [['firefox', 'Firefox'], ['webkit', 'WebKit']] as const) {
     await t.test(label, async (t) => {
       const absent = engineAbsence(engine)
@@ -285,7 +286,8 @@ test('a cover the page shows over the target once the drag begins gets no drop: 
   assert.equal(await textOf(page, 'after-status'), 'clicked')
 })
 
-test('a page that stops every dragstart from going further still has its HTML drag carried to the drop, and takes input after', async (t) => {
+// C-027 and D111: the title says both drivers' outcomes.
+test('a page that stops every dragstart from going further: Retest\'s own drivers carry its HTML drag to the drop and the page takes input after; the Playwright driver fails the drag by name and drops nothing (C-027, D111)', async (t) => {
   const { page } = await dragPage(t)
   assertOk(await goto(page, '/drag/stopped'))
   const result = await drag(page, byTestId('stopped-card'), byTestId('stopped-zone'))
