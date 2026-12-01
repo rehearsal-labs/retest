@@ -166,7 +166,7 @@ call it and what to do with its answer.
 ### What is kept shut (R1)
 
 No trace, HAR or video is ever started. `pw:` entries are taken out of `DEBUG`, with `-pw:*` added, and `PWDEBUG` is
-removed, before Playwright loads (`library.ts`). The browser starts with the old drivers' environment: this process's,
+removed, before Playwright loads (`library.ts`). The browser starts with this process's environment,
 every hidden variable left out (`browserEnvironment`). Chrome's sandbox stays on. Playwright's own handlers for Ctrl-C,
 SIGTERM and SIGHUP are off, so Retest's run ends its browsers.
 
@@ -302,8 +302,7 @@ each capture names is `playwrightScope` in `network-records.ts`.
 The page declares `waitsForEvents`, so the runner takes a wait for a dialog, a popup, a file picker or a download that
 `page.waitForEvent()` set up before its action (C-032). Nothing of the arming changes: lane B3's `armDialog`, `armPopup`
 and the file pickers and downloads arm the page synchronously as the request arrives, before the test's next command,
-and a popup wait takes only a window that input sent after it began let through. On Retest's own drivers the runner
-refuses such a wait by name.
+and a popup wait takes only a window that input sent after it began let through.
 
 ## Browsers and targets (lane D5)
 
@@ -395,7 +394,7 @@ Given a binary, Playwright adds none of these, so Retest does (`electron-launch.
 ### The two ports, and who can reach them
 
 Playwright starts the app with `--inspect=0` and `--remote-debugging-port=0`, so the app listens on two TCP ports where
-Retest's own driver used a private pipe. Measured by `tests/integration/driver-playwright-electron.test.ts` on macOS
+Retest 0.5.2 used a private pipe. Measured by `tests/integration/driver-playwright-electron.test.ts` on macOS
 and Windows (Linux has no Electron run yet):
 
 - Both listen on `127.0.0.1` only, and neither answers on the machine's network address. Both close with the app.
@@ -447,7 +446,7 @@ session; and it lets the app go from its hold. Nothing it runs there acts on the
 - Downloads are Playwright's (`acceptDownloads`): lane B3 saves each into the session's folder. A first window in a
   session of its own, as a partition makes, refuses a wait for one by name, as today. Before a page names a folder, or
   with none, a download lands in Playwright's own temporary folder of the launch, which Playwright removes as the app
-  quits; Retest's own driver refused it.
+  quits; Retest 0.5.2 refused it.
 - Closing is Playwright's `close()`, which asks the main process to quit, within Retest's close grace; then whatever is
   left of the app is ended: its process group on macOS and Linux, and on Windows, where Playwright starts the app
   through a shell, the shell's whole tree and the main process. Retest's data folder goes once they have.
@@ -486,7 +485,7 @@ where each is held.
 
 ## Running it
 
-On GitHub: `gh workflow run ci.yml --ref <branch> -f ref=<branch> -f suite=integration -f platform=linux-x64 -f driver=playwright -f files="tests/integration/browser-navigation.test.ts"`.
-On Linux the image adds Playwright's Firefox and WebKit builds when the switch is set. Chromium runs at
-`RETEST_TEST_BROWSER` on either driver. `tests/integration/firefox-browser-navigation.test.ts` and the other per-engine
-files run a shared suite on Firefox or WebKit; with the switch they run on every system.
+On GitHub: `gh workflow run ci.yml --ref <branch> -f ref=<branch> -f suite=integration -f platform=linux-x64 -f files="tests/integration/browser-navigation.test.ts"`.
+The Linux image holds Playwright's Chromium, Firefox and WebKit builds. Chromium runs at `RETEST_TEST_BROWSER`.
+`tests/integration/firefox-browser-navigation.test.ts` and the other per-engine files run a shared suite on Firefox or
+WebKit, on every system.

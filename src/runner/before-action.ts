@@ -226,8 +226,8 @@ export function inWholeTime(result: CommandResult, handedMs: number, wholeMs: nu
 /**
  * Waits, within `deadline`, while the page says its main frame is on its way to another document: from the moment the
  * page asks for it until it commits or the browser gives it up (C-054, D97). The runner holds every look so, a check's,
- * an action's and a host check's, on every page that tells it; a page that does not, as Retest's own Firefox and WebKit
- * drivers, is looked at as before. A look sent once the time is up while the page is still opening fails in the page's
+ * an action's and a host check's, on every page that tells it; a page that does not, as a native app's, is looked at as
+ * before. A look sent once the time is up while the page is still opening fails in the page's
  * own words, which name the address it was opening. True when it waited at all.
  *
  * @example await awaitDocument(page, deadline, signal)
