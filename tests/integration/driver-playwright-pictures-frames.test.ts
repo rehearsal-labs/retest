@@ -193,10 +193,7 @@ for (const engine of engines) {
       passed(run, 'an element in a frame of another site matches its baseline')
     })
 
-    // On Firefox the fill into a frame is refused before the picture: the guard reads the keyboard focus on <body>
-    // (R7). That is the fill's, not the picture's, and the lane's report names it.
-    const fillsInFrames = engine === 'firefox' ? 'Firefox refuses the fill into a frame first: the focus reads <body>' : false
-    await t.test("a secret typed in one frame withholds the picture of another frame's element", { skip: fillsInFrames }, () => {
+    await t.test("a secret typed in one frame withholds the picture of another frame's element", () => {
       withheld(run, "a secret typed in one frame keeps the picture of another frame's element")
     })
 
