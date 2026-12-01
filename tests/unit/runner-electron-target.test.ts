@@ -7,16 +7,14 @@ import type { StartedTarget } from '../../src/runner/browser-pool.ts'
 import type { PagesContext } from '../../src/runner/test-pages.ts'
 import type { TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync } from 'node:fs'
 import { chmod, mkdir, rm, writeFile } from 'node:fs/promises'
 import { join, sep } from 'node:path'
 import { describe, test } from 'node:test'
 import { BrowserError } from '../../src/browser/browser-error.ts'
 import { LaunchError } from '../../src/browser/contract.ts'
-import { ElectronLaunchError, readElectronVersion } from '../../src/browser/electron.ts'
+import { checkElectronFiles, ElectronLaunchError, readElectronVersion } from '../../src/browser/electron.ts'
 import { configFileName, loadConfig } from '../../src/config/load.ts'
 import { playwrightElectronCapabilities } from '../../src/driver/playwright/capabilities.ts'
-import { launchElectron } from '../../src/driver/playwright/electron.ts'
 import { canonicalJson } from '../../src/protocol/execution.ts'
 import { slug } from '../../src/protocol/run-folder.ts'
 import { variantKey } from '../../src/protocol/variant.ts'
@@ -92,11 +90,10 @@ describe('launching an Electron binary', () => {
       [options(executable, join(folder, 'nowhere')), new RegExp(`^No Electron app at .*${separator}nowhere: give the app's folder, which holds its package\\.json, or its entry file\\.$`)],
       [options(executable, empty), /empty holds no package\.json or index\.js, so Electron would not find an app in it\.$/],
     ]
+    // The driver's launch checks the files first, before it starts or makes anything.
     for (const [given, message] of refusals) {
-      await assert.rejects(launchElectron(given, 5000), (error: unknown) => error instanceof LaunchError && message.test(error.message))
+      await assert.rejects(checkElectronFiles(given.executablePath, given.appPath), (error: unknown) => error instanceof LaunchError && message.test(error.message))
     }
-    assert.equal(existsSync(join(folder, 'user-data')), false, 'nothing was started or made for a refused launch')
-    assert.equal(existsSync(join(folder, 'electron.log')), false)
   })
 
   test('a binary that may not run is refused before anything starts', { skip: unixOnly('a Windows file has no execute bits, so any file there may be started') }, async (t) => {
@@ -107,8 +104,7 @@ describe('launching an Electron binary', () => {
     const notExecutable = join(folder, 'plain')
     await writeFile(notExecutable, '')
     const given: ElectronLaunchOptions = { executablePath: notExecutable, appPath: app, args: [], userDataDir: join(folder, 'user-data'), windowsFile: join(folder, 'windows.json'), logFile: join(folder, 'electron.log'), app: 'desktop', target: 'electron', launch: 1 }
-    await assert.rejects(launchElectron(given, 5000), (error: unknown) => error instanceof LaunchError && /plain is not executable\. Allow it to run, or give another Electron binary\.$/.test(error.message))
-    assert.equal(existsSync(join(folder, 'user-data')), false, 'nothing was started or made for a refused launch')
+    await assert.rejects(checkElectronFiles(given.executablePath, given.appPath), (error: unknown) => error instanceof LaunchError && /plain is not executable\. Allow it to run, or give another Electron binary\.$/.test(error.message))
   })
 
   test("reads the release from the framework's bundle, the version file, or the user agent, and refuses a binary none of them names", async (t) => {

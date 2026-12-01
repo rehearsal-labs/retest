@@ -35,21 +35,20 @@ async function loadedFor(cwd: string, args: readonly string[]): Promise<string[]
   return readFileSync(list, 'utf8').split('\n').filter((url) => url.startsWith(source)).map((url) => relative(rootDir, fileURLToPath(url)).split(sep).join('/'))
 }
 
-const runner = ['src/runner/run.ts', 'src/runner/run-session.ts', 'src/browser/launch.ts', 'src/config/load.ts', 'src/runner/app-server.ts']
+const runner = ['src/runner/run.ts', 'src/runner/run-session.ts', 'src/runner/browser-pool.ts', 'src/config/load.ts', 'src/runner/app-server.ts']
 // What the other commands run with: doctor's checks, the installers, the run folder reader and inspect's timeline.
 const otherCommands = ['src/cli/doctor/checks.ts', 'src/cli/install/install-archive.ts', 'src/cli/install/media-install.ts', 'src/cli/install/supervisor-install.ts', 'src/store/read-run-folder.ts', 'src/cli/inspect/test-timeline.ts']
 const otherReporters = ['src/reporters/agent.ts', 'src/reporters/jsonl.ts', 'src/reporters/html/reporter.ts', 'src/reporters/html/build-report.ts']
-const otherEngines = ['src/browser/firefox/launch.ts', 'src/browser/firefox/browser.ts', 'src/browser/firefox/executable.ts', 'src/browser/webkit/browser.ts', 'src/browser/webkit/build.ts']
 
 describe('what a command loads', () => {
-  test('--version loads neither the runner, the browser launch, the config loader nor any command of its own', async () => {
+  test('--version loads neither the runner, the browser pool, the config loader nor any command of its own', async () => {
     const loaded = await loadedFor(tempFolder('cli-version-'), ['--version'])
     assert.ok(loaded.includes('src/cli/cli.ts'), loaded.join('\n'))
     assert.deepEqual(runner.filter((module) => loaded.includes(module)), [])
     assert.deepEqual([...otherCommands, ...otherReporters, 'src/reporters/human.ts'].filter((module) => loaded.includes(module)), [])
   })
 
-  test('a run of Chromium tests printed for people loads the runner, and neither the other reporters nor the other engines', async () => {
+  test('a run of Chromium tests printed for people loads the runner, and none of the other reporters', async () => {
     const root = tempProject({
       'retest.config.ts': `import { chromium, defineConfig } from '@rehearsal-labs/retest'
 export default defineConfig({ apps: { web: chromium({ baseUrl: 'http://127.0.0.1:4173', executablePath: '/fake/chromium' }) } })
@@ -62,6 +61,6 @@ test('one', () => { expect(1).toBe(1) })
     const loaded = await loadedFor(root, ['run', '--no-agent', '--grep', 'nothing matches this'])
     assert.deepEqual(runner.filter((module) => !loaded.includes(module)), [], 'the run loads the runner')
     assert.ok(loaded.includes('src/reporters/human.ts'))
-    assert.deepEqual([...otherCommands, ...otherReporters, ...otherEngines].filter((module) => loaded.includes(module)), [])
+    assert.deepEqual([...otherCommands, ...otherReporters].filter((module) => loaded.includes(module)), [])
   })
 })

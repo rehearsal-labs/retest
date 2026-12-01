@@ -37,7 +37,8 @@ function recorded(options: Partial<FakeOptions> & { config: LoadedConfig }) {
     launchBrowser: async (launch) => {
       calls.launches.push(launch)
       writeLog(launch.logFile)
-      return fakeBrowser(launch.executablePath)
+      // Playwright finds the program of Chrome's channel itself, and the browser reports where it was.
+      return fakeBrowser(launch.executablePath ?? (launch.channel === 'chrome' ? chromePath : undefined))
     },
     startAppServer: async (start) => {
       calls.starts.push(start)
@@ -78,7 +79,7 @@ describe('doctor', () => {
       ].join('\n'),
     )
     assert.equal(calls.launches.length, 1)
-    assert.deepEqual({ ...calls.launches[0], logFile: '' }, { executablePath: chromePath, headless: true, logFile: '' })
+    assert.deepEqual({ ...calls.launches[0], logFile: '' }, { engine: 'chromium', channel: 'chrome', headless: true, logFile: '' })
     assert.equal(calls.stops, 1)
     assert.deepEqual(calls.starts.map((start) => [start.name, start.start.command]), [['web', 'npm run dev']])
     const logFile = calls.launches[0]?.logFile ?? ''
@@ -96,17 +97,17 @@ describe('doctor', () => {
   test('a missing browser is reported with its fix, and nothing is launched for it', async () => {
     const resolveExecutable: FakeOptions['resolveExecutable'] = () => ({
       ok: false,
-      failure: { class: 'setup_failed', message: 'Google Chrome Beta is not installed. Retest looked in /Applications/Google Chrome Beta.app. Install it, or choose another target.' },
-      tried: ['/Applications/Google Chrome Beta.app'],
+      failure: { class: 'setup_failed', message: 'Chromium is not installed. Retest looked in /opt/chromium. Install it, or choose another target.' },
+      tried: ['/opt/chromium'],
     })
-    const config = loadedConfig(project, { apps: { web: chrome({ channel: 'beta' }) } })
+    const config = loadedConfig(project, { apps: { web: chromium() } })
     const { code, stdout, calls } = await doctor({ config, resolveExecutable })
     assert.equal(code, 2)
     assert.equal(
       stdout,
       [
         '',
-        "  web   chrome({ channel: 'beta' })   ✗ Google Chrome Beta is not installed. Retest looked in /Applications/Google Chrome Beta.app. Install it, or choose another target.",
+        '  web   chromium()   ✗ Chromium is not installed. Retest looked in /opt/chromium. Install it, or choose another target.',
         '',
         '  1 problem. Fix it and run npx retest doctor again.',
         '',
@@ -239,10 +240,10 @@ describe('doctor', () => {
     const { code, stdout, calls } = await doctor({
       config,
       env: { TEST_PASSWORD: password, API_TOKEN: token },
-      resolveExecutable: () => ({ ok: true, path: executablePath }),
+      // Playwright finds the program of Chrome's channel itself, and the browser reports where it was.
       launchBrowser: async (launch) => {
         writeLog(launch.logFile)
-        return fakeBrowser(launch.executablePath, `Chrome ${token}`)
+        return fakeBrowser(launch.executablePath ?? executablePath, `Chrome ${token}`)
       },
     })
     assert.equal(code, 0)

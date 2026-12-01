@@ -213,7 +213,7 @@ test('a declaration that names systems holds on those alone, and one that names 
   assert.equal(declaredHere({}, 'win32'), true)
   const home = suiteDifferences.find((each) => each.engine === 'firefox' && each.case.at(-1) === 'Home then X')
   assert.deepEqual(home?.platforms, ['darwin'], "Home moves the caret on Windows, as Chrome's does")
-  const nowhere = { engine: 'firefox', suite: 'browser-actions', case: ['a case'], reason: 'A reason.', documented: { item: 1, title: 'Typing is key by key, so a stopped fill names `keydown`.' }, platforms: [] }
+  const nowhere = { engine: 'firefox', suite: 'browser-actions', case: ['a case'], reason: 'A reason.', documented: { item: 1, title: 'Home moves no caret in a text field on macOS.' }, platforms: [] }
   assert.deepEqual(declarationProblems([nowhere], readProofs()), ['firefox browser-actions › a case names no system it holds on; leave platforms out for every system.'])
 })
 
