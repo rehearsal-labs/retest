@@ -19,6 +19,7 @@ import {
 import { truncateText, type Failure, type SourceLocation } from '../../src/protocol/failures.ts'
 import type { LocatorRecipe } from '../../src/protocol/locator.ts'
 import { observedRecord } from '../../src/protocol/observation-record.ts'
+import { selectCommandProblem } from '../../src/protocol/option-choices.ts'
 import {
   childMessageSchema,
   parentMessageSchema,
@@ -326,6 +327,7 @@ const parentEvents: EventBody[] = [
   { type: 'action.completed', ...scope, command: 'uncheck', locator: { by: 'label', text: 'Newsletter' }, changed: false, durationMs: 3, session: 'page' },
   { type: 'action.completed', ...scope, command: 'scroll', scroll: { x: 0, y: 600 }, pageUrl, pageTitle: 'Tasks', durationMs: 5, session: 'page' },
   { type: 'action.completed', ...scope, command: 'dragTo', locator: { by: 'text', text: 'Write release notes' }, drag: { target: { by: 'testId', value: 'done-column' }, steps: 10, through: 'drag-events' }, pageUrl, durationMs: 120, session: 'page' },
+  { type: 'action.completed', ...scope, command: 'click', locator, pointer: { method: 'dblclick', clickCount: 2, button: 'left', modifiers: ['Shift', 'ControlOrMeta'], position: { x: 4, y: 2.5 }, delay: 20 }, pageUrl, durationMs: 40, session: 'page' },
   {
     type: 'action.failed',
     ...scope,
@@ -811,8 +813,8 @@ describe('events', () => {
     assert.deepEqual(issues(retestEventSchema, { ...sample('action.completed'), value: 'Release checklist' }), [
       { path: '$.value', message: 'unknown key' },
     ])
-    assert.deepEqual(issues(retestEventSchema, { ...sample('action.failed'), locator: { by: 'xpath', value: '//button' } }), [
-      { path: '$.locator.by', message: 'expected one of "testId", "role", "label", "text", "placeholder", "css", received "xpath"' },
+    assert.deepEqual(issues(retestEventSchema, { ...sample('action.failed'), locator: { by: 'sizzle', value: '//button' } }), [
+      { path: '$.locator.by', message: 'expected one of "testId", "role", "label", "text", "placeholder", "altText", "title", "css", "xpath", "pick", "filter", "and", "or", received "sizzle"' },
     ])
     assert.deepEqual(issues(retestEventSchema, { ...sample('action.failed'), locator: { by: 'css', selector: 'li', within: [{ by: 'css', selector: 'ul', within: [] }] } }), [
       { path: '$.locator.within[0].within', message: 'unknown key' },
@@ -1071,13 +1073,14 @@ describe('commands', () => {
     assert.deepEqual(issues(commandResultSchema, { ok: true, kind: 'goBack' }), [{ path: '$.url', message: 'missing required key' }])
     assert.deepEqual(issues(commandResultSchema, { ok: true, kind: 'observePage', observation: { url: null } }).map((issue) => issue.path), ['$.observation.title'])
     assert.deepEqual(issues(pageCommandSchema, { kind: 'select', locator, choices: 'Canada' }), [{ path: '$.choices', message: 'expected array, received "Canada"' }])
-    assert.deepEqual(issues(pageCommandSchema, { kind: 'select', locator, choices: [{ label: 'Canada', value: 'ca' }] }).map((issue) => issue.path), [
-      '$.choices[0].value',
-    ])
-    assert.deepEqual(issues(pageCommandSchema, { kind: 'select', locator, choices: [{ text: 'Canada' }] }).map((issue) => issue.path), [
-      '$.choices[0].label',
-      '$.choices[0].text',
-    ])
+    // Lane D3 (C-020): the schema carries selectOption's forms; select() without that method is held to a label or a
+    // value by selectCommandProblem, in the parent.
+    for (const choice of [{ label: 'Canada', value: 'ca' }, { text: 'Canada' }, { index: 1 }]) {
+      assert.equal(parse(pageCommandSchema, { kind: 'select', locator, choices: [choice] }).ok, true, JSON.stringify(choice))
+      assert.equal(selectCommandProblem({ choices: [choice] })?.class, 'usage', JSON.stringify(choice))
+    }
+    assert.equal(parse(pageCommandSchema, { kind: 'select', locator, choices: [{ label: 'Canada', name: 'ca' }] }).ok, false)
+    assert.equal(parse(pageCommandSchema, { kind: 'select', locator, choices: [{ text: 'Canada', index: 1 }] }).ok, false)
     assert.deepEqual(issues(pageCommandSchema, { kind: 'select', locator, choices: [{ label: 'Red' }], multiple: false }), [
       { path: '$.multiple', message: 'expected true, received false' },
     ])
@@ -1257,6 +1260,9 @@ describe('messages', () => {
     { type: 'popup', ...scope, id: 12, app: 'web', request: { kind: 'stop', wait: 11 }, timeoutMs: 1 },
     { type: 'command', ...scope, id: 13, app: 'web/popup-1', command: { kind: 'close' }, timeoutMs: 300 },
     { type: 'command', ...scope, id: 14, app: 'page', command: { kind: 'dragTo', locator, target: { by: 'testId', value: 'done-column' }, steps: 10 }, timeoutMs: 300 },
+    { type: 'command', ...scope, id: 14, app: 'page', command: { kind: 'click', locator, method: 'dblclick', clickCount: 2, button: 'middle', modifiers: ['Alt'], position: { x: 0, y: 3 }, delay: 0 }, timeoutMs: 300 },
+    { type: 'command', ...scope, id: 14, app: 'page', command: { kind: 'hover', locator, modifiers: ['Meta'], position: { x: 1, y: 1 } }, timeoutMs: 300 },
+    { type: 'command', ...scope, id: 14, app: 'page', command: { kind: 'uncheck', locator, position: { x: 1, y: 1 } }, timeoutMs: 300 },
     { type: 'route', ...scope, id: 15, app: 'page', request: { kind: 'add', pattern: '**/api/tasks', answer: { status: 200, contentType: 'application/json', body: '[]' } }, timeoutMs: 5000, location, stepId: 'step-1' },
     { type: 'route', ...scope, id: 16, app: 'page', request: { kind: 'add', pattern: { pattern: '\\/tasks\\/\\d+$', flags: 'i' }, answer: { base64: 'iVBORw==' } }, timeoutMs: 5000 },
     { type: 'route', ...scope, id: 17, app: 'page', request: { kind: 'add', pattern: '**/api/slow', answer: { abort: 'connectionrefused' } }, timeoutMs: 5000 },

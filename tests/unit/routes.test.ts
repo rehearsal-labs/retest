@@ -173,7 +173,7 @@ test('steps are a whole number from 1 to 100, read with the timeout every action
   assert.deepEqual(readDragOptions({ delay: 10 }), { ok: false, problem: 'Unknown dragTo() option "delay". Its options are steps and timeout.' })
   assert.deepEqual(readDragOptions({ force: true }), {
     ok: false,
-    problem: 'dragTo() has no force option: Retest acts only on an element a person could reach (R7 real-input). Wait for it with expect(), or close what covers it first.',
+    problem: 'Refused: R7 real-input\ndragTo() has no force option: Retest acts only on an element a person could reach.\nWait for the element with expect(), or close what covers it first.',
     rule: 'R7',
   })
   assert.deepEqual(readDragOptions('fast'), { ok: false, problem: "dragTo() takes options such as { steps: 10, timeout: 2000 }, received 'fast'." })

@@ -190,7 +190,7 @@ test('a hidden input gets files, and a disabled one is waited for and refused', 
   const disabled = failureOf(await give(page, byLabel('Locked'), [path], 300))
   assert.ok(performance.now() - started >= 290, 'a disabled input is waited for until the time runs out')
   assert.equal(disabled.class, 'not_actionable')
-  assert.equal(disabled.message, "Could not set the files of getByLabel('Locked') within 300 ms: it is disabled.")
+  assert.equal(disabled.message, "Could not set the files of getByLabel('Locked') within 300 ms: it is disabled.", 'a wait for an enabled input names no rule (D151)')
 })
 
 test('an element that is not a file input fails at once by name, and a label stands for its input', async (t) => {
@@ -359,8 +359,11 @@ test('a download nobody waits for is still saved and written down, and one still
   assertOk(await click(page, 'export-broken'))
   await delay(100)
   files.close()
+  // The server breaks this download 50 ms in. Chrome still holds it when the test ends; Playwright's Firefox and WebKit
+  // may have given it up by then, and the record then says it was stopped. Neither is ever a saved file.
+  const ended = drivenByPlaywright() && engineUnderTest().name !== 'chromium' ? ['unfinished', 'canceled'] : ['unfinished']
   const unfinished = events.at(-1)
-  assert.ok(unfinished?.type === 'download' && unfinished.state === 'unfinished', JSON.stringify(unfinished))
+  assert.ok(unfinished?.type === 'download' && ended.includes(unfinished.state), JSON.stringify(unfinished))
   assert.equal(unfinished.suggestedFilename, 'broken.csv')
   assert.equal(events.length, 2)
 })
@@ -479,7 +482,7 @@ test('an agent session told of a picker nobody waited for says the session canno
   assert.ok((await session.act({ kind: 'goto', url: '/files' })).result.ok)
   const { result } = await session.act({ kind: 'click', locator: byTestId('upload-button') })
   assert.ok(!result.ok)
-  assert.equal(result.failure.message, "The page opened a file picker as Retest went to click getByTestId('upload-button'), and nothing was waiting for one. Retest closed the picker. This agent session cannot give a page files.")
+  assert.equal(result.failure.message, "Refused: R8 nothing-unasked\nThe page opened a file picker as Retest went to click getByTestId('upload-button'), and nothing was waiting for one. Retest closed the picker.\nThis agent session cannot give a page files.")
 })
 
 // The official Electron release the Electron tests use, downloaded outside the repository. On macOS a missing binary

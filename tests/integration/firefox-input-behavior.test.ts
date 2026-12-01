@@ -1,3 +1,4 @@
+import type { Failure } from '../../src/protocol/failures.ts'
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -50,6 +51,15 @@ const list = document.querySelector('select');
 list.addEventListener('change', () => { document.querySelector('[data-testid=selected]').textContent = [...list.selectedOptions].map((option) => option.value).join(','); });
 </script>`
 
+// Lane C1's one error for a select Retest's own Firefox driver cannot make with keys.
+function refusedToggle(action: string): Failure {
+  return {
+    class: 'unsupported',
+    message: `Not supported: selectOption\nRetest's own Firefox driver cannot ${action} with keys: ${toggleRefusal.replace(/\.$/, '')}.\nChoose one option at a time, or run this test on Chromium.`,
+    details: { capability: 'selectOption', driver: 'retest', drives: 'firefox', inputSent: false },
+  }
+}
+
 // The refusal rests on the list and its options alone, so it comes before any check that waits for the page to draw.
 test('a Firefox multiple-select plan is refused at once, before Retest waits for the list to stand still', { skip }, async (t) => {
   const folder = await scratchFolder(t)
@@ -61,11 +71,7 @@ test('a Firefox multiple-select plan is refused at once, before Retest waits for
   assert.ok((await page.execute({ kind: 'goto', url: '/' }, setupMs)).ok)
   const { value: dispatched, ms } = await timed(page.dispatch({ kind: 'select', locator: byTestId('list'), choices: [{ value: 'b' }, { value: 'c' }], multiple: true }, 5000))
   assert.ok(!dispatched.result.ok)
-  assert.deepEqual(dispatched.result.failure, {
-    class: 'unsupported',
-    message: `Could not select [{ value: 'b' }, { value: 'c' }] in getByTestId('list'): ${toggleRefusal} Retest sent no input.`,
-    details: { inputSent: false },
-  })
+  assert.deepEqual(dispatched.result.failure, refusedToggle("select [{ value: 'b' }, { value: 'c' }] in getByTestId('list')"))
   assert.equal(dispatched.input, 'not_sent')
   assert.ok(ms < 2500, `the refusal came after ${Math.round(ms)} ms of a 5000 ms budget`)
   assert.equal((await observe(page, 'selected')).text, '')
@@ -83,11 +89,7 @@ test('a list of several options is refused on Firefox before Retest looks for th
   assert.ok((await page.execute({ kind: 'goto', url: '/' }, setupMs)).ok)
   const { value: dispatched, ms } = await timed(page.dispatch({ kind: 'select', locator: byLabel('Toppings'), choices: [{ value: 'a' }, { value: 'd' }], multiple: true }, 5000))
   assert.ok(!dispatched.result.ok)
-  assert.deepEqual(dispatched.result.failure, {
-    class: 'unsupported',
-    message: `Could not select [{ value: 'a' }, { value: 'd' }] in getByLabel('Toppings'): ${toggleRefusal} Retest sent no input.`,
-    details: { inputSent: false },
-  })
+  assert.deepEqual(dispatched.result.failure, refusedToggle("select [{ value: 'a' }, { value: 'd' }] in getByLabel('Toppings')"))
   assert.equal(dispatched.input, 'not_sent')
   assert.ok(ms < 2500, `the refusal came after ${Math.round(ms)} ms of a 5000 ms budget`)
   assert.equal((await observe(page, 'events')).text, '')

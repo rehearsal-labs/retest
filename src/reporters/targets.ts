@@ -2,8 +2,10 @@ import type { Counts } from '../protocol/events.ts'
 import type { NotEnforced } from '../protocol/execution.ts'
 import type { BrowserInfo, NativeInfo, RunResult } from '../protocol/result.ts'
 import type { RunRecord } from './run-record.ts'
+import { ruleTitle } from '../protocol/rules.ts'
 import { withoutCredentials } from '../protocol/url.ts'
 import { variantKey, variantPairs, type Variant } from '../protocol/variant.ts'
+import { passedWithRawAccess } from '../protocol/raw-access.ts'
 import { isWarned } from '../protocol/warnings.ts'
 import { addToCounts } from '../runner/outcome.ts'
 import { printable } from './format.ts'
@@ -21,7 +23,7 @@ export type RunTargets = {
 
 /** One target's line in a summary: its variant key, the browser it ran in, and how its tests ended. */
 /** One target's tests: how they ended, how many of those that passed carry a warning, and their time added up. */
-export type TargetSummary = { label: string; browser: string; counts: Counts; warned: number; durationMs: number }
+export type TargetSummary = { label: string; browser: string; counts: Counts; warned: number; raw: number; durationMs: number }
 
 /**
  * The targets the events and the result name. A result read without its events still lists its browsers.
@@ -138,9 +140,10 @@ export function targetSummaries(result: RunResult, targets: RunTargets): TargetS
   for (const test of result.files.flatMap((file) => file.tests)) {
     if (test.variant === undefined || Object.keys(test.variant).length === 0) continue
     const key = variantKey(test.variant)
-    const summary = summaries.get(key) ?? { label: key, browser: variantBrowser(test.variant, targets), counts: noCounts(), warned: 0, durationMs: 0 }
+    const summary = summaries.get(key) ?? { label: key, browser: variantBrowser(test.variant, targets), counts: noCounts(), warned: 0, raw: 0, durationMs: 0 }
     addToCounts(summary.counts, test.status)
     if (isWarned(test)) summary.warned += 1
+    if (passedWithRawAccess(test)) summary.raw += 1
     summary.durationMs += test.durationMs
     summaries.set(key, summary)
   }
@@ -192,7 +195,6 @@ export function unenforcedTargets(result: RunResult): UnenforcedTarget[] {
   return [...found].map(([target, parts]) => ({ target, parts: [...parts.values()] }))
 }
 
-const ruleNames: Readonly<Record<NotEnforced['rule'], string>> = { R7: 'R7 real-input', R8: 'R8 nothing-unasked' }
 
 /**
  * A part of R7 or R8 a target's driver does not enforce, in plain words: the rule, then what Retest does not do there.
@@ -200,7 +202,7 @@ const ruleNames: Readonly<Record<NotEnforced['rule'], string>> = { R7: 'R7 real-
  * @example describeNotEnforced({ rule: 'R8', part: 'dialog', capability: 'alerts' }) // 'R8 nothing-unasked: Retest does not fail an action on an alert nobody waited for.'
  */
 export function describeNotEnforced(entry: NotEnforced): string {
-  return `${ruleNames[entry.rule]}: Retest does not ${notDone(entry)}.`
+  return `${ruleTitle(entry.rule)}: Retest does not ${notDone(entry)}.`
 }
 
 function notDone(entry: NotEnforced): string {

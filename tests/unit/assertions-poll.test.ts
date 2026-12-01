@@ -105,7 +105,7 @@ describe('expect.poll', () => {
     assert.equal(verdict.failure?.class, 'usage')
     assert.match(
       verdict.failure?.message ?? '',
-      /^expect\.poll\(\) calls its function again on every look, so the function may only read\. getByTestId\('save-task'\)\.click\(\) on line \d+ would run again each time\.$/,
+      /^Refused: R5 failure-is-final\nexpect\.poll\(\) calls its function again on every look, so the function may only read\. getByTestId\('save-task'\)\.click\(\) on line \d+ would run again each time\.\nTake the action out of the function, and run it once before expect\.poll\(\)\.$/,
     )
     assert.equal(verdict.failure?.details?.['also'], undefined, 'the failure is reported once')
   })
@@ -175,7 +175,7 @@ describe('expect.poll', () => {
     })
     assert.equal(status.reads(), 0)
     assert.equal(verdict.failure?.class, 'not_awaited')
-    assert.match(verdict.failure?.message ?? '', /^expect\.poll\(\)\.toBe\(\) on line \d+ never ran because nothing awaited it\./)
+    assert.match(verdict.failure?.message ?? '', /^Refused: R2 must-check\nexpect\.poll\(\)\.toBe\(\) on line \d+ never ran because nothing awaited it\.\nAdd await before expect\(\)\.$/)
   })
 
   check('offers toContain and toMatch, re-read each look', async () => {

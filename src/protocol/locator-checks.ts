@@ -24,6 +24,11 @@ export type LocatorCheck = {
   actual(observation: Observation): string | null
   /** Why the elements that matched did not pass, as a sentence. */
   mismatch(observation: Observation, locator: string): string
+  /**
+   * Why the check is not made on the one element that matched at all, as `toBeLoaded` on an element that is not an
+   * image: it fails at once, as `unsupported`, either way. Absent on a check that is made on any element.
+   */
+  refused?(observation: Observation, locator: string): string | undefined
 }
 
 /** A text, or a pattern searched for in it, as a list given to `toHaveText` holds them. */
@@ -31,6 +36,12 @@ export type ExpectedText = string | TextPattern
 
 /** Marks a check the test negated with `.not`. */
 type Negation = { not?: true }
+
+/**
+ * The name of the matcher that checks an image loaded, kept here alone so it can change in one place: the records, the
+ * runner, `expect` and the Playwright dialect read it from here.
+ */
+export const imageLoaded = 'toBeLoaded'
 
 /** `ignoreCase` as the test gave it: true compares in any case; false takes the `i` flag off a `RegExp` (C-048). */
 type CaseOption = { ignoreCase?: boolean }
@@ -42,7 +53,7 @@ type CaseOption = { ignoreCase?: boolean }
  */
 export type LocatorCheckRecord = Negation &
   (
-    | { matcher: 'toBeHidden' | 'toBeSelected' | 'toBeDisabled' | 'toBeEmpty' | 'toBeFocused' }
+    | { matcher: 'toBeHidden' | 'toBeSelected' | 'toBeDisabled' | 'toBeEmpty' | 'toBeFocused' | typeof imageLoaded }
     | { matcher: 'toBeVisible'; visible?: false }
     | { matcher: 'toBeChecked'; checked?: false }
     | { matcher: 'toBeEnabled'; enabled?: false }
@@ -92,7 +103,7 @@ const ignoreCase = s.optional(s.boolean())
 const expectedText = s.union([s.string(), textPatternSchema])
 
 export const locatorCheckRecordSchema: Schema<LocatorCheckRecord> = s.union([
-  s.object({ matcher: s.enum(['toBeHidden', 'toBeSelected', 'toBeDisabled', 'toBeEmpty', 'toBeFocused']), not }),
+  s.object({ matcher: s.enum(['toBeHidden', 'toBeSelected', 'toBeDisabled', 'toBeEmpty', 'toBeFocused', imageLoaded]), not }),
   s.object({ matcher: s.literal('toBeVisible'), visible: off, not }),
   s.object({ matcher: s.literal('toBeChecked'), checked: off, not }),
   s.object({ matcher: s.literal('toBeEnabled'), enabled: off, not }),
@@ -169,6 +180,7 @@ const lookMatchers: ReadonlySet<string> = new Set([
   'toBeFocused',
   'toBeAttached',
   'toBeInViewport',
+  imageLoaded,
   'toHaveText',
   'toContainText',
   'toHaveCount',
@@ -274,6 +286,8 @@ export function locatorCheck(record: LocatorCheckRecord): LocatorCheck {
       return single(focusedRule, negated)
     case 'toBeInViewport':
       return single(viewportRule(record.ratio ?? 0), negated)
+    case imageLoaded:
+      return single(loadedRule, negated)
     case 'toHaveText':
       if ('texts' in record) return textsCheck(record.texts, negated, record.ignoreCase)
       return single('pattern' in record ? patternRule('toHaveText', record.pattern, record.ignoreCase) : textRule(record.text, record.ignoreCase === true), negated)
@@ -321,6 +335,8 @@ export function lookFactsFor(record: CheckRecord): LookFacts | undefined {
       return { id: true }
     case 'toHaveClass':
       return { classes: true }
+    case imageLoaded:
+      return { image: true }
     default:
       return undefined
   }
@@ -384,6 +400,8 @@ type SingleRule = {
   unmet(observation: Observation, locator: string): string
   met(observation: Observation, locator: string): string
   absentIsFalse?: true
+  /** Why the check is not made on this element at all, which no later look changes. */
+  refused?(observation: Observation, locator: string): string | undefined
 }
 
 /**
@@ -403,6 +421,7 @@ function single(rule: SingleRule, negated: boolean): LocatorCheck {
     },
     actual: rule.actual,
     mismatch: (observation, locator) => (negated && rule.holds(observation) === true ? rule.met(observation, locator) : rule.unmet(observation, locator)),
+    ...(rule.refused === undefined ? {} : { refused: rule.refused }),
   }
 }
 
@@ -645,7 +664,7 @@ function viewportRule(ratio: number): SingleRule {
     matcher: 'toBeInViewport',
     expected: ratio === 0 ? 'in viewport' : `in viewport, ${part}`,
     negatedExpected: ratio === 0 ? 'outside the viewport' : `in viewport, less than ${ratio} of it`,
-    comparison: 'the part of the element the viewport shows, as an IntersectionObserver gives it',
+    comparison: "the part of the element the page's viewport shows, through every frame it is in, as an IntersectionObserver gives it",
     holds: (observation) => {
       const shown = factsOf(observation)?.viewportRatio
       return shown === undefined ? undefined : shown > 0 && shown > ratio - 1e-9
@@ -666,6 +685,86 @@ function viewportRule(ratio: number): SingleRule {
 
 function roundRatio(ratio: number): string {
   return String(Math.round(ratio * 1000) / 1000)
+}
+
+const imageShown = 'an <img>, or the <img> of a <picture>'
+
+// Why an element is not an image `toBeLoaded` reads: an input or an SVG image draws its picture another way, and a CSS
+// background image is a style, not an element's own picture.
+function notAnImage(image: Extract<NonNullable<ObservedFacts['image']>, { kind: 'other' }>, locator: string): string {
+  if (image.what === 'input-image') return `${locator} is an <input type="image">, which ${imageLoaded} does not read. It reads ${imageShown}.`
+  if (image.what === 'svg-image') return `${locator} is an SVG <image>, which ${imageLoaded} does not read. It reads ${imageShown}.`
+  if (image.background) return `${locator} shows its picture as a CSS background image, which ${imageLoaded} does not read. It reads ${imageShown}.`
+  return `${locator} is a <${image.tag}>, not an image. ${imageLoaded} reads ${imageShown}.`
+}
+
+// The picture of an <img> as the check reads it: loaded with a size and shown, broken, asking for nothing, still
+// loading, lazy and not loaded because the browser has not reached it (review finding 14), or loaded but not shown;
+// undefined for a look that read no image. An image that asks for nothing is complete on every engine, so a request that
+// has not ended is read first: a lazy image whose request has no address yet, or one off screen, waits for a scroll.
+function pictureOf(observation: Observation): { state: 'loaded' | 'broken' | 'none' | 'loading' | 'deferred' | 'unseen'; image: Extract<NonNullable<ObservedFacts['image']>, { kind: 'image' }> } | undefined {
+  const image = factsOf(observation)?.image
+  if (image === undefined || image.kind !== 'image') return undefined
+  if (!image.complete) return { state: image.lazy && (!image.asked || image.offscreen) ? 'deferred' : 'loading', image }
+  if (!image.asked) return { state: 'none', image }
+  if (image.naturalWidth === 0 || image.naturalHeight === 0) return { state: 'broken', image }
+  return { state: observation.visible === true && image.width > 0 && image.height > 0 ? 'loaded' : 'unseen', image }
+}
+
+// An image loaded as a person sees it: its request ended with a picture of some size, and the page shows it. A broken
+// one, or one that asks for no picture, has not. One still loading, a lazy one the browser has not loaded because it is
+// not near the viewport, and one loaded but not shown pass neither way, so .not.toBeLoaded() never passes on an image
+// that would load once a person scrolls to it.
+const loadedRule: SingleRule = {
+  matcher: imageLoaded,
+  expected: 'loaded',
+  negatedExpected: 'not loaded',
+  comparison: "the image's own size once its request ended, and the element shown, each read where the page's scripts cannot reach",
+  holds: (observation) => {
+    const picture = pictureOf(observation)
+    if (picture === undefined || picture.state === 'loading' || picture.state === 'deferred' || picture.state === 'unseen') return undefined
+    return picture.state === 'loaded'
+  },
+  actual: (observation) => {
+    const picture = pictureOf(observation)
+    if (picture === undefined) return null
+    const { image } = picture
+    if (picture.state === 'loaded') return `loaded, ${image.naturalWidth} by ${image.naturalHeight} pixels`
+    if (picture.state === 'deferred') return image.asked ? 'not loaded, lazy and off screen' : 'not started, lazy'
+    return { broken: 'broken', none: 'no source', loading: 'loading', unseen: 'not shown' }[picture.state]
+  },
+  unmet: (observation, locator) => {
+    const picture = pictureOf(observation)
+    if (picture === undefined) return unread('picture', locator)
+    switch (picture.state) {
+      case 'none':
+        return `${locator} asks for no picture: it has no source.`
+      case 'loading':
+        return `${locator} is still loading its picture.`
+      case 'deferred':
+        return picture.image.asked
+          ? `${locator} has not loaded its picture: it loads lazily, and it is off screen. Scroll to it first.`
+          : `${locator} has not started loading its picture: it loads lazily, once it is near the viewport. Scroll to it first.`
+      case 'broken':
+        return `${locator} is broken: its picture's request ended with nothing to draw.`
+      case 'unseen':
+        return `${locator} is not shown, so Retest cannot tell that a person sees its picture.`
+      case 'loaded':
+        return `${locator} has loaded its picture.`
+    }
+  },
+  met: (observation, locator) => {
+    const image = pictureOf(observation)?.image
+    return image === undefined ? `${locator} has loaded its picture.` : `${locator} has loaded its picture, ${image.naturalWidth} by ${image.naturalHeight} pixels, shown at ${roundSize(image.width)} by ${roundSize(image.height)}.`
+  },
+  refused: (observation, locator) => {
+    const image = factsOf(observation)?.image
+    return image?.kind === 'other' ? notAnImage(image, locator) : undefined
+  },
+}
+
+function roundSize(pixels: number): string {
+  return String(Math.round(pixels * 10) / 10)
 }
 
 const withheldValue = 'Retest does not read the value attribute of a password field, since a page can keep what was typed there (R1).'
@@ -1050,17 +1149,28 @@ function urlPatternRule(pattern: TextPattern, ignoreCase: boolean | undefined): 
 }
 
 // `toHaveURL(new URLPattern(…))`, as Playwright's: the pattern tests the page's whole address, part by part (C-048).
+// A URLPattern's `ignoreCase` does not cross, since nothing reads it back from a pattern, so the parts are tested as
+// written and in any case: an address that matches only in any case is one the dropped option would decide, and passes
+// neither way, so no check, negated or not, passes because the option was lost (review finding 12).
 function urlPartsRule(parts: UrlPatternParts): PageRule {
   const shown = describeRoutePattern({ urlPattern: parts })
+  const asWritten = (url: string): boolean => new URLPattern(parts).test(url)
+  const otherCase = (url: string): boolean => !asWritten(url) && new URLPattern(parts, { ignoreCase: true }).test(url)
   return {
     expected: shown,
-    comparison: "a URLPattern tested on the page's whole address, part by part",
-    holds: (look) => (look.url === null ? undefined : new URLPattern(parts).test(look.url)),
+    comparison: "a URLPattern tested on the page's whole address, part by part; an address that matches it only in another case is not judged",
+    holds: (look) => (look.url === null || otherCase(look.url) ? undefined : asWritten(look.url)),
     actual: (look) => look.url,
-    unmet: (look) => (look.url === null ? 'The page has no address yet.' : `The page is at ${quoteText(look.url)}, expected it to match ${shown}.`),
+    unmet: (look) => {
+      if (look.url === null) return 'The page has no address yet.'
+      if (otherCase(look.url)) return `The page is at ${quoteText(look.url)}, which matches ${shown} only in another case. ${caseUnknown}`
+      return `The page is at ${quoteText(look.url)}, expected it to match ${shown}.`
+    },
     met: (look) => `The page is at ${quoteText(look.url ?? '')}, which matches ${shown}, expected it not to.`,
   }
 }
+
+const caseUnknown = 'Retest cannot read whether a URLPattern ignores case, so it judges this address neither way. Pass a RegExp instead, with the i flag to ignore case.'
 
 /**
  * Why a URL pattern's parts make no `URLPattern`, or undefined when they do.

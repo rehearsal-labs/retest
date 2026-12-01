@@ -38,6 +38,7 @@ const names = {
   unwaited: 'a wait for a popup is no wait for a dialog: the alert the click opened still fails the click',
   popup: 'a popup waited for before the click is a page of its own',
   together: 'a wait and its click in one Promise.all is no second command',
+  two: 'two waits for a popup take their own pages, in the order the pages open',
   chooser: 'a file picker waited for before the click takes the files it is given',
   download: 'a download waited for before the click is kept and read back',
   unawaited: 'a wait nothing awaits fails as not awaited',
@@ -79,6 +80,18 @@ test(${JSON.stringify(names.together)}, async ({ page }) => {
   await terms.getByLabel('Email').fill('ada@example.com')
   await terms.getByRole('button', { name: 'Save' }).click()
   await expect(terms.getByTestId('saved')).toHaveText('Saved ada@example.com')
+})
+
+test(${JSON.stringify(names.two)}, async ({ page }) => {
+  await page.goto('/popups')
+  const first = page.waitForEvent('popup')
+  const second = page.waitForEvent('popup')
+  await page.getByRole('button', { name: 'Open help' }).click()
+  await page.getByRole('link', { name: 'Terms' }).click()
+  const help = await first
+  const terms = await second
+  await expect(help.getByTestId('help-text')).toHaveText('Ask us anything.')
+  await expect(terms.getByLabel('Email')).toBeVisible()
 })
 
 test(${JSON.stringify(names.chooser)}, async ({ page }) => {
@@ -135,7 +148,7 @@ for (const engine of engines) {
     if (!onPlaywright) {
       // Retest's own driver refuses each wait set up before its action by name. The refusal is Retest's own, so a failure
       // of the test's that followed it, such as the click left running, leads the result, and the refusal is among its lines.
-      for (const [name, event] of [[names.dialog, 'dialog'], [names.unwaited, 'popup'], [names.popup, 'popup'], [names.together, 'popup'], [names.chooser, 'filechooser'], [names.download, 'download'], [names.nothing, 'popup']] as const) {
+      for (const [name, event] of [[names.dialog, 'dialog'], [names.unwaited, 'popup'], [names.popup, 'popup'], [names.together, 'popup'], [names.two, 'popup'], [names.chooser, 'filechooser'], [names.download, 'download'], [names.nothing, 'popup']] as const) {
         const failure = testNamed(finished, name).failure
         // The one error is three lines, and may follow the test's own failure in `also`: look for it in the whole text.
         const text = `${failure?.class ?? ''}: ${failure?.message ?? ''}\n${String(failure?.details?.['also'] ?? '')}`
@@ -145,14 +158,14 @@ for (const engine of engines) {
       }
       return
     }
-    for (const name of [names.dialog, names.popup, names.together, names.chooser, names.download]) assert.deepEqual(ending(finished, name), { status: 'passed' }, name)
+    for (const name of [names.dialog, names.popup, names.together, names.two, names.chooser, names.download]) assert.deepEqual(ending(finished, name), { status: 'passed' }, name)
 
     const unwaited = ending(finished, names.unwaited)
     assert.equal(unwaited.class, 'not_actionable', JSON.stringify(unwaited))
-    assert.match(unwaited.message ?? '', /^The page opened an alert dialog that says "Saved the task" while Retest tried to click getByRole\('button', \{ name: 'Save' \}\)\. Retest dismissed it\./)
+    assert.match(unwaited.message ?? '', /^Refused: R8 nothing-unasked\nThe page opened an alert dialog that says "Saved the task" while Retest tried to click getByRole\('button', \{ name: 'Save' \}\)\. Retest dismissed it\./)
 
     assert.deepEqual(ending(finished, names.unawaited).class, 'not_awaited')
-    assert.match(ending(finished, names.unawaited).message ?? '', /^page\.waitForEvent\('dialog'\) on line \d+ was never awaited\. Add await before it\./)
+    assert.match(ending(finished, names.unawaited).message ?? '', /^Refused: R2 must-check\npage\.waitForEvent\('dialog'\) on line \d+ was never awaited\.\nAdd await before it\./)
 
     const nothing = ending(finished, names.nothing)
     assert.equal(nothing.class, 'timeout', JSON.stringify(nothing))

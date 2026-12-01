@@ -5,14 +5,16 @@ import type { CommandResult } from '../../protocol/commands.ts'
 import type { Failure } from '../../protocol/failures.ts'
 import type { RouteAnswerRecord, RoutePattern, RouteScope } from '../../protocol/routes.ts'
 import type { Browser, BrowserContext, BrowserContextOptions, Frame, Page, Request } from './library.ts'
-import type { AnsweredNavigation, RouteMark } from './network-routes.ts'
+import type { MadeUpReader } from './network-documents.ts'
+import type { RouteMark } from './network-routes.ts'
 import type { PageSession } from './session.ts'
 import { BrowserError } from '../../browser/browser-error.ts'
 import { withoutCredentials } from '../../protocol/url.ts'
 import { Call } from './call.ts'
 import { connectionEnded, failureFromPlaywright } from './errors.ts'
+import { documentsOf, frameOf } from './network-documents.ts'
 import { PlaywrightRecords } from './network-records.ts'
-import { frameOf, PageDocuments, RouteTable } from './network-routes.ts'
+import { RouteTable } from './network-routes.ts'
 import { notSupported, undeclared } from '../capabilities.ts'
 import { playwrightCapabilities } from './capabilities.ts'
 
@@ -29,22 +31,15 @@ import { playwrightCapabilities } from './capabilities.ts'
 /** The routes of each page, made with its first change. */
 const pageRoutes = new WeakMap<Page, RouteTable>()
 
-/** The routes of each browser context, made with their first change, and the navigations they answered. */
+/** The routes of each browser context, made with their first change. */
 const contextRoutes = new WeakMap<BrowserContext, ContextRoutes>()
 
-/** The documents of each page, followed from its setup. */
-const pageDocuments = new WeakMap<Page, PageDocuments>()
-
-// How many navigations a context's routes answered it keeps, for a popup set up after its first document came.
-const rememberedNavigations = 100
-
 /**
- * A browser context's routes, once it has had one: the table, the navigations it answered, newest last, and who hears of
- * a request its route's answer the browser refused, by the page each listens for, the first page set up first.
+ * A browser context's routes, once it has had one: the table, and who hears of a request its route's answer the browser
+ * refused, by the page each listens for, the first page set up first.
  */
 type ContextRoutes = {
   readonly table: RouteTable
-  readonly navigations: AnsweredNavigation[]
   readonly listeners: { readonly page: Page; readonly listener: (refusal: RouteRefusal) => void }[]
 }
 
@@ -137,7 +132,12 @@ export function addRoute(session: PageSession, pattern: RoutePattern, answer: Ro
 export function addRouteIn(session: PageSession, scope: RouteScope, pattern: RoutePattern, answer: RouteAnswerRecord, timeoutMs: number): Promise<RequestResult> {
   const refused = routeRefusal(session, answer, scope)
   if (refused !== undefined) return Promise.resolve({ ok: false, failure: refused })
-  return changeRoutes(session, timeoutMs, (bound) => tableOf(session, scope).add(pattern, answer, bound))
+  return changeRoutes(session, timeoutMs, (bound) => {
+    // The context's documents are followed from before its first route holds a request, so none a route served goes
+    // unmarked (network-documents.ts).
+    documentsOf(session.context, session.onListenerError).routed()
+    return tableOf(session, scope).add(pattern, answer, bound)
+  })
 }
 
 // The statuses a browser follows to the address a `Location` header names.
@@ -191,17 +191,16 @@ export function onRouteRefused(session: PageSession, listener: (refusal: RouteRe
 }
 
 /**
- * Starts following the documents of a page as it is set up, and gives whether the document a frame of it shows now was
- * served by a made-up response, a route of the page or of its context: the fact lane B6 reads, as
- * `PageSession.madeUpDocument`, before it types a secret (R1). A popup set up after its first document came takes in what
- * its context's routes answered for it. False for a page no route ever answered.
+ * The check lane B6 reads, as `PageSession.madeUpReader`, before it types a secret (R1, D117): the first document that
+ * can read a field in the frame `field` and that a made-up response served, a route of a page or of the context, or
+ * that Retest cannot tell from one (network-documents.ts). Undefined in a context that never had a route. The page is
+ * followed from this call on, as it is set up, so its documents are known from its creation once its context has a
+ * route, a popup's first document included.
  */
-export function madeUpDocumentOf(session: Pick<PageSession, 'page' | 'context' | 'onListenerError'>): (frame: Frame) => boolean {
-  const { page, context } = session
-  const documents = pageDocuments.get(page) ?? new PageDocuments(page, (request) => markOf(page, context, request), session.onListenerError)
-  pageDocuments.set(page, documents)
-  documents.seed(contextRoutes.get(context)?.navigations ?? [])
-  return (frame) => documents.madeUp().some((document) => document.frame === frame)
+export function madeUpReaderOf(session: Pick<PageSession, 'page' | 'context' | 'onListenerError'>): (field: Frame | undefined) => Promise<MadeUpReader | undefined> {
+  const documents = documentsOf(session.context, session.onListenerError)
+  documents.follow(session.page)
+  return (field) => documents.readerOf(session.page, field)
 }
 
 // What a route did to a request: a route of its page first, as Playwright asks them first, then one of its context.
@@ -275,30 +274,38 @@ function tableOf(session: PageSession, scope: RouteScope): RouteTable {
 }
 
 function pageTable(session: PageSession): RouteTable {
-  const made = new RouteTable({ interceptor: session.page, scope: 'page', baseUrl: session.baseUrl, onListenerError: session.onListenerError })
+  const made = new RouteTable({ interceptor: session.page, scope: 'page', baseUrl: session.baseUrl, onListenerError: session.onListenerError, onAnswered: servedTo(session), refusedBySecret: refusedBySecretOf(session) })
   pageRoutes.set(session.page, made)
   return made
 }
 
-// A context's routes, made the first time a page of it asks. A navigation they answered is kept for a popup set up after
-// it, and a refused answer is told to the page that made the request.
+// A table tells the context's documents of each request a route answered with a response, the fact behind every made-up
+// document (network-documents.ts).
+function servedTo(session: PageSession): (request: Request, mark: RouteMark) => void {
+  const documents = documentsOf(session.context, session.onListenerError)
+  return (request, mark) => {
+    if (mark.status !== undefined) documents.served(request, mark.route)
+  }
+}
+
+// Lane D7, D150: the secret whose typing refuses a route's made-up answer to a request, as the context's documents tell it.
+function refusedBySecretOf(session: PageSession): (request: Request) => Promise<string | undefined> {
+  const documents = documentsOf(session.context, session.onListenerError)
+  return (request) => documents.refusesDocument(request)
+}
+
+// A context's routes, made the first time a page of it asks. A refused answer is told to the page that made the request.
 function contextOf(session: PageSession): ContextRoutes {
   const known = contextRoutes.get(session.context)
   if (known !== undefined) return known
-  const navigations: AnsweredNavigation[] = []
   const listeners: ContextRoutes['listeners'] = []
-  const remember = (request: Request, mark: RouteMark): void => {
-    if (!request.isNavigationRequest()) return
-    navigations.push({ request, route: mark.route })
-    if (navigations.length > rememberedNavigations) navigations.shift()
-  }
-  const table = new RouteTable({ interceptor: session.context, scope: 'context', baseUrl: session.baseUrl, onListenerError: session.onListenerError, onAnswered: remember })
+  const table = new RouteTable({ interceptor: session.context, scope: 'context', baseUrl: session.baseUrl, onListenerError: session.onListenerError, onAnswered: servedTo(session), refusedBySecret: refusedBySecretOf(session) })
   table.onRefused(({ refusal, request }) => {
     const page = frameOf(request)?.page()
     const told = listeners.filter((each) => each.page === page)
     for (const { listener } of told.length === 0 ? listeners.slice(0, 1) : told) listener(refusal)
   })
-  const made = { table, navigations, listeners }
+  const made = { table, listeners }
   contextRoutes.set(session.context, made)
   return made
 }

@@ -214,7 +214,7 @@ describe('layout check records', () => {
   })
 
   test('the limits are the survey numbers, and pixels are recorded to a tenth', () => {
-    assert.deepEqual({ ...layoutLimits }, { overlap: 4, tolerance: 1, clipped: 4, shown: 2, descendants: 200 })
+    assert.deepEqual({ ...layoutLimits }, { overlap: 4, tolerance: 1, clipped: 4, shown: 2, descendants: 200, lineUp: 4, eachMost: 50 })
     assert.deepEqual([roundPixels(31.96), roundPixels(4.04), roundPixels(-0.01)], [32, 4, 0])
     assert.equal(describeWidth({ viewport: { width: 390, height: 844 }, edge: 390 }), 'at 390 pixels wide')
   })

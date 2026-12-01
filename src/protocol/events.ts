@@ -1,6 +1,6 @@
 import type { CaptureReference } from './evidence.ts'
 import type { NativeExecutionRecord } from './execution.ts'
-import { actionKindSchema, type ActionKind } from './commands.ts'
+import { actionKindSchema, keyStrokes, typedAs, type ActionKind, type KeyStroke, type TypedAs } from './commands.ts'
 import {
   diagnosticLimitsSchema,
   diagnosticScopeSchema,
@@ -53,6 +53,7 @@ import { locatorRecipeSchema, type LocatorRecipe } from './locator.ts'
 import { observedRecordSchema, type ObservedRecord } from './observation-record.ts'
 import { optionChoiceRecordSchema, type OptionChoiceRecord } from './option-choices.ts'
 import { navigationCauseSchema, navigationDocumentSchema, type NavigationCause, type NavigationDocument } from './page-facts.ts'
+import { pointerRecordSchema, type PointerRecord } from './pointer.ts'
 import {
   evidenceStatusSchema,
   leftoverRecordSchema,
@@ -230,6 +231,23 @@ type ActionFields = StepScope & {
    * through mouse events alone or through the browser's drag events.
    */
   drag?: DragRecord
+  /**
+   * The pointer options a click, a tap, a hover, a check or an uncheck went with, each only when the test gave it: the
+   * button, the modifiers held, the point of the element, the presses in a row and the wait before each release, and
+   * `method: 'dblclick'` for a double click the test wrote as `dblclick()` (lane D3).
+   */
+  pointer?: PointerRecord
+  /** A key `keyboard.down` held down, or `keyboard.up` let up, on the page's keyboard (lane D3). */
+  stroke?: KeyStroke
+  /** Text the page's keyboard typed key by key (`keys`) or put in at once (`text`), recorded by `valueLength` alone (lane D3). */
+  typed?: TypedAs
+  /** A fill typed key by key at the caret, as `pressSequentially` types it (lane D3). */
+  sequentially?: true
+  /**
+   * The method the test called when it is not the kind's own (lane D3): `selectOption`, whose forms `choices` names, or
+   * `setChecked`, for a `check` or an `uncheck`.
+   */
+  method?: 'selectOption' | 'setChecked'
   /** What the input held once the page's own listeners ran, when that differs from `files`, as when a page clears it. */
   kept?: FileRecord[]
   /**
@@ -897,6 +915,12 @@ const actionFields = {
   button: s.optional(s.string()),
   files: s.optional(s.array(fileRecordSchema)),
   drag: s.optional(dragRecordSchema),
+  // Lane D3 (D127): a pointer action's button, modifiers, position, click count and delay, and a double click.
+  pointer: s.optional(pointerRecordSchema),
+  stroke: s.optional(s.enum(keyStrokes)),
+  typed: s.optional(s.enum(typedAs)),
+  sequentially: s.optional(s.literal(true)),
+  method: s.optional(s.enum(['selectOption', 'setChecked'])),
   kept: s.optional(s.array(fileRecordSchema)),
   timeoutMs: s.optional(count),
   callTimeoutMs: s.optional(s.number({ integer: true, min: 1 })),

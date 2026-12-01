@@ -6,7 +6,7 @@ import type { Call } from './call.ts'
 import type { PageSession } from './session.ts'
 import { describeLocator } from '../../protocol/locator.ts'
 import { s } from '../../protocol/schema.ts'
-import { deliverUnguarded, endWatch, findOne, nextPause, readOrNothing, startWatch, thrownFailure } from './actions.ts'
+import { deliverUnguarded, endWatch, findOne, nextPause, readAnswered, readOrNothing, startWatch, thrownFailure } from './actions.ts'
 import { notReady } from './actions-failures.ts'
 
 // Files given to a file input, through Playwright's `setInputFiles`, so the page hears the browser's own `input` and
@@ -26,7 +26,7 @@ const filesSchema = s.union([
 /** `setInputFiles`: the files at `paths` given to the input, in place of those it held. */
 export async function setInputFiles(session: PageSession, command: Extract<ResolvedInputFiles, { kind: 'setInputFiles' }>, call: Call): Promise<CommandResult> {
   const action = `set the files of ${describeLocator(command.locator)}`
-  const found = await findOne(session, command.locator, 'set the files of', call)
+  const found = await findOne(session, command.locator, call)
   if (!found.ok) return found
   // Whether the input read last was there, and enabled; a read the time cut short keeps the one before it.
   let seen: 'attached' | 'enabled' = 'attached'
@@ -58,7 +58,11 @@ export async function setInputFiles(session: PageSession, command: Extract<Resol
   const sent = await deliverUnguarded(session, call, 'setInputFiles', (limits) => found.locator.setInputFiles([...command.paths], limits))
   const heard = await endWatch(session, watch)
   if (!sent.ok) return { ok: false, failure: await thrownFailure(session, call, sent.error, action, undefined) }
-  const now = await readOrNothing(found.locator, { read: 'files' }, filesSchema, call)
+  // When the watch heard no change, the input alone tells what it took, so it is read again until it answers, within
+  // the call's time, as the read before the call is: a page busy as the files arrive, as one a browser just started
+  // draws, answers a first read late. A heard change already says it, and its input may be gone, so that is read once.
+  const read = heard.changes.length === 0 ? readAnswered : readOrNothing
+  const now = await read(found.locator, { read: 'files' }, filesSchema, call)
   const held = now?.status === 'ok' ? now.files : undefined
   const carried = heard.changes.at(-1) ?? held
   if (carried === undefined) return { ok: true, kind: 'setInputFiles', page: found.page }

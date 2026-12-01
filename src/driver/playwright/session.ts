@@ -1,6 +1,7 @@
 import type { PageNavigation, ProxyOptions, WebEngine } from '../../browser/contract.ts'
 import type { Deadline } from '../../protocol/deadline.ts'
 import type { BrowserContext, Frame, Page } from './library.ts'
+import type { MadeUpReader } from './network-documents.ts'
 
 // What every lane of the driver is handed for one page: the Playwright page and its context, what the page was opened
 // with, how its navigations stand, and whether it is gone. The thin page class in page.ts builds it once per page and
@@ -33,6 +34,14 @@ export interface NavigationState {
   givenUp(): string | undefined
   /** Runs `work`, which hands an action's input to the page. A navigation that begins meanwhile is that action's. */
   delivering<T>(commandToken: number | undefined, work: () => Promise<T>): Promise<T>
+  /**
+   * The guard heard the page begin a navigation of the main frame to `url` during the input of the command
+   * `commandToken` names: its request is that command's, whenever Playwright tells of it, and until then the frame
+   * counts as opening another document, for a short time at most.
+   */
+  begunBy(commandToken: number | undefined, url: string): void
+  /** A navigation the guard heard begin will not happen, as when the test dismissed its `beforeunload` dialog. */
+  stayed(): void
   /** Settles the title of every navigation already told, before a command goes past its start. */
   settleTitles(deadline: Deadline): Promise<void>
   /** Hears each navigation of the main frame as it commits. Returns a function that stops listening. */
@@ -48,14 +57,17 @@ export type PageSession = {
   readonly baseUrl: string | undefined
   /** Lane B4: the proxy the page's browser context goes through, as the page was opened with it, or undefined for none. */
   readonly proxy?: ProxyOptions | undefined
+  /** Lane D7: the channel the browser was started from, such as `msedge`, when one was named. */
+  readonly channel?: string | undefined
   readonly navigation: NavigationState
   /** Why the page is gone, once it is: it crashed, it closed, or its browser went. Undefined while it is there. */
   lost(): string | undefined
   /** Where an error thrown by a listener of the page's goes, so it never reaches the page's own events. */
   readonly onListenerError: (error: unknown) => void
   /**
-   * Whether the document a frame shows now came from a made-up response, a route or a HAR, or from `setContent`: a
-   * secret is never typed into one (R1, secrets.ts). Lane B4 supplies it with its routes; absent, no document is.
+   * The first document that can read a field in the frame `field` and that a made-up response served, or that Retest
+   * cannot tell from one: a secret is never typed where one can read it (R1, D117, secrets.ts). With no frame for the
+   * field, every document of the page and its openers counts. Lane B4 supplies it with its routes; absent, none is.
    */
-  readonly madeUpDocument?: (frame: Frame) => boolean
+  readonly madeUpReader?: (field: Frame | undefined) => Promise<MadeUpReader | undefined>
 }

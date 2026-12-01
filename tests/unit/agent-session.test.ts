@@ -281,6 +281,41 @@ describe('secrets', () => {
     assert.deepEqual(page.commands, [])
   })
 
+  // Lane D1: the door refuses what the runner refuses, by the same check, so a string is refused the same way on every path.
+  test("a selector Playwright would read as more than CSS, a form Retest's own drivers lack, and a secret in a filter never reach the page", async (t) => {
+    const { session, page } = await openSession(t, { host: { secrets } })
+    for (const selector of ['_react=Checkout', '*retest-look=n', 'p:has-text("Saved")', 'p>>text=Saved']) {
+      const look = await session.observe({ by: 'css', selector })
+      assert.ok(!look.ok, selector)
+      assert.equal(look.failure.class, 'usage', selector)
+      // Playwright's text forms match part of a text, so R9 refuses them in its form (lane C4).
+      const partial = selector.includes(':has-text')
+      assert.match(look.failure.message, partial ? /^Refused: R9 whole-text\nlocator\(\) takes a CSS or XPath selector/ : /^locator\(\) takes a CSS or XPath selector/, selector)
+      assert.equal(look.failure.details?.['rule'], partial ? 'R9' : undefined, selector)
+    }
+    const newer = await session.observe({ by: 'filter', hasText: 'Saved', within: [{ by: 'role', role: 'paragraph' }] })
+    assert.ok(!newer.ok)
+    assert.equal(newer.failure.class, 'unsupported')
+    assert.match(newer.failure.message, /^Not supported: locatorForms\n.+ cannot find with filter\(\)\.\nRun this test on the Playwright driver: set RETEST_DRIVER=playwright\.$/)
+    assert.equal(newer.failure.details?.['capability'], 'locatorForms')
+    const action = await session.act({ kind: 'click', locator: { by: 'altText', text: 'Logo' } })
+    assert.ok(!action.result.ok)
+    assert.equal(action.input, 'not_sent')
+    assert.match(action.result.failure.message, /^Not supported: locatorForms\n.+ cannot find with getByAltText\(\)\./)
+    const held = await session.observe({ by: 'filter', hasText: 'correct horse battery staple', within: [{ by: 'role', role: 'paragraph' }] })
+    assert.ok(!held.ok)
+    assert.match(held.failure.message, /holds the value of a secret/)
+    // Every locator an action carries is checked, the frames it is inside included (commandLocators).
+    const framed = await session.act({ kind: 'click', locator: { by: 'role', role: 'button', frame: [{ by: 'css', selector: '_react=Pay' }] } })
+    assert.ok(!framed.result.ok)
+    assert.equal(framed.input, 'not_sent')
+    assert.match(framed.result.failure.message, /^locator\(\) takes a CSS or XPath selector, received "_react=Pay"/)
+    const secretFrame = await session.act({ kind: 'click', locator: { by: 'role', role: 'button', frame: [{ by: 'css', selector: 'iframe[title="correct horse battery staple"]' }] } })
+    assert.ok(!secretFrame.result.ok)
+    assert.match(secretFrame.result.failure.message, /holds the value of a secret/)
+    assert.deepEqual(page.commands, [])
+  })
+
   test('a session without secrets refuses a secret fill by name', async (t) => {
     const { session } = await openSession(t)
     const action = await session.act({ kind: 'fill', locator: { by: 'testId', value: 'password' }, value: { secret: 'password' } })

@@ -105,7 +105,9 @@ test('a pending diagnostic cannot keep its parent open and is killed on parent e
     child.stderr.on('data', (chunk: Buffer) => { errors += chunk.toString() })
     const exitCode = await new Promise<number | null>((resolve, reject) => { child.once('error', reject); child.once('close', resolve) })
     assert.equal(exitCode, 0, errors)
-    assert.ok(performance.now() - began < 1000)
+    // The record proves the parent ended before the query's own time limit; the clock here also counts Node starting the
+    // parent, which takes more than a second on a loaded machine, so it bounds only a parent kept open for good.
+    assert.ok(performance.now() - began < 10_000)
     const result: PipeQueryRecord = JSON.parse(await readFile(recordPath, 'utf8'))
     assert.equal(result.status, 'host.exit')
     assert.ok(result.queryMs < PIPE_QUERY_TIMEOUT_MS)

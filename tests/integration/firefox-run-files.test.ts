@@ -6,7 +6,7 @@ import { TASKS_CSV } from '../../fixtures/task-app/files-page.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { openApp } from './browser-harness.ts'
 import { budgets, configSource, eventsOf, runProject, testNamed, writeProject } from './cli-harness.ts'
-import { firefoxHostSkip, firefoxPath, testFirefoxRoute } from './engines.ts'
+import { drivenByPlaywright, firefoxHostSkip, firefoxPath, testFirefoxRoute } from './engines.ts'
 
 // Uploads, the file picker, downloads and popups through a whole run on Firefox 158: a test file takes them as it does
 // on Chrome, and the events and the run folder say what happened. Elements are found by test id, since Firefox refuses
@@ -83,7 +83,8 @@ test(${JSON.stringify(names.closing)}, async ({ page }) => {
 test('a Firefox run uploads, catches a picker, keeps downloads and drives a popup, and its events say so', { skip }, async (t) => {
   const app = await openApp(t)
   const root = await writeProject(t, {
-    'retest.config.ts': configSource(`{ apps: { web: { browser: 'firefox', executablePath: ${JSON.stringify(firefoxPath())}, baseUrl: ${JSON.stringify(app.url)} } } }`),
+    // On the Playwright driver Firefox is Playwright's own build, so the target names no program.
+    'retest.config.ts': configSource(`{ apps: { web: { browser: 'firefox', ${drivenByPlaywright() ? '' : `executablePath: ${JSON.stringify(firefoxPath())}, `}baseUrl: ${JSON.stringify(app.url)} } } }`),
     'tests/files.retest.ts': tests(`${app.url}/files/received`),
     'fixtures/report.pdf': '%PDF-1.4 a small report\n',
     'fixtures/a.png': 'first picture',
@@ -111,10 +112,16 @@ test('a Firefox run uploads, catches a picker, keeps downloads and drives a popu
   assert.equal(existsSync(join(run.output, 'uploads')), false, 'the files written for inputs went with their attempts')
 
   const picker = testNamed(run, names.picker)
-  assert.deepEqual([picker.status, picker.failure?.class, picker.failure?.message], ['failed', 'not_actionable', "The page opened a file picker as Retest went to click getByTestId('upload-button'), and nothing was waiting for one. Retest closed the picker. To give a picker files, wrap the action that opens it in page.fileChooser(), or call setInputFiles() on the file input."])
+  assert.deepEqual([picker.status, picker.failure?.class, picker.failure?.message], ['failed', 'not_actionable', "Refused: R8 nothing-unasked\nThe page opened a file picker as Retest went to click getByTestId('upload-button'), and nothing was waiting for one. Retest closed the picker.\nTo give a picker files, wrap the action that opens it in page.fileChooser(), or call setInputFiles() on the file input."])
 
   const broken = testNamed(run, names.broken)
-  assert.deepEqual([broken.status, broken.failure?.message], ['failed', 'The browser stopped the download of broken.csv, and says neither why nor how much of it had arrived. Retest saved nothing.'])
+  // Retest's own Firefox driver hears no reason for a stopped download. Playwright's Firefox gives one on Windows
+  // (NS_ERROR_NET_PARTIAL_TRANSFER) and none on Linux, and the failure quotes it where given (C-085, download bytes).
+  const stoppedWords = drivenByPlaywright()
+    ? /^The browser stopped the download of broken\.csv(?:, and says neither why nor how much of it had arrived|: .+\. It does not say how much of it had arrived)\. Retest saved nothing\.$/
+    : /^The browser stopped the download of broken\.csv, and says neither why nor how much of it had arrived\. Retest saved nothing\.$/
+  assert.equal(broken.status, 'failed')
+  assert.match(broken.failure?.message ?? '', stoppedWords)
   const stopped = downloads.find((event) => event.testId === broken.testId)
   assert.deepEqual([stopped?.state, stopped?.receivedBytes, stopped?.totalBytes], ['canceled', undefined, undefined])
 

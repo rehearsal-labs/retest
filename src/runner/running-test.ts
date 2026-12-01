@@ -1,6 +1,7 @@
 import type { NativeLook } from '../native/assertions.ts'
 import { textCheckNote, unsupportedCheck } from '../native/assertions.ts'
 import { describeElement } from '../native/locators.ts'
+import { layoutRequestOf } from '../protocol/layout-checks.ts'
 import { checkRecordProblem, isLayoutCheck, isPageCheck, isScreenshotCheck, locatorCheck } from '../protocol/locator-checks.ts'
 import { lookFactsRefusal } from './check-facts.ts'
 import { NativePageAdapter } from './native-pool.ts'
@@ -10,7 +11,6 @@ import type { ActionKind, CommandResult, FillValue, PageCommand } from '../proto
 import type { ChildEvent, EventBody, EventOrigin } from '../protocol/events.ts'
 import type { Failure, FailureClass, SourceLocation } from '../protocol/failures.ts'
 import type { CheckRecord } from '../protocol/locator-checks.ts'
-import type { LocatorRecipe, TextMatch } from '../protocol/locator.ts'
 import type { InboxCodeRef, InboxLinkRef, InboxRequest } from '../protocol/inbox.ts'
 import type { FilesAnswer } from '../protocol/files.ts'
 import type { CheckAnswer, ChildMessage, ParentMessage } from '../protocol/messages.ts'
@@ -19,8 +19,11 @@ import type { CheckOutcome, LookCommand } from '../assertions/check-loop.ts'
 import type { SecretRef } from '../protocol/secret.ts'
 import type { Timeouts } from '../protocol/timeouts.ts'
 import type { Variant } from '../protocol/variant.ts'
+import type { LocatorRecipe } from '../protocol/locator.ts'
 import type { ProcessExit } from '../shared/process-exit.ts'
+import type { PointerOptions, PointerRecord } from '../protocol/pointer.ts'
 import type { PageFields } from './observations.ts'
+import type { LookingPage } from './before-action.ts'
 import type { NavigationStamp, NotedNavigation, PageDocument } from './page-navigations.ts'
 import type { Redactor } from './redactor.ts'
 import type { KeptPicture, ScreenshotAccess } from './screenshot-baselines.ts'
@@ -34,26 +37,31 @@ import type { ProcessEvent, TestFileMessage, TestFileProcess } from './test-file
 import { hostTime } from '../api/run-time.ts'
 import { checkShapeProblem, runCheck } from '../assertions/check-loop.ts'
 import { refusedAnswer } from '../evaluation/attempt.ts'
-import { commandLocators, describeCommand, isNavigationKind } from '../protocol/commands.ts'
+import { commandLocators, describeCommand, isNavigationKind, withTestIdAttributeIn } from '../protocol/commands.ts'
 import { Deadline, elapsedMs, monotonicClock, smallestBudget } from '../protocol/deadline.ts'
 import { dragProblem } from '../protocol/drag.ts'
 import { formatSessionId } from '../protocol/evidence.ts'
 import { errorMessage, failure, withAlso, withLocation } from '../protocol/failures.ts'
 import { inputFilesProblem } from '../protocol/files.ts'
-import { withPickerAdvice } from '../browser/file-chooser.ts'
-import { answerOf, driverFault } from '../driver/answers.ts'
-import { commandCapabilities, notSupported, undeclared } from '../driver/capabilities.ts'
-import { parseKey } from '../protocol/keys.ts'
+import { pickerRefusal, withPickerAdvice } from '../browser/file-chooser.ts'
+import { answerOf, driverFault, inputSaid } from '../driver/answers.ts'
+import { commandCapabilities, locatorFormUndeclared, notSupported, undeclared } from '../driver/capabilities.ts'
+import { pressProblem } from '../protocol/press-keys.ts'
+import { tapRefusal } from './touch-pointer.ts'
+import { pointerOptionsOf, pointerRecordOf } from '../protocol/pointer.ts'
 import { codePlaceholderName, linkName } from '../protocol/inbox.ts'
 import { formatLine } from '../protocol/location.ts'
-import { rawNotDeclared, rawTestSecret } from '../protocol/raw-access.ts'
-import { describeLocator, locatorProblem, locatorSteps } from '../protocol/locator.ts'
+import { rawNotDeclared, rawPopupRefusal, rawTestSecret } from '../protocol/raw-access.ts'
+import { isScriptedField } from '../protocol/real-input.ts'
+import { describeLocator, locatorProblem, locatorSteps, locatorTexts } from '../protocol/locator.ts'
 import { observedRecord } from '../protocol/observation-record.ts'
 import { selectCommandProblem } from '../protocol/option-choices.ts'
-import { screenshotRequestProblem } from '../protocol/screenshot.ts'
+import { pictureOptionsOf, screenshotRequestProblem } from '../protocol/screenshot.ts'
 import { scrollProblem } from '../protocol/scroll-delta.ts'
 import { describeExit } from '../shared/process-exit.ts'
-import { awaitDocument, inWholeTime, lookBeforeAction } from './before-action.ts'
+import { awaitDocument, lookBeforeAction, sendLooked, toldInput } from './before-action.ts'
+import { wordedAnswer } from './rule-facts.ts'
+import { ruleRefusal } from '../protocol/rules.ts'
 import { bounded } from './bounded.ts'
 import { eventWaitRefused } from './event-waits.ts'
 import { cleanedLook, pageFields, ServedObservations } from './observations.ts'
@@ -120,6 +128,11 @@ export type RunningTestOptions = {
    * Without it, `page.raw()` is refused by name.
    */
   raw?: AttemptRaw
+  /**
+   * The attribute a web page's test ids are read from, when the config's `testIdAttribute` names one other than
+   * `data-testid` (C-004). The runner writes it into each test id step of a command to a web page.
+   */
+  testIdAttribute?: string
 }
 
 /**
@@ -221,6 +234,8 @@ type InFlight = {
   respond: ((result: CommandResult) => void) | undefined
   /** What the page's guard on input did for the command, as its driver tells it with the answer, for the step's record. */
   guard: InputGuardFacts | undefined
+  /** The page the command went to emulates a touch screen, as the page said when the runner asked (R7). */
+  touch: boolean
 }
 
 // What a test file can do about a file picker nobody waited for, which the picker's failure ends with.
@@ -310,6 +325,8 @@ export class RunningTest {
   readonly #stoppedChecks: Failure[] = []
   readonly #observed: Failure[] = []
   #report: BodyReport | undefined
+  /** The process said the body ended; a later word that it did is not heard. */
+  #bodyEnded = false
   #assertionsSeen = 0
   /** The passed assertions the parent wrote, by who judged them: itself on a look it served, or the process on a value. */
   #checks = { page: 0, value: 0 }
@@ -560,6 +577,7 @@ export class RunningTest {
       reported: false,
       respond,
       guard: undefined,
+      touch: false,
     }
     this.#inFlight.set(message.id, entry)
     void this.#execute(entry, timeoutMs).finally(() => entry.done.resolve())
@@ -609,8 +627,8 @@ export class RunningTest {
     // its own timeout, as its timer stops it, before the page's answer goes anywhere. The two clocks end together, and
     // the page's can answer first; the failure must not depend on which.
     if (entry.testBound && !result.ok && result.failure.class === 'timeout') await this.#testTimeUp()
-    // R7: only a fill may be set by script, and only as its named exception; any other action said so is no real input.
-    result = scriptedOutsideFill(command, result)
+    // R7: only a fill of a field its named exception allows may be set by script; any other said so is no real input.
+    result = scriptedOutsideException(command, result)
     // A picker nobody waited for is answered by what this test file can call.
     result = withPickerAdvice(result, this.#options.playwright === true ? playwrightPickerAdvice : testPickerAdvice)
     // A dialog the page answered while the command ran is named in the failure, its text hidden as page text is.
@@ -652,11 +670,17 @@ export class RunningTest {
   // its own unredacted text.
   async #run(entry: InFlight, budgetMs: number): Promise<CommandResult> {
     const { message, page, stop, commandToken } = entry
-    const { command } = message
+    // C-004: the config's test id attribute is written into every test id step of a command to a web page, so the
+    // runner's checks, its look before an action and the driver read it. The test's own records keep the command as the
+    // test wrote it, so a look and the assertion on it still name one locator. A native app's test ids are not attributes.
+    const testIdAttribute = this.#options.testIdAttribute
+    const command = testIdAttribute === undefined || page instanceof NativePageAdapter ? message.command : withTestIdAttributeIn(message.command, testIdAttribute)
     // A driver whose finder names a table row from its cells, as Playwright's does, takes a row by name (lane B1).
     const rows = page instanceof NativePageAdapter || page.runnerLooks === true ? undefined : namedRowProblem(command)
-    // A command whose capability the page's driver did not declare never reaches the page (src/driver/capabilities.ts).
-    const problem = this.#popups.refusal(message.app, command) ?? commandProblem(command) ?? undeclared(page.capabilities, commandCapabilities(command)) ?? secretLocatorProblem(command, this.#options.redactor) ?? rows
+    // A command whose capability the page's driver did not declare never reaches the page (src/driver/capabilities.ts);
+    // a locator form it lacks is named by the member that needs it (lane D1).
+    const forms = locatorFormUndeclared(page.capabilities, commandLocators(command))
+    const problem = this.#popups.refusal(message.app, command) ?? commandProblem(command) ?? forms ?? undeclared(page.capabilities, commandCapabilities(command)) ?? secretLocatorProblem(command, this.#options.redactor) ?? rows
     if (problem !== undefined) {
       // A look the parent refuses is refused every time, so no check on it can pass: the refusal is the parent's own
       // failure, as an action's is through its event.
@@ -668,22 +692,33 @@ export class RunningTest {
     // left of the command's time then goes to the page.
     const deadline = new Deadline(budgetMs)
     const held = isLook(command) && (await awaitDocument(page, deadline, stop.signal))
-    const looked = await lookBeforeAction({ page, command, deadline, signal: stop.signal, touch: this.#options.touch?.has(message.app) === true })
+    // R7: whether a click is a tap is asked of the page the action is for, every time, so a popup of a touch screen's page
+    // taps too (review finding 2).
+    entry.touch = await this.#touchOf(message.app, page, deadline.commandTimeoutMs)
+    const looked = await lookBeforeAction({ page, command, deadline, signal: stop.signal, touch: entry.touch })
     if (!looked.ok) return { ok: false, failure: looked.failure }
     // A command the parent did not hold goes with its whole time, as it did before the parent looked first. An action it
     // looked before goes with what is left, and the page's failure then names the action's whole time (inWholeTime).
     const timeoutMs = held || looked.looked ? deadline.commandTimeoutMs : budgetMs
     const answered = (asking: Promise<CommandResult>): Promise<CommandResult> => this.#answered(command, page, stop.signal, asking)
-    const act = async (sent: BrowserCommand, handedMs: number): Promise<CommandResult> => {
-      const raw = await page.execute(sent, handedMs, stop.signal, commandToken)
-      // The guard's facts travel with the answer the page gave, and go on the step's record (D28, D46, D127).
+    // An action goes to the page with the time it is handed; the guard's facts travel with the answer the page gave, and
+    // go on the step's record (D28, D46, D127). One the parent looked before goes through `sendLooked`, which looks again
+    // while the page answers that the element changed since (`stale`), and names the action's whole time.
+    // An action whose element the runner's look keyed goes to that element or to none (review finding 7).
+    const looking: LookingPage = page
+    const once = async (sent: BrowserCommand, handedMs: number, key?: string): Promise<CommandResult> => {
+      const raw = key === undefined || looking.dispatchTo === undefined ? await page.execute(sent, handedMs, stop.signal, commandToken) : (await looking.dispatchTo(sent, key, handedMs, stop.signal, commandToken)).result
       entry.guard = page.inputGuardOf?.(raw)
-      const result = await answered(Promise.resolve(raw))
-      return looked.looked ? inWholeTime(result, handedMs, budgetMs) : result
+      // A refusal the driver answered as facts is worded here, in its rule's form (lane C4).
+      return this.#answered(command, page, stop.signal, Promise.resolve(wordedAnswer(sent, raw)), looked.looked)
     }
+    const touch = entry.touch
+    const act = (sent: BrowserCommand, handedMs: number): Promise<CommandResult> =>
+      looked.looked ? sendLooked({ page, command, deadline, signal: stop.signal, touch, ...(looked.key === undefined ? {} : { key: looked.key }) }, (ms, key) => once(sent, ms, key)) : once(sent, handedMs)
     if (command.kind === 'close') return this.#popups.close(message.app, message.location, () => answered(page.execute(command, timeoutMs, stop.signal, commandToken)))
     if (command.kind === 'observeScreenshot') return this.#takePicture(message, command, timeoutMs, stop.signal)
-    if (command.kind === 'setViewportSize') return resizeViewport(page, command, { timeoutMs, signal: stop.signal })
+    // Its answer is read as one of the closed list, as every action's is (review finding 12).
+    if (command.kind === 'setViewportSize') return answered(resizeViewport(page, command, { timeoutMs, signal: stop.signal }))
     if (command.kind === 'swipe' || command.kind === 'nativeKeyboard' || command.kind === 'nativeAlert') {
       // Only a native app's driver declares these, so a page that reaches here is one: the page itself, not the runner's
       // types, says it takes them.
@@ -695,9 +730,15 @@ export class RunningTest {
       return opened.ok ? answered(page.execute({ kind: 'goto', url: opened.url }, timeoutMs, stop.signal, commandToken)) : { ok: false, failure: opened.failure }
     }
     if (command.kind === 'setInputFiles' || command.kind === 'setChooserFiles') return this.#giveFiles(command, (resolved) => act(resolved, timeoutMs))
-    if (command.kind !== 'fill') return act(command, timeoutMs)
+    // R7: on a touch screen a click is a tap, decided here from the app's target, and the page sends what it is told. A
+    // click a tap cannot be, of several presses, another button or a delay, is refused by name (lane D3).
+    const untappable = page.runnerLooks === true && touch ? tapRefusal(page.capabilities, command) : undefined
+    if (untappable !== undefined) return { ok: false, failure: untappable }
+    if (command.kind !== 'fill') return act(toldInput(page, command, touch), timeoutMs)
     const { locator, value } = command
-    if (typeof value === 'string') return act({ kind: 'fill', locator, value }, timeoutMs)
+    // Lane D3: typed key by key at the caret, as pressSequentially types it, a secret through the same checks (C-023).
+    const typing = { ...(command.sequentially === true ? { sequentially: true as const } : {}), ...(command.delay === undefined ? {} : { delay: command.delay }) }
+    if (typeof value === 'string') return act({ kind: 'fill', locator, value, ...typing }, timeoutMs)
     // A native app has no address: the bundle id read from its installed app is where the secret would go. A page can be
     // read again, so a fill that finds it on no address yet can wait for its first.
     const destination = page instanceof NativePageAdapter ? { pageUrl: undefined, bundleId: page.bundleId } : { pageUrl: page.url, currentUrl: () => page.url }
@@ -705,17 +746,24 @@ export class RunningTest {
     const resolved = await this.#resolveFill(locator, value, context)
     if (!resolved.ok) return { ok: false, failure: resolved.failure }
     const ended = this.#options.secretEntry?.(message.app, 'secret' in value ? value.secret : codePlaceholderName)
-    const result = await act(resolved.command, deadline.commandTimeoutMs)
+    const result = await act({ ...resolved.command, ...typing }, deadline.commandTimeoutMs)
     ended?.(result.ok ? 'sent' : result.failure.details?.['inputSent'] === false ? 'not_sent' : 'unknown')
     return result
   }
 
   // A driver's answer to an action is one of the closed list of the contract; any other is a fault of the driver, and the
   // test ends as Retest's own failure, never as the app's (src/driver/answers.ts). A look keeps its answer as it is.
-  async #answered(command: PageCommand, page: OwnedPage, signal: AbortSignal, asking: Promise<CommandResult>): Promise<CommandResult> {
+  async #answered(command: PageCommand, page: OwnedPage, signal: AbortSignal, asking: Promise<CommandResult>, lookedFirst = false): Promise<CommandResult> {
     const result = await asking
-    if (isLook(command) || answerOf(command, result, { stopped: signal.aborted }).answer !== 'fault') return result
-    return { ok: false, failure: driverFault(describeCommand(command), result, page.capabilities) }
+    if (isLook(command)) return result
+    const read = answerOf(command, result, { stopped: signal.aborted, lookedFirst })
+    if (read.answer === 'fault') return { ok: false, failure: driverFault(describeCommand(command), result, page.capabilities) }
+    // R4 (SURFACE part 5): a driver's own time that ran out once, as the driver says, its input was sent or may have been
+    // leaves the action's outcome unknown, which is never the app's failure. One that sent nothing fails the step as a
+    // timeout, and so does one that says nothing of its input, as Retest's own drivers answer, which stay as they were.
+    const said = result.ok ? undefined : inputSaid(result.failure)
+    if (read.answer === 'timeout' && !result.ok && (said === 'sent' || said === 'unknown')) return { ok: false, failure: { ...result.failure, class: 'outcome_unknown' } }
+    return result
   }
 
   // A screenshot look's picture stays in this process: the page takes it, it is kept until the look is served, and the
@@ -756,13 +804,14 @@ export class RunningTest {
     // A command answered after the parent stopped the test failed because of that stop, which is already observed.
     if (!result.ok && this.#revocation === undefined) this.#observed.push(result.failure)
     const timing = callTimeoutMs === undefined ? {} : { timeoutMs: entry.timeoutMs, callTimeoutMs }
-    this.#writeAction(entry.message, result, page, { durationMs: elapsedMs(entry.startedAt), ...timing }, entry.guard)
+    this.#writeAction(entry.message, result, page, { durationMs: elapsedMs(entry.startedAt), ...timing }, { guard: entry.guard, touch: entry.touch })
   }
 
-  #writeAction(message: CommandMessage, result: CommandResult, page: PageFields, timing: { durationMs: number; timeoutMs?: number; callTimeoutMs?: number }, guard?: InputGuardFacts): void {
+  #writeAction(message: CommandMessage, result: CommandResult, page: PageFields, timing: { durationMs: number; timeoutMs?: number; callTimeoutMs?: number }, asked: { readonly guard?: InputGuardFacts | undefined; readonly touch?: boolean } = {}): void {
     const { command, location, stepId, app } = message
     if (isLook(command)) return
-    const touch = this.#options.touch?.has(app) === true
+    const { guard } = asked
+    const touch = asked.touch === true || this.#options.touch?.has(app) === true
     const fields = {
       testId: this.#options.testId,
       attemptId: this.#options.attemptId,
@@ -857,8 +906,7 @@ export class RunningTest {
     const { app } = entry.message
     const sessionId = formatSessionId(this.#options.attemptId, app)
     const page = commandPage(entry, result, this.#documents.get(app))
-    const { locator, other, words } = command
-    const request = { ...(locator === undefined ? {} : { locator }), ...(other === undefined ? {} : { other }), ...(words === undefined ? {} : { words }) }
+    const request = layoutRequestOf(command)
     const observationId = this.#observations.serve({ app, sessionId, request, layout: result.observation, ...page })
     return { ...result, observationId, sessionId }
   }
@@ -870,7 +918,7 @@ export class RunningTest {
     const sessionId = formatSessionId(this.#options.attemptId, app)
     const page = commandPage(entry, result, this.#documents.get(app))
     const { locator, name, threshold } = command
-    const request = { ...(locator === undefined ? {} : { locator }), name, ...(threshold === undefined ? {} : { threshold }) }
+    const request = { ...(locator === undefined ? {} : { locator }), name, ...(threshold === undefined ? {} : { threshold }), ...pictureOptionsOf(command) }
     const observationId = this.#observations.serve({ app, sessionId, picture: request, screenshot: result.observation, ...page })
     const picture = this.#pictures.get(id)
     this.#pictures.delete(id)
@@ -1007,7 +1055,8 @@ export class RunningTest {
     const { screenshot: _claimedScreenshot, attachments: _claimedAttachments, ...sent } = assertion
     const judged = this.#observations.judge(sent, { app, ...looked })
     if (!judged.ok) {
-      this.#violation(judged.problem)
+      if (sent.type === 'assertion.passed') this.#refusePass(judged.problem)
+      else this.#violation(judged.problem)
       return undefined
     }
     const verdict = this.#settlePicture(this.#parentVerdict(judged.event, { app, check: event.check, nativeFailure }), event.check)
@@ -1241,7 +1290,44 @@ export class RunningTest {
   // anything is decided from the checks the parent wrote, once the parent's own checks after the body are in.
   #childFinished(message: Extract<TestFileMessage, { type: 'test-finished' }>): void {
     if (!this.#isOwn(message)) return this.#violation('finished an inactive test attempt')
+    // The body ends once: a second word from the process that it ended, as after one its own code sent, changes nothing.
+    if (this.#bodyEnded) return
+    this.#bodyEnded = true
+    // The body ended in its time: what the runner does after it, as asking the pages, is never the test's time.
+    clearTimeout(this.#testTimer)
+    // A process that says the test failed has named its own failure, as one that saw work still running when the test
+    // returned; only a pass is never written over work the runner still holds (review finding 1).
+    if (message.status === 'passed') this.#unfinishedAtEnd()
     void this.#endBody(message)
+  }
+
+  // R7: whether a click on this app's page is a tap. The app's target says so for the pages opened for it, and a page that
+  // can say asks its own context, as a popup does, whose context is its opener's (review finding 2).
+  async #touchOf(app: string, page: OwnedPage, timeoutMs: number): Promise<boolean> {
+    if (this.#options.touch?.has(app) === true) return true
+    return (await page.emulatesTouch?.(Math.max(1, timeoutMs))) === true
+  }
+
+  // Review finding 1: work the runner still holds when the process says the body ended is never written over by a pass,
+  // whatever the process says. An honest process waits for every answer it was given before it ends, so this is work
+  // the test left behind, or a process whose own code sent the end early. An action still with the page may have taken
+  // effect, so the test cannot pass (R4); a check still looking was never awaited (R2).
+  #unfinishedAtEnd(): void {
+    if (this.#report !== undefined || this.#revocation !== undefined) return
+    for (const { label, location } of this.#checking.values()) {
+      this.#observed.push(ruleRefusal('R2', { class: 'not_awaited', happened: `${label}${onLine(location)} was still running when the test's process said the test had ended.`, todo: 'Add await before it.', location }))
+    }
+    for (const { message } of this.#inFlight.values()) {
+      const { command, location } = message
+      // A look of the runner's own check, under an id no process sends, is that check's, which was reported above.
+      if (message.id < 0) continue
+      if (isLook(command)) {
+        this.#observed.push(ruleRefusal('R2', { class: 'not_awaited', happened: `${describeCommand(command)}${onLine(location)} was still running when the test's process said the test had ended.`, todo: 'Add await before it.', location }))
+        continue
+      }
+      const unknown = `The test's process said the test had ended while ${describeCommand(command)}${onLine(location)} was still with the page, so whether it took effect is unknown.`
+      this.#observed.push(failure('outcome_unknown', unknown, location))
+    }
   }
 
   // As the body ends, the parent asks each page once what it opened that nobody waited for since the last action, so a
@@ -1250,10 +1336,11 @@ export class RunningTest {
   async #endBody(message: Extract<TestFileMessage, { type: 'test-finished' }>): Promise<void> {
     if (this.#sent.size > 0 && this.#revocation === undefined && this.#report === undefined) {
       const pages = [...this.#options.pages, ...this.#popupPages]
-      const timeoutMs = Math.max(1, Math.min(unaskedAskMs, this.#deadline?.remainingMs ?? unaskedAskMs))
       const advice = this.#options.playwright === true ? playwrightPickerAdvice : testPickerAdvice
-      for (const found of await askUnasked(pages, { several: pages.length > 1, location: this.#lastAction, timeoutMs })) {
-        if (this.#revocation === undefined && this.#report === undefined) this.#observed.push({ ...found, message: `${found.message} ${advice}` })
+      // The ask has a time of its own, outside the body's budget, and the test's timer stopped as the body ended
+      // (review finding 4): a picker already heard is never dropped for lack of time.
+      for (const found of await askUnasked(pages, { several: pages.length > 1, location: this.#lastAction, timeoutMs: unaskedAskMs })) {
+        if (this.#revocation === undefined && this.#report === undefined) this.#observed.push(found.details?.['picker'] === 'file' ? pickerRefusal(found, advice) : found)
       }
     }
     const modules = message.modules === undefined ? {} : { modules: message.modules }
@@ -1278,13 +1365,16 @@ export class RunningTest {
     const { raw, process } = this.#options
     const refusal = this.#report === undefined ? this.#revocation : failure('usage', 'No test is running, so Retest shared no browser.')
     if (refusal !== undefined) return process.send({ type: 'raw-result', id: message.id, answer: { ok: false, failure: withLocation(refusal, message.location) } })
-    if (!this.#options.pages.has(message.app)) return this.#violation(`asked for the raw page of the app ${JSON.stringify(message.app)}, which this test does not use`)
+    const popup = this.#popupPages.has(message.app)
+    if (!this.#options.pages.has(message.app) && !popup) return this.#violation(`asked for the raw page of the app ${JSON.stringify(message.app)}, which this test does not use`)
     const answer = (given: RawAnswer): void => {
       const located: RawAnswer = given.ok ? given : { ok: false, failure: withLocation(given.failure, message.location) }
       if (!located.ok && this.#revocation === undefined && this.#report === undefined) this.#observed.push(located.failure)
       if (this.#report === undefined && this.#revocation === undefined) process.send({ type: 'raw-result', id: message.id, answer: located })
     }
     if (raw === undefined) return answer({ ok: false, failure: rawNotDeclared() })
+    // Review of phases C and D, finding 13: a window the page opened is refused by name, never a protocol violation.
+    if (popup) return answer({ ok: false, failure: rawPopupRefusal() })
     // Lane D9: only a driver that declares raw access hands a test its own object; any other refuses with the one error.
     const page = this.#options.pages.get(message.app)
     const undeclaredRaw = page === undefined ? undefined : undeclared(page.capabilities, ['raw'])
@@ -1310,7 +1400,7 @@ export class RunningTest {
 
   #armTestTimer(): void {
     const deadline = this.#deadline
-    if (deadline === undefined || this.#report !== undefined || this.#revocation !== undefined) return
+    if (deadline === undefined || this.#report !== undefined || this.#revocation !== undefined || this.#bodyEnded) return
     if (deadline.reached) return this.#runOutOfTime()
     this.#testTimer = setTimeout(() => this.#armTestTimer(), deadline.waitToEndMs)
   }
@@ -1328,7 +1418,7 @@ export class RunningTest {
 
   #runOutOfTime(): void {
     const startedAt = this.#startedAt
-    if (startedAt === undefined || this.#revocation !== undefined || this.#report !== undefined) return
+    if (startedAt === undefined || this.#revocation !== undefined || this.#report !== undefined || this.#bodyEnded) return
     const budget = this.#options.timeouts.test
     const waiting = this.#inFlight.values().next().value
     const detail = waiting === undefined ? '' : ` It was waiting for ${describeCommand(waiting.message.command)}.`
@@ -1352,6 +1442,13 @@ export class RunningTest {
   #violation(problem: string): void {
     if (this.#report !== undefined) return
     this.revoke(failure('test_error', `The process for this file ${problem}.`), 0)
+  }
+
+  // A pass the process sent that the runner cannot judge as one, on a look it served, is R6's: only the runner decides
+  // that a check passed. It ends the test as any other violation does, in the rule's form.
+  #refusePass(problem: string): void {
+    if (this.#report !== undefined) return
+    this.revoke(ruleRefusal('R6', { class: 'test_error', happened: `The process for this file ${problem}.`, todo: "Check the page with Retest's expect(), whose look Retest judges itself." }), 0)
   }
 
   // The address moves at the commit; the event waits for the title. A navigation a command started belongs to that
@@ -1407,6 +1504,11 @@ function commandPage(entry: InFlight, result: CommandResult, latest: PageDocumen
   return 'url' in result ? { pageUrl: result.url } : documentFields(entry.document)
 }
 
+// Where a call is in the test file, as a sentence names it after the call: " on tests/a.retest.ts:4", or nothing.
+function onLine(location: SourceLocation | undefined): string {
+  return location === undefined ? '' : ` on ${formatLine(location)}`
+}
+
 function documentFields(document: PageDocument | undefined): PageFields {
   return document === undefined ? {} : pageFields(document.url, document.title)
 }
@@ -1454,10 +1556,10 @@ function commandProblem(command: PageCommand): Failure | undefined {
   const located = commandLocators(command).map(locatorProblem).find((problem) => problem !== undefined)
   if (located !== undefined) return located
   switch (command.kind) {
-    case 'press': {
-      const parsed = parseKey(command.key)
-      return parsed.ok ? undefined : parsed.failure
-    }
+    case 'press':
+      // Lane D3: a key only a driver with extra.everyKey presses passes here; the capability check names it (C-022). A
+      // key held down or let up, and text typed, on the page's keyboard (C-023).
+      return pressProblem(command)
     case 'select':
       return selectCommandProblem(command)
     case 'scroll':
@@ -1482,10 +1584,10 @@ function commandProblem(command: PageCommand): Failure | undefined {
  */
 function secretLocatorProblem(command: PageCommand, redactor: Redactor | undefined): Failure | undefined {
   if (redactor === undefined) return undefined
-  const held = commandLocators(command).flatMap(matchedTexts).find((matched) => redactor.holdsValue(matched.text, matched.exact))
+  const held = commandLocators(command).flatMap(locatorTexts).find((matched) => redactor.holdsValue(matched.text, matched.exact))
   if (held === undefined) return undefined
-  const message = `Retest did not send this command to the page: its locator's ${held.named} holds the value of a secret. Find the element by its test id, or by text that holds no secret.`
-  return failure('usage', message)
+  const happened = `Retest did not send this command to the page: its locator's ${held.named} holds the value of a secret.`
+  return ruleRefusal('R1', { class: 'usage', happened, todo: 'Find the element by its test id, or by text that holds no secret.' })
 }
 
 /**
@@ -1501,32 +1603,9 @@ function namedRowProblem(command: PageCommand): Failure | undefined {
   return failure('unsupported', message)
 }
 
-type MatchedText = { text: string; exact: boolean; named: 'text' | 'name' | 'pattern' | 'selector' }
-
-// What each step of a locator matches against the page, and how: a text, label or placeholder's text, a role's name,
-// a pattern's source, which may ignore case, and a CSS selector, which matches attributes as written.
-function matchedTexts(locator: LocatorRecipe): MatchedText[] {
-  return locatorSteps(locator).flatMap((step): MatchedText[] => {
-    switch (step.by) {
-      case 'testId':
-        return []
-      case 'css':
-        return [{ text: step.selector, exact: true, named: 'selector' }]
-      case 'role':
-        return step.name === undefined ? [] : [textOf(step.name, step.exact, 'name')]
-      default:
-        return [textOf(step.text, step.exact, 'text')]
-    }
-  })
-}
-
-function textOf(text: TextMatch, exact: boolean | undefined, named: 'text' | 'name'): MatchedText {
-  return typeof text === 'string' ? { text, exact: exact !== false, named } : { text: text.pattern, exact: false, named: 'pattern' }
-}
-
 type ActionDetails = Pick<
   Extract<EventBody, { type: 'action.completed' }>,
-  'valueLength' | 'secret' | 'inbox' | 'key' | 'choices' | 'multiple' | 'changed' | 'scroll' | 'input' | 'via' | 'touch' | 'direction' | 'operation' | 'button' | 'files' | 'kept' | 'drag'
+  'valueLength' | 'secret' | 'inbox' | 'key' | 'choices' | 'multiple' | 'changed' | 'scroll' | 'input' | 'via' | 'touch' | 'direction' | 'operation' | 'button' | 'files' | 'kept' | 'drag' | 'pointer' | 'stroke' | 'typed' | 'sequentially' | 'method'
 >
 
 const listed = { multiple: true } as const
@@ -1545,16 +1624,22 @@ function actionDetails(command: PageCommand, result: CommandResult, touch: boole
   switch (command.kind) {
     case 'fill':
       // R7's named exception: a date, time, range or colour field the driver set by script, which the step says (D91).
-      return { ...typedValue(command.value), ...(result.ok && result.kind === 'fill' && result.input === 'script' ? scripted : {}) }
+      return { ...typedValue(command.value), ...(result.ok && result.kind === 'fill' && result.input === 'script' ? scripted : {}), ...(command.sequentially === true ? { sequentially: true as const } : {}) }
     case 'goto':
       return typeof command.url === 'string' ? {} : { secret: linkName(command.url.default === true ? undefined : command.url.link), inbox: command.url.inbox }
     case 'press':
-      return { key: command.key }
+      // Lane D3: text typed on the page's keyboard is recorded by its length, as a fill's is, never as its text (C-023).
+      if (command.typed !== undefined) return { valueLength: command.key.length, typed: command.typed }
+      return { key: command.key, ...(command.stroke === undefined ? {} : { stroke: command.stroke }) }
     case 'select':
-      return { choices: command.choices, ...(command.multiple === true ? listed : {}), ...changedOf(result) }
+      return { choices: command.choices, ...(command.multiple === true ? listed : {}), ...changedOf(result), ...(command.method === undefined ? {} : { method: command.method }) }
     case 'check':
     case 'uncheck':
-      return { ...changedOf(result), ...(result.ok && 'via' in result && result.via !== undefined ? { via: result.via } : {}), ...(touch ? tapped : {}) }
+      return { ...changedOf(result), ...(result.ok && 'via' in result && result.via !== undefined ? { via: result.via } : {}), ...(touch ? tapped : {}), ...pointerDetails(pointerOptionsOf(command)), ...(command.method === undefined ? {} : { method: command.method }) }
+    case 'click':
+    case 'tap':
+    case 'hover':
+      return pointerDetails(command)
     case 'scroll':
       return { scroll: { x: command.x, y: command.y } }
     case 'swipe':
@@ -1577,14 +1662,18 @@ function actionDetails(command: PageCommand, result: CommandResult, touch: boole
 }
 
 /**
- * R7: a driver that answers it set an action other than a `fill` by script sent no real input, which R7 never allows, so
- * the step fails as one whose outcome Retest cannot tell, naming the rule. A fill's script is R7's named exception for a
- * date, time, range or colour field, and its step says so (`input: 'script'`).
+ * R7: a driver that answers it set a value by script sent no real input, which R7 allows only as its named exception: a
+ * `fill` of a date, time, month, week, range or colour field, whose type the answer names (`field`), and whose step says
+ * so (`input: 'script'`). Any other action said so, a fill of any other field, and a fill that names no field fail as
+ * one whose outcome Retest cannot tell, naming the rule (review finding 10).
  */
-function scriptedOutsideFill(command: PageCommand, result: CommandResult): CommandResult {
-  if (!result.ok || command.kind === 'fill' || !('input' in result) || result.input !== 'script') return result
-  const message = `Retest's driver answered that it did ${describeCommand(command)} by script, and R7 lets a script set only a date, time, range or colour field. Retest cannot tell what reached the page.`
-  return { ok: false, failure: { ...failure('outcome_unknown', message), details: { rule: 'R7', input: 'script' } } }
+function scriptedOutsideException(command: PageCommand, result: CommandResult): CommandResult {
+  if (!result.ok || !('input' in result) || result.input !== 'script') return result
+  const field = 'field' in result ? result.field : undefined
+  if (command.kind === 'fill' && isScriptedField(field)) return result
+  const into = command.kind !== 'fill' ? '' : field === undefined ? ' without saying what kind of field it set' : ` into a field of type ${JSON.stringify(field)}`
+  const happened = `Retest's driver answered that it did ${describeCommand(command)} by script${into}, and a script may set only a date, time, month, week, range or colour field. Retest cannot tell what reached the page.`
+  return { ok: false, failure: ruleRefusal('R7', { class: 'outcome_unknown', happened, todo: 'This is a fault of the driver, not of the test: report it with the driver and the step.', details: { input: 'script', ...(field === undefined ? {} : { field }) } }) }
 }
 
 /**
@@ -1594,6 +1683,12 @@ function scriptedOutsideFill(command: PageCommand, result: CommandResult): Comma
 function guardFields(guard: InputGuardFacts | undefined): { stoppedEvents?: number; unguarded?: true } {
   if (guard === undefined) return {}
   return { ...(guard.stoppedEvents > 0 ? { stoppedEvents: guard.stoppedEvents } : {}), ...(guard.inPlace ? {} : { unguarded: true as const }) }
+}
+
+// Lane D3: the pointer options an action went with, and a double click, as the step's record says them (D127).
+function pointerDetails(command: PointerOptions & { method?: 'dblclick' | undefined }): { pointer?: PointerRecord } {
+  const record = pointerRecordOf(command)
+  return record === undefined ? {} : { pointer: record }
 }
 
 function changedOf(result: CommandResult): { changed?: boolean } {
@@ -1635,11 +1730,9 @@ function capturedApps(call: EvaluateMessage['call'], apps: readonly string[]): s
 
 // Work refused because the app was busy: what was asked, what was still running there, and both places in the test.
 function concurrentFailure(asked: string, running: Busy, location: SourceLocation | undefined, outcome: string): Failure {
-  const text = [
-    `The test file's process ${asked} while ${running.label} was still running there, so ${outcome}.`,
-    'Retest sends one command at a time to each app, and no action while a check looks at it.',
-  ].join(' ')
-  return { ...failure('concurrent_commands', text, location), details: { running: lineOrNull(running.location), next: lineOrNull(location) } }
+  // R2: a second command sent while one runs fails, in the rule's form (lane C4).
+  const happened = `The test file's process ${asked} while ${running.label} was still running there, so ${outcome}. Retest sends one command at a time to each app, and no action while a check looks at it.`
+  return ruleRefusal('R2', { class: 'concurrent_commands', happened, todo: `Add await before ${running.label}.`, details: { running: lineOrNull(running.location), next: lineOrNull(location) }, location })
 }
 
 // A look reads its app's page and changes nothing there; every other command is an action.

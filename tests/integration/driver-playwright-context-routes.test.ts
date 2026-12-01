@@ -125,8 +125,9 @@ for (const engine of engines) {
     // R1: the popup showed the made-up document, and Retest refused the secret there by name; the page heard nothing.
     const secretTest = testNamed(finished, names.secret)
     assert.equal(secretTest.failure?.class, 'not_actionable', JSON.stringify(secretTest.failure))
-    assert.equal(secretTest.failure?.message, "Could not fill getByLabel('Password') with {{password}}: the page shows a made-up response, and Retest never types {{password}} into one. Retest did not type it.")
+    assert.match(secretTest.failure?.message ?? '', /^Refused: R1 secret-stays-out\nCould not fill getByLabel\('Password'\) with \{\{password\}\}: the field's own document at http:\/\/127\.0\.0\.1:\d+\/popups\/help shows a made-up response, and Retest never types a secret where one can read it\. Retest did not type it\.\nType the secret on a page the app's own server sent, with no route or HAR answering it in this test\.$/)
     assert.equal(secretTest.failure?.details?.['rule'], 'R1')
+    assert.equal(secretTest.failure?.details?.['reader'], 'field')
 
     for (const name of [names.popups, names.order, names.patterns]) {
       const result = testNamed(finished, name)

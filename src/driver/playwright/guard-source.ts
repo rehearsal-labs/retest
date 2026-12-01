@@ -5,7 +5,8 @@
 //
 // The page shares the guard's world, so the guard takes every browser function it calls before any page script runs
 // and calls each through `Reflect.apply`; what it answers is an object with no prototype, so no `toJSON` the page adds
-// runs on it. The guard never reads the text that is typed: no `data`, no `key`, no field's value.
+// runs on it. The guard never reads the text that is typed: no `data`, no field's value, and a key's name only to compare
+// it with the modifiers a pointer action holds, such as Shift for a Shift-click (lane D3), never to keep or tell it.
 //
 // Retest compiles without the DOM's types, so the page's code is text, as the old drivers' page scripts are.
 
@@ -28,6 +29,7 @@ const captureSource = String.raw`function capturePrimordials() {
     getPrototypeOf: Object.getPrototypeOf,
     parse: JSON.parse,
     stringify: JSON.stringify,
+    isArray: Array.isArray,
     random: Math.random,
     numberToString: Number.prototype.toString,
     slice: String.prototype.slice,
@@ -38,6 +40,7 @@ const captureSource = String.raw`function capturePrimordials() {
     stopImmediatePropagation: Event.prototype.stopImmediatePropagation,
     composedPath: Event.prototype.composedPath,
     eventType: getter(Event.prototype, 'type'),
+    keyName: getter(KeyboardEvent.prototype, 'key'),
     eventTarget: getter(Event.prototype, 'target'),
     cancelable: getter(Event.prototype, 'cancelable'),
     defaultPrevented: getter(Event.prototype, 'defaultPrevented'),
@@ -113,10 +116,13 @@ const captureSource = String.raw`function capturePrimordials() {
  * and an arming that stopped input holds it until Retest has read what it stopped. `document.open()` erases every
  * listener of the window; the guard notices, counts it, and listens again. `command(json, target)` runs one command.
  */
-const guardSource = String.raw`function createGuard(P, reportName, straysPass) {
+const guardSource = String.raw`function createGuard(P, reportName, shareable) {
   // Strict mode keeps every function of the guard off a stack a page can read: V8 hands a page that asks for them
   // (Error.prepareStackTrace and getFunction) only the functions of frames that are not strict.
   'use strict'
+  // Lane D9: in a browser launched for a raw test, typing nothing armed goes on once the browser is shared with the
+  // test's process, since it is the test's own typing through Playwright. Until then it is stopped as anywhere else.
+  let straysPass = false
   const apply = P.apply
   const blank = () => P.create(null)
   const field = (object, name) => (object !== null && typeof object === 'object' && P.hasOwn(object, name) ? object[name] : undefined)
@@ -310,8 +316,11 @@ const guardSource = String.raw`function createGuard(P, reportName, straysPass) {
     return options
   }
   const state = { armed: null, stray: null, strayCount: 0, erased: 0, sentinel: 'retest-guard-' + idOf() + idOf(), sentinelHeard: false }
+  // The first event another element took is the one a failure names, except that a press another element took names
+  // the press, even after a move it took first: a cover the pointer brought up takes the move on its way, then the press.
   const intercept = (armed, type, target) => {
-    if (armed.intercepted === null) armed.intercepted = make([['event', type], ['by', describe(target)]])
+    const moved = armed.intercepted !== null && has(moves, field(armed.intercepted, 'event'))
+    if (armed.intercepted === null || (moved && !has(moves, type) && armed.action !== 'hover')) armed.intercepted = make([['event', type], ['by', describe(target)]])
   }
   const onTyping = (armed, event, type, target) => {
     if (armed.leaving !== null || armed.decided === 'stopped') {
@@ -322,7 +331,7 @@ const guardSource = String.raw`function createGuard(P, reportName, straysPass) {
     }
     if (armed.decided === 'reached') return
     if (armed.whole || inside(armed.element, target)) {
-      if (type === 'keydown') armed.keyReached = true
+      if (type === 'keydown' || type === armed.keyEvent) armed.keyReached = true
       if (has(textEvents, type)) armed.textReached = true
       // A page that moved the caret since the field was selected would otherwise keep part of what it held.
       if (armed.select && type === 'beforeinput' && apply(P.cancelable, event, []) === true) selectAll(armed.element)
@@ -470,6 +479,8 @@ const guardSource = String.raw`function createGuard(P, reportName, straysPass) {
     const target = targetOf(event)
     const armed = state.armed
     if (armed !== null && armed.report !== null && (type === 'input' || type === 'change') && target === armed.element) reportChoice(armed, type, event)
+    // A modifier a pointer action holds goes down and up as a key of its own, where the focus is, as a person's does.
+    if (armed !== null && armed.held !== null && (type === 'keydown' || type === 'keyup') && has(armed.held, apply(P.keyName, event, []))) return
     if (armed === null || !has(armed.events, type)) {
       if (!isTyping(event, type) || straysPass === true) return
       stop(event)
@@ -494,6 +505,12 @@ const guardSource = String.raw`function createGuard(P, reportName, straysPass) {
     }
     const armed = state.armed
     if (armed === null) return
+    // The first navigation to another document the page begins while the guard is armed, which Retest learns of here
+    // before the browser tells of its request; the verdict names it unless a later listener prevented it.
+    if (armed.navigated === null) {
+      armed.navigated = event
+      armed.navigatedTo = url
+    }
     const holding = armed.stopped > 0 || (armed.origins !== null && !armed.textReached)
     if (!holding) return
     const cancelable = apply(P.cancelable, event, [])
@@ -563,7 +580,8 @@ const guardSource = String.raw`function createGuard(P, reportName, straysPass) {
     const asked = field(request, 'origins')
     const origins = asked === undefined || asked === null ? null : asked
     if (origins !== null && !has(origins, origin)) return make([['status', 'refused'], ['origin', origin]])
-    if (action === 'fill' && field(request, 'focus') === true) {
+    // A secret typed key by key (lane D3) goes only into a field, as a filled one does (R1).
+    if ((action === 'fill' || field(request, 'secret') === true) && field(request, 'focus') === true) {
       const kind = kindOf(element)
       if (kind === 'other') return make([['status', 'not-a-field'], ['field', describeField(element)]])
       if (kind === 'one-line' && field(request, 'multiline') === true) return make([['status', 'one-line'], ['field', describeField(element)]])
@@ -581,7 +599,9 @@ const guardSource = String.raw`function createGuard(P, reportName, straysPass) {
       dragEvent: null,
       dropReached: false,
       dragReached: false,
-      decides: action === 'press' ? 'keydown' : null,
+      // A key let up alone, as keyboard.up() lets it (lane D3), is judged by its keyup; every other key by its keydown.
+      keyEvent: field(request, 'keyEvent') === 'keyup' ? 'keyup' : 'keydown',
+      decides: action === 'press' ? (field(request, 'keyEvent') === 'keyup' ? 'keyup' : 'keydown') : null,
       select: action === 'fill',
       origins,
       leaving: null,
@@ -598,8 +618,11 @@ const guardSource = String.raw`function createGuard(P, reportName, straysPass) {
       movesStopped: 0,
       stopped: 0,
       erasedAtArm: state.erased,
+      navigated: null,
+      navigatedTo: null,
       report: typeof field(request, 'report') === 'string' ? field(request, 'report') : null,
       cancel: field(request, 'cancel') === true,
+      held: P.isArray(field(request, 'held')) ? field(request, 'held') : null,
       id: idOf() + idOf(),
       reportedEvent: null,
     }
@@ -652,6 +675,7 @@ const guardSource = String.raw`function createGuard(P, reportName, straysPass) {
       ['intercepted', armed.intercepted],
       ['partial', armed.partial],
       ['leaving', armed.leaving === null ? null : field(armed.leaving, 'origin')],
+      ['navigated', armed.navigated === null || apply(P.defaultPrevented, armed.navigated, []) === true ? null : armed.navigatedTo],
       ['erased', state.erased - armed.erasedAtArm],
       ['dragStarted', armed.dragEvent !== null && apply(P.defaultPrevented, armed.dragEvent, []) !== true],
       // A drag whose press went and which reached its target by no drop, release or drag event: a target that left the
@@ -696,6 +720,10 @@ const guardSource = String.raw`function createGuard(P, reportName, straysPass) {
     else if (op === 'aim') result = aim(target)
     else if (op === 'verdict') result = verdict(request)
     else if (op === 'stray') result = make([['status', 'stray'], ['documentId', documentId], ['strays', strayAnswer()]])
+    else if (op === 'strays-pass' && shareable === true) {
+      straysPass = true
+      result = make([['status', 'passing']])
+    }
     else if (op === 'disarm') {
       // A disarm that names an arming ends that one only, so one sent in the background for a command that ended
       // cannot end the next command's arming (review of phase B, finding 12). The finder's own disarm names none.
@@ -710,17 +738,18 @@ const guardSource = String.raw`function createGuard(P, reportName, straysPass) {
 
 /**
  * The init script: makes the guard of each document and frame before its own scripts run, and answers the bridge's
- * request event, which it stops before any other listener can hear it. It puts nothing on the window. With `straysPass`,
- * a key or text that reaches a document nothing armed goes on, as in a browser shared with a raw test, whose own typing
- * Retest never arms (lane D9); armed input is guarded as ever.
+ * request event, which it stops before any other listener can hear it. It puts nothing on the window. With `shareable`,
+ * the browser may be shared with a raw test (lane D9): the guard then takes one more command, `strays-pass`, after which
+ * a key or text that reaches the document with nothing armed goes on, since it is the test's own typing, which Retest
+ * never arms. Until that command, and in every other browser, such typing is stopped; armed input is guarded as ever.
  */
-export function guardInitSource(names: BridgeNames, straysPass = false): string {
+export function guardInitSource(names: BridgeNames, shareable = false): string {
   return String.raw`(() => {
   'use strict'
   const capture = ${captureSource}
   const createGuard = ${guardSource}
   const P = capture()
-  const guard = createGuard(P, ${JSON.stringify(names.report)}, ${straysPass ? 'true' : 'false'})
+  const guard = createGuard(P, ${JSON.stringify(names.report)}, ${shareable ? 'true' : 'false'})
   const options = P.create(null)
   options.capture = true
   const onRequest = (event) => {
@@ -744,6 +773,21 @@ export function guardInitSource(names: BridgeNames, straysPass = false): string 
   const observerOptions = P.create(null)
   observerOptions.childList = true
   P.apply(P.observe, new P.MutationObserverConstructor(listen), [P.document, observerOptions])
+})()`
+}
+
+/**
+ * The script that tells the guard of each document opened from now on that typing nothing armed goes on, added to the
+ * context of a browser launched for a raw test once it is shared with the test's process (lane D9). It runs after the
+ * guard's own init script, as Playwright runs a context's scripts in the order they were added, and sends the guard its
+ * command as the finder does, by the bridge's request event, so it puts nothing on the window either. A guard that was
+ * not made shareable answers it as a command it does not know, and stays as it was.
+ */
+export function guardStraysPassSource(names: BridgeNames): string {
+  return String.raw`(() => {
+  const init = Object.create(null)
+  init.detail = '{"op":"strays-pass"}'
+  window.dispatchEvent(new CustomEvent(${JSON.stringify(names.request)}, init))
 })()`
 }
 

@@ -1,3 +1,4 @@
+import type { FailureDetail } from '../../protocol/failures.ts'
 import type { NavigationCause } from '../../protocol/page-facts.ts'
 import type { TestResult } from '../../protocol/result.ts'
 import type { EventOfType } from '../../reporters/run-record.ts'
@@ -8,9 +9,11 @@ import { join } from 'node:path'
 import { describeConsole, describeNetwork } from '../../diagnostics/report.ts'
 import { describeEvaluation, evaluationDetails } from '../../evaluation/report.ts'
 import { describeLocator } from '../../protocol/locator.ts'
+import { ruleOf, ruleTitle } from '../../protocol/rules.ts'
 import { nativeExecutorWords, nativePlatformWords } from '../../reporters/native-identity.ts'
 import { secretPlaceholder } from '../../protocol/secret.ts'
 import { formatLocation } from '../../protocol/location.ts'
+import { describeRawAccess, passedWithRawAccess, rawAccessTitle, rawPassMark, rawPassWords } from '../../protocol/raw-access.ts'
 import { isWarned, testWarning } from '../../protocol/warnings.ts'
 import { actionNotes, describeWrittenAction, type ActionEvent } from '../../reporters/actions.ts'
 import { describeDialog, describePopupClosed, describePopupOpened } from '../../reporters/dialogs-popups.ts'
@@ -46,13 +49,15 @@ export function renderTimeline(test: TestResult, events: TimelineEvent[], option
   // A skipped test never ran, so it has no time and no checks to show; the host checks keyed to it are still named. A
   // test that passed with a warning says so, and its warnings follow in one place: its rule's line by line, then its
   // advisory AI checks'.
-  const status = isWarned(test) ? style.yellow('Passed with a warning') : statusLabel(test.status)
+  const status = isWarned(test) ? style.yellow('Passed with a warning') : passedWithRawAccess(test) ? style.yellow('Passed with raw access') : statusLabel(test.status)
   const facts = test.status === 'skipped' ? [status, ...hostChecks] : [status, formatDuration(test.durationMs), plural(test.assertionCount, 'check'), ...hostChecks]
   const summary = `  ${facts.join(' · ')}`
   const rule = isWarned(test) ? testWarning(test) : undefined
   const ruleLines = rule === undefined ? [] : messageLines(rule.message).map((line, index) => `  ${index === 0 ? style.bold(style.yellow(line)) : style.yellow(line)}`)
   const advisory = isWarned(test) ? (test.evaluations ?? []).flatMap((record) => (record.warning === undefined ? [] : [`  ${style.yellow('!')} ${printable(record.warning)}`])) : []
-  const warned = [...ruleLines, ...advisory]
+  // Lane D9: a test that used raw Playwright access, whatever its status, and what it lost.
+  const raw = test.rawAccess === undefined ? [] : [`  ${style.yellow(rawPassMark)} ${style.yellow(rawAccessTitle)}  ${style.dim(describeRawAccess(test.rawAccess))}`]
+  const warned = [...ruleLines, ...advisory, ...raw]
   const start = events[0]?.elapsedMs ?? 0
   const stepNames = new Map<string, string>()
   let depth = 0
@@ -146,7 +151,7 @@ function describe(entry: EventEntry, stepNames: Map<string, string>, options: Ti
     case 'action.completed':
     case 'action.failed': {
       const text = `${describeAction(event)}  ${style.dim(formatDuration(event.durationMs))}`
-      return [event.type === 'action.failed' ? `${style.red(style.marks.failed)} ${text}  ${style.red(event.failure.class)}` : text]
+      return [event.type === 'action.failed' ? `${style.red(style.marks.failed)} ${text}  ${style.red(event.failure.class)}${ruleNamed(event.failure)}` : text]
     }
     case 'navigation':
       return [style.dim(describeNavigation(event))]
@@ -227,7 +232,8 @@ function describe(entry: EventEntry, stepNames: Map<string, string>, options: Ti
       return [style.yellow(`retention removal failed: ${event.kind} ${event.path}`), `${event.reason}, ${event.moment}: ${event.message}`]
     case 'test.finished': {
       const duration = event.status === 'not_run' || event.status === 'skipped' ? '' : `  ${style.dim(formatDuration(event.durationMs))}`
-      const ended = testWarning(event) === undefined ? statusLabel(event.status).toLowerCase() : style.yellow('passed with a warning')
+      const rawPassed = event.status === 'passed' && event.rawAccess !== undefined
+      const ended = testWarning(event) !== undefined ? style.yellow('passed with a warning') : rawPassed ? style.yellow(rawPassWords) : statusLabel(event.status).toLowerCase()
       return [`${ended}${duration}`]
     }
   }
@@ -284,7 +290,7 @@ function describeAssertion(event: AssertionEvent, looks: readonly Look[], style:
     ...(event.soft === true ? ['soft'] : []),
     ...(passed && event.judgedBy === 'child' ? ['reported by the test file'] : []),
   ]
-  const failed = event.type === 'assertion.failed' ? `  ${style.red(event.failure.class)}` : ''
+  const failed = event.type === 'assertion.failed' ? `  ${style.red(event.failure.class)}${ruleNamed(event.failure)}` : ''
   const line = `${mark} ${event.matcher}${target}  ${style.dim(facts.join(', '))}${failed}`
   if (looks.length === 0) return [line]
   const named = looks.find((look) => look.observationId === event.observationId)
@@ -306,4 +312,10 @@ function describeLooks(looks: readonly Look[], last: Look): string {
 
 function hostCheckFacts(event: EventOfType<'host_check.passed'> | EventOfType<'host_check.failed'>): string {
   return `${formatDuration(event.durationMs)}, ${plural(event.attempts, 'look')}`
+}
+
+// The rule a failed step's refusal names, after its class, as "  R7 real-input" (lane C4), or nothing.
+function ruleNamed(failure: { readonly details?: Record<string, FailureDetail> | undefined }): string {
+  const rule = ruleOf(failure)
+  return rule === undefined ? '' : `  ${ruleTitle(rule)}`
 }

@@ -1,6 +1,7 @@
 import { AppKeyboard, AppLocator } from '../api/app-page.ts'
 import { currentScope } from '../api/context.ts'
 import { RetestError } from '../api/failure.ts'
+import { isLeftOut } from '../api/left-out.ts'
 import { collectionRoot } from '../api/registry.ts'
 import { callerLocation } from '../api/source-location.ts'
 import { failure } from '../protocol/failures.ts'
@@ -14,11 +15,7 @@ const hints: Readonly<Record<string, string>> = {
   'page.waitForTimeout': 'Wait for what the page shows instead, with an assertion such as toBeVisible().',
   'page.waitForURL': 'Check the address with expect(page).toHaveURL(), which looks again until it passes.',
   'page.url': 'Playwright reads it at once, and Retest has to ask the page. Check it with expect(page).toHaveURL().',
-  'locator.filter': 'Find inside a locator with getByRole, getByText or locator(), or keep one match with first(), last() or nth().',
-  'locator.type': 'Use fill().',
-  'locator.pressSequentially': 'Use fill().',
-  'locator.selectOption(text)':
-    "Playwright matches the text against each option's value and its label at once, and Retest has to know which. Name the option with { label } or { value }.",
+  'locator.type': 'Use fill(), or pressSequentially() to type key by key.',
   'page.getByRole(row, { name })': rowNameHint,
   'locator.setInputFiles': "Retest reads a path against the test file's folder, and Playwright against the folder it runs in, so a Playwright test file gives no file input files yet.",
   'locator.getByRole(row, { name })': rowNameHint,
@@ -38,13 +35,21 @@ type OptionsAt = { readonly index: number; readonly keys: readonly string[]; rea
 
 // A goto, a reload and every action take Retest's own `{ timeout }`; finders take the options Retest's finders take.
 const timeout = ['timeout']
+const locatorKeys = ['has', 'hasNot', 'hasText', 'hasNotText']
+const filterKeys = [...locatorKeys, 'visible']
 const finders: Readonly<Record<string, OptionsAt>> = {
-  getByRole: { index: 1, keys: ['name', 'exact'], call: 'getByRole(role, options)' },
+  getByRole: {
+    index: 1,
+    keys: ['name', 'description', 'exact', 'checked', 'disabled', 'expanded', 'includeHidden', 'level', 'pressed', 'selected'],
+    call: 'getByRole(role, options)',
+  },
   getByText: { index: 1, keys: ['exact'], call: 'getByText(text, options)' },
   getByLabel: { index: 1, keys: ['exact'], call: 'getByLabel(text, options)' },
   getByPlaceholder: { index: 1, keys: ['exact'], call: 'getByPlaceholder(text, options)' },
+  getByAltText: { index: 1, keys: ['exact'], call: 'getByAltText(text, options)' },
+  getByTitle: { index: 1, keys: ['exact'], call: 'getByTitle(text, options)' },
   getByTestId: { index: 1, keys: [], call: 'getByTestId(testId, options)' },
-  locator: { index: 1, keys: [], call: 'locator(selector, options)' },
+  locator: { index: 1, keys: locatorKeys, call: 'locator(selector, options)' },
 }
 const optionsOf: Readonly<Record<string, Readonly<Record<string, OptionsAt>>>> = {
   page: {
@@ -57,27 +62,41 @@ const optionsOf: Readonly<Record<string, Readonly<Record<string, OptionsAt>>>> =
   },
   locator: {
     ...finders,
-    click: { index: 0, keys: timeout, call: 'click(options)' },
-    hover: { index: 0, keys: timeout, call: 'hover(options)' },
-    tap: { index: 0, keys: timeout, call: 'tap(options)' },
-    check: { index: 0, keys: timeout, call: 'check(options)' },
-    uncheck: { index: 0, keys: timeout, call: 'uncheck(options)' },
+    // Lane D3: Playwright's pointer options, a key's delay and typing key by key (C-017, C-022, C-023).
+    click: { index: 0, keys: [...timeout, 'button', 'modifiers', 'position', 'clickCount', 'delay'], call: 'click(options)' },
+    dblclick: { index: 0, keys: [...timeout, 'button', 'modifiers', 'position', 'delay'], call: 'dblclick(options)' },
+    hover: { index: 0, keys: [...timeout, 'modifiers', 'position'], call: 'hover(options)' },
+    tap: { index: 0, keys: [...timeout, 'modifiers', 'position'], call: 'tap(options)' },
+    check: { index: 0, keys: [...timeout, 'position'], call: 'check(options)' },
+    uncheck: { index: 0, keys: [...timeout, 'position'], call: 'uncheck(options)' },
+    setChecked: { index: 1, keys: [...timeout, 'position'], call: 'setChecked(checked, options)' },
     fill: { index: 1, keys: timeout, call: 'fill(value, options)' },
-    press: { index: 1, keys: timeout, call: 'press(key, options)' },
+    press: { index: 1, keys: [...timeout, 'delay'], call: 'press(key, options)' },
+    pressSequentially: { index: 1, keys: [...timeout, 'delay'], call: 'pressSequentially(text, options)' },
     selectOption: { index: 1, keys: timeout, call: 'selectOption(values, options)' },
     first: { index: 0, keys: [], call: 'first(options)' },
     last: { index: 0, keys: [], call: 'last(options)' },
     nth: { index: 1, keys: [], call: 'nth(index, options)' },
+    filter: { index: 0, keys: filterKeys, call: 'filter(options)' },
   },
-  // Playwright's keyboard takes a delay, and Retest presses each key at once.
-  'page.keyboard': { press: { index: 1, keys: [], call: 'press(key, options)' } },
+  // Playwright's keyboard takes a delay, and only a delay, on press and type.
+  'page.keyboard': {
+    press: { index: 1, keys: ['delay'], call: 'press(key, options)' },
+    type: { index: 1, keys: ['delay'], call: 'type(text, options)' },
+  },
 }
 
-/** A member Playwright names otherwise: Retest's name for it, and Playwright's arguments read in Retest's terms. */
-type Renamed = { readonly to: string; readonly translate: (args: readonly unknown[]) => unknown[] }
+/**
+ * A member Playwright names otherwise for some of its arguments: Retest's name for it, the arguments it takes there
+ * (`applies`), and Playwright's arguments read in Retest's terms. Any other call goes to Retest's member of the same name.
+ */
+type Renamed = { readonly to: string; readonly applies: (args: readonly unknown[]) => boolean; readonly translate: (args: readonly unknown[]) => unknown[] }
 
+// Lane D3: Retest's own selectOption takes Playwright's forms and answers the values it chose, on the Playwright driver.
+// One option named by its label or its value alone still goes to select(), which every driver takes, so a test that
+// names an option so runs on Retest's own drivers too until they go in this release.
 const renamed: Readonly<Record<string, Renamed>> = {
-  'locator.selectOption': { to: 'select', translate: ([values, ...rest]) => [selectChoice(values), ...rest] },
+  'locator.selectOption': { to: 'select', applies: ([values]) => plainChoice(values) !== undefined, translate: ([values, ...rest]) => [plainChoice(values), ...rest] },
 }
 
 // What a Playwright call answers where Retest's answers nothing, named as a test would read it.
@@ -117,6 +136,14 @@ export function unguarded(value: unknown): unknown {
   return typeof value === 'object' && value !== null ? (wrapped.get(value) ?? value) : value
 }
 
+// An argument as Retest's own method takes it: a guard unwrapped, and so is each guard an options object holds, such as
+// the locator of `filter({ has })`.
+function unguardedArgument(value: unknown): unknown {
+  const own = unguarded(value)
+  if (own !== value || !isPlainObject(value)) return own
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, unguarded(item)]))
+}
+
 /**
  * Wraps an object of Retest's API so that a member Playwright has and Retest does not fails by name, where it is
  * read, instead of as "x is not a function". A locator or a keyboard a method returns is wrapped the same way. An
@@ -133,40 +160,43 @@ export function guard<T extends object>(target: T, label: string): T {
       if (typeof property === 'symbol' || passedThrough.has(property)) return Reflect.get(target, property, target)
       const member = `${label}.${property}`
       const alias = renamed[member]
-      const name = alias?.to ?? property
-      if (!(name in target) || refused.has(member)) throw notYet(member)
+      // Lane D3: a member Retest has under Playwright's name answers for itself; the renamed member stands in for the
+      // arguments it takes (`renamed`). A member Retest leaves out refuses by name on Retest's own objects; a Playwright
+      // file keeps this wording for it.
+      const name = property in target ? property : (alias?.to ?? property)
+      if (!(name in target) || refused.has(member) || isLeftOut(target, name)) throw notYet(member)
       const value: unknown = Reflect.get(target, name, target)
       if (typeof value !== 'function') return guardResult(value)
       return (...args: unknown[]): unknown => {
         const given = playwrightArguments(label, property, value.length, args)
-        const passed = alias === undefined ? given : alias.translate(given)
-        return answering(member, guardResult(Reflect.apply(value, target, passed.map(unguarded))))
+        if (alias === undefined) return answering(member, guardResult(Reflect.apply(value, target, given.map(unguardedArgument))))
+        // Retest's own member of the same name answers for itself, as selectOption answers the values it chose.
+        if (!alias.applies(given)) return guardResult(Reflect.apply(value, target, given.map(unguardedArgument)))
+        const renamedValue: unknown = Reflect.get(target, alias.to, target)
+        if (typeof renamedValue !== 'function') throw notYet(member)
+        return answering(member, guardResult(Reflect.apply(renamedValue, target, alias.translate(given).map(unguardedArgument))))
       }
     },
-    has: (_shell, property) => property in target || (typeof property === 'string' && renamed[`${label}.${property}`] !== undefined),
+    has: (_shell, property) => (property in target && !(typeof property === 'string' && isLeftOut(target, property))) || (typeof property === 'string' && renamed[`${label}.${property}`] !== undefined),
   })
   wrapped.set(proxy, target)
   return proxy
 }
 
 /**
- * The option a `selectOption` call names, as Retest's `select` takes it: `{ label }` as the label itself and
- * `{ value }` as it is. A bare string is refused, since Playwright matches it against each option's value and its
- * label at once; so are a list, `{ index }`, `null` and an option named two ways, which Retest has no answer for.
- * Anything else goes to Retest's own check, which says what `select` takes.
+ * One option named by its label or its value alone, as Retest's `select` takes it: `{ label }` as the label itself
+ * and `{ value }` as it is; undefined for any other form, which Retest's own `selectOption` takes.
+ *
+ * @example plainChoice({ label: 'High' }) // 'High'
  */
-function selectChoice(values: unknown): unknown {
-  if (typeof values === 'string') throw notYet('locator.selectOption(text)')
-  if (Array.isArray(values)) throw notYet('locator.selectOption([…])')
-  if (values === null) throw notYet('locator.selectOption(null)')
-  if (!isPlainObject(values)) return values
+function plainChoice(values: unknown): unknown {
+  if (!isPlainObject(values)) return undefined
   const keys = Object.entries(values).flatMap(([key, value]) => (value === undefined ? [] : [key]))
   const [only] = keys
   const named = only === undefined ? undefined : values[only]
-  if (keys.length === 1 && only === 'label' && typeof named === 'string') return named
-  if (keys.length === 1 && only === 'value' && typeof named === 'string') return { value: named }
-  if (keys.length === 0) return values
-  throw notYet(`locator.selectOption({ ${keys.join(', ')} })`)
+  if (keys.length !== 1 || typeof named !== 'string') return undefined
+  if (only === 'label') return named
+  return only === 'value' ? { value: named } : undefined
 }
 
 /**
@@ -218,12 +248,17 @@ function playwrightArguments(label: string, property: string, arity: number, arg
   if (unknown !== undefined) throw notYet(`${label}.${at.call.replace('options', `{ ${unknown[0]} }`)}`)
   if (property === 'getByRole' && args[0] === 'row' && given['name'] !== undefined) throw notYet(`${label}.getByRole(row, { name })`)
   if (!textFinders.has(property)) return [...args]
-  const text = property === 'getByRole' ? given['name'] : args[0]
+  const text = property === 'getByRole' ? roleText(given) : args[0]
   return [...args.slice(0, at.index), finderOptions(text, given)]
 }
 
 // The finders whose text Playwright and Retest compare differently.
-const textFinders: ReadonlySet<string> = new Set(['getByRole', 'getByText', 'getByLabel', 'getByPlaceholder'])
+const textFinders: ReadonlySet<string> = new Set(['getByRole', 'getByText', 'getByLabel', 'getByPlaceholder', 'getByAltText', 'getByTitle'])
+
+// The text `exact` reads in a role's options: its name, or its description when the name is not text.
+function roleText(options: Readonly<Record<string, unknown>>): unknown {
+  return typeof options['name'] === 'string' || options['description'] === undefined ? options['name'] : options['description']
+}
 
 // Playwright's finders match any part of a text, in any case, unless `exact` is true, where Retest's match the whole
 // text, case and all, unless it is false; both trim it and read each run of spaces as one. Playwright ignores `exact`

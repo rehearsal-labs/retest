@@ -34,17 +34,34 @@ describe('what a page opened after the last action', () => {
     assert.equal(pickersAfterBody({ app: 'admin', count: 2, location: undefined }).message, "The page of admin opened 2 file pickers after the test's last action, and nothing was waiting for one. Retest closed them.")
   })
 
-  test('nothing opened, a page that cannot say, and a page that does not answer in time give no failure', async () => {
-    const startedAt = performance.now()
+  test('nothing opened, and a page whose driver cannot say, give no failure', async () => {
     const found = await askUnasked(
       [
         ['web', pageWith(0)],
         ['admin', pageWith('none')],
-        ['shop', pageWith('silent')],
       ],
       { several: true, location: at, timeoutMs: 100 },
     )
     assert.deepEqual(found, [])
-    assert.ok(performance.now() - startedAt < 1000, 'a silent page is given up on at the time')
+  })
+
+  // Review finding 4: a page that can say and gave no answer leaves a picker's fate unknown, which is never a pass.
+  test('a page that can say and does not answer is given up on soon after the time, and the test cannot pass on it', async () => {
+    const startedAt = performance.now()
+    const found = await askUnasked([['shop', pageWith('silent')]], { several: true, location: at, timeoutMs: 100 })
+    assert.ok(performance.now() - startedAt < 1000, 'a silent page is given up on soon after the time')
+    assert.deepEqual(found, [
+      {
+        class: 'outcome_unknown',
+        message: "Retest asked the page of shop what it opened after the test's last action and got no answer, so whether a file picker went unseen is unknown.",
+        location: at,
+      },
+    ])
+  })
+
+  test("a page that answers after the ask's own time, within its grace, still has its count read", async () => {
+    const slow: Pick<OwnedPage, 'files'> = { files: { armFileChooser: () => ({ opened: new Promise<never>(() => {}), release: () => undefined }), unasked: () => new Promise<number>((resolve) => setTimeout(() => resolve(1), 150)) } }
+    const found = await askUnasked([['web', slow]], { several: false, location: at, timeoutMs: 100 })
+    assert.deepEqual(found.map((failure) => failure.details?.['pickers']), [1])
   })
 })

@@ -140,14 +140,14 @@ test('dialogs are handed to the test, answered, written down, and a dialog nothi
 
   const unwaited = testNamed(run, 'a dialog nothing waited for fails its click, and the page goes on')
   assert.deepEqual([unwaited.status, unwaited.failure?.class], ['failed', 'not_actionable'])
-  assert.equal(unwaited.failure?.message, "The page opened a confirm dialog that says \"Delete this task?\" while Retest tried to click getByTestId('confirm'). Retest dismissed it. To answer it, wrap the action in page.dialog().")
-  assert.deepEqual(unwaited.failure?.details, { dialog: 'confirm', answered: 'dismissed', inputSent: true })
+  assert.equal(unwaited.failure?.message, "Refused: R8 nothing-unasked\nThe page opened a confirm dialog that says \"Delete this task?\" while Retest tried to click getByTestId('confirm'). Retest dismissed it.\nTo answer it, wrap the action in page.dialog().")
+  assert.deepEqual(unwaited.failure?.details, { dialog: 'confirm', answered: 'dismissed', inputSent: true, rule: 'R8' })
   assert.deepEqual(written(unwaited.name), [{ session: 'web', dialog: 'confirm', message: 'Delete this task?', answer: 'dismissed', by: 'retest' }])
   assert.equal(eventsOf(run.events, 'assertion.passed').filter((event) => event.testId === unwaited.testId).length, 1, 'the check after the dismissed dialog passed')
 
   const timer = testNamed(run, 'a dialog that opens while nothing runs fails the test')
   assert.deepEqual([timer.status, timer.failure?.class], ['failed', 'not_actionable'])
-  assert.equal(timer.failure?.message, 'The page opened an alert dialog that says "Later" while no action was running. Retest dismissed it. To answer it, wrap the action that opens it in page.dialog().')
+  assert.equal(timer.failure?.message, 'Refused: R8 nothing-unasked\nThe page opened an alert dialog that says "Later" while no action was running. Retest dismissed it.\nTo answer it, wrap the action that opens it in page.dialog().')
   assert.deepEqual(written(timer.name), [{ session: 'web', dialog: 'alert', message: 'Later', answer: 'dismissed', by: 'retest' }])
 
   const unseen = testNamed(run, 'a wait that sees no dialog fails')

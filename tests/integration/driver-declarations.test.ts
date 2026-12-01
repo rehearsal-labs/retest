@@ -33,6 +33,7 @@ function expectedDeclaration(): DriverDeclaration {
 
 const page = String.raw`<!doctype html><title>Capabilities</title>
 <button data-testid="button" onclick="document.querySelector('[data-testid=status]').textContent = 'clicked'">Go</button>
+<button data-testid="twice" ondblclick="document.querySelector('[data-testid=status]').textContent = 'twice'">Twice</button>
 <input data-testid="field" aria-label="Field">
 <select data-testid="choice" aria-label="Choice"><option>One</option><option>Two</option></select>
 <input type="checkbox" data-testid="box" aria-label="Box">
@@ -73,14 +74,30 @@ const probes: Readonly<Partial<Record<NamedCapability, (context: Context) => Pro
     await ok(run(page, { kind: 'click', locator: byTestId('button') }), 'click')
     assert.equal((await observe(page, 'status')).text, 'clicked')
   },
+  doubleClick: async ({ page }) => {
+    await ok(run(page, { kind: 'click', locator: byTestId('twice'), method: 'dblclick', clickCount: 2 }), 'dblclick')
+    assert.equal((await observe(page, 'status')).text, 'twice')
+  },
+  clickAt: async ({ page }) => {
+    await ok(run(page, { kind: 'click', locator: byTestId('button'), position: { x: 2, y: 2 } }), 'click at a point')
+    assert.equal((await observe(page, 'status')).text, 'clicked')
+  },
   tap: async (context) => {
-    // A phone's screen where the driver lays a page out as a phone does, and a touch screen alone where it does not.
-    const phone = expectedDeclaration().capabilities.has('mobileLayout')
-    const touched = await opens(context, { emulation: { ...touchScreen, isMobile: phone } })
+    // A tap needs a touch screen, which the driver declares on every engine; a phone's layout is its own capability, and
+    // on WebKit a page it zooms out to fit takes no tap (webkit.md item 19).
+    const touched = await opens(context, { emulation: touchScreen })
     await ok(run(touched, { kind: 'goto', url: '/' }), 'goto')
     await ok(run(touched, { kind: 'tap', locator: byTestId('button') }), 'tap')
   },
   hover: ({ page }) => ok(run(page, { kind: 'hover', locator: byTestId('button') }), 'hover'),
+  holdKeys: async ({ page }) => {
+    await ok(run(page, { kind: 'press', key: 'Shift', stroke: 'down' }), 'keyboard.down')
+    await ok(run(page, { kind: 'press', key: 'Shift', stroke: 'up' }), 'keyboard.up')
+  },
+  typeKeys: async ({ page }) => {
+    await ok(run(page, { kind: 'fill', locator: byTestId('field'), value: 'Ada', sequentially: true }), 'pressSequentially')
+    assert.equal((await observe(page, 'field')).value, 'Ada')
+  },
   fill: ({ page }) => ok(run(page, { kind: 'fill', locator: byTestId('field'), value: 'Ada' }), 'fill'),
   press: ({ page }) => ok(run(page, { kind: 'press', locator: byTestId('field'), key: 'End' }), 'press'),
   selectOption: ({ page }) => ok(run(page, { kind: 'select', locator: byTestId('choice'), choices: [{ label: 'Two' }] }), 'select'),
@@ -151,6 +168,8 @@ const probes: Readonly<Partial<Record<NamedCapability, (context: Context) => Pro
     assert.equal(taken.ok, true, JSON.stringify(taken.ok ? 'taken' : taken.failure))
   },
   layout: ({ page }) => ok(run(page, { kind: 'observeLayout', locator: byTestId('button') }), 'observeLayout'),
+  // Lane D1: a locator form only a driver that declares locatorForms finds, such as a filter; browser-finding holds the rest.
+  locatorForms: ({ page }) => ok(run(page, { kind: 'observe', locator: { by: 'filter', hasNotText: 'Nothing', within: [byTestId('button')] } }), 'a filter'),
   elementIdentity: async ({ page }) => {
     assert.ok('readElements' in page && typeof page.readElements === 'function', 'the page reads elements by key')
   },

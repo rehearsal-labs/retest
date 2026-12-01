@@ -1,6 +1,8 @@
 import type { ActionKind, PageCommand } from '../protocol/commands.ts'
 import type { EventOfType } from './run-record.ts'
 import { describeCommand } from '../protocol/commands.ts'
+import { describeLocator } from '../protocol/locator.ts'
+import { pointerOptionsOf } from '../protocol/pointer.ts'
 import { plural, printable } from './format.ts'
 
 /** An action as the parent recorded it, whether it completed or failed. */
@@ -8,8 +10,8 @@ export type ActionEvent = EventOfType<'action.completed'> | EventOfType<'action.
 
 /**
  * An action as the test wrote it, for the actions whose kind and locator do not say what they did: a press with its
- * key, a select with its options, a check or an uncheck, a scroll with its distance, a drag with its target, and a
- * close. Undefined for any other action, and for an event without what the call needs, which a report then names by its
+ * key, a select with its options, a check or an uncheck, a scroll with its distance, a drag with its target, a close,
+ * and a click, a double click, a tap or a hover with the pointer options it went with. Undefined for any other action, and for an event without what the call needs, which a report then names by its
  * kind and locator.
  *
  * @example describeWrittenAction(event) // "getByLabel('Country').select('Canada')"
@@ -24,15 +26,27 @@ function writtenCommand(event: ActionEvent): PageCommand | undefined {
   const on = locator === undefined ? {} : { locator }
   switch (event.command) {
     case 'press':
-      return event.key === undefined ? undefined : { kind: 'press', ...on, key: event.key }
+      return event.key === undefined ? undefined : { kind: 'press', ...on, key: event.key, ...(event.stroke === undefined ? {} : { stroke: event.stroke }) }
     case 'select': {
       const { choices, multiple } = event
       if (locator === undefined || choices === undefined) return undefined
-      return { kind: 'select', locator, choices, ...(multiple === undefined ? {} : { multiple }) }
+      return { kind: 'select', locator, choices, ...(multiple === undefined ? {} : { multiple }), ...(event.method === 'selectOption' ? { method: event.method } : {}) }
     }
     case 'check':
     case 'uncheck':
-      return locator === undefined ? undefined : { kind: event.command, locator }
+      return locator === undefined ? undefined : { kind: event.command, locator, ...(event.pointer?.position === undefined ? {} : { position: event.pointer.position }), ...(event.method === 'setChecked' ? { method: event.method } : {}) }
+    case 'click': {
+      const { pointer } = event
+      if (locator === undefined || pointer === undefined) return undefined
+      return { kind: 'click', locator, ...pointerOptionsOf(pointer), ...(pointer.method === undefined ? {} : { method: pointer.method }) }
+    }
+    case 'tap':
+    case 'hover': {
+      const { pointer } = event
+      if (locator === undefined || pointer === undefined) return undefined
+      const { modifiers, position } = pointer
+      return { kind: event.command, locator, ...(modifiers === undefined ? {} : { modifiers }), ...(position === undefined ? {} : { position }) }
+    }
     case 'scroll':
       return event.scroll === undefined ? undefined : { kind: 'scroll', ...on, ...event.scroll }
     case 'close':
@@ -52,14 +66,34 @@ const settled: Partial<Record<ActionKind, string>> = { select: 'selected', check
 /**
  * What an action's call leaves out: that it found the element already as asked and sent nothing, that it clicked or
  * tapped the control's label, that it tapped, that its choice was set by script rather than by real input, or the
- * files an input held once it took them, or that a drag reached the page through the browser's drag events. Each comes
- * only from its event, so a run that recorded none of them shows none.
+ * files an input held once it took them, that a drag reached the page through the browser's drag events, and what the
+ * guard on input did: the input events it stopped before the page heard them, and that it was not in place, so the
+ * action went unguarded. Each comes only from its event, so a run that recorded none of them shows none.
  *
  * @example actionNotes(event) // ['clicked its label']
  */
 export function actionNotes(event: ActionEvent): string[] {
   if (event.changed === false) return [`already ${settled[event.command] ?? 'as asked'}, sent nothing`]
-  return [...howItReached(event), ...(event.input === 'script' ? ['set by script'] : []), ...filesHeld(event), ...(event.drag?.through === 'drag-events' ? ['through drag events'] : [])]
+  return [...howItReached(event), ...(event.input === 'script' ? ['set by script'] : []), ...filesHeld(event), ...(event.drag?.through === 'drag-events' ? ['through drag events'] : []), ...guardNotes(event)]
+}
+
+/** The words for an action that went unguarded, which a report says where a person sees the test. */
+export const unguardedNote = "went unguarded: Retest's guard on input was not in place in the page"
+
+// What the guard on input did for the action (D28, D46): the input it stopped before the page heard it, which was then
+// sent again until it landed, and whether it was in place at all.
+function guardNotes({ stoppedEvents, unguarded }: ActionEvent): string[] {
+  return [...(stoppedEvents === undefined ? [] : [`the guard stopped ${plural(stoppedEvents, 'input event')} the page never heard`]), ...(unguarded === true ? [unguardedNote] : [])]
+}
+
+/**
+ * An action as a line of a report names it: as the test wrote it when its kind and locator do not say what it did, and
+ * otherwise by its kind and locator.
+ *
+ * @example describeActionCall(event) // "click getByRole('button', { name: 'Save' })"
+ */
+export function describeActionCall(event: ActionEvent): string {
+  return describeWrittenAction(event) ?? `${event.command}${event.locator === undefined ? '' : ` ${describeLocator(event.locator)}`}`
 }
 
 // The files an input took, by name and size, or that it took none, and what it kept once the page's listeners ran when

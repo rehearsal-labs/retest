@@ -1,4 +1,4 @@
-import type { ActionIntent, Check, DocumentAction, Prepared, Readiness, SelectPlan } from './element-queries.ts'
+import type { ActionIntent, DocumentAction, Prepared, Readiness, SelectPlan } from './element-queries.ts'
 import type { Point } from './input.ts'
 import type { Guard } from './input-guard.ts'
 import type { PageWorld } from './isolated-world.ts'
@@ -10,6 +10,7 @@ import { waitBeforeRead } from '../assertions/wait-before-read.ts'
 import { describeEmptyStep, describeLocator, describeStep, locatorSteps } from '../protocol/locator.ts'
 import { describeOptionChoice } from '../protocol/option-choices.ts'
 import { secretPlaceholder } from '../protocol/secret.ts'
+import { unreachedFailure, unreachedReasons } from '../protocol/real-input.ts'
 import { CdpTimeoutError } from './cdp/errors.ts'
 import { pageFactsOf } from './document-facts.ts'
 import { armDocument, describeAction, prepare } from './element-queries.ts'
@@ -72,16 +73,6 @@ const maxPauseMs = 200
 const fieldTypes = 'a textarea, or an input of type text, search, email, url, tel, password or number'
 const checkableKinds = 'a checkbox, a radio button, or an element whose role is checkbox, radio, switch, menuitemcheckbox or menuitemradio'
 
-const becauseOf: Record<Check, string> = {
-  attached: 'it was removed from the page while Retest checked it',
-  visible: 'it is not visible',
-  enabled: 'it is disabled',
-  editable: 'it is read-only',
-  stable: 'it kept moving',
-  'in-view': 'it stays outside the viewport after scrolling',
-  'hit-target': 'no element is at its centre',
-  focused: 'it did not keep the keyboard focus',
-}
 
 /**
  * Resolves the locator again and again until one element passes every check, then returns where to act. More
@@ -320,12 +311,11 @@ function unready(last: Unready, locator: LocatorRecipe | undefined, intent: Acti
       return optionUnready(last, action, intent, waitedMs)
     case 'blocked': {
       const covering = last.check === 'hit-target' ? last.detail : null
-      const reason = covering === null ? becauseOf[last.check] : `another element, ${covering}, covers its centre`
-      return {
-        class: 'not_actionable',
-        message: `Could not ${action} within ${waitedMs} ms: ${reason}.`,
-        details: { check: last.check, covering, waitedMs },
-      }
+      const said = covering === null ? unreachedReasons[last.check] : `another element, ${covering}, covers its centre`
+      // In the words every web driver shares, in R7's form where Retest itself refused the input: a cover, a field that
+      // lost the focus, and any check of a key's element (lane C4, D151).
+      const key = intent.action === 'press' ? { key: true as const } : {}
+      return unreachedFailure({ action, check: last.check, said, covered: covering !== null, ...key, waitedMs, details: { check: last.check, covering, waitedMs } })
     }
   }
 }

@@ -11,6 +11,8 @@ import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { DRAG_PAGE } from '../../fixtures/task-app/drag-page.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
+import { sendAction } from '../../src/runner/before-action.ts'
+import { ruleMessage } from '../../src/protocol/rules.ts'
 import { assertOk, byTestId, byText, click, failureOf, goto, launch, observe, observeUntil, openApp, openPage, scratchFolder, sharedBrowser } from './browser-harness.ts'
 import { drivenByPlaywright, engineAbsence, launchTestElectron } from './engines.ts'
 
@@ -31,9 +33,10 @@ async function dragPage(t: TestContext): Promise<DragPage> {
   return { page, moves }
 }
 
+// A drag as a test sends it: the runner looks for both ends first (lane C2), then the page drags.
 function drag(page: OwnedPage, source: LocatorRecipe, target: LocatorRecipe, options: { steps?: number; timeoutMs?: number } = {}): Promise<CommandResult> {
   const steps = options.steps === undefined ? {} : { steps: options.steps }
-  return page.execute({ kind: 'dragTo', locator: source, target, ...steps }, options.timeoutMs ?? defaultTimeouts.action)
+  return sendAction(page, { kind: 'dragTo', locator: source, target, ...steps }, options.timeoutMs ?? defaultTimeouts.action)
 }
 
 async function textOf(page: OwnedPage, testId: string): Promise<string | null> {
@@ -82,8 +85,8 @@ test('a target under an overlay fails not_actionable, naming the overlay and the
   const failure = failureOf(await drag(page, byTestId('data-source'), byTestId('locked-slot'), { timeoutMs: 600 }))
   assert.deepEqual(failure, {
     class: 'not_actionable',
-    message: `Could not drag getByTestId('data-source') to getByTestId('locked-slot') within 600 ms: another element, <div class="overlay" data-testid="overlay">, covers the centre of getByTestId('locked-slot').`,
-    details: { element: 'target', check: 'hit-target', covering: '<div class="overlay" data-testid="overlay">', waitedMs: 600 },
+    message: ruleMessage('R7', 'refused', { happened: `Could not drag getByTestId('data-source') to getByTestId('locked-slot') within 600 ms: another element, <div class="overlay" data-testid="overlay">, covers the centre of getByTestId('locked-slot').`, todo: 'Close what covers it first, or check that it belongs there.' }),
+    details: { element: 'target', check: 'hit-target', covering: '<div class="overlay" data-testid="overlay">', waitedMs: 600, rule: 'R7' },
   })
   assert.equal(await textOf(page, 'presses'), '0')
   assert.equal(await textOf(page, 'locked-status'), 'Untouched')
@@ -192,8 +195,8 @@ test('a cover the mouse brings up over the source takes the press: Retest stops 
     // the handle until the time runs out: nothing reached the page.
     assert.deepEqual(failure, {
       class: 'not_actionable',
-      message: `Could not drag getByTestId('shy-handle') to getByTestId('slot-2') within ${defaultTimeouts.action} ms: another element, ${cover}, covers the centre of getByTestId('shy-handle').`,
-      details: { element: 'source', check: 'hit-target', covering: cover, waitedMs: defaultTimeouts.action },
+      message: ruleMessage('R7', 'refused', { happened: `Could not drag getByTestId('shy-handle') to getByTestId('slot-2') within ${defaultTimeouts.action} ms: another element, ${cover}, covers the centre of getByTestId('shy-handle').`, todo: 'Close what covers it first, or check that it belongs there.' }),
+      details: { element: 'source', check: 'hit-target', covering: cover, waitedMs: defaultTimeouts.action, rule: 'R7' },
     })
   } else {
     assert.deepEqual(failure, {
