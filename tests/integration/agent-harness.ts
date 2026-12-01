@@ -1,7 +1,7 @@
 import type { TestContext } from 'node:test'
 import type { AgentHostOptions, AgentOpenRequest } from '../../src/agent/host.ts'
 import type { AgentSession } from '../../src/agent/session.ts'
-import type { AgentLauncher, AgentLaunchers, AgentTarget } from '../../src/agent/targets.ts'
+import type { AgentTarget } from '../../src/agent/targets.ts'
 import type { WebEngine } from '../../src/driver/contract.ts'
 import type { LocatorRecipe } from '../../src/protocol/locator.ts'
 import assert from 'node:assert/strict'
@@ -54,14 +54,10 @@ export function pinsOn(session: AgentSession): boolean {
 /** An agent host on the engine under test, with its own log folder, closed after the test. */
 export async function agentHost(t: TestContext, options: Partial<AgentHostOptions> = {}): Promise<{ host: AgentHost; logFolder: string }> {
   const folder = await mkdtemp(join(tmpdir(), 'retest-agent-test-'))
-  const engine = engineUnderTest()
-  const launch: AgentLauncher = (launchOptions, timeoutMs) => engine.launch(launchOptions, timeoutMs)
-  const launchers: AgentLaunchers = { [engine.name]: launch }
   const host = new AgentHost({
     targets: { browser: await agentTarget() },
     budget: new SessionBudget({ perOwner: 4, host: 8 }),
     logFolder: folder,
-    launchers,
     timeouts: { setup: defaultTimeouts.setup, action: defaultTimeouts.action, navigation: defaultTimeouts.navigation, assertion: defaultTimeouts.assertion, cleanup: defaultTimeouts.cleanup },
     secrets: { values: { password: { value: TASK_APP_PASSWORD } } },
     ...options,

@@ -1,6 +1,6 @@
 import type { AgentOpened } from '../../src/agent/host.ts'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { AgentHost } from '../../src/agent/host.ts'
+import { AgentHost, withStandInBrowsers } from '../../src/agent/host.ts'
 import { SessionBudget } from '../../src/runner/sessions.ts'
 import { agentFakeLauncher } from './agent-fakes.ts'
 
@@ -20,7 +20,7 @@ function classOf(opened: AgentOpened): string {
 async function thrown(): Promise<object> {
   const budget = new SessionBudget({ perOwner: 2, host: 2 })
   const fake = agentFakeLauncher({ launchThrows: 'launcher threw before returning a promise' })
-  const host = new AgentHost({ targets, budget, logFolder, launchers: { chromium: fake.launch } })
+  const host = withStandInBrowsers(new AgentHost({ targets, budget, logFolder }), { chromium: fake.launch })
   const opens: string[] = []
   for (const app of ['one', 'two']) opens.push(classOf(await host.open({ ...request, app })))
   const held = budget.snapshot().host
@@ -31,7 +31,7 @@ async function lateFailure(): Promise<object> {
   const failing = Promise.withResolvers<void>()
   const budget = new SessionBudget({ perOwner: 2, host: 2 })
   const fake = agentFakeLauncher({ launchAfter: failing.promise })
-  const host = new AgentHost({ targets, budget, logFolder, launchers: { chromium: fake.launch }, timeouts: { setup: 30, cleanup: 300 } })
+  const host = withStandInBrowsers(new AgentHost({ targets, budget, logFolder, timeouts: { setup: 30, cleanup: 300 } }), { chromium: fake.launch })
   const open = classOf(await host.open(request))
   failing.reject(new Error('the browser exited during its start'))
   await sleep(50)
@@ -41,7 +41,7 @@ async function lateFailure(): Promise<object> {
 async function lateArrival(): Promise<object> {
   const arriving = Promise.withResolvers<void>()
   const fake = agentFakeLauncher({ launchAfter: arriving.promise, closeFails: 'the late browser would not close' })
-  const host = new AgentHost({ targets, budget: new SessionBudget({ perOwner: 2, host: 2 }), logFolder, launchers: { chromium: fake.launch } })
+  const host = withStandInBrowsers(new AgentHost({ targets, budget: new SessionBudget({ perOwner: 2, host: 2 }), logFolder }), { chromium: fake.launch })
   const opening = host.open(request)
   await sleep(30)
   const closing = host.close()

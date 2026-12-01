@@ -4,7 +4,7 @@ import type { AgentSession } from '../../src/agent/session.ts'
 import type { AgentFakeOptions, AgentFakePage, FakeElement } from './agent-fakes.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { AgentHost, openProblem } from '../../src/agent/host.ts'
+import { AgentHost, openProblem, withStandInBrowsers } from '../../src/agent/host.ts'
 import { readCommand } from '../../src/agent/session.ts'
 import { SessionBudget } from '../../src/runner/sessions.ts'
 import { AgentFramedPage, agentFakeLauncher } from './agent-fakes.ts'
@@ -20,14 +20,13 @@ type Opened = { session: AgentSession; page: AgentFakePage; host: AgentHost }
 
 async function openSession(t: TestContext, options: { fake?: AgentFakeOptions; request?: Partial<AgentOpenRequest>; host?: Partial<AgentHostOptions> } = {}): Promise<Opened> {
   const { launch, browsers } = agentFakeLauncher(options.fake)
-  const host = new AgentHost({
+  const host = withStandInBrowsers(new AgentHost({
     targets: { chrome: { engine: 'chromium', executablePath: '/fake/chrome' } },
     budget: new SessionBudget({ perOwner: 4, host: 8 }),
     logFolder: '/tmp/retest-agent-unit-logs',
-    launchers: { chromium: launch },
     timeouts: { setup: 2000, action: 1000, navigation: 1000, assertion: 300, cleanup: 300 },
     ...options.host,
-  })
+  }), { chromium: launch })
   t.after(() => host.close())
   const opened = await host.open({ owner: 'agent-1', app: 'owner', purpose: 'discovery', target: 'chrome', engine: 'chromium', baseUrl: 'http://127.0.0.1:4173', ...options.request })
   assert.ok(opened.ok, opened.ok ? '' : opened.failure.message)
@@ -534,7 +533,7 @@ describe("the caller's lease and the host's hold", () => {
   test("an open asking to stay longer than the host's hold is refused by name, holding nothing", async (t) => {
     const { launch, browsers } = agentFakeLauncher()
     const budget = new SessionBudget({ perOwner: 4, host: 8 })
-    const host = new AgentHost({ targets: { chrome: { engine: 'chromium', executablePath: '/fake/chrome' } }, budget, logFolder: '/tmp/retest-agent-unit-logs', launchers: { chromium: launch }, timeouts: { hold: 1000 } })
+    const host = withStandInBrowsers(new AgentHost({ targets: { chrome: { engine: 'chromium', executablePath: '/fake/chrome' } }, budget, logFolder: '/tmp/retest-agent-unit-logs', timeouts: { hold: 1000 } }), { chromium: launch })
     t.after(() => host.close())
     const opened = await host.open({ owner: 'agent-1', app: 'owner', purpose: 'discovery', target: 'chrome', engine: 'chromium', holdMs: 2_147_483_647 })
     assert.ok(!opened.ok)
@@ -596,7 +595,7 @@ describe('what a session may take from its host', () => {
 
   test('an open naming a secret the host does not hold is refused by name', async (t) => {
     const { launch } = agentFakeLauncher()
-    const host = new AgentHost({ targets: { chrome: { engine: 'chromium', executablePath: '/fake/chrome' } }, budget: new SessionBudget({ perOwner: 4, host: 8 }), logFolder: '/tmp/retest-agent-unit-logs', launchers: { chromium: launch }, secrets: { values: { password: { value: 'correct horse battery staple' } } } })
+    const host = withStandInBrowsers(new AgentHost({ targets: { chrome: { engine: 'chromium', executablePath: '/fake/chrome' } }, budget: new SessionBudget({ perOwner: 4, host: 8 }), logFolder: '/tmp/retest-agent-unit-logs', secrets: { values: { password: { value: 'correct horse battery staple' } } } }), { chromium: launch })
     t.after(() => host.close())
     const opened = await host.open({ owner: 'agent-1', app: 'owner', purpose: 'discovery', target: 'chrome', engine: 'chromium', secrets: ['password', 'admin-password'] })
     assert.ok(!opened.ok)

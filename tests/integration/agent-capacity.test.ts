@@ -8,7 +8,6 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { lostBrowserGraceMs } from '../../src/agent/host.ts'
 import { endGroup } from '../../src/driver/playwright/runtime.ts'
 import { eventsFile, resultFile, testId } from '../../src/protocol/run-folder.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
@@ -171,9 +170,9 @@ test('a lost browser ends its sessions as lost and gives their sessions back; th
   assert.equal(ended.ending.reason?.class, 'session_lost')
   assert.equal(budget.snapshot().host, 0)
   await holdersReach(app.url, 'lost', 0)
-  // The host closes the lost browser a moment after its loss, through its driver's close, which removes its profile,
-  // while the host itself stays open.
-  await profilesGone(tmp, lostBrowserGraceMs + 10_000)
+  // The host closes the lost browser at once, through its driver's close, which removes its profile, while the host
+  // itself stays open.
+  await profilesGone(tmp, 10_000)
   const next = await openOn(host, { app: 'two', purpose: 'reproduction', baseUrl: app.url })
   assert.notDeepEqual(next.runtime.processIds, session.runtime.processIds)
   assertActed(await next.act({ kind: 'goto', url: '/account' }), 'the new browser opened a page')
