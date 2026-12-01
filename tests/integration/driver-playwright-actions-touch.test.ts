@@ -81,7 +81,7 @@ const phone = { ...touchScreen, isMobile: true }
 test("on a phone's page zoomed out to fit, a tap reaches its element on Chromium and WebKit", async (t) => {
   const engine = engineUnderTest().name
   if (engine === 'firefox') {
-    t.skip("Playwright's Firefox lays no page out as a phone (docs/compatibility/firefox.md item 18)")
+    t.skip("Playwright's Firefox lays no page out as a phone (docs/compatibility/firefox.md item 2)")
     return
   }
   const site = await servePages(t, { '/': zoomedPage })

@@ -222,7 +222,7 @@ test('a fill bound to its origin still lets the page move within the document, a
     })
     await checks.test('the text reached one request', (each) => {
       // Playwright's WebKit cancels the page's request as it leaves in some runs and not in others, by the engine's
-      // own timing (docs/compatibility/webkit.md item 17), so there the case observes that no second request came.
+      // own timing (docs/compatibility/webkit.md item 6), so there the case observes that no second request came.
       const posts = site.posts('/typed')
       const racing = engineUnderTest().name === 'webkit' && posts <= 1
       const observed: number | string = racing ? 'no request or one' : posts

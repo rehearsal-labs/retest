@@ -112,7 +112,7 @@ const probes: Readonly<Partial<Record<NamedCapability, (context: Context) => Pro
   },
   tap: async (context) => {
     // A tap needs a touch screen, which the driver declares on every engine; a phone's layout is its own capability, and
-    // on WebKit a page it zooms out to fit takes no tap (webkit.md item 19).
+    // on WebKit a page it zooms out to fit takes no tap (webkit.md item 8).
     const touched = await opens(context, { emulation: touchScreen })
     await ok(run(touched, { kind: 'goto', url: '/' }), 'goto')
     await ok(run(touched, { kind: 'tap', locator: byTestId('button') }), 'tap')

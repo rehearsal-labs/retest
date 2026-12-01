@@ -296,7 +296,7 @@ test('a scroll in a frame on a phone page zoomed out to fit moves by the CSS pix
   const other = await openApp(t)
   const phone = { emulation: { viewport: { width: 412, height: 915 }, deviceScaleFactor: 2.625, touch: true, isMobile: true } }
   // On the Playwright driver, Firefox refuses a phone's layout as the page opens, and WebKit turns no wheel on one
-  // (docs/compatibility/firefox.md item 18, webkit.md item 18); each is refused by name.
+  // (docs/compatibility/firefox.md item 2, webkit.md item 7); each is refused by name.
   const engine = engineUnderTest().name
   if (engine === 'firefox') {
     await assert.rejects(openPage(t, browser(), app.url, phone), (error: unknown) => error instanceof BrowserError && error.failure.details?.['capability'] === 'mobileLayout')
