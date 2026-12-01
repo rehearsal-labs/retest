@@ -4,6 +4,7 @@ import type { Schema } from '../protocol/schema.ts'
 import type { ClientAnswer } from './client.ts'
 import type { CallName, LastHolder, LookAnswer, LookConsole, LookNetwork, LookRequest, LookSince, SessionCall, SessionFacts, TreeLine, TryAnswer } from './wire.ts'
 import { formatLine } from '../protocol/location.ts'
+import { ruleInMessage } from '../protocol/rules.ts'
 import { parse } from '../protocol/schema.ts'
 import { failureLabel } from '../reporters/format.ts'
 import { traceLines, traceWidth } from '../reporters/trace.ts'
@@ -133,7 +134,9 @@ function tryText(answer: unknown): AnswerText {
   const lines = [`The line ${passed ? 'passed' : 'failed'} in ${seconds(tried.durationMs)}.`, ...tried.steps.map((step) => cut(`  ${step.label.padEnd(36)}  ${step.outcome === 'failed' ? `failed after ${seconds(step.durationMs)}` : step.outcome}`, traceWidth))]
   const { failure } = tried
   if (failure !== undefined) {
-    const words = failureLines(failure)
+    // A refusal in a rule's form says its rule on its own line first, then what happened under the failure's class.
+    const [ruleLine = '', ...happened] = failure.message.split('\n')
+    const words = ruleInMessage(failure.message) === undefined ? failureLines(failure) : [ruleLine, happened.join('\n')]
     const said = `${failureLabel(failure.class)}: ${words.at(-1) ?? failure.message}`
     lines.push(...words.slice(0, -1), ...said.split('\n').flatMap((paragraph) => wrapped(paragraph, traceWidth)))
   }
