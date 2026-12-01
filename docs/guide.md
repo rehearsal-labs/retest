@@ -1132,6 +1132,7 @@ Action events record the key in `key`, as the test wrote it. Reports write a pre
 - A native control that is not visible, with exactly one visible label of its own, is clicked through that label. This is how a person ticks a styled checkbox. The event says `via: 'label'`, and reports say "clicked its label".
 - After the click, Retest reads the control until it is as asked or the action budget runs out. It never clicks again. A control that took the click and stayed as it was fails `not_actionable`, with `details: { check: 'state', inputSent: true }`.
 - `uncheck()` on a radio button fails `unsupported`. A person unchecks one by choosing another.
+- On the Playwright driver, `setChecked(checked)` is `check()` when `checked` is true and `uncheck()` when it is false, with the same options, checks and reading after the click. Anything but true or false fails `usage`. Reports write it as `getByLabel('Newsletter').setChecked(true)`, and the event's `method` is `setChecked`. Retest's own drivers refuse it as `unsupported`, naming `extra.setChecked`: use `check()` or `uncheck()` there.
 
 `scroll({ x, y })`:
 
