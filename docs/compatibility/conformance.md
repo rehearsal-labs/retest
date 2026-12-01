@@ -8,15 +8,15 @@ The cases cover the first release's browser scope: navigation, locators, actions
 
 An engine that refuses an operation by name, or whose browser does something Chrome's does not, ends a case otherwise only where `tests/integration/engine-differences.ts` declares it, with the outcome it gives, why, and the item of the engine's page in `docs/compatibility/` that records it. Such a case is held to that outcome exactly, and is marked **declared** in its cell; the declarations are listed under the tables. Chrome declares nothing.
 
-Generated 2026-12-01T17:07:53.435Z on linux x64, Node 24.22.3, Retest 0.0.0 at commit unknown.
+Generated 2026-12-01T20:56:46.982Z on linux x64, Node 24.22.3, Retest 0.0.0 at commit 306d06a2.
 
 ## Engines
 
 | Engine | Available | Browsers the runs launched | Cases as declared |
 | --- | --- | --- | --- |
 | Chrome | yes | Chrome 158.0.8127.88 (`/opt/google/chrome/chrome`) | 148 of 148 cases; 15 of 15 runs |
-| Firefox | yes Retest ran Playwright's own Firefox build. | Firefox 159.0 (`/home/node/.cache/ms-playwright/firefox-1572/firefox/firefox`) | 148 of 148 cases; 15 of 15 runs |
-| WebKit | yes Retest ran Playwright's own WebKit build. | WebKit 27.2 (`/home/node/.cache/ms-playwright/webkit-2388/pw_run.sh`) | 148 of 148 cases; 15 of 15 runs |
+| Firefox | yes. Retest ran Playwright's own Firefox build. | Firefox 159.0 (`/home/node/.cache/ms-playwright/firefox-1572/firefox/firefox`) | 148 of 148 cases; 15 of 15 runs |
+| WebKit | yes. Retest ran Playwright's own WebKit build. | WebKit 27.2 (`/home/node/.cache/ms-playwright/webkit-2388/pw_run.sh`) | 148 of 148 cases; 15 of 15 runs |
 
 ## Cases
 
@@ -175,21 +175,21 @@ Generated 2026-12-01T17:07:53.435Z on linux x64, Node 24.22.3, Retest 0.0.0 at c
 
 | Run | Folder | Declared exit | Chrome | Firefox | WebKit |
 | --- | --- | --- | --- | --- | --- |
-| web | `web` | 1 | exit code 1, 34.8 s | exit code 1, 56.8 s | exit code 1, 39.0 s |
-| workflow | `workflow` | 1 | exit code 1, 20.1 s | exit code 1, 24.0 s | exit code 1, 20.6 s |
-| projects | `projects` | 0 | exit code 0, 1.8 s | exit code 0, 5.4 s | exit code 0, 2.0 s |
-| projects-narrow | `projects` | 0 | exit code 0, 1.5 s | exit code 0, 4.6 s | exit code 0, 1.7 s |
-| server | `server` | 0 | exit code 0, 1.9 s | exit code 0, 4.8 s | exit code 0, 1.8 s |
-| server-fails | `server-fails` | 2 | exit code 2, 2.8 s | exit code 2, 4.3 s | exit code 2, 2.6 s |
-| participants | `participants` | 0 | exit code 0, 4.0 s | exit code 0, 11.6 s | exit code 0, 4.7 s |
-| limits | `limits` | 0 | exit code 0, 3.0 s | exit code 0, 6.1 s | exit code 0, 3.1 s |
-| locks | `locks` | 0 | exit code 0, 3.7 s | exit code 0, 6.9 s | exit code 0, 4.2 s |
+| web | `web` | 1 | exit code 1, 34.9 s | exit code 1, 57.0 s | exit code 1, 38.7 s |
+| workflow | `workflow` | 1 | exit code 1, 20.1 s | exit code 1, 24.5 s | exit code 1, 20.4 s |
+| projects | `projects` | 0 | exit code 0, 1.9 s | exit code 0, 5.1 s | exit code 0, 2.0 s |
+| projects-narrow | `projects` | 0 | exit code 0, 1.6 s | exit code 0, 4.6 s | exit code 0, 1.7 s |
+| server | `server` | 0 | exit code 0, 1.8 s | exit code 0, 4.7 s | exit code 0, 1.7 s |
+| server-fails | `server-fails` | 2 | exit code 2, 2.7 s | exit code 2, 4.4 s | exit code 2, 2.6 s |
+| participants | `participants` | 0 | exit code 0, 3.9 s | exit code 0, 11.1 s | exit code 0, 4.8 s |
+| limits | `limits` | 0 | exit code 0, 3.0 s | exit code 0, 6.3 s | exit code 0, 3.1 s |
+| locks | `locks` | 0 | exit code 0, 3.6 s | exit code 0, 6.8 s | exit code 0, 4.2 s |
 | only | `only` | 0 | exit code 0, 1.6 s | exit code 0, 4.8 s | exit code 0, 1.8 s |
-| only-ci | `only` | 2 | exit code 2, 0.7 s | exit code 2, 0.7 s | exit code 2, 0.7 s |
-| filter | `filter` | 0 | exit code 0, 1.6 s | exit code 0, 4.8 s | exit code 0, 1.9 s |
-| cancel-after-input | `lifecycle` | 130 | exit code 130, 1.6 s | exit code 130, 4.5 s | exit code 130, 11.6 s |
-| lost-after-input | `lifecycle` | 2 | exit code 2, 1.6 s | exit code 2, 4.9 s | exit code 2, 12.7 s |
-| lost-while-looking | `lifecycle` | 2 | exit code 2, 1.6 s | exit code 2, 4.8 s | exit code 2, 1.7 s |
+| only-ci | `only` | 2 | exit code 2, 0.7 s | exit code 2, 0.7 s | exit code 2, 0.8 s |
+| filter | `filter` | 0 | exit code 0, 1.6 s | exit code 0, 4.8 s | exit code 0, 1.8 s |
+| cancel-after-input | `lifecycle` | 130 | exit code 130, 1.6 s | exit code 130, 4.5 s | exit code 130, 11.8 s |
+| lost-after-input | `lifecycle` | 2 | exit code 2, 1.5 s | exit code 2, 4.5 s | exit code 2, 12.7 s |
+| lost-while-looking | `lifecycle` | 2 | exit code 2, 1.5 s | exit code 2, 4.5 s | exit code 2, 1.8 s |
 
 ## Declared differences
 
