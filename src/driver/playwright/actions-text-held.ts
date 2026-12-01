@@ -8,21 +8,21 @@ import { describeLocator } from '../../protocol/locator.ts'
 import { s } from '../../protocol/schema.ts'
 import { afterInputAnswered, readAnswered } from './actions.ts'
 
-// A fill's read after input. The guard counts text as arrived once the first listener of the field's document hears it,
-// before any other listener there, and a later one can still cancel it; the field then takes nothing. That is how a fill
-// into a window that window.open opened on WebKit answered done with its field empty (lane E): a second guard, made in
-// the same window, cancelled the text the first had heard arrive. The browser sends a field an input event only once it
-// took the text, so a field that heard one took it, whatever the page did with it next, as a field that formats what it
-// is given does. A field that heard none is read back, from the element the text went to while it is there, else
-// through the test's own locator (D178), and the fill is done only when the field holds the text. Retest never types
-// again, whatever it reads.
+// A fill's read after input (lane E). A fill is done when its field holds the text, read from the element the text went
+// to while it is there, else through the test's own locator (D178), in Playwright's own world, where the page's scripts
+// cannot change what a read finds. The guard's word that the text arrived is not enough: the guard counts it as it
+// arrives, at the first listener of the field's document, and a later listener can still cancel it, as a second guard
+// in a window that window.open opened on WebKit did, so the fill answered done with its field empty. A field that holds
+// other text was still filled when the guard heard it send an input event, which the browser sends only once the field
+// took the text: the page changed what it took, as a field that formats what it is given does. Retest never types again,
+// whatever it reads.
 
 const heldSchema = s.object({ field: s.boolean(), text: s.string() })
 
 /** What a field holds: `field` for an input's or a textarea's value, else the text of an element a person types into. */
 type Held = { readonly field: boolean; readonly text: string }
 
-/** A fill the guard saw arrive, as its read after input judges it. */
+/** A fill as its read after input judges it. */
 export type FilledText = {
   readonly recipe: LocatorRecipe
   /** The element the text went to. */
@@ -30,22 +30,25 @@ export type FilledText = {
   readonly value: string
   /** The text as a failure names it: the text in quotes, or a secret's placeholder. */
   readonly shown: string
-  readonly guard: GuardRecord
+  /** What the guard did for the fill; undefined when its delivery kept no record. */
+  readonly guard: GuardRecord | undefined
 }
 
 /**
- * The failure of a fill whose field took none of its text, or undefined when the field took it: it heard an input event,
- * or, having heard none, it holds the text. A fill the guard said nothing of (`heardInput` undefined) is left as the
- * guard left it.
+ * The failure of a fill whose field does not hold its text and did not take it, or undefined when the fill is done. A
+ * fill whose document went, replaced or sent on by the fill itself, is left as the guard judged it, since its field went
+ * with it.
  *
- * @example await untakenText(session, call, { recipe, located, value: 'Ada', shown: '"Ada"', guard: sent.guard }) // undefined
+ * @example await untakenText(session, call, { recipe, located, value: 'Ada', shown: "'Ada'", guard: sent.guard }) // undefined
  */
 export async function untakenText(session: PageSession, call: Call, filled: FilledText): Promise<Failure | undefined> {
-  if (filled.guard.heardInput !== false) return undefined
+  const { guard } = filled
+  if (guard?.inPlace === true && guard.heardInput === undefined) return undefined
   const at = await afterInputAnswered(session, filled.recipe, filled.located, call)
   const held = 'locator' in at ? await readAnswered(at.locator, { read: 'text-held' }, heldSchema, call) : undefined
   if (held !== undefined && holds(held, filled.value)) return undefined
-  return untaken(filled, held)
+  if (guard?.heardInput === true) return undefined
+  return untaken(filled, held, guard?.heardInput === false)
 }
 
 // A field's value is compared as it is; the text of an element a person types into with its runs of white space as one,
@@ -60,16 +63,20 @@ function spaced(text: string): string {
 }
 
 // The failure names what the field holds only as empty or not: a secret, or a password field's value, never shows.
-function untaken({ recipe, value, shown }: FilledText, held: Held | undefined): Failure {
+// `heard` says the guard heard no input event from the text; without it no guard was in place to hear one.
+function untaken({ recipe, value, shown }: FilledText, held: Held | undefined, heard: boolean): Failure {
   const named = describeLocator(recipe)
   const details = { check: 'value', inputSent: true }
   if (held === undefined) {
-    return { class: 'outcome_unknown', message: `Retest typed ${shown} into ${named}, the field did not show that it took it, and Retest could not read the field back. Retest cannot tell what it holds.`, details }
+    return { class: 'outcome_unknown', message: `Retest typed ${shown} into ${named}, and could not read the field back. Retest cannot tell what it holds.`, details }
+  }
+  const now = held.text === '' ? 'it is empty' : 'it holds other text'
+  if (!heard) {
+    return { class: 'outcome_unknown', message: `Retest typed ${shown} into ${named} with no guard on input in place there, and ${now}. Retest cannot tell whether the field took the text.`, details }
   }
   if (value === '') {
     return { class: 'not_actionable', message: `Could not fill ${named} with ${shown}: Retest pressed Delete to empty it, and the field kept its text. Retest pressed it once and does not press it again.`, details }
   }
-  const now = held.text === '' ? 'it is empty' : 'it holds other text'
   return {
     class: 'not_actionable',
     message: `Could not fill ${named} with ${shown}: the page received the text, but the field did not take it, and ${now}. Retest typed it once and does not type again. To check that the field refuses this text, type it with pressSequentially() and check its value.`,

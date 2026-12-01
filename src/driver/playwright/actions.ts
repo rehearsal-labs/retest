@@ -125,8 +125,8 @@ function focusLost(action: string, focus: string | null): Failure {
  * Playwright's own fill checks no cover. Retest focuses it, and once the page's own listeners of that focus have run,
  * checks that it kept the focus and selects its whole text, so the text replaces it whatever the page did to the caret.
  * Then the text goes in through Playwright's keyboard, or Delete for an empty value. A line break in a one-line field
- * goes in as the browser takes it. A field that heard no input from the text is read back, and the fill is done only
- * when it holds the text (actions-text-held.ts). A date, time, range or colour field is set by script (actions-script.ts).
+ * goes in as the browser takes it. The field is then read back, and the fill is done when it holds the text, or took it
+ * and the page changed it (actions-text-held.ts). A date, time, range or colour field is set by script (actions-script.ts).
  */
 export async function fill(session: PageSession, command: ResolvedFill, call: Call): Promise<CommandResult> {
   const found = await findOneAndRead(session, command.locator, call, { read: 'fit-fill' }, fitFillSchema)

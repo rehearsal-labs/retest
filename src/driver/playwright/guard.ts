@@ -100,7 +100,8 @@ export type GuardRecord = {
   /**
    * For a fill the guard saw arrive: whether its field heard an input event, which the browser sends only once the field
    * took the text. Undefined where the guard said nothing of it (no guard in place, or a document that replaced its own)
-   * and where the fill sent the page to another document.
+   * and where the fill sent the page to another document. A fill is done by what its field holds (actions-text-held.ts);
+   * this only excuses a field that took the text and then changed it.
    */
   readonly heardInput?: boolean
 }
