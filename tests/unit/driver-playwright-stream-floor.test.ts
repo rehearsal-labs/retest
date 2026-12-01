@@ -28,6 +28,8 @@ type FakePage = {
   readonly pictures: () => number
   /** Holds the next picture until `release` is called. */
   holdPictures(): () => void
+  /** Makes every picture fail from now on, as one a dialog holds. */
+  failPictures(): void
 }
 
 function fakePage(): FakePage {
@@ -35,6 +37,7 @@ function fakePage(): FakePage {
   let onFrame: ((frame: { data: Buffer; timestamp: number }) => void) | undefined
   let asked = 0
   let hold: Promise<void> | undefined
+  let failing = false
   const emit = (event: string, value: unknown): void => {
     for (const listener of listeners.get(event) ?? []) listener(value)
   }
@@ -59,6 +62,7 @@ function fakePage(): FakePage {
     screenshot: async () => {
       asked += 1
       if (hold !== undefined) await hold
+      if (failing) throw new Error('Timeout 5000ms exceeded.')
       return pictureBytes
     },
   }
@@ -69,6 +73,9 @@ function fakePage(): FakePage {
     paint: (paintedAt = Date.now()) => onFrame?.({ data: streamBytes, timestamp: paintedAt }),
     navigate: () => emit('framenavigated', { parentFrame: () => null }),
     pictures: () => asked,
+    failPictures: () => {
+      failing = true
+    },
     holdPictures: () => {
       const { promise, resolve } = Promise.withResolvers<void>()
       hold = promise
@@ -198,6 +205,20 @@ describe('the floor under the frame stream', () => {
     await delay(100)
     assert.equal(pictured(frames).length, 0)
     await source.stop(1000)
+  })
+
+  test('a picture that fails is not asked for again until the page changes again, and is named', async () => {
+    const page = fakePage()
+    const { source } = await started(page)
+    page.failPictures()
+    page.navigate()
+    await delay(paintFloorMs * 3)
+    assert.equal(page.pictures(), 1)
+    page.navigate()
+    await delay(paintFloorMs + 200)
+    assert.equal(page.pictures(), 2)
+    const stats = await source.stop(1000)
+    assert.match(stats.problems.join(' '), /A picture of the page, taken because its stream sent no frame after it changed, failed/)
   })
 
   test('a stopped source asks for nothing more', async () => {

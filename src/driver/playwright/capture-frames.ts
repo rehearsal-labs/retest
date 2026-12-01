@@ -414,6 +414,9 @@ export class PlaywrightStreamSource implements FrameSource {
       const timestampUs = capture.clock()
       this.#offer({ identity: this.identity, timestampUs, earliestUs: requestedUs, format: 'jpeg', bytes })
     } catch (error) {
+      // A failed picture is not asked for again until the page changes again, so a page that cannot be pictured, as
+      // one a dialog holds, is not asked every half second.
+      if (this.#changedAtWall === changedAtWall) this.#floorAnswered()
       if (this.#session.lost() === undefined && !this.#giveUp.signal.aborted) this.#problem(`A picture of the page, taken because its stream sent no frame after it changed, failed: ${playwrightErrorText(error)}`)
     } finally {
       this.#picturing = false
