@@ -17,7 +17,7 @@ import { capabilityNames } from '../../src/driver/capabilities.ts'
 import { playwrightCapabilities } from '../../src/driver/playwright/capabilities.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { readPng } from '../../src/shared/png.ts'
-import { byTestId, byText, closeMs, observe, scratchFolder, servePages, setupMs, sharedBrowser } from './browser-harness.ts'
+import { byTestId, byText, closeMs, observe, openApp, scratchFolder, servePages, setupMs, sharedBrowser } from './browser-harness.ts'
 import { drivenByPlaywright, engineUnderTest } from './engines.ts'
 
 // What a web driver declares is what it does (SURFACE.md part 5), on the engine under test, with the driver the switch
@@ -129,6 +129,13 @@ const probes: Readonly<Partial<Record<NamedCapability, (context: Context) => Pro
     assert.equal((await observe(page, 'field')).value, 'Ada')
   },
   fill: ({ page }) => ok(run(page, { kind: 'fill', locator: byTestId('field'), value: 'Ada' }), 'fill'),
+  // Lane D6: focus() moves the keyboard's focus to the element, and a key then goes there.
+  focus: async ({ page }) => {
+    assert.ok(page.executeAdded !== undefined, 'the page takes the added commands')
+    await ok(page.executeAdded({ kind: 'focus', locator: byTestId('field') }, actionMs), 'focus')
+    await ok(run(page, { kind: 'press', key: 'KeyQ' }), 'a key on the page')
+    assert.equal((await observe(page, 'field')).value, 'q')
+  },
   press: ({ page }) => ok(run(page, { kind: 'press', locator: byTestId('field'), key: 'End' }), 'press'),
   selectOption: ({ page }) => ok(run(page, { kind: 'select', locator: byTestId('choice'), choices: [{ label: 'Two' }] }), 'select'),
   check: ({ page }) => ok(run(page, { kind: 'check', locator: byTestId('box') }), 'check'),
@@ -142,6 +149,18 @@ const probes: Readonly<Partial<Record<NamedCapability, (context: Context) => Pro
   navigate: async ({ page }) => {
     await ok(run(page, { kind: 'reload' }), 'reload')
     await ok(run(page, { kind: 'goto', url: '/' }), 'goto')
+  },
+  // Lane D6: a navigation waits for the load state the test names, and the page answers when it has reached one.
+  loadStates: async ({ page }) => {
+    assert.ok(page.executeAdded !== undefined, 'the page takes the added commands')
+    await ok(page.execute({ kind: 'goto', url: '/', waitUntil: 'domcontentloaded' }, defaultTimeouts.navigation), 'goto to domcontentloaded')
+    await ok(page.executeAdded({ kind: 'observeLoadState', state: 'load' }, actionMs), 'the load state load')
+  },
+  // Lane D6: a goto sends the Referer the test gives, which the task app's page shows as it received it.
+  referer: async ({ page, t }) => {
+    const app = await openApp(t)
+    await ok(page.execute({ kind: 'goto', url: `${app.url}/reads/referer`, referer: 'https://example.com/from' }, defaultTimeouts.navigation), 'goto with a referer')
+    assert.equal((await observe(page, 'referer')).text, 'https://example.com/from')
   },
   address: ({ page }) => ok(run(page, { kind: 'observePage' }), 'observePage'),
   title: ({ page }) => ok(run(page, { kind: 'observePage' }), 'observePage'),
@@ -258,6 +277,12 @@ const probes: Readonly<Partial<Record<NamedCapability, (context: Context) => Pro
   layout: ({ page }) => ok(run(page, { kind: 'observeLayout', locator: byTestId('button') }), 'observeLayout'),
   // Lane D1: a locator form only a driver that declares locatorForms finds, such as a filter; browser-finding holds the rest.
   locatorForms: ({ page }) => ok(run(page, { kind: 'observe', locator: { by: 'filter', hasNotText: 'Nothing', within: [byTestId('button')] } }), 'a filter'),
+  // Lane D6: a look reads facts of the element for a read of the test's, such as whether it is editable.
+  elementReads: async ({ page }) => {
+    const looked = await run(page, { kind: 'observe', locator: byTestId('field'), facts: { editable: true } })
+    assert.ok(looked.ok && looked.kind === 'observe', JSON.stringify(looked))
+    assert.equal(looked.observation.facts?.editable, 'editable', JSON.stringify(looked.observation))
+  },
   elementIdentity: async ({ page }) => {
     assert.ok('readElements' in page && typeof page.readElements === 'function', 'the page reads elements by key')
   },
