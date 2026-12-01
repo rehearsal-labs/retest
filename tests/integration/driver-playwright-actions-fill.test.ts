@@ -74,7 +74,9 @@ test('a plain fill reaches the field as one input, with no key, so no Shift for 
   </script>`)
   assertOk(await fill(page, 'name', 'Ada Lovelace'))
   assert.equal((await observe(page, 'name')).value, 'Ada Lovelace')
-  assert.equal((await observe(page, 'told')).text, 'input:insertText', `${engineUnderTest().label}: the page heard more than one input`)
+  // Firefox puts the text in as one finished composition, as Playwright's own fill does there: still one input, no key.
+  const inputType = engineUnderTest().name === 'firefox' ? 'insertCompositionText' : 'insertText'
+  assert.equal((await observe(page, 'told')).text, `input:${inputType}`, `${engineUnderTest().label}: the page heard a key, or more than one input`)
   assert.deepEqual(await heardOf(page), ['input@name'])
 })
 
