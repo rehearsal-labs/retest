@@ -26,7 +26,7 @@ import { describeLocator } from '../../protocol/locator.ts'
 import { describeOptionChoice, describeOptionChoices } from '../../protocol/option-choices.ts'
 import { secretPlaceholder } from '../../protocol/secret.ts'
 import { shorten } from '../../protocol/text.ts'
-import { check, click, fill, heardFocus, hover, tap, touchScreen } from './actions.ts'
+import { check, click, fill, heardFocus, hover, reasonForTimeout, tap, touchScreen } from './actions.ts'
 import { dragTo } from './actions-drag.ts'
 import { focusCommand } from './actions-focus.ts'
 import { setInputFiles } from './actions-files.ts'
@@ -393,12 +393,14 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
       const lost = this.#loss.reason
       if (lost !== undefined) return { ok: false, failure: connectionEnded(described, false, lost) }
       const result = await run()
-      if (!result.ok && result.failure.class === 'timeout') await call.outlast()
-      return result
+      if (result.ok || result.failure.class !== 'timeout') return result
+      await call.outlast()
+      return { ok: false, failure: await reasonForTimeout(this.#session, command, result.failure, described, timeoutMs) }
     } catch (error) {
       const failure = failureFromPlaywright(error, { command: described, timeoutMs, inputSent: call.inputSent, lost: this.#loss.reason, signal: call.signal })
-      if (failure.class === 'timeout' && call.signal?.aborted !== true) await call.outlast()
-      return { ok: false, failure }
+      if (failure.class !== 'timeout' || call.signal?.aborted === true) return { ok: false, failure }
+      await call.outlast()
+      return { ok: false, failure: await reasonForTimeout(this.#session, command, failure, described, timeoutMs) }
     }
   }
 

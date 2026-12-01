@@ -328,7 +328,9 @@ for (const name of ['retest-answer', 'retest-read']) customElements.define(name,
       const firstEndedUs = await stretch()
       await delay(100) // the second secret is typed 100 ms after the first stretch ends, inside the hold that follows it
       const secondEndedUs = await stretch()
-      assert.ok(secondEndedUs - firstEndedUs < restartHoldMs * 1000, `pair ${index + 1}: the second stretch ended ${Math.round((secondEndedUs - firstEndedUs) / 1000)} ms after the first, inside its hold`)
+      // Only a stream holds itself after a stretch; the loop of screenshots WebKit records with on macOS has no hold to
+      // be inside, and its fills there can take longer than the hold, so the pair's timing is held on the stream alone.
+      if (frameRoute(engine) === 'screencast') assert.ok(secondEndedUs - firstEndedUs < restartHoldMs * 1000, `pair ${index + 1}: the second stretch ended ${Math.round((secondEndedUs - firstEndedUs) / 1000)} ms after the first, inside its hold`)
       await Promise.all(restarts.splice(0))
       assert.ok(await keptColour(recorder.recording('web'), secondEndedUs, clock, isGreen), `pair ${index + 1}: the recording kept a frame once the field was empty again`)
     }

@@ -42,6 +42,31 @@ Installing Retest installs its one dependency, `playwright` 1.65.1, with `playwr
 Neither downloads a browser; `npx playwright@1.65.1 install --with-deps chromium` does, and `retest init` names the
 command for the browser a target runs.
 
+On a machine with no network, bring the two packages with Retest as tarballs. Pack them where there is a network,
+copy them beside Retest's own tarball, and point the project's `overrides` at them, so npm installs them beside Retest
+as it would from the registry:
+
+```sh
+npm pack playwright@1.65.1 playwright-core@1.65.1 --pack-destination ./vendor
+```
+
+```json
+{
+  "overrides": {
+    "playwright": "file:./vendor/playwright-1.65.1.tgz",
+    "playwright-core": "file:./vendor/playwright-core-1.65.1.tgz"
+  }
+}
+```
+
+```sh
+npm install --offline ./vendor/rehearsal-labs-retest-0.0.0.tgz
+```
+
+Browsers come the same way: where there is a network, run `npx playwright@1.65.1 install chromium` with
+`PLAYWRIGHT_BROWSERS_PATH` set to a folder, copy that folder to the machine, and set `PLAYWRIGHT_BROWSERS_PATH` to it
+there.
+
 ### Media recording prerequisites and installation
 
 Recording needs `retest-media` and a host-installed ffmpeg. Retest ships no ffmpeg. The source build path is exercised on macOS arm64, on Linux x64 with the GNU Rust host target, and on Windows x64 with the MSVC Rust host target. Hosted Linux x64 checks also build the npm package's source offline into a fresh target and cache, and verify its protocol and recorded checksum. No media build path is provided for macOS x64, Linux arm64 or Windows on Arm.
