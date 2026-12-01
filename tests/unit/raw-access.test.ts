@@ -5,12 +5,14 @@ import type { ChildMessage, ParentMessage } from '../../src/protocol/messages.ts
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, readdirSync, writeFileSync } from 'node:fs'
+import { hostname } from 'node:os'
 import { join } from 'node:path'
 import { describe, test as check } from 'node:test'
 import { ReceivedMessage } from '../../src/api/inbox.ts'
 import { secret } from '../../src/api/secret.ts'
 import { descriptorFolder, forgetDescriptor, sweepSocketFolders } from '../../src/driver/playwright/raw.ts'
 import { playwrightCapabilities } from '../../src/driver/playwright/capabilities.ts'
+import { folderOwner } from '../../src/driver/playwright/runtime-folders.ts'
 import { childMessageSchema, parentMessageSchema } from '../../src/protocol/messages.ts'
 import { describeRawAccess, rawAccessHas, rawAccessHowTo, rawAccessRecordSchema, rawAccessStamp, rawAccessUsed } from '../../src/protocol/raw-access.ts'
 import { parse } from '../../src/protocol/schema.ts'
@@ -285,17 +287,22 @@ describe('the folder a shared socket lay in', () => {
     const owned = (pid: number, name: string): string => {
       const folder = join(parent, `rr-${pid}-${name}`)
       mkdirSync(folder)
-      writeFileSync(join(folder, '.retest-raw-owner.json'), JSON.stringify({ version: 1, pid }))
+      writeFileSync(join(folder, '.retest-raw-owner.json'), JSON.stringify({ ...folderOwner(), pid }))
       return folder
     }
     owned(gone, 'abcdef')
     owned(process.pid, 'ghijkl')
     mkdirSync(join(parent, `rr-${gone}-noownr`))
     const other = owned(gone, 'mnopqr')
-    writeFileSync(join(other, '.retest-raw-owner.json'), JSON.stringify({ version: 1, pid: gone + 1 }))
+    writeFileSync(join(other, '.retest-raw-owner.json'), JSON.stringify({ ...folderOwner(), pid: gone + 1 }))
+    // Lane D7, review finding 9: a folder of another host, or of the record an earlier build wrote, is a doubt, and stays.
+    const elsewhere = owned(gone, 'stuvwx')
+    writeFileSync(join(elsewhere, '.retest-raw-owner.json'), JSON.stringify({ ...folderOwner(), pid: gone, host: `not-${hostname()}` }))
+    const older = owned(gone, 'yzabcd')
+    writeFileSync(join(older, '.retest-raw-owner.json'), JSON.stringify({ version: 1, pid: gone }))
     mkdirSync(join(parent, 'rr-elsewhere'))
     assert.deepEqual(sweepSocketFolders(parent), [])
-    assert.deepEqual(readdirSync(parent).sort(), [`rr-${gone}-mnopqr`, `rr-${gone}-noownr`, `rr-${process.pid}-ghijkl`, 'rr-elsewhere'].sort())
+    assert.deepEqual(readdirSync(parent).sort(), [`rr-${gone}-mnopqr`, `rr-${gone}-noownr`, `rr-${gone}-stuvwx`, `rr-${gone}-yzabcd`, `rr-${process.pid}-ghijkl`, 'rr-elsewhere'].sort())
   })
 })
 

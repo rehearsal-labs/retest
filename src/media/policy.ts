@@ -61,7 +61,7 @@ export type WebEngine = 'chromium' | 'firefox' | 'webkit'
  * `TextField` or `SecureTextField`. `unread` is a field the driver could not read, with why.
  */
 export type FieldFact =
-  | { readonly kind: 'web'; readonly engine: WebEngine; readonly element: 'input'; readonly inputType: string }
+  | { readonly kind: 'web'; readonly engine: WebEngine; readonly element: 'input'; readonly inputType: string; readonly reveals?: true }
   | { readonly kind: 'web'; readonly engine: WebEngine; readonly element: 'textarea' | 'editable' | 'other' }
   | { readonly kind: 'native'; readonly platform: 'ios' | 'macos'; readonly elementType: string }
   | { readonly kind: 'unread'; readonly reason: string }
@@ -90,6 +90,8 @@ export function fieldMasking(fact: FieldFact): FieldMasking {
     return { masks: false, shows: 'typed_characters', reason: 'The field is an iOS secure text field, which can show the character just typed, as the keyboard shows the key pressed.' }
   }
   if (fact.element !== 'input') return { masks: false, shows: 'text', reason: `The field is ${fact.element === 'editable' ? 'an editable element' : `a ${fact.element}`}, which shows its text.` }
+  // Review finding 10: Edge draws its own button in a password field that shows what was typed, its type unchanged.
+  if (fact.inputType.toLowerCase() === 'password' && fact.reveals === true) return { masks: false, shows: 'text', reason: 'The field is a password input in a browser whose own button shows its text, as Edge does.' }
   if (fact.inputType.toLowerCase() === 'password') return { masks: true, reason: `The field is a password input, which ${engineName(fact.engine)} draws as dots.` }
   return { masks: false, shows: 'text', reason: `The field is an input of type ${JSON.stringify(fact.inputType)}, which shows its text.` }
 }
