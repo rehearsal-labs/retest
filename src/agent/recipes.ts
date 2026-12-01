@@ -42,7 +42,7 @@ export type KeyedRecipeReads = { readonly look: ServedLook; readonly element: nu
  */
 export function keyedRecipeProblem({ look, element, lookRead, recipeRead, locator }: KeyedRecipeReads): Failure | undefined {
   const ref = `${look.observationId}.e${element}`
-  const key = look.keys?.[element]
+  const key = look.keys[element]
   if (key === undefined || lookRead.keys[element] !== key) {
     const message = `${ref} is stale: the element ${look.observationId} listed at place ${element} of ${describeLocator(look.locator)} is no longer there. Look again.`
     return { ...failure('usage', message), details: { refused: 'changed' } }

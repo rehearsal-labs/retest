@@ -84,7 +84,6 @@ const unanswered: Readonly<Record<string, string>> = {
   'page.reload': 'The response page.reload() returns',
   'page.goBack': 'The response page.goBack() returns',
   'page.goForward': 'The response page.goForward() returns',
-  'locator.selectOption': 'The values locator.selectOption() returns',
 }
 
 // A guard and the object it wraps, so the object itself can be handed back to Retest, whose own checks read its

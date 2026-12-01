@@ -181,7 +181,8 @@ describe('durable recipes from references', () => {
     page.show(toolbar)
     const observed = await session.observe(buttons)
     assert.ok(observed.ok)
-    page.show([...toolbar, { role: 'button', name: 'Archive', text: 'Archive' }])
+    // Another button takes the first place, so the node the look listed there is no longer at it.
+    page.show([{ role: 'button', name: 'Archive', text: 'Archive' }, ...toolbar])
     const ref = observed.look.elements[0]?.ref
     assert.ok(ref !== undefined)
     const recipe = await session.recipe(ref, { by: 'testId', value: 'save-task' })

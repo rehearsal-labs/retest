@@ -19,7 +19,7 @@ function selects(commands: readonly PageCommand[]): unknown[] {
 }
 
 describe("selectOption under Retest's Playwright compatibility", () => {
-  check('an option named by its label or by its value goes to Retest’s select, and { timeout } goes with it', async () => {
+  check('an option named by its label or by its value goes to Retest’s selectOption, and { timeout } goes with it', async () => {
     const { runPage, commands } = inProcessRun(file, saved)
     const verdict = await runPage(async ({ page }) => {
       const guarded = guard(page, 'page')
@@ -38,8 +38,7 @@ describe("selectOption under Retest's Playwright compatibility", () => {
   })
 
   check("a bare string, a list, an index and an option named two ways go to Retest's own selectOption, which answers the values it chose", async () => {
-    // Lane D3 (C-020): Retest's selectOption takes Playwright's forms on the Playwright driver; on Retest's own drivers the
-    // runner refuses it by name until they go in this release.
+    // Lane D3 (C-020): Retest's selectOption takes Playwright's forms.
     const answering = (command: PageCommand): ReturnType<typeof saved> => (command.kind === 'select' ? { ok: true, kind: 'select', changed: true, values: ['high'] } : saved(command, ''))
     const { runPage, commands } = inProcessRun(file, answering)
     const answers: unknown[] = []
