@@ -46,15 +46,8 @@ describe("a page under Retest's Playwright compatibility", () => {
   })
 
   check('says what to use instead where Retest has an answer', async () => {
+    // page.url(), page.waitForURL() and page.waitForTimeout() are Retest's own since lane D6, as Playwright has them.
     assert.equal(await failureOf((page) => Reflect.get(guard(page, 'page').getByTestId('saved-task'), 'type')), `${notYet('locator.type')} Use fill(), or pressSequentially() to type key by key.`)
-    assert.equal(
-      await failureOf((page) => Reflect.get(guard(page, 'page'), 'url')),
-      `${notYet('page.url')} Playwright reads it at once, and Retest has to ask the page. Check it with expect(page).toHaveURL().`,
-    )
-    assert.equal(
-      await failureOf((page) => Reflect.get(guard(page, 'page'), 'waitForTimeout')),
-      `${notYet('page.waitForTimeout')} Wait for what the page shows instead, with an assertion such as toBeVisible().`,
-    )
   })
 
   check("phase D's finders take Playwright's options and its rules, a locator inside an option included", async () => {
@@ -99,7 +92,8 @@ describe("a page under Retest's Playwright compatibility", () => {
 
   check("Playwright's options Retest has no answer for fail by name, and a timeout goes to Retest's own", async () => {
     const cases: [string, (page: ReturnType<typeof guard<Parameters<Parameters<ReturnType<typeof inProcessRun>['runPage']>[0]>[0]['page']>>) => unknown][] = [
-      ['page.goto(url, { waitUntil })', (page) => callLoosely(page, 'goto', ['/', { waitUntil: 'load' }])],
+      // goto() takes waitUntil and referer since lane D6 (C-065); reload() takes no referer, as in Playwright.
+      ['page.reload({ referer })', (page) => callLoosely(page, 'reload', [{ referer: 'https://example.com/' }])],
       ['locator.click({ force })', (page) => callLoosely(page.getByTestId('save'), 'click', [{ force: true }])],
       ['locator.fill(value, { noWaitAfter })', (page) => callLoosely(page.getByTestId('title'), 'fill', ['x', { noWaitAfter: true }])],
       ['locator.press(key, { noWaitAfter })', (page) => callLoosely(page.getByTestId('title'), 'press', ['Enter', { noWaitAfter: true }])],

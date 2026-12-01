@@ -45,7 +45,8 @@ test('the list holds the capabilities SURFACE.md part 5 names, each once, by gro
   assert.deepEqual(Object.keys(capabilityGroups), ['actions', 'navigation', 'finding', 'pageOpens', 'network', 'environment', 'secrets', 'capture', 'apps', 'raw'])
   assert.equal(new Set(capabilityNames).size, capabilityNames.length)
   // Lane D7 (C-061) adds three of a picture: masks painted over it, animations and the caret held still, CSS scale.
-  assert.equal(capabilityNames.length, 56)
+  // Lane D6 adds three: a load state other than load, a Referer of the test's own, and the reads of an element.
+  assert.equal(capabilityNames.length, 59)
   assert.ok(isCapability('swipe'))
   assert.ok(isCapability('extra.biometrics'))
   assert.equal(isCapability('Swipe'), false)
@@ -113,12 +114,21 @@ test('a command needs the capability of its action, frames for a locator in a fr
     [{ kind: 'observeLayout' }, ['layout']],
     [{ kind: 'observeScreenshot', name: 'home' }, []],
     [{ kind: 'observeScreenshot', name: 'save', locator: button }, ['elementPicture']],
+    [{ kind: 'goto', url: '/', waitUntil: 'load' }, ['navigate']],
+    [{ kind: 'goto', url: '/', waitUntil: 'networkidle', referer: 'https://example.com/' }, ['navigate', 'loadStates', 'referer']],
+    [{ kind: 'reload', waitUntil: 'commit' }, ['navigate', 'loadStates']],
+    [{ kind: 'clear', locator: button }, ['fill']],
+    [{ kind: 'focus', locator: framed }, ['focus', 'frames']],
+    [{ kind: 'blur', locator: button }, ['focus']],
+    [{ kind: 'scrollIntoView', locator: button }, ['scroll']],
+    [{ kind: 'observeLoadState', state: 'domcontentloaded' }, ['loadStates']],
+    [{ kind: 'observe', locator: button, facts: { textContent: true } }, ['elementReads']],
   ]
   for (const [command, needed] of cases) assert.deepEqual(commandCapabilities(command), needed, command.kind)
 })
 
 test('every declaration names only capabilities of the list, and none no command of Retest reaches today', () => {
-  const unreachable: readonly Capability[] = ['longPress', 'focus', 'clock', 'pdf', 'fullPagePicture', 'pageTree', 'reset']
+  const unreachable: readonly Capability[] = ['longPress', 'clock', 'pdf', 'fullPagePicture', 'pageTree', 'reset']
   for (const [name, declaration] of Object.entries(declarations)) {
     for (const capability of declaration.capabilities) assert.ok(isCapability(capability), `${name} declares ${capability}`)
     for (const capability of unreachable) assert.equal(declaration.capabilities.has(capability), false, `${name} declares ${capability}`)
@@ -129,7 +139,7 @@ test('the Playwright driver declares what each engine does: no phone layout on F
   for (const engine of ['chromium', 'firefox', 'webkit'] as const) {
     const declared = playwrightCapabilities(engine, 'linux')
     assert.equal(declared.who, `The Playwright driver on ${{ chromium: 'Chromium', firefox: 'Firefox', webkit: 'WebKit' }[engine]}`)
-    for (const capability of ['click', 'dragTo', 'dialogs', 'frames', 'routes', 'proxy', 'touch', 'keyGuard', 'popupBlocker', 'secretFill'] as const) assert.ok(declared.capabilities.has(capability), `${engine} ${capability}`)
+    for (const capability of ['click', 'dragTo', 'dialogs', 'frames', 'routes', 'proxy', 'touch', 'keyGuard', 'popupBlocker', 'secretFill', 'focus', 'loadStates', 'referer', 'elementReads'] as const) assert.ok(declared.capabilities.has(capability), `${engine} ${capability}`)
     for (const capability of ['swipe', 'longPress', 'pdf', 'keyboard', 'alerts'] as const) assert.equal(declared.capabilities.has(capability), false, `${engine} ${capability}`)
   }
   assert.equal(playwrightOnFirefox.capabilities.has('mobileLayout'), false)
