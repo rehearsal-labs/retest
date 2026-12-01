@@ -6,16 +6,10 @@ import type { LocatorRecipe } from '../../src/protocol/locator.ts'
 import type { EngineDifference } from './driver-playwright-finders-roles.ts'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import { mkdtemp, rm } from 'node:fs/promises'
 import { createServer } from 'node:http'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { test } from 'node:test'
-import { launchBrowser } from '../../src/browser/launch.ts'
-import { launchWebKit } from '../../src/browser/webkit/browser.ts'
 import { ariaRoles } from '../../src/protocol/aria-role.ts'
-import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
-import { browserPath, closeMs, servePages, setupMs } from './browser-harness.ts'
+import { closeMs, servePages, setupMs } from './browser-harness.ts'
 import { playwrightContracts, playwrightRoleTable } from './driver-playwright-finders-roles.ts'
 
 // Role membership on Chrome and WebKit, read side by side: each element kind the WebKit review and its fix read, on a
@@ -254,12 +248,6 @@ const allCases: readonly Case[] = [...cases, { html: namesPage, named: namesLook
 /** What one lookup answered: a count, or the class and named role of a failure. */
 type Answer = { readonly count: number } | { readonly failure: string; readonly role: unknown; readonly message: string }
 
-function answerOf(result: CommandResult): Answer {
-  if (result.ok && result.kind === 'observe') return { count: result.observation.count }
-  if (result.ok) return { failure: `unexpected ${result.kind}`, role: undefined, message: '' }
-  return { failure: result.failure.class, role: result.failure.details?.['role'], message: result.failure.message }
-}
-
 /** Every lookup a case makes: each ARIA role with no name, then its named and label lookups. */
 function lookupsOf(entry: Case): LocatorRecipe[] {
   return [
@@ -290,13 +278,6 @@ async function serveCases(t: TestContext): Promise<string> {
   const address = server.address()
   assert.ok(address !== null && typeof address === 'object')
   return `http://127.0.0.1:${address.port}/`
-}
-
-async function opened(t: TestContext, browser: OwnedBrowser): Promise<OwnedPage> {
-  t.after(() => browser.close(closeMs))
-  const page = await browser.newPage({}, setupMs)
-  t.after(() => page.dispose(closeMs))
-  return page
 }
 
 // The fixed contracts' page: a chosen element and a decoy for each kind, and the lookups each driver answers on it.

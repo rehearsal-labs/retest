@@ -1,16 +1,11 @@
 import type { TestContext } from 'node:test'
 import type { OwnedBrowser, OwnedPage, PageNavigation, WebSession } from '../../src/browser/contract.ts'
-import type { Transport, TransportHandlers } from '../../src/browser/cdp/transport.ts'
 import type { OpenedPopup } from '../../src/browser/popups.ts'
 import type { TaskApp } from '../../fixtures/task-app/server.ts'
 import assert from 'node:assert/strict'
-import { join } from 'node:path'
 import { test } from 'node:test'
-import { isRecord } from '../../src/browser/cdp/message.ts'
-import { PipeTransport } from '../../src/browser/cdp/transport.ts'
-import { launchBrowser } from '../../src/browser/launch.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
-import { assertOk, browserPath, check, click, closeMs, failureOf, fill, goto, groupExists, observe, observeUntil, openApp, openPage, scratchFolder, setupMs, sharedBrowser, within } from './browser-harness.ts'
+import { assertOk, check, click, failureOf, fill, goto, observe, observeUntil, openApp, openPage, setupMs, sharedBrowser, within } from './browser-harness.ts'
 
 // The pages a page opens, on Chrome, against the driver: a page armed for a popup hands over the next page it opens,
 // held before its first document, so the popup's first page has Retest's input guard as much as any other. The popup
@@ -151,14 +146,3 @@ test('a popup is a web session of its own: it can be named and pictured, apart f
   // The opener's context stays: the opener still answers.
   assert.equal((await observe(page, 'status')).text, 'Ready')
 })
-
-type TargetInfo = { type: string; url: string; openerId?: string }
-
-async function waitFor(condition: () => Promise<boolean>, what: string, timeoutMs: number = defaultTimeouts.assertion): Promise<void> {
-  const end = performance.now() + timeoutMs
-  while (!(await condition())) {
-    if (performance.now() > end) assert.fail(`timed out waiting for ${what}`)
-    await new Promise((resolve) => setTimeout(resolve, 25))
-  }
-}
-

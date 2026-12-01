@@ -1,6 +1,5 @@
 import type { ChildProcess } from 'node:child_process'
 import type { TestContext } from 'node:test'
-import type { Pages } from './browser-harness.ts'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
