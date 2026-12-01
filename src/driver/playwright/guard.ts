@@ -22,7 +22,6 @@ import { frameScope } from './finders.ts'
 import { frameNavigationsOf } from './finders-look.ts'
 import { guardFinderSource, guardInitSource, guardStraysPassSource } from './guard-source.ts'
 import { callLog } from './input-state.ts'
-import { traceFrame } from './frame-trace.ts'
 import { loadPlaywright } from './library.ts'
 import { buildSteps } from './locators.ts'
 
@@ -501,7 +500,6 @@ class GuardedRun {
       // Playwright can tell of the request after its call returned, and the guard's word of a page that has already
       // moved on (`replaced`) holds no address to credit it by (browser-navigation and conformance F9.3 on macOS).
       const seen = await this.#session.navigation.delivering(this.#call.commandToken, () => this.#verdict(armed.documentId))
-      if ((arming.recipe?.frame ?? []).length > 0) traceFrame(`verdict ${seen.status} navigated=${seen.status === 'seen' ? String(seen.navigated) : '-'} document=${armed.facts.href}`)
       const outside = around === undefined ? undefined : await ask(this.#session.page, { op: 'verdict', documentId: around.documentId, arming: around.arming }, this.#graceMs())
       const strays = needsStrays(seen, arming.action) ? await this.#straysElsewhere() : undefined
       const judged = takenAroundFrame(judge(seen, arming, strays), seen, outside, arming.action)

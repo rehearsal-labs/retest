@@ -24,7 +24,6 @@ import { visiblePart } from './finders-engine.ts'
 import { selectorPattern } from './selector-patterns.ts'
 import { movedRefusal, pinnedKey } from './finders-identity.ts'
 import { enterFrames, firstEmptyStep, frameNavigationsOf, lookOnce, pageOfAnswer, unreadableSelector } from './finders-look.ts'
-import { traceFrame } from './frame-trace.ts'
 import { withBox } from './finders-reads.ts'
 import { inViewRatio } from './finders-viewport.ts'
 import { testIdSelector } from './test-id-selector.ts'
@@ -346,7 +345,6 @@ async function lookAt(session: PageSession, reads: readonly Read[], keyed: boole
     }
     // A frame on the path that is on its way to another document holds the look as the main frame does.
     const leaving = value.documents === undefined ? undefined : frameNavigationsOf(session).openingIn(value.documents)
-    if (value.documents !== undefined) traceFrame(`look documents=${value.documents.join(' ')} leaving=${String(leaving)}`)
     if (leaving !== undefined) {
       if (call.deadline.reached) return { ok: false, failure: unreadWhileOpening(described, leaving, call) }
       await call.pause(retryPauseMs)
