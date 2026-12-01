@@ -273,6 +273,37 @@ test('on a driver that pins, fields put in another order while an action waits f
   }
 })
 
+// C-024 and C-025 in sessions: a session clicks twice fast and at a point of an element, through the driver's own guard,
+// as a test does; a driver that declares neither refuses each by name, and sends nothing.
+const pointer = `<!doctype html><title>Pointer</title>
+<button type="button" data-testid="twice" ondblclick="document.querySelector('[data-testid=said]').textContent = 'double-clicked'">Twice</button>
+<div data-testid="pad" style="width: 200px; height: 100px; background: #ddd" onclick="document.querySelector('[data-testid=said]').textContent = 'at ' + event.offsetX + ',' + event.offsetY"></div>
+<p data-testid="said">nothing yet</p>`
+
+test('C-024 and C-025: a session clicks twice fast and at a point, or is refused by name where its driver has neither', async (t) => {
+  const site = await servePages(t, { '/pointer': pointer })
+  const { host } = await agentHost(t)
+  const session = await openOn(host, { app: 'web', purpose: 'discovery', baseUrl: site.url })
+  assertActed(await session.act({ kind: 'goto', url: '/pointer' }), 'opened the page')
+  const twice = await session.act({ kind: 'click', locator: { by: 'testId', value: 'twice' }, clickCount: 2, method: 'dblclick' })
+  if (drivenByPlaywright()) {
+    assertActed(twice, 'double-clicked')
+    await waitForText(session, { by: 'testId', value: 'said' }, 'double-clicked')
+  }
+  const point = await session.act({ kind: 'click', locator: { by: 'testId', value: 'pad' }, position: { x: 30, y: 20 } })
+  if (drivenByPlaywright()) {
+    assertActed(point, 'clicked at a point')
+    await waitForText(session, { by: 'testId', value: 'said' }, 'at 30,20')
+    return
+  }
+  // Retest's own Chromium driver declares neither, so each is refused by name and nothing reaches the page.
+  for (const [answer, capability] of [[twice, 'doubleClick'], [point, 'clickAt']] as const) {
+    assert.ok(!answer.result.ok)
+    assert.deepEqual([answer.result.failure.class, answer.result.failure.details?.['capability'], answer.input], ['unsupported', capability, 'not_sent'], answer.result.failure.message)
+  }
+  await waitForText(session, { by: 'testId', value: 'said' }, 'nothing yet')
+})
+
 test('a stale reference is refused and sends nothing: another document, a changed list, an expired look', async (t) => {
   const site = await servePages(t, { '/': toolbar, '/other': other })
   const { host } = await agentHost(t)

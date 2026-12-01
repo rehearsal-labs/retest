@@ -245,6 +245,22 @@ describe('saved sign-in state', () => {
   })
 })
 
+describe('a click twice fast and at a point (C-024, C-025)', () => {
+  test('a driver that declares neither refuses each by name, and nothing reaches the page', async (t) => {
+    const { session, page } = await openSession(t)
+    page.show([{ testId: 'save-task', text: 'Save' }])
+    for (const [command, capability] of [
+      [{ kind: 'click', locator: { by: 'testId', value: 'save-task' }, clickCount: 2, method: 'dblclick' }, 'doubleClick'],
+      [{ kind: 'click', locator: { by: 'testId', value: 'save-task' }, position: { x: 4, y: 2 } }, 'clickAt'],
+    ] as const) {
+      const answer = await session.act(command)
+      assert.ok(!answer.result.ok)
+      assert.deepEqual([answer.result.failure.class, answer.result.failure.details?.['capability'], answer.input], ['unsupported', capability, 'not_sent'], answer.result.failure.message)
+    }
+    assert.deepEqual(page.commands, [])
+  })
+})
+
 describe('secrets', () => {
   const secrets = { values: { password: { value: 'correct horse battery staple' } } }
 

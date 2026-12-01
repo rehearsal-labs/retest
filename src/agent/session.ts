@@ -9,6 +9,7 @@ import type { RecordIdentity } from '../protocol/identity.ts'
 import type { LocatorRecipe } from '../protocol/locator.ts'
 import type { OptionChoiceRecord } from '../protocol/option-choices.ts'
 import type { PageFacts } from '../protocol/page-facts.ts'
+import type { ElementPoint } from '../protocol/pointer.ts'
 import type { SecretRef } from '../protocol/secret.ts'
 import type { StorageState } from '../protocol/storage-state.ts'
 import type { Requirement } from '../runner/fingerprint.ts'
@@ -20,7 +21,7 @@ import type { CheckIdentity, CheckOutcome } from './checks.ts'
 import type { ElementIdentity, KeyedRead } from './identity.ts'
 import type { ElementRef, ServedLook } from './looks.ts'
 import { withPickerAdvice } from '../browser/file-chooser.ts'
-import { locatorFormUndeclared } from '../driver/capabilities.ts'
+import { commandCapabilities, locatorFormUndeclared, undeclared } from '../driver/capabilities.ts'
 import { Deadline, smallestBudget } from '../protocol/deadline.ts'
 import { commandLocators, describeCommand, pageCommandSchema } from '../protocol/commands.ts'
 import { unwaitedDialogMessage, withDialogWords } from '../protocol/dialogs.ts'
@@ -61,7 +62,8 @@ export type Placing = Locating | { readonly locator?: undefined; readonly ref?: 
 export type AgentCommand =
   | { readonly kind: 'goto'; readonly url: string }
   | { readonly kind: 'reload' | 'goBack' | 'goForward' }
-  | ({ readonly kind: 'click' | 'hover' | 'check' | 'uncheck' } & Locating)
+  | ({ readonly kind: 'click'; readonly method?: 'dblclick'; readonly clickCount?: number; readonly position?: ElementPoint } & Locating)
+  | ({ readonly kind: 'hover' | 'check' | 'uncheck' } & Locating)
   | ({ readonly kind: 'fill'; readonly value: string | SecretRef } & Locating)
   | ({ readonly kind: 'select'; readonly choices: readonly OptionChoiceRecord[]; readonly multiple?: true } & Locating)
   | ({ readonly kind: 'press'; readonly key: string } & Placing)
@@ -407,7 +409,9 @@ export class AgentSession {
         pin = target.key
       }
       const locators = commandLocators(pageCommand)
-      const problem = commandProblem(pageCommand) ?? this.#secretLocatorProblem(locators) ?? this.#newerFinderProblem(locators)
+      // A click twice fast or at a point (C-024, C-025) needs its driver's capability, refused by name without it, as a
+      // test's is: never a single click at the centre in its place.
+      const problem = commandProblem(pageCommand) ?? this.#secretLocatorProblem(locators) ?? this.#newerFinderProblem(locators) ?? undeclared(this.#page.capabilities, commandCapabilities(pageCommand))
       if (problem !== undefined) return notSent(problem)
       const located = 'locator' in pageCommand && pageCommand.locator !== undefined ? { locator: pageCommand.locator } : {}
       const browserCommand = await this.#browserCommand(pageCommand, deadline, signal)
