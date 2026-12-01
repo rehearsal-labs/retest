@@ -218,7 +218,11 @@ for (const name of ['retest-answer', 'retest-read']) customElements.define(name,
     const { recorder, media, page, clock, runFolder } = await recordingOn(t, engine, site.url, undefined)
     const openedUs = clock()
     await goto(page, '/')
-    assert.ok(await keptColour(recorder.recording('web'), openedUs, clock, isGreen), 'the recording kept a frame of the page after it changed')
+    const keptGreen = await keptColour(recorder.recording('web'), openedUs, clock, isGreen)
+    // What the store held, for a failure on a loaded machine where the first frames came late (macOS, 1 December).
+    const kept = await keptTimeline(recorder.recording('web'), 0, clock())
+    if (!keptGreen) t.diagnostic(`${engine}: no green frame kept; the page was opened at ${openedUs} us; kept: ${JSON.stringify(kept)}`)
+    assert.ok(keptGreen, 'the recording kept a frame of the page after it changed')
     const [recording] = await recorder.finish()
     assert.ok(recording !== undefined)
     assert.equal(recording.status, 'complete', JSON.stringify(recording.gaps))
@@ -233,6 +237,7 @@ for (const name of ['retest-answer', 'retest-read']) customElements.define(name,
     if (pixels === undefined) t.diagnostic('no ffmpeg of the machine to decode the video with; its frames were checked through the kept frames')
     else {
       assert.equal(pixels.length, recording.video?.outputFrames, 'the video holds one frame per tick Retest placed')
+      if (!(pixels.some(isBlue) && pixels.some(isGreen))) t.diagnostic(`${engine}: the video's frames ${JSON.stringify(pixels)}; the page was opened at ${openedUs} us; kept before the finish: ${JSON.stringify(kept)}`)
       assert.ok(pixels.some(isBlue) && pixels.some(isGreen))
     }
     assert.equal(await media.close(), undefined)
@@ -255,7 +260,9 @@ for (const name of ['retest-answer', 'retest-read']) customElements.define(name,
     assert.ok(judge !== undefined)
     const openedUs = clock()
     await goto(page, '/')
-    assert.ok(await keptColour(recorder.recording('web'), openedUs, clock, isBlue), 'the recording kept a frame of the page before the secret')
+    const keptBlue = await keptColour(recorder.recording('web'), openedUs, clock, isBlue)
+    if (!keptBlue) t.diagnostic(`${engine}: no blue frame kept; the page was opened at ${openedUs} us; kept: ${JSON.stringify(await keptTimeline(recorder.recording('web'), 0, clock()))}`)
+    assert.ok(keptBlue, 'the recording kept a frame of the page before the secret')
     const fact = { kind: 'unread' as const, reason: 'The test reads no field fact.' }
     const trial = async (label: string): Promise<void> => {
       const entry = judge.beginSecretEntry({ identity, secret: 'synthetic', field: 'entry', fact })
@@ -514,6 +521,15 @@ test('chromium: a run interrupted mid-recording finishes the video it has, says 
 
 const waitingTest = `import { test } from '@rehearsal-labs/retest'; test('waits', async ({ page }) => { await page.goto('/'); await new Promise((resolve) => setTimeout(resolve, 10000)) })` // a test that waits, to be killed
 
+// Every process whose parent is `parent`, by pid and program, from ps on macOS and Linux; for a failure's diagnostic.
+function childrenOf(parent: number): string[] {
+  if (launchesHeldByJob) return []
+  return execFileSync('/bin/ps', ['-axo', 'pid=,ppid=,comm='], { encoding: 'utf8', timeout: 5000 }).split('\n').flatMap((row) => {
+    const match = /^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(row)
+    return match?.[1] !== undefined && Number(match[2]) === parent ? [`${match[1]} ${match[3]?.trim() ?? ''}`] : []
+  })
+}
+
 // The encoders of the process that records, Playwright's ffmpeg by its program's name: from ps on macOS and Linux, and
 // on Windows from the job recordingRun holds the run in.
 function encodersOf(parent: number): number[] {
@@ -536,10 +552,12 @@ test('chromium: a run killed outright mid-recording leaves no encoder, and the n
   const browser = await started.retest.waitForEvent('browser.started')
   await started.retest.waitForEvent('recording.started')
   await started.retest.waitForEvent('action.completed', (event) => event.command === 'goto')
+  const gone = performance.now()
   // Killed once the recording has written its partial video: a fixed second was too short on a loaded machine, where the
   // first frames came later and the run was killed before the encoder had a file (lane B9).
   await waitFor('the recording wrote its partial video', () => recordingFiles(started.output).some((path) => path.endsWith('.webm.partial')), 15_000)
   const encoders = encodersOf(media.media.pid)
+  if (encoders.length !== 1) t.diagnostic(`the partial video came ${Math.round(performance.now() - gone)} ms after the goto; the processes whose parent is ${media.media.pid}: ${JSON.stringify(childrenOf(media.media.pid))}`)
   assert.equal(encoders.length, 1, 'the recording has one encoder, a child of the process that records')
   started.retest.killOutright()
   const killed = await readFinishedRun(started)
