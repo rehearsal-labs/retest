@@ -31,7 +31,6 @@ import {
   uncheck,
 } from './browser-harness.ts'
 import { engineExpectations } from './engine-expectations.ts'
-import { crashBrowser } from './engines.ts'
 import { observationOf } from '../support/observation.ts'
 
 const browser = sharedBrowser()
@@ -334,14 +333,13 @@ const STEAL_FOCUS = `<input data-testid="field" value="Old"><input data-testid="
 
 test('fill stops the typing when the focus moves after Retest focused the field, and names where it went', async (t) => {
   const { page } = await customPage(t, STEAL_FOCUS)
-  // Each value is a subtest, and the first event the guard stopped is checked after what the page received, so an
-  // engine that stops typing at another event still runs every other check of both values.
-  for (const [value, event] of [['Release checklist', 'beforeinput'], ['', 'keydown']] as const) {
-    await t.test(value === '' ? 'the empty value' : value, async (each) => {
+  // Each value is a subtest, so a value that fails still lets the other run every check.
+  for (const value of ['Release checklist', '']) {
+    await t.test(value === '' ? 'the empty value' : value, async () => {
       const failure = failureOf(await fill(page, 'field', value))
       assert.equal(failure.class, 'not_actionable')
-      // On the Playwright driver the field is found without the focus just before the text would go, so nothing is
-      // typed and no event is stopped: the failure names where the focus went.
+      // The field is found without the focus just before the text would go, so nothing is typed and no event is
+      // stopped: the failure names where the focus went.
       assert.equal(failure.message, ruleMessage('R7', 'refused', { happened: `Could not fill getByTestId('field'): the keyboard focus moved to another element, <input data-testid="other">, before Retest typed. Retest typed nothing.`, todo: 'Check what moves the keyboard focus away from the element.' }))
       assert.deepEqual(failure.details, { check: 'focused', focus: '<input data-testid="other">', rule: 'R7' })
       assert.equal((await observe(page, 'values')).text, 'Old|Other')

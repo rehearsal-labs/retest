@@ -238,30 +238,13 @@ test('on a driver that pins, fields put in another order while an action waits f
   assert.ok(look.ok)
   const second = look.look.elements[1]
   assert.ok(second !== undefined)
-  const waited = Promise.withResolvers<void>()
-  let observedWaiting = false
-  const enter = IsolatedWorld.prototype.enter
-  const observing = t.mock.method(IsolatedWorld.prototype, 'enter', async function (this: IsolatedWorld, ...args: Parameters<IsolatedWorld['enter']>) {
-    const reading = await enter.call(this, ...args)
-    if (args[0] === prepareFunction && isRecord(reading.value) && reading.value['status'] === 'blocked' && reading.value['check'] === 'editable') {
-      observedWaiting = true
-      waited.resolve()
-    }
-    return reading
-  })
-  let typed: Awaited<ReturnType<AgentSession['act']>>
   const typing = session.act({ kind: 'fill', ref: second.ref, value: 'meant for f-2' }, { timeoutMs: defaultTimeouts.action })
-  try {
-    // Playwright's own wait for the read-only field is heard by no page script: a fill still unanswered a second
-    // after it began, its field read-only all that while, is one that waits for that field.
-    const settled = await Promise.race([typing.then(() => true), sleep(1000).then(() => false)]) // long enough for the hand-over's one look
-    assert.equal(settled, false, 'the fill ended before it waited for its read-only field')
-
-    pages['/sort-permitted'] = 'sort'
-    typed = await typing
-  } finally {
-    observing.mock.restore()
-  }
+  // Playwright's own wait for the read-only field is heard by no page script: a fill still unanswered a second after it
+  // began, its field read-only all that while, is one that waits for that field.
+  const settled = await Promise.race([typing.then(() => true), sleep(1000).then(() => false)]) // long enough for the hand-over's one look
+  assert.equal(settled, false, 'the fill ended before it waited for its read-only field')
+  pages['/sort-permitted'] = 'sort'
+  const typed = await typing
   t.diagnostic(`the pinned fill answered: ${JSON.stringify(typed)}`)
   // What the pin holds first: nothing reached any field, the pinned one or the one now in its place.
   assert.ok(!typed.result.ok)

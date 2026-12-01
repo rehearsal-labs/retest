@@ -11,11 +11,9 @@ import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { labelledRoles } from '../../src/browser/accessibility.ts'
 import { launchBrowser } from '../../src/browser/launch.ts'
 import { launchWebKit } from '../../src/browser/webkit/browser.ts'
 import { ariaRoles } from '../../src/protocol/aria-role.ts'
-import { describeLocator } from '../../src/protocol/locator.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { browserPath, closeMs, servePages, setupMs } from './browser-harness.ts'
 import { playwrightContracts, playwrightRoleTable } from './driver-playwright-finders-roles.ts'
@@ -294,38 +292,11 @@ async function serveCases(t: TestContext): Promise<string> {
   return `http://127.0.0.1:${address.port}/`
 }
 
-/** Opens each case on the browser and answers every lookup of it, the lookups of one case all at once. */
-async function answersOn(page: OwnedPage, url: string): Promise<Answer[][]> {
-  const table: Answer[][] = []
-  for (const [index, entry] of allCases.entries()) {
-    const opened = await page.execute({ kind: 'goto', url: `${url}?case=${index}` }, defaultTimeouts.navigation)
-    assert.ok(opened.ok, `case ${index}: ${JSON.stringify(opened)}`)
-    table.push(await Promise.all(lookupsOf(entry).map(async (locator) => answerOf(await page.execute({ kind: 'observe', locator }, 10_000)))))
-  }
-  return table
-}
-
 async function opened(t: TestContext, browser: OwnedBrowser): Promise<OwnedPage> {
   t.after(() => browser.close(closeMs))
   const page = await browser.newPage({}, setupMs)
   t.after(() => page.dispose(closeMs))
   return page
-}
-
-// Chrome and WebKit for one case, each closed after it, with their logs in a folder removed only once both have
-// closed. After hooks run in the order they were added, and one that throws skips those after it. A folder removed by
-// a hook added before the browsers' closes was removed while a browser still wrote into it, and failed with ENOTEMPTY
-// on GitHub's macOS runner (run 40121939837); the closes it skipped left both browsers running, so the file never
-// ended and its shard ran out of time.
-async function chromeAndWebKit(t: TestContext, logPrefix = ''): Promise<{ chrome: OwnedPage; webkit: OwnedPage }> {
-  const folder = await mkdtemp(join(tmpdir(), 'retest-browser-test-'))
-  try {
-    const chrome = await opened(t, await launchBrowser({ executablePath: browserPath(), logFile: join(folder, `${logPrefix}chrome.log`), headless: true }))
-    const webkit = await opened(t, await launchWebKit({ buildPath: webKitPath(), buildSource: 'RETEST_TEST_WEBKIT', logFile: join(folder, `${logPrefix}webkit.log`), headless: true }, setupMs))
-    return { chrome, webkit }
-  } finally {
-    t.after(() => rm(folder, { recursive: true, force: true }))
-  }
 }
 
 // The fixed contracts' page: a chosen element and a decoy for each kind, and the lookups each driver answers on it.

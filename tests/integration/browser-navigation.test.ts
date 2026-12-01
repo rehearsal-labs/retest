@@ -26,7 +26,6 @@ import {
   timed,
 } from './browser-harness.ts'
 import { engineExpectations } from './engine-expectations.ts'
-import { engineUnderTest } from './engines.ts'
 
 const browser = sharedBrowser()
 

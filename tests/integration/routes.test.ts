@@ -32,16 +32,6 @@ const longPattern = `**/${'a'.repeat(185)}${password}/never`
 // A whole page a route serves in place of the server: a field whose text the page repeats below it.
 const formPage = '<!doctype html><title>Mocked form</title><input data-testid="secret-field" type="text"><p data-testid="echo"></p><script>document.querySelector("input").addEventListener("input", (event) => { document.querySelector("[data-testid=echo]").textContent = "typed " + event.target.value })</script>'
 
-const popupSharesRoutes = `test(${JSON.stringify(names.popup)}, async ({ page }) => {
-  await page.route('**/api/tasks', { contentType: 'application/json', body: JSON.stringify([{ title: 'Shared' }]) })
-  await page.goto('/routes')
-  const popup = await page.popup(() => page.getByTestId('open-popup').click())
-  await expect(popup.getByTestId('tasks')).toHaveText('Shared')
-  await popup.route('**/api/tasks', { contentType: 'application/json', body: JSON.stringify([{ title: 'From the popup' }]) })
-  await page.reload()
-  await expect(page.getByTestId('tasks')).toHaveText('From the popup')
-})`
-
 const popupOwnRoutes = `test(${JSON.stringify(names.popup)}, async ({ page }) => {
   await page.route('**/api/tasks', { contentType: 'application/json', body: JSON.stringify([{ title: 'Opener' }]) })
   await page.goto('/routes')

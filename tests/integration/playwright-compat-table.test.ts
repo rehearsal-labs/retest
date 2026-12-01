@@ -41,11 +41,6 @@ test('every case the Playwright table declares supported runs under Retest as un
     if (support.supported) assert.ok(verdict.equivalent, `${id} is declared supported, and the two runs differ. ${why}`)
     else assert.ok(!verdict.equivalent, `${id} is declared a gap, and the two runs now agree: update its declaration and the table.`)
   }
-  // The doc shows the Playwright driver's run, which 0.6.0 ships; a run on Retest's own drivers is held to its claims alone.
-  if (comparison.retest.driver !== 'playwright') {
-    t.diagnostic("Retest's own drivers ran: the cases held to their claims there, and the doc, which shows the Playwright driver's run, was not compared")
-    return
-  }
   const written = readFileSync(new URL('../../docs/compatibility/playwright.md', import.meta.url), 'utf8')
-  assert.equal(caseRows(written), caseRows(renderTable(comparison)), 'docs/compatibility/playwright.md no longer says what the runs show: write it again with RETEST_DRIVER=playwright scripts/compare-playwright.ts --write')
+  assert.equal(caseRows(written), caseRows(renderTable(comparison)), 'docs/compatibility/playwright.md no longer says what the runs show: write it again with scripts/compare-playwright.ts --write')
 })

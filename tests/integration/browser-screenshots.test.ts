@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { readPng } from '../../src/shared/png.ts'
-import { assertOk, byTestId, goto, openApp, openPage, scroll, sharedBrowser } from './browser-harness.ts'
+import { assertOk, byTestId, goto, openApp, openPage, sharedBrowser } from './browser-harness.ts'
 
 // The pictures a screenshot comparison takes on a Chromium page, against the driver: the viewport, one element clipped
 // to its box at the page's own scale, an element scrolled into view, whose clip is measured from the document, and
@@ -34,15 +34,6 @@ async function stablePage(t: TestContext, deviceScaleFactor = 1): Promise<OwnedP
 async function take(page: OwnedPage, request: PictureRequest): Promise<TakenPicture> {
   assert.ok(page.takePicture !== undefined)
   return page.takePicture(request, 5000)
-}
-
-async function takeOnceShown(page: OwnedPage, locator: LocatorRecipe): Promise<TakenPicture> {
-  const end = performance.now() + 3000
-  for (;;) {
-    const taken = await take(page, { locator })
-    if (!(taken.ok && 'target' in taken && taken.target.refused === 'outside') || performance.now() > end) return taken
-    await delay(50)
-  }
 }
 
 function pictureOf(taken: TakenPicture): { image: RgbaImage; taken: Extract<TakenPicture, { png: Uint8Array }> } {

@@ -470,39 +470,11 @@ async function serveCases(t: TestContext): Promise<string> {
   return `http://127.0.0.1:${address.port}/`
 }
 
-/** Opens each case on the browser and answers every lookup of it, the lookups of one case all at once. */
-async function answersOn(page: OwnedPage, url: string, cases: readonly number[]): Promise<Map<number, Answer[]>> {
-  const table = new Map<number, Answer[]>()
-  for (const index of cases) {
-    const entry = allCases[index]
-    assert.ok(entry !== undefined)
-    const opened = await page.execute({ kind: 'goto', url: `${url}?case=${index}` }, defaultTimeouts.navigation)
-    assert.ok(opened.ok, `case ${index}: ${JSON.stringify(opened)}`)
-    table.set(index, await Promise.all(lookupsOf(entry).map(async (locator) => answerOf(await page.execute({ kind: 'observe', locator }, 10_000)))))
-  }
-  return table
-}
-
 async function opened(t: TestContext, browser: OwnedBrowser): Promise<OwnedPage> {
   t.after(() => browser.close(closeMs))
   const page = await browser.newPage({}, setupMs)
   t.after(() => page.dispose(closeMs))
   return page
-}
-
-async function openBoth(t: TestContext): Promise<{ chrome: OwnedPage; firefox: OwnedPage; url: string }> {
-  const folder = await scratchFolder(t)
-  const url = await serveCases(t)
-  const chrome = await opened(t, await launchBrowser({ executablePath: browserPath(), logFile: join(folder, 'chrome.log'), headless: true }))
-  const firefox = await opened(t, await launchFirefox({ executablePath: firefoxPath(), route: testFirefoxRoute(), logFile: join(folder, 'firefox.log'), headless: true }, setupMs))
-  return { chrome, firefox, url }
-}
-
-/** Whether `answer` refuses `locator` by name: class `unsupported`, a role the lookup asked for, and the lookup named. */
-function refusedByName(answer: Answer, locator: LocatorRecipe): boolean {
-  if (!('failure' in answer) || answer.failure !== 'unsupported') return false
-  const askedRoles: readonly string[] = locator.by === 'role' ? [locator.role] : locator.by === 'label' ? labelledRoles : []
-  return askedRoles.some((role) => role === answer.role) && answer.message.startsWith(`Could not look up ${describeLocator(locator)}: `)
 }
 
 // The fixed contracts' page: a chosen element and a decoy for each kind, and the lookups each driver answers on it.
@@ -530,8 +502,6 @@ const contractRefusals: readonly LocatorRecipe[] = [
   { by: 'role', role: 'cell', name: 'Chosen cell' },
   { by: 'role', role: 'option', name: 'Custom choice' },
 ]
-
-const unsupported = firefoxPlatformProblem()
 
 const nativeSelect = '<select aria-label="Native choice"><option>Native one</option><option>Native two</option></select>'
 

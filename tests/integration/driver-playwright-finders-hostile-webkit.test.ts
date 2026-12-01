@@ -1,4 +1,3 @@
-import { test } from 'node:test'
 
 // The phase review's findings 1 and 11 on WebKit with the Playwright driver: a selector string reaches Playwright only as
 // one CSS or XPath part, and a page that makes every getter lie changes no field of a look.

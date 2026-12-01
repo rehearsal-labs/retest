@@ -191,15 +191,10 @@ test('a page with every kind of record leaves one artifact whose records say wha
   assert.equal(pending.reason, 'attempt_ended')
   assert.ok(['responded', 'receiving'].includes(pending.lastState), pending.lastState)
 
-  // The worker's own script and the other site's document are handed outside the scope, not left pending. On
-  // Playwright both are in scope, and each ends as the browser saw it end.
-  for (const [path, lastState] of [['/diagnostics/worker.js', 'requested'], ['/diagnostics/remote-frame', 'responded']] as const) {
+  // The worker's own script and the other site's document are in scope, and each ends as the browser saw it end.
+  for (const path of ['/diagnostics/worker.js', '/diagnostics/remote-frame']) {
     const handed = requestTo(lines, path)
     assert.equal(lifecycle(lines, handed.requestId).at(-1), 'network.finished', path)
-    continue
-
-    const mark = records(lines).find((line) => line.type === 'network.pending' && line.requestId === handed.requestId)
-    assert.deepEqual(mark?.type === 'network.pending' ? [mark.reason, mark.lastState] : [], ['out_of_scope', lastState], path)
   }
 
   // Counts in the result agree with the records, and the expected HTTP errors failed nothing.

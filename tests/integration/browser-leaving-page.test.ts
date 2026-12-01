@@ -28,10 +28,9 @@ async function openEdit(t: TestContext, from: OwnedBrowser, query = 'wait=600'):
   return { url: app.url, page }
 }
 
-// A browser whose `requested` settles once the page has asked for the save and Retest has heard it ask: on Retest's own
-// Chromium driver as Chrome tells it, through a gate on its protocol; on the Playwright driver, which speaks no such
-// gate, once the page says it is opening another document, which it says from the save's request.
-function savingBrowser(t: TestContext): { browser: Promise<OwnedBrowser>; requested: (page: OwnedPage) => Promise<void> } {
+// A browser whose `requested` settles once the page has asked for the save and Retest has heard it ask: once the page
+// says it is opening another document, which it says from the save's request.
+function savingBrowser(): { browser: Promise<OwnedBrowser>; requested: (page: OwnedPage) => Promise<void> } {
   return { browser: Promise.resolve(browser()), requested: openingSave }
 }
 
@@ -48,7 +47,7 @@ async function openingSave(page: OwnedPage): Promise<void> {
 // once its click has answered: Chrome holds a call into a document that has set off for another until that one
 // arrives, so a click that sets the page off itself can end only once the save answers, or its own time runs out.
 async function setOffForHeldSave(t: TestContext): Promise<Edit> {
-  const { browser: saving, requested } = savingBrowser(t)
+  const { browser: saving, requested } = savingBrowser()
   const edit = await openEdit(t, await saving, 'held=1')
   assertOk(await click(edit.page, 'save-when-told'))
   const told = await fetch(new URL(TELL_PATH, edit.url), { method: 'POST' })
@@ -114,7 +113,7 @@ test('an action right after a click that posts a form waits for the page the ser
 // Nothing tells Retest of a submit a timer makes until the page asks for it, after the click has answered, so a look
 // before then reads the edit page. Once the page has asked, a look waits for the page that answers.
 test('a look once the page asked for the submit its click listener deferred with a timer of 0 reads the page that answers', async (t) => {
-  const { browser: gated, requested } = savingBrowser(t)
+  const { browser: gated, requested } = savingBrowser()
   const { url, page } = await openEdit(t, await gated)
   assertOk(await click(page, 'save-soon'))
   await within(requested(page), defaultTimeouts.navigation, 'the page did not ask for the save')

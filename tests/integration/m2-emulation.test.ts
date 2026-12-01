@@ -1,18 +1,14 @@
 import type { Emulation } from '../../src/protocol/emulation.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { emulationFor } from '../../src/config/devices.ts'
 import { playwrightDevice } from '../../src/driver/playwright/browsers-context.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
-import { browserPath, openApp } from './browser-harness.ts'
+import { openApp } from './browser-harness.ts'
 import {
-  assertSucceeded,
-  browserVersion,
   budgets,
   configSource,
   eventsOf,
   runCli,
-  runProgram,
   runProject,
   secondBrowserPath,
   testNamed,

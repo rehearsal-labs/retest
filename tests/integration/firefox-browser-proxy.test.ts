@@ -1,4 +1,3 @@
-import { test } from 'node:test'
 
 // The fixed browser-proxy suite run unchanged on Firefox, on the Playwright driver: the harness launches and
 // configures the browser through tests/integration/engines.ts, and every assertion is the Chromium suite's own.

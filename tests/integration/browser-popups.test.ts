@@ -1,7 +1,6 @@
 import type { TestContext } from 'node:test'
 import type { OwnedBrowser, OwnedPage, PageNavigation, WebSession } from '../../src/browser/contract.ts'
 import type { Transport, TransportHandlers } from '../../src/browser/cdp/transport.ts'
-import type { UnwaitedDialog } from '../../src/browser/dialogs.ts'
 import type { OpenedPopup } from '../../src/browser/popups.ts'
 import type { TaskApp } from '../../fixtures/task-app/server.ts'
 import assert from 'node:assert/strict'
@@ -11,7 +10,7 @@ import { isRecord } from '../../src/browser/cdp/message.ts'
 import { PipeTransport } from '../../src/browser/cdp/transport.ts'
 import { launchBrowser } from '../../src/browser/launch.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
-import { assertOk, browserPath, check, click, closeMs, failureOf, fill, goto, groupExists, observe, observeUntil, openApp, openPage, scratchFolder, setupMs, sharedBrowser, timed, within } from './browser-harness.ts'
+import { assertOk, browserPath, check, click, closeMs, failureOf, fill, goto, groupExists, observe, observeUntil, openApp, openPage, scratchFolder, setupMs, sharedBrowser, within } from './browser-harness.ts'
 
 // The pages a page opens, on Chrome, against the driver: a page armed for a popup hands over the next page it opens,
 // held before its first document, so the popup's first page has Retest's input guard as much as any other. The popup
@@ -38,16 +37,6 @@ async function popupFrom(page: OwnedPage, target: string, timeoutMs: number = de
   const first = await wait.popup.first(timeoutMs)
   assertOk(await clicked)
   return { popup: wait.popup, first }
-}
-
-// Waits until the alerting page a page opened has read the signal count, then sends the signal its alert waits for,
-// and waits until the page tells the server the alert was answered, which it can only do once Retest has answered it.
-async function signalAlerting(appUrl: string): Promise<void> {
-  const count = async (path: string): Promise<number> => Number(await (await fetch(`${appUrl}${path}`)).text())
-  await waitFor(async () => (await count('/popups/alerting/ready')) === 1, 'the alerting page to be ready')
-  const before = await count('/dialogs/alerted')
-  await fetch(`${appUrl}/dialogs/signal`, { method: 'POST' })
-  await waitFor(async () => (await count('/dialogs/alerted')) > before, 'the alerting page to hear its alert was answered', 5000)
 }
 
 // The path of a page's address. A page Chrome holds before its first document has no address yet: its target's URL is
@@ -163,11 +152,6 @@ test('a popup is a web session of its own: it can be named and pictured, apart f
   assert.equal((await observe(page, 'status')).text, 'Ready')
 })
 
-/** The addresses of every page target another page opened in a browser, read with the browser's own `Target.getTargets`. */
-async function popupTargets(targets: () => Promise<TargetInfo[]>): Promise<string[]> {
-  return (await targets()).filter((target) => target.type === 'page' && target.openerId !== undefined).map((target) => target.url)
-}
-
 type TargetInfo = { type: string; url: string; openerId?: string }
 
 async function waitFor(condition: () => Promise<boolean>, what: string, timeoutMs: number = defaultTimeouts.assertion): Promise<void> {
@@ -178,46 +162,3 @@ async function waitFor(condition: () => Promise<boolean>, what: string, timeoutM
   }
 }
 
-// A browser of its own, whose pipe also answers this test's own `Target.getTargets`, under ids Retest never uses. It is
-// closed, and its process group checked, after the test, as the harness's own browsers are.
-async function launchWithTargets(t: TestContext): Promise<{ browser: OwnedBrowser; targets: () => Promise<TargetInfo[]> }> {
-  const folder = await scratchFolder(t)
-  const waiting = new Map<number, (result: unknown) => void>()
-  let next = 1_000_000_000
-  let pipe: Transport | undefined
-  const owned = await launchBrowser({ executablePath: browserPath(), logFile: join(folder, 'browser.log'), headless: true }, undefined, (streams) => {
-    const inner = new PipeTransport(streams)
-    pipe = inner
-    return {
-      listen(handlers: TransportHandlers) {
-        inner.listen({
-          ...handlers,
-          message(text) {
-            const message: unknown = JSON.parse(text)
-            const id = isRecord(message) ? message['id'] : undefined
-            const answer = typeof id === 'number' ? waiting.get(id) : undefined
-            if (answer === undefined || typeof id !== 'number' || !isRecord(message)) return handlers.message(text)
-            waiting.delete(id)
-            answer(message['result'])
-          },
-        })
-      },
-      send: (text) => inner.send(text),
-      close: () => inner.close(),
-    }
-  })
-  t.after(async () => {
-    await owned.close(closeMs)
-    assert.equal(groupExists(owned.pid), false, `process group ${owned.pid} should be gone`)
-  })
-  const targets = async (): Promise<TargetInfo[]> => {
-    const id = next++
-    const { promise, resolve } = Promise.withResolvers<unknown>()
-    waiting.set(id, resolve)
-    pipe?.send(JSON.stringify({ id, method: 'Target.getTargets' }))
-    const result = await within(promise, defaultTimeouts.action, 'Target.getTargets did not answer')
-    const infos = isRecord(result) && Array.isArray(result['targetInfos']) ? result['targetInfos'] : []
-    return infos.flatMap((info: unknown) => (isRecord(info) && typeof info['type'] === 'string' && typeof info['url'] === 'string' ? [{ type: info['type'], url: info['url'], ...(typeof info['openerId'] === 'string' ? { openerId: info['openerId'] } : {}) }] : []))
-  }
-  return { browser: owned, targets }
-}

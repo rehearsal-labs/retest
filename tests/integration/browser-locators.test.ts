@@ -5,9 +5,6 @@ import type { DeclaredValue } from './engine-expectations.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { ROW_COUNT } from '../../fixtures/task-app/locators-page.ts'
-import { isRecord } from '../../src/browser/cdp/message.ts'
-import { IsolatedWorld } from '../../src/browser/isolated-world.ts'
-import { prepareFunction } from '../../src/browser/page-scripts.ts'
 import { observedItemLimit } from '../../src/protocol/commands.ts'
 import { describeLocator } from '../../src/protocol/locator.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
@@ -31,7 +28,6 @@ import {
 } from './browser-harness.ts'
 import { engineExpectations } from './engine-expectations.ts'
 import { observationOf } from '../support/observation.ts'
-import { earlyClock } from '../unit/early-waits-clock.ts'
 
 const browser = sharedBrowser()
 
@@ -266,9 +262,8 @@ test('an action on a locator that matches nothing fails as not found when the ti
   const page = await openPage(t, browser(), site.url)
   assertOk(await goto(page, '/'))
   for (const locator of [byRole('button', 'Missing'), byLabel('Missing'), byText('Missing')]) {
-    await t.test(describeLocator(locator), async (each) => {
-      // The early clock follows the old drivers' own look in the page; the Playwright driver's look is its engine's,
-      // so the case runs on the real clock.
+    await t.test(describeLocator(locator), async () => {
+      // The look is the driver's look engine's, so the case runs on the real clock.
       const failure = failureOf(await click(page, locator, 300))
       assert.equal(failure.class, 'not_found')
       assert.match(failure.message, /no element matched within 300 ms/)

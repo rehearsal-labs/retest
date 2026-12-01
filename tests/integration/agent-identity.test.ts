@@ -166,26 +166,10 @@ test('element identity on a real page of the engine under test', async (outer) =
     const secondKey = before?.keys[1]
     assert.ok(before !== undefined && secondKey !== undefined)
     // Sorting must follow an actual read-only wait, rather than a timer that can expire before the keyed read.
-    const waited = Promise.withResolvers<void>()
-    let observedWaiting = false
-    const enter = IsolatedWorld.prototype.enter
-    const observing = t.mock.method(IsolatedWorld.prototype, 'enter', async function (this: IsolatedWorld, ...args: Parameters<IsolatedWorld['enter']>) {
-      const reading = await enter.call(this, ...args)
-      if (args[0] === prepareFunction && isRecord(reading.value) && reading.value['status'] === 'blocked' && reading.value['check'] === 'editable') {
-        observedWaiting = true
-        waited.resolve()
-      }
-      return reading
-    })
-    let typed: Awaited<ReturnType<ElementIdentity['dispatchTo']>>
     const typing = page.dispatchTo({ kind: 'fill', locator: { ...textboxes, pick: 1 }, value: 'meant for f-2' }, secondKey, 5000)
-    try {
-      await stillWaiting(typing)
-      pages['/sort-permitted'] = 'sort'
-      typed = await typing
-    } finally {
-      observing.mock.restore()
-    }
+    await stillWaiting(typing)
+    pages['/sort-permitted'] = 'sort'
+    const typed = await typing
     t.diagnostic(`the pinned fill answered: ${JSON.stringify(typed)}`)
     // What the pin holds first: nothing reached any field, the pinned one or the one now in its place.
     assert.ok(!typed.result.ok)

@@ -1,4 +1,3 @@
-import { test } from 'node:test'
 
 // The browser-files suite, against the driver, run unchanged on WebKit: the harness launches and configures the browser
 // through tests/integration/engines.ts, and every assertion is the Chromium suite's own. Only the Playwright driver runs

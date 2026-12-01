@@ -5,7 +5,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { startTaskApp } from '../../fixtures/task-app/server.ts'
-import { readPng, writePng } from '../../src/shared/png.ts'
+import { readPng } from '../../src/shared/png.ts'
 import { budgets, configSource, eventsOf, runCli, runProject, testNamed, writeProject } from './cli-harness.ts'
 import { engineUnderTest } from './engines.ts'
 

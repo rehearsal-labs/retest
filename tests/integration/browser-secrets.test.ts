@@ -8,9 +8,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import { isRecord } from '../../src/browser/cdp/message.ts'
-import { registrationFunction, verdictFunction } from '../../src/browser/page-scripts.ts'
-import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { sendAction } from '../../src/runner/before-action.ts'
 import { TASK_APP_PASSWORD } from '../../fixtures/task-app/sign-in.ts'
 import {
@@ -274,13 +271,4 @@ test('a fill waiting for a document that never arrives fails when its time runs 
   })
   assert.deepEqual([site.posts('/typed'), elsewhere.posts('/typed')], [0, 0])
 })
-
-// Chrome holds Input.insertText while a navigation of the frame is pending and delivers it to the document that
-// arrives. A navigation that begins after the page's ready answer, here one the browser starts, would take the
-// text into that document; its own guard is what stops it, since nothing was armed there. The text is let go at
-// that document's load, so its field must have the focus by then: autofocus waits for a rendering update, which
-// comes after load, so the page focuses its field while it is parsed instead.
-const focusedWhileParsed = `<!doctype html><input data-testid="field">${reportsTyping}<script>
-  document.querySelector('[data-testid="field"]').focus()
-</script>`
 

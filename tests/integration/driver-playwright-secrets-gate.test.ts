@@ -5,7 +5,6 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import { servePages } from './browser-harness.ts'
 import { serveBrowsersSite } from './browsers-site.ts'
 import { configSource, eventsOf, finishRun, startRun, testNamed, writeProject } from './cli-harness.ts'
 
@@ -173,7 +172,7 @@ async function gate(t: TestContext, engine: WebEngine): Promise<void> {
   await t.test('the run took every path the gate means to search', () => {
     const passed = testNamed(run, 'types a secret, reads the field back by its name, and signs in')
     assert.equal(passed.status, 'passed', passed.failure?.message)
-    assert.equal('posts' in site ? site.posts('/signin') : site.requests('/signin'), 1, 'the page sent the password once')
+    assert.equal(site.requests('/signin'), 1, 'the page sent the password once')
     const signedIn = testNamed(run, 'signs in to a page that asks for HTTP credentials')
     assert.equal(signedIn.status, 'passed', signedIn.failure?.message)
 

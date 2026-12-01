@@ -1,4 +1,3 @@
-import { test } from 'node:test'
 
 // The browser-frames suite, every finder and action inside frames, run unchanged on WebKit with the Playwright driver:
 // the harness launches and configures the browser through tests/integration/engines.ts, and every assertion is the

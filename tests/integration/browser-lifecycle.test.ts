@@ -97,13 +97,13 @@ const BUSY_ON_PRESS = `<!doctype html><button data-testid="hold" style="width: 2
 
 const interrupted: Failure = { class: 'interrupted', message: 'The run was interrupted.' }
 
-// How long a click on the disabled button has waited when the Playwright driver's case acts on it. Retest's own driver
-// scrolls the button into view on its first look, which the page reports; Playwright waits for the button to be enabled
-// before it scrolls, so nothing in the page says the wait began, and a pause well inside the click's time stands in.
+// How long a click on the disabled button has waited when the case acts on it. Playwright waits for the button to be
+// enabled before it scrolls, so nothing in the page says the wait began, and a pause well inside the click's time
+// stands in.
 const playwrightWaitMs = 500
 
 // Waits until the click on the disabled button has begun to wait for it.
-async function clickWaits(site: Pages): Promise<void> {
+async function clickWaits(): Promise<void> {
   await delay(playwrightWaitMs) // nothing in the page tells that Playwright's wait began
 }
 
@@ -177,7 +177,7 @@ test('killing the browser while an action waits for its element ends the wait: l
   const page = await openPage(t, browser, site.url)
   assertOk(await goto(page, '/'))
   const clicking = timed(click(page, 'far', 10_000))
-  await clickWaits(site)
+  await clickWaits()
   await crashBrowser(browser)
   const { value, ms } = await clicking
   const failure = failureOf(value)
@@ -208,7 +208,7 @@ test('a click stopped before it pressed ends at once, sends nothing and says so'
   assertOk(await goto(page, '/'))
   const stop = new AbortController()
   const clicking = timed(page.execute({ kind: 'click', locator: byTestId('far') }, 10_000, stop.signal))
-  await clickWaits(site)
+  await clickWaits()
   stop.abort(interrupted)
   const { value, ms } = await clicking
   assert.deepEqual(failureOf(value), {

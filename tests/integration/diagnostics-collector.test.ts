@@ -246,14 +246,7 @@ test('an error answer with no body is one HTTP error, never a transport failure 
     const ended = records.filter((record) => 'requestId' in record && record.type !== 'console' && record.requestId === document.requestId).map((record) => record.type)
     assert.deepEqual(ended, ['network.request', 'network.response', 'network.failed'], 'the failure is still recorded, as Chrome reported it')
     const errorPage = records.filter((record): record is NetworkRequestRecord => record.type === 'network.request' && record.url.startsWith('data:'))
-    // On Playwright a data: address reaches no network and is never a request, so Chrome's error page asks for nothing.
+    // A data: address reaches no network and is never a request, so Chrome's error page asks for nothing.
     assert.deepEqual(errorPage, [], 'no data: address is a request')
-    continue
-
-    assert.ok(errorPage.length > 0, "Chrome's error page asked for its images")
-    for (const request of errorPage) {
-      const mark = records.find((record) => record.type === 'network.pending' && record.requestId === request.requestId)
-      assert.equal(mark?.type === 'network.pending' ? mark.reason : undefined, 'out_of_scope', `${request.requestId} belongs to Chrome's error page`)
-    }
   }
 })
