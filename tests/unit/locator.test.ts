@@ -3,11 +3,11 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { runInNewContext } from 'node:vm'
 import { ariaRoles } from '../../src/protocol/aria-role.ts'
-import { retestChromiumCapabilities } from '../../src/browser/capabilities.ts'
 import { commandCapabilities, locatorFormUndeclared } from '../../src/driver/capabilities.ts'
 import { playwrightCapabilities, playwrightElectronCapabilities } from '../../src/driver/playwright/capabilities.ts'
 import { describeEmptyStep, describeLocator, innerStepsOf, locatorProblem, locatorRecipeSchema, locatorTexts, newerFinder, playwrightParts, readSelector, testIdAttributeProblem, withTestIdAttribute, xpathProblem } from '../../src/protocol/locator.ts'
 import { parse } from '../../src/protocol/schema.ts'
+import { fakeCapabilities } from '../support/fake-browser.ts'
 
 type Step = Record<string, unknown>
 
@@ -357,13 +357,13 @@ describe("the forms Retest's own drivers do not find", () => {
 
   test("a page whose driver did not declare locatorForms is refused with the one error, naming the member, and nothing is sent", () => {
     const filtered: LocatorRecipe = { by: 'filter', hasText: 'Milk', within: [{ by: 'role', role: 'listitem' }] }
-    assert.equal(locatorFormUndeclared(retestChromiumCapabilities, [{ by: 'testId', value: 'save' }]), undefined)
+    assert.equal(locatorFormUndeclared(fakeCapabilities({}), [{ by: 'testId', value: 'save' }]), undefined)
     assert.equal(locatorFormUndeclared(playwrightCapabilities('webkit'), [filtered]), undefined)
     assert.equal(locatorFormUndeclared(playwrightElectronCapabilities, [filtered]), undefined)
-    assert.deepEqual(locatorFormUndeclared(retestChromiumCapabilities, [{ by: 'testId', value: 'save' }, filtered]), {
+    assert.deepEqual(locatorFormUndeclared(fakeCapabilities({}), [{ by: 'testId', value: 'save' }, filtered]), {
       class: 'unsupported',
-      message: "Not supported: locatorForms\nRetest's own Chromium driver cannot find with filter().\nFind the element by test id, role, label or text.",
-      details: { finder: 'filter()', capability: 'locatorForms', driver: 'retest', drives: 'chromium', inputSent: false },
+      message: 'Not supported: locatorForms\nThe fake browser cannot find with filter().\nFind the element by test id, role, label or text.',
+      details: { finder: 'filter()', capability: 'locatorForms', driver: 'playwright', drives: 'chromium', inputSent: false },
     })
     assert.deepEqual(commandCapabilities({ kind: 'observe', locator: filtered }), ['locatorForms'])
     assert.deepEqual(commandCapabilities({ kind: 'click', locator: { by: 'xpath', selector: '//a' } }), ['click', 'locatorForms'])

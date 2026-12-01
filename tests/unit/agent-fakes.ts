@@ -9,12 +9,12 @@ import type { StorageState } from '../../src/protocol/storage-state.ts'
 import type { ElementIdentity, KeyedReading } from '../../src/agent/identity.ts'
 import type { AgentLauncher } from '../../src/agent/targets.ts'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { retestChromiumCapabilities } from '../../src/browser/capabilities.ts'
 import { declareDriver } from '../../src/driver/capabilities.ts'
 import { failureSchema } from '../../src/protocol/failures.ts'
 import { pageTextHolds } from '../../src/protocol/host-check.ts'
 import { describeLocator, locatorSteps } from '../../src/protocol/locator.ts'
 import { parse } from '../../src/protocol/schema.ts'
+import { fakeBrowserCapabilities } from '../support/fake-browser.ts'
 import { observationOf } from '../support/observation.ts'
 
 // A small programmable browser for the agent session unit tests: a page whose elements a test sets, finds by test id,
@@ -71,7 +71,7 @@ export function keyOf(element: FakeElement): string {
 }
 
 /** What the agent sessions' fake browser declares: what Retest's own Chromium driver does. */
-const agentFakeCapabilities: DriverDeclaration = declareDriver({ driver: 'retest', drives: 'chromium', who: 'The fake browser' }, [...retestChromiumCapabilities.capabilities])
+const agentFakeCapabilities: DriverDeclaration = declareDriver({ driver: 'playwright', drives: 'chromium', who: 'The fake browser' }, fakeBrowserCapabilities)
 
 export class AgentFakePage implements OwnedPage {
   readonly capabilities: DriverDeclaration = agentFakeCapabilities

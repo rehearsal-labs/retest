@@ -8,7 +8,6 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { webRuntimeIdentity } from '../../../src/browser/contract.ts'
-import { ChromiumPage } from '../../../src/browser/page.ts'
 import { AttemptDiagnostics } from '../../../src/diagnostics/attempt.ts'
 import { defaultDiagnosticsPolicy } from '../../../src/diagnostics/policy.ts'
 import { decodePng } from '../../../src/native/png.ts'
@@ -24,9 +23,7 @@ import { serveScene } from './scenes.ts'
 // diagnostics records Chrome's collector keeps of two pages. Run it from the Retest root, under the heavy-gate lock,
 // since it starts real browsers:
 //
-//   lockf -t 0 /tmp/retest-heavy-gate.lock env RETEST_FIREFOX_ROUTE=launch-services node --conditions=retest-source fixtures/evaluation-corpus/capture/capture-browsers.ts
-//
-// (Firefox goes through Launch Services on the founder's Mac, where the host app may not start it as a child.)
+//   lockf -t 0 /tmp/retest-heavy-gate.lock node --conditions=retest-source fixtures/evaluation-corpus/capture/capture-browsers.ts
 //
 // It writes into fixtures/evaluation-corpus/captures/ and replaces what is there, with capture-browsers.json naming
 // each browser's build, or why an engine could not be captured; one engine failing leaves the others' captures. The
@@ -90,7 +87,7 @@ async function main(): Promise<void> {
       }
     }
     for (const [name, text] of Object.entries(texts)) writeFileSync(join(capturesRoot, 'text', `${name}.txt`), text)
-    writeFileSync(join(capturesRoot, 'capture-browsers.json'), `${JSON.stringify({ capturedAt: new Date().toISOString(), command: 'lockf -t 0 /tmp/retest-heavy-gate.lock env RETEST_FIREFOX_ROUTE=launch-services node --conditions=retest-source fixtures/evaluation-corpus/capture/capture-browsers.ts', platform: `${process.platform}-${process.arch}`, node: process.version, browsers: built }, null, 2)}\n`)
+    writeFileSync(join(capturesRoot, 'capture-browsers.json'), `${JSON.stringify({ capturedAt: new Date().toISOString(), command: 'lockf -t 0 /tmp/retest-heavy-gate.lock node --conditions=retest-source fixtures/evaluation-corpus/capture/capture-browsers.ts', platform: `${process.platform}-${process.arch}`, node: process.version, browsers: built }, null, 2)}\n`)
   } finally {
     rmSync(scratch, { recursive: true, force: true })
   }
@@ -160,14 +157,14 @@ async function captureFrames(browser: OwnedBrowser, capture: FramesCapture): Pro
   const server = await serveScene(capture.scene)
   const opened = await openScene(browser, server.url, capture.viewport)
   try {
-    if (!(opened instanceof ChromiumPage)) throw new Error('Frames are captured from Chrome only.')
+    if (opened.frameSource === undefined || opened.identify === undefined) throw new Error('Frames are captured from Chrome only.')
     const zero = performance.now()
     const clock = (): number => Math.round((performance.now() - zero) * 1000)
     const attemptId = 'corpus1'
     const identity = { testId: `corpus > ${capture.scene}`, attemptId, app: 'web', sessionId: formatSessionId(attemptId, 'web') }
     opened.identify({ sessionId: identity.sessionId, owner: { runId: 'corpus', testId: identity.testId, attemptId, app: 'web' }, runtime: webRuntimeIdentity(browser, 'chromium') })
     const frames: CapturedFrame[] = []
-    const source = opened.frameSource(identity, { format: 'png', maxWidth: capture.viewport.width, maxHeight: capture.viewport.height })
+    const source = opened.frameSource(identity)
     const started = await source.start({ fps: 10, clock, deliver: (frame) => void frames.push(frame), ended: (reason) => console.log(`capture of ${capture.scene} ended early: ${reason}`), timeoutMs: 5000 })
     if (!started.ok) throw new Error(`The screencast of ${capture.scene} did not start: ${started.reason}`)
     await expectOk(opened.execute({ kind: 'fill', locator: titleField, value: capture.title ?? typedTitle }, 5000), 'fill')

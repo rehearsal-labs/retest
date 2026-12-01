@@ -4,9 +4,9 @@ import type { ObservedFacts } from '../../src/protocol/look-facts.ts'
 import type { ReadRequest } from '../../src/protocol/reads.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { retestChromiumCapabilities, retestFirefoxCapabilities, retestWebKitCapabilities } from '../../src/browser/capabilities.ts'
 import { playwrightCapabilities, playwrightElectronCapabilities } from '../../src/driver/playwright/capabilities.ts'
 import { inState, readFacts, readRefusal, runRead } from '../../src/runner/reads.ts'
+import { fakeCapabilities } from '../support/fake-browser.ts'
 import { observationOf } from '../support/observation.ts'
 
 // Lane D6: the runner's side of a read or a wait, as functions of the looks a fake page answers and a clock that moves
@@ -56,19 +56,18 @@ const three = observationOf([
 ])
 
 describe('which driver serves a read', () => {
-  test("Retest's own drivers declare none of lane D6's capabilities, so each read and wait is refused with the one error", () => {
-    for (const declaration of [retestChromiumCapabilities, retestFirefoxCapabilities, retestWebKitCapabilities]) {
-      for (const capability of ['elementReads', 'loadStates', 'referer', 'focus'] as const) assert.equal(declaration.capabilities.has(capability), false, `${declaration.who} ${capability}`)
-    }
-    const read = readRefusal({ kind: 'element', locator: status, read: { method: 'textContent' } }, retestChromiumCapabilities)
+  test("a driver that declares none of lane D6's capabilities has each read and wait refused with the one error", () => {
+    const declaration = fakeCapabilities({})
+    for (const capability of ['elementReads', 'loadStates', 'referer', 'focus'] as const) assert.equal(declaration.capabilities.has(capability), false, `${declaration.who} ${capability}`)
+    const read = readRefusal({ kind: 'element', locator: status, read: { method: 'textContent' } }, declaration)
     assert.equal(read?.class, 'unsupported')
     assert.equal(
       read?.message,
-      "Not supported: elementReads\nRetest's own Chromium driver cannot read an element for the test: its text, value, attributes, box or state.\nCheck the element with expect().",
+      'Not supported: elementReads\nThe fake browser cannot read an element for the test: its text, value, attributes, box or state.\nCheck the element with expect().',
     )
-    assert.deepEqual(read?.details, { capability: 'elementReads', driver: 'retest', drives: 'chromium', inputSent: false })
-    assert.match(readRefusal({ kind: 'waitForURL', url: '**/done', waitUntil: 'load' }, retestChromiumCapabilities)?.message ?? '', /cannot wait for the page's address with page\.waitForURL\(\)\./)
-    assert.equal(readRefusal({ kind: 'waitForTimeout', ms: 10 }, retestChromiumCapabilities), undefined, 'a pause needs nothing of a driver')
+    assert.deepEqual(read?.details, { capability: 'elementReads', driver: 'playwright', drives: 'chromium', inputSent: false })
+    assert.match(readRefusal({ kind: 'waitForURL', url: '**/done', waitUntil: 'load' }, declaration)?.message ?? '', /cannot wait for the page's address with page\.waitForURL\(\)\./)
+    assert.equal(readRefusal({ kind: 'waitForTimeout', ms: 10 }, declaration), undefined, 'a pause needs nothing of a driver')
   })
 
   test('the Playwright driver serves every read and wait, on every engine and in an Electron app', () => {

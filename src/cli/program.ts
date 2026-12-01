@@ -21,7 +21,7 @@ const loadedWhenCalled: Pick<CliDependencies, 'runFiles' | 'collectFiles' | 'loa
   runFiles: async (options, reporters) => (await import('../runner/run.ts')).runFiles(options, reporters),
   collectFiles: async (options) => (await import('../runner/run.ts')).collectFiles(options),
   loadConfig: async (path) => (await import('../config/load.ts')).loadConfig(path),
-  launchBrowser: async (options, timeoutMs) => (await import('../browser/launch.ts')).launchBrowser(options, timeoutMs),
+  launchBrowser: async (options, timeoutMs) => (await import('../driver/playwright/index.ts')).launchPlaywright(options, timeoutMs),
   probeReady: async (url, timeoutMs) => (await import('../runner/app-server.ts')).probeReady(url, timeoutMs),
   startAppServer: async (options, timeoutMs) => (await import('../runner/app-server.ts')).startAppServer(options, timeoutMs),
   runInstall: async (request) => {

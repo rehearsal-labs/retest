@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { argumentText, consoleText } from '../../src/diagnostics/console-text.ts'
 import { isTokenSegment, sanitizeText, sanitizeUrl } from '../../src/diagnostics/sanitize.ts'
 
 describe('sanitizeUrl', () => {
@@ -62,56 +61,5 @@ describe('sanitizeText', () => {
     assert.equal(sanitizeText('at load (http://[::1]:4173/app.js?token=abc123:4:9)'), 'at load (http://[::1]:4173/app.js?…:4:9)')
     assert.equal(sanitizeText('at f (http://app.test/a.js?list[0]=a&token=t:1:2)'), 'at f (http://app.test/a.js?…:1:2)')
     assert.equal(sanitizeText('[see http://app.test/x?y=1].'), '[see http://app.test/x?…].')
-  })
-})
-
-describe('console text', () => {
-  test('writes strings as written and other values as the browser describes them, joined by a space', () => {
-    const text = consoleText([
-      { type: 'string', value: 'saved %s' },
-      { type: 'number', value: 3, description: '3' },
-      { type: 'number', unserializableValue: 'NaN', description: 'NaN' },
-      { type: 'bigint', unserializableValue: '10n', description: '10n' },
-      { type: 'boolean', value: false },
-      { type: 'undefined' },
-      { type: 'object', subtype: 'null', value: null },
-      { type: 'symbol', description: 'Symbol(s)' },
-    ])
-    assert.equal(text, 'saved %s 3 NaN 10n false undefined null Symbol(s)')
-  })
-
-  test('shows an object and an array one level deep as previewed, and a getter without calling it', () => {
-    assert.equal(
-      argumentText({
-        type: 'object',
-        className: 'Object',
-        description: 'Object',
-        preview: { type: 'object', description: 'Object', overflow: false, properties: [{ name: 'a', type: 'number', value: '1' }, { name: 'title', type: 'string', value: 'x' }, { name: 'nested', type: 'object', value: 'Object' }, { name: 'fn', type: 'function', value: '' }] },
-      }),
-      '{a: 1, title: "x", nested: Object, fn: function}',
-    )
-    assert.equal(argumentText({ type: 'object', subtype: 'array', description: 'Array(3)', preview: { type: 'object', subtype: 'array', overflow: true, properties: [{ name: '0', type: 'number', value: '1' }] } }), '[1, …]')
-    assert.equal(argumentText({ type: 'object', description: 'Object', preview: { type: 'object', overflow: false, properties: [{ name: 'danger', type: 'accessor' }] } }), '{danger: (...)}')
-    assert.equal(argumentText({ type: 'object', className: 'Map', description: 'Map(1)', preview: { type: 'object', subtype: 'map', overflow: false, properties: [] } }), 'Map(1)')
-  })
-
-  test('writes an error with its stack, a node by its description and a function by its whole first line', () => {
-    assert.equal(argumentText({ type: 'object', subtype: 'error', description: 'Error: boom\n    at x.js:1:2' }), 'Error: boom\n    at x.js:1:2')
-    assert.equal(argumentText({ type: 'object', subtype: 'node', description: 'button#save.primary' }), 'button#save.primary')
-    assert.equal(argumentText({ type: 'function', description: 'function save() {\n  secretWork()\n}' }), 'function save() {')
-    const line = `() => "${'z'.repeat(63)}SECRETSECRETSECRET20"`
-    assert.equal(argumentText({ type: 'function', description: line }), line, 'never cut before the redactor reads it')
-  })
-
-  test('keeps none of a value Chrome cut in a preview, and never escapes a string before the redactor reads it', () => {
-    const cut = `${'L'.repeat(40)}SECRETSECR…${'y'.repeat(49)}`
-    assert.equal(cut.length, 100)
-    const text = argumentText({
-      type: 'object',
-      description: 'Object',
-      preview: { type: 'object', overflow: false, properties: [{ name: 'long', type: 'string', value: cut }, { name: 'short', type: 'string', value: 'pa"ss\\word9' }, { name: 'n'.repeat(100), type: 'number', value: '1' }] },
-    })
-    assert.equal(text, '{long: (cut), short: "pa"ss\\word9", (cut): 1}')
-    assert.equal(argumentText({ type: 'object', subtype: 'array', description: 'Array(1)', preview: { type: 'object', subtype: 'array', overflow: false, properties: [{ name: '0', type: 'string', value: cut }] } }), '[(cut)]')
   })
 })

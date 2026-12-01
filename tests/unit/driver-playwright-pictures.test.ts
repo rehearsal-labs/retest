@@ -1,13 +1,13 @@
 import type { PageCommand } from '../../src/protocol/commands.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { retestChromiumCapabilities } from '../../src/browser/capabilities.ts'
 import { commandCapabilities, notSupported } from '../../src/driver/capabilities.ts'
 import { playwrightCapabilities } from '../../src/driver/playwright/capabilities.ts'
 import { comparedAs } from '../../src/driver/playwright/capture.ts'
 import { stateOf } from '../../src/driver/playwright/pictures-fields.ts'
 import { paintMasks } from '../../src/driver/playwright/pictures-mask.ts'
 import { readPng, writePng } from '../../src/shared/png.ts'
+import { fakeCapabilities } from '../support/fake-browser.ts'
 
 // Lane D7: how the Playwright driver takes the picture a screenshot check compares (C-060, C-061), what a picture's
 // options need of a driver, and how a read of a watched field is told to the policy (C-063, C-064).
@@ -50,9 +50,9 @@ test("a picture's options need what only the Playwright driver declares, and opt
     const declared = playwrightCapabilities(engine, 'linux').capabilities
     for (const capability of ['maskedPicture', 'stillPicture', 'cssScalePicture', 'secretFieldMask'] as const) assert.ok(declared.has(capability), `${engine} ${capability}`)
   }
-  const old = retestChromiumCapabilities
-  assert.equal(old.capabilities.has('maskedPicture'), false)
-  assert.equal(notSupported(old, { capability: 'cssScalePicture' }).message, "Not supported: cssScalePicture\nRetest's own Chromium driver cannot take a picture at CSS scale.\nLeave out scale, or set scale: 'device'.")
+  const lacking = fakeCapabilities({})
+  assert.equal(lacking.capabilities.has('maskedPicture'), false)
+  assert.equal(notSupported(lacking, { capability: 'cssScalePicture' }).message, "Not supported: cssScalePicture\nThe fake browser cannot take a picture at CSS scale.\nLeave out scale, or set scale: 'device'.")
 })
 
 test('a read of a watched field tells the policy whether it masks, shows, holds nothing or left its document', () => {

@@ -10,7 +10,6 @@ import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { describe, test } from 'node:test'
 import { BrowserError } from '../../src/browser/browser-error.ts'
-import { retestChromiumCapabilities } from '../../src/browser/capabilities.ts'
 import { configFileName, loadConfig } from '../../src/config/load.ts'
 import { declareDriver } from '../../src/driver/capabilities.ts'
 import { defaultEvaluationLimits } from '../../src/evaluation/budget.ts'
@@ -18,7 +17,7 @@ import { runFiles } from '../../src/runner/run.ts'
 import { resolveSecrets } from '../../src/runner/secrets.ts'
 import { SessionBudget } from '../../src/runner/sessions.ts'
 import { rebuildResult } from '../../src/store/rebuild-result.ts'
-import { fakeLauncher } from '../support/fake-browser.ts'
+import { fakeBrowserCapabilities, fakeLauncher } from '../support/fake-browser.ts'
 import createFakeEvaluator from '../support/fake-evaluator.ts'
 import { fakeExecutable, tempProject } from '../support/project.ts'
 import { newRunFolder, quickTimeouts, readEvents, readResult } from '../support/run-harness.ts'
@@ -221,8 +220,8 @@ describe('the execution record in a run', () => {
     assert.ok(enforced.length > 0)
     for (const session of enforced) assert.equal('notEnforced' in session, false, session.app)
     const lacking = declareDriver(
-      { driver: 'retest', drives: 'chromium', who: 'A driver with no popup blocker or key guard' },
-      [...retestChromiumCapabilities.capabilities].filter((capability) => capability !== 'popupBlocker' && capability !== 'keyGuard'),
+      { driver: 'playwright', drives: 'chromium', who: 'A driver with no popup blocker or key guard' },
+      fakeBrowserCapabilities.filter((capability) => capability !== 'popupBlocker' && capability !== 'keyGuard'),
     )
     const withParts = sessionsOf(await run(root, ['tests/shared.retest.ts'], { launcher: fakeLauncher({ capabilities: lacking }) }))
     assert.ok(withParts.length > 0)

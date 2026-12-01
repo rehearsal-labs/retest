@@ -10,12 +10,11 @@ import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { buildFolder, buildPlatform, cacheFolders, describePin, findPin, inspectBuild, installedExecutablePath, readInstalledRecord } from '../../src/browser/builds.ts'
-import { isRecord } from '../../src/browser/cdp/message.ts'
 import { archivePath, installArchive, installLockPath } from '../../src/cli/install/install-archive.ts'
 import { takeInstallLock } from '../../src/cli/install/lock.ts'
 import { systemUnpackTools, unpackArchive } from '../../src/cli/install/unpack.ts'
 import { sha256Hex } from '../../src/shared/sha256.ts'
-import { isArray } from '../../src/protocol/schema.ts'
+import { isArray, isPlainObject } from '../../src/protocol/schema.ts'
 import { tempFolder } from '../support/temp-folder.ts'
 import { repositoryRoot, runCli, writeFiles, writeProject } from './cli-harness.ts'
 
@@ -253,9 +252,9 @@ ${installed.stderr}`)
       await save('list', listed)
       assert.equal(listed.exit.code, 0, listed.stderr)
       const document: unknown = JSON.parse(listed.stdout)
-      assert.ok(isRecord(document) && isArray(document['builds']))
-      const row = document['builds'].find(build => isRecord(build) && build['engine'] === engine)
-      assert.ok(isRecord(row))
+      assert.ok(isPlainObject(document) && isArray(document['builds']))
+      const row = document['builds'].find(build => isPlainObject(build) && build['engine'] === engine)
+      assert.ok(isPlainObject(row))
       assert.deepEqual([row['state'], row['sha256']], ['installed', pin.archive.sha256])
       assert.deepEqual(row['licences'], pin.licences, 'the structured list retains every notice path, identifier, checksum and bundled source')
       assert.deepEqual(row['sourceCode'], pin.sourceCode, 'the structured list retains source and patches pointers')
@@ -586,9 +585,9 @@ describe('installing the three pinned Windows builds from real publisher archive
       const listed = await runCli(t, ['install', '--list', '--json'], { env: run })
       assert.equal(listed.exit.code, 0, listed.stderr)
       const document: unknown = JSON.parse(listed.stdout)
-      assert.ok(isRecord(document) && isArray(document['builds']) && document['platform'] === 'win-x64')
-      const row = document['builds'].find((build) => isRecord(build) && build['engine'] === engine)
-      assert.ok(isRecord(row))
+      assert.ok(isPlainObject(document) && isArray(document['builds']) && document['platform'] === 'win-x64')
+      const row = document['builds'].find((build) => isPlainObject(build) && build['engine'] === engine)
+      assert.ok(isPlainObject(row))
       assert.deepEqual([row['state'], row['sha256'], row['executablePath']], ['installed', pin.archive.sha256, executable])
       const verified = await runCli(t, ['install', '--list', '--verify'], { env: run })
       assert.equal(verified.exit.code, 0, verified.stdout)

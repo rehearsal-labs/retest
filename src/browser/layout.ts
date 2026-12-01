@@ -1,16 +1,11 @@
-import type { PageWorld } from './isolated-world.ts'
-import type { Deadline } from '../protocol/deadline.ts'
 import type { LayoutBox, LayoutLook, LayoutTarget, MeasuredElement, Nesting } from '../protocol/layout.ts'
-import type { LayoutRequest } from '../protocol/layout-checks.ts'
-import type { EmptyStep, LocatorRecipe } from '../protocol/locator.ts'
-import type { PageFacts } from '../protocol/page-facts.ts'
+import type { EmptyStep } from '../protocol/locator.ts'
 import type { Schema } from '../protocol/schema.ts'
 import { layoutLimits } from '../protocol/layout.ts'
 import { emptyStepSchema } from '../protocol/locator.ts'
 import { s } from '../protocol/schema.ts'
-import { documentFactsSchema, pageFactsOf } from './document-facts.ts'
-import { locatorsArguments } from './locate.ts'
-import { layoutFunction } from './page-scripts.ts'
+
+// What a layout look reads in the page, and what it measures from that: the rules the layout checks judge by.
 
 /** As much of an element's computed style as a layout look reads, as the browser writes each value. */
 export type ReadStyle = {
@@ -97,37 +92,6 @@ export const layoutReadingSchema: Schema<LayoutReading> = s.object({
     bodyOverflowX: s.nullable(s.string()),
   }),
 })
-
-const place = s.number({ integer: true, min: 0 })
-
-const answerSchema = s.union([
-  s.object({ reading: layoutReadingSchema, page: documentFactsSchema }),
-  s.object({ invalid: s.object({ step: place, message: s.string() }), query: place }),
-  s.object({ shadow: s.string(), query: place }),
-])
-
-/**
- * What one layout look read: the look and the page it read it on, or, with the locator it was in, a CSS selector the
- * page could not read or the host of an open shadow root a locator by Playwright's rules refuses to look past.
- */
-export type LayoutRead =
-  | { look: LayoutLook; page: PageFacts }
-  | { invalid: { step: number; message: string }; locator: LocatorRecipe }
-  | { shadow: string; locator: LocatorRecipe }
-
-/**
- * Reads the page for a layout check in one call of Retest's world, so no script of the page runs between the
- * elements it reads, and measures what it read by `measureLayout`'s rules. Never waits, and sends no input.
- */
-export async function readLayout(world: PageWorld, request: LayoutRequest, deadline: Deadline): Promise<LayoutRead> {
-  const locators = [request.locator, request.other].filter((locator): locator is LocatorRecipe => locator !== undefined)
-  const words = request.words === true
-  const answer = await world.call(layoutFunction, locatorsArguments(locators, [words, layoutLimits.descendants]), answerSchema, deadline)
-  if ('reading' in answer) return { look: measureLayout(answer.reading, words), page: pageFactsOf(answer.page) }
-  const locator = locators[answer.query]
-  if (locator === undefined) throw new Error(`Retest's layout look named locator ${answer.query} of ${locators.length}`)
-  return 'invalid' in answer ? { invalid: answer.invalid, locator } : { shadow: answer.shadow, locator }
-}
 
 const everywhere: LayoutBox = { left: -Infinity, top: -Infinity, right: Infinity, bottom: Infinity }
 const nowhere: LayoutBox = { left: 0, top: 0, right: 0, bottom: 0 }

@@ -11,7 +11,6 @@ import { rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { closeGraceMs, LaunchError, webRuntimeIdentity } from '../browser/contract.ts'
 import { ElectronLaunchError } from '../browser/electron.ts'
-import { ProcessLaunchError } from '../browser/chromium-process.ts'
 import { BrowserError } from '../browser/browser-error.ts'
 import { emulationFor } from '../config/devices.ts'
 import { errorMessage, failure } from '../protocol/failures.ts'
@@ -88,7 +87,8 @@ type AppTarget =
   | { ok: true; key: string; emulation?: Emulation; proxy?: LoadedProxy; engine?: WebEngine; context?: LoadedContextSettings }
   | { ok: true; key: string; electron: LoadedElectronTarget }
   | { ok: false; failure: Failure }
-type WebTarget = LoadedChromiumTarget | LoadedFirefoxTarget | LoadedWebKitTarget
+/** A browser target: Chromium, Chrome, Edge, Firefox or WebKit. */
+export type WebTarget = LoadedChromiumTarget | LoadedFirefoxTarget | LoadedWebKitTarget
 /**
  * What one of an app target's browsers takes to launch: the key every app target with the same browser shares, the
  * options, the launcher, and how to read the build the driver found in the browser it launched. An Electron target has
@@ -611,7 +611,6 @@ export class BrowserPool {
     const launched = await bounded(launching, timerMs(setup + abortGraceMs), this.#options.stopped)
     if (launched.status !== 'done') {
       if (launched.status !== 'failed') this.#releases.push(launching.then((browser) => this.#closeBrowser(browser, cleanup), (error: unknown) => failedLaunchGone(error)).catch((error: unknown) => this.#cleanupProblems.push(cleanupMessage(error))))
-      else if (launched.error instanceof ProcessLaunchError) this.#releases.push(launched.error.gone.catch((error: unknown) => this.#cleanupProblems.push(cleanupMessage(error))))
       const stopped = launched.status === 'stopped' ? this.#options.interruption() : undefined
       const entry: Launched = { kind: 'unavailable', failure: stopped ?? launchFailure(launched, setup, 'The browser') }
       this.#launched.set(key, entry)
@@ -633,7 +632,7 @@ export class BrowserPool {
   }
 
   #trackOutput(launching: Promise<OwnedBrowser>): void {
-    const settled = launching.then((browser) => browser.outputSettled, (error: unknown) => error instanceof ElectronLaunchError || error instanceof ProcessLaunchError ? error.outputSettled : undefined).then(() => undefined)
+    const settled = launching.then((browser) => browser.outputSettled, (error: unknown) => (error instanceof ElectronLaunchError ? error.outputSettled : undefined)).then(() => undefined)
     void settled.catch(() => undefined)
     this.#outputSettlements.add(settled)
     void launching.then((browser) => void this.#outputOf.set(browser, settled), () => undefined)
@@ -693,8 +692,12 @@ function ownLogFile(logFile: string, launch: number): string {
   return logFile.replace(/\.log$/, `-raw-${launch}.log`)
 }
 
-// The engine a browser target runs on, as the driver that launches it is.
-function engineOf(target: WebTarget): WebEngine {
+/**
+ * The engine a browser target runs on.
+ *
+ * @example engineOf({ name: 'chrome', browser: 'chrome', channel: 'beta', headless: true }) // 'chromium'
+ */
+export function engineOf(target: WebTarget): WebEngine {
   return target.browser === 'firefox' || target.browser === 'webkit' ? target.browser : 'chromium'
 }
 
@@ -732,8 +735,12 @@ async function namedDevice(playwright: DriverModule, app: string, target: WebTar
   return { ok: false, failure: { class: 'setup_failed', message, details: { app, target: target.name } } }
 }
 
-// Lane D5: Chrome's and Edge's channels by Playwright's names; a Chromium, Firefox or WebKit target has none.
-function playwrightChannel(target: WebTarget): string | undefined {
+/**
+ * Lane D5: Chrome's and Edge's channels by Playwright's names; a Chromium, Firefox or WebKit target has none.
+ *
+ * @example playwrightChannel({ name: 'edge', browser: 'edge', channel: 'beta', headless: true }) // 'msedge-beta'
+ */
+export function playwrightChannel(target: WebTarget): string | undefined {
   if (target.browser === 'chrome') return target.channel === 'stable' ? 'chrome' : `chrome-${target.channel}`
   if (target.browser === 'edge') return target.channel === 'stable' ? 'msedge' : `msedge-${target.channel}`
   return undefined
@@ -767,7 +774,7 @@ function busyFolder(app: string, folder: string, setupMs: number): string {
 }
 
 function failedLaunchGone(error: unknown): Promise<void> {
-  return error instanceof ElectronLaunchError || error instanceof ProcessLaunchError ? error.gone : Promise.resolve()
+  return error instanceof ElectronLaunchError ? error.gone : Promise.resolve()
 }
 
 function cleanupMessage(error: unknown): string {

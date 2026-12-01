@@ -4,7 +4,6 @@ import { ChildProcess, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { PassThrough } from 'node:stream'
 import { describe, test } from 'node:test'
-import { ChromiumProcess } from '../../src/browser/chromium-process.ts'
 import { Deadline } from '../../src/protocol/deadline.ts'
 import { readMetadataProcess, useMetadataWorkerModule } from '../../src/shared/metadata-process.ts'
 import { OwnedProcessGroup } from '../../src/shared/process-ownership.ts'
@@ -274,42 +273,7 @@ describe('a job reading on a worker ended for another query', () => {
   })
 })
 
-describe('a launch hands over the owner it has read', () => {
-  function process(pid: number): ChildProcess {
-    const child = new ChildProcess()
-    Object.defineProperty(child, 'pid', { value: pid })
-    return child
-  }
-
-  function withoutExitHooks<T>(work: () => T): T {
-    const before = new Set(globalThis.process.listeners('exit'))
-    try {
-      return work()
-    } finally {
-      for (const listener of globalThis.process.listeners('exit')) if (!before.has(listener)) globalThis.process.off('exit', listener)
-    }
-  }
-
-  test('an owner already read is not read again as the browser process is made', bounded, () => {
-    const { host, group } = launched([root])
-    let readings = 0
-    host.read = () => { readings += 1; return [root] }
-    withoutExitHooks(() => new ChromiumProcess(process(root.pid), undefined, { readable: new PassThrough(), writable: new PassThrough() }, undefined, group))
-    assert.equal(readings, 0)
-    assert.equal(group.captured, true)
-  })
-
-  test('an owner not yet read is read once as the browser process is made', bounded, () => {
-    const host = new HeldHost([root])
-    let readings = 0
-    host.read = () => { readings += 1; return [root] }
-    const group = new OwnedProcessGroup(root.pid, retest, host)
-    assert.equal(group.captured, false)
-    withoutExitHooks(() => new ChromiumProcess(process(root.pid), undefined, { readable: new PassThrough(), writable: new PassThrough() }, undefined, group))
-    assert.equal(readings, 1)
-    assert.equal(group.captured, true)
-  })
-
+describe('the first reading of an owner', () => {
   test('a first reading that failed still counts as read', bounded, () => {
     const host = new HeldHost([root])
     host.read = () => { throw new Error('The metadata worker did not answer the query.') }

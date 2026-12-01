@@ -5,13 +5,10 @@ import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { once } from 'node:events'
-import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
-import { chromiumArguments } from '../../src/browser/launch.ts'
 import { playwrightExecutable } from '../../src/driver/playwright/index.ts'
 import { holdLaunch, prepareOwnedLaunch } from '../../src/shared/process-system.ts'
 import { browserPath, servePages } from './browser-harness.ts'
@@ -128,17 +125,15 @@ for (const engine of engines) {
   }
 }
 
-// Chrome on macOS outlived a program killed outright through either of Playwright's routes, where Chrome started by
-// Retest's own driver ends with its pipe. The cases with a page open assert that on macOS, as the record of why the
-// Playwright driver starts a watcher that ends the browser when Retest is killed (D94), which
-// driver-playwright-runtime-killed.test.ts holds on every system: if Chrome stops outliving its owner, these fail and
-// say so. Two variants tell which of Playwright's switches keeps it: Retest's own
-// switches in place of Playwright's, and Playwright's with the one feature Playwright turns off that a browser's close
-// hangs on, DestroyProfileOnBrowserClose, left on. Playwright 1.65.1 turns these features off, in this order.
+// Chrome on macOS outlived a program killed outright through either of Playwright's routes. The cases with a page open
+// assert that on macOS, as the record of why the Playwright driver starts a watcher that ends the browser when Retest
+// is killed (D94), which driver-playwright-runtime-killed.test.ts holds on every system: if Chrome stops outliving its
+// owner, these fail and say so. One variant tells whether the switch Playwright turns off that a browser's close hangs
+// on, DestroyProfileOnBrowserClose, keeps it: Playwright's switches with that feature left on. Playwright 1.65.1 turns
+// these features off, in this order.
 const playwrightDisabledFeatures = ['AvoidUnnecessaryBeforeUnloadCheckSync', 'DestroyProfileOnBrowserClose', 'HttpsUpgrades', 'HttpsFirstBalancedModeAutoEnable', 'LensOverlay', 'MediaRouter', 'PaintHolding', 'ThirdPartyStoragePartitioning', 'AvoidCorsURLLoaderRestartOnRedirect', 'TcpPortRandomizationWin', 'OptimizationHints', 'NetworkTimeServiceQuerying', 'AimEnabled', 'PreconnectToSearch', 'msForceBrowserSignIn', 'msEdgeUpdateLaunchServicesPreferredVersion']
 
-const chromeVariants: readonly { readonly named: string; readonly launch: (profile: string) => Readonly<Record<string, unknown>> }[] = [
-  { named: "Retest's own Chrome switches", launch: (profile) => ({ ignoreDefaultArgs: true, args: chromiumArguments(profile, true) }) },
+const chromeVariants: readonly { readonly named: string; readonly launch: () => Readonly<Record<string, unknown>> }[] = [
   {
     named: "Playwright's switches with DestroyProfileOnBrowserClose left on",
     launch: () => ({
@@ -148,7 +143,7 @@ const chromeVariants: readonly { readonly named: string; readonly launch: (profi
   },
 ]
 
-// Retest's own driver's case for a killed owner opens no page before the kill, so the same is measured here.
+// A killed owner with no page open before the kill.
 test("chromium through launch() with no page open: a program killed outright leaves none of the browser's processes", async (t) => {
   const started = await startProgram(t, 'chromium', 'launch', {}, false)
   await recordTree(t, started)
@@ -161,9 +156,7 @@ test("chromium through launch() with no page open: a program killed outright lea
 
 for (const variant of chromeVariants) {
   test(`chromium through launch() with ${variant.named}: a program killed outright ${outlivesKill('chromium') ? 'leaves Chrome running on macOS' : "leaves none of the browser's processes"}`, async (t) => {
-    const profile = await mkdtemp(join(tmpdir(), 'retest-measure-profile-'))
-    t.after(() => rm(profile, { recursive: true, force: true }))
-    const started = await startProgram(t, 'chromium', 'launch', variant.launch(profile))
+    const started = await startProgram(t, 'chromium', 'launch', variant.launch())
     await recordTree(t, started)
     started.child.kill('SIGKILL')
     await started.exited

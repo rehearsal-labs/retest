@@ -2,9 +2,9 @@ import type { LayoutReading, ReadNode, ReadPage, ReadStyle, ReadTarget } from '.
 import type { LayoutBox, MeasuredElement } from '../../src/protocol/layout.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { retestFirefoxCapabilities } from '../../src/browser/capabilities.ts'
 import { measureLayout } from '../../src/browser/layout.ts'
 import { notSupported } from '../../src/driver/capabilities.ts'
+import { mac2Capabilities } from '../../src/native/capabilities.ts'
 
 // Readings written by hand, as Retest's page function would answer them: the body first, then each element after its
 // parent. Every rule a layout look applies is applied here, in Node, to what the page read.
@@ -161,11 +161,11 @@ describe('two elements and the page', () => {
   })
 })
 
-test('an engine Retest does not measure layout on yet answers the one error, naming it', () => {
-  assert.equal(retestFirefoxCapabilities.capabilities.has('layout'), false)
-  assert.deepEqual(notSupported(retestFirefoxCapabilities, { capability: 'layout' }), {
+test('a target Retest does not measure layout on answers the one error, naming it', () => {
+  assert.equal(mac2Capabilities.capabilities.has('layout'), false)
+  assert.deepEqual(notSupported(mac2Capabilities, { capability: 'layout' }), {
     class: 'unsupported',
-    message: "Not supported: layout\nRetest's own Firefox driver cannot measure the page's layout.\nRun this test on Chromium, Chrome or Edge.",
-    details: { capability: 'layout', driver: 'retest', drives: 'firefox', inputSent: false },
+    message: "Not supported: layout\nRetest's macOS app driver cannot measure a page layout, since a native app has none.\nLayout matchers measure a web page.",
+    details: { capability: 'layout', driver: 'mac2', drives: 'macos', inputSent: false },
   })
 })

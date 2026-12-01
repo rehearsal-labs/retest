@@ -16,10 +16,9 @@ import type { OptionChoiceRecord } from '../../src/protocol/option-choices.ts'
 import type { NavigationCause, PageFacts } from '../../src/protocol/page-facts.ts'
 import type { StorageState, StoredCookie } from '../../src/protocol/storage-state.ts'
 import type { LaunchBrowser } from '../../src/runner/run.ts'
-import type { DriverDeclaration } from '../../src/driver/capabilities.ts'
+import type { Capability, DriverDeclaration } from '../../src/driver/capabilities.ts'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { BrowserError } from '../../src/browser/browser-error.ts'
-import { retestChromiumCapabilities } from '../../src/browser/capabilities.ts'
 import { LaunchError } from '../../src/browser/contract.ts'
 import { declareDriver } from '../../src/driver/capabilities.ts'
 import { describeCommand } from '../../src/protocol/commands.ts'
@@ -38,7 +37,7 @@ export type DisconnectStage = 'after_input' | 'before_input' | 'no_answer'
 
 /** Faults and timings for the fake browser. Every switch is off by default. */
 export type FakeOptions = {
-  /** What the fake's pages declare; absent, what Retest's own Chromium driver declares. */
+  /** What the fake's pages declare; absent, what the fake browser does (`fakeBrowserCapabilities`). */
   capabilities?: DriverDeclaration
   /** The answer a page gives a command in place of its own, when this gives one, as a driver at fault might. */
   answer?: (command: BrowserCommand) => CommandResult | undefined
@@ -608,11 +607,24 @@ function matchesChoice(each: FakeOption, choice: OptionChoiceRecord): boolean {
 }
 
 /**
- * What a fake browser and its pages declare: what the options name, or what Retest's own Chromium driver declares,
- * as the fake browser.
+ * What the fake browser's pages do, and so declare: the actions, navigation, dialogs, files, windows, frames, routes,
+ * records, emulation, secrets and pictures its commands answer. It declares no moving of the focus, no load states, no
+ * reads of an element, no locator forms beyond the first ones and no raw access, so the runner refuses those by name
+ * before it asks the fake, as it would for any driver that lacks them.
  */
+export const fakeBrowserCapabilities: readonly Capability[] = [
+  'click', 'tap', 'hover', 'fill', 'press', 'selectOption', 'check', 'scroll', 'dragTo', 'setInputFiles',
+  'navigate', 'address', 'title',
+  'dialogs', 'filePicker', 'downloads', 'windows', 'popupBlocker', 'frames', 'shadowRoots',
+  'routes', 'proxy', 'consoleRecords', 'networkRecords',
+  'emulation', 'touch', 'mobileLayout', 'savedState',
+  'secretFill', 'keyGuard',
+  'elementPicture', 'liveFrames', 'layout', 'elementIdentity',
+]
+
+/** What a fake browser and its pages declare: what the options name, or what the fake browser does. */
 export function fakeCapabilities(options: FakeOptions): DriverDeclaration {
-  return options.capabilities ?? declareDriver({ driver: 'retest', drives: 'chromium', who: 'The fake browser' }, [...retestChromiumCapabilities.capabilities])
+  return options.capabilities ?? declareDriver({ driver: 'playwright', drives: 'chromium', who: 'The fake browser' }, fakeBrowserCapabilities)
 }
 
 // Above any process id an operating system hands out, so nothing can mistake a fake for a real process.

@@ -3,7 +3,6 @@ import type { PageCommand } from '../../src/protocol/commands.ts'
 import type { LocatorRecipe } from '../../src/protocol/locator.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { retestChromiumCapabilities, retestElectronCapabilities, retestFirefoxCapabilities, retestWebKitCapabilities } from '../../src/browser/capabilities.ts'
 import {
   capabilityGroups,
   capabilityNames,
@@ -31,10 +30,6 @@ const declarations: Readonly<Record<string, DriverDeclaration>> = {
   'playwright webkit macos': playwrightCapabilities('webkit', 'darwin'),
   'playwright webkit windows': playwrightCapabilities('webkit', 'win32'),
   'playwright electron': playwrightElectronCapabilities,
-  'retest chromium': retestChromiumCapabilities,
-  'retest firefox': retestFirefoxCapabilities,
-  'retest webkit': retestWebKitCapabilities,
-  'retest electron': retestElectronCapabilities,
   webdriveragent: webDriverAgentCapabilities,
   mac2: mac2Capabilities,
   'agent-device android': nativeCapabilities('android', true),
@@ -63,9 +58,9 @@ test('a missing capability is one error: unsupported, named, with the driver, in
 })
 
 test('the one error for one case says what the driver cannot do and what to do instead, keeping its own facts', () => {
-  const failure = notSupported(retestFirefoxCapabilities, { capability: 'fill', cannot: 'type "🙂" key by key', instead: 'Fill the field with text Firefox types.', details: { element: '<input>' } })
-  assert.equal(failure.message, "Not supported: fill\nRetest's own Firefox driver cannot type \"🙂\" key by key.\nFill the field with text Firefox types.")
-  assert.deepEqual(failure.details, { element: '<input>', capability: 'fill', driver: 'retest', drives: 'firefox', inputSent: false })
+  const failure = notSupported(playwrightOnFirefox, { capability: 'fill', cannot: 'type "🙂" key by key', instead: 'Fill the field with text Firefox types.', details: { element: '<input>' } })
+  assert.equal(failure.message, 'Not supported: fill\nThe Playwright driver on Firefox cannot type "🙂" key by key.\nFill the field with text Firefox types.')
+  assert.deepEqual(failure.details, { element: '<input>', capability: 'fill', driver: 'playwright', drives: 'firefox', inputSent: false })
 })
 
 test('a capability with no advice of its own says to run the test where a driver can', () => {
@@ -163,20 +158,10 @@ test('only the Playwright driver declares raw access, on Chromium, Firefox and W
   assert.equal(playwrightElectronCapabilities.capabilities.has('raw'), false)
 })
 
-test("an Electron app's windows take no emulated screen, no taps, no proxy and no popup blocker on either driver", () => {
-  for (const declared of [playwrightElectronCapabilities, retestElectronCapabilities]) {
-    for (const capability of ['emulation', 'touch', 'tap', 'mobileLayout', 'proxy', 'popupBlocker'] as const) assert.equal(declared.capabilities.has(capability), false, `${declared.who} ${capability}`)
-    assert.ok(declared.capabilities.has('dialogs'))
-  }
+test("an Electron app's windows take no emulated screen, no taps, no proxy and no popup blocker", () => {
+  for (const capability of ['emulation', 'touch', 'tap', 'mobileLayout', 'proxy', 'popupBlocker'] as const) assert.equal(playwrightElectronCapabilities.capabilities.has(capability), false, capability)
+  assert.ok(playwrightElectronCapabilities.capabilities.has('dialogs'))
   assert.ok(playwrightElectronCapabilities.capabilities.has('frames'))
-  assert.equal(retestElectronCapabilities.capabilities.has('frames'), false)
-})
-
-test("Retest's own Firefox and WebKit drivers declare what they lack today, so the runner refuses it by name", () => {
-  for (const declared of [retestFirefoxCapabilities, retestWebKitCapabilities]) {
-    for (const capability of ['dialogs', 'routes', 'proxy', 'dragTo', 'frames', 'layout', 'elementPicture', 'tap', 'touch', 'mobileLayout', 'popupBlocker'] as const) assert.equal(declared.capabilities.has(capability), false, `${declared.who} ${capability}`)
-    for (const capability of ['click', 'fill', 'windows', 'filePicker', 'keyGuard', 'secretFill'] as const) assert.ok(declared.capabilities.has(capability), `${declared.who} ${capability}`)
-  }
 })
 
 test('the native drivers declare taps or clicks, alerts and the keyboard where each has them', () => {
@@ -201,14 +186,8 @@ test('the native drivers declare taps or clicks, alerts and the keyboard where e
 
 test('the parts of R7 and R8 a driver cannot enforce are named by the rule, the part and the capability each stands on', () => {
   for (const engine of ['chromium', 'firefox', 'webkit'] as const) assert.deepEqual(unenforcedRuleParts(playwrightCapabilities(engine, 'linux')), [], engine)
-  assert.deepEqual(unenforcedRuleParts(retestChromiumCapabilities), [])
-  // Retest's own Firefox and WebKit drivers fail the action on a dialog in their own code, and block no window.
-  for (const declared of [retestFirefoxCapabilities, retestWebKitCapabilities]) {
-    assert.deepEqual(unenforcedRuleParts(declared), [{ rule: 'R8', part: 'window', capability: 'popupBlocker' }], declared.who)
-  }
   // R8's window part does not apply to an Electron app (DECISIONS.md D104).
   assert.deepEqual(unenforcedRuleParts(playwrightElectronCapabilities), [])
-  assert.deepEqual(unenforcedRuleParts(retestElectronCapabilities), [])
   // A native app's dialog part stands on its alerts: agent-device has none, and the others answer them.
   for (const platform of ['android', 'ios-simulator'] as const) {
     assert.deepEqual(unenforcedRuleParts(nativeCapabilities(platform, true)), [{ rule: 'R8', part: 'dialog', capability: 'alerts' }], platform)
@@ -218,8 +197,6 @@ test('the parts of R7 and R8 a driver cannot enforce are named by the rule, the 
   // A web driver that lacks every capability the parts stand on names all four, each part once.
   const bare = declareDriver({ driver: 'playwright', drives: 'chromium', who: 'A bare driver' }, ['click'])
   assert.deepEqual(unenforcedRuleParts(bare).map(({ rule, part }) => `${rule} ${part}`), ['R8 dialog', 'R8 file-picker', 'R8 window', 'R7 key'])
-  const ownCode = declareDriver({ driver: 'retest', drives: 'firefox', who: 'A driver with its own guard', enforcesInOwnCode: ['key'] }, ['click'])
-  assert.deepEqual(unenforcedRuleParts(ownCode).map(({ part }) => part), ['dialog', 'file-picker', 'window'])
 })
 
 test('a declaration is frozen and keeps what it was given', () => {
@@ -234,10 +211,10 @@ test('the Playwright driver presses twice, at a point, with any button, holding 
     for (const capability of pointer) assert.equal(declaration.capabilities.has(capability), declaration.driver === 'playwright', `${name} ${capability}`)
   }
   // A driver that has none says so with the one error, in its own words for each.
-  const said = (capability: Capability): string => notSupported(retestChromiumCapabilities, { capability }).message
-  assert.equal(said('doubleClick'), "Not supported: doubleClick\nRetest's own Chromium driver cannot double-click.\nRun this test on a target whose driver can double-click.")
-  assert.equal(said('clickAt'), "Not supported: clickAt\nRetest's own Chromium driver cannot click at a point of an element.\nRun this test on a target whose driver can click at a point of an element.")
-  assert.equal(said('extra.mouseButton'), "Not supported: extra.mouseButton\nRetest's own Chromium driver cannot press the right or the middle mouse button.\nClick with the left button.")
-  assert.equal(said('extra.clickModifiers'), "Not supported: extra.clickModifiers\nRetest's own Chromium driver cannot hold keys such as Shift through a click or a hover.\nRun this test on a target whose driver can hold keys such as Shift through a click or a hover.")
-  assert.equal(said('extra.inputDelay'), "Not supported: extra.inputDelay\nRetest's own Chromium driver cannot wait between a press and its release.\nLeave out delay.")
+  const said = (capability: Capability): string => notSupported(mac2Capabilities, { capability }).message
+  assert.equal(said('doubleClick'), "Not supported: doubleClick\nRetest's macOS app driver cannot double-click.\nRun this test on a target whose driver can double-click.")
+  assert.equal(said('clickAt'), "Not supported: clickAt\nRetest's macOS app driver cannot click at a point of an element.\nRun this test on a target whose driver can click at a point of an element.")
+  assert.equal(said('extra.mouseButton'), "Not supported: extra.mouseButton\nRetest's macOS app driver cannot press the right or the middle mouse button.\nClick with the left button.")
+  assert.equal(said('extra.clickModifiers'), "Not supported: extra.clickModifiers\nRetest's macOS app driver cannot hold keys such as Shift through a click or a hover.\nRun this test on a target whose driver can hold keys such as Shift through a click or a hover.")
+  assert.equal(said('extra.inputDelay'), "Not supported: extra.inputDelay\nRetest's macOS app driver cannot wait between a press and its release.\nLeave out delay.")
 })

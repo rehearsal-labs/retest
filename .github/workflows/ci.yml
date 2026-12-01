@@ -290,24 +290,21 @@ jobs:
         env:
           RETEST_CI_FILES: ${{ toJSON(matrix.files) }}
           RETEST_CI_EARLIER_RESULTS: ${{ github.run_attempt != '1' && format('{0}/retest-ci-earlier', runner.temp) || '' }}
-          RETEST_CHROMIUM_TICKER_PROOF_OUT: ${{ runner.temp }}/retest-chromium-ticker-proof
         shell: bash
         run: |
           set -euo pipefail
           export RETEST_CI_CHROME_LIFECYCLE_LOG="$RUNNER_TEMP/retest-chrome-lifecycle.jsonl"
-          export RETEST_CI_BROWSER_ACTION_PHASE_LOG="$RUNNER_TEMP/retest-browser-action-phases.jsonl"
           : > "$RETEST_CI_CHROME_LIFECYCLE_LOG"
-          : > "$RETEST_CI_BROWSER_ACTION_PHASE_LOG"
           show_diagnostics() {
             integration_status=$?
             trap - EXIT
-            cat "$RETEST_CI_CHROME_LIFECYCLE_LOG" "$RETEST_CI_BROWSER_ACTION_PHASE_LOG" || true
+            cat "$RETEST_CI_CHROME_LIFECYCLE_LOG" || true
             exit "$integration_status"
           }
           trap show_diagnostics EXIT
           trap 'exit 143' TERM
           trap 'exit 130' INT
-          export NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--import=$GITHUB_WORKSPACE/scripts/ci/chrome-lifecycle.ts --import=$GITHUB_WORKSPACE/scripts/ci/browser-action-phases.ts"
+          export NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--import=$GITHUB_WORKSPACE/scripts/ci/chrome-lifecycle.ts"
           node scripts/ci/run-tests.ts "$RETEST_CI_FILES" "$RUNNER_TEMP/retest-ci-results"
       - name: Keep file results and timings
         if: ${{ always() }}
@@ -317,15 +314,6 @@ jobs:
           path: ${{ runner.temp }}/retest-ci-results/results.json
           if-no-files-found: ignore
           retention-days: 7
-      - name: Keep synthetic ticker failure evidence
-        if: ${{ failure() && steps.integration.outcome == 'failure' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: chromium-ticker-${{ matrix.lane }}-${{ matrix.shard }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/retest-chromium-ticker-proof
-          if-no-files-found: ignore
-          retention-days: 7
-          compression-level: 0
 
   windows:
     name: Integration Windows ${{ matrix.shard }}/${{ matrix.total }}

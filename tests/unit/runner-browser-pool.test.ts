@@ -7,7 +7,6 @@ import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { LaunchError } from '../../src/browser/contract.ts'
 import { BrowserError } from '../../src/browser/browser-error.ts'
-import { ProcessLaunchError } from '../../src/browser/chromium-process.ts'
 import { playwrightDevice } from '../../src/driver/playwright/browsers-context.ts'
 import { BrowserPool } from '../../src/runner/browser-pool.ts'
 import { fakeLauncher } from '../support/fake-browser.ts'
@@ -87,19 +86,6 @@ describe('BrowserPool', () => {
     gone.resolve()
     await proof
     assert.equal(free, true)
-  })
-
-  test('a rejected Chromium launch stays in cleanup while its owned processes remain', async () => {
-    const gone = Promise.withResolvers<void>()
-    const { pool: browsers } = pool({
-      launch: async () => { throw new ProcessLaunchError('The launch failed and its process remained.', gone.promise, { failureClass: 'cleanup_failed' }) },
-      timeouts: { setup: 100, cleanup: 10 },
-    })
-    const ready = await browsers.ensure(appOf('web', stable), stable)
-    assert.ok(!ready.ok)
-    assert.equal(ready.failure.class, 'cleanup_failed')
-    await assert.rejects(browsers.close(), /abandoned browser or Electron launch did not finish cleanup/)
-    gone.resolve()
   })
 
   test('launches each distinct target once, and tells of each app target the first time it is used', async () => {

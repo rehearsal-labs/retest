@@ -17,8 +17,8 @@ import { after, before } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { startTaskApp } from '../../fixtures/task-app/server.ts'
+import { groupAlive } from '../../src/driver/playwright/runtime.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
-import { signalGroup } from '../../src/browser/chromium-process.ts'
 import { describeLocator } from '../../src/protocol/locator.ts'
 import { sendAction } from '../../src/runner/before-action.ts'
 import { heldLaunches, launchesHeldByJob } from '../../src/shared/process-system.ts'
@@ -280,7 +280,7 @@ export async function timed<T>(work: Promise<T>): Promise<{ value: T; ms: number
  * reported, only as that one process: what it started is the command's own to confirm ended, and ends with its job.
  */
 export function groupExists(pgid: number): boolean {
-  return signalGroup(pgid, 0)
+  return groupAlive(pgid)
 }
 
 /** Waits until the server has counted `count` POST requests to `path`, which the page sends as a signal. */

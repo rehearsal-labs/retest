@@ -22,7 +22,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { startTaskApp } from '../../fixtures/task-app/server.ts'
-import { launchBrowser } from '../../src/browser/launch.ts'
+import { launchPlaywright } from '../../src/driver/playwright/index.ts'
 import { MediaProcess, MediaRecordingLostError, mediaArguments } from '../../src/media/client.ts'
 import { encodeRequestHead } from '../../src/media/protocol.ts'
 import { isArray } from '../../src/protocol/schema.ts'
@@ -100,7 +100,7 @@ async function main(): Promise<void> {
   report('startup', summary['startup'])
 
   const app = await startTaskApp()
-  const browser = await launchBrowser({ executablePath: browserPath(), logFile: join(out, 'browser.log'), headless: true })
+  const browser = await launchPlaywright({ engine: 'chromium', executablePath: browserPath(), logFile: join(out, 'browser.log'), headless: true }, 30_000)
   try {
     const page = await browser.newPage({ baseUrl: app.url, emulation: { viewport, deviceScaleFactor: 1, touch: false, isMobile: false } }, 10_000)
     const opened = await page.execute({ kind: 'goto', url: '/' }, 10_000)

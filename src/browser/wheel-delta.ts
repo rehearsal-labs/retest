@@ -1,8 +1,8 @@
-import type { BrowserVersion } from './browser.ts'
-import type { Point } from './input.ts'
+/** A wheel's delta, across and down. */
+type Point = { readonly x: number; readonly y: number }
 
 /**
- * How a Chromium browser reads the delta of a wheel sent with `Input.dispatchMouseEvent`. `css`: as CSS pixels, which
+ * How a Chromium browser reads the delta of a wheel the driver sends. `css`: as CSS pixels, which
  * it scales by the page's zoom as it scales the point, so the page scrolls the delta whatever its zoom. `viewport`: as
  * the viewport's own pixels, so a page zoomed out to fit, as a phone shows a page laid out wider than itself, scrolls
  * the delta divided by its visual viewport's scale.
@@ -31,7 +31,7 @@ const chromiumNumbered = new Set(['Chrome', 'HeadlessChrome'])
  * @example wheelUnits({ product: 'Chrome', version: '158.0.8127.36' }) // 'css'
  * @example wheelUnits({ product: 'HeadlessChrome', version: '153.0.8010.12' }) // 'viewport'
  */
-export function wheelUnits(browser: Pick<BrowserVersion, 'product' | 'version'>): WheelUnits {
+export function wheelUnits(browser: { readonly product: string; readonly version: string }): WheelUnits {
   const parts = browser.version.split('.')
   if (parts.length !== 4 || !parts.every((part) => /^\d+$/.test(part))) return 'css'
   const first = chromiumNumbered.has(browser.product) ? firstScalingBuild : firstScalingBuild.slice(0, 1)

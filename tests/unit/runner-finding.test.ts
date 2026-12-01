@@ -1,9 +1,9 @@
 import type { LocatorRecipe } from '../../src/protocol/locator.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { retestChromiumCapabilities } from '../../src/browser/capabilities.ts'
 import { declareDriver } from '../../src/driver/capabilities.ts'
 import { Redactor } from '../../src/runner/redactor.ts'
+import { fakeBrowserCapabilities } from '../support/fake-browser.ts'
 import { scriptedTest } from '../support/scripted-process.ts'
 
 // The runner's part of phase D's finders (lane D1): a page whose driver did not declare `locatorForms` is never sent a
@@ -11,7 +11,7 @@ import { scriptedTest } from '../support/scripted-process.ts'
 // the new forms match is read by the guard that keeps a secret's value from reaching the page (R1).
 
 // A fake page whose driver declares what Retest's own Chromium driver does, and every locator form.
-const finds = { capabilities: declareDriver({ driver: 'playwright', drives: 'chromium', who: 'The fake browser' }, [...retestChromiumCapabilities.capabilities, 'locatorForms']) }
+const finds = { capabilities: declareDriver({ driver: 'playwright', drives: 'chromium', who: 'The fake browser' }, [...fakeBrowserCapabilities, 'locatorForms']) }
 
 const listitem = { by: 'role', role: 'listitem' } as const
 const newer: [string, LocatorRecipe][] = [

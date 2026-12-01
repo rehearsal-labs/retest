@@ -1,5 +1,4 @@
 import type { TestContext } from 'node:test'
-import type { Transport, TransportHandlers } from '../../src/browser/cdp/transport.ts'
 import type { OwnedBrowser, OwnedPage, SessionIdentity } from '../../src/browser/contract.ts'
 import type { DiagnosticRecord, DiagnosticsSummary, NetworkRequestRecord } from '../../src/protocol/diagnostics.ts'
 import type { EventBody } from '../../src/protocol/events.ts'
@@ -9,19 +8,15 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import { isRecord } from '../../src/browser/cdp/message.ts'
-import { PipeTransport } from '../../src/browser/cdp/transport.ts'
-import { launchBrowser } from '../../src/browser/launch.ts'
 import { parseArtifact } from '../../src/diagnostics/artifact.ts'
 import { AttemptDiagnostics } from '../../src/diagnostics/attempt.ts'
 import { defaultDiagnosticsPolicy, type DiagnosticsPolicy } from '../../src/diagnostics/policy.ts'
 import { Redactor } from '../../src/runner/redactor.ts'
 import { assertOk, browserPath, closeMs, goto, groupExists, launch, observeUntil, openApp, openPage, processesUsing, profileOf, setupMs } from './browser-harness.ts'
 
-// The Chromium collector on real Chrome, below the runner: a crashed page, a lost connection, a capture that cannot
-// start, listeners that end with the capture, and two contexts at once. Each test drives the same `AttemptDiagnostics`
-// the runner uses, so what it checks is what a run writes. On the Playwright driver the same cases run on its collector,
-// except the one that holds back the old collector's own start, which the Playwright driver's capture does not send.
+// The driver's collector on a real browser, below the runner: a crashed page, listeners that end with the capture, two
+// contexts at once and an error answer with no body. Each test drives the same `AttemptDiagnostics` the runner uses, so
+// what it checks is what a run writes.
 
 type Written = { path: string; text: string }
 
@@ -99,93 +94,6 @@ test('a page whose renderer crashes leaves a partial capture that keeps what cam
   assert.ok(hang?.type === 'network.request')
   const pending = records.find((record) => record.type === 'network.pending' && record.requestId === hang.requestId)
   assert.equal(pending?.type === 'network.pending' ? pending.reason : undefined, 'page_crashed')
-})
-
-/** A pipe transport through which a test can deliver a message as if the browser had sent it. */
-class InjectingTransport implements Transport {
-  readonly #inner: Transport
-  #handlers: TransportHandlers | undefined
-  /** The session id of the last target Retest attached to. */
-  lastSessionId: string | undefined
-
-  constructor(inner: Transport) {
-    this.#inner = inner
-  }
-
-  listen(handlers: TransportHandlers): void {
-    this.#handlers = handlers
-    this.#inner.listen({
-      ...handlers,
-      message: (text) => {
-        const message: unknown = JSON.parse(text)
-        if (isRecord(message) && isRecord(message['result']) && typeof message['result']['sessionId'] === 'string') this.lastSessionId = message['result']['sessionId']
-        handlers.message(text)
-      },
-    })
-  }
-
-  send(text: string): ReturnType<Transport['send']> {
-    return this.#inner.send(text)
-  }
-
-  close(): void {
-    this.#inner.close()
-  }
-
-  inject(message: object): void {
-    this.#handlers?.message(JSON.stringify(message))
-  }
-}
-
-async function launchInjecting(t: TestContext): Promise<{ browser: OwnedBrowser; transport: () => InjectingTransport }> {
-  const folder = await mkdtemp(join(tmpdir(), 'retest-browser-test-'))
-  let browser: OwnedBrowser | undefined
-  t.after(async () => {
-    const failures: unknown[] = []
-    const owned = browser
-    if (owned !== undefined) {
-      try {
-        await owned.close(closeMs)
-        assert.equal(groupExists(owned.pid), false)
-      } catch (error) { failures.push(error) }
-    }
-    // The injected detach leaves real messages coming from Chrome. Its diagnostic logger can recreate browser.log
-    // during recursive removal, so the transport and output must be closed before the folder is removed.
-    try { await rm(folder, { recursive: true, force: true }) } catch (error) { failures.push(error) }
-    if (failures.length > 0) throw new AggregateError(failures, 'Diagnostics fixture cleanup failed.')
-  })
-  let made: InjectingTransport | undefined
-  browser = await launchBrowser({ executablePath: browserPath(), logFile: join(folder, 'browser.log'), headless: true }, undefined, (pipe) => {
-    made = new InjectingTransport(new PipeTransport(pipe))
-    return made
-  })
-  return {
-    browser,
-    transport: () => {
-      assert.ok(made !== undefined)
-      return made
-    },
-  }
-}
-
-test('a connection to the page that ends leaves a partial capture, with open requests marked as lost', async (t) => {
-  const app = await openApp(t)
-  const { browser, transport } = await launchInjecting(t)
-  const page = await openPage(t, browser, app.url)
-  const pageSession = transport().lastSessionId
-  assert.ok(pageSession !== undefined, 'the page has a session')
-  const { diagnostics, written } = await startOn(page, browser, 'detached')
-  assertOk(await goto(page, '/diagnostics/pending'))
-  await delay(200)
-  // The browser's word that the page's target detached, as Chrome sends it when the target goes away.
-  transport().inject({ method: 'Target.detachedFromTarget', params: { sessionId: pageSession, targetId: 'injected' } })
-  const summary = onlySummary(diagnostics.finish('attempt_ended').summaries)
-  assert.ok(summary.console.state === 'partial', JSON.stringify(summary.console))
-  assert.match(summary.console.reason, /^the connection to the page ended at \S+ \(the target detached\), and nothing after it was captured$/)
-  const records = recordsOf(written)
-  assert.ok(records.some((record) => record.type === 'console' && record.text.text === 'waiting for the hanging request'))
-  const pending = records.find((record) => record.type === 'network.pending')
-  assert.equal(pending?.type === 'network.pending' ? pending.reason : undefined, 'connection_lost')
 })
 
 test('a capture that ended hears nothing more, though the page goes on', async (t) => {

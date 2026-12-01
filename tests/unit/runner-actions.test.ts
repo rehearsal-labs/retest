@@ -2,8 +2,8 @@ import type { EventBody } from '../../src/protocol/events.ts'
 import type { LocatorRecipe } from '../../src/protocol/locator.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { retestChromiumCapabilities } from '../../src/browser/capabilities.ts'
 import { declareDriver } from '../../src/driver/capabilities.ts'
+import { fakeBrowserCapabilities } from '../support/fake-browser.ts'
 import { scriptedTest } from '../support/scripted-process.ts'
 
 type ActionBody = Extract<EventBody, { type: 'action.completed' | 'action.failed' }>
@@ -219,7 +219,7 @@ describe('every key Playwright names and a delay (lane D3, C-022)', () => {
 })
 
 describe('keys held, text typed and a value typed key by key (lane D3, C-023)', () => {
-  const typingDriver = declareDriver({ driver: 'playwright', drives: 'chromium', who: 'A driver that types' }, [...retestChromiumCapabilities.capabilities, 'holdKeys', 'typeKeys', 'extra.everyKey'])
+  const typingDriver = declareDriver({ driver: 'playwright', drives: 'chromium', who: 'A driver that types' }, [...fakeBrowserCapabilities, 'holdKeys', 'typeKeys', 'extra.everyKey'])
 
   test('a key held or let go records the key and how; text typed records its length and never its text', async () => {
     const run = await scriptedTest({ fake: { capabilities: typingDriver } })
@@ -268,7 +268,7 @@ describe('keys held, text typed and a value typed key by key (lane D3, C-023)', 
 
 describe('the events of a pointer action with options (lane D3)', () => {
   const pointerDriver = declareDriver({ driver: 'playwright', drives: 'chromium', who: 'A driver with the pointer options' }, [
-    ...retestChromiumCapabilities.capabilities,
+    ...fakeBrowserCapabilities,
     'doubleClick',
     'clickAt',
     'extra.mouseButton',

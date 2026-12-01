@@ -15,7 +15,6 @@ import { dirname, join, sep, win32 } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { webRuntimeIdentity } from '../../src/browser/contract.ts'
-import { launchBrowser } from '../../src/browser/launch.ts'
 import { defaultRecordingSettings } from '../../src/config/read-recording.ts'
 import { frameRoute, restartHoldMs } from '../../src/driver/playwright/capture-frames.ts'
 import { launchPlaywright } from '../../src/driver/playwright/index.ts'
@@ -383,40 +382,6 @@ for (const name of ['retest-answer', 'retest-read']) customElements.define(name,
     t.diagnostic(`${engine}: the first frame came ${Math.round((first - secondEndedUs) / 1000)} ms after the second stretch ended, ${Math.round((first - firstEndedUs) / 1000)} ms after the first`)
   })
 }
-
-test('chromium: pictures and the layout measure are what the old Chromium driver takes, pixel for pixel and number for number', { timeout: 120_000 }, async (t) => {
-  const site = await servePages(t, { '/': stablePage })
-  const playwright = await openOn(t, await launchOn(t, 'chromium'), site.url)
-  const folder = await scratchFolder(t)
-  const old = await launchBrowser({ executablePath: browserPath(), logFile: join(folder, 'old.log'), headless: true })
-  t.after(() => old.close(closeMs))
-  const own = await old.newPage({ baseUrl: site.url }, setupMs)
-  t.after(() => own.dispose(closeMs))
-  for (const page of [playwright, own]) await goto(page, '/')
-  // Pictures: the same size and scale as today's, so stored baselines still compare; differing pixels are counted.
-  for (const request of [{}, { locator: { by: 'testId' as const, value: 'swatch' } }]) {
-    assert.ok(playwright.takePicture !== undefined && own.takePicture !== undefined)
-    const [taken, today] = [pictured(await playwright.takePicture(request, defaultTimeouts.action)), pictured(await own.takePicture(request, defaultTimeouts.action))]
-    const [image, before] = [readPng(taken.png), readPng(today.png)]
-    if (image.width !== before.width || image.height !== before.height) {
-      t.diagnostic(`the viewports differ: Playwright's picture is ${image.width} by ${image.height}, the old driver's ${before.width} by ${before.height}`)
-      continue
-    }
-    assert.deepEqual([taken.scale, taken.clip], [today.scale, today.clip], `the same scale and clip for ${JSON.stringify(request)}`)
-    let differing = 0
-    for (let at = 0; at < image.data.length; at += 4) if (image.data[at] !== before.data[at] || image.data[at + 1] !== before.data[at + 1] || image.data[at + 2] !== before.data[at + 2]) differing += 1
-    t.diagnostic(`picture ${JSON.stringify(request)}: ${image.width} by ${image.height} at scale ${taken.scale}, ${differing} pixels differ from the old Chromium driver's`)
-    assert.equal(differing, 0, 'the same pixels as the old Chromium driver takes')
-  }
-  const named = (value: string, words?: true): { locator: { by: 'testId'; value: string }; words?: true } => (words === undefined ? { locator: { by: 'testId', value } } : { locator: { by: 'testId', value }, words })
-  for (const command of [named('swatch'), named('cut-menlo', true), named('cut-courier', true), named('never'), named('cut', true)]) {
-    const [measured, today] = [await layoutOf(playwright, command), await layoutOf(own, command)]
-    assert.deepEqual(measured.targets, today.targets, `the same targets for ${JSON.stringify(command)}`)
-    assert.equal(measured.hidesSideways, today.hidesSideways)
-    if (measured.viewport.width === today.viewport.width) assert.deepEqual(measured, today)
-    else t.diagnostic(`the viewports differ: Playwright ${JSON.stringify(measured.viewport)}, the old driver ${JSON.stringify(today.viewport)}`)
-  }
-})
 
 // The recorder's own failures: each ends the recording with the record a reader already knows, leaves no ffmpeg behind,
 // and keeps no partial file as a video.

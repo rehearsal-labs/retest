@@ -11,7 +11,6 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, sep } from 'node:path'
 import { describe, test } from 'node:test'
-import { chromiumScope } from '../../src/diagnostics/chromium-collector.ts'
 import { parseArtifact } from '../../src/diagnostics/artifact.ts'
 import { eventsFile, resultFile } from '../../src/protocol/run-folder.ts'
 import { createAgentReporter } from '../../src/reporters/agent.ts'
@@ -19,6 +18,7 @@ import { createHumanReporter } from '../../src/reporters/human.ts'
 import { runFiles } from '../../src/runner/run.ts'
 import { readRunFolder } from '../../src/store/read-run-folder.ts'
 import { fakeLauncher } from '../support/fake-browser.ts'
+import { pageScope } from '../support/page-scope.ts'
 import { newRunFolder, quickTimeouts, readEvents, rootDir, supportFile } from '../support/run-harness.ts'
 
 // A path inside a pattern: a Windows path's backslashes are literal.
@@ -91,7 +91,7 @@ class DiagnosedPage implements OwnedPage {
     this.#onCapture?.()
     if (this.#hangs) await new Promise((resolve) => setTimeout(resolve, timeoutMs).unref())
     this.#sink = sink
-    return { scope: chromiumScope, stop: () => void (this.stops += 1) }
+    return { scope: pageScope, stop: () => void (this.stops += 1) }
   }
 }
 

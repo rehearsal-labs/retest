@@ -52,8 +52,8 @@ export function isCapability(text: string): text is Capability {
   return capabilityNames.some((name) => name === text) || /^extra\.[A-Za-z][A-Za-z0-9]*$/.test(text)
 }
 
-/** The drivers that declare capabilities: Retest's own web drivers, the Playwright driver, and the native drivers. */
-export type DriverId = 'retest' | 'playwright' | 'webdriveragent' | 'mac2' | 'agent-device'
+/** The drivers that declare capabilities: the Playwright driver, and the native drivers. */
+export type DriverId = 'playwright' | 'webdriveragent' | 'mac2' | 'agent-device'
 
 /** What a driver drives: a web engine, an Electron app, or a kind of native app. */
 export type Driven = WebEngine | 'electron' | NativeKind
@@ -70,11 +70,6 @@ export type DriverIdentity = {
   readonly drives: Driven
   readonly who: string
   readonly advice?: Readonly<Partial<Record<Capability, CapabilityAdvice>>>
-  /**
-   * The parts of R7 and R8 the driver enforces in its own code although it lacks the capability the part stands on,
-   * such as Retest's own Firefox driver, which fails the action on a dialog it cannot hand to a test.
-   */
-  readonly enforcesInOwnCode?: readonly NotEnforced['part'][]
 }
 
 /** What a driver declares: who it is, and the capabilities it has. */
@@ -86,9 +81,8 @@ export type DriverDeclaration = DriverIdentity & { readonly capabilities: Readon
  * @example declareDriver({ driver: 'playwright', drives: 'firefox', who: 'The Playwright driver on Firefox' }, ['click', 'fill']).capabilities.has('swipe') // false
  */
 export function declareDriver(identity: DriverIdentity, capabilities: readonly Capability[]): DriverDeclaration {
-  const { driver, drives, who, advice, enforcesInOwnCode } = identity
-  const own = enforcesInOwnCode === undefined ? {} : { enforcesInOwnCode }
-  return Object.freeze({ driver, drives, who, ...(advice === undefined ? {} : { advice }), ...own, capabilities: new Set(capabilities) })
+  const { driver, drives, who, advice } = identity
+  return Object.freeze({ driver, drives, who, ...(advice === undefined ? {} : { advice }), capabilities: new Set(capabilities) })
 }
 
 /** Whether a driver declared a capability. */
@@ -141,7 +135,7 @@ export function undeclared(declaration: DriverDeclaration, needed: readonly Capa
  * The one error for a locator that uses a form a driver without `locatorForms` does not find, such as `filter()` or
  * XPath, naming the member that needs it (lane D1); undefined when the driver declared it, or no locator uses one.
  *
- * @example locatorFormUndeclared(retestChromiumCapabilities, [{ by: 'altText', text: 'Logo' }])?.message // "Not supported: locatorForms\nRetest's own Chromium driver cannot find with getByAltText().\n…"
+ * @example locatorFormUndeclared(mac2Capabilities, [{ by: 'altText', text: 'Logo' }])?.message // "Not supported: locatorForms\nRetest's macOS app driver cannot find with getByAltText().\n…"
  */
 export function locatorFormUndeclared(declaration: DriverDeclaration, locators: readonly LocatorRecipe[]): Failure | undefined {
   if (declaration.capabilities.has('locatorForms')) return undefined
@@ -333,8 +327,8 @@ const nativeParts: readonly RulePart[] = [{ rule: 'R8', part: 'dialog', capabili
 const nativeKinds: ReadonlySet<Driven> = new Set<NativeKind>(['ios-simulator', 'macos', 'android'])
 
 /**
- * The parts of R7 and R8 a driver does not enforce, because it lacks the capability each stands on and does not
- * enforce the part in its own code, so the session's record can name them. R8's window part does not apply to an
+ * The parts of R7 and R8 a driver does not enforce, because it lacks the capability each stands on, so the session's
+ * record can name them. R8's window part does not apply to an
  * Electron app, which opens its own windows as a matter of course (DECISIONS.md D104). Empty for a driver that
  * enforces every part.
  *
@@ -343,7 +337,7 @@ const nativeKinds: ReadonlySet<Driven> = new Set<NativeKind>(['ios-simulator', '
 export function unenforcedRuleParts(declaration: DriverDeclaration): RulePart[] {
   const parts = nativeKinds.has(declaration.drives) ? nativeParts : webParts
   return parts.filter(({ part, capability }) => {
-    if (declaration.capabilities.has(capability) || declaration.enforcesInOwnCode?.includes(part) === true) return false
+    if (declaration.capabilities.has(capability)) return false
     return !(part === 'window' && declaration.drives === 'electron')
   }).map((part) => ({ ...part }))
 }

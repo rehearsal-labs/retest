@@ -1,7 +1,8 @@
-import type { LaunchOptions, OwnedBrowser } from '../browser/contract.ts'
+import type { OwnedBrowser } from '../browser/contract.ts'
 import type { ResolvedExecutable } from '../browser/executables.ts'
 import type { LoadedChromiumTarget } from '../config/loaded.ts'
 import type { ConfigResult } from '../config/validate.ts'
+import type { PlaywrightLaunch } from '../driver/choice.ts'
 import type { ExitCode } from '../protocol/events.ts'
 import type { RunResult } from '../protocol/result.ts'
 import type { Reporter } from '../reporters/reporter.ts'
@@ -20,7 +21,8 @@ export type CliDependencies = {
   loadConfig: (path: string) => Promise<ConfigResult>
   /** Where a Chromium target's browser is installed, or why it was not found. */
   resolveExecutable: (target: LoadedChromiumTarget) => ResolvedExecutable
-  launchBrowser: (options: LaunchOptions, timeoutMs: number) => Promise<OwnedBrowser>
+  /** Starts a browser on the Playwright driver, as a run starts it. */
+  launchBrowser: (options: PlaywrightLaunch, timeoutMs: number) => Promise<OwnedBrowser>
   /** Whether any HTTP answer comes from `url` within `timeoutMs`. */
   probeReady: (url: string, timeoutMs: number) => Promise<boolean>
   /** Reuses the server that answers at `ready`, or runs the command and waits for it. Throws when it never answers. */

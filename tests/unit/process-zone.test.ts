@@ -9,7 +9,7 @@ import { unixOnly } from '../support/platform-skip.ts'
 const zones = unixOnly('a start read through ps in a time zone exists only on Unix; Windows keeps each process start as UTC ticks')
 
 const probe = fileURLToPath(new URL('./process-zone-probe.ts', import.meta.url))
-const readers = ['metadata sync', 'metadata async', 'shared table', 'shared individual', 'shared async table', 'shared async individual', 'native command', 'native list', 'native table', 'native own', 'firefox table', 'firefox async table', 'firefox liveness', 'firefox individual', 'firefox async individual', 'webkit start', 'webkit table', 'webkit async table', 'webkit individual', 'webkit async individual', 'media table', 'media async table', 'media individual', 'media async individual', 'media owner start', 'install start']
+const readers = ['metadata sync', 'metadata async', 'shared table', 'shared individual', 'shared async table', 'shared async individual', 'native command', 'native list', 'native table', 'native own', 'media table', 'media async table', 'media individual', 'media async individual', 'media owner start', 'install start']
 const results: unknown[] = []
 before(async () => {
   if (zones !== false) return
