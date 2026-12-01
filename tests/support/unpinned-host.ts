@@ -1,4 +1,4 @@
-import { buildPlatform } from '../../src/browser/builds.ts'
+import { buildPlatform } from '../../src/cli/install/builds.ts'
 import { mediaTarget } from '../../src/cli/install/media-pins.ts'
 
 // Retest pins its browser builds for macOS arm64, Linux x64 and Windows x64, and its media binary where it has a

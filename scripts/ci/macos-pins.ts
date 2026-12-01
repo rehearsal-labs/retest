@@ -1,7 +1,7 @@
-import type { ArchiveEngine, ArchivePin } from '../../src/browser/builds.ts'
+import type { ArchiveEngine, ArchivePin } from '../../src/cli/install/builds.ts'
 import { createHash } from 'node:crypto'
 import { lstat } from 'node:fs/promises'
-import { findPin, pinRefusal, readFileSha256 } from '../../src/browser/builds.ts'
+import { findPin, pinRefusal, readFileSha256 } from '../../src/cli/install/builds.ts'
 import { minimumRust } from '../../src/cli/install/media-pins.ts'
 
 // The pinned builds a macOS integration shard prepares, read from the product's own pins: the Electron archive and the

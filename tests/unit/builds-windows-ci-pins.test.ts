@@ -1,8 +1,8 @@
-import type { ArchivePin } from '../../src/browser/builds.ts'
+import type { ArchivePin } from '../../src/cli/install/builds.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { windowsArchiveEngines, windowsArchivePin, windowsArchivesKey, windowsSetupPins } from '../../scripts/ci/windows-pins.ts'
-import { findPin } from '../../src/browser/builds.ts'
+import { findPin } from '../../src/cli/install/builds.ts'
 
 // The pins a Windows integration shard prepares, and the key of the cache that keeps their archives.
 

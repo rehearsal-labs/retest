@@ -1,8 +1,8 @@
-import type { BuildEngine, BuildInspection, BuildPin, BuildPlatform, CacheFolders, PinnedLicences, PinRefusal } from '../../browser/builds.ts'
+import type { BuildEngine, BuildInspection, BuildPin, BuildPlatform, CacheFolders, PinnedLicences, PinRefusal } from './builds.ts'
 import type { Style } from '../../reporters/style.ts'
 import type { InstallResult } from './install-archive.ts'
 import { dirname } from 'node:path'
-import { describePin, describePlatform, pinRefusal } from '../../browser/builds.ts'
+import { describePin, describePlatform, pinRefusal } from './builds.ts'
 import { retestCommand } from '../../reporters/commands.ts'
 import { addressProblem } from './download.ts'
 

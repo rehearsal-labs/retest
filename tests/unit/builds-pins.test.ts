@@ -1,8 +1,8 @@
-import type { BuildEngine, BuildPin } from '../../src/browser/builds.ts'
+import type { BuildEngine, BuildPin } from '../../src/cli/install/builds.ts'
 import assert from 'node:assert/strict'
 import { basename, join } from 'node:path'
 import { describe, test } from 'node:test'
-import { buildEngines, buildFolder, buildPlatform, cacheFolders, cacheVariable, describePin, describePlatform, environmentVariable, findPin, installedExecutablePath, pinnedBuilds, pinRefusal, unpinnedMessage } from '../../src/browser/builds.ts'
+import { buildEngines, buildFolder, buildPlatform, cacheFolders, cacheVariable, describePin, describePlatform, environmentVariable, findPin, installedExecutablePath, pinnedBuilds, pinRefusal, unpinnedMessage } from '../../src/cli/install/builds.ts'
 import { nativePins, pinKey } from '../../src/native/executors.ts'
 
 const hex = /^[0-9a-f]{64}$/

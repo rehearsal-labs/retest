@@ -1,6 +1,6 @@
-import type { BuildEngine, BuildPlatform } from '../../browser/builds.ts'
+import type { BuildEngine, BuildPlatform } from '../install/builds.ts'
 import type { Command } from '../command.ts'
-import { buildEngines, buildPlatform, cacheFolders, cacheVariable, findPin, inspectBuilds, unpinnedMessage } from '../../browser/builds.ts'
+import { buildEngines, buildPlatform, cacheFolders, cacheVariable, findPin, inspectBuilds, unpinnedMessage } from '../install/builds.ts'
 import { createStyle } from '../../reporters/style.ts'
 import { interruptedExitCode } from '../../runner/outcome.ts'
 import { listWords } from '../../shared/list-words.ts'

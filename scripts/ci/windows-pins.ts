@@ -1,6 +1,6 @@
-import type { ArchiveEngine, ArchivePin } from '../../src/browser/builds.ts'
+import type { ArchiveEngine, ArchivePin } from '../../src/cli/install/builds.ts'
 import { createHash } from 'node:crypto'
-import { findPin, pinRefusal } from '../../src/browser/builds.ts'
+import { findPin, pinRefusal } from '../../src/cli/install/builds.ts'
 
 // The pinned builds a Windows integration shard prepares, read from the product's own pins: the Electron archive and
 // the key of the cache that keeps it. The key names exactly what the cache holds, so a changed pin starts a new

@@ -1,7 +1,7 @@
-import type { ArchiveFormat } from '../../browser/builds.ts'
+import type { ArchiveFormat } from './builds.ts'
 import { lstat } from 'node:fs/promises'
 import { win32 } from 'node:path'
-import { environmentVariable } from '../../browser/builds.ts'
+import { environmentVariable } from './builds.ts'
 import { describeCommand, runCommand } from '../../native/processes.ts'
 import { isMissingFile } from '../../shared/error-code.ts'
 
