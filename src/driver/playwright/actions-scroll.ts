@@ -7,9 +7,10 @@ import { wheelDelta, wheelUnits } from '../../browser/wheel-delta.ts'
 import { describeLocator } from '../../protocol/locator.ts'
 import { scrollProblem } from '../../protocol/scroll-delta.ts'
 import { deliver, deliverUnguarded, findOne, nextPause, pageFactsNow, readPageView, sentFailure } from './actions.ts'
-import { mobileWheel, stillOpening } from './actions-failures.ts'
+import { mobileWheel, noMobileWheel, stillOpening } from './actions-failures.ts'
 import { playwrightCapabilities } from './capabilities.ts'
 import { playwrightErrorText } from './errors.ts'
+import { laidOutAsPhone } from './runtime-context.ts'
 
 // Scroll: one turn of the mouse wheel, at the centre of the element, or of the viewport without one. The mouse first
 // moves onto the element through Playwright's own hover, whose wait holds the element visible, still and uncovered, as
@@ -23,8 +24,13 @@ import { playwrightErrorText } from './errors.ts'
 export async function scroll(session: PageSession, command: Extract<BrowserCommand, { kind: 'scroll' }>, call: Call): Promise<CommandResult> {
   const problem = scrollProblem(command)
   if (problem !== undefined) return { ok: false, failure: problem }
+  // Playwright's WebKit turns no wheel on a page laid out as a phone, and on macOS its mouse goes to the element's place
+  // unzoomed on such a page zoomed out to fit, so the move before the wheel waited out its time there: the scroll is
+  // refused before any input (lane G1, browser-frames on macOS).
+  const described = command.locator === undefined ? 'scroll the page' : `scroll ${describeLocator(command.locator)}`
+  if (session.engine === 'webkit' && laidOutAsPhone(session.context)) return { ok: false, failure: noMobileWheel(described, playwrightCapabilities(session.engine), false) }
   if (command.locator === undefined) return scrollPage(session, command, call)
-  const action = `scroll ${describeLocator(command.locator)}`
+  const action = described
   const found = await findOne(session, command.locator, call)
   if (!found.ok) return found
   const moved = await deliver(session, call, { recipe: command.locator, locator: found.locator, action: 'hover' }, 'hover', (limits) => found.locator.hover(limits))

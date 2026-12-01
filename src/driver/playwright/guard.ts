@@ -493,7 +493,10 @@ class GuardedRun {
         throw error
       }
       letFramesGo(frames)
-      const seen = await this.#verdict(armed.documentId)
+      // The window in which a navigation request is the command's lasts until the guard has said what reached the page:
+      // Playwright can tell of the request after its call returned, and the guard's word of a page that has already
+      // moved on (`replaced`) holds no address to credit it by (browser-navigation and conformance F9.3 on macOS).
+      const seen = await this.#session.navigation.delivering(this.#call.commandToken, () => this.#verdict(armed.documentId))
       const outside = around === undefined ? undefined : await ask(this.#session.page, { op: 'verdict', documentId: around.documentId, arming: around.arming }, this.#graceMs())
       const strays = needsStrays(seen, arming.action) ? await this.#straysElsewhere() : undefined
       const judged = takenAroundFrame(judge(seen, arming, strays), seen, outside, arming.action)
