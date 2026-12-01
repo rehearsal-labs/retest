@@ -54,12 +54,12 @@ describe('context options', () => {
     assert.equal(browsersOpenFailure(new Error('browser.newContext: Unknown permission: x'), undefined, 'chromium'), undefined)
   })
 
-  test('a browser that is not installed says how to install it, from the Playwright release Retest runs', () => {
-    assert.equal(installAdvice('Firefox', undefined), 'Install it with npx playwright@1.65.1 install firefox.')
-    assert.equal(installAdvice('Chromium', 'chrome-beta'), 'Install it with npx playwright@1.65.1 install chrome-beta.')
-    assert.equal(installAdvice('Chromium', 'msedge-dev'), 'Install it with npx playwright@1.65.1 install msedge-dev.')
-    assert.equal(installAdvice('Chromium', 'chrome-canary'), "Install it from Google's own download page; Playwright's installer does not install chrome-canary.")
-    assert.equal(installAdvice('Chromium', 'msedge-canary'), "Install it from Microsoft's own download page; Playwright's installer does not install msedge-canary.")
+  test('a browser that is not installed says how to install it, with retest install', () => {
+    assert.equal(installAdvice('Firefox', undefined), 'Install it with npx retest install firefox.')
+    assert.equal(installAdvice('Chromium', 'chrome'), 'Install it with npx retest install chrome.')
+    assert.equal(installAdvice('Chromium', 'msedge'), 'Install it with npx retest install msedge.')
+    assert.equal(installAdvice('Chromium', 'chrome-beta'), "Install it from Google's own download page; retest install installs the stable release of Chrome and Edge alone.")
+    assert.equal(installAdvice('Chromium', 'msedge-canary'), "Install it from Microsoft's own download page; retest install installs the stable release of Chrome and Edge alone.")
   })
 })
 

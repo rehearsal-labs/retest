@@ -2,26 +2,20 @@ import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import type { ArchivePin, CacheFolders } from '../../src/browser/builds.ts'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
 import { createReadStream, existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { chmod, mkdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
-import { homedir, tmpdir } from 'node:os'
+import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { buildFolder, buildPlatform, cacheFolders, describePin, findPin, inspectBuild, installedExecutablePath, readInstalledRecord } from '../../src/browser/builds.ts'
 import { archivePath, installArchive, installLockPath } from '../../src/cli/install/install-archive.ts'
 import { takeInstallLock } from '../../src/cli/install/lock.ts'
-import { systemUnpackTools, unpackArchive } from '../../src/cli/install/unpack.ts'
+import { systemUnpackTools } from '../../src/cli/install/unpack.ts'
 import { sha256Hex } from '../../src/shared/sha256.ts'
 import { isArray, isPlainObject } from '../../src/protocol/schema.ts'
 import { tempFolder } from '../support/temp-folder.ts'
 import { repositoryRoot, runCli, writeFiles, writeProject } from './cli-harness.ts'
-
-// No unpack here leaves anything behind for it to report.
-function noReport(line: string): void {
-  assert.fail(`The unpack reported: ${line}`)
-}
 
 // `retest install` against a stand-in archive server this test runs on 127.0.0.1: the Electron 44.5.1 archive from its
 // proof cache, and small stand-in builds made here. Publisher archives are local fixtures; nothing is fetched from a

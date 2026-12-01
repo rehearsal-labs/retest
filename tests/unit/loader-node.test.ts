@@ -4,19 +4,19 @@ import { readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
 import { runChecks } from '../../src/cli/doctor/checks.ts'
 import { chromium } from '../../src/config/define.ts'
+import { LaunchError } from '../../src/driver/contract.ts'
 import { meetsMinimum, minimumNodeVersion, probeTransformer, testProcessFlags } from '../../src/loader/node.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { loadedConfig } from './cli-fixtures.ts'
 
 const config = loadedConfig('/work', { apps: { web: chromium({ executablePath: '/fake/chromium' }) } })
-const missing = { class: 'setup_failed' as const, message: 'There is no browser at /fake/chromium.' }
+const missing = 'No browser at /fake/chromium. Pass the path to a Chromium or Chrome executable.'
 
 // Doctor on one app whose browser is missing, so nothing launches and its line follows Node's.
 async function doctorChecks(node: NodeFacts) {
   const checks = await runChecks(config, {
     dependencies: {
-      resolveExecutable: () => ({ ok: false, failure: missing, tried: ['/fake/chromium'] }),
-      launchBrowser: () => assert.fail('no browser launches'),
+      launchBrowser: () => Promise.reject(new LaunchError(missing)),
       probeReady: () => assert.fail('the app has no address to ask'),
       startAppServer: () => assert.fail('the app has no server'),
       env: { NODE_OPTIONS: '--max-old-space-size=4096' },
@@ -26,7 +26,8 @@ async function doctorChecks(node: NodeFacts) {
     logFolder: '/tmp/retest-doctor-unused',
     node,
   })
-  assert.deepEqual(checks.at(-1), { group: 'web', subject: 'chromium()', ok: false, text: missing.message }, 'the target is checked after Node')
+  const last = checks.at(-1)
+  assert.deepEqual([last?.group, last?.subject, last?.ok, last?.text], ['web', 'chromium()', false, missing], 'the target is checked after Node')
   return checks.slice(0, -1)
 }
 

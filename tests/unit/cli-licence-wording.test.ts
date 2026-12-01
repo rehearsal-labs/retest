@@ -33,7 +33,10 @@ test('install notice wording is exact', () => {
   }
 })
 
-test('the install CLI prints its notice message once per named pin and hides detailed notice events', { skip: unpinnedBuilds }, async () => {
+// A machine Retest pins no build for, such as Linux x64, has no pin to name here.
+const noPins = pinnedBuilds.some((pin) => pin.platform === buildPlatform()) ? false : `unverified here: Retest pins no build for ${process.platform} ${process.arch}`
+
+test('the install CLI prints its notice message once per named pin and hides detailed notice events', { skip: unpinnedBuilds || noPins }, async () => {
   const platform = buildPlatform()
   assert.ok(platform !== undefined)
   const { home, folders } = temporaryCache()

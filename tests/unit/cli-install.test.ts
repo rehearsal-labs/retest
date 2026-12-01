@@ -13,7 +13,7 @@ import { describeResult } from '../../src/cli/install/report.ts'
 import { createStyle } from '../../src/reporters/style.ts'
 import { tempFolder } from '../support/temp-folder.ts'
 import { unpinnedBuilds } from '../support/unpinned-host.ts'
-import { homeEnvironment, listeningPort, temporaryCache } from './builds-fixtures.ts'
+import { homeEnvironment, listeningPort } from './builds-fixtures.ts'
 import { fakeCli } from './cli-fixtures.ts'
 
 // `retest install` through the command line with a home folder of its own. Real downloads never happen here: the

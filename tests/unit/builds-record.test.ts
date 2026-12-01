@@ -10,7 +10,7 @@ import { folderChecksum } from '../../src/native/executors.ts'
 import { sha256Hex } from '../../src/shared/sha256.ts'
 import { unixOnly } from '../support/platform-skip.ts'
 import { tempFolder } from '../support/temp-folder.ts'
-import { escapePattern, homeEnvironment, installStandIn, standInLicence, standInPin, temporaryCache, writeEntries } from './builds-fixtures.ts'
+import { escapePattern, installStandIn, standInLicence, standInPin, temporaryCache, writeEntries } from './builds-fixtures.ts'
 
 const noFifos = unixOnly('a Windows file system has no FIFOs')
 
@@ -148,7 +148,7 @@ describe('inspecting the cache', () => {
 
 describe('what inspection holds against the pin, not the record', () => {
   test('a folder for a pin retest install refuses is never installed, whatever its record and files say, and offers no executable', async () => {
-    const { home, folders } = temporaryCache()
+    const { folders } = temporaryCache()
     // Every file the record names is there as recorded; only the pin has no archive checksum, so no install of
     // Retest's could have put it there.
     const unpinned = standInPin()
@@ -203,7 +203,7 @@ describe('what inspection holds against the pin, not the record', () => {
   })
 
   test('a FIFO where a licence belongs makes the build damaged at once, without waiting on it', { timeout: 10_000, skip: noFifos }, async () => {
-    const { home, folders } = temporaryCache()
+    const { folders } = temporaryCache()
     const pin = standInPin({ sha256: sha256Hex('archive') })
     const { folder } = await installStandIn(folders, pin)
     const licence = join(folder, 'build/LICENSE')
@@ -249,7 +249,7 @@ describe('what inspection holds against the pin, not the record', () => {
   })
 
   test('a FIFO where the record belongs makes the build damaged at once, without waiting on it', { timeout: 10_000, skip: noFifos }, async () => {
-    const { home, folders } = temporaryCache()
+    const { folders } = temporaryCache()
     const pin = standInPin({ sha256: sha256Hex('archive') })
     const { folder } = await installStandIn(folders, pin)
     await rm(join(folder, recordFile))

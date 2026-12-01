@@ -1,5 +1,4 @@
 import type { PlaywrightLaunch } from '../../src/driver/choice.ts'
-import type { CliDependencies } from '../../src/cli/command.ts'
 import type { LoadedConfig } from '../../src/config/loaded.ts'
 import type { AppServerOptions } from '../../src/runner/app-server.ts'
 import assert from 'node:assert/strict'

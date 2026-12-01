@@ -233,7 +233,7 @@ describe('init --ci github', () => {
         '      - uses: actions/setup-node@v4',
         '        with: { node-version: 24 }',
         '      - run: npm ci',
-        '      - run: npx playwright@1.65.1 install --with-deps chrome',
+        '      - run: npx retest install --with-deps chrome',
         '      - run: npm run typecheck:e2e',
         '      - run: npm run test:e2e',
         '      - uses: actions/upload-artifact@v4',

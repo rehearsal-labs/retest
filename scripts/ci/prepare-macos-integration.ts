@@ -21,7 +21,6 @@ import { archiveMatchesPin, macosArchiveEngines, macosArchivePin } from './macos
 async function prepare(folder: string, environmentFile: string, cache: string | undefined): Promise<void> {
   if (buildPlatform() !== 'mac-arm64') throw new Error('This setup requires macOS arm64.')
   const version = execFileSync('/usr/bin/sw_vers', ['-productVersion'], { encoding: 'utf8', timeout: 5000 }).trim()
-  const parts = /^(\d+)\.(\d+)(?:\.\d+)?$/.exec(version)
   process.stdout.write(`Preparing pinned integration prerequisites on macOS ${version} ${process.arch}\n`)
   const folders = cacheFolders(process.env)
   const target = mediaTarget()
