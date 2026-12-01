@@ -22,6 +22,7 @@ import {
   testNamed,
   waitFor,
 } from './cli-harness.ts'
+import { drivenByPlaywright } from './engines.ts'
 import { killBrowserFromOutside } from './outside-kill.ts'
 
 // From the timed-out test's start to the run's end: opening its page, its budget, the second its stopped process has
@@ -73,7 +74,8 @@ test('timeout: a test stuck in an endless loop is ended with its process, and th
 })
 
 // Chrome gives the picture of the page it still shows at once on Linux, and on a fresh macOS machine can give none, so
-// either is right; what is never right is no word at all, or a wait of the cleanup budget for it.
+// either is right; what is never right is no word at all, or a wait of the cleanup budget for it. On the Playwright
+// driver the picture gets the cleanup budget, not the second, and is kept (C-062).
 test('timeout: a test out of time while its page opens a document the app holds waits a second for its screenshot, and keeps it or says why not', async (t) => {
   const run = await runTimeout(t, 'held-navigation-timeout')
   assert.equal(run.exit.code, 1)
@@ -84,6 +86,7 @@ test('timeout: a test out of time while its page opens a document the app holds 
   const gaps = eventsOf(run.events, 'evidence.failed').filter((event) => event.attemptId === timedOut.attemptId)
   const pictured = [...captured, ...gaps]
   assert.equal(pictured.length, 1, 'the screenshot was taken or its absence said, once')
+  if (drivenByPlaywright()) assert.deepEqual(gaps.map((gap) => gap.message), [], 'the Playwright driver keeps the picture')
   if (captured.length === 1) assert.equal(timedOut.evidence.length, 1, 'the picture the page gave is kept')
   else assert.deepEqual([gaps[0]?.message, timedOut.evidence], [`The page was still opening another document when the test ran out of time, and gave no picture within ${abortGraceMs} ms.`, []])
   t.diagnostic(captured.length === 1 ? 'The page gave its picture.' : 'The page gave no picture within the second.')

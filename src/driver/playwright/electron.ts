@@ -4,7 +4,6 @@ import type { ElectronLaunchOptions, ElectronRuntime, ElectronVersions, WindowsR
 import type { OpenedPopup, PopupEnd } from '../../browser/popups.ts'
 import type { DialogType } from '../../protocol/dialogs.ts'
 import type { Failure } from '../../protocol/failures.ts'
-import type { StorageState } from '../../protocol/storage-state.ts'
 import type { ProcessExit } from '../../shared/process-exit.ts'
 import type { DriverDeclaration } from '../capabilities.ts'
 import type { ElectronApp } from './electron-page.ts'
@@ -35,7 +34,7 @@ import { holdLaunch, prepareOwnedLaunch } from '../../shared/process-system.ts'
 import { notSupported, openingCapabilities, undeclared } from '../capabilities.ts'
 import { playwrightElectronCapabilities } from './capabilities.ts'
 import { registerMeasureEngine } from './capture-measure.ts'
-import { electronArguments, electronEnvironment, electronHold, fuseFile, readInspectFuse, releaseSource, withoutPlaywrightSignalHandlers } from './electron-launch.ts'
+import { electronArguments, electronEnvironment, electronHold, electronHostRefusal, fuseFile, packagedApp, readInspectFuse, releaseSource, withoutPlaywrightSignalHandlers } from './electron-launch.ts'
 import { committedFirst, ElectronWindowPage } from './electron-page.ts'
 import { AppWindows, MainProcessWindows } from './electron-windows.ts'
 import { isTimeout, playwrightErrorText } from './errors.ts'
@@ -44,7 +43,6 @@ import { loadPlaywright, playwrightVersion } from './library.ts'
 import { contextEvents } from './page-events.ts'
 import { registerFilesFinder } from './page-events-files.ts'
 import { endGroup, groupAlive } from './runtime.ts'
-import { playwrightState, stateRefusal } from './runtime-context.ts'
 import { watchGroup } from './runtime-watch.ts'
 
 // Lane B8, Electron (V2): an Electron app on Playwright's Electron support, `_electron.launch` with the app's own
@@ -82,6 +80,8 @@ const firstLoadMs = 10_000
 export async function launchElectron(options: ElectronLaunchOptions, timeoutMs: number = launchTimeoutMs): Promise<ElectronRuntime> {
   const startedAt = monotonicClock()
   const deadline = new Deadline(timeoutMs, { startedAt })
+  const host = electronHostRefusal(options.app)
+  if (host !== undefined) throw new LaunchError(host)
   await checkElectronFiles(options.executablePath, options.appPath)
   const executable = resolve(options.executablePath)
   await refuseUnlaunchable(executable)
@@ -205,6 +205,18 @@ async function refuseUnlaunchable(executable: string): Promise<void> {
   if (fuse === 'absent' && (await readElectronVersion(executable, '')) === undefined) {
     throw new LaunchError(`${executable} is not Electron: its files name no Electron release, and it holds no Electron fuses. ${giveBinary}`)
   }
+  const carried = await packagedApp(executable)
+  if (carried !== undefined) throw new LaunchError(packagedAppRefusal(executable, carried))
+}
+
+/**
+ * The refusal for a packaged Electron app, which runs the app it carries at `carried` in place of the `appPath` Retest
+ * gives it.
+ *
+ * @example packagedAppRefusal('/Applications/Desk.app/Contents/MacOS/Desk', '/Applications/Desk.app/Contents/Resources/app.asar')
+ */
+export function packagedAppRefusal(executable: string, carried: string): string {
+  return `${executable} is a packaged Electron app: it carries its own app, ${carried}, and runs that in place of appPath. Retest does not test a packaged app yet, so it started nothing. Give Electron's own binary, such as the one in node_modules/electron, as executablePath, and the app's folder as appPath.`
 }
 
 /**
@@ -361,9 +373,8 @@ class PlaywrightElectronApp implements ElectronRuntime {
 
   /**
    * The app's first window, given once, as the test's page. The app has no address of its own and takes no emulated
-   * screen or proxy, each refused by name. A saved sign-in state is restored into the app's default session where
-   * Playwright can, and refused by name where it cannot. The window's downloads are saved in the folder the options
-   * name, and a window in a session of its own refuses a wait for one by name.
+   * screen, proxy or saved sign-in state, each refused by name (C-091, C-096). The window's downloads are saved in the
+   * folder the options name, and a window in a session of its own refuses a wait for one by name.
    */
   async newPage(options: NewPageOptions, timeoutMs: number): Promise<WebSession> {
     const { app, target } = this.#named
@@ -372,13 +383,9 @@ class PlaywrightElectronApp implements ElectronRuntime {
     if (lacking !== undefined) throw new BrowserError({ ...lacking, details: { ...lacking.details, app, target } })
     const refused = electronPageRefusal(options)
     if (refused !== undefined) throw new BrowserError({ class: 'unsupported', message: `The Electron app ${app} ${refused}`, details: { app, target } })
-    // A saved state is refused by name as a browser's context refuses it, before anything is restored.
-    const unrestorable = stateRefusal(options.storageState)
-    if (unrestorable !== undefined) throw new BrowserError(unrestorable)
     if (this.#pageGiven) throw new BrowserError({ class: 'setup_failed', message: `The first window of the Electron app ${app} is already a test's page.` })
     this.#pageGiven = true
     const deadline = new Deadline(timeoutMs)
-    if (options.storageState !== undefined) await this.#restore(options.storageState, deadline)
     const downloadsRefused = options.downloads === undefined ? undefined : await this.#downloadsRefusal(deadline)
     await this.#firstLoaded(deadline)
     const answered = this.#early.handOver(this.#first)
@@ -467,22 +474,6 @@ class PlaywrightElectronApp implements ElectronRuntime {
     })
     const closed = (): boolean => page.isClosed() && this.connected
     return { page: window, follow, first: (timeoutMs) => committedFirst(window, () => firstNavigation(follow, gone, timeoutMs)), gone, closed }
-  }
-
-  // Restores a saved state into the app's default session, which Playwright does for cookies and each origin's storage.
-  async #restore(state: StorageState, deadline: Deadline): Promise<void> {
-    const { app, target } = this.#named
-    try {
-      await within(this.#context.setStorageState(playwrightState(state)), deadline.commandTimeoutMs, 'restoring the state took too long')
-    } catch (error) {
-      const refused = notSupported(this.capabilities, {
-        capability: 'savedState',
-        cannot: `restore the saved sign-in state into the Electron app ${app}: ${playwrightErrorText(error)}`,
-        instead: "Set userDataDir to keep the app's data from one launch to the next.",
-        details: { app, target },
-      })
-      throw new BrowserError(refused, { cause: error })
-    }
   }
 
   // Playwright gives the first window once its document has committed, which can be before the document's own scripts

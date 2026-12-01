@@ -3,6 +3,7 @@ import { originAndPath } from '../../browser/page-url.ts'
 import { failureSchema } from '../../protocol/failures.ts'
 import { parse } from '../../protocol/schema.ts'
 import { DeadlineReached } from './call.ts'
+import { pinGoneText } from './finders-engine.ts'
 
 // How a Playwright error becomes a Retest failure. Playwright's own message never goes into a failure whole: its call
 // log can name a full address with its query, and a later line can quote page text. Only `playwrightErrorText`, the
@@ -149,6 +150,18 @@ export function timedOut({ command, timeoutMs, inputSent }: Attempt): Failure {
 }
 
 /**
+ * The failure for a pinned command whose element the page removed while a call waited for it (`pinPart`). Before any
+ * input it is `stale`: the element changed since the runner's look, which looks again and acts on what it finds. After
+ * input began, whether that took effect is unknown (R4).
+ *
+ * @example pinGone("click getByTestId('save')", false).details // { stale: true, inputSent: false }
+ */
+export function pinGone(command: string, inputSent: boolean): Failure {
+  if (inputSent) return { class: 'outcome_unknown', message: `Retest began to ${command}, then the page removed its element, so it cannot tell whether that took effect.`, details: { inputSent: true } }
+  return { class: 'not_actionable', message: `Could not ${command}: the page removed the element the look before it found as Retest came to act, so Retest sent nothing.`, details: { stale: true, inputSent: false } }
+}
+
+/**
  * The failure for anything a Playwright call threw while Retest ran a command, in this order: the command was stopped,
  * the page is gone, the time ran out, or the browser answered with an error. An error after the input was handed over
  * leaves the outcome unknown (R4); one before it says what the browser said, and that nothing was sent. Never throws.
@@ -159,6 +172,7 @@ export function failureFromPlaywright(error: unknown, context: ErrorContext): Fa
   if (error instanceof Refusal) return error.failureFor(context)
   const gone = context.lost ?? closedReason(error)
   if (gone !== undefined) return connectionEnded(command, inputSent, gone)
+  if (error instanceof Error && error.message.includes(pinGoneText)) return pinGone(command, inputSent)
   if (isTimeout(error)) return timedOut(context)
   const said = playwrightErrorText(error)
   if (inputSent) {

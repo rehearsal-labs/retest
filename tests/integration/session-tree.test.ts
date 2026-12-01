@@ -21,7 +21,8 @@ import { drivenByPlaywright } from './engines.ts'
 // count of the rest, narrowed to one part by a locator. A password field's value is never in it, though the page's own
 // scripts make every input claim to be a text field, and a value that turns up as another element's name is taken out
 // too. A frame's content is not read. Then the look a door prints of that page, with a secret's value replaced by its
-// name, and a part named by its test id read from the attribute the config names (C-004). The tree read through the holder, on a kept screen and on an opened session, is proven by
+// name, and a part named by its test id read from the attribute the config names (C-004). A field a "show password"
+// button turned to text keeps its value withheld, as every look withholds it (R1, D143). The tree read through the holder, on a kept screen and on an opened session, is proven by
 // door-sample-door*.test.ts and session-look-try.test.ts.
 
 const password = 'hunter2-canary'
@@ -48,6 +49,22 @@ const form = `<!doctype html><html><head><title>Sign in · Tree test</title><scr
 <iframe title="Help" srcdoc="<label>Frame secret <input type=password value=${framePassword}></label><button>Help</button>"></iframe>
 </main></body></html>`
 
+// A sign-in form whose "show password" button turns the password field to text, as many apps' forms do, and a web
+// component with a password field of its own in an open shadow root, which its own button turns to text.
+const toggle = `<!doctype html><title>Toggle</title>
+<label>Password <input id="pw" type="password" value="${password}"></label>
+<button type="button" onclick="document.getElementById('pw').type = 'text'">Show password</button>
+<pin-field></pin-field>
+<script>
+  customElements.define('pin-field', class extends HTMLElement {
+    connectedCallback() {
+      const root = this.attachShadow({ mode: 'open' })
+      root.innerHTML = '<label>PIN <input id="pin" type="password" value="${framePassword}"></label><button type="button">Show PIN</button>'
+      root.querySelector('button').addEventListener('click', () => { root.getElementById('pin').type = 'text' })
+    }
+  })
+</script>`
+
 const many = `<!doctype html><title>Orders</title><h1>Orders</h1>${Array.from({ length: 75 }, (_, index) => `<a href="/orders/${index + 1}">Order ${index + 1}</a>`).join(' ')}`
 
 const engines: readonly WebEngine[] = ['chromium', 'firefox', 'webkit']
@@ -70,7 +87,7 @@ async function opened(t: TestContext, engine: WebEngine, baseUrl: string): Promi
 }
 
 function line(node: TreeNode): string {
-  return [`${'  '.repeat(node.depth)}${node.role}`, node.name === '' ? '' : ` "${node.name}"`, node.states.length === 0 ? '' : ` [${node.states.join(', ')}]`, node.password === undefined ? '' : ` password ${node.password}`, node.value === undefined ? '' : `: ${node.value}`].join('')
+  return [`${'  '.repeat(node.depth)}${node.role}`, node.name === '' ? '' : ` "${node.name}"`, node.states.length === 0 ? '' : ` [${node.states.join(', ')}]`, node.valueWithheld === undefined ? '' : ` value withheld (${node.valueWithheld})`, node.value === undefined ? '' : `: ${node.value}`].join('')
 }
 
 for (const engine of engines) {
@@ -83,7 +100,7 @@ for (const engine of engines) {
       assert.ok(read.ok, read.ok ? '' : read.failure.message)
       const lines = read.tree.nodes.map(line)
       t.diagnostic(lines.join('\n'))
-      for (const expected of ['navigation "Main"', '  link "Home"', 'heading "Sign in" [level=1]', 'alert: Wrong password', 'form "Sign in"', `  textbox "Email": ${email}`, '  textbox "Password" password filled', '  checkbox "Remember me" [checked]', '  button "Sign in"', 'region "Cookies"', '  button "Only necessary cookies"']) {
+      for (const expected of ['navigation "Main"', '  link "Home"', 'heading "Sign in" [level=1]', 'alert: Wrong password', 'form "Sign in"', `  textbox "Email": ${email}`, '  textbox "Password" value withheld (password)', '  checkbox "Remember me" [checked]', '  button "Sign in"', 'region "Cookies"', '  button "Only necessary cookies"']) {
         assert.ok(lines.includes(expected), `the tree holds ${JSON.stringify(expected)}:\n${lines.join('\n')}`)
       }
       assert.ok(lines.includes('button "•••"'), `a password's value that names another element is taken out of its name:\n${lines.join('\n')}`)
@@ -109,6 +126,23 @@ for (const engine of engines) {
       assert.deepEqual(none.ok ? undefined : none.failure.class, 'not_found')
       const several = await page.readTree({ within: { by: 'role', role: 'button' }, limit: 60 }, 10_000)
       assert.deepEqual(several.ok ? undefined : several.failure.class, 'ambiguous')
+    })
+
+    test('a field a "show password" button turned to text keeps its value withheld, as every look withholds it (R1, D143)', async (t) => {
+      const site = await servePages(t, { '/toggle': toggle })
+      const page = await opened(t, engine, site.url)
+      assertOk(await goto(page, '/toggle'))
+      const before = await page.readTree({ limit: 60 }, 10_000)
+      assert.ok(before.ok, before.ok ? '' : before.failure.message)
+      assert.ok(before.tree.nodes.map(line).includes('textbox "Password" value withheld (password)'))
+      assert.ok(before.tree.nodes.map(line).includes('textbox "PIN" value withheld (password)'), 'a password field in an open shadow root is one')
+      assertOk(await page.execute({ kind: 'click', locator: { by: 'role', role: 'button', name: 'Show password' } }, 10_000))
+      assertOk(await page.execute({ kind: 'click', locator: { by: 'role', role: 'button', name: 'Show PIN' } }, 10_000))
+      const after = await page.readTree({ limit: 60 }, 10_000)
+      assert.ok(after.ok, after.ok ? '' : after.failure.message)
+      const lines = after.tree.nodes.map(line)
+      for (const field of ['Password', 'PIN']) assert.ok(lines.includes(`textbox "${field}" value withheld (password)`), `the field shown as text is still a password field:\n${lines.join('\n')}`)
+      for (const value of [password, framePassword]) assert.equal(JSON.stringify([before, after]).includes(value), false, `no look holds ${value}`)
     })
 
     test("a look's part named by its test id reads the attribute the config names, and data-testid with none (C-004)", async (t) => {
@@ -145,7 +179,7 @@ for (const engine of engines) {
       for (const each of text.split('\n')) t.diagnostic(each)
       assert.match(text, /\n {2}page {5}http:\/\/127\.0\.0\.1:\d+\/form {2}"Sign in · Tree test"\n/)
       assert.match(text, /\n {13}textbox "Email": \{\{email\}\}\n/)
-      assert.match(text, /\n {13}textbox "Password" \[password\]: filled, not shown\n/)
+      assert.match(text, /\n {13}textbox "Password" \[password\]: value withheld\n/)
       for (const value of [password, framePassword, email]) assert.equal(text.includes(value) || JSON.stringify(look.value satisfies LookAnswer).includes(value), false, `the look holds nothing of ${value}`)
       for (const each of text.split('\n')) assert.ok([...each].length < 80, `shorter than 80 columns: ${each}`)
     })

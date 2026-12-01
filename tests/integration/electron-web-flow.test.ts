@@ -244,7 +244,7 @@ test('the password is typed into the Electron window only when secretOrigins nam
   assert.deepEqual([result.status, result.failure?.class], ['failed', 'not_actionable'])
   assert.equal(
     result.failure?.message,
-    `Retest did not type the secret "password": the window is on ${service.url}, and in an Electron app it may be typed only on an origin secretOrigins lists for it, and it lists none. An Electron app shows whatever origin it chooses, so no base URL counts there. Add the origin to secretOrigins if it belongs there.`,
+    `Refused: R1 secret-stays-out\nRetest did not type the secret "password": the window is on ${service.url}, and in an Electron app it may be typed only on an origin secretOrigins lists for it, and it lists none. An Electron app shows whatever origin it chooses, so no base URL counts there.\nAdd the origin to secretOrigins if it belongs there.`,
   )
   const signInsAfter = service.requests().filter((request) => request.path === '/api/sign-in' && request.client === 'electron')
   assert.equal(signInsAfter.length, 1, 'the refused run sent no sign-in')

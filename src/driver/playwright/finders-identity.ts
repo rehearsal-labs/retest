@@ -6,7 +6,7 @@ import type { Located } from './locators.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { isDeepStrictEqual } from 'node:util'
 import { Refusal } from './errors.ts'
-import { pinPart } from './finders-engine.ts'
+import { pinGoneText, pinPart } from './finders-engine.ts'
 
 // Element identity, lane B1: a key from a keyed look names one node of one document, and an action pinned to that key
 // acts on that node or on nothing. The keys live in the look engine's own world in the page (finders-engine.ts), so no
@@ -53,6 +53,14 @@ export function pinnedTo(located: Located, recipe: LocatorRecipe): Located {
   if (!located.ok) return located
   const key = pinnedKey(recipe)
   return key === undefined ? located : { ...located, locator: located.locator.locator(pinPart(key)) }
+}
+
+/**
+ * Whether an error is the pin's, thrown once the page removed the pinned element (`pinPart`): a wait for that element
+ * can never end, so the action ends at once.
+ */
+export function isPinGone(error: unknown): boolean {
+  return error instanceof Error && error.message.includes(pinGoneText)
 }
 
 /** The refusal of a pinned command whose locator now finds another element than the pinned one. */

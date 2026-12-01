@@ -21,6 +21,7 @@ Eight lanes fill the driver at once. Each lane changes its own file and nothing 
 | `page-events.ts` | B3 what the page opens | `armDialog`, `answerDialog`, `onUnwaitedDialog`, `armPopup`, `files` (file pickers and downloads), `setChooserFiles`, `close`, and the context's download setting (`eventContextOptions`). |
 | `network.ts` | B4 network and records, D4 routes of a context | `addRoute`, `removeRoute`, `addRouteIn`, `removeRoutesIn`, `onRouteRefused`, `collectDiagnostics`, the proxy (`networkContextOptions`, `throughProxy`), and the page session's `madeUpReader`, which lane B6 reads. Beside it: `network-routes.ts` (the routes of a page or a context), `network-documents.ts` (which documents of a context a route served, and which can read a field), `network-patterns.ts` (Playwright's own pattern rules) and `network-records.ts` (the console and network records). |
 | `capture.ts` | B5 pictures and layout | `screenshot`, `takePicture`, `observeLayout`. Live frames (`frameSource`) are added to the page class once they are built. |
+| `pictures-frames.ts`, `chrome-capture.ts` | G5 pictures | Where an element inside frames is, in the top page's coordinates, from Playwright's own reads (`placedElement`, C-037); and the session to Chrome every Chromium page holds from the start, through which a page opening another document is pictured (`holdChromeSession`, C-062). |
 | `pictures-fields.ts`, `pictures-mask.ts` | D7 pictures | The read of the field a secret goes into, just before the first key and again every 40 ms from the last (`foundField`, `readFields`), for the pixel policy (C-063, C-064); and the masks of a compared picture, read in Playwright's utility world and painted in Retest's own process (`maskBoxes`, `paintMasks`, C-061). How a compared picture is taken (`comparedAs`, C-060) and the scroll of an element into view (C-059) are in `capture.ts`. |
 | `secrets.ts` | B6 secrets | A `fill` that carries a secret or is bound to origins (`isSecretFill`, `fillSecret`). |
 | `guard.ts`, `guard-source.ts` | B6 secrets | The guard on input (R7) every lane that sends input calls: `guardedInput`, and the page source it runs. |
@@ -377,7 +378,10 @@ Given a binary, Playwright adds none of these, so Retest does (`electron-launch.
   keyring either. Electron on Linux is not part of 0.6.0 (C-099), so no run proves the Linux line yet.
 - **Refusals before anything starts.** A binary whose files name no Electron release and which holds no Electron fuses
   is not Electron. A build whose `EnableNodeCliInspectArguments` fuse is off cannot be launched this way, since
-  Playwright drives the app through its Node inspector, which that fuse closes. Each is refused by name, at once.
+  Playwright drives the app through its Node inspector, which that fuse closes. A packaged app, one that carries its
+  own app (`app.asar` or an `app` folder among the resources beside its binary), runs that app in place of `appPath`,
+  and testing one stays out of 0.6.0 (C-099). On Linux, which stays out too (C-099), every Electron app is refused, and
+  the target runs on macOS and Windows. Each is refused by name, at once, as a launch error.
 - **A hold on the app's start.** Retest writes a small file of its own, in a folder only this user can open, and loads
   it into the app's main process before the app's code (`-r`). It keeps the app from its `ready` until Retest listens to
   its windows and has put lane B6's guard into the app's context, then Retest lets it go. So every window's first
@@ -439,9 +443,10 @@ session; and it lets the app go from its hold. Nothing it runs there acts on the
 
 ### Sign-in state, downloads, closing, records
 
-- A saved state is read from the app's default session by lane B7's `captureState`, as from a browser's context, and
-  restored with `context.setStorageState()` where Playwright can; where it cannot, the page refuses it by name. The
-  runner still refuses a setup on an Electron app before it runs, which phase D changes (C-096).
+- A saved sign-in state stays out of 0.6.0 (C-096): the Electron declaration lists no `savedState`, so the runner refuses
+  a page that would start from one with the one error, in the app's words ("an app that keeps its own storage", with
+  `userDataDir` as what to do instead), and the driver refuses it the same way before anything is restored. The runner
+  refuses a setup on an Electron app before it runs.
 - Downloads are Playwright's (`acceptDownloads`): lane B3 saves each into the session's folder. A first window in a
   session of its own, as a partition makes, refuses a wait for one by name, as today. Before a page names a folder, or
   with none, a download lands in Playwright's own temporary folder of the launch, which Playwright removes as the app

@@ -25,7 +25,8 @@ import { observationOf } from '../support/observation.ts'
 // app; the real engines run in the integration tests.
 
 /** An element of the fake page. */
-export type FakeElement = { testId?: string; role?: string; name?: string; text: string; visible?: boolean }
+/** An element the fake page shows; a field has a `value`, and a password field says so, as a driver's look marks it (R1). */
+export type FakeElement = { testId?: string; role?: string; name?: string; text: string; visible?: boolean; value?: string; password?: true }
 
 /** Faults and behaviours of the fake browser. Every switch is off by default. */
 export type AgentFakeOptions = {
@@ -240,8 +241,16 @@ export class AgentFakePage implements OwnedPage {
   }
 
   #observe(locator: LocatorRecipe): Observation {
-    return observationOf(this.find(locator).map((element) => ({ text: element.text, visible: element.visible !== false })))
+    return fakeObservation(this.find(locator))
   }
+}
+
+// What a driver's look reports of these matches: for one field its value, marked withheld when it is a password field.
+function fakeObservation(found: readonly FakeElement[]): Observation {
+  const observation = observationOf(found.map((element) => ({ text: element.text, visible: element.visible !== false })))
+  const [only] = found
+  if (found.length !== 1 || only?.value === undefined) return observation
+  return { ...observation, value: only.value, ...(only.password === true ? { valueWithheld: 'password' as const } : {}) }
 }
 
 /** A page whose driver offers element identity: keyed reads, and actions pinned to one node. */
@@ -251,7 +260,7 @@ export class AgentKeyedPage extends AgentFakePage implements ElementIdentity {
     if (!this.browser.connected) return { ok: false, failure: { class: 'session_lost', message: 'The fake page lost its browser.' } }
     const reads = locators.map((locator) => {
       const found = this.find(locator)
-      return { observation: observationOf(found.map((element) => ({ text: element.text, visible: element.visible !== false }))), keys: found.slice(0, 100).map(keyOf) }
+      return { observation: fakeObservation(found), keys: found.slice(0, 100).map(keyOf) }
     })
     return { ok: true, reads, ...this.facts() }
   }

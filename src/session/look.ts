@@ -106,7 +106,7 @@ function lineOf(node: TreeNode): TreeLine {
     depth: node.depth,
     ...(node.value === undefined ? {} : { value: node.value }),
     states: [...node.states],
-    ...(node.password === undefined ? {} : { password: node.password }),
+    ...(node.valueWithheld === undefined ? {} : { valueWithheld: node.valueWithheld }),
     ...(node.unread === undefined ? {} : { unread: node.unread }),
   }
 }

@@ -3,6 +3,7 @@ import type { WebEngine } from '../../src/browser/contract.ts'
 import type { Browser, Page } from '../../src/driver/playwright/library.ts'
 import type { PageSession } from '../../src/driver/playwright/session.ts'
 import type { CommandResult } from '../../src/protocol/commands.ts'
+import type { FrameRecipe, LocatorRecipe } from '../../src/protocol/locator.ts'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { once } from 'node:events'
@@ -11,6 +12,7 @@ import { after, test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
+import { fill } from '../../src/driver/playwright/actions.ts'
 import { Call } from '../../src/driver/playwright/call.ts'
 import { guardedInput, installGuard, letStraysPass } from '../../src/driver/playwright/guard.ts'
 import { guardInitSource } from '../../src/driver/playwright/guard-source.ts'
@@ -377,6 +379,37 @@ for (const engine of engines) {
       message: `Refused: R7 real-input\nCould not fill getByTestId('field') with {{password}}: the keyboard focus moved to <iframe id="frame"> before Retest typed. Retest did not type {{password}}.\nCheck what moves the keyboard focus away from the element.`,
       details: { check: 'focused', focus: '<iframe id="frame">', inputSent: false, rule: 'R7' },
     })
+  })
+
+  test(`${engine}: a fill and a secret go into a field inside a frame of the same origin, of another site, and inside a frame inside a frame`, async (t) => {
+    const field = `<!doctype html><meta charset="utf-8">${heard}<label>Name <input id="name"></label>`
+    const other = await serve(t, { '/field': field })
+    const site = await serve(t, {
+      '/field': field,
+      '/outer': '<!doctype html><meta charset="utf-8"><iframe id="inner" src="/field" style="width:300px;height:60px"></iframe>',
+      '/': `<!doctype html><meta charset="utf-8">${heard}
+<iframe id="same" src="/field" style="width:300px;height:60px"></iframe>
+<iframe id="other" src="${other.otherSite}/field" style="width:300px;height:60px"></iframe>
+<iframe id="outer" src="/outer" style="width:320px;height:80px"></iframe>`,
+    })
+    const session = await opened(t, engine)
+    await session.page.goto(`${site.url}/`)
+    const frames: readonly { readonly name: string; readonly frame: FrameRecipe[]; readonly origin: string; readonly value: () => Promise<string> }[] = [
+      { name: 'same origin', frame: [{ by: 'css', selector: '#same' }], origin: site.url, value: () => session.page.frameLocator('#same').locator('#name').inputValue() },
+      { name: 'another site', frame: [{ by: 'css', selector: '#other' }], origin: other.otherSite, value: () => session.page.frameLocator('#other').locator('#name').inputValue() },
+      { name: 'frame in a frame', frame: [{ by: 'css', selector: '#outer' }, { by: 'css', selector: '#inner' }], origin: site.url, value: () => session.page.frameLocator('#outer').frameLocator('#inner').locator('#name').inputValue() },
+    ]
+    const outcomes: string[] = []
+    for (const { name, frame, origin, value } of frames) {
+      const locator: LocatorRecipe = { by: 'label', text: 'Name', frame }
+      const plain = await fill(session, { kind: 'fill', locator, value: 'Ada' }, new Call({ timeoutMs: 5000 }))
+      const plainValue = await value()
+      const secret = await fillSecret(session, { kind: 'fill', locator, value: canary, secret: 'password', allowedOrigins: [origin] }, new Call({ timeoutMs: 5000 }))
+      const secretValue = await value()
+      outcomes.push(`${name}: fill ${plain.ok && plainValue === 'Ada' ? 'passed' : `failed ${JSON.stringify(plain.ok ? plainValue : plain.failure.message)}`}, secret ${secret.ok && secretValue === canary ? 'passed' : `failed ${JSON.stringify(secret.ok ? `holds ${secretValue.length} characters` : secret.failure.message)}`}`)
+    }
+    t.diagnostic(outcomes.join('; '))
+    assert.deepEqual(outcomes, frames.map(({ name }) => `${name}: fill passed, secret passed`))
   })
 }
 
