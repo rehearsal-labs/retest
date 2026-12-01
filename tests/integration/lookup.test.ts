@@ -34,7 +34,7 @@ test('scoped locators, picks, CSS, placeholders, patterns, state and page matche
     'reload, back and forward move through the history, and the page reads its address and title',
     'hover moves the mouse onto an element, again at the same place, and onto a disabled one',
     'shortcuts hold their modifiers, and the editing ones edit',
-    'toHaveURL compares the whole address, query and fragment included, and page.url() reads origin and path',
+    'toHaveURL compares the whole address, query and fragment included, and page.url() reads the address',
   ]) {
     const [status, kind, message] = outcome(run, name)
     assert.equal(status, 'passed', `${name}: ${kind} ${message}`)
