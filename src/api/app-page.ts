@@ -29,7 +29,7 @@ import { readDragOptions } from './drag.ts'
 import { download, fileChooser, setInputFiles } from './files.ts'
 import { formatValue } from './format-value.ts'
 import { inboxCodeReference, inboxLinkReference } from './inbox.ts'
-import { leftOutOptionIn, refuseLeftOut } from './left-out.ts'
+import { leftOutForm, leftOutOptionIn, refuseLeftOut } from './left-out.ts'
 import { filterStep, pickedRecipe, roleRecipe, scopedRecipe, selectorRecipe, testIdRecipe, textRecipe, withStep } from './locator-recipes.ts'
 import { misuse } from './misuse.ts'
 import { route, unroute, unrouteAll } from './route.ts'
@@ -553,6 +553,8 @@ export class AppLocator implements Locator<true> {
     const into = locatorTarget(target)
     if (into === undefined) throw misuse(`dragTo() takes the locator of the element to drop on, such as page.getByTestId('done'), received ${formatValue(target)}.`, run)
     if (into.run !== run || into.app !== app) throw misuse(`dragTo() drops on an element of the same page. The target is a locator of ${into.app === app ? 'another test' : `the app ${into.app}`}.`, run)
+    const leftOut = leftOutOptionIn('locator.dragTo', options)
+    if (leftOut !== undefined) throw leftOut
     const read = readDragOptions(options)
     if (!read.ok && read.rule !== undefined) throw run.fail({ ...failure('usage', read.problem, location), details: { rule: read.rule } })
     if (!read.ok) throw misuse(read.problem, run)
@@ -736,6 +738,9 @@ function heldLocator(owner: LocatorTarget, value: unknown, member: string): Held
 
 // A frame is opened by the locator of its element, made on the page or frame `frame()` is called on, of the same app.
 function openFrame(owner: FrameOwner, value: unknown): AppFrame {
+  // C-167: Playwright's page.frame(name) and page.frame({ name, url }) stay out of 0.6.0, refused by name.
+  const leftOut = typeof value === 'string' ? leftOutForm('page.frame(name)') : leftOutOptionIn('page.frame', value)
+  if (leftOut !== undefined) throw leftOut
   const target = locatorTarget(value)
   const { run, app } = owner
   if (target === undefined) throw misuse(`frame() takes the locator of an <iframe> or a <frame>, such as page.locator('iframe#payment'), received ${formatValue(value)}.`, run)

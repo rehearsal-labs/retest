@@ -1724,10 +1724,13 @@ Playwright's members that Retest leaves out of its own objects fail `unsupported
 - A locator: `evaluate()`, `evaluateAll()`, `evaluateHandle()`, `elementHandle()`, `elementHandles()`, `highlight()`, `screenshot()` and `type()`.
 - A frame locator: `first()`, `last()`, `nth()` and `owner()`. Name the one frame in the selector of `page.frameLocator()` instead, and find the frame's element with a locator of its own.
 - `page.context()`: `pages()`, `request`, `cookies()`, `addCookies()`, `clearCookies()`, `setExtraHTTPHeaders()`, `grantPermissions()`, `clearPermissions()`, `routeFromHAR()`, `routeWebSocket()`, `addInitScript()`, `exposeFunction()` and `exposeBinding()`.
+- A download: `url()`, `failure()`, `cancel()`, `createReadStream()`, `delete()` and `page()`. A file picker: `element()`, `page()` and `isMultiple()`, where Retest's picker has `multiple`.
 
 `test.beforeAll()`, `afterAll()`, `extend()`, `use()`, `fixme()`, `fail()`, `slow()`, `info()`, `test.describe.configure()` and `test.step.skip()` fail the same way and say what to write instead. Raw access gives Playwright's page, not its test runner, so their refusals do not mention it.
 
-`page.close({ runBeforeUnload })` fails the same way, with any value: leave the option out. Raw access has it.
+These options and forms fail the same way, with any value: `page.close({ runBeforeUnload })`; `dragTo()`'s `sourcePosition`, `targetPosition` and `trial`, since Retest presses at the element's centre and drops at the target's centre; `page.frame(name)` and `page.frame({ name, url })`, where Retest opens a frame by its element's locator; and `goto()` to an address that is neither http nor https. Raw access has each. `test.step(name, body, { timeout })` and `{ box }` fail the same way and say to leave the option out.
+
+A browser target's config refuses `bypassCSP`, `javaScriptEnabled`, `contrast`, `slowMo`, `downloadsPath`, `args`, `ignoreDefaultArgs` and `firefoxUserPrefs` by name. The last three can turn off the sandbox or the popup blocker, or open a debugging port.
 
 ### TypeScript and imports
 

@@ -85,7 +85,7 @@ test('a page that never loads times out naming the address, and a page that stop
 test('addresses other than http and https, and relative ones with no base URL, are refused before anything is sent', { timeout: 10_000 }, async () => {
   const page = fakePage({ navigate: async () => assert.fail('nothing may be sent') })
   const data = await navigate(page.context, 'data:text/html,hi', new Deadline(1000), new Dispatch())
-  assert.deepEqual(data, { ok: false, failure: { class: 'unsupported', message: 'goto opens http and https addresses, not data: ones.' } })
+  assert.deepEqual(data, { ok: false, failure: { class: 'unsupported', message: 'goto() to a data: address is not in Retest: goto opens http and https addresses. Raw Playwright access has goto() to a data: address: give the test { raw: true } and call page.raw().' } })
   const relative = await navigate(page.context, '/tasks', new Deadline(1000), new Dispatch())
   assert.deepEqual(relative, { ok: false, failure: { class: 'usage', message: 'goto("/tasks") needs a full URL, because no base URL was given.' } })
 })

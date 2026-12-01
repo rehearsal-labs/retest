@@ -300,6 +300,7 @@ async function checkCases(t: TestContext, results: readonly TestResult[], chosen
       const observed: Record<string, string> = result.failure === undefined ? { status: result.status } : { status: result.status, failure: result.failure.class }
       const refused = !playwright && each.member !== undefined
       const expected: Record<string, string> = each.refused !== undefined ? { status: 'failed', failure: 'usage' } : refused ? { status: 'error', failure: 'unsupported' } : { status: 'passed' }
+      if (result.failure !== undefined) sub.diagnostic(`the test's failure: ${result.failure.message}`)
       engineCase.assertOutcome(sub, observed, expected)
       if (each.refused !== undefined) assert.match(result.failure?.message ?? '', each.refused)
       else if (refused) assert.match(result.failure?.message ?? '', new RegExp(`^Not supported: locatorForms\\nRetest's own \\S+ driver cannot find with ${escaped(each.member ?? '')}\\.\\nRun this test on the Playwright driver: set RETEST_DRIVER=playwright\\.$`))
