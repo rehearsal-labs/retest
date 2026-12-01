@@ -1,12 +1,12 @@
 import type { AppWindow } from '../../src/driver/playwright/electron-windows.ts'
 import assert from 'node:assert/strict'
 import { readFileSync, statSync } from 'node:fs'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
-import { electronArguments, electronEnvironment, electronHold, fuseFile, inspectFuseIn, readInspectFuse, releaseSource, withoutPlaywrightSignalHandlers } from '../../src/driver/playwright/electron-launch.ts'
-import { inspectorFuseOff, electronPageRefusal } from '../../src/driver/playwright/electron.ts'
+import { electronArguments, electronEnvironment, electronHold, electronHostRefusal, fuseFile, inspectFuseIn, packagedApp, readInspectFuse, releaseSource, withoutPlaywrightSignalHandlers } from '../../src/driver/playwright/electron-launch.ts'
+import { inspectorFuseOff, electronPageRefusal, packagedAppRefusal } from '../../src/driver/playwright/electron.ts'
 import { electronScope } from '../../src/driver/playwright/electron-page.ts'
 import { AppWindows, MainProcessWindows } from '../../src/driver/playwright/electron-windows.ts'
 import { openingCapabilities, undeclared } from '../../src/driver/capabilities.ts'
@@ -140,6 +140,35 @@ describe("an Electron binary's inspector fuse", () => {
   })
 })
 
+// C-099: Electron on Linux and a packaged Electron app stay out of 0.6.0, each refused by name before anything starts.
+describe('what Retest does not launch an Electron app on', () => {
+  test('Linux, with what to do instead; macOS and Windows launch', () => {
+    assert.equal(electronHostRefusal('desk', 'linux'), 'Retest runs the Electron app desk on macOS and Windows, and not yet on Linux, so it started nothing. Run this target on a Mac or a Windows machine.')
+    assert.equal(electronHostRefusal('desk', 'darwin'), undefined)
+    assert.equal(electronHostRefusal('desk', 'win32'), undefined)
+  })
+
+  test("a packaged app, found by the app it carries beside its binary; Electron's own build carries only its default app", async (t) => {
+    const folder = await mkdtemp(join(tmpdir(), 'retest-b8-packaged-'))
+    t.after(() => rm(folder, { recursive: true, force: true }))
+    const own = join(folder, 'own', 'Electron.app', 'Contents', 'MacOS', 'Electron')
+    await mkdir(join(own, '..', '..', 'Resources'), { recursive: true })
+    await writeFile(join(own, '..', '..', 'Resources', 'default_app.asar'), '')
+    assert.equal(await packagedApp(own, 'darwin'), undefined)
+    const desk = join(folder, 'packed', 'Desk.app', 'Contents', 'MacOS', 'Desk')
+    await mkdir(join(desk, '..', '..', 'Resources'), { recursive: true })
+    await writeFile(join(desk, '..', '..', 'Resources', 'app.asar'), '')
+    assert.equal(await packagedApp(desk, 'darwin'), join(desk, '..', '..', 'Resources', 'app.asar'))
+    const unpacked = join(folder, 'unpacked', 'desk.exe')
+    await mkdir(join(unpacked, '..', 'resources', 'app'), { recursive: true })
+    assert.equal(await packagedApp(unpacked, 'win32'), join(unpacked, '..', 'resources', 'app'))
+    assert.equal(
+      packagedAppRefusal('/Applications/Desk.app/Contents/MacOS/Desk', '/Applications/Desk.app/Contents/Resources/app.asar'),
+      "/Applications/Desk.app/Contents/MacOS/Desk is a packaged Electron app: it carries its own app, /Applications/Desk.app/Contents/Resources/app.asar, and runs that in place of appPath. Retest does not test a packaged app yet, so it started nothing. Give Electron's own binary, such as the one in node_modules/electron, as executablePath, and the app's folder as appPath.",
+    )
+  })
+})
+
 describe("Playwright's signal handlers around an Electron launch", () => {
   test("are taken away once the launch returns, and Retest's own and earlier ones stay", async () => {
     const earlier = function sigintHandler(): void {}
@@ -173,13 +202,19 @@ describe("Playwright's signal handlers around an Electron launch", () => {
 })
 
 describe("an Electron app's page options", () => {
-  test('a base URL is refused by name, an emulated screen and a proxy are not declared, and a saved state is', () => {
+  test('a base URL is refused by name, and an emulated screen, a proxy and a saved state are not declared', () => {
     assert.match(electronPageRefusal({ baseUrl: 'http://127.0.0.1:4173' }) ?? '', /^has no address of its own, so it takes no base URL/)
     assert.equal(electronPageRefusal({ proxy: { server: 'http://127.0.0.1:8080', bypass: [] } }), undefined)
     assert.equal(electronPageRefusal({ storageState: { cookies: [], origins: [] } }), undefined)
     assert.equal(electronPageRefusal({ downloads: '/tmp/downloads' }), undefined)
     const refused = undeclared(playwrightElectronCapabilities, openingCapabilities({ proxy: { server: 'http://127.0.0.1:8080', bypass: [] }, storageState: { cookies: [], origins: [] } }))
     assert.equal(refused?.message, "Not supported: proxy\nThe Playwright driver on an Electron app cannot send a page through a proxy.\nLeave out the proxy for this target.")
+    // C-096: a saved sign-in state stays out on Electron, and the declaration says so in the app's own words.
+    assert.equal(playwrightElectronCapabilities.capabilities.has('savedState'), false)
+    assert.equal(
+      undeclared(playwrightElectronCapabilities, openingCapabilities({ storageState: { cookies: [], origins: [] } }))?.message,
+      "Not supported: savedState\nThe Playwright driver on an Electron app cannot save or restore a sign-in state in an app that keeps its own storage.\nSet userDataDir to keep the app's data from one launch to the next.",
+    )
   })
 })
 

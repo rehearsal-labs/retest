@@ -78,12 +78,9 @@ function screenRefusal(emulation: Emulation | undefined, engine: WebEngine): Fai
   return emulation === undefined ? undefined : undeclared(playwrightCapabilities(engine), openingCapabilities({ emulation }))
 }
 
-/**
- * Why a saved state cannot be restored as it is, or undefined when it can: it names each origin it holds localStorage
- * for as an http or https origin alone, and each cookie says its SameSite rule, which every state Retest saves does, since
- * a browser fills in a missing rule its own way. An Electron app's default session is refused the same state the same way.
- */
-export function stateRefusal(state: StorageState | undefined): Failure | undefined {
+// A saved state names each origin it holds localStorage for as an http or https origin alone, and each cookie says
+// its SameSite rule, which every state Retest saves does: a browser fills in a missing rule its own way.
+function stateRefusal(state: StorageState | undefined): Failure | undefined {
   if (state === undefined) return undefined
   for (const { origin } of state.origins) {
     const parsed = URL.parse(origin)
@@ -95,8 +92,7 @@ export function stateRefusal(state: StorageState | undefined): Failure | undefin
   return undefined
 }
 
-/** A saved state as Playwright restores it, once `stateRefusal` has passed it. */
-export function playwrightState(state: StorageState): PlaywrightState {
+function playwrightState(state: StorageState): PlaywrightState {
   return {
     cookies: state.cookies.flatMap((cookie): PlaywrightCookie[] => (cookie.sameSite === undefined ? [] : [{ ...cookie, sameSite: cookie.sameSite }])),
     origins: state.origins.map(playwrightOrigin),

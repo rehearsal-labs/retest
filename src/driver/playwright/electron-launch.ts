@@ -178,6 +178,33 @@ export function fuseFile(executablePath: string, platform: NodeJS.Platform = pro
 }
 
 /**
+ * Why Retest starts no Electron app on `platform`, or undefined where it does: Electron on Linux stays out of 0.6.0
+ * (C-099), so an Electron target there is refused by name before anything starts.
+ *
+ * @example electronHostRefusal('desk', 'linux') // 'Retest runs the Electron app desk on macOS and Windows, and not yet on Linux, …'
+ */
+export function electronHostRefusal(app: string, platform: NodeJS.Platform = process.platform): string | undefined {
+  if (platform !== 'linux') return undefined
+  return `Retest runs the Electron app ${app} on macOS and Windows, and not yet on Linux, so it started nothing. Run this target on a Mac or a Windows machine.`
+}
+
+/**
+ * The app a packaged Electron build carries, an `app.asar` or an `app` folder among the resources beside its binary, or
+ * undefined for Electron's own build, which carries only its default app. A packaged build runs the app it carries, never
+ * the `appPath` Retest gives it, and testing one stays out of 0.6.0 (C-099).
+ *
+ * @example await packagedApp('/Applications/Desk.app/Contents/MacOS/Desk', 'darwin') // '/Applications/Desk.app/Contents/Resources/app.asar'
+ */
+export async function packagedApp(executablePath: string, platform: NodeJS.Platform = process.platform): Promise<string | undefined> {
+  const resources = platform === 'darwin' ? join(dirname(executablePath), '..', 'Resources') : join(dirname(executablePath), 'resources')
+  for (const name of ['app.asar', 'app']) {
+    const path = join(resources, name)
+    if (await stat(path).then(() => true, () => false)) return path
+  }
+  return undefined
+}
+
+/**
  * The inspector's fuse as the bytes hold it: off when any wire in them says off, as either half of a macOS universal
  * binary can, on when a wire says on, and absent when they hold none. A wire of another version is not read, and counts
  * as on: Retest refuses only what it can read to be off.

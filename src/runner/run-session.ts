@@ -143,6 +143,9 @@ const finishMarginMs = 5000
 
 // Why a page a test's page opened has no diagnostics: Retest watches only the pages a test begins with.
 const notCaptured = 'popups are not captured'
+// Why such a page has no recording: a browser's popup, and a window of an Electron app other than its first (C-035, C-095).
+const popupNotRecorded = 'Popups are not captured, so Retest did not record this page.'
+const windowNotRecorded = "Retest records an Electron app's first window only, so it did not record this window."
 
 type Opened<T> = { ok: true; value: T } | { ok: false; failure: Failure }
 /**
@@ -1322,8 +1325,9 @@ export class RunSession {
     const observed = [...(report.observed ?? []), ...(checked?.failure === undefined ? [] : [checked.failure])]
     // A page a test's page opened is neither recorded nor watched for diagnostics, and its records say so.
     for (const popup of popups.all()) {
+      const root = this.#popupRoots.get(popup.app) ?? popup.app
       diagnostics.notCaptured(popup.app, popup.session, notCaptured)
-      recorder?.notRecorded(popup, this.#popupRoots.get(popup.app) ?? popup.app, 'Popups are not captured, so Retest did not record this page.')
+      recorder?.notRecorded(popup, root, isElectronTarget(targetOf(planned.config, root, described.targets[root])) ? windowNotRecorded : popupNotRecorded)
     }
     // Capture ends once the body, its dispatched commands and the parent's checks are over, before the screenshot and
     // before any app is closed. A diagnostics policy's failure follows any failure the test already had, and never

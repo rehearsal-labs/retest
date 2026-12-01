@@ -346,7 +346,10 @@ Given a binary, Playwright adds none of these, so Retest does (`electron-launch.
   keyring either. Electron on Linux is not part of 0.6.0 (C-099), so no run proves the Linux line yet.
 - **Refusals before anything starts.** A binary whose files name no Electron release and which holds no Electron fuses
   is not Electron. A build whose `EnableNodeCliInspectArguments` fuse is off cannot be launched this way, since
-  Playwright drives the app through its Node inspector, which that fuse closes. Each is refused by name, at once.
+  Playwright drives the app through its Node inspector, which that fuse closes. A packaged app, one that carries its
+  own app (`app.asar` or an `app` folder among the resources beside its binary), runs that app in place of `appPath`,
+  and testing one stays out of 0.6.0 (C-099). On Linux, which stays out too (C-099), every Electron app is refused, and
+  the target runs on macOS and Windows. Each is refused by name, at once, as a launch error.
 - **A hold on the app's start.** Retest writes a small file of its own, in a folder only this user can open, and loads
   it into the app's main process before the app's code (`-r`). It keeps the app from its `ready` until Retest listens to
   its windows and has put lane B6's guard into the app's context, then Retest lets it go. So every window's first
@@ -408,9 +411,10 @@ session; and it lets the app go from its hold. Nothing it runs there acts on the
 
 ### Sign-in state, downloads, closing, records
 
-- A saved state is read from the app's default session by lane B7's `captureState`, as from a browser's context, and
-  restored with `context.setStorageState()` where Playwright can; where it cannot, the page refuses it by name. The
-  runner still refuses a setup on an Electron app before it runs, which phase D changes (C-096).
+- A saved sign-in state stays out of 0.6.0 (C-096): the Electron declaration lists no `savedState`, so the runner refuses
+  a page that would start from one with the one error, in the app's words ("an app that keeps its own storage", with
+  `userDataDir` as what to do instead), and the driver refuses it the same way before anything is restored. The runner
+  refuses a setup on an Electron app before it runs.
 - Downloads are Playwright's (`acceptDownloads`): lane B3 saves each into the session's folder. A first window in a
   session of its own, as a partition makes, refuses a wait for one by name, as today. Before a page names a folder, or
   with none, a download lands in Playwright's own temporary folder of the launch, which Playwright removes as the app
