@@ -438,6 +438,87 @@ test(`an action pinned to an element that moves while it waits ends as moved, an
   }
 })
 
+// The pin is for the input, not for the read after it (the Electron flow's check()): an app that draws its list again
+// on each change replaces the box Retest clicked with a new one, here within the change itself, so the box is gone when
+// Retest reads. The state is then read through the test's own locator as it finds the box. `/unchecked` draws the new box
+// unchecked, as when the tick did not take; `/twice` draws two boxes of the same name in its place. A select is drawn
+// again on each change the same way.
+const redrawPage = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Redraw</title><link rel="icon" href="data:,"></head>
+<body>
+<div data-testid="list"></div>
+<div data-testid="sizes"></div>
+<p data-testid="changes">0</p>
+<script>
+const mode = location.pathname.slice(1)
+let changes = 0
+const heard = () => { changes += 1; document.querySelector('[data-testid="changes"]').textContent = String(changes) }
+const list = document.querySelector('[data-testid="list"]')
+function drawList(copies, checked) {
+  list.innerHTML = Array.from({ length: copies }, () => '<label><input type="checkbox" aria-label="Done"' + (checked ? ' checked' : '') + '> Done</label>').join('')
+  for (const box of list.querySelectorAll('input')) box.addEventListener('change', (event) => {
+    heard()
+    drawList(mode === 'twice' ? 2 : 1, mode === 'unchecked' ? false : event.target.checked)
+  })
+}
+const sizes = document.querySelector('[data-testid="sizes"]')
+function drawSizes(value) {
+  sizes.innerHTML = '<select aria-label="Size"><option>Small</option><option>Large</option></select>'
+  const select = sizes.querySelector('select')
+  select.value = value
+  select.addEventListener('change', (event) => {
+    heard()
+    drawSizes(event.target.value)
+  })
+}
+drawList(1, false)
+drawSizes('Small')
+</script>
+</body>
+</html>`
+
+test(`a box or a select the page draws again as it changes is read through the test's locator after the one input, on ${engine.label}`, async (t) => {
+  if (!playwright) return t.skip("Retest's own drivers read the box through the test's locator already")
+  const site = await servePages(t, { '/': redrawPage, '/unchecked': redrawPage, '/twice': redrawPage })
+  const opened = await openPage(t, await launch(t), site.url)
+  const done: LocatorRecipe = { by: 'role', role: 'checkbox', name: 'Done' }
+  const changes = async (): Promise<string | null | undefined> => (await observe(opened, 'changes')).text
+
+  await t.test('check(), uncheck() and setChecked(true) each read the box now in its place, and click it once', async () => {
+    assertOk(await goto(opened, '/'))
+    const commands: readonly BrowserCommand[] = [{ kind: 'check', locator: done }, { kind: 'uncheck', locator: done }, { kind: 'check', locator: done, method: 'setChecked' }]
+    for (const command of commands) {
+      const ticked = await sendAction(opened, command, 5000)
+      assert.deepEqual(ticked.ok ? [ticked.kind, 'changed' in ticked ? ticked.changed : undefined] : ticked, [command.kind, true])
+    }
+    assert.equal(await changes(), '3', 'one click each')
+  })
+
+  await t.test('selectOption reads the select now in its place, and names the value it chose', async () => {
+    assertOk(await goto(opened, '/'))
+    const chosen = await sendAction(opened, { kind: 'select', locator: { by: 'label', text: 'Size' }, choices: [{ label: 'Large' }], method: 'selectOption' }, 5000)
+    assert.deepEqual(chosen.ok && chosen.kind === 'select' ? [chosen.changed, 'values' in chosen ? chosen.values : undefined] : chosen, [true, ['Large']])
+  })
+
+  await t.test('a box drawn again unchecked fails as one that stayed unchecked, clicked once', async () => {
+    assertOk(await goto(opened, '/unchecked'))
+    const failed = commandFailure(await sendAction(opened, { kind: 'check', locator: done }, 1500))
+    assert.equal(failed.class, 'not_actionable', failed.message)
+    assert.equal(failed.message, "Could not check getByRole('checkbox', { name: 'Done' }): Retest clicked it once, and it stayed unchecked. Retest does not click again.")
+    assert.equal(await changes(), '1', 'clicked once')
+  })
+
+  await t.test('two boxes drawn in its place fail by name, and Retest picks neither', async () => {
+    assertOk(await goto(opened, '/twice'))
+    const failed = commandFailure(await sendAction(opened, { kind: 'check', locator: done }, 1500))
+    assert.equal(failed.class, 'outcome_unknown', failed.message)
+    assert.equal(failed.message, "Could not check getByRole('checkbox', { name: 'Done' }): Retest clicked it once, and then getByRole('checkbox', { name: 'Done' }) matched 2 elements, not one, so it cannot tell whether it is checked. Retest does not click again.")
+    assert.deepEqual(failed.details, { check: 'state', count: 2, inputSent: true })
+    assert.equal(await changes(), '1', 'clicked once')
+  })
+})
+
 // Review finding 2: R7's tap is asked of the page an action is for, so a popup of a touch screen's page taps too.
 const touchOpener = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Opener</title><link rel="icon" href="data:,"></head>
