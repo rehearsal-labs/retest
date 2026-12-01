@@ -47,7 +47,9 @@ export async function setByScript(session: PageSession, command: ResolvedFill, {
   if (!sent.ok) return { ok: false, failure: await thrownFailure(session, call, sent.error, action, located) }
   // Read back from the field the value went to while it is there, else through the test's own locator (`afterInput`): a
   // page that draws the field again as it changes shows the value in the field now in its place.
-  const held = await heldValue(await afterInput(session, command.locator, located), call)
+  // A page that does not answer whether the field is still there is read as nothing: the value is then unknown.
+  const at = await afterInput(session, command.locator, located, call)
+  const held = 'locator' in at ? await heldValue(at.locator, call) : undefined
   const wanted = command.value.trim()
   // The answer names the field's type, which the runner judges against R7's exception (review finding 10).
   if (held !== undefined && sameValue(type, held, wanted)) return { ok: true, kind: 'fill', input: 'script', field: type, ...(page === undefined ? {} : { page }) }

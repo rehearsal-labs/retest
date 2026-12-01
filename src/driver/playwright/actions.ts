@@ -179,9 +179,13 @@ export async function check(session: PageSession, command: Extract<BrowserComman
   // The state is read from the box the click went to while it is there, else through the test's own locator as it finds
   // the box then (`afterInput`): a page that draws the box again as it changes shows the tick in the box now in its place.
   // Retest never clicks again, whatever it reads.
-  const after = await awaitChecked(() => afterInput(session, command.locator, found.locator), wanted, call)
+  const after = await awaitChecked(() => afterInput(session, command.locator, found.locator, call), wanted, call)
   const verb = touch ? 'tap' : 'click'
   const done = touch ? 'tapped' : 'clicked'
+  if (after.kind === 'unanswered') {
+    const message = `Could not ${action}: Retest ${done} it once, and the page did not answer whether the control it ${done} is still there before the time ran out, so it cannot tell whether it is ${kind === 'check' ? 'checked' : 'unchecked'}. Retest does not ${verb} again.`
+    return { ok: false, failure: { class: 'outcome_unknown', message, details: { check: 'state', inputSent: true } } }
+  }
   if (after.kind === 'stayed') {
     const said = wanted ? 'unchecked' : 'checked'
     return { ok: false, failure: { class: 'not_actionable', message: `Could not ${action}: Retest ${done} it once, and it stayed ${said}. Retest does not ${verb} again.`, details: { check: 'state', inputSent: true } } }
@@ -190,18 +194,28 @@ export async function check(session: PageSession, command: Extract<BrowserComman
   return { ok: true, kind, changed: true, ...(via === undefined ? {} : { via }), page: found.page }
 }
 
-/** What reading a control after its one click found: as asked, still not as asked, or no one control to read. */
-type CheckedAfter = { readonly kind: 'as-asked' } | { readonly kind: 'stayed' } | { readonly kind: 'unread'; readonly count: number | undefined }
+/**
+ * What reading a control after its one click found: as asked, still not as asked, no one control to read, or no answer
+ * from the page whether the control it clicked is still there.
+ */
+type CheckedAfter = { readonly kind: 'as-asked' } | { readonly kind: 'stayed' } | { readonly kind: 'unread'; readonly count: number | undefined } | { readonly kind: 'unanswered' }
 
 // Reads the control until it is as asked, or the time runs out, through `target`, asked again at each read (`afterInput`).
-// A read the page answers with no single control, as while it draws the box again, waits for the next. Once the time is
-// up, a control read as not asked stayed so; a locator that then finds none or several, or one Retest could not read,
-// leaves the state unknown, with the count.
-async function awaitChecked(target: () => Promise<Locator>, wanted: boolean, call: Call): Promise<CheckedAfter> {
+// A read the page answers with no single control, as while it draws the box again, waits for the next, and so does a
+// round where the page gave no answer whether the clicked control is still there. Once the time is up, a control read as
+// not asked stayed so; a locator that then finds none or several, or one Retest could not read, leaves the state unknown,
+// with the count; and a page that never answered leaves it unknown too, never done.
+async function awaitChecked(target: () => Promise<AfterInput>, wanted: boolean, call: Call): Promise<CheckedAfter> {
   let last: { readonly checked: boolean | null } | undefined
   for (let attempt = 0; ; attempt += 1) {
     const finalRead = call.deadline.reached
-    const locator = await target()
+    const at = await target()
+    if (!('locator' in at)) {
+      if (finalRead) return { kind: 'unanswered' }
+      await call.pause(Math.min(firstPauseMs * 2 ** attempt, longestPauseMs))
+      continue
+    }
+    const { locator } = at
     const read = await readOrNothing(locator, { read: 'checked' }, checkedSchema, call)
     if (read?.checked === wanted) return { kind: 'as-asked' }
     if (finalRead) {
@@ -220,25 +234,42 @@ function stateUnread({ action, done, verb, recipe, count, wanted }: { readonly a
   return { class: 'outcome_unknown', message: `Could not ${action}: Retest ${done} it once, and then ${found}, so it cannot tell whether it is ${wanted}. Retest does not ${verb} again.`, details: { check: 'state', count: count ?? null, inputSent: true } }
 }
 
+/** Where a read after input goes at one read: an element's locator, or no answer yet whether the acted-on one is there. */
+export type AfterInput = { readonly locator: Locator } | { readonly unanswered: true }
+
 /**
- * The locator a read after input goes through, asked at each read. The pin holds the input to the element the runner
- * judged, not the read after it. While that element is still in the document, wherever the page moved it, the read goes
- * to it: it is the one the input changed, and an element now at its place says nothing of the input. Once the page has
- * removed it, as one that draws a list again on each change does, the read goes through the test's own locator as it
- * resolves then, which finds the element now in its place. `pinned` stands in only for a recipe that builds no locator,
- * which the input's own found. Outside a pinned command it is the test's own locator.
+ * Where a read after input goes, asked at each read. The pin holds the input to the element the runner judged, not the
+ * read after it. While that element is still in the document, wherever the page moved it, the read goes to it: it is the
+ * one the input changed, and an element now at its place says nothing of the input. Only once the page has answered that
+ * it is in no document, as one that draws a list again on each change does, the read goes through the test's own locator
+ * as it resolves then, which finds the element now in its place. A page that gives no answer within a short wait is
+ * busy, not rid of the element: the round reads nothing, and the caller asks again within the action's time (review 3,
+ * finding 1). `pinned` stands in only for a recipe that builds no locator, which the input's own found. Outside a pinned
+ * command it is the test's own locator.
  *
- * @example const now = await afterInput(session, command.locator, found.locator)
+ * @example const now = await afterInput(session, command.locator, found.locator, call)
  */
-export async function afterInput(session: PageSession, recipe: LocatorRecipe, pinned: Locator): Promise<Locator> {
+export async function afterInput(session: PageSession, recipe: LocatorRecipe, pinned: Locator, call: Call): Promise<AfterInput> {
   const key = pinnedKey(recipe)
   const framed = key === undefined ? undefined : frameScope<Locator>(session.page, recipe)
   if (key !== undefined && framed?.ok === true) {
     const there = framed.scope.locator(pinnedAnywherePart(key))
-    if ((await countAfter(there)) === 1) return there
+    const count = await countNow(there, call)
+    if (count === undefined) return { unanswered: true }
+    if (count > 0) return { locator: there }
   }
   const located = locateIn(session.page, recipe)
-  return located.ok ? located.locator : pinned
+  return { locator: located.ok ? located.locator : pinned }
+}
+
+// How many elements a locator matches, within a short wait of the call's time as `readOrNothing` waits; undefined when
+// the page gave no answer in it.
+async function countNow(locator: Locator, call: Call): Promise<number | undefined> {
+  try {
+    return await new Call({ timeoutMs: Math.min(call.deadline.commandTimeoutMs, longestPauseMs), signal: call.signal }).within(locator.count())
+  } catch {
+    return undefined
+  }
 }
 
 // How many elements a locator matches, read once the call's time is up, with a short time of its own; undefined when

@@ -448,6 +448,7 @@ const redrawPage = `<!doctype html>
 <head><meta charset="utf-8"><title>Redraw</title><link rel="icon" href="data:,"></head>
 <body>
 <div data-testid="list"></div>
+<div data-testid="aside"></div>
 <div data-testid="sizes"></div>
 <p data-testid="changes">0</p>
 <script>
@@ -455,11 +456,31 @@ const mode = location.pathname.slice(1)
 let changes = 0
 const heard = () => { changes += 1; document.querySelector('[data-testid="changes"]').textContent = String(changes) }
 const list = document.querySelector('[data-testid="list"]')
+// The page's main thread busy for two seconds in slices of 300 ms, so it answers Retest only now and then.
+function busy() {
+  const until = performance.now() + 2000
+  const slice = () => {
+    const end = performance.now() + 300
+    while (performance.now() < end) {}
+    if (performance.now() < until) setTimeout(slice, 0)
+  }
+  setTimeout(slice, 0)
+}
 function drawList(copies, checked) {
   list.innerHTML = Array.from({ length: copies }, () => '<label><input type="checkbox" aria-label="Done"' + (checked ? ' checked' : '') + '> Done</label>').join('')
   for (const box of list.querySelectorAll('input')) box.addEventListener('change', (event) => {
     heard()
+    if (mode === 'moved-busy') {
+      // The clicked box is moved aside, untouched, under another name, and an already ticked box takes its place.
+      event.target.checked = false
+      event.target.setAttribute('aria-label', 'Moved')
+      document.querySelector('[data-testid="aside"]').append(event.target.closest('label'))
+      list.innerHTML = '<label><input type="checkbox" aria-label="Done" checked> Done</label>'
+      busy()
+      return
+    }
     drawList(mode === 'twice' ? 2 : 1, mode === 'unchecked' ? false : event.target.checked)
+    if (mode === 'redraw-busy') busy()
   })
 }
 const sizes = document.querySelector('[data-testid="sizes"]')
@@ -480,7 +501,7 @@ drawSizes('Small')
 
 test(`a box or a select the page draws again as it changes is read through the test's locator after the one input, on ${engine.label}`, async (t) => {
   if (!playwright) return t.skip("Retest's own drivers read the box through the test's locator already")
-  const site = await servePages(t, { '/': redrawPage, '/unchecked': redrawPage, '/twice': redrawPage })
+  const site = await servePages(t, { '/': redrawPage, '/unchecked': redrawPage, '/twice': redrawPage, '/moved-busy': redrawPage, '/redraw-busy': redrawPage })
   const opened = await openPage(t, await launch(t), site.url)
   const done: LocatorRecipe = { by: 'role', role: 'checkbox', name: 'Done' }
   const changes = async (): Promise<string | null | undefined> => (await observe(opened, 'changes')).text
@@ -506,6 +527,22 @@ test(`a box or a select the page draws again as it changes is read through the t
     const failed = commandFailure(await sendAction(opened, { kind: 'check', locator: done }, 1500))
     assert.equal(failed.class, 'not_actionable', failed.message)
     assert.equal(failed.message, "Could not check getByRole('checkbox', { name: 'Done' }): Retest clicked it once, and it stayed unchecked. Retest does not click again.")
+    assert.equal(await changes(), '1', 'clicked once')
+  })
+
+  // Review 3, finding 1: a page too busy to answer whether the clicked box is still there is not a page that removed it.
+  await t.test('on a busy page, a box moved aside unticked fails as one that stayed unchecked, never read from the box now in its place', async () => {
+    assertOk(await goto(opened, '/moved-busy'))
+    const failed = commandFailure(await sendAction(opened, { kind: 'check', locator: done }, 5000))
+    assert.equal(failed.class, 'not_actionable', failed.message)
+    assert.equal(failed.message, "Could not check getByRole('checkbox', { name: 'Done' }): Retest clicked it once, and it stayed unchecked. Retest does not click again.")
+    assert.equal(await changes(), '1', 'clicked once')
+  })
+
+  await t.test('on a busy page, a box drawn again ticked still reads as checked', async () => {
+    assertOk(await goto(opened, '/redraw-busy'))
+    const ticked = await sendAction(opened, { kind: 'check', locator: done }, 5000)
+    assert.deepEqual(ticked.ok ? [ticked.kind, 'changed' in ticked ? ticked.changed : undefined] : ticked, ['check', true])
     assert.equal(await changes(), '1', 'clicked once')
   })
 
