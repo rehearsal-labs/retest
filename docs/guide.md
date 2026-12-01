@@ -1120,7 +1120,17 @@ On the Playwright driver, the page's keyboard and a locator have Playwright's ty
 
 The keyboard's members name no field, so none of them types a `secret()` or an inbox's code: each fails `usage` with `details.rule: 'R1'`: "Refused: R1 secret-stays-out", then "keyboard.type() names no field, so Retest never types a secret with it.", then "Use fill() or pressSequentially() on the field." `pressSequentially(secret())` goes through every check of a secret's `fill`: the field's origin must be one the secret may be typed on, the guard must be in place, the page is held where it is while the text goes, and the element must be a field. The secret goes in one character at a time with `insertText`, never through Playwright's own typing, whose failures write the text they type.
 
-A step's record keeps `stroke: 'down'` or `'up'` beside the key held or let go, and `typed: 'keys'` or `'text'` beside `valueLength` for text typed on the keyboard, never the text itself. A value typed key by key is recorded as a `fill`, by its length or its secret's name, with `sequentially: true`.
+Typed key by key, with `keyboard.type()` or `pressSequentially()`, the characters go one at a time, and before each one after the first Retest checks where they go:
+
+- The page set off for another document: Retest types no more.
+- The keyboard focus left the element `pressSequentially()` types into, or the element's document was replaced: Retest types no more. Keys of `keyboard.type()` follow the focus, as a person's do.
+- The time ran out: Retest types no more. The character in hand may still go.
+
+The step then ends `outcome_unknown`, since part of the text went. The failure says how many characters went, never which, and for a secret never how many it has: "Retest typed 3 characters of {{pin}} into getByLabel('PIN'), then the page set off for http://localhost:3000. Retest typed no more." `details.typed` holds the count. A secret typed key by key holds the page where it is until the field has heard its last character, so a page that tries to leave midway stays, holding only the characters that went.
+
+A step's record keeps `stroke: 'down'` or `'up'` beside the key held or let go, and `typed: 'keys'` or `'text'` beside `valueLength` for text typed on the keyboard, never the text itself. A failure that names the call names the text by its length too, as `page.keyboard.type(text of 14 characters)`. A value typed key by key is recorded as a `fill`, by its length or its secret's name, with `sequentially: true`.
+
+A key held with `keyboard.down()` and never let up stays down until the test ends. Retest lets nothing up for it, and nothing carries over: the next test has a page of its own, whose keyboard holds no key.
 
 On Retest's own drivers and the native drivers, each of these fails `unsupported`, naming `holdKeys` or `typeKeys`, and nothing is sent.
 

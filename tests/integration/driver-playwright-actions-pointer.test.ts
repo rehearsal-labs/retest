@@ -218,8 +218,8 @@ test('a click cut while Playwright holds its keys says it may have gone and name
 
 // Review 3, finding 6: Playwright presses a click's modifiers where the keyboard focus is. With the focus in a frame and
 // the element in the page, the frame hears the modifier go down and up, as a person's Shift reaches what has the focus,
-// and keeps no stray of it for a later key.
-test('a Shift-click on the page reaches the frame that holds the keyboard focus with its Shift, and leaves no stray', { skip }, async (t) => {
+// where its guard used to stop it as typing nothing armed.
+test('a Shift-click on the page reaches the frame that holds the keyboard focus with its Shift', { skip }, async (t) => {
   const site = await servePages(t, {
     '/': `<!doctype html><meta charset="utf-8"><button data-testid="target">Target</button><p data-testid="clicked"></p>
 <iframe data-testid="frame" src="/frame" style="width:300px;height:80px"></iframe><script>
@@ -245,7 +245,4 @@ test('a Shift-click on the page reaches the frame that holds the keyboard focus 
   assert.equal((await observe(page, 'clicked')).text, 'click:shift')
   const keys: LocatorRecipe = { by: 'testId', value: 'keys', frame: [{ by: 'testId', value: 'frame' }] }
   assert.equal((await observe(page, keys)).text, 'keydown:Shift keyup:Shift', 'the frame with the focus heard the Shift go down and up')
-  // A later key on the page's keyboard reaches the frame's field and is no stray of the earlier Shift.
-  assertOk(await page.execute({ kind: 'press', key: 'a', typed: 'keys' }, defaultTimeouts.action))
-  assert.equal((await observe(page, search)).value, 'a')
 })

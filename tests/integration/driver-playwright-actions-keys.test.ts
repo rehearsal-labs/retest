@@ -222,7 +222,7 @@ for (const [written, commandOf] of typedKinds) {
     const failure = failureOf(result)
     assert.equal(failure.class, 'outcome_unknown', JSON.stringify(failure))
     assert.equal(failure.details?.['typed'], 3, JSON.stringify(failure))
-    assert.match(failure.message, /3 characters/)
+    assert.match(failure.message, /^Retest typed 3 /)
     assert.ok(!/abc|defgh/.test(failure.message), 'the failure names how many characters went, never which')
     if (secret) assert.equal(seen.field, 'abc', `the ${where} holds the three characters that went`)
     if (!secret) assert.deepEqual(seen.heard.filter((note) => note.startsWith('keydown:') || note.startsWith('input@')), [], 'the next document heard none of the rest')
@@ -248,11 +248,13 @@ for (const [written, commandOf] of typedKinds) {
 
 // Review 3, finding 12: a navigation the page's own code takes over stays in its document, so it never reads as the page
 // leaving, and a value typed key by key goes on to its last character while the page writes each key into its address.
+// The page keeps the focus where it is (focusReset 'manual'): by default a takeover moves it to the body, and then the
+// typing stops there, as it should.
 test('a value typed key by key goes on while the page takes over the navigation each key starts', { skip }, async (t) => {
   const page = await pageWith(t, `<input data-testid="field" aria-label="Field"><script>
   const typedInto = document.querySelector('[data-testid="field"]')
   navigation.addEventListener('navigate', (event) => {
-    if (event.canIntercept && !event.hashChange && event.downloadRequest === null) event.intercept({ handler: async () => {} })
+    if (event.canIntercept && !event.hashChange && event.downloadRequest === null) event.intercept({ focusReset: 'manual', handler: async () => {} })
   })
   typedInto.addEventListener('input', () => navigation.navigate('?q=' + encodeURIComponent(typedInto.value)))
 </script>`)
