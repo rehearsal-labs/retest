@@ -13,6 +13,7 @@ import type { Failure } from '../protocol/failures.ts'
 import type { TextQuery } from '../protocol/host-check.ts'
 import type { LocatorRecipe } from '../protocol/locator.ts'
 import type { NavigationCause, NavigationDocument, PageFacts } from '../protocol/page-facts.ts'
+import type { LoadState } from '../protocol/reads.ts'
 import type { StorageState } from '../protocol/storage-state.ts'
 import type { PictureRequest, TakenPicture } from './screenshot.ts'
 import type { DialogArming, DialogReply, UnwaitedDialog } from './dialogs.ts'
@@ -177,6 +178,8 @@ export type PageNavigation = {
   cause: NavigationCause
   document: NavigationDocument
   commandToken?: number
+  /** The HTTP status of the response the new document came from, on a driver that tells it (C-065). */
+  status?: number
 }
 
 /**
@@ -197,7 +200,7 @@ export type ResolvedFill = { kind: 'fill'; locator: LocatorRecipe; value: string
  * A `goto` whose target is an address. The parent reads a link from an inbox, and checks its origin may open it,
  * before the page sees the command, so the page never holds a link reference.
  */
-export type ResolvedGoto = { kind: 'goto'; url: string }
+export type ResolvedGoto = { kind: 'goto'; url: string; waitUntil?: LoadState; referer?: string }
 
 /**
  * A `setInputFiles`, or a file picker's `setFiles`, whose files are absolute paths on this machine: the parent checks
@@ -213,7 +216,7 @@ export type ResolvedInputFiles = Extract<PageCommand, { kind: 'setInputFiles' | 
  * among them, is as the test sent it.
  */
 export type BrowserCommand =
-  | Exclude<PageCommand, { kind: 'fill' | 'goto' | 'swipe' | 'nativeKeyboard' | 'nativeAlert' | 'setInputFiles' | 'setChooserFiles' | 'observeScreenshot' | 'setViewportSize' | 'check' | 'uncheck' }>
+  | Exclude<PageCommand, { kind: 'fill' | 'goto' | 'swipe' | 'nativeKeyboard' | 'nativeAlert' | 'setInputFiles' | 'setChooserFiles' | 'observeScreenshot' | 'setViewportSize' | 'check' | 'uncheck' | 'clear' | AddedCommand['kind'] }>
   | ResolvedFill
   | ResolvedGoto
   | ResolvedInputFiles
@@ -473,7 +476,34 @@ export interface OwnedPage extends NavigationCapability, StorageStateCapability 
    * with. Answers as `execute` does. A page without the method cannot change its size, and the runner says so by name.
    */
   setViewportSize?(size: { readonly width: number; readonly height: number }, timeoutMs: number, signal?: AbortSignal): Promise<CommandResult>
+  /**
+   * A command added in step 2, run within `timeoutMs` and answered as `execute` answers (lane D6): `focus`, `blur` and
+   * `scrollIntoView` of the one element a locator finds, and the wait of `observeLoadState`. The runner calls it only
+   * for a capability the driver declared, after its own look before the action; a page without it is refused by name.
+   * With `key`, the element that look judged (review finding 7), the command acts on that node or on none, as
+   * `dispatchTo` holds an action to it.
+   */
+  executeAdded?(command: AddedCommand, timeoutMs: number, signal?: AbortSignal, commandToken?: number, key?: string): Promise<CommandResult>
+  /**
+   * The main frame's whole address as of its latest commit, query and fragment included, as the driver has it now, on a
+   * driver that tells it (lane D6, C-066). The runner hands it, redacted, to the test's `page.url()`, which reads it at
+   * once. Absent on Retest's own drivers, whose `page.url()` reads the page as before.
+   */
+  readonly address?: string | undefined
+  /**
+   * Tells the main frame's whole address each time it changes: a new document, a move within one, and a new query or
+   * fragment alone, which is no navigation. Returns a function that stops telling. A capability of the drivers that have
+   * `address` (lane D6, C-066).
+   */
+  onAddress?(listener: (address: string) => void): () => void
 }
+
+/**
+ * A command added in step 2 that only a driver declaring its capability takes, through `executeAdded`, never through
+ * `execute` (lane D6): moving the focus onto an element (`focus`) or off it (`blur`), scrolling an element into view,
+ * and waiting for a load state of the page's document. A `clear` reaches a page as the `fill('')` it is.
+ */
+export type AddedCommand = Extract<PageCommand, { kind: 'focus' | 'blur' | 'scrollIntoView' | 'observeLoadState' }>
 
 /** What a guard on input did for one command: the input events it stopped, and whether it was in place throughout. */
 export type InputGuardFacts = { readonly stoppedEvents: number; readonly inPlace: boolean }

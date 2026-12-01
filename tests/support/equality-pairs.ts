@@ -1,8 +1,8 @@
-// Lane D2, C-051: pairs of values compared by `toEqual` and `toStrictEqual`, each with the outcome Playwright Test gives
-// and the one Retest gives. Playwright's column was measured on 1 December 2026 with `playwright` 1.65.1, the release
-// Retest pins (whose `playwright/test` is what `@playwright/test` 1.65.1 exports), on linux-x64 in Retest's image. No
-// Retest file imports Playwright Test: the outcomes are kept here as data. Where the two columns differ, Retest refuses
-// the value by name, so no comparison is decided differently in silence.
+// Lane D2, C-051 and D167: pairs of values compared by `toEqual` and `toStrictEqual`, each with the outcome Playwright
+// Test gives and the one Retest gives. Playwright's column was measured on 1 December 2026 with `playwright` 1.65.1, the
+// release Retest pins (whose `playwright/test` is what `@playwright/test` 1.65.1 exports), on linux-x64 in Retest's
+// image. No Retest file imports Playwright Test: the outcomes are kept here as data. Where the two columns differ,
+// Retest refuses the value by name, and only the kinds in `refusedKinds` are refused.
 
 /** What Playwright Test 1.65.1 gave: the values equal, not equal, or the matcher threw. */
 export type PlaywrightOutcome = 'equal' | 'unequal' | 'throws'
@@ -72,6 +72,16 @@ class WithGetter {
 
 class Marker {}
 
+class Bag {
+  readonly items: readonly number[]
+  constructor(items: readonly number[]) {
+    this.items = items
+  }
+  *[Symbol.iterator](): Iterator<number> {
+    yield* this.items
+  }
+}
+
 class List extends Array<number> {}
 
 class Store extends Map<number, string> {}
@@ -103,6 +113,12 @@ function cyclesOfOtherShapes(): readonly [Linked, Linked] {
   return [first, { name: 'a', self: inner }]
 }
 
+function sharedBytes(byte: number): SharedArrayBuffer {
+  const buffer = new SharedArrayBuffer(1)
+  new Uint8Array(buffer)[0] = byte
+  return buffer
+}
+
 function holeFirst(): unknown[] {
   const value: unknown[] = []
   value[1] = 2
@@ -130,17 +146,17 @@ export const equalityPairs: readonly EqualityPair[] = [
   { name: 'two holes', values: () => [holeFirst(), holeFirst()], playwright: [e, e], retest: [e, e] },
   { name: 'an array with a key of its own', values: () => [Object.assign([1], { x: 1 }), [1]], playwright: [u, u], retest: [u, u] },
   { name: 'an array and an object with its keys', values: () => [[1], { 0: 1, length: 1 }], playwright: [u, u], retest: [u, u] },
-  { name: 'an instance of a class and a plain object', values: () => [new Point(1, 2), { x: 1, y: 2 }], playwright: [e, u], retest: [r, u] },
-  { name: 'two instances of one class', values: () => [new Point(1, 2), new Point(1, 2)], playwright: [e, e], retest: [r, r] },
-  { name: 'two instances of one class with other fields', values: () => [new Point(1, 2), new Point(1, 3)], playwright: [u, u], retest: [r, r] },
-  { name: 'instances of two classes', values: () => [new Point(1, 2), new Other(1, 2)], playwright: [e, u], retest: [r, u] },
-  { name: 'instances whose private fields differ', values: () => [new Secret('a'), new Secret('b')], playwright: [e, e], retest: [r, r] },
-  { name: 'instances whose private fields agree', values: () => [new Secret('a'), new Secret('a')], playwright: [e, e], retest: [r, r] },
-  { name: 'instances with one field alike and a private one not', values: () => [new Mixed('a', 'n'), new Mixed('b', 'n')], playwright: [e, e], retest: [r, r] },
-  { name: 'instances with a getter on their class', values: () => [new WithGetter(1), new WithGetter(1)], playwright: [e, e], retest: [r, r] },
-  { name: 'two empty instances', values: () => [new Marker(), new Marker()], playwright: [e, e], retest: [r, r] },
-  { name: 'an empty instance and an empty object', values: () => [new Marker(), {}], playwright: [e, u], retest: [r, u] },
-  { name: 'an instance with a key set to undefined and a plain object', values: () => [Object.assign(new Point(1, 2), { z: undefined }), { x: 1, y: 2 }], playwright: [e, u], retest: [r, u] },
+  { name: 'an instance of a class and a plain object', values: () => [new Point(1, 2), { x: 1, y: 2 }], playwright: [e, u], retest: [e, u] },
+  { name: 'two instances of one class', values: () => [new Point(1, 2), new Point(1, 2)], playwright: [e, e], retest: [e, e] },
+  { name: 'two instances of one class with other fields', values: () => [new Point(1, 2), new Point(1, 3)], playwright: [u, u], retest: [u, u] },
+  { name: 'instances of two classes', values: () => [new Point(1, 2), new Other(1, 2)], playwright: [e, u], retest: [e, u] },
+  { name: 'instances whose private fields differ', values: () => [new Secret('a'), new Secret('b')], playwright: [e, e], retest: [e, e] },
+  { name: 'instances whose private fields agree', values: () => [new Secret('a'), new Secret('a')], playwright: [e, e], retest: [e, e] },
+  { name: 'instances with one field alike and a private one not', values: () => [new Mixed('a', 'n'), new Mixed('b', 'n')], playwright: [e, e], retest: [e, e] },
+  { name: 'instances with a getter on their class', values: () => [new WithGetter(1), new WithGetter(1)], playwright: [e, e], retest: [e, e] },
+  { name: 'two empty instances', values: () => [new Marker(), new Marker()], playwright: [e, e], retest: [e, e] },
+  { name: 'an empty instance and an empty object', values: () => [new Marker(), {}], playwright: [e, u], retest: [e, u] },
+  { name: 'an instance with a key set to undefined and a plain object', values: () => [Object.assign(new Point(1, 2), { z: undefined }), { x: 1, y: 2 }], playwright: [e, u], retest: [e, u] },
   { name: 'an object with no prototype and a plain object', values: () => [Object.assign(Object.create(null), { a: 1 }), { a: 1 }], playwright: [e, u], retest: [e, u] },
   { name: 'a getter of its own and a value', values: () => [{ get a(): number { return 1 } }, { a: 1 }], playwright: [e, e], retest: [e, e] },
   { name: 'a key that is not enumerable', values: () => [Object.defineProperty({}, 'hidden', { value: 1, enumerable: false }), {}], playwright: [e, e], retest: [e, e] },
@@ -166,7 +182,11 @@ export const equalityPairs: readonly EqualityPair[] = [
   { name: 'Sets of an object with a key set to undefined and an empty one', values: () => [new Set([{ a: undefined }]), new Set([{}])], playwright: [e, e], retest: [e, e] },
   { name: 'a Set and an array', values: () => [new Set([1]), [1]], playwright: [u, u], retest: [u, u] },
   { name: 'Sets equal one way only', values: () => [new Set([{ x: 1 }, { x: 1 }]), new Set([{ x: 1 }, { y: 2 }])], playwright: [e, e], retest: [r, r] },
+  { name: 'the same Sets, given the other way round', values: () => [new Set([{ x: 1 }, { y: 2 }]), new Set([{ x: 1 }, { x: 1 }])], playwright: [u, u], retest: [u, u] },
   { name: 'Maps equal one way only', values: () => [new Map([[{ k: 1 }, 'a'], [{ k: 1 }, 'a']]), new Map([[{ k: 1 }, 'a'], [{ k: 2 }, 'b']])], playwright: [e, e], retest: [r, r] },
+  { name: 'the same Maps, given the other way round', values: () => [new Map([[{ k: 1 }, 'a'], [{ k: 2 }, 'b']]), new Map([[{ k: 1 }, 'a'], [{ k: 1 }, 'a']])], playwright: [u, u], retest: [u, u] },
+  { name: 'instances of an iterable class, alike', values: () => [new Bag([1, 2]), new Bag([1, 2])], playwright: [e, e], retest: [e, e] },
+  { name: 'instances of an iterable class, in another order', values: () => [new Bag([1, 2]), new Bag([2, 1])], playwright: [u, u], retest: [u, u] },
   { name: 'Dates of one time', values: () => [new Date(0), new Date(0)], playwright: [e, e], retest: [e, e] },
   { name: 'Dates of other times', values: () => [new Date(0), new Date(1)], playwright: [u, u], retest: [u, u] },
   { name: 'two invalid Dates', values: () => [new Date(Number.NaN), new Date(Number.NaN)], playwright: [u, u], retest: [u, u] },
@@ -185,6 +205,8 @@ export const equalityPairs: readonly EqualityPair[] = [
   { name: 'ArrayBuffers that agree', values: () => [new Uint8Array([1]).buffer, new Uint8Array([1]).buffer], playwright: [e, e], retest: [r, r] },
   { name: 'DataViews that differ', values: () => [new DataView(new Uint8Array([1]).buffer), new DataView(new Uint8Array([2]).buffer)], playwright: [e, t], retest: [r, r] },
   { name: 'Blobs that differ', values: () => [new Blob(['a']), new Blob(['b'])], playwright: [e, e], retest: [r, r] },
+  { name: 'Files that differ', values: () => [new File(['a'], 'a.txt', { lastModified: 0 }), new File(['b'], 'a.txt', { lastModified: 0 })], playwright: [e, e], retest: [r, r] },
+  { name: 'SharedArrayBuffers that differ', values: () => [sharedBytes(1), sharedBytes(2)], playwright: [e, e], retest: [r, r] },
   { name: 'a Promise each', values: () => [Promise.resolve(1), Promise.resolve(1)], playwright: [e, e], retest: [r, r] },
   { name: 'a WeakMap each', values: () => [new WeakMap(), new WeakMap()], playwright: [e, e], retest: [r, r] },
   { name: 'a WeakSet each', values: () => [new WeakSet(), new WeakSet()], playwright: [e, e], retest: [r, r] },
@@ -208,7 +230,7 @@ export const equalityPairs: readonly EqualityPair[] = [
   { name: 'an Array subclass and an array', values: () => [List.from([1]), [1]], playwright: [e, e], retest: [e, e] },
   { name: 'errors with one message', values: () => [new Error('x'), new Error('x')], playwright: [e, e], retest: [e, e] },
   { name: 'errors with other messages', values: () => [new Error('x'), new Error('y')], playwright: [u, u], retest: [u, u] },
-  { name: 'errors of two classes', values: () => [new Error('x'), new TypeError('x')], playwright: [e, u], retest: [r, u] },
+  { name: 'errors of two classes', values: () => [new Error('x'), new TypeError('x')], playwright: [e, u], retest: [e, u] },
   { name: 'errors with other causes', values: () => [new Error('x', { cause: 'a' }), new Error('x', { cause: 'b' })], playwright: [e, e], retest: [r, r] },
   { name: 'errors with other fields', values: () => [Object.assign(new Error('x'), { code: 1 }), Object.assign(new Error('x'), { code: 2 })], playwright: [e, e], retest: [r, r] },
   { name: 'an Error subclass with other fields', values: () => [new NotFound('x', 404), new NotFound('x', 500)], playwright: [e, e], retest: [r, r] },

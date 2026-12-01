@@ -1,6 +1,7 @@
 import type { CaptureReference } from './evidence.ts'
 import type { NativeExecutionRecord } from './execution.ts'
 import { actionKindSchema, keyStrokes, typedAs, type ActionKind, type KeyStroke, type TypedAs } from './commands.ts'
+import { loadStates, type LoadState } from './reads.ts'
 import {
   diagnosticLimitsSchema,
   diagnosticScopeSchema,
@@ -257,6 +258,12 @@ type ActionFields = StepScope & {
    */
   timeoutMs?: number
   callTimeoutMs?: number
+  /** The load state a `goto`, `reload`, `goBack` or `goForward` waited for, when the test named one other than `load` (C-065). */
+  waitUntil?: LoadState
+  /** The `Referer` a `goto` sent, as the test gave it (C-065). */
+  referer?: string
+  /** A `goBack` or `goForward` the page had no history entry for: it went nowhere and passed, as Playwright's do (C-065). */
+  stayed?: true
 }
 /** A check the parent ran after the test's body. `session` is the app whose page it read. */
 type HostCheckFields = AttemptScope & {
@@ -544,6 +551,8 @@ export type EventBody =
             cause?: NavigationCause
             document?: NavigationDocument
             location?: SourceLocation
+            /** The HTTP status of the response the new document came from, on a driver that tells it (C-065). */
+            status?: number
           })
         | (StepScope & {
             type: 'observation'
@@ -924,6 +933,9 @@ const actionFields = {
   kept: s.optional(s.array(fileRecordSchema)),
   timeoutMs: s.optional(count),
   callTimeoutMs: s.optional(s.number({ integer: true, min: 1 })),
+  waitUntil: s.optional(s.enum(loadStates)),
+  referer: s.optional(s.string()),
+  stayed: s.optional(s.literal(true)),
 }
 const assertionFields = {
   ...testScope,
@@ -1136,6 +1148,7 @@ export const retestEventSchema: Schema<RetestEvent> = s.discriminatedUnion('type
     cause: s.optional(navigationCauseSchema),
     document: s.optional(navigationDocumentSchema),
     location: s.optional(sourceLocationSchema),
+    status: s.optional(s.number({ integer: true, min: 0 })),
   }),
   s.object({
     ...envelope,

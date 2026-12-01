@@ -23,6 +23,7 @@ import { changeCountOf, noteChanges, waitAfter } from './finders-changes.ts'
 import { visiblePart } from './finders-engine.ts'
 import { movedRefusal, pinnedKey } from './finders-identity.ts'
 import { enterFrames, firstEmptyStep, frameNavigationsOf, lookOnce, pageOfAnswer, unreadableSelector } from './finders-look.ts'
+import { withBox } from './finders-reads.ts'
 import { inViewRatio } from './finders-viewport.ts'
 import { testIdSelector } from './test-id-selector.ts'
 import { buildStepList, buildSteps, locate } from './locators.ts'
@@ -388,10 +389,11 @@ async function readOnce(session: PageSession, reads: readonly Read[], framed: bo
 
 function observationOf(read: EngineRead, empty: Pick<Observation, 'emptyStep'>, frameArea: Edges | undefined): Observation {
   const { count, items, single } = read
-  // Lane D2: the facts a check asked for, the one match's and each listed match's class attribute, and the part of the
-  // one match a person could see, its own document's part cut by the frames on the way.
+  // Lanes D2 and D6: the facts a check or a read asked for, the one match's, each listed match's class attribute and
+  // every match's text, and the part of the one match a person could see, its own document's part cut by the frames on
+  // the way.
   const inView = single?.inView === undefined ? {} : { viewportRatio: inViewRatio(single.inView, frameArea) }
-  const facts = { ...single?.facts, ...inView, ...(read.classes === undefined ? {} : { classes: read.classes }) }
+  const facts = { ...read.facts, ...single?.facts, ...inView, ...(read.classes === undefined ? {} : { classes: read.classes }) }
   return {
     count,
     visible: single?.visible ?? null,
@@ -402,6 +404,7 @@ function observationOf(read: EngineRead, empty: Pick<Observation, 'emptyStep'>, 
     items,
     itemsTruncated: count > observedItemLimit,
     ...empty,
+    ...(single?.valueWithheld === undefined ? {} : { valueWithheld: single.valueWithheld }),
     ...(Object.keys(facts).length === 0 ? {} : { facts }),
   }
 }
@@ -426,7 +429,9 @@ export async function observe(session: PageSession, command: Extract<BrowserComm
   const waitedMs = await waitAfter(session, command.after, call)
   const read = await readLook(session, located, command.locator, call, command.facts)
   if (!read.ok) return read
-  const { observation, page, changes } = read.look
+  const { page, changes } = read.look
+  // Lane D6: an element's box is measured by Playwright itself, right after the look that found it (finders-reads.ts).
+  const observation = command.facts?.box === true ? await withBox(read.look.observation, located.locator, call) : read.look.observation
   return { ok: true, kind: 'observe', observation, page, ...(changes === undefined ? {} : { changes }), ...(waitedMs > 0 ? { waitedMs } : {}) }
 }
 

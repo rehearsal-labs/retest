@@ -1,7 +1,10 @@
 import type { Observation } from './commands.ts'
 import type { EmptyStep } from './locator.ts'
+import type { ElementBox, ObservedFacts, WithheldFact } from './look-facts.ts'
+import { observedItemLimit } from './commands.ts'
 import { truncateText, truncatedTextSchema, type TruncatedText } from './failures.ts'
 import { emptyStepSchema } from './locator.ts'
+import { elementBoxSchema } from './look-facts.ts'
 import { s, type Schema } from './schema.ts'
 
 /** How many UTF-16 code units of a match's text or value an observation event keeps. */
@@ -23,7 +26,42 @@ export type ObservedRecord = {
   items: { text: TruncatedText; visible: boolean }[]
   itemsTruncated: boolean
   emptyStep?: EmptyStep
+  /** What a look read for a read of the test's, beyond what every look reads (lane D6, C-069). Absent for any other look. */
+  read?: ReadRecord
+  /**
+   * Lane D6, R1: the one match's value was a password field's, or a field's Retest typed a secret into, and held more
+   * than the placeholders of secrets Retest knows, so `value` is null and this says why. Absent otherwise.
+   */
+  valueWithheld?: WithheldFact
 }
+
+/**
+ * What a read's look read beyond every look, as its event records it: each text cut to fit, as every text of a look is,
+ * the first `observedItemLimit` of every match's text, and why a fact was withheld (R1).
+ */
+export type ReadRecord = {
+  attribute?: TruncatedText | null
+  textContent?: TruncatedText
+  innerText?: TruncatedText | null
+  inputValue?: TruncatedText | null
+  box?: ElementBox | null
+  texts?: TruncatedText[]
+  textsTruncated?: true
+  withheld?: WithheldFact
+}
+
+const cutOrNull = s.optional(s.nullable(truncatedTextSchema))
+
+const readRecordSchema = s.object({
+  attribute: cutOrNull,
+  textContent: s.optional(truncatedTextSchema),
+  innerText: cutOrNull,
+  inputValue: cutOrNull,
+  box: s.optional(s.nullable(elementBoxSchema)),
+  texts: s.optional(s.array(truncatedTextSchema)),
+  textsTruncated: s.optional(s.literal(true)),
+  withheld: s.optional(s.enum(['password', 'secret'])),
+})
 
 export const observedRecordSchema: Schema<ObservedRecord> = s.object({
   count: s.number({ integer: true, min: 0 }),
@@ -35,6 +73,8 @@ export const observedRecordSchema: Schema<ObservedRecord> = s.object({
   items: s.array(s.object({ text: truncatedTextSchema, visible: s.boolean() })),
   itemsTruncated: s.boolean(),
   emptyStep: s.optional(emptyStepSchema),
+  read: s.optional(readRecordSchema),
+  valueWithheld: s.optional(s.enum(['password', 'secret'])),
 })
 
 /**
@@ -44,18 +84,59 @@ export const observedRecordSchema: Schema<ObservedRecord> = s.object({
  * @example observedRecord(observation).text // { text: 'Saved', truncated: false, length: 5 }
  */
 export function observedRecord(observation: Observation): ObservedRecord {
-  const { count, visible, text, value, checked, enabled, items, itemsTruncated, emptyStep } = observation
+  const { count, visible, text, value, checked, enabled, items, itemsTruncated, emptyStep, facts } = observation
+  const read = facts === undefined ? undefined : readRecord(facts)
+  const withheld = valueWithheldFromRecord(observation)
   return {
     count,
     visible,
     text: text === null ? null : truncateText(text, observedTextLimit),
-    value: value === null ? null : truncateText(value, observedTextLimit),
+    value: value === null || withheld !== undefined ? null : truncateText(value, observedTextLimit),
+    ...(withheld === undefined ? {} : { valueWithheld: withheld }),
     checked,
     enabled,
     items: items.map((item) => ({ text: truncateText(item.text, observedItemTextLimit), visible: item.visible })),
     itemsTruncated,
     ...(emptyStep === undefined ? {} : { emptyStep }),
+    ...(read === undefined ? {} : { read }),
   }
+}
+
+// A value Retest may write down although it is a password field's or a secret's field's: none at all, or only the
+// placeholders of secrets Retest knows, as the redactor writes them.
+const placeholdersOnly = /^(?:\{\{[^{}]+\}\})*$/
+
+/**
+ * Lane D6, R1: why a look's value must not be written down, into an observation, an assertion's `actual`, a failure or
+ * the test file's process, or undefined when it may be. The value of a password field, and of a field Retest typed a
+ * secret into, is withheld unless it is empty or only the `{{name}}` of secrets Retest knows, since a page may hold a
+ * value of its own there or a secret changed into a form no redactor finds. Retest's own process still judges it.
+ *
+ * @example valueWithheldFromRecord({ value: 'retupmoc', valueWithheld: 'secret' }) // 'secret'
+ * @example valueWithheldFromRecord({ value: '{{password}}', valueWithheld: 'password' }) // undefined
+ */
+export function valueWithheldFromRecord(observation: Pick<Observation, 'value' | 'valueWithheld'>): WithheldFact | undefined {
+  const { value, valueWithheld } = observation
+  if (valueWithheld === undefined || value === null || placeholdersOnly.test(value)) return undefined
+  return valueWithheld
+}
+
+// The facts a read asked for, as the record keeps them; none when the look read none of the read's own.
+function readRecord(facts: ObservedFacts): ReadRecord | undefined {
+  const cut = (text: string): TruncatedText => truncateText(text, observedTextLimit)
+  const cutOrNone = (text: string | null): TruncatedText | null => (text === null ? null : cut(text))
+  const { attribute, textContent, innerText, inputValue, box, texts, withheld } = facts
+  const record: ReadRecord = {
+    ...(attribute === undefined ? {} : { attribute: cutOrNone(attribute) }),
+    ...(textContent === undefined ? {} : { textContent: cut(textContent) }),
+    ...(innerText === undefined ? {} : { innerText: cutOrNone(innerText) }),
+    ...(inputValue === undefined ? {} : { inputValue: cutOrNone(inputValue) }),
+    ...(box === undefined ? {} : { box }),
+    ...(texts === undefined ? {} : { texts: texts.slice(0, observedItemLimit).map((each) => truncateText(each, observedItemTextLimit)) }),
+    ...(texts !== undefined && texts.length > observedItemLimit ? { textsTruncated: true as const } : {}),
+    ...(withheld === undefined ? {} : { withheld }),
+  }
+  return Object.keys(record).length === 0 ? undefined : record
 }
 
 const observationIdPattern = /^o[1-9]\d*$/
