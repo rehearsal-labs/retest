@@ -95,8 +95,8 @@ test('typing that another element took names where the focus went', () => {
   const failure = guardFailure(seen({ intercepted: { event: 'beforeinput', by: '<input id="other">' } }), fill, save)
   assert.deepEqual(failure, {
     class: 'not_actionable',
-    message: `Could not fill getByTestId('save'): the keyboard focus moved to another element, <input id="other">, before Retest typed. Retest stopped the typing before the page received it.`,
-    details: { check: 'focused', focus: '<input id="other">', event: 'beforeinput' },
+    message: `Refused: R7 real-input\nCould not fill getByTestId('save'): the keyboard focus moved to another element, <input id="other">, before Retest typed. Retest stopped the typing before the page received it.\nWait for what moved the keyboard focus, or find the field again.`,
+    details: { check: 'focused', focus: '<input id="other">', event: 'beforeinput', rule: 'R7' },
   })
 })
 
@@ -469,8 +469,8 @@ test('a keydown another element took names it, and says the key was stopped befo
   const failure = keyFailure(seen({ intercepted: { event: 'keydown', by: '<div data-testid="dialog">' } }), 'Enter', search)
   assert.deepEqual(failure, {
     class: 'not_actionable',
-    message: `Could not press Enter on getByLabel('Search'): the keyboard focus moved to another element, <div data-testid="dialog">, before the key arrived. Retest stopped the key before the page received it.`,
-    details: { check: 'focused', focus: '<div data-testid="dialog">', event: 'keydown' },
+    message: `Refused: R7 real-input\nCould not press Enter on getByLabel('Search'): the keyboard focus moved to another element, <div data-testid="dialog">, before the key arrived. Retest stopped the key before the page received it.\nWait for what moved the keyboard focus, or find the element again.`,
+    details: { check: 'focused', focus: '<div data-testid="dialog">', event: 'keydown', rule: 'R7' },
   })
   assert.deepEqual(guardFailure(seen({ intercepted: { event: 'keydown', by: '<div>' } }), press, search)?.class, 'not_actionable')
 })
@@ -543,8 +543,8 @@ test("a select's key that the focus did not take is stopped and names the select
   assert.equal(guardFailure(seen({ reached: ['keydown', 'keypress', 'keyup'] }), typing, country), undefined)
   assert.deepEqual(guardFailure(seen({ intercepted: { event: 'keydown', by: '<input id="next">' } }), typing, country), {
     class: 'not_actionable',
-    message: "Could not select 'Canada' in getByLabel('Country'): the keyboard focus moved to another element, <input id=\"next\">, before a key arrived. Retest stopped the key before the page received it.",
-    details: { check: 'focused', focus: '<input id="next">', event: 'keydown' },
+    message: "Refused: R7 real-input\nCould not select 'Canada' in getByLabel('Country'): the keyboard focus moved to another element, <input id=\"next\">, before a key arrived. Retest stopped the key before the page received it.\nWait for what moved the keyboard focus, or find the field again.",
+    details: { check: 'focused', focus: '<input id="next">', event: 'keydown', rule: 'R7' },
   })
   assert.match(guardFailure({ kind: 'replaced' }, typing, country)?.message ?? '', /^The page moved to a new document while Retest typed to select 'Canada' in getByLabel\('Country'\), so Retest cannot tell what the select chose\.$/)
 })

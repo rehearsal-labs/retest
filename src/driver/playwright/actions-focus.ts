@@ -30,7 +30,8 @@ export async function focusCommand(session: PageSession, command: FocusCommand, 
   const found = await findOne(session, command.locator, call)
   if (!found.ok) return found
   if (command.kind === 'focus') {
-    const reachable = await awaitReady(session, found.locator, action, { enabled: false, editable: false, hit: true, focus: false }, call)
+    // Before any input: a pinned element the page moved meanwhile ends the wait at once, as moved or stale.
+    const reachable = await awaitReady(session, found.locator, action, { enabled: false, editable: false, hit: true, focus: false }, call, { recipe: command.locator })
     if (!reachable.ok) return reachable
   }
   try {

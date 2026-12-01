@@ -1408,12 +1408,13 @@ export class RunningTest {
   // effect, so the test cannot pass (R4); a check still looking was never awaited (R2).
   #unfinishedAtEnd(): void {
     if (this.#report !== undefined || this.#revocation !== undefined) return
-    for (const { label, location } of this.#checking.values()) {
+    // A check, and a read or a wait the runner makes for the test (lane D6), still running was not awaited.
+    for (const { label, location } of [...this.#checking.values(), ...this.#reading.values()]) {
       this.#observed.push(ruleRefusal('R2', { class: 'not_awaited', happened: `${label}${onLine(location)} was still running when the test's process said the test had ended.`, todo: 'Add await before it.', location }))
     }
     for (const { message } of this.#inFlight.values()) {
       const { command, location } = message
-      // A look of the runner's own check, under an id no process sends, is that check's, which was reported above.
+      // A look of the runner's own check or read, under an id no process sends, is that one's, reported above.
       if (message.id < 0) continue
       if (isLook(command)) {
         this.#observed.push(ruleRefusal('R2', { class: 'not_awaited', happened: `${describeCommand(command)}${onLine(location)} was still running when the test's process said the test had ended.`, todo: 'Add await before it.', location }))

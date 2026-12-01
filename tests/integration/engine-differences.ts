@@ -87,7 +87,7 @@ export const suiteDifferences: readonly SuiteDifference[] = [
     case: ['fill stops the typing when the focus moves after Retest focused the field, and names where it went', 'Release checklist'],
     reason: 'Firefox types a fill key by key, so the first event the input guard stops is keydown rather than the beforeinput of text Chrome inserts.',
     documented: { item: 1, title: 'Typing is key by key, so a stopped fill names `keydown`.' },
-    observed: { check: 'focused', focus: '<input data-testid="other">', event: 'keydown' },
+    observed: { check: 'focused', focus: '<input data-testid="other">', event: 'keydown', rule: 'R7' },
   },
   {
     engine: 'firefox',

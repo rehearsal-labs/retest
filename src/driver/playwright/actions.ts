@@ -6,7 +6,7 @@ import type { PageFacts } from '../../protocol/page-facts.ts'
 import type { Schema } from '../../protocol/schema.ts'
 import type { Check } from './actions-failures.ts'
 import type { ActionRead, ReadinessAsk } from './actions-world.ts'
-import type { Call, CallLimits, InputReadingOf } from './call.ts'
+import type { CallLimits, InputReadingOf } from './call.ts'
 import type { BrowserContext, Locator } from './library.ts'
 import type { GuardRecord, GuardTarget } from './guard.ts'
 import type { Located } from './locators.ts'
@@ -22,11 +22,12 @@ import { reachAdviceFor } from '../../protocol/real-input.ts'
 import { ruleRefusal } from '../../protocol/rules.ts'
 import { lastFailedCheck, notReady, unfit, type Where } from './actions-failures.ts'
 import { labelOf, readInPlaywrightWorld } from './actions-world.ts'
-import { DeadlineReached } from './call.ts'
-import { connectionEnded, failureFromPlaywright, isTimeout } from './errors.ts'
+import { Call, DeadlineReached } from './call.ts'
+import { connectionEnded, failureFromPlaywright, isTimeout, Refusal } from './errors.ts'
 import { heldKeys, inputActionOf, sendPointer, type PointerCall } from './actions-pointer.ts'
 import { scriptedTypes, setByScript } from './actions-script.ts'
 import { readLook } from './finders.ts'
+import { pinnedKey } from './finders-identity.ts'
 import { guardedInput } from './guard.ts'
 import { callLog, InputMayHaveGone } from './input-state.ts'
 import { buildSteps, locate } from './locators.ts'
@@ -129,7 +130,7 @@ export async function fill(session: PageSession, command: ResolvedFill, call: Ca
   if (fit.status === 'unsupported') return { ok: false, failure: unfit(action, 'fill', fit, playwrightCapabilities(session.engine)) }
   // Lane D3 (C-014): R7's named exception, set by script and read back.
   if (fit.status === 'script') return setByScript(session, command, { located: found.locator, type: fit.type, page: found.page }, call)
-  const ready = await awaitReady(session, found.locator, action, { enabled: true, editable: true, hit: true, focus: true }, call)
+  const ready = await awaitReady(session, found.locator, action, { enabled: true, editable: true, hit: true, focus: true }, call, { recipe: command.locator })
   if (!ready.ok) return ready
   // The field is selected whole just before the text goes. A field that gave the keyboard focus up once Retest focused
   // it, as one that blurs itself or moves the focus elsewhere does, fails its focus check here, and nothing is typed.
@@ -243,6 +244,44 @@ export async function stillOneMatch(session: PageSession, located: Extract<Locat
 }
 
 /**
+ * Inside a pinned command, whether its element is still the one its locator finds, asked while a wait of Retest's own
+ * before input finds no element at the pinned place and time is left. Another element in its place throws the pinned
+ * command's refusal as moved, as `readLook` throws it; none or several answer `stale`; either way nothing was sent.
+ * Undefined while it is still the one, for a command that is not pinned, and for a look the time or the page cut short,
+ * which says nothing of the pin, so the wait goes on and ends with what it read.
+ *
+ * @example const gone = await pinnedGone(session, command.locator, call) // undefined, or `stale` with nothing sent
+ */
+export async function pinnedGone(session: PageSession, recipe: LocatorRecipe, call: Call): Promise<Failure | undefined> {
+  if (pinnedKey(recipe) === undefined || call.deadline.reached) return undefined
+  const located = locate(session.page, recipe)
+  if (!located.ok) return undefined
+  let still: Awaited<ReturnType<typeof stillOneMatch>>
+  try {
+    still = await stillOneMatch(session, located, recipe, call)
+  } catch (error) {
+    if (error instanceof Refusal) throw error
+    return undefined
+  }
+  return still.ok || still.failure.details?.['stale'] !== true ? undefined : still.failure
+}
+
+/**
+ * `pinnedGone` once Playwright's own wait gave up, having sent nothing, with a short time of its own: the pinned
+ * command's refusal as moved, or `stale`, answered as the command's; undefined while the element is still the one.
+ */
+async function pinnedGoneAfter(session: PageSession, recipe: LocatorRecipe, action: string): Promise<Failure | undefined> {
+  if (pinnedKey(recipe) === undefined) return undefined
+  const call = new Call({ timeoutMs: explainingMs })
+  try {
+    return await pinnedGone(session, recipe, call)
+  } catch (error) {
+    if (!(error instanceof Refusal)) return undefined
+    return error.failureFor({ command: action, timeoutMs: call.deadline.budgetMs, inputSent: false })
+  }
+}
+
+/**
  * The answer for an element that is no longer the one the runner's look found: `stale`, with how many the locator
  * matched at the hand-over and, for a drag, which end. Nothing was sent.
  *
@@ -328,6 +367,12 @@ export async function pointerInput(session: PageSession, call: Call, { action, l
   const sent = await deliver(session, call, target, inputActionOf(sending), (limits) => sendPointer(locator, sending, limits))
   const failure = await sentFailure(session, call, sent, { action: named, located: locator, renamed, at: sending.options.position })
   if (failure === undefined) return undefined
+  // Inside a pinned command, Playwright's own wait that gave up having sent nothing may have waited for an element the
+  // page moved or replaced meanwhile: the answer then says so, never a reason read before the move.
+  if (!call.inputSent) {
+    const moved = await pinnedGoneAfter(session, recipe, named)
+    if (moved !== undefined) return moved
+  }
   return mayStillHold(await coverOverFrame(session, recipe, named, failure), sending.options.modifiers ?? [])
 }
 
@@ -498,6 +543,12 @@ export async function awaitReady(session: PageSession, locator: Locator, action:
       if (ask.focus && read !== undefined && (read.ok || read.check === 'focused')) call.noteFocus()
       if (read?.ok === true) return read
       if (read !== undefined) last = read
+      else if (where.recipe !== undefined) {
+        // A pinned element the read no longer finds at its place may have been moved or replaced: the wait ends at once,
+        // as moved or stale, never with a reason read before the move.
+        const gone = await pinnedGone(session, where.recipe, call)
+        if (gone !== undefined) return { ok: false, failure: gone }
+      }
     }
     if (finalRead) {
       const check = last === undefined || last.ok ? 'attached' : last.check

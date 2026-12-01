@@ -2,6 +2,7 @@ import type { BrowserCommand } from '../../browser/contract.ts'
 import type { CommandResult } from '../../protocol/commands.ts'
 import type { Failure } from '../../protocol/failures.ts'
 import type { Key, ModifierName } from '../../protocol/keys.ts'
+import type { LocatorRecipe } from '../../protocol/locator.ts'
 import type { PressKey } from '../../protocol/press-keys.ts'
 import type { OptionChoiceRecord } from '../../protocol/option-choices.ts'
 import type { PageFacts } from '../../protocol/page-facts.ts'
@@ -15,7 +16,7 @@ import { describeLocator } from '../../protocol/locator.ts'
 import { describeOptionChoice, describeOptionChoices, optionChoicesProblem } from '../../protocol/option-choices.ts'
 import { parse, s } from '../../protocol/schema.ts'
 import { shorten } from '../../protocol/text.ts'
-import { awaitReady, deliver, findOne, nextPause, pageFactsNow, readOrNothing, readPageView, sentFailure, settleAfterInput } from './actions.ts'
+import { awaitReady, deliver, findOne, nextPause, pageFactsNow, pinnedGone, readOrNothing, readPageView, sentFailure, settleAfterInput } from './actions.ts'
 import { notReady, stillOpening, unfit } from './actions-failures.ts'
 import { choiceReportPrefix } from './guard.ts'
 import { playwrightCapabilities } from './capabilities.ts'
@@ -79,7 +80,7 @@ export async function press(session: PageSession, command: Extract<BrowserComman
   // command is pinned to. Visible and enabled are judged again here, in the task that focuses it, just before the key
   // goes, since a page can disable or hide the element after the look (review finding 7); whether it keeps the focus is
   // known only here.
-  const ready = await awaitReady(session, found.locator, action, { enabled: true, editable: false, hit: false, focus: true }, call, { key: true })
+  const ready = await awaitReady(session, found.locator, action, { enabled: true, editable: false, hit: false, focus: true }, call, { key: true, recipe: command.locator })
   if (!ready.ok) return ready
   const named = describeLocator(command.locator)
   // A character no key types goes in as text, at the caret, so the guard is armed for text that keeps the field's own.
@@ -211,7 +212,7 @@ export async function select(session: PageSession, command: Extract<BrowserComma
   const action = `select ${choices} in ${describeLocator(command.locator)}`
   const found = await findOne(session, command.locator, call)
   if (!found.ok) return found
-  const prepared = await awaitPlan(session, found.locator, command.choices, multiple, action, call)
+  const prepared = await awaitPlan(session, { locator: found.locator, recipe: command.locator }, command.choices, multiple, action, call)
   if (!prepared.ok) return prepared
   // Lane D3: the values of the options chosen, which selectOption alone answers with (C-020); select() answers as before.
   const values = [...prepared.values]
@@ -358,11 +359,15 @@ function sameLabels(held: readonly string[], want: readonly string[]): boolean {
 }
 
 // Reads the select until it is ready for keys, or settles the choice: refused, as asked already, or out of time.
-async function awaitPlan(session: PageSession, locator: Locator, choices: readonly OptionChoiceRecord[], multiple: boolean, action: string, call: Call): Promise<{ readonly ok: true; readonly ready: Extract<Prepared, { status: 'ready' }> | undefined; readonly values: readonly string[] } | { readonly ok: false; readonly failure: Failure }> {
+async function awaitPlan(session: PageSession, { locator, recipe }: { readonly locator: Locator; readonly recipe: LocatorRecipe }, choices: readonly OptionChoiceRecord[], multiple: boolean, action: string, call: Call): Promise<{ readonly ok: true; readonly ready: Extract<Prepared, { status: 'ready' }> | undefined; readonly values: readonly string[] } | { readonly ok: false; readonly failure: Failure }> {
   let last: Prepared | undefined
   for (let attempt = 0; ; attempt += 1) {
     const finalRead = call.deadline.reached
-    const read = session.navigation.opening() === undefined ? await readSelect(locator, choices, multiple, call, session.engine === 'webkit') : undefined
+    const opening = session.navigation.opening() !== undefined
+    const read = opening ? undefined : await readSelect(locator, choices, multiple, call, session.engine === 'webkit')
+    // A pinned select the read no longer finds at its place may have been moved or replaced: the wait ends at once.
+    const gone = read === undefined && !opening ? await pinnedGone(session, recipe, call) : undefined
+    if (gone !== undefined) return { ok: false, failure: gone }
     if (read !== undefined) {
       switch (read.status) {
         case 'ready':

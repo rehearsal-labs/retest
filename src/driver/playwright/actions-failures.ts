@@ -1,5 +1,6 @@
 import type { DriverIdentity } from '../capabilities.ts'
 import type { Failure } from '../../protocol/failures.ts'
+import type { LocatorRecipe } from '../../protocol/locator.ts'
 import type { ElementPoint } from '../../protocol/pointer.ts'
 import { originAndPath } from '../../browser/page-url.ts'
 import { unreachedFailure, unreachedReasons, type ReachCheck } from '../../protocol/real-input.ts'
@@ -67,9 +68,10 @@ export type Subject = { readonly role: 'source' | 'target'; readonly named: stri
 /**
  * Which element a failure speaks of, when not the action's only one (`subject`), the point of it the action presses,
  * when the test named one (`at`, lane D3), in place of its centre, and whether its input is a key (`key`), whose checks
- * are Retest's own, so R7 names them (D151).
+ * are Retest's own, so R7 names them (D151). `recipe` is the command's own locator, which a wait before input asks,
+ * inside a pinned command, whether another element took the pinned one's place.
  */
-export type Where = { readonly subject?: Subject | undefined; readonly at?: ElementPoint | undefined; readonly key?: true }
+export type Where = { readonly subject?: Subject | undefined; readonly at?: ElementPoint | undefined; readonly key?: true; readonly recipe?: LocatorRecipe }
 
 /**
  * The failure for an element that failed `check` until the time ran out, having been sent nothing. `covering` names the

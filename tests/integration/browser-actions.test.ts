@@ -362,10 +362,10 @@ test('fill stops the typing when the focus moves after Retest focused the field,
       }
       assert.equal(
         failure.message,
-        `Could not fill getByTestId('field'): the keyboard focus moved to another element, <input data-testid="other">, before Retest typed. Retest stopped the typing before the page received it.`,
+        `Refused: R7 real-input\nCould not fill getByTestId('field'): the keyboard focus moved to another element, <input data-testid="other">, before Retest typed. Retest stopped the typing before the page received it.\nWait for what moved the keyboard focus, or find the field again.`,
       )
       assert.equal((await observe(page, 'values')).text, 'Old|Other')
-      engineCase.assertOutcome(each, failure.details ?? null, { check: 'focused', focus: '<input data-testid="other">', event })
+      engineCase.assertOutcome(each, failure.details ?? null, { check: 'focused', focus: '<input data-testid="other">', event, rule: 'R7' })
     })
   }
 })
@@ -729,8 +729,8 @@ test('a key the focus left for another element before it arrived is stopped befo
   )
   assert.deepEqual(failureOf(await press(page, 'field', 'Enter')), {
     class: 'not_actionable',
-    message: `Could not press Enter on getByTestId('field'): the keyboard focus moved to another element, <div data-testid="dialog">, before the key arrived. Retest stopped the key before the page received it.`,
-    details: { check: 'focused', focus: '<div data-testid="dialog">', event: 'keydown' },
+    message: `Refused: R7 real-input\nCould not press Enter on getByTestId('field'): the keyboard focus moved to another element, <div data-testid="dialog">, before the key arrived. Retest stopped the key before the page received it.\nWait for what moved the keyboard focus, or find the element again.`,
+    details: { check: 'focused', focus: '<div data-testid="dialog">', event: 'keydown', rule: 'R7' },
   })
   assert.equal((await observe(page, 'heard')).text, '', 'no listener of the page heard any part of the key')
 })

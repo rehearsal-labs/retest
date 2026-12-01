@@ -22,7 +22,7 @@ export async function typeSequentially(session: PageSession, command: ResolvedFi
   const found = await findOne(session, command.locator, call)
   if (!found.ok) return found
   // Keys typed one by one, which Playwright's own typing sends unchecked, so a refusal here is R7's (D151).
-  const ready = await awaitReady(session, found.locator, action, { enabled: true, editable: false, hit: false, focus: true }, call, { key: true })
+  const ready = await awaitReady(session, found.locator, action, { enabled: true, editable: false, hit: false, focus: true }, call, { key: true, recipe: command.locator })
   if (!ready.ok) return ready
   const target: GuardTarget = { recipe: command.locator, locator: found.locator, action: 'type' }
   const held = command.delay === undefined ? {} : { delay: command.delay }

@@ -41,7 +41,7 @@ const examples: Readonly<Record<ScriptedType, string>> = {
 export async function setByScript(session: PageSession, command: ResolvedFill, { located, type, page }: { readonly located: Locator; readonly type: ScriptedType; readonly page: PageFacts | undefined }, call: Call): Promise<CommandResult> {
   const named = describeLocator(command.locator)
   const action = `fill ${named}`
-  const ready = await awaitReady(session, located, action, { enabled: true, editable: true, hit: true, focus: false }, call)
+  const ready = await awaitReady(session, located, action, { enabled: true, editable: true, hit: true, focus: false }, call, { recipe: command.locator })
   if (!ready.ok) return ready
   const sent = await deliverUnguarded(session, call, 'fill', (limits) => located.fill(command.value, limits))
   if (!sent.ok) return { ok: false, failure: await thrownFailure(session, call, sent.error, action, located) }
