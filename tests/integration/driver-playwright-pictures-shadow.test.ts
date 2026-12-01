@@ -3,7 +3,7 @@ import type { WebEngine } from '../../src/browser/contract.ts'
 import type { EventOf, FinishedRun } from './cli-harness.ts'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -89,7 +89,9 @@ function targetOf(engine: WebEngine, baseUrl: string): string {
 }
 
 function baselineOf(root: string, engine: WebEngine, name: string): ReturnType<typeof readPng> {
-  return readPng(readFileSync(join(root, `tests/__screenshots__/shadow.retest.ts/${name}-${engine}-${platform}.png`)))
+  const path = join(root, `tests/__screenshots__/shadow.retest.ts/${name}-${engine}-${platform}.png`)
+  assert.ok(existsSync(path), `the baseline "${name}" was written`)
+  return readPng(readFileSync(path))
 }
 
 function share(picture: ReturnType<typeof readPng>, wanted: (red: number, green: number, blue: number) => boolean): number {
@@ -116,9 +118,12 @@ for (const engine of engines) {
     const baseUrl = await serve(t)
     const root = await writeProject(t, { 'retest.config.ts': configSource(`{ apps: { web: ${targetOf(engine, baseUrl)} } }`), [file]: tests })
     const written = await runProject(t, root, { timeouts, args: ['--grep', '/baseline/', '--update-screenshots'] })
-    const notWritten = resultOf(written).files.flatMap((each) => each.tests).filter((each) => each.name !== closedName && each.status !== 'passed')
-    assert.deepEqual(notWritten.map((each) => `${each.name}: ${each.failure?.message ?? each.status}`), [], 'every baseline of an open shadow root was written')
     const run = await runProject(t, root, { timeouts, args: ['--grep', '/start|masked/'] })
+
+    await t.test('every baseline of an open shadow root is written', () => {
+      const notWritten = resultOf(written).files.flatMap((each) => each.tests).filter((each) => each.name !== closedName && each.status !== 'passed')
+      assert.deepEqual(notWritten.map((each) => `${each.name}: ${each.failure?.message ?? each.status}`), [])
+    })
 
     await t.test('each baseline is its element, whole', () => {
       assert.deepEqual(eventsOf(written.events, 'baseline.written').map((event) => [event.name, event.width, event.height]).toSorted(), [
