@@ -132,3 +132,26 @@ test('a check the process sends once the report is written still fails the test 
   assert.deepEqual(seen, [], 'nothing looked at the page')
   assert.deepEqual(run.process.sent.filter((message) => message.type === 'check-result'), [], 'the check was never made')
 })
+
+// The runner tells the process it heard the end and writes the report once the process says so back: messages arrive in
+// the order they were sent, so a word test code sends right after the end is heard first, however fast the end's own
+// work is.
+test('the report waits for the process to say back that it heard the end, and a click sent before that fails the test', async () => {
+  const seen: BrowserCommand['kind'][] = []
+  const run = await scriptedTest({ fake: { onCommand: (command) => seen.push(command.kind) } })
+  // A body that sent nothing asks the page nothing as it ends, so only the answer holds the report back.
+  run.process.deliver({ type: 'test-finished', testId: run.testId, attemptId: run.attemptId, status: 'passed', assertionCount: 0, durationMs: 0 })
+  assert.deepEqual(run.process.sent.filter((message) => message.type === 'end-heard'), [{ type: 'end-heard', testId: run.testId, attemptId: run.attemptId }])
+  run.process.deliver({ type: 'command', testId: run.testId, attemptId: run.attemptId, id: 1, app: scriptedApp, command: { kind: 'click', locator: save }, timeoutMs: 500 })
+  const report = await run.report
+  assert.deepEqual([report.failure?.class, report.failure?.details?.['rule']], ['test_error', 'R6'], report.failure?.message)
+  assert.deepEqual(seen, [], 'no click reached the page')
+})
+
+test('a process that says it heard an end Retest never told it of breaks the protocol', async () => {
+  const run = await scriptedTest()
+  run.process.deliver({ type: 'end-heard', testId: run.testId, attemptId: run.attemptId })
+  const report = await run.report
+  assert.equal(report.failure?.class, 'test_error')
+  assert.match(report.failure?.message ?? '', /said it heard the end of a test Retest had not told it of/)
+})

@@ -337,6 +337,8 @@ export class RunningTest {
   #bodyEnded = false
   /** What the process sent for the test after its report was written, which fails it all the same. */
   readonly #sentLate: Failure[] = []
+  /** Settles once the process says back that it heard the body's end; everything it sent before is in by then. */
+  #endHeard: PromiseWithResolvers<void> | undefined
   #assertionsSeen = 0
   /** The passed assertions the parent wrote, by who judged them: itself on a look it served, or the process on a value. */
   #checks = { page: 0, value: 0 }
@@ -519,6 +521,7 @@ export class RunningTest {
     if (event.kind === 'exit') return this.#processEnded(event.exit)
     if (event.kind === 'invalid') return this.#violation(`sent a message Retest could not read: ${event.problem}`)
     const { message } = event
+    if (message.type === 'end-heard') return this.#heardEnd(message)
     if (this.#bodyEnded && message.type !== 'test-finished') return this.#sentAfterEnd(message)
     switch (message.type) {
       case 'command':
@@ -1392,10 +1395,31 @@ export class RunningTest {
     this.#bodyEnded = true
     // The body ended in its time: what the runner does after it, as asking the pages, is never the test's time.
     clearTimeout(this.#testTimer)
+    const heard = this.#hearEnd()
     // A process that says the test failed has named its own failure, as one that saw work still running when the test
     // returned; only a pass is never written over work the runner still holds (review finding 1).
     if (message.status === 'passed') this.#unfinishedAtEnd()
-    void this.#endBody(message)
+    void this.#endBody(message, heard)
+  }
+
+  // Review 3, finding 2: the process is told its end was heard and asked to say so back. Messages arrive in the order they
+  // were sent, so whatever it sent before its answer, as test code that sends the end itself and goes on in the same turn,
+  // is heard before the report is written, and fails the test. A process that does not answer within the grace a process
+  // is given to stop is not waited for longer.
+  #hearEnd(): Promise<unknown> {
+    const { process, testId, attemptId } = this.#options
+    const answered = Promise.withResolvers<void>()
+    this.#endHeard = answered
+    process.send({ type: 'end-heard', testId, attemptId })
+    return bounded(answered.promise, abortGraceMs)
+  }
+
+  // The process said back that it heard the end. One it says unasked, or for another attempt, breaks the protocol.
+  #heardEnd(message: Extract<TestFileMessage, { type: 'end-heard' }>): void {
+    const waiting = this.#endHeard
+    if (!this.#isOwn(message) || waiting === undefined) return this.#violation('said it heard the end of a test Retest had not told it of')
+    this.#endHeard = undefined
+    waiting.resolve()
   }
 
   // R7: whether a click on this app's page is a tap. The app's target says so for the pages opened for it, and a page that
@@ -1431,7 +1455,7 @@ export class RunningTest {
   // As the body ends, the parent asks each page once what it opened that nobody waited for since the last action, so a
   // file picker the last action opened late, as on a timer, fails the test (R8); a dialog the page shows meanwhile is
   // heard as during the body. A test that sent no command, or was stopped, asks nothing.
-  async #endBody(message: Extract<TestFileMessage, { type: 'test-finished' }>): Promise<void> {
+  async #endBody(message: Extract<TestFileMessage, { type: 'test-finished' }>, heard: Promise<unknown>): Promise<void> {
     if (this.#sent.size > 0 && this.#revocation === undefined && this.#report === undefined) {
       const pages = [...this.#options.pages, ...this.#popupPages]
       const advice = this.#options.playwright === true ? playwrightPickerAdvice : testPickerAdvice
@@ -1441,6 +1465,9 @@ export class RunningTest {
         if (this.#revocation === undefined && this.#report === undefined) this.#observed.push(found.details?.['picker'] === 'file' ? pickerRefusal(found, advice) : found)
       }
     }
+    // What the process sent before it said back that it heard the end is in, and a word after the end has stopped the
+    // test, which the verdict then says.
+    await heard
     const modules = message.modules === undefined ? {} : { modules: message.modules }
     this.#finish({ ...this.#verdict(message), assertionCount: this.#assertionsSeen, ...modules })
   }
@@ -1633,6 +1660,8 @@ export class RunningTest {
     if (this.#timedOut) this.#options.process.send({ type: 'close' })
     else clearTimeout(this.#killTimer)
     this.#checkReported?.resolve()
+    // A report written without the process's answer, as when it ended, waits for none.
+    this.#endHeard?.resolve()
     this.#finished.resolve(this.#report)
   }
 }

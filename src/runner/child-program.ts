@@ -76,6 +76,9 @@ function receive(message: ParentMessage): void {
       return current?.abort()
     case 'close':
       return closeAfterQueuedWork()
+    // Review 3, finding 2: said back at once, so the parent knows everything this process sent before is in.
+    case 'end-heard':
+      return send({ type: 'end-heard', testId: message.testId, attemptId: message.attemptId })
   }
 }
 
