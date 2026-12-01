@@ -485,9 +485,15 @@ export function describeCommand(command: PageCommand): string {
     case 'hover':
       return `${describeLocator(command.locator)}.${command.kind}(${describePointerOptions(command)})`
     case 'press': {
-      const key = stringLiteral(shorten(command.key)) + (command.delay === undefined ? '' : `, { delay: ${command.delay} }`)
+      const delay = command.delay === undefined ? '' : `, { delay: ${command.delay} }`
+      const key = stringLiteral(shorten(command.key)) + delay
       if (command.stroke !== undefined) return `page.keyboard.${command.stroke}(${key})`
-      if (command.typed !== undefined) return `page.keyboard.${command.typed === 'keys' ? 'type' : 'insertText'}(${key})`
+      // Text typed on the page's keyboard is named by its length, as the step's record names it, never by its text, which
+      // every failure that names the command would otherwise carry (review 3, finding 9).
+      if (command.typed !== undefined) {
+        const characters = [...command.key].length
+        return `page.keyboard.${command.typed === 'keys' ? 'type' : 'insertText'}(text of ${characters} ${characters === 1 ? 'character' : 'characters'}${delay})`
+      }
       return command.locator === undefined ? `page.keyboard.press(${key})` : `${describeLocator(command.locator)}.press(${key})`
     }
     case 'select': {

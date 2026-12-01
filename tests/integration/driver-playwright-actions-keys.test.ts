@@ -245,3 +245,19 @@ for (const [written, commandOf] of typedKinds) {
     assert.deepEqual(values, { field: 'abc', other: '' }, 'nothing went to the field the focus moved to')
   })
 }
+
+// Review 3, finding 12: a navigation the page's own code takes over stays in its document, so it never reads as the page
+// leaving, and a value typed key by key goes on to its last character while the page writes each key into its address.
+test('a value typed key by key goes on while the page takes over the navigation each key starts', { skip }, async (t) => {
+  const page = await pageWith(t, `<input data-testid="field" aria-label="Field"><script>
+  const typedInto = document.querySelector('[data-testid="field"]')
+  navigation.addEventListener('navigate', (event) => {
+    if (event.canIntercept && !event.hashChange && event.downloadRequest === null) event.intercept({ handler: async () => {} })
+  })
+  typedInto.addEventListener('input', () => navigation.navigate('?q=' + encodeURIComponent(typedInto.value)))
+</script>`)
+  const result = await run(page, { kind: 'fill', locator: field, value: 'abcdef', sequentially: true })
+  t.diagnostic(`${engineUnderTest().label}: ${JSON.stringify(result)}`)
+  assertOk(result)
+  assert.equal((await observe(page, 'field')).value, 'abcdef')
+})

@@ -8,7 +8,7 @@ import type { Check } from './actions-failures.ts'
 import type { ActionRead, ReadinessAsk } from './actions-world.ts'
 import type { CallLimits, InputReadingOf } from './call.ts'
 import type { BrowserContext, Locator } from './library.ts'
-import type { GuardRecord, GuardTarget } from './guard.ts'
+import type { Between, GuardRecord, GuardTarget } from './guard.ts'
 import type { Located } from './locators.ts'
 import type { ModifierName } from '../../protocol/keys.ts'
 import type { ElementPoint } from '../../protocol/pointer.ts'
@@ -474,10 +474,10 @@ export type Delivered<T> = { readonly ok: true; readonly value: T; readonly guar
  * input handed over counts as unknown. What the guard did is noted on the call, which hands it out with the command's
  * result (`guardRecordOf`).
  */
-export async function deliver<T>(session: PageSession, call: Call, target: GuardTarget, action: InputReadingOf | undefined, send: (limits: CallLimits) => Promise<T>): Promise<Delivered<T>> {
+export async function deliver<T>(session: PageSession, call: Call, target: GuardTarget, action: InputReadingOf | undefined, send: (limits: CallLimits, between: Between) => Promise<T>): Promise<Delivered<T>> {
   const loss = watchLoss(session)
   try {
-    const sent = await guardedInput(session, call, target, () => call.handOver((limits) => session.navigation.delivering(call.commandToken, () => loss.sending(send, limits)), action))
+    const sent = await guardedInput(session, call, target, (between) => call.handOver((limits) => session.navigation.delivering(call.commandToken, () => loss.sending((given) => send(given, between), limits)), action))
     if (!sent.ok) return { ok: false, failure: sent.failure }
     call.noteGuard(sent.guard)
     return { ok: true, value: sent.value, guard: sent.guard }
