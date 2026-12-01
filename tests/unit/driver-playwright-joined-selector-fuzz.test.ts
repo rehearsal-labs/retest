@@ -33,7 +33,7 @@ const chance = (odds: number): boolean => next() < odds
 
 const textPieces = ["Ada's", 'task', '"hi"', '`make`', '>>', '>', 'a >> b', 'Done', ' ', '\\', 'é😀', "it's", '"', "'", '`', '[x]', '/', '$']
 const patternPieces = ["'", '"', '`', '>>', '>', 'Ada', ' ', '\\s+', "[\\'\"`]", '[>]', '\\x27', '^', '$', '(a|b)', '.*', '\\d', '/', '\\/']
-const flagSets = ['', 'i', 'u', 'v', 'iu', 'iv', 's', 'm', 'su', 'imv']
+const flagSets = ['', 'i', 'u', 'v', 'iu', 'iv', 's', 'm', 'su', 'imv', 'g', 'y', 'd', 'dgimsuy', 'dgimsvy']
 
 function text(): string {
   let written = ''
