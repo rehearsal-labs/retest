@@ -3,10 +3,28 @@
 // the engine's scope after lane D2's part (finders-states.ts), whose `retarget` it uses, so a field is found from its
 // label as every look finds it.
 
+/**
+ * The engine's memory of password fields (R1, D143), taken in before lane D2's part and this file's, which both read it.
+ * A field is a password field when its type is `password` now, or was at any look of this document: a "show password"
+ * button that turns it to text does not make its value any less a password. Each look notes every password field of its
+ * document as it starts (`notePasswordFields`), and every element it reads, so a field one look saw as a password field
+ * stays one for every later look. Only the field's type counts, as lane D7 measured.
+ */
+export const passwordFieldsSource: string = String.raw`
+  const passwordFields = new WeakSet()
+  const isPasswordField = (element) => {
+    if (!(element instanceof HTMLInputElement)) return false
+    if (element.type === 'password') passwordFields.add(element)
+    return passwordFields.has(element)
+  }
+  const notePasswordFields = () => {
+    for (const field of document.querySelectorAll('input[type=password i]')) isPasswordField(field)
+  }
+`
+
 /** The engine's source for a read's facts. It holds no value a test or a page gives; only the engine's request does. */
 export const readFactsSource: string = String.raw`
   const secretFields = new Set()
-  const isPasswordField = (element) => element instanceof HTMLInputElement && element.type.toLowerCase() === 'password'
   const isValueField = (element) => element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement || element instanceof HTMLSelectElement
   // An editable element Retest typed a secret into holds it as text, in the element and in every element around it.
   const holdsSecretText = (element) => {

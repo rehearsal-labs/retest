@@ -84,6 +84,26 @@ const secretsPage = `<!doctype html>
   </script>
 </body></html>`
 
+/** The value the password page puts in its password fields, which no record of a run may hold in any form (R1, D143). */
+export const PASSWORD_CANARY = 'pw-canary-4471-xj'
+
+// Two password fields the page filled itself, and a button that shows the second as text, as a "show password" button
+// does. A status line says when it did.
+const passwordPage = `<!doctype html>
+<html><head><meta charset="utf-8"><title>Password</title></head>
+<body>
+  <label>Password <input type="password" data-testid="password" value="${PASSWORD_CANARY}"></label>
+  <label>Shown <input type="password" data-testid="shown" value="${PASSWORD_CANARY}"></label>
+  <button data-testid="show">Show</button>
+  <p data-testid="status">Hidden</p>
+  <script>
+    document.querySelector('[data-testid="show"]').addEventListener('click', () => {
+      document.querySelector('[data-testid="shown"]').type = 'text'
+      document.querySelector('[data-testid="status"]').textContent = 'Shown'
+    })
+  </script>
+</body></html>`
+
 const missingPage = `<!doctype html><html><head><meta charset="utf-8"><title>Not found</title></head><body><p data-testid="missing">Not here</p></body></html>`
 
 /** The routes of the reads pages. */
@@ -94,6 +114,7 @@ export function readsRoutes(): Route[] {
     ['GET /reads/slow', (_request, response) => respondWith(response, 200, HTML_TYPE, slowPage)],
     ['GET /reads/secrets', (_request, response) => respondWith(response, 200, HTML_TYPE, secretsPage)],
     ['GET /reads/missing', (_request, response) => respondWith(response, 404, HTML_TYPE, missingPage)],
+    ['GET /reads/password', (_request, response) => respondWith(response, 200, HTML_TYPE, passwordPage)],
     [
       'GET /reads/referer',
       (request, response) => {

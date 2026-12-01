@@ -80,8 +80,10 @@ describe('the keyed look', () => {
 
   test('names the query of a CSS selector the page could not read', () => {
     const page = fakePage()
+    // The page cannot read the test's selector; the look's own note of the document's password fields (R1) reads it.
     Object.assign(page.document, {
-      querySelectorAll: () => {
+      querySelectorAll: (selector: string) => {
+        if (selector !== '::nope') return []
         throw new DOMException("'::nope' is not a valid selector.", 'SyntaxError')
       },
     })
