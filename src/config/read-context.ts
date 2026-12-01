@@ -4,6 +4,7 @@ import type { Problems } from './problems.ts'
 import type { ColorScheme, ForcedColorsMode, ReducedMotion, ServiceWorkerMode } from '../protocol/context-settings.ts'
 import { isPlainObject } from '../protocol/schema.ts'
 import { webDriverChoice } from '../driver/choice.ts'
+import { leftOutSentence, leftOutTargetKeys } from '../protocol/left-out.ts'
 
 // A target's browser context settings beside its screen and proxy, by Playwright's names: read from the config, checked,
 // and kept with each secret by its name, which the runner reads when it opens a page. Playwright's options that would
@@ -38,8 +39,9 @@ const refusedKeys: Readonly<Record<string, string>> = {
 }
 
 /**
- * The target's own keys with each key Retest refuses by name taken out, after a problem for each that says why. The
- * schema then names any other key it does not know as unknown.
+ * The target's own keys with each key Retest refuses by name taken out, after a problem for each that says why: the
+ * keys refused for a rule, and the launch and context options left out of 0.6.0 (C-161). The schema then names any
+ * other key it does not know as unknown.
  *
  * @example withoutRefusedKeys({ recordHar: { path: 'a.har' }, headless: true }, ['apps', 'web'], problems) // { headless: true }
  */
@@ -47,8 +49,10 @@ export function withoutRefusedKeys(shape: Record<string, unknown>, path: Path, p
   const kept: Record<string, unknown> = {}
   for (const [key, value] of Object.entries(shape)) {
     const refused = Object.hasOwn(refusedKeys, key) ? refusedKeys[key] : undefined
-    if (refused === undefined) kept[key] = value
-    else problems.add([...path, key], refused)
+    const leftOut = Object.hasOwn(leftOutTargetKeys, key) ? leftOutTargetKeys[key] : undefined
+    if (refused !== undefined) problems.add([...path, key], refused)
+    else if (leftOut !== undefined) problems.add([...path, key], leftOutSentence(leftOut))
+    else kept[key] = value
   }
   return kept
 }

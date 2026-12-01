@@ -71,11 +71,14 @@ export type FilterOptions<Touch extends boolean = boolean> = LocatorOptions<Touc
  */
 export interface Finders<Touch extends boolean = boolean> {
   /**
-   * Finds the element whose `data-testid` equals `id` exactly.
+   * Finds the element whose test id equals `id` exactly, case and all, or, for a `RegExp`, holds a match of it. The test
+   * id is read from `data-testid`, or from the attribute the config's `testIdAttribute` names. A `RegExp` and another
+   * attribute need the Playwright driver.
    *
    * @example await page.getByTestId('save-task').click()
+   * @example await expect(page.getByTestId(/^task-/)).toHaveCount(3)
    */
-  getByTestId(id: TestIdValue): Locator<Touch>
+  getByTestId(id: TestIdValue | RegExp): Locator<Touch>
   /**
    * Finds the element with this ARIA role and, when given, this accessible name.
    *
@@ -546,7 +549,8 @@ export type ElectronPage = Omit<Page<false>, 'goto' | 'popup' | 'route' | 'unrou
    * opens, by `window.open` or a link with a target, or a `BrowserWindow` the app's main process makes once the action's
    * command reached the app. Its commands, checks and failure screenshot are its own, and it closes when the
    * test ends, or with `close()`. The wait starts before the action, and lasts the action budget or its own
-   * `{ timeout }`. One window of an app waits at a time.
+   * `{ timeout }`. On the Playwright driver several waits may be armed at once, each taking its own window in the order
+   * the windows open; on Retest's own driver one window of an app waits at a time.
    *
    * @example const settings = await page.popup(() => page.getByRole('button', { name: 'Settings' }).click())
    */

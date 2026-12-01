@@ -232,6 +232,7 @@ The type check helps TypeScript callers only. Retest checks the same things agai
 | `secretOrigins` | For a secret, more origins where it may be typed |
 | `inboxes` | Each test mailbox: a function that reads it, or `{ messages, origins }`; see [Inboxes](#inboxes) |
 | `testIds` | The test ids `getByTestId` accepts, as a list or an object of constants. Only the type check reads it |
+| `testIdAttribute` | The attribute `getByTestId` reads on a web page, such as `'data-test'`, `'data-cy'` or `'data-qa'`. `data-testid` by default. It takes a plain attribute name of letters, digits, `-` and `_`. Another attribute needs the Playwright driver |
 | `tags` | The tags tests may use. `--tag` refuses any other |
 | `states` | The names `test.setup` may save |
 | `locks` | The shared state tests may hold with `locks`. A run refuses any other |
@@ -584,7 +585,7 @@ An app opens a window in one of two ways, and Electron 44.5.1 tells them apart o
 - A window's document opens it, by `window.open` or a link with a target, `noopener` included. Electron names the window that opened it, so it goes to that window's wait, as a Chrome popup goes to its page. One that a window opens while nothing waits is kept, as on Chrome, and is never given to a later wait.
 - The app's main process makes a `BrowserWindow`, as it does when a window asks for one over IPC. Electron names no window that opened it, and nothing on the pipe ties it to the action, so Retest goes by when it opened. It gives the window to the wait when it opens after the wait began and after an action of the test, or an answer to a dialog, went to one of the app's windows. One that opens before then, or while nothing waits, is let run and let go, and `windows.json` marks it unreachable. So a window the main process makes on a timer, or late for an earlier action, is never given to a wait whose action had not yet gone to the app. Once the action has gone, Retest cannot tell such a window from the action's own, since it cannot see the main process: the first window that opens is the one given. A `WebContentsView` the main process adds to a window looks the same over the pipe as a new window, so Retest cannot tell the two apart either.
 
-One window of an app waits at a time: a second `page.popup()` while another window of the same app waits fails `usage`, since a window the main process makes could answer either wait.
+On Retest's own Chromium driver, one window of an app waits at a time: a second `page.popup()` while another window of the same app waits fails `usage`, since a window the main process makes could answer either wait. On the Playwright driver several waits may be armed at once, on one window or on several (C-089): each takes its own window, in the order the windows open, the oldest wait first, by the rules above.
 
 A window `window.open` opens on its opener's origin keeps the window of the empty document it began with. When the app's preload ran in that empty document, Retest's scripts ran there too, and Electron stops their listeners hearing the next document's input until they are woken. Retest wakes them, and starts its change observer, as the window's first document commits.
 
@@ -600,12 +601,13 @@ web: chromium({ baseUrl, proxy: { server: 'http://127.0.0.1:8080', bypass: ['<-l
 
 - `server` is an `http`, `https`, `socks4` or `socks5` address with a host. Retest keeps its scheme, host and port. Only an `http` proxy was run.
 - `bypass` holds Chrome's bypass rules, such as `localhost`, `*.internal` or `<-loopback>`. An entry may not be empty or hold `;`.
-- Chrome sends loopback addresses, such as `127.0.0.1` and `localhost`, around a proxy unless `bypass` holds `<-loopback>`. Retest does what Chrome does. To test an app on your own machine through a proxy, add `<-loopback>`.
+- On Retest's own Chromium driver, Chrome sends loopback addresses, such as `127.0.0.1` and `localhost`, around a proxy unless `bypass` holds `<-loopback>`. Retest does what Chrome does there. To test an app on your own machine through a proxy, add `<-loopback>`.
+- On the Playwright driver, loopback addresses go through the proxy unless `bypass` names a loopback host, as Playwright does (C-080), on Chromium, Firefox and WebKit. `<-loopback>` changes nothing there, so a config that holds it works on both drivers.
 - The proxy belongs to each test's browser context, so every request of the page goes through it: the page, its fetches, its service worker's requests and a frame from another site. An `https` address goes through a `CONNECT` tunnel.
 - The browser's own requests go through it too, such as a `CONNECT` to a search engine. The proxy sees requests your test did not make.
 - Targets that differ only by their proxy share one browser.
 
-Retest does not sign in to a proxy. It refuses a `server` with a user name or password in it, and says why. A host that needs credentials runs a proxy of its own, on loopback, that adds them.
+Retest does not sign in to a proxy (C-081). It refuses a `server` with a user name or password in it, and Playwright's `username` and `password` beside `server`, each by name, and says why: "apps.web.proxy.password is refused: Retest does not sign in to a proxy, so every request through a proxy that asks for a sign-in fails. Give a proxy that needs no sign-in. Raw Playwright access has a proxy's sign-in: give the test { raw: true } and call page.raw()." No message quotes either value. A host that needs credentials runs a proxy of its own, on loopback, that adds them.
 
 When the proxy fails, the page cannot open, and the test ends in an error with `setup_failed` that names the proxy: "Could not open http://127.0.0.1:4173/ through the proxy http://127.0.0.1:9999: net::ERR_PROXY_CONNECTION_FAILED. The proxy failed, not the app." Retest reads five of Chrome's errors this way: `ERR_PROXY_CONNECTION_FAILED`, `ERR_TUNNEL_CONNECTION_FAILED`, `ERR_PROXY_AUTH_UNSUPPORTED`, `ERR_PROXY_CERTIFICATE_INVALID` and `ERR_NO_SUPPORTED_PROXIES`. Real Chrome gave the first two in Retest's checks: a proxy that refused the connection, and a tunnel the proxy could not open.
 
@@ -850,7 +852,8 @@ A locator is a recipe, not an element. Retest finds the element again for every 
 
 | Locator | Finds |
 | --- | --- |
-| `getByTestId(id)` | Elements whose `data-testid` equals `id` exactly |
+| `getByTestId(id)` | Elements whose test id equals `id` exactly. The test id is `data-testid`, or the attribute the config's `testIdAttribute` names; another attribute is Playwright driver only |
+| `getByTestId(pattern)` | Elements whose test id holds a match of the `RegExp`, with its own flags. Playwright driver only |
 | `getByRole(role, { name?, exact? })` | Elements with this ARIA role and, when given, this accessible name |
 | `getByRole(role, { description?, checked?, disabled?, expanded?, includeHidden?, level?, pressed?, selected? })` | Elements with this role, this accessible description and these states. Playwright driver only |
 | `getByLabel(text, { exact? })` | Form controls whose accessible name matches: roles `textbox`, `searchbox`, `combobox`, `listbox`, `checkbox`, `radio`, `switch`, `slider` and `spinbutton`, and a file input a `<label>`, `aria-label` or `aria-labelledby` names |
@@ -872,6 +875,7 @@ How names and text match:
 - A `RegExp` in place of the text, or as `name`, is searched for anywhere in the trimmed text, with its own flags: `getByText(/^Saved \d+ tasks$/)` or `getByRole('button', { name: /save/i })`. A `RegExp` takes no `exact`, and giving both fails `usage`.
 - A role's `description` matches as its name does, and `exact` reads both. Beside a `RegExp` name, `exact` reads the description alone.
 - `getByAltText` and `getByTitle` read the attribute as a placeholder is read: trimmed, each run of spaces as one, whole and case-sensitive unless `exact: false`.
+- A test id matches its attribute's whole value, case and all, as Playwright's does, and a `RegExp` is searched for in it.
 - `filter({ hasText })` and `filter({ hasNotText })` match the element's whole text, case and all: `hasText: 'Milk'` keeps "Milk", never "Not milk" or "milk". Playwright's own filter matches any part in any case, and has no `exact`. To match a part, pass a `RegExp`: `hasText: /milk/i`. The same holds for `locator(selector, { hasText })`. This is rule R9: names and text match whole unless the test says otherwise.
 
 Finding inside a locator:
@@ -1299,6 +1303,7 @@ const download = await downloading
 ```
 
 - It takes `'dialog'`, `'popup'`, `'filechooser'` or `'download'`, and gives what `page.dialog()`, `page.popup()`, `page.fileChooser()` and `page.download()` give. Any other of Playwright's page events fails `unsupported` by name. [Raw Playwright access](#raw-playwright-access) has them.
+- Several waits for a popup may be armed at once (C-089). Each takes its own page, in the order the pages open: the oldest wait takes the first page an input after it began let through, the next wait the next page. A window with no input of Retest's behind it is still closed, and the oldest wait fails for it (R8). Playwright gives every such wait the same page; Retest gives each a page of its own, since each is a page of the test by its own name.
 - Retest arms the page the moment the wait is set up. The wait holds no app, so the action after it is no second command, and `Promise.all` with the action works.
 - The wait lasts the action budget, or a shorter `{ timeout }`, from the moment it is set up. No dialog, page, picker or download in that time fails `timeout`.
 - A dialog holds the page, so the click that opened it is still running when the wait gives the dialog. Start the click without awaiting it, answer the dialog, then await the click. `dialog.accept()` and `dialog.dismiss()` resolve once the action that was running is over too. Awaiting the click first waits for the dialog the test holds, and the click fails `timeout`, naming the dialog.
@@ -1725,8 +1730,13 @@ Playwright's members that Retest leaves out of its own objects fail `unsupported
 - A locator: `evaluate()`, `evaluateAll()`, `evaluateHandle()`, `elementHandle()`, `elementHandles()`, `highlight()`, `screenshot()` and `type()`.
 - A frame locator: `first()`, `last()`, `nth()` and `owner()`. Name the one frame in the selector of `page.frameLocator()` instead, and find the frame's element with a locator of its own.
 - `page.context()`: `pages()`, `request`, `cookies()`, `addCookies()`, `clearCookies()`, `setExtraHTTPHeaders()`, `grantPermissions()`, `clearPermissions()`, `routeFromHAR()`, `routeWebSocket()`, `addInitScript()`, `exposeFunction()` and `exposeBinding()`.
+- A download: `url()`, `failure()`, `cancel()`, `createReadStream()`, `delete()` and `page()`. A file picker: `element()`, `page()` and `isMultiple()`, where Retest's picker has `multiple`.
 
 `test.beforeAll()`, `afterAll()`, `extend()`, `use()`, `fixme()`, `fail()`, `slow()`, `info()`, `test.describe.configure()` and `test.step.skip()` fail the same way and say what to write instead. Raw access gives Playwright's page, not its test runner, so their refusals do not mention it.
+
+These options and forms fail the same way, with any value: `page.close({ runBeforeUnload })`, since Retest's `close()` runs the page's `beforeunload` handlers first; `dragTo()`'s `sourcePosition`, `targetPosition` and `trial`, since Retest presses at the element's centre and drops at the target's centre; `page.frame(name)` and `page.frame({ name, url })`, where Retest opens a frame by its element's locator; and `goto()` to an address that is neither http nor https. Raw access has each. `test.step(name, body, { timeout })` and `{ box }` fail the same way and say to leave the option out.
+
+A browser target's config refuses `bypassCSP`, `javaScriptEnabled`, `contrast`, `slowMo`, `downloadsPath`, `args`, `ignoreDefaultArgs` and `firefoxUserPrefs` by name. The last three can turn off the sandbox or the popup blocker, or open a debugging port.
 
 ### TypeScript and imports
 

@@ -23,6 +23,8 @@ const newer: [string, LocatorRecipe][] = [
   ['and()', { by: 'and', locator: [{ by: 'title', text: 'Join' }], within: [{ by: 'role', role: 'button' }] }],
   ['or()', { by: 'or', locator: [{ by: 'text', text: 'Empty' }], within: [{ by: 'role', role: 'button' }] }],
   ['nth(1) after another choice', { by: 'pick', pick: 1, within: [{ by: 'css', selector: 'li', pick: 'first' }] }],
+  ['a RegExp in getByTestId()', { by: 'testId', value: { pattern: '^task-', flags: '' } }],
+  ['testIdAttribute', { by: 'testId', value: 'save', attribute: 'data-test' }],
 ]
 
 describe("a locator form Retest's own drivers do not find", () => {
@@ -54,6 +56,35 @@ describe("a locator form Retest's own drivers do not find", () => {
       run.page.browser.commands.filter((command) => command.kind === 'observe').map((command) => ('locator' in command ? command.locator : undefined)),
       newer.map(([, locator]) => locator),
     )
+  })
+})
+
+// C-004: the runner writes the config's test id attribute into every test id step of a command to a web page, so its
+// own checks, its records and the driver read the same attribute; Retest's own drivers refuse it with the one error.
+describe("the config's test id attribute", () => {
+  test('is written into each test id step of a look, held locators and choices included, before the page is asked', async () => {
+    const run = await scriptedTest({ fake: finds, testIdAttribute: 'data-test' })
+    await run.command(1, { kind: 'goto', url: '/tasks' })
+    await run.command(2, { kind: 'observe', locator: { by: 'role', role: 'button', within: [{ by: 'testId', value: 'tasks' }] } })
+    await run.command(3, { kind: 'observe', locator: { by: 'filter', has: [{ by: 'testId', value: { pattern: '^remove', flags: '' } }], within: [listitem] } })
+    await run.finish()
+    assert.deepEqual(
+      run.page.browser.commands.filter((command) => command.kind === 'observe').map((command) => ('locator' in command ? command.locator : undefined)),
+      [
+        { by: 'role', role: 'button', within: [{ by: 'testId', value: 'tasks', attribute: 'data-test' }] },
+        { by: 'filter', has: [{ by: 'testId', value: { pattern: '^remove', flags: '' }, attribute: 'data-test' }], within: [listitem] },
+      ],
+    )
+  })
+
+  test("is refused by name on Retest's own drivers, where a test id is data-testid, and nothing is sent", async () => {
+    const run = await scriptedTest({ testIdAttribute: 'data-cy' })
+    await run.command(1, { kind: 'goto', url: '/tasks' })
+    const look = await run.command(2, { kind: 'observe', locator: { by: 'testId', value: 'save' } })
+    await run.finish()
+    assert.ok(!look.ok)
+    assert.equal(look.failure.message, 'Not supported: locatorForms\nThe fake browser cannot find with testIdAttribute.\nRun this test on the Playwright driver: set RETEST_DRIVER=playwright.')
+    assert.deepEqual(run.page.browser.commands.map((command) => command.kind), ['goto'])
   })
 })
 

@@ -13,7 +13,7 @@ import type { PageSession } from './session.ts'
 import { originAndPath } from '../../browser/page-url.ts'
 import { observedItemLimit } from '../../protocol/commands.ts'
 import { errorMessage } from '../../protocol/failures.ts'
-import { cssSelectorProblem, describeLocator, frameLocator, roleStateKeys, sameFramePath, xpathProblem } from '../../protocol/locator.ts'
+import { cssSelectorProblem, describeLocator, frameLocator, roleStateKeys, sameFramePath, testIdAttributeProblem, xpathProblem } from '../../protocol/locator.ts'
 import { noLookFacts } from '../../protocol/look-facts.ts'
 import { titleReadLimit } from '../../protocol/page-facts.ts'
 import { isWebUrl } from '../../protocol/url.ts'
@@ -24,6 +24,7 @@ import { visiblePart } from './finders-engine.ts'
 import { movedRefusal, pinnedKey } from './finders-identity.ts'
 import { enterFrames, firstEmptyStep, frameNavigationsOf, lookOnce, pageOfAnswer, unreadableSelector } from './finders-look.ts'
 import { inViewRatio } from './finders-viewport.ts'
+import { testIdSelector } from './test-id-selector.ts'
 import { buildStepList, buildSteps, locate } from './locators.ts'
 
 // Lane B1, looks and finders: how one step of a recipe becomes a Playwright finder, frames, shadow roots, whole-text
@@ -55,7 +56,7 @@ const retryPauseMs = 20
 export function stepFinder<L extends Matches<L>>(scope: FinderScope<L>, step: FinderStep, dialect: LocatorDialect | undefined): L {
   switch (step.by) {
     case 'testId':
-      return scope.getByTestId(step.value)
+      return testIdFinder(scope, step)
     case 'css':
     case 'xpath':
       return scope.locator(selectorOf(step))
@@ -228,6 +229,15 @@ export function frameScope<L extends Matches<L>>(scope: FinderScope<L>, recipe: 
 function withText<L>(text: TextMatch, exact: boolean | undefined, dialect: LocatorDialect | undefined, find: (text: string | RegExp, exact: boolean | undefined) => L): L {
   const matched = textOf(text)
   return typeof matched === 'string' ? find(matched, exactOf(exact, dialect)) : find(matched, undefined)
+}
+
+// A test id by Playwright's own getByTestId for the default attribute, and by the selector it builds for one the config
+// names (C-004). The attribute is checked again here, as a selector is in `selectorOf`, whatever made the recipe.
+function testIdFinder<L extends Matches<L>>(scope: FinderScope<L>, step: Extract<FinderStep, { by: 'testId' }>): L {
+  if (step.attribute === undefined) return scope.getByTestId(textOf(step.value))
+  const problem = testIdAttributeProblem(step.attribute)
+  if (problem !== undefined) throw new Refusal('A test id attribute that is not a plain name', ({ command }): Failure => ({ class: 'usage', message: `Could not ${command}: ${problem}` }))
+  return scope.locator(testIdSelector(step.attribute, textOf(step.value)))
 }
 
 function textOf(text: TextMatch): string | RegExp {
