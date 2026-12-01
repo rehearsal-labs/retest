@@ -482,8 +482,9 @@ test('chromium: an encoder that stops taking frames is stopped after the start\'
 })
 
 // How many frames the page hands on while the encoder is stalled, so a queue of two must let at least ten go: the frame
-// being placed and the two queued take three, and one is spare for a frame that lands on the tick of the one before.
-const stallFrames = 14
+// being placed and the two queued take three, one more can land on the tick of the frame before it and replace it, and
+// two are a margin. A Linux run with 14 dropped exactly 10.
+const stallFrames = 16
 
 test('chromium: a queue that backs up while the encoder is stalled drops its oldest frames, names them, and the video still plays', { timeout: 120_000 }, async (t) => {
   const site = await servePages(t, { '/': noisy })
