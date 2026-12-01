@@ -93,7 +93,6 @@ describe('package smoke test', () => {
       'media/src/main.rs',
       'media/src/place.rs',
       'media/src/process_ownership.rs',
-      'media/src/process_ownership_windows.rs',
       'media/src/protocol.rs',
       'media/src/queue.rs',
       'media/src/recording.rs',
@@ -102,15 +101,6 @@ describe('package smoke test', () => {
       'media/src/store.rs',
       'media/src/timeline.rs',
       'package.json',
-      'src/cli/install/licences/webkit/ANGLE-LICENSE.txt',
-      'src/cli/install/licences/webkit/BoringSSL-LICENSE.txt',
-      'src/cli/install/licences/webkit/SOURCE.txt',
-      'src/cli/install/licences/webkit/WebKit-BSD-2-Clause.txt',
-      'src/cli/install/licences/webkit/WebKit-LGPL-2.1.txt',
-      'src/cli/install/licences/webkit/WebRTC-LICENSE.txt',
-      'src/cli/install/licences/webkit/abseil-cpp-LICENSE.txt',
-      'src/cli/install/licences/webkit/libvpx-LICENSE.txt',
-      'src/cli/install/licences/webkit/swiftCompatibilitySpan-LICENSE.txt',
       'src/cli/install/media-notices.txt',
       'supervisor/Cargo.lock',
       'supervisor/Cargo.toml',
@@ -129,6 +119,13 @@ describe('package smoke test', () => {
     for (const path of ['dist/index.js', 'dist/index.d.ts', 'dist/cli/main.js', 'dist/runner/child.js']) {
       assert.ok(published.includes(path), `${path} is published`)
     }
+    // Retest's own browser drivers are gone: no code of theirs, no client of Chrome's debugging protocol, of WebDriver
+    // BiDi or of WebKit's inspector, and no browser pins or licence texts of theirs. The Rust shipped is the media
+    // crate, which records phone and Mac apps on macOS and Linux, and the Windows supervisor; neither holds a part
+    // only a browser used, and no binary is shipped.
+    assert.deepEqual(published.filter((path) => /^dist\/browser\/|\/(cdp|firefox|webkit)\//.test(path)), [], "no code of Retest's own browser drivers is published")
+    assert.deepEqual(published.filter((path) => /windows/i.test(path) && path.startsWith('media/')), [], 'the media crate ships no Windows part')
+    assert.deepEqual(published.filter((path) => !path.startsWith('dist/') && !/\.(rs|toml|lock|txt|json|md)$|^(LICENSE|NOTICE|supervisor\/NOTICES)$/.test(path)), [], 'no binary is published')
     for (const path of published.filter((file) => file.endsWith('.js'))) {
       const source = join(repositoryRoot, 'src', path.slice('dist/'.length).replace(/\.js$/, '.ts'))
       assert.ok(existsSync(source), `${path} is built from a source file that still exists`)
