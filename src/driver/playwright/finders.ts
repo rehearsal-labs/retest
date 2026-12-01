@@ -20,12 +20,13 @@ import { isWebUrl } from '../../protocol/url.ts'
 import { Call } from './call.ts'
 import { connectionEnded, failureFromPlaywright, isBetweenDocuments, Refusal } from './errors.ts'
 import { changeCountOf, noteChanges, waitAfter } from './finders-changes.ts'
-import { visiblePart } from './finders-engine.ts'
+import { lookEngineName, notePasswordsPart, visiblePart } from './finders-engine.ts'
 import { selectorPattern } from './selector-patterns.ts'
 import { movedRefusal, pinnedKey } from './finders-identity.ts'
 import { enterFrames, firstEmptyStep, frameNavigationsOf, lookOnce, pageOfAnswer, unreadableSelector } from './finders-look.ts'
 import { withBox } from './finders-reads.ts'
 import { inViewRatio } from './finders-viewport.ts'
+import { checkJoined } from './joined-selector.ts'
 import { testIdSelector } from './test-id-selector.ts'
 import { buildStepList, buildSteps, locate } from './locators.ts'
 
@@ -377,6 +378,7 @@ async function readOnce(session: PageSession, reads: readonly Read[], framed: bo
     documents = [...path.documents]
     frameArea = path.window
   }
+  await notePasswordFieldsInFrames(session)
   const targets: LookTarget[] = reads.map(({ located }) => ({ kept: located.steps.at(-1)?.kept ?? located.locator, steps: located.steps }))
   const answer = await lookOnce(scope, targets, { keyed, frameHidden: hidden, facts: noLookFacts(first.facts) ? undefined : first.facts }, call)
   const observed: { observation: Observation; keys: readonly string[] }[] = []
@@ -408,8 +410,42 @@ function observationOf(read: EngineRead, empty: Pick<Observation, 'emptyStep'>, 
     itemsTruncated: count > observedItemLimit,
     ...empty,
     ...(single?.valueWithheld === undefined ? {} : { valueWithheld: single.valueWithheld }),
+    ...(read.shownItems === undefined && single?.shownText === undefined ? {} : { textWithheld: { text: single?.shownText ?? single?.text ?? null, items: items.map((item, index) => read.shownItems?.[index] ?? item.text) } }),
     ...(Object.keys(facts).length === 0 ? {} : { facts }),
   }
+}
+
+// How long a frame is given to note its password fields before a look: a frame that does not answer by then, such as
+// one between documents, is left as it is, and the look goes on.
+const frameNoteMs = 500
+
+/**
+ * R1 (D143): before a look, every frame of the page notes its password fields in its own engine, so a field that a
+ * button in another frame turns to text was noted while it was a password field. A page of one frame needs none, since
+ * the look notes its own document. A frame that cannot answer is passed over. Each note's selector is held to lane D1's
+ * check (joined-selector.ts) before anything is sent.
+ */
+async function notePasswordFieldsInFrames(session: PageSession): Promise<void> {
+  const frames = session.page.frames()
+  if (frames.length <= 1) return
+  const notes = frames.map((frame) => {
+    const noting = frame.locator(notePasswordsPart)
+    checkJoined(frame, noting, [lookEngineName])
+    return noting
+  })
+  await Promise.all(
+    notes.map(async (noting) => {
+      let timer: NodeJS.Timeout | undefined
+      const late = new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, frameNoteMs)
+      })
+      try {
+        await Promise.race([noting.count().then(() => undefined, () => undefined), late])
+      } finally {
+        clearTimeout(timer)
+      }
+    }),
+  )
 }
 
 function emptyObservation(): Observation {

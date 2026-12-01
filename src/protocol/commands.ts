@@ -180,7 +180,16 @@ export type Observation = {
    * process or the door, as `valueWithheldFromRecord` says.
    */
   valueWithheld?: WithheldValue
+  /**
+   * R1 (D143): the one match's `text` and each listed match's text as every record writes them, when a field Retest
+   * typed a secret into, or anything inside one, made up part of them: that part reads `[withheld]`. Retest's own process
+   * judges `text` and `items` as they are, and writes, and hands the test file's process and the door, only these.
+   */
+  textWithheld?: TextWithheld
 }
+
+/** A look's text and listed texts as a record writes them (R1, D143). */
+export type TextWithheld = { text: string | null; items: string[] }
 
 /** A part of a look at the page: its address or its title. */
 export type PageLookPart = 'url' | 'title'
@@ -386,6 +395,7 @@ export const observationSchema: Schema<Observation> = s.object({
   emptyStep: s.optional(emptyStepSchema),
   facts: s.optional(observedFactsSchema),
   valueWithheld: s.optional(s.enum(withheldValues)),
+  textWithheld: s.optional(s.object({ text: s.nullable(s.string()), items: s.array(s.string()) })),
 })
 
 const pageLookPartSchema: Schema<PageLookPart> = s.enum(['url', 'title'])

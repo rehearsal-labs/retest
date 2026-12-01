@@ -172,6 +172,41 @@ describe('C-049: matchers that read one more fact of the element', () => {
     assert.equal(locatorCheck({ matcher: 'toHaveAttribute', name: 'value', value: 'x' }).mismatch(password, locator), 'Retest does not read the value attribute of a password field, since a page can keep what was typed there (R1).')
   })
 
+  test('R1 (D143): a fact that holds what was typed into a password field or a secret field is withheld, and the words say which', () => {
+    const secret = one('', { withheld: 'secret' })
+    assert.equal(passes({ matcher: 'toHaveAttribute', name: 'value', value: 'x' }, secret), false)
+    assert.equal(passes({ matcher: 'toHaveAttribute', name: 'value', value: 'x', not: true }, secret), false)
+    assert.equal(locatorCheck({ matcher: 'toHaveAttribute', name: 'value', value: 'x' }).mismatch(secret, locator), 'Retest does not read the value attribute of a field it typed a secret into, since the page may have changed the secret into a form no redactor finds (R1).')
+    assert.equal(locatorCheck({ matcher: 'toHaveAttribute', name: 'data-value', value: 'x' }).mismatch(secret, locator), 'Retest does not read the attribute "data-value" of a field it typed a secret into, since it can hold the secret in a form no redactor finds (R1).')
+    const password = one('', { withheld: 'password' })
+    assert.equal(locatorCheck({ matcher: 'toHaveAttribute', name: 'aria-valuetext', value: 'x' }).mismatch(password, locator), 'Retest does not read the attribute "aria-valuetext" of a password field, since it holds what was typed there (R1).')
+    assert.equal(passes({ matcher: 'toHaveCSS', name: 'content', value: 'x', not: true }, secret), false)
+    assert.equal(locatorCheck({ matcher: 'toHaveCSS', name: 'content', value: 'x' }).mismatch(secret, locator), 'Retest does not read the CSS content of a field it typed a secret into, since it can hold the secret in a form no redactor finds (R1).')
+    assert.equal(passes({ matcher: 'toHaveId', value: 'x', not: true }, password), false)
+    assert.equal(locatorCheck({ matcher: 'toHaveId', value: 'x' }).mismatch(password, locator), 'Retest does not read the id of a password field, since it holds what was typed there (R1).')
+    assert.equal(locatorCheck({ matcher: 'toHaveId', value: 'x' }).actual(password), null)
+    assert.equal(locatorCheck({ matcher: 'toHaveClass', value: 'x' }).mismatch(secret, locator), 'Retest does not read the class attribute of a field it typed a secret into, since it can hold the secret in a form no redactor finds (R1).')
+    const listed: Observation = { ...two, facts: { withheld: 'secret' } }
+    assert.equal(passes({ matcher: 'toHaveClass', texts: ['a', 'b'], not: true }, listed), false)
+    assert.equal(locatorCheck({ matcher: 'toHaveClass', texts: ['a', 'b'] }).mismatch(listed, locator), 'Retest does not read the class attributes of a field it typed a secret into, since it can hold the secret in a form no redactor finds (R1).')
+  })
+
+  test("R1 (D143): a text check is judged on the text as it is, and its actual and words write a secret field's text as [withheld]", () => {
+    const typed = 'NOTE-CANARY-QWER'
+    const look: Observation = { ...observationOf(shown(`Note ${typed}`)), textWithheld: { text: 'Note [withheld]', items: ['Note [withheld]'] } }
+    assert.equal(passes({ matcher: 'toHaveText', text: `Note ${typed}` }, look), true, 'judged on the text as it is')
+    const check = locatorCheck({ matcher: 'toHaveText', text: 'nothing like it' })
+    assert.equal(check.passes(look), false)
+    assert.equal(check.actual(look), 'Note [withheld]')
+    const words = check.mismatch(look, locator)
+    assert.ok(words.startsWith(`${locator} has text "Note [withheld]", expected "nothing like it". Compared `), words)
+    assert.ok(words.endsWith(' Retest writes [withheld] in place of the text of a field it typed a secret into (R1).'), words)
+    const contains = locatorCheck({ matcher: 'toContainText', text: 'nothing like it' }).mismatch(look, locator)
+    assert.equal(contains.includes(typed) || !contains.includes('[withheld]'), false, contains)
+    const plain = observationOf(shown('Note'))
+    assert.equal(check.mismatch(plain, locator).includes('[withheld]'), false)
+  })
+
   test('toHaveClass, toHaveCSS and toHaveId compare whole and exact, or with a RegExp', () => {
     assert.equal(passes({ matcher: 'toHaveClass', value: 'title big' }, one('x', { classes: ['title big'] })), true)
     assert.equal(passes({ matcher: 'toHaveClass', value: 'big' }, one('x', { classes: ['title big'] })), false)

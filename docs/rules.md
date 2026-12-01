@@ -86,9 +86,33 @@ A read never gives the test the value of a password field, nor what a field Rete
 the page made of the secret: `inputValue()` and the other reads of such a field are refused under R1. A check of such a
 field's value, as `toHaveValue()`, judges the real value. Retest never writes down the value of a password field, or of
 a secure text field of a phone or Mac app, whatever it holds, even nothing: the record says the value is withheld. A
-field Retest typed a secret into is written down only when it is empty or holds only `{{name}}` placeholders. A field
-that was a password field at any look stays one for every later look, so a "show password" button does not let its
-value out, in an open shadow root too.
+field Retest typed a secret into is written down only when it is empty or holds only `{{name}}` placeholders.
+
+On the Playwright driver Retest also leaves out what such a field gives away beside its value. Each of these is left
+out of every record and every answer to the test:
+
+- An attribute a page keeps in step with a field: `value`, `aria-valuetext`, `aria-valuenow` and any `data-` attribute.
+- Any other attribute, the class attribute, a style property or the id, when it holds the field's value. Letters and
+  digits are compared, in any case.
+- The text of an editable element or a textarea Retest typed a secret into, and of anything inside one. Where such a
+  field is part of an element's text, the record writes `[withheld]` in its place, and a check's message says what
+  `[withheld]` stands for. The check still judges the text as it is.
+
+A check of a fact Retest left out fails and says why. A read of one is refused under R1.
+
+Which fields Retest counts as password fields:
+
+- On the Playwright driver, a field whose type is `password`, now or at any earlier look of its document. Before each
+  look, every frame of the page notes its password fields, and those in every open shadow root. A new field that takes
+  a password field's place counts too, as when a "show password" button swaps in a text field. It takes the place when
+  it shares the password field's name, id, label, `aria-label` or placeholder, or when it is the same field of the same
+  parent as one that left the page. In doubt, Retest counts it.
+- On a phone or a Mac app, a secure text field, now or at any earlier look of the session. A field with the same
+  identifier as one counts too, when the platform gives an identifier Retest can check, and so does a field with the
+  same label, placeholder and place. So a toggle that keeps the field, as WebDriverAgent and agent-device show it, and
+  one that puts a new field where it was, as a Mac app may, are both covered.
+- On Retest's own drivers, a field whose type is `password`, now or at an earlier look, in the document the look reads
+  and in its open shadow roots.
 
 Retest also refuses a secret where a document a made-up response served can read the field, such as a page a route
 answered. `details.check` is then `made-up-reader`, `details.reader` says which document, and `details.address` is its
@@ -130,6 +154,18 @@ What R1 cannot do:
   Retest cannot take back an event it has written.
 - A password field in a closed shadow root is out of Retest's reach: no locator finds it and no look reads it. A picture
   still shows what the browser draws there.
+- A password field that turns to text between two looks, in a frame no look has reached yet, or in a frame that did
+  not answer within half a second, is not noted. Its value is then written down as a plain field's.
+- A new field counts as a password field only by a name, an id, a label, a placeholder or a place it shares with one. A
+  page that moves the password into a field with none of these lets it into the record.
+- A page that copies what was typed into another element, its address or its title, in a form of its own, lets that
+  form into the record. Retest withholds only the field's own facts and text, and finds a secret anywhere else only as
+  it was typed, or encoded as an address encodes it.
+- Retest's own drivers note no other frame before a look and no field that takes a password field's place. They do
+  not mark a field Retest typed a secret into, and they write its value and text with each secret replaced by
+  `{{name}}`. A form of the secret the page made, such as one with spaces added, is written as it is.
+- A phone or Mac app field with no identifier, label or placeholder is remembered by its place alone. Another field at
+  that place later in the session has its value withheld too.
 - It cannot stop test code that sets out to read a secret through a page the test controls.
 - A real page that runs a script a made-up response served is not refused.
 - A page whose opener has closed looks like a page of its own, though the browser may still let the two reach each
