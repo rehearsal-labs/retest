@@ -64,7 +64,7 @@ describe('where two values differ, and why one is not compared', () => {
     assert.equal(looseDifference(new Error('x'), new Error('y')), '.message')
   })
 
-  test('each refusal says why Playwright's answer is not taken and what to compare instead', () => {
+  test("each refusal says why Playwright's answer is not taken and what to compare instead", () => {
     const refusal = (check: ReturnType<typeof equalCheck>, actual: unknown): string | undefined => notComparedBy(check, actual)
     assert.equal(
       refusal(equalCheck({ items: [Promise.resolve(1)] }), { items: [Promise.resolve(1)] }),
