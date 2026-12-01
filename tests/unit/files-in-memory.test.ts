@@ -40,7 +40,7 @@ describe('a file given in memory', () => {
       message: 'setFiles() takes files given by content of at most 50 MiB in one call, together, received 60.0 MiB. Write a larger file to disk and give its path.',
     })
     // Paths count nothing towards it: their bytes never cross.
-    assert.equal(inputFilesProblem([{ path: './big.bin', folder: '/work' }, { name: 'a.bin', base64: thirty }], 'setInputFiles'), undefined)
+    assert.equal(inputFilesProblem([{ path: './big.bin', folder: tmpdir() }, { name: 'a.bin', base64: thirty }], 'setInputFiles'), undefined)
   })
 })
 
