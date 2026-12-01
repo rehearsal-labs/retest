@@ -36,7 +36,7 @@ import { browsersContextOptions, browsersOpenFailure, setViewportSize } from './
 import { Call } from './call.ts'
 import { playwrightCapabilities } from './capabilities.ts'
 import { frameSource, observeLayout, screenshot, takePicture } from './capture.ts'
-import { connectionEnded, failureFromPlaywright } from './errors.ts'
+import { connectionEnded, failureFromPlaywright, withInputSaid } from './errors.ts'
 import { dispatchPinned } from './finders-identity.ts'
 import { observe, observeKeyed, observePage, readElements } from './finders.ts'
 import { markSecretField } from './finders-reads.ts'
@@ -185,7 +185,7 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
     }
     try {
       const result = await this.#events.around({ command, described, call }, () => this.#execute(command, call, described))
-      return { result: heardFocus(result, call), input: call.input }
+      return { result: withInputSaid(command.kind, heardFocus(result, call), { input: call.input, stopped: call.signal?.aborted === true }), input: call.input }
     } finally {
       stopHearing?.()
     }
@@ -232,7 +232,7 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
     const session = this.#session
     const stand = wrappedAs(command)
     const run = (): Promise<CommandResult> => (command.kind === 'observeLoadState' ? waitForLoadState(session, command, call) : focusCommand(session, command, call))
-    const work = (): Promise<CommandResult> => this.#events.around({ command: stand, described, call }, () => this.#execute(stand, call, described, run))
+    const work = async (): Promise<CommandResult> => withInputSaid(command.kind, await this.#events.around({ command: stand, described, call }, () => this.#execute(stand, call, described, run)), { input: call.input, stopped: call.signal?.aborted === true })
     if (key === undefined) return work()
     return (await dispatchPinned(stand, key, async () => ({ result: await work(), input: call.input }))).result
   }

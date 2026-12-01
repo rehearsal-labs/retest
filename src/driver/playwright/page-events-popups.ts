@@ -180,11 +180,14 @@ export class PagePopups {
 function alreadyCommitted(popup: Page, initial: string): PageNavigation | undefined {
   const url = URL.parse(initial)
   if (!isWebUrl(url)) return undefined
-  return { url: originAndPath(url), title: titleOf(popup), cause: 'page', document: 'new' }
+  return { url: originAndPath(url), title: titleOf(popup, initial), cause: 'page', document: 'new' }
 }
 
-async function titleOf(popup: Page): Promise<string | undefined> {
-  const reading = pageTitle(popup)
+// The title of the popup's document at `shown`, or none: a read whose answer came once the popup was on another
+// document read that document's, which is not the title of this one (popups on Windows recorded the partner's sign-in
+// title for the page that sent itself on to it at once).
+async function titleOf(popup: Page, shown: string): Promise<string | undefined> {
+  const reading = pageTitle(popup).then((title) => (popup.url() === shown ? title : undefined))
   reading.catch(() => undefined)
   let timer: NodeJS.Timeout | undefined
   const late = new Promise<undefined>((resolve) => {

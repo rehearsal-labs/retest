@@ -490,8 +490,7 @@ export class RunningTest {
     await this.#navigations.flush(deadline.remainingMs)
     this.#completeAnswered()
     for (const entry of this.#inFlight.values()) {
-      const message = 'The browser had not answered when the test ended, so whether the action took effect is unknown.'
-      const unknown = failure('outcome_unknown', message, entry.message.location)
+      const unknown = unanswered('The browser had not answered when the test ended, so whether the action took effect is unknown.', entry.message.location)
       this.#reportAction(entry, { ok: false, failure: unknown }, this.#documentFields(entry.message.app))
       entry.stop.abort(unknown)
     }
@@ -975,12 +974,11 @@ export class RunningTest {
 
   // The page's own answer when it gave one. An action it never answered may have taken effect.
   #lossFailure(reason: string): Failure {
-    const unanswered = [...this.#inFlight.values()].find((entry) => !entry.message.command.kind.startsWith('observe'))
-    if (unanswered !== undefined) {
-      const { command, location } = unanswered.message
-      const message = `The browser was lost during ${describeCommand(command)}, which had not answered ${abortGraceMs} ms later, so whether it took effect is unknown. ${reason}`
-      const unknown = failure('outcome_unknown', message, location)
-      this.#reportAction(unanswered, { ok: false, failure: unknown }, this.#documentFields(unanswered.message.app))
+    const action = [...this.#inFlight.values()].find((entry) => !entry.message.command.kind.startsWith('observe'))
+    if (action !== undefined) {
+      const { command, location } = action.message
+      const unknown = unanswered(`The browser was lost during ${describeCommand(command)}, which had not answered ${abortGraceMs} ms later, so whether it took effect is unknown. ${reason}`, location)
+      this.#reportAction(action, { ok: false, failure: unknown }, this.#documentFields(action.message.app))
       return unknown
     }
     // A look the page never answered is where the test was when the browser went; with nothing in flight, the check that
@@ -1445,8 +1443,7 @@ export class RunningTest {
         this.#observed.push(ruleRefusal('R2', { class: 'not_awaited', happened: `${describeCommand(command)}${onLine(location)} was still running when the test's process said the test had ended.`, todo: 'Add await before it.', location }))
         continue
       }
-      const unknown = `The test's process said the test had ended while ${describeCommand(command)}${onLine(location)} was still with the page, so whether it took effect is unknown.`
-      this.#observed.push(failure('outcome_unknown', unknown, location))
+      this.#observed.push(unanswered(`The test's process said the test had ended while ${describeCommand(command)}${onLine(location)} was still with the page, so whether it took effect is unknown.`, location))
     }
   }
 
@@ -1662,6 +1659,17 @@ export class RunningTest {
     this.#endHeard?.resolve()
     this.#finished.resolve(this.#report)
   }
+}
+
+/**
+ * The failure of an action the browser never answered, which Retest writes itself. Its input may have reached the page,
+ * so it says so, as a driver's answer after the hand-over does: the type holds the field, so no such failure is silent on
+ * its input (conformance X1, where a run stopped on a frozen page ended before the driver answered the click).
+ *
+ * @example unanswered('The browser had not answered when the test ended, so whether the action took effect is unknown.', undefined).details // { inputSent: true }
+ */
+function unanswered(message: string, location: SourceLocation | undefined): Failure & { readonly class: 'outcome_unknown'; readonly details: { readonly inputSent: true } } {
+  return { class: 'outcome_unknown', message, ...(location === undefined ? {} : { location }), details: { inputSent: true } }
 }
 
 // What a command's events record of its page: the page it went to as the page read it, or, when the page said

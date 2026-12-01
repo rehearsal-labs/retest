@@ -337,6 +337,54 @@ for (const engine of engines) {
     assert.equal((await ask({ op: 'verdict', documentId: second['documentId'], arming: second['arming'] }))['status'], 'none', 'a disarm that named it ended it')
   })
 
+  // Lane G1 (browser-leaving-page on macOS): a form a click submits sets off for its address in a task after the click,
+  // and Retest can read the verdict before that task runs. Here the verdict is read in the click's own task, before the
+  // browser can begin the navigation, and it names the address all the same; a submission a listener prevented, or one
+  // that opens in another window, names none.
+  test(`${engine}: a verdict read before the browser begins a form's navigation names the address the click submitted it to`, async (t) => {
+    const names = { request: 'retest-test-request', reply: 'retest-test-reply', report: 'retest-test-report' }
+    const context = await (await browserOf(engine)).newContext()
+    t.after(() => context.close())
+    await context.addInitScript(guardInitSource(names))
+    const page = await context.newPage()
+    const site = await serve(t, {
+      '/': [
+        '<!doctype html><meta charset="utf-8"><iframe name="side" title="Side"></iframe>',
+        '<form id="kept" action="/saved?from=kept" method="post"><button id="kept-save">Save</button></form>',
+        '<form id="prevented" action="/saved" method="post"><button id="prevented-save">Save</button></form>',
+        '<form id="aside" action="/saved" method="post" target="side"><button id="aside-save">Save</button></form>',
+        '<form id="moved" action="/saved" method="post"><button id="moved-save" formaction="/elsewhere">Save</button></form>',
+        "<script>document.getElementById('prevented').addEventListener('submit', (event) => event.preventDefault())</script>",
+      ].join(''),
+    })
+    await page.goto(`${site.url}/`)
+    // Arms the guard for a click on the button, clicks it as a script does, which the guard lets through, and reads the
+    // verdict, all in one task.
+    const navigatedAfter = async (button: string): Promise<unknown> => {
+      const answer: unknown = await page.evaluate(`(() => {
+        const answers = []
+        addEventListener(${JSON.stringify(names.reply)}, (event) => { answers.push(event.detail) })
+        const button = document.getElementById(${JSON.stringify(button)})
+        const ask = (command) => button.dispatchEvent(new CustomEvent(${JSON.stringify(names.request)}, { detail: JSON.stringify(command), composed: true }))
+        ask({ op: 'arm', action: 'click', whole: false, focus: false, origins: null, secret: false, multiline: false, report: null, cancel: false })
+        const armed = JSON.parse(answers[answers.length - 1])
+        button.click()
+        ask({ op: 'verdict', documentId: armed.documentId, arming: armed.arming })
+        return answers[answers.length - 1]
+      })()`)
+      assert.equal(typeof answer, 'string')
+      const verdict: unknown = JSON.parse(String(answer))
+      assert.ok(typeof verdict === 'object' && verdict !== null && 'status' in verdict && verdict.status === 'seen', String(answer))
+      return 'navigated' in verdict ? verdict.navigated : 'no navigated field'
+    }
+    assert.equal(await navigatedAfter('prevented-save'), null, 'a submission a listener prevented sets off for nothing')
+    assert.equal(await navigatedAfter('aside-save'), null, 'a submission to another frame leaves this window where it is')
+    assert.equal(await navigatedAfter('moved-save'), `${site.url}/elsewhere`, "the button's own address wins over its form's")
+    await page.waitForURL(`${site.url}/elsewhere`)
+    await page.goto(`${site.url}/`)
+    assert.equal(await navigatedAfter('kept-save'), `${site.url}/saved?from=kept`)
+  })
+
   test(`${engine}: a secret is not typed when the page moves the focus into a frame of another site after the field took it`, async (t) => {
     const site = await serve(t, {
       '/frame': `<!doctype html><meta charset="utf-8">${heard}<input id="inside"><script>document.getElementById('inside').focus()</script>`,

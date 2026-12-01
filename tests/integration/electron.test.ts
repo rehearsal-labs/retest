@@ -404,9 +404,13 @@ test('needs the app', async ({ page }) => {
   assert.equal(run.exit.code, 2, run.stderr)
   const needed = testNamed(run, 'needs the app')
   assert.equal(needed.status, 'not_run')
-  // Electron's own build names its binary electron.exe on Windows, and Electron inside Electron.app on macOS.
+  // Electron's own build names its binary electron.exe on Windows, and Electron inside Electron.app on macOS. On Linux the
+  // Playwright driver refuses an Electron target before it looks for the binary (D173).
   const give = process.platform === 'win32' ? "Give the Electron binary: electron.exe in Electron's own build." : 'Give the Electron binary, inside Electron.app on macOS: Electron.app/Contents/MacOS/Electron.'
-  assert.deepEqual(needed.failure, { class: 'setup_failed', message: `No Electron binary at ${missing}. ${give}` })
+  const refused = process.platform === 'linux'
+    ? 'Retest runs the Electron app desktop on macOS and Windows, and not yet on Linux, so it started nothing. Run this target on a Mac or a Windows machine.'
+    : `No Electron binary at ${missing}. ${give}`
+  assert.deepEqual(needed.failure, { class: 'setup_failed', message: refused })
   assert.deepEqual(eventsOf(run.events, 'browser.started'), [], 'nothing was launched in its place')
 })
 

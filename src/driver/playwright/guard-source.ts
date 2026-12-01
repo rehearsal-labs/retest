@@ -34,6 +34,7 @@ const captureSource = String.raw`function capturePrimordials() {
     numberToString: Number.prototype.toString,
     slice: String.prototype.slice,
     charCodeAt: String.prototype.charCodeAt,
+    toLowerCase: String.prototype.toLowerCase,
     addEventListener: EventTarget.prototype.addEventListener,
     dispatchEvent: EventTarget.prototype.dispatchEvent,
     preventDefault: Event.prototype.preventDefault,
@@ -62,6 +63,7 @@ const captureSource = String.raw`function capturePrimordials() {
     assignedSlot: getter(Element.prototype, 'assignedSlot'),
     localName: getter(Element.prototype, 'localName'),
     getAttribute: Element.prototype.getAttribute,
+    hasAttribute: Element.prototype.hasAttribute,
     matches: Element.prototype.matches,
     closest: Element.prototype.closest,
     boundingBox: Element.prototype.getBoundingClientRect,
@@ -95,6 +97,14 @@ const captureSource = String.raw`function capturePrimordials() {
     observe: MutationObserver.prototype.observe,
     URLConstructor: URL,
     urlOrigin: getter(URL.prototype, 'origin'),
+    urlHref: getter(URL.prototype, 'href'),
+    urlProtocol: getter(URL.prototype, 'protocol'),
+    baseURI: getter(Node.prototype, 'baseURI'),
+    // A form submission the page plans as a click or a key submits its form, before it begins the navigation (lane G1).
+    submitter: typeof SubmitEvent === 'function' ? getter(SubmitEvent.prototype, 'submitter') : undefined,
+    formAction: getter(HTMLFormElement.prototype, 'action'),
+    formMethod: getter(HTMLFormElement.prototype, 'method'),
+    formTarget: getter(HTMLFormElement.prototype, 'target'),
     navigation: navigationApi ? navigation : null,
     destination: navigationApi ? getter(NavigateEvent.prototype, 'destination') : undefined,
     destinationUrl: navigationApi ? getter(NavigationDestination.prototype, 'url') : undefined,
@@ -574,11 +584,45 @@ const guardSource = String.raw`function createGuard(P, reportName, shareable) {
     } catch (error) {}
     return armed.navigatedFrom === null || entryId() === armed.navigatedFrom
   }
+  // A click or a key that submits a form plans the form's navigation as it lands, and the browser begins it in a later
+  // task, which can come after Retest has read the verdict: then the look after the action read the document the frame
+  // was leaving (browser-leaving-page on macOS, lane G1). So the first submission while armed that sets off this window
+  // for another document is heard here, and the verdict names it unless a listener prevented it or a navigation the
+  // page did begin says otherwise. A submission to another window, a dialog's form or a script address leaves this one.
+  const onSubmit = (event) => {
+    const armed = state.armed
+    if (armed === null || armed.submitted !== null) return
+    try {
+      const form = apply(P.eventTarget, event, [])
+      if (!isElement(form) || apply(P.localName, form, []) !== 'form') return
+      const submitter = P.submitter === undefined ? null : apply(P.submitter, event, [])
+      const said = (name) => (isElement(submitter) && apply(P.hasAttribute, submitter, [name]) ? apply(P.getAttribute, submitter, [name]) : null)
+      const lower = (text) => apply(P.toLowerCase, typeof text === 'string' ? text : '', [])
+      if (lower(said('formmethod') ?? apply(P.formMethod, form, [])) === 'dialog') return
+      const target = lower(said('formtarget') ?? apply(P.formTarget, form, []))
+      // The parent of a window at the top is the window itself; a page can replace window.parent, never window.top.
+      const own = target === '' || target === '_self' || ((target === '_top' || target === '_parent') && P.window.top === P.window)
+      if (!own) return
+      const action = said('formaction')
+      const url = action === null ? apply(P.formAction, form, []) : apply(P.urlHref, new P.URLConstructor(action, apply(P.baseURI, currentDocument(), [])), [])
+      if (apply(P.urlProtocol, new P.URLConstructor(url), []) === 'javascript:') return
+      armed.submitted = event
+      armed.submittedTo = url
+    } catch (error) {}
+  }
+  // Where the armed action sent this window: the navigation the page began, when it began one, else the submission it
+  // planned, neither prevented by a listener.
+  const sentTo = (armed) => {
+    if (armed.navigated !== null) return leftForAnother(armed) ? armed.navigatedTo : null
+    if (armed.submitted === null || apply(P.defaultPrevented, armed.submitted, []) === true) return null
+    return armed.submittedTo
+  }
   const onSentinel = () => {
     state.sentinelHeard = true
   }
   const listen = () => {
     for (let index = 0; index < listened.length; index += 1) apply(P.addEventListener, P.window, [listened[index], onEvent, listenerOptions()])
+    apply(P.addEventListener, P.window, ['submit', onSubmit, listenerOptions()])
     apply(P.addEventListener, P.window, [state.sentinel, onSentinel, listenerOptions()])
   }
   const listening = () => {
@@ -689,6 +733,8 @@ const guardSource = String.raw`function createGuard(P, reportName, shareable) {
       navigated: null,
       navigatedTo: null,
       navigatedFrom: null,
+      submitted: null,
+      submittedTo: null,
       texts: typeof field(request, 'texts') === 'number' ? field(request, 'texts') : 1,
       inputs: 0,
       report: typeof field(request, 'report') === 'string' ? field(request, 'report') : null,
@@ -746,7 +792,7 @@ const guardSource = String.raw`function createGuard(P, reportName, shareable) {
       ['intercepted', armed.intercepted],
       ['partial', armed.partial],
       ['leaving', armed.leaving === null ? null : field(armed.leaving, 'origin')],
-      ['navigated', leftForAnother(armed) ? armed.navigatedTo : null],
+      ['navigated', sentTo(armed)],
       ['erased', state.erased - armed.erasedAtArm],
       ['dragStarted', armed.dragEvent !== null && apply(P.defaultPrevented, armed.dragEvent, []) !== true],
       // A drag whose press went and which reached its target by no drop, release or drag event: a target that left the
