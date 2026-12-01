@@ -47,7 +47,7 @@ import { answerOf, driverFault, inputSaid } from '../driver/answers.ts'
 import { commandCapabilities, locatorFormUndeclared, notSupported, undeclared } from '../driver/capabilities.ts'
 import { pressProblem } from '../protocol/press-keys.ts'
 import { tapRefusal } from './touch-pointer.ts'
-import { pointerRecordOf } from '../protocol/pointer.ts'
+import { pointerOptionsOf, pointerRecordOf } from '../protocol/pointer.ts'
 import { codePlaceholderName, linkName } from '../protocol/inbox.ts'
 import { formatLine } from '../protocol/location.ts'
 import { rawNotDeclared, rawTestSecret } from '../protocol/raw-access.ts'
@@ -1558,7 +1558,7 @@ function actionDetails(command: PageCommand, result: CommandResult, touch: boole
       return { choices: command.choices, ...(command.multiple === true ? listed : {}), ...changedOf(result), ...(command.method === undefined ? {} : { method: command.method }) }
     case 'check':
     case 'uncheck':
-      return { ...changedOf(result), ...(result.ok && 'via' in result && result.via !== undefined ? { via: result.via } : {}), ...(touch ? tapped : {}), ...pointerDetails(command), ...(command.method === undefined ? {} : { method: command.method }) }
+      return { ...changedOf(result), ...(result.ok && 'via' in result && result.via !== undefined ? { via: result.via } : {}), ...(touch ? tapped : {}), ...pointerDetails(pointerOptionsOf(command)), ...(command.method === undefined ? {} : { method: command.method }) }
     case 'click':
     case 'tap':
     case 'hover':

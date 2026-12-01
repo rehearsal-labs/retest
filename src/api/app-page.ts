@@ -539,7 +539,7 @@ export class AppLocator implements Locator<true> {
   setChecked(checked: unknown, options?: unknown): Promise<void> {
     const { run, recipe } = this.#target
     if (typeof checked !== 'boolean') throw misuse(`setChecked() takes true or false, received ${formatValue(checked)}.`, run)
-    return this.#pointer('setChecked', positionOnly, options, (pointer) => ({ kind: checked ? 'check' : 'uncheck', locator: recipe, ...pointer, method: 'setChecked' }))
+    return this.#pointer('setChecked', positionOnly, options, (pointer) => (checked ? { kind: 'check', locator: recipe, ...pointer, method: 'setChecked' } : { kind: 'uncheck', locator: recipe, ...pointer, method: 'setChecked' }))
   }
 
   uncheck(options?: unknown): Promise<void> {

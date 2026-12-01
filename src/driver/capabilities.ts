@@ -213,9 +213,11 @@ function ownCapabilities(command: PageCommand): readonly Capability[] {
       // Lane D3: Playwright's forms of selectOption and the values it chose (C-020).
       return command.method === 'selectOption' ? ['selectOption', selectOptionFormsCapability] : ['selectOption']
     case 'check':
-    case 'uncheck':
+    case 'uncheck': {
       // Lane D3: setChecked() is a member of its own, which only a driver that declares it takes (C-018).
-      return ['check', ...pointerCapabilities(command), ...(command.method === 'setChecked' ? [setCheckedCapability] : [])]
+      const setChecked: readonly Capability[] = command.method === 'setChecked' ? [setCheckedCapability] : []
+      return ['check', ...pointerCapabilities(command), ...setChecked]
+    }
     case 'setChooserFiles':
       return ['filePicker']
     case 'nativeKeyboard':
