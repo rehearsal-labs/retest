@@ -107,15 +107,15 @@ export function closedReason(error: unknown): string | undefined {
 
 /**
  * The failure for a command whose page went away: nothing happened if its input was never sent, and nobody can tell
- * otherwise (R4).
+ * otherwise (R4). `details.lost` marks the page's own word that it is gone, which the run waits on its browser's word for.
  *
  * @example connectionEnded("click getByTestId('save')", true, 'the page crashed').class // 'outcome_unknown'
  */
 export function connectionEnded(command: string, inputSent: boolean, reason: string): Failure {
   if (inputSent) {
-    return { class: 'outcome_unknown', message: `Retest lost the page after it began to ${command}, so it cannot tell whether that took effect: ${reason}.`, details: { reason } }
+    return { class: 'outcome_unknown', message: `Retest lost the page after it began to ${command}, so it cannot tell whether that took effect: ${reason}.`, details: { reason, lost: true } }
   }
-  return { class: 'session_lost', message: `Retest lost the page before it could ${command}: ${reason}.`, details: { reason } }
+  return { class: 'session_lost', message: `Retest lost the page before it could ${command}: ${reason}.`, details: { reason, lost: true } }
 }
 
 /**

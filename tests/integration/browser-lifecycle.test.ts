@@ -419,7 +419,7 @@ test('disposing a page ends only that page, and is safe to repeat', async (t) =>
     assert.deepEqual(error.failure, {
       class: 'session_lost',
       message: 'Retest lost the page before it could take a screenshot: the page was closed.',
-      details: { reason: 'the page was closed' },
+      details: { reason: 'the page was closed', lost: true },
     })
     return true
   })

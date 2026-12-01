@@ -335,6 +335,8 @@ export class RunningTest {
   #report: BodyReport | undefined
   /** The process said the body ended; a later word that it did is not heard. */
   #bodyEnded = false
+  /** What the process sent for the test after its report was written, which fails it all the same. */
+  readonly #sentLate: Failure[] = []
   #assertionsSeen = 0
   /** The passed assertions the parent wrote, by who judged them: itself on a look it served, or the process on a value. */
   #checks = { page: 0, value: 0 }
@@ -517,6 +519,7 @@ export class RunningTest {
     if (event.kind === 'exit') return this.#processEnded(event.exit)
     if (event.kind === 'invalid') return this.#violation(`sent a message Retest could not read: ${event.problem}`)
     const { message } = event
+    if (this.#bodyEnded && message.type !== 'test-finished') return this.#sentAfterEnd(message)
     switch (message.type) {
       case 'command':
         return this.#command(message)
@@ -1446,6 +1449,14 @@ export class RunningTest {
     return scope.testId === this.#options.testId && scope.attemptId === this.#options.attemptId
   }
 
+  /**
+   * Review 3, finding 2: the refusal of what the process sent for the test after its report was written and before the
+   * test was closed, which fails the test as the report's own failures do. Empty for a process that kept to the protocol.
+   */
+  get sentAfterReport(): readonly Failure[] {
+    return this.#sentLate
+  }
+
   /** Lane D9: whether the test's process was given its browser to join through raw access, which its result then says. */
   get rawUsed(): boolean {
     return this.#options.raw?.used === true
@@ -1539,6 +1550,24 @@ export class RunningTest {
     this.revoke(failure('test_error', `The process for this file ${problem}.`), 0)
   }
 
+  // Review 3, finding 2: once the process has said the body ended, the runner takes nothing more for the test. An honest
+  // process sends nothing after its end, so a word that comes later is test code speaking for it, and the process is not
+  // the judge of when the test ended (R6). The word goes nowhere near the page, and the test fails whatever the process
+  // said, so a pass is never written beside input the record does not account for.
+  #sentAfterEnd(message: TestFileMessage): void {
+    const location = 'location' in message ? message.location : undefined
+    const happened = `The process for this file sent ${describeSent(message)} after it said the test had ended, so Retest did not take it.`
+    const todo = "Let Retest's own calls end the test, which they do when its function returns."
+    const refused = ruleRefusal('R6', { class: 'test_error', happened, todo, ...(location === undefined ? {} : { location }) })
+    if (this.#report === undefined) return this.revoke(refused, 0)
+    // Once the report is written, the word fails the test where the session reads it with the report, and the process
+    // that sent it is ended, as one that broke the protocol is.
+    if (this.#sentLate.length > 0) return
+    this.#sentLate.push(refused)
+    this.#killSent = true
+    void this.#options.process.kill()
+  }
+
   // A pass the process sent that the runner cannot judge as one, on a look it served, is R6's: only the runner decides
   // that a check passed. It ends the test as any other violation does, in the rule's form.
   #refusePass(problem: string): void {
@@ -1618,6 +1647,36 @@ function commandPage(entry: InFlight, result: CommandResult, latest: PageDocumen
 }
 
 // Where a call is in the test file, as a sentence names it after the call: " on tests/a.retest.ts:4", or nothing.
+// A word the process sent, as a sentence names it: a command and a check by their call, anything else by its kind.
+function describeSent(message: TestFileMessage): string {
+  switch (message.type) {
+    case 'command':
+      return describeCommand(message.command)
+    case 'check':
+      return `expect(${message.locator === undefined ? 'page' : describeLocator(message.locator)}).${message.check.matcher}()`
+    case 'event':
+      return message.event.type
+    case 'read':
+      return 'a read of the page'
+    case 'evaluate':
+      return 'test.evaluate()'
+    case 'inbox':
+      return 'an inbox read'
+    case 'dialog':
+      return 'a dialog request'
+    case 'popup':
+      return 'a popup request'
+    case 'files':
+      return 'a request about files'
+    case 'route':
+      return 'a route'
+    case 'raw':
+      return 'page.raw()'
+    default:
+      return `a ${message.type} message`
+  }
+}
+
 function onLine(location: SourceLocation | undefined): string {
   return location === undefined ? '' : ` on ${formatLine(location)}`
 }

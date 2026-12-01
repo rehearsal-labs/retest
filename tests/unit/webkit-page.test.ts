@@ -97,7 +97,7 @@ test('a crash of the page target loses the page, telling its collector once, and
   await new Promise((resolve) => setTimeout(resolve, 20))
   assert.deepEqual(losses, [{ reason: 'the page crashed', crashed: true }])
   const after = await page.execute({ kind: 'click', locator: { by: 'testId', value: 'save' } }, 1000)
-  assert.deepEqual(after, { ok: false, failure: { class: 'session_lost', message: "Retest lost the page before it could click getByTestId('save'): the page crashed.", details: { reason: 'the page crashed' } } })
+  assert.deepEqual(after, { ok: false, failure: { class: 'session_lost', message: "Retest lost the page before it could click getByTestId('save'): the page crashed.", details: { reason: 'the page crashed', lost: true } } })
   const late: unknown[] = []
   page.onLost((loss) => late.push(loss))
   assert.deepEqual(late, [{ reason: 'the page crashed', crashed: true }], 'a listener that comes later hears it at once')
