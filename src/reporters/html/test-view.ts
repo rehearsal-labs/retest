@@ -6,7 +6,7 @@ import type { TestEvidence } from './evidence-status.ts'
 import type { Markup } from './markup.ts'
 import type { ReportContext } from './report-context.ts'
 import { evaluationWarnings } from '../../evaluation/report.ts'
-import { describeRawAccess, rawAccessTitle } from '../../protocol/raw-access.ts'
+import { describeRawAccess, passedWithRawAccess, rawAccessTitle, rawPassMark, rawPassWords } from '../../protocol/raw-access.ts'
 import { isWarned, testWarning } from '../../protocol/warnings.ts'
 import { formatInspectCommand } from '../commands.ts'
 import { notRunReason } from '../failure-card.ts'
@@ -35,9 +35,23 @@ export function statusView(status: TestStatus): Markup {
   return html`<span class="status status-${status.replaceAll('_', '-')}">${statusMarks[status]} ${statusLabel(status)}</span>`
 }
 
-/** A test's status, or for a test that passed with a warning, that it did: never a clean pass's mark. */
+/**
+ * A test's status, or for a test that passed with a warning or with raw access, that it did: never a clean pass's mark.
+ */
 export function testStatusView(test: TestResult): Markup {
-  return isWarned(test) ? html`<span class="status status-warned">! Passed with a warning</span>` : statusView(test.status)
+  if (isWarned(test)) return html`<span class="status status-warned">! Passed with a warning</span>`
+  if (passedWithRawAccess(test)) return html`<span class="status status-raw">${rawPassMark} ${capitalised(rawPassWords)}</span>`
+  return statusView(test.status)
+}
+
+/**
+ * A test that passed with raw access and no warning, open as a warned test is: what it lost first, then the same parts
+ * as any test.
+ *
+ * @example rawPassedTestView(entry, context)
+ */
+export function rawPassedTestView(entry: TestEntry, context: ReportContext): Markup {
+  return html`<article class="test raw-passed"${attributes(entry)}><div class="test-head">${head(entry, context)}</div><div class="test-body">${body(entry, context)}</div></article>`
 }
 
 /**
@@ -123,8 +137,11 @@ function ruleWarningView(test: TestResult): Markup | undefined {
 // Lane D9: a test that used raw Playwright access, whatever its status, and what it lost.
 function rawAccessView(test: TestResult): Markup | undefined {
   if (test.rawAccess === undefined) return undefined
-  const title = `${rawAccessTitle.charAt(0).toUpperCase()}${rawAccessTitle.slice(1)}`
-  return html`<div class="notice notice-error"><p><span class="warning-name">${title}</span></p><p class="words">${describeRawAccess(test.rawAccess)}</p></div>`
+  return html`<div class="notice notice-error"><p><span class="warning-name">${capitalised(rawAccessTitle)}</span></p><p class="words">${describeRawAccess(test.rawAccess)}</p></div>`
+}
+
+function capitalised(words: string): string {
+  return `${words.charAt(0).toUpperCase()}${words.slice(1)}`
 }
 
 function part(title: string, content: Markup | undefined, open: boolean): Markup | undefined {

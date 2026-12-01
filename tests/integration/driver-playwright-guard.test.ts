@@ -4,16 +4,20 @@ import type { Browser, Page } from '../../src/driver/playwright/library.ts'
 import type { PageSession } from '../../src/driver/playwright/session.ts'
 import type { CommandResult } from '../../src/protocol/commands.ts'
 import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { after, test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
+import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 import { Call } from '../../src/driver/playwright/call.ts'
-import { guardedInput, installGuard } from '../../src/driver/playwright/guard.ts'
+import { guardedInput, installGuard, letStraysPass } from '../../src/driver/playwright/guard.ts'
 import { guardInitSource } from '../../src/driver/playwright/guard-source.ts'
 import { loadPlaywright } from '../../src/driver/playwright/library.ts'
 import { browserEnvironment, NavigationTracker } from '../../src/driver/playwright/runtime.ts'
 import { fillSecret } from '../../src/driver/playwright/secrets.ts'
+import { parse, s } from '../../src/protocol/schema.ts'
 import { browserPath, setupMs } from './browser-harness.ts'
 import { drivenByPlaywright } from './engines.ts'
 
@@ -22,6 +26,7 @@ import { drivenByPlaywright } from './engines.ts'
 // from the moment it is parsed, as an app's early listeners do, so a case shows what the page heard of input the guard
 // stopped. Firefox and WebKit run with the Playwright driver's switch, whose image carries their builds.
 
+const runFile = promisify(execFile)
 const engines: readonly WebEngine[] = drivenByPlaywright() ? ['chromium', 'firefox', 'webkit'] : ['chromium']
 const canary = 'guard-canary-5d1e7c3a9b'
 
@@ -39,11 +44,12 @@ function browserOf(engine: WebEngine): Promise<Browser> {
   return opening
 }
 
-// A page of the driver, as page.ts builds it, with the guard in its context before its first document.
-async function opened(t: TestContext, engine: WebEngine): Promise<PageSession> {
+// A page of the driver, as page.ts builds it, with the guard in its context before its first document; `shareable` as in
+// a browser launched for a raw test.
+async function opened(t: TestContext, engine: WebEngine, shareable = false): Promise<PageSession> {
   const context = await (await browserOf(engine)).newContext()
   t.after(() => context.close())
-  await installGuard(context)
+  await installGuard(context, shareable)
   const page = await context.newPage()
   const navigation = new NavigationTracker(page, () => undefined)
   t.after(() => navigation.stop())
@@ -177,6 +183,22 @@ for (const engine of engines) {
     })
   }
 
+  // Playwright gives a finder only to the contexts made after it is registered, once per process, so this case runs in a
+  // process of its own that starts as Retest's does. Lane D9 found the second app's page of a test with two apps
+  // unguarded: its context was made while the first page's guard was registering the finder (review of phases C and D).
+  test(`${engine}: two contexts made at the same moment as a process's first both have the guard, which stops a key the page moves and typing nothing armed in each`, async (t) => {
+    const fixture = fileURLToPath(new URL('../support/guard-two-contexts.ts', import.meta.url))
+    const { stdout } = await runFile(process.execPath, ['--conditions=retest-source', fixture, engine, engine === 'chromium' ? browserPath() : ''], { timeout: 120_000 })
+    const read = parse(s.array(s.object({ keyStopped: s.boolean(), keyMessage: s.string(), strayStopped: s.boolean() })), JSON.parse(stdout))
+    assert.ok(read.ok && read.value.length === 2, stdout)
+    for (const [index, outcome] of read.value.entries()) {
+      t.diagnostic(`context ${index + 1}: ${JSON.stringify(outcome)}`)
+      assert.equal(outcome.keyStopped, true, `context ${index + 1}: the key the page moved to another field was stopped`)
+      assert.match(outcome.keyMessage, /the keyboard focus moved to another element, <input id="b" data-testid="b">/)
+      assert.equal(outcome.strayStopped, true, `context ${index + 1}: typing nothing armed was stopped`)
+    }
+  })
+
   test(`${engine}: a key sent by keyboard.press that the page moved to another field is stopped before any listener of the page`, async (t) => {
     const site = await serve(t, { '/': movingFocus('none') })
     const session = await opened(t, engine)
@@ -215,6 +237,37 @@ for (const engine of engines) {
     await delay(100) // typing the browser has taken may reach the field a moment later; none is due
     assert.equal(await session.page.locator('#f').inputValue(), '', 'the field is empty')
     assert.deepEqual(await heardIn(session.page), [], 'no listener of the page heard the typing')
+  })
+
+  test(`${engine}: in a browser that may be shared with a raw test, typing nothing armed is stopped until the share, and goes on after it in open documents, frames and later pages (review of phases C and D, finding 8)`, async (t) => {
+    const field = `<!doctype html><meta charset="utf-8">${heard}<input id="f"><script>document.getElementById('f').focus()</script>`
+    const site = await serve(t, { '/': `${field}<iframe id="inner" srcdoc='<input id="g">'></iframe>`, '/later': field })
+    const shareable = await opened(t, engine, true)
+    const plain = await opened(t, engine)
+    for (const session of [shareable, plain]) await session.page.goto(`${site.url}/`)
+    await shareable.page.keyboard.type('before')
+    await delay(100) // typing the browser has taken may reach the field a moment later; none is due
+    assert.equal(await shareable.page.locator('#f').inputValue(), '', 'before the share the field is empty, as in any browser')
+    assert.deepEqual(await heardIn(shareable.page), [], 'before the share no listener of the page heard the typing')
+
+    assert.deepEqual(await letStraysPass(shareable.context, 5000), { passing: 2, unanswered: [] }, 'the page and its frame took the command')
+    assert.deepEqual(await letStraysPass(plain.context, 5000), { passing: 0, unanswered: [`${site.url}/`, 'about:srcdoc'] }, 'a guard not made shareable refuses it')
+    for (const session of [shareable, plain]) await session.page.keyboard.type('after')
+    await delay(100) // as above
+    assert.equal(await shareable.page.locator('#f').inputValue(), 'after', 'after the share the typing reached the field')
+    assert.equal(await plain.page.locator('#f').inputValue(), '', 'in any other browser it is still stopped')
+    const inner = shareable.page.frameLocator('#inner').locator('#g')
+    await inner.focus()
+    await shareable.page.keyboard.type('framed')
+    assert.equal(await inner.inputValue(), 'framed', 'a frame open at the share lets it through')
+
+    await shareable.page.goto(`${site.url}/later`)
+    await shareable.page.keyboard.type('later')
+    assert.equal(await shareable.page.locator('#f').inputValue(), 'later', 'a document opened after the share lets it through')
+    const popup = await shareable.context.newPage()
+    await popup.goto(`${site.url}/later`)
+    await popup.keyboard.type('opened')
+    assert.equal(await popup.locator('#f').inputValue(), 'opened', 'a page opened after the share lets it through')
   })
 
   test(`${engine}: a page that rewrites itself with document.open() is typed into only with the guard's answer saying it was not in place, and never a secret`, async (t) => {

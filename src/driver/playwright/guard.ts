@@ -20,7 +20,7 @@ import { lastFailedCheck, notReady } from './actions-failures.ts'
 import { isTimeout } from './errors.ts'
 import { frameScope } from './finders.ts'
 import { frameNavigationsOf } from './finders-look.ts'
-import { guardFinderSource, guardInitSource } from './guard-source.ts'
+import { guardFinderSource, guardInitSource, guardStraysPassSource } from './guard-source.ts'
 import { callLog } from './input-state.ts'
 import { loadPlaywright } from './library.ts'
 import { buildSteps } from './locators.ts'
@@ -184,22 +184,69 @@ const installed = new WeakMap<BrowserContext, Promise<void>>()
 /**
  * Puts the guard into every document and frame the context opens from now on, before their own scripts run. Called
  * once per context, before its page opens its first address; a second call waits for the first. In the context of a
- * browser launched for a raw test (`straysPass`, lane D9), a key or text no arming of Retest's is behind goes on, since
- * it is the test's own typing through Playwright.
+ * browser launched for a raw test (`shareable`, lane D9), the guard is as strict as anywhere until `letStraysPass` says
+ * the browser is shared with the test's process.
  *
  * @example await installGuard(context)
  */
-export function installGuard(context: BrowserContext, straysPass = false): Promise<void> {
+export function installGuard(context: BrowserContext, shareable = false): Promise<void> {
   const known = installed.get(context)
   if (known !== undefined) return known
-  const installing = install(context, straysPass)
+  const installing = install(context, shareable)
   installed.set(context, installing)
   return installing
 }
 
-async function install(context: BrowserContext, straysPass: boolean): Promise<void> {
+async function install(context: BrowserContext, shareable: boolean): Promise<void> {
   await registerGuardEngine()
-  await context.addInitScript({ content: guardInitSource(names, straysPass) })
+  await context.addInitScript({ content: guardInitSource(names, shareable) })
+}
+
+/**
+ * How many documents of a context let typing nothing armed go on after `letStraysPass`, and the address of each that did
+ * not answer so, as its origin and path.
+ */
+export type StraysPassing = { readonly passing: number; readonly unanswered: readonly string[] }
+
+/**
+ * Lane D9: from now on, in every document of `context` and every one it opens later, a key or text no arming of
+ * Retest's is behind goes on, since it is a raw test's own typing through Playwright. Only a guard installed
+ * `shareable` takes it; any other answers as to a command it does not know and keeps stopping such typing. Called when
+ * the browser is shared with the test's process, before the test can reach it. Says how many documents open now took it.
+ *
+ * @example await letStraysPass(context, 2000) // { passing: 1, unanswered: [] }
+ */
+export async function letStraysPass(context: BrowserContext, timeoutMs: number): Promise<StraysPassing> {
+  await installed.get(context)
+  // Documents made from now on run this after the guard's own script, before the page's scripts.
+  await context.addInitScript({ content: guardStraysPassSource(names) })
+  const frames = context.pages().flatMap((page) => page.frames())
+  const answers = await Promise.all(frames.map(async (frame) => ({ frame, passing: await passStrays(frame, timeoutMs) })))
+  const unanswered = answers.filter((answer) => !answer.passing).map((answer) => documentAddress(answer.frame.url()))
+  return { passing: answers.length - unanswered.length, unanswered }
+}
+
+// A document's address as a log names it: its origin and path, never its query or fragment.
+function documentAddress(url: string): string {
+  try {
+    const parsed = new URL(url)
+    return parsed.origin === 'null' ? `${parsed.protocol}${parsed.pathname}` : `${parsed.origin}${parsed.pathname}`
+  } catch {
+    return 'a document with no address'
+  }
+}
+
+const passingSchema = s.object({ status: s.literal('passing') })
+
+// Whether the guard of the frame's document took `strays-pass`. A document with no guard, or one that answers anything
+// else, did not.
+async function passStrays(frame: Frame, timeoutMs: number): Promise<boolean> {
+  try {
+    const text = await frame.locator(selectorFor({ op: 'strays-pass' })).textContent({ timeout: Math.max(1, Math.ceil(timeoutMs)) })
+    return parse(passingSchema, answerOf(text)).ok
+  } catch {
+    return false
+  }
 }
 
 /**

@@ -16,7 +16,8 @@ import { errorCode } from '../../shared/error-code.ts'
 // started meanwhile, whose environment is unchanged, still get the system's folder. Retest's close removes the folder; a
 // run killed outright leaves it, and the next launch on the machine removes every such folder whose process is gone.
 // Nothing else is ever removed: a folder whose process lives, one another user owns, or one without the file. A browser
-// shared for raw access puts its socket in a folder of the same kind under /tmp (raw.ts), which each launch sweeps too.
+// shared for raw access is bound outside every launch's window (`outsideLaunches`), since Playwright reads `os.tmpdir()`
+// for its socket's folder too (raw.ts).
 
 const rootPrefix = 'retest-browser-'
 const ownerFile = '.retest-browser-owner.json'
@@ -116,6 +117,17 @@ let pointing: Promise<unknown> = Promise.resolve()
  */
 export function launchingInto<T>(folder: LaunchFolder, launch: () => Promise<T>): Promise<T> {
   const turn = pointing.then(() => pointedWhile(folder, launch))
+  pointing = turn.catch(() => undefined)
+  return turn
+}
+
+/**
+ * Runs `work` while no launch points `tmpdir()` of Node's `os` module at its folder: after the launches before it, and
+ * before those after it. Lane D9 binds a browser shared for raw access so, since Playwright reads that call for the
+ * folder of the browser's socket as it binds.
+ */
+export function outsideLaunches<T>(work: () => Promise<T>): Promise<T> {
+  const turn = pointing.then(() => work())
   pointing = turn.catch(() => undefined)
   return turn
 }
