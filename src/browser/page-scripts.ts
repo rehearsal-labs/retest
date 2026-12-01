@@ -833,8 +833,9 @@ const stateHelper = String.raw`
 //
 // R1 (D143): the one match's value is marked withheld when it is a password field's, which the parent judges and never
 // writes down. Retest's world keeps, for the life of the document and out of the page's reach, every field that was a
-// password field at any look: each look notes the document's password fields, and the elements it found, before it
-// reads anything, so a "show password" button that turns a field to text does not let its value out.
+// password field at any look: each look notes the password fields of the document and of every open shadow root in it,
+// and the elements it found, before it reads anything, so a "show password" button that turns a field to text does not
+// let its value out.
 const observationHelper = String.raw`
   const passwordFields = () => {
     if (globalThis.retestPasswordFields === undefined) globalThis.retestPasswordFields = new WeakSet()
@@ -845,8 +846,16 @@ const observationHelper = String.raw`
     if (element instanceof HTMLInputElement && element.type === 'password') fields.add(element)
     return fields.has(element)
   }
+  const notePasswordFields = () => {
+    const roots = [document]
+    for (let index = 0; index < roots.length; index += 1) {
+      const root = roots[index]
+      for (const field of root.querySelectorAll('input[type=password i]')) wasPasswordField(field)
+      for (const element of root.querySelectorAll('*')) if (element.shadowRoot) roots.push(element.shadowRoot)
+    }
+  }
   const observationOf = (limit, resolved) => {
-    for (const field of document.querySelectorAll('input[type=password i]')) wasPasswordField(field)
+    notePasswordFields()
     for (const element of resolved.found) wasPasswordField(element)
     const { found } = resolved
     const items = found.slice(0, limit).map((element) => ({ text: textOf(element), visible: isVisible(element) }))

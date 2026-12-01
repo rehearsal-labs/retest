@@ -63,6 +63,9 @@ export function observeTree(tree: NativeTree, recipe: LocatorRecipe): { readonly
     items,
     itemsTruncated: matches.length > observedItemLimit,
     ...(located.emptyStep === undefined ? {} : { emptyStep: located.emptyStep }),
+    // R1 (D143): a secure text field's value is withheld from every record whatever the platform gave for it, plain
+    // text, bullets or nothing; the check is judged on it as it is.
+    ...(single?.type === 'SecureTextField' ? { valueWithheld: 'secure' as const } : {}),
   }
   return { ok: true, observation, matches }
 }
