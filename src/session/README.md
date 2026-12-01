@@ -211,8 +211,8 @@ connection closes, as a cancelled MCP request does, stops its call.
   to what a person can act on and what announces itself, at most sixty lines and a count of the rest
   (`src/driver/playwright/tree.ts`). A password field's value is never in it: the driver reads which fields are
   password fields in Playwright's utility world, where the page's scripts cannot fake an input's type, and takes their
-  values out of every line. On Retest's own drivers the tree is `not-read`, with the sentence that it needs the
-  Playwright driver.
+  values out of every line. A page whose driver reads no tree, as a stand-in browser of Retest's own tests, gets a
+  `not-read` tree with the reason.
 - `in` names a part as a line of the look writes it, a role and its name in quotes, such as `region "Cookies"`, or as
   the short trace writes a locator: `testId "notice"`, `label "Email"`, `text "Saved"`, `placeholder "…"`,
   `css "form"`. It matches whole (R9). A part that matches nothing or several elements is the call's failure.
@@ -244,10 +244,10 @@ open. The trace never asks a page anything.
 
 The holder reads the config the way `retest run` does: `loadConfig`, then `resolveSecrets` against its environment. It
 does this once, at its first `open` or `run`, and keeps that config for its whole life. Each web target of each app becomes a
-target of its `AgentHost`, found the way a run finds it: `findTargetExecutable` for Chromium, Chrome and Edge; on
-Retest's own drivers, `findFirefoxExecutable` for Firefox and `webKitBuildPath` for WebKit; with
-`RETEST_DRIVER=playwright`, the program a Firefox or WebKit target names, or Playwright's own build of the engine. A
-target whose browser cannot be found is kept with its failure, which an `open` that picks it gets.
+target of its `AgentHost`, found the way a run's pool finds it (`findWebTarget` in `targets.ts`): Chrome and Edge by
+Playwright's channel, which Playwright finds where it installs; any other target the program its config names, or
+Playwright's own build of its engine. A target whose browser cannot be found is kept with its failure, which an `open`
+that picks it gets.
 
 `open({ app, target })` takes `app`, or the config's default app. It takes `target`, or the app's first browser
 target in the config's order. An Electron or native target is refused by name (`not-a-browser`). The session opens on a

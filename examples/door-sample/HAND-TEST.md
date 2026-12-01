@@ -7,7 +7,7 @@ This sheet is for trying the door yourself: a coding agent fixes the lamp shop f
 From a clean clone of the branch:
 
 ```sh
-git clone --branch feat/door-on-driver https://github.com/rehearsal-labs/retest.git retest-door
+git clone --branch feat/agent-door https://github.com/rehearsal-labs/retest.git retest-door
 cd retest-door
 npm install
 npm run build
@@ -33,12 +33,7 @@ git init -q && git add -A && git commit -qm "Lamp shop"
 
 - `npx retest init --yes` puts the skill in `.claude/skills/retest` for Claude Code and in `.agents/skills/retest` for Codex. It leaves `retest.config.ts` as it is.
 - `HAND-TEST.md` is removed from the copy, so the agent does not read this sheet.
-- The shop runs in Google Chrome. If Chrome is not installed, `npx playwright install chrome` installs it.
-- Retest's Playwright driver is still behind a switch. Set it in the terminal you start the agent from:
-
-```sh
-export RETEST_DRIVER=playwright
-```
+- The shop runs in Google Chrome. If Chrome is not installed, `npx retest install chrome` installs it.
 
 Check the shop's test is red before you start:
 
@@ -59,7 +54,7 @@ The skill is already in `.claude/skills/retest`. To give Claude Code the MCP too
     "retest": {
       "command": "npx",
       "args": ["retest", "mcp"],
-      "env": { "RETEST_DRIVER": "playwright", "PATH": "${PATH}", "TMPDIR": "${TMPDIR:-/tmp}" }
+      "env": { "PATH": "${PATH}", "TMPDIR": "${TMPDIR:-/tmp}" }
     }
   }
 }
@@ -67,7 +62,7 @@ The skill is already in `.claude/skills/retest`. To give Claude Code the MCP too
 
 The shop's config reads no secret. A project whose config reads `env('NAME')` adds `"NAME": "${NAME}"` here.
 
-Start Claude Code in the shop's folder, from the terminal where you set `RETEST_DRIVER`:
+Start Claude Code in the shop's folder:
 
 ```sh
 cd ~/lamp-shop-claude
@@ -87,12 +82,11 @@ Make a second, fresh copy as in step 2, in `~/lamp-shop-codex`. The skill is in 
 command = "npx"
 args = ["retest", "mcp"]
 cwd = "/Users/you/lamp-shop-codex"
-env = { RETEST_DRIVER = "playwright" }
 env_vars = ["PATH", "TMPDIR"]
 tool_timeout_sec = 600
 ```
 
-`tool_timeout_sec` matters: a run takes longer than Codex's default of 60 seconds. Start Codex in the shop's folder, from the terminal where you set `RETEST_DRIVER`:
+`tool_timeout_sec` matters: a run takes longer than Codex's default of 60 seconds. Start Codex in the shop's folder:
 
 ```sh
 cd ~/lamp-shop-codex
