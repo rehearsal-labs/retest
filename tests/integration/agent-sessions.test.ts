@@ -59,8 +59,7 @@ function clicks(site: { posts(path: string): number }): Record<string, number> {
   return Object.fromEntries(['save', 'cancel', 'archive', 'delete-1', 'delete-2'].map((name) => [name, site.posts(`/clicked/${name}`)]))
 }
 
-// The mode a page's frames come in: Chrome's screencast on Retest's own Chromium driver and a loop of screenshots on its
-// Firefox and WebKit drivers; on the Playwright driver the route lane B5 chose for the engine and the system.
+// The mode a page's frames come in: the route lane B5 chose for the engine and the system.
 function captureMode(): CaptureMode {
   return frameRoute(engineName())
 }

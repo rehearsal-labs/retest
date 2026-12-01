@@ -471,7 +471,8 @@ const contractRows: readonly { locator: LocatorRecipe; text?: string; value?: st
   { locator: { by: 'role', role: 'option', name: 'Custom choice' }, text: 'chosen option' },
 ]
 
-// Lookups Retest's own Firefox driver refuses by name on the page with a native select beside it.
+// Lookups Retest's earlier Firefox driver refused by name on the page with a native select beside it, which the driver
+// answers as Playwright's Chromium does.
 const contractRefusals: readonly LocatorRecipe[] = [
   { by: 'role', role: 'generic' },
   { by: 'role', role: 'cell', name: 'Chosen cell' },

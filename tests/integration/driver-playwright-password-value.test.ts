@@ -13,8 +13,7 @@ import { filesHolding, textHolds } from './secret-search.ts'
 // value of its own in two password fields; the tests check it, fail a check of it, read it, check and read its value
 // attribute, type plain text into it, and show one field as text after a look saw it as a password field. Retest judges
 // each value as it is, and no event, no file of the run, no report and nothing `retest inspect` prints holds the page's
-// value in any form or part. On the Playwright driver the reads and the attribute check are refused under R1; on
-// Retest's own Chromium driver they are refused by name, since that driver reads no element for a test.
+// value in any form or part. The reads and the attribute check are refused under R1.
 
 // engines.ts names one engine per process through RETEST_TEST_ENGINE; this file drives each in one process, so it reads
 // each one's entry by name once, before any test runs, and puts the variable back as it found it.

@@ -1,4 +1,4 @@
-import type { LaunchOptions } from '../../src/browser/contract.ts'
+import type { PlaywrightLaunch } from '../../src/driver/choice.ts'
 import type { AppServerOptions } from '../../src/runner/app-server.ts'
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
@@ -58,13 +58,13 @@ process.stdout.write('a key the server read elsewhere: ${key}\\n')
 process.exit(1)
 `
 
-  async function doctor(withJudge: boolean): Promise<{ code: number; stdout: string; root: string; launches: LaunchOptions[]; starts: AppServerOptions[] }> {
+  async function doctor(withJudge: boolean): Promise<{ code: number; stdout: string; root: string; launches: PlaywrightLaunch[]; starts: AppServerOptions[] }> {
     const root = tempProject({ 'retest.config.ts': '', 'server.mjs': server })
     const port = await freePort()
     const ready = `http://127.0.0.1:${port}/`
     const apps = { web: chromium({ baseUrl: ready, start: { command: 'node server.mjs', ready, timeoutMs: 5000 } }) }
     const config = loadedConfig(root, withJudge ? { apps, evaluation } : { apps })
-    const launches: LaunchOptions[] = []
+    const launches: PlaywrightLaunch[] = []
     const starts: AppServerOptions[] = []
     const fake = fakeCli({
       cwd: root,

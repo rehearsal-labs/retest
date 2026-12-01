@@ -441,7 +441,7 @@ describe('the parent routes each native helper to the native interaction layer',
     for (const [index, command] of commands.entries()) {
       const answer = await scripted.command(index + 1, command)
       const [capability, words] = refused[index] ?? ['', '']
-      assert.deepEqual(answer, { ok: false, failure: { class: 'unsupported', message: `Not supported: ${capability}\n${words}`, details: { capability, driver: 'retest', drives: 'chromium', inputSent: false } } })
+      assert.deepEqual(answer, { ok: false, failure: { class: 'unsupported', message: `Not supported: ${capability}\n${words}`, details: { capability, driver: 'playwright', drives: 'chromium', inputSent: false } } })
     }
     assert.deepEqual(scripted.page.commandTokens, [])
     assert.deepEqual((await scripted.finish()).observed?.map((problem) => problem.class), ['unsupported', 'unsupported', 'unsupported'])

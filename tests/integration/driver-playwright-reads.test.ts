@@ -252,59 +252,6 @@ test(${JSON.stringify(names.ariaSnapshot)}, async ({ page }) => {
 `
 }
 
-// On Retest's own drivers each new member that needs the driver is refused with the one error, by its capability.
-const ownNames = {
-  read: 'a read of an element is refused by name',
-  waitFor: 'locator.waitFor() is refused by name',
-  waitForURL: 'page.waitForURL() is refused by name',
-  loadState: 'goto with a load state other than load is refused by name',
-  focus: 'focus() is refused by name',
-  scroll: 'scrollIntoViewIfNeeded() is refused by name',
-  stays: 'what Retest already did stays: page.url() is the awaited origin and path, clear() is fill(""), goBack with no entry fails',
-} as const
-
-function ownDriverTests(): string {
-  return `import { expect, test } from '@rehearsal-labs/retest'
-
-test(${JSON.stringify(ownNames.read)}, async ({ page }) => {
-  await page.goto('/reads')
-  await page.getByTestId('status').textContent()
-})
-
-test(${JSON.stringify(ownNames.waitFor)}, async ({ page }) => {
-  await page.goto('/reads')
-  await page.getByTestId('status').waitFor()
-})
-
-test(${JSON.stringify(ownNames.waitForURL)}, async ({ page }) => {
-  await page.goto('/reads')
-  await page.waitForURL('**/reads')
-})
-
-test(${JSON.stringify(ownNames.loadState)}, async ({ page }) => {
-  await page.goto('/reads', { waitUntil: 'networkidle' })
-})
-
-test(${JSON.stringify(ownNames.focus)}, async ({ page }) => {
-  await page.goto('/reads')
-  await page.getByTestId('title').focus()
-})
-
-test(${JSON.stringify(ownNames.scroll)}, async ({ page }) => {
-  await page.goto('/reads')
-  await page.getByTestId('far').scrollIntoViewIfNeeded()
-})
-
-test(${JSON.stringify(ownNames.stays)}, async ({ page }) => {
-  await page.goto('/reads?tab=1', { waitUntil: 'load' })
-  expect(await page.url()).toMatch(/\\/reads$/)
-  await page.getByTestId('search').clear()
-  await expect(page.getByTestId('search')).toHaveValue('')
-  await page.waitForTimeout(10)
-})
-`
-}
-
 async function run(t: TestContext, engine: TestEngine, app: TaskApp, source: string): Promise<FinishedRun> {
   const root = await writeProject(t, {
     'retest.config.ts': configSource(`{ apps: { web: ${engine.target(`baseUrl: ${JSON.stringify(app.url)}`)} }, secrets: { card: env('RETEST_D6_CARD'), query: env('RETEST_D6_QUERY') } }`),
@@ -433,17 +380,4 @@ for (const engine of engines) {
     }
   })
 
-  test(`${engine.label}: Retest's own driver refuses each new member by name and keeps what it did`, { skip: "Retest's own drivers only"}, async (t) => {
-    const app = await openApp(t)
-    const finished = await run(t, engine, app, ownDriverTests())
-    // A refusal by name ends its test as Retest's own error, and a run with one exits 2.
-    assert.equal(finished.exit.code, 2, finished.stderr)
-    for (const [name, capability] of [[ownNames.read, 'elementReads'], [ownNames.waitFor, 'elementReads'], [ownNames.waitForURL, 'loadStates'], [ownNames.loadState, 'loadStates'], [ownNames.focus, 'focus'], [ownNames.scroll, 'scroll']] as const) {
-      const refused = ending(finished, name)
-      assert.equal(refused.class, 'unsupported', `${name}: ${JSON.stringify(refused)}`)
-      assert.equal(refused.details?.['capability'], capability, name)
-      assert.match(refused.message ?? '', new RegExp(`^Not supported: ${capability}\\nRetest's own Chromium driver cannot `), name)
-    }
-    assert.deepEqual(ending(finished, ownNames.stays), { status: 'passed' })
-  })
 }

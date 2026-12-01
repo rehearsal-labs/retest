@@ -10,6 +10,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { webRuntimeIdentity } from '../../../src/browser/contract.ts'
 import { AttemptDiagnostics } from '../../../src/diagnostics/attempt.ts'
 import { defaultDiagnosticsPolicy } from '../../../src/diagnostics/policy.ts'
+import { PlaywrightPage } from '../../../src/driver/playwright/page.ts'
 import { decodePng } from '../../../src/native/png.ts'
 import { defaultDiagnosticLimits } from '../../../src/protocol/diagnostics.ts'
 import { formatSessionId } from '../../../src/protocol/evidence.ts'
@@ -157,7 +158,7 @@ async function captureFrames(browser: OwnedBrowser, capture: FramesCapture): Pro
   const server = await serveScene(capture.scene)
   const opened = await openScene(browser, server.url, capture.viewport)
   try {
-    if (opened.frameSource === undefined || opened.identify === undefined) throw new Error('Frames are captured from Chrome only.')
+    if (!(opened instanceof PlaywrightPage)) throw new Error('Frames are captured from Chrome only.')
     const zero = performance.now()
     const clock = (): number => Math.round((performance.now() - zero) * 1000)
     const attemptId = 'corpus1'

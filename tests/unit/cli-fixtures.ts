@@ -113,8 +113,12 @@ export function answering(answers: readonly string[]): Prompt & { questions: str
   }
 }
 
-/** A browser that launches and closes, reporting the product and version given. */
-export function fakeBrowser(executablePath: string, product = 'Chrome', version = '154.0.7195.41'): OwnedBrowser & { closed: number } {
+/**
+ * A browser that launches and closes, reporting the product and version given, and the program it was given, or a
+ * stand-in for the build Playwright would start when it was given none.
+ */
+export function fakeBrowser(program: string | undefined, product = 'Chrome', version = '154.0.7195.41'): OwnedBrowser & { closed: number } {
+  const executablePath = program ?? '/fake/playwright-build'
   const browser = {
     capabilities: fakeCapabilities({}),
     product,

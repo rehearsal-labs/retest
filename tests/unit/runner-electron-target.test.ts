@@ -1,35 +1,27 @@
 import type { DriverDeclaration } from '../../src/driver/capabilities.ts'
-import type { BrowserCommand, DispatchedCommand, NewPageOptions, OwnedPage, PageNavigation, PageReading, SessionIdentity, WebRuntimeIdentity, WebSession } from '../../src/browser/contract.ts'
+import type { NewPageOptions, OwnedPage, SessionIdentity, WebRuntimeIdentity } from '../../src/browser/contract.ts'
 import type { ElectronLaunchOptions, ElectronRuntime } from '../../src/browser/electron.ts'
 import type { LoadedApp, LoadedElectronTarget, LoadedTarget } from '../../src/config/loaded.ts'
-import type { DiagnosticCollection } from '../../src/diagnostics/observations.ts'
-import type { CommandResult } from '../../src/protocol/commands.ts'
 import type { RetestEvent } from '../../src/protocol/events.ts'
-import type { StorageState } from '../../src/protocol/storage-state.ts'
 import type { StartedTarget } from '../../src/runner/browser-pool.ts'
 import type { PagesContext } from '../../src/runner/test-pages.ts'
 import type { TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { chmod, mkdir, rm, writeFile } from 'node:fs/promises'
-import { basename, join, sep } from 'node:path'
+import { join, sep } from 'node:path'
 import { describe, test } from 'node:test'
 import { BrowserError } from '../../src/browser/browser-error.ts'
 import { LaunchError } from '../../src/browser/contract.ts'
 import { ElectronLaunchError, readElectronVersion } from '../../src/browser/electron.ts'
-import { profilePrefix } from '../../src/browser/profiles.ts'
 import { configFileName, loadConfig } from '../../src/config/load.ts'
-import { AttemptDiagnostics } from '../../src/diagnostics/attempt.ts'
-import { defaultDiagnosticsPolicy } from '../../src/diagnostics/policy.ts'
 import { playwrightElectronCapabilities } from '../../src/driver/playwright/capabilities.ts'
 import { launchElectron } from '../../src/driver/playwright/electron.ts'
-import { Deadline } from '../../src/protocol/deadline.ts'
 import { canonicalJson } from '../../src/protocol/execution.ts'
 import { slug } from '../../src/protocol/run-folder.ts'
 import { variantKey } from '../../src/protocol/variant.ts'
 import { describeBrowser, describeVariant, variantLabel } from '../../src/reporters/targets.ts'
 import { BrowserPool } from '../../src/runner/browser-pool.ts'
-import { Redactor } from '../../src/runner/redactor.ts'
 import { RunSession } from '../../src/runner/run-session.ts'
 import { resolveSecrets } from '../../src/runner/secrets.ts'
 import { attemptRefusal, targetDriver } from '../../src/runner/target-drivers.ts'
@@ -40,7 +32,6 @@ import { FakeBrowser, fakeLauncher } from '../support/fake-browser.ts'
 import { unixOnly } from '../support/platform-skip.ts'
 import { fakeExecutable, tempProject } from '../support/project.ts'
 import { newRunFolder, quickTimeouts, readEvents } from '../support/run-harness.ts'
-import { windowsStandIn } from '../support/stand-in-program.ts'
 import { tempFolder } from '../support/temp-folder.ts'
 import { escapePattern } from './builds-fixtures.ts'
 
@@ -159,7 +150,7 @@ class FakeElectron implements ElectronRuntime {
     this.options = options
     this.pid = pid
     this.executablePath = options.executablePath
-    this.#window = new FakeBrowser({}, { executablePath: options.executablePath, logFile: options.logFile, headless: false }, pid)
+    this.#window = new FakeBrowser({ capabilities: playwrightElectronCapabilities }, { executablePath: options.executablePath, logFile: options.logFile, headless: false }, pid)
   }
 
   get identity(): WebRuntimeIdentity {
@@ -476,16 +467,16 @@ describe('what an Electron app does not do is refused as unsupported', () => {
     assert.ok(!opened.ok)
     assert.equal(opened.failure.class, 'unsupported')
     // The driver does not declare a saved state, so the runner refuses it before the app is asked.
-    assert.equal(opened.failure.message, "Not supported: savedState\nRetest's own driver of an Electron app cannot save or restore a sign-in state in an app that keeps its own storage.\nSet userDataDir to keep the app's data from one launch to the next.")
-    assert.deepEqual(opened.failure.details, { capability: 'savedState', driver: 'retest', drives: 'electron', inputSent: false })
+    assert.equal(opened.failure.message, "Not supported: savedState\nThe Playwright driver on an Electron app cannot save or restore a sign-in state in an app that keeps its own storage.\nSet userDataDir to keep the app's data from one launch to the next.")
+    assert.deepEqual(opened.failure.details, { capability: 'savedState', driver: 'playwright', drives: 'electron', inputSent: false })
   })
 
   test("a setup's sign-in state the app cannot give", async (t) => {
-    const { page } = electronPage()
     const app = new FakeElectron(launchOptionsOf('desktop'), 7001)
+    const page = await app.newPage({}, 1000)
     const session: SessionIdentity = { sessionId: 'k3v9q0x2mb:desktop', owner: { runId: 'run', testId: 'tests/desktop.retest.ts > signs in', attemptId: 'k3v9q0x2mb', app: 'desktop' }, runtime: app.identity }
     const unsaved = await saveState(pagesContext(t), { app: 'desktop', page, browser: app, touch: false, session }, 'signed-in', 'electron')
     assert.equal(unsaved?.class, 'unsupported')
-    assert.equal(unsaved?.message, "Not supported: savedState\nRetest's own driver of an Electron app cannot save or restore a sign-in state in an app that keeps its own storage.\nSet userDataDir to keep the app's data from one launch to the next.")
+    assert.equal(unsaved?.message, "Not supported: savedState\nThe Playwright driver on an Electron app cannot save or restore a sign-in state in an app that keeps its own storage.\nSet userDataDir to keep the app's data from one launch to the next.")
   })
 })

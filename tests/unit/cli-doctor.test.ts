@@ -1,4 +1,4 @@
-import type { LaunchOptions } from '../../src/browser/contract.ts'
+import type { PlaywrightLaunch } from '../../src/driver/choice.ts'
 import type { CliDependencies } from '../../src/cli/command.ts'
 import type { LoadedConfig } from '../../src/config/loaded.ts'
 import type { AppServerOptions } from '../../src/runner/app-server.ts'
@@ -27,7 +27,7 @@ function writeLog(logFile: string, text = 'browser output\n'): void {
   writeFileSync(logFile, text)
 }
 
-type Calls = { launches: LaunchOptions[]; starts: AppServerOptions[]; stops: number; probes: string[] }
+type Calls = { launches: PlaywrightLaunch[]; starts: AppServerOptions[]; stops: number; probes: string[] }
 
 function recorded(options: Partial<FakeOptions> & { config: LoadedConfig }) {
   const calls: Calls = { launches: [], starts: [], stops: 0, probes: [] }

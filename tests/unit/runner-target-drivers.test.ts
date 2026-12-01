@@ -513,7 +513,7 @@ describe('doctor', () => {
       ...(tools === undefined ? {} : { tools }),
       dependencies: {
         resolveExecutable: (target) => ({ ok: true, path: target.browser === 'chromium' ? (target.executablePath ?? '/fake/chromium') : `/fake/${target.browser}` }),
-        launchBrowser: (options, timeoutMs) => launched.launch(options, timeoutMs),
+        launchBrowser: (options, timeoutMs) => launched.launch({ ...options, executablePath: options.executablePath ?? `/fake/${options.engine}` }, timeoutMs),
         probeReady: async () => true,
         startAppServer: () => Promise.reject(new Error('no server is started')),
         env,

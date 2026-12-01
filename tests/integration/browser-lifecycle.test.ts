@@ -1,21 +1,14 @@
-import type { ChildProcess } from 'node:child_process'
-import type { TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
-import { once } from 'node:events'
 import { existsSync } from 'node:fs'
-import { rm } from 'node:fs/promises'
-import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { Failure } from '../../src/protocol/failures.ts'
 import { BrowserError } from '../../src/browser/browser-error.ts'
-import { holdLaunch, launchOwnership, prepareOwnedLaunch } from '../../src/shared/process-system.ts'
+import { launchOwnership } from '../../src/shared/process-system.ts'
 import { closeGraceMs } from '../../src/browser/contract.ts'
 import {
   assertOk,
   awaitPosts,
-  browserPath,
   byTestId,
   click,
   closeMs,
@@ -29,7 +22,6 @@ import {
   openPage,
   processesUsing,
   profileOf,
-  scratchFolder,
   servePages,
   setupMs,
   timed,
@@ -38,9 +30,6 @@ import {
 } from './browser-harness.ts'
 import { crashBrowser } from './engines.ts'
 import { killBrowserFromOutside } from './outside-kill.ts'
-
-// A profile path ends in its folder's name after the platform's own separator.
-const pathSeparator = process.platform === 'win32' ? '\\\\' : '/'
 
 // Posts to /pressed with a synchronous request, so the server knows the press arrived, then never returns.
 const FREEZE_ON_PRESS = `<!doctype html><button data-testid="freeze" style="width: 200px; height: 60px">Freeze</button><script>

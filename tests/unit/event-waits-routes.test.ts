@@ -113,7 +113,7 @@ describe('a wait set up before its action, in the parent', () => {
     const refused: Failure = {
       class: 'unsupported',
       message: "Not supported: dialogs\nThe fake browser cannot wait for one with page.waitForEvent('dialog'), set up before its action.\nWrap the action that opens it instead: page.dialog(() => button.click()).",
-      details: { capability: 'dialogs', driver: 'retest', drives: 'chromium', inputSent: false },
+      details: { capability: 'dialogs', driver: 'playwright', drives: 'chromium', inputSent: false },
     }
     assert.deepEqual(own.sent, [{ type: 'dialog-result', id: 1, answer: { kind: 'failed', failure: refused } }])
     assert.deepEqual(own.observed, [refused], "the refusal is the parent's own failure")

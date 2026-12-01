@@ -10,7 +10,7 @@ import { scriptedTest } from '../support/scripted-process.ts'
 // locator that uses one of its forms, for an action or a look, and is refused with the one error (lane C1); and the text
 // the new forms match is read by the guard that keeps a secret's value from reaching the page (R1).
 
-// A fake page whose driver declares what Retest's own Chromium driver does, and every locator form.
+// A fake page whose driver declares what the fake browser does, and every locator form.
 const finds = { capabilities: declareDriver({ driver: 'playwright', drives: 'chromium', who: 'The fake browser' }, [...fakeBrowserCapabilities, 'locatorForms']) }
 
 const listitem = { by: 'role', role: 'listitem' } as const
@@ -39,7 +39,7 @@ describe("a locator form Retest's own drivers do not find", () => {
         assert.ok(!answer.ok, member)
         assert.equal(answer.failure.class, 'unsupported', member)
         assert.equal(answer.failure.message, `Not supported: locatorForms\nThe fake browser cannot find with ${member}.\nFind the element by test id, role, label or text.`)
-        assert.deepEqual(answer.failure.details, { finder: member, capability: 'locatorForms', driver: 'retest', drives: 'chromium', inputSent: false })
+        assert.deepEqual(answer.failure.details, { finder: member, capability: 'locatorForms', driver: 'playwright', drives: 'chromium', inputSent: false })
       }
     }
     await run.finish()

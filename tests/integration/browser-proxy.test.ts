@@ -74,8 +74,8 @@ test('with <-loopback> in the bypass rules, every request of the page goes throu
   assert.ok(carried.includes(`GET http://localhost:${port}${PROXY_CHECK_PATH}frame`), 'the frame of another site')
 })
 
-// Retest's own Chromium driver follows Chrome's default, which sends loopback addresses around a proxy. Playwright's rule
-// sends them through it unless the bypass rules name a loopback host (C-080).
+// Chrome's own default sends loopback addresses around a proxy. Playwright's rule sends them through it unless the
+// bypass rules name a loopback host (C-080).
 test('without <-loopback>, loopback addresses go through the proxy as with it, by Playwright\'s rule', async (t) => {
   const proxy = await proxyFor(t)
   const app = await openApp(t)

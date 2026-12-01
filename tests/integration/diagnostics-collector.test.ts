@@ -1,18 +1,14 @@
-import type { TestContext } from 'node:test'
 import type { OwnedBrowser, OwnedPage, SessionIdentity } from '../../src/browser/contract.ts'
 import type { DiagnosticRecord, DiagnosticsSummary, NetworkRequestRecord } from '../../src/protocol/diagnostics.ts'
 import type { EventBody } from '../../src/protocol/events.ts'
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { parseArtifact } from '../../src/diagnostics/artifact.ts'
 import { AttemptDiagnostics } from '../../src/diagnostics/attempt.ts'
 import { defaultDiagnosticsPolicy, type DiagnosticsPolicy } from '../../src/diagnostics/policy.ts'
 import { Redactor } from '../../src/runner/redactor.ts'
-import { assertOk, browserPath, closeMs, goto, groupExists, launch, observeUntil, openApp, openPage, processesUsing, profileOf, setupMs } from './browser-harness.ts'
+import { assertOk, goto, launch, observeUntil, openApp, openPage, processesUsing, profileOf, setupMs } from './browser-harness.ts'
 
 // The driver's collector on a real browser, below the runner: a crashed page, listeners that end with the capture, two
 // contexts at once and an error answer with no body. Each test drives the same `AttemptDiagnostics` the runner uses, so

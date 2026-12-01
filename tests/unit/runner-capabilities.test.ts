@@ -12,7 +12,7 @@ import { scriptedTest } from '../support/scripted-process.ts'
 // test as Retest's own failure.
 
 const save: LocatorRecipe = { by: 'testId', value: 'save-task' }
-const declaresNothing = declareDriver({ driver: 'retest', drives: 'chromium', who: 'The bare driver' }, [])
+const declaresNothing = declareDriver({ driver: 'playwright', drives: 'chromium', who: 'The bare driver' }, [])
 
 // Each command, and the capability it needs.
 const commands: readonly (readonly [PageCommand, Capability])[] = [
@@ -44,7 +44,7 @@ test('a command whose capability the driver did not declare fails with the one e
     assert.ok(!answer.ok, command.kind)
     assert.equal(answer.failure.class, 'unsupported', command.kind)
     assert.match(answer.failure.message, new RegExp(`^Not supported: ${capability}\\nThe bare driver cannot `), command.kind)
-    assert.deepEqual(answer.failure.details, { capability, driver: 'retest', drives: 'chromium', inputSent: false }, command.kind)
+    assert.deepEqual(answer.failure.details, { capability, driver: 'playwright', drives: 'chromium', inputSent: false }, command.kind)
   }
   assert.deepEqual(scripted.page.browser.commands, [], 'no command reached the page')
   assert.deepEqual(scripted.page.commandTokens, [])
@@ -54,7 +54,7 @@ test('a command whose capability the driver did not declare fails with the one e
 })
 
 test('a locator inside a frame needs frames, and a secret needs secretFill, beside the action', async () => {
-  const declared = declareDriver({ driver: 'retest', drives: 'chromium', who: 'The frameless driver' }, capabilityNames.filter((capability) => capability !== 'frames' && capability !== 'secretFill'))
+  const declared = declareDriver({ driver: 'playwright', drives: 'chromium', who: 'The frameless driver' }, capabilityNames.filter((capability) => capability !== 'frames' && capability !== 'secretFill'))
   const scripted = await scriptedTest({ fake: { capabilities: declared } })
   const framed = await scripted.command(1, { kind: 'click', locator: { ...save, frame: [{ by: 'css', selector: 'iframe' }] } })
   assert.equal(framed.ok ? undefined : framed.failure.details?.['capability'], 'frames')

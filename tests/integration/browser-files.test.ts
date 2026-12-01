@@ -58,15 +58,14 @@ function giveChooser(page: OwnedPage, chooser: string, paths: readonly string[])
   return page.execute({ kind: 'setChooserFiles', chooser, files, paths, mimeTypes: paths.map(() => null) }, defaultTimeouts.action)
 }
 
-// What the page hears of a picker Retest closed unanswered. Retest's own Chromium driver cancels it through Chrome, so
-// the page hears `cancel`. On the Playwright driver Firefox's picker sends `cancel` as it closes, and Chromium's and
-// WebKit's tell the page nothing.
+// What the page hears of a picker Retest closed unanswered: Firefox's picker sends `cancel` as it closes, and Chromium's
+// and WebKit's tell the page nothing.
 function closedPickerHeard(input: string): string {
   return engineUnderTest().name !== 'firefox' ? '' : `${input} cancel\n`
 }
 
-// What the page hears as a picker opens: Playwright's Firefox closes each picker as it opens, so on the Playwright driver
-// a Firefox page hears `cancel` before the files arrive, as on Retest's own Firefox driver.
+// What the page hears as a picker opens: Playwright's Firefox closes each picker as it opens, so a Firefox page hears
+// `cancel` before the files arrive.
 function pickerOpenHeard(input: string): string {
   return engineUnderTest().name === 'firefox' ? `${input} cancel\n` : ''
 }
@@ -426,7 +425,7 @@ test('a download a target=_blank link starts in a new tab is the page\'s, saved 
   assert.deepEqual(await files.saved('download-1', { timeoutMs: defaultTimeouts.action, signal }), { ok: true, kind: 'saved', path: join(folder, 'tasks.csv'), size: Buffer.byteLength(TASKS_CSV) })
   const [event] = await downloadEvents(events, 1)
   // Playwright tells such a download as the page's own on every engine: the tab the link opened for it never becomes a
-  // page of its own, which Retest's own Chromium driver saw.
+  // page of its own.
   assert.deepEqual([event?.state, event?.startedIn, event?.awaited], ['completed', undefined, true])
 })
 

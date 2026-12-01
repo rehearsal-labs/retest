@@ -183,7 +183,7 @@ describe("doctor's builds rows", () => {
         desk: { platform: 'macos', appPath },
       },
     })
-    const launched: string[] = []
+    const launched: (string | undefined)[] = []
     const fake = await fakeTools(t)
     const checks = await runChecks(config, {
       tools: fake.tools,

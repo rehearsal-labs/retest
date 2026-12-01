@@ -13,8 +13,7 @@ import { engineUnderTest } from './engines.ts'
 // popup's first document, which a route of the page never does, and a page's own route answers before its context's. A
 // secret is never typed into a popup's document a route of the context served (R1), and its value reaches no file of the
 // run. A relative glob is read against the app's base URL, a glob takes braces, and a URLPattern is taken. Each change is
-// a `route` event, a context's marked as such. With the switch off, Retest's own Chromium driver refuses what it never
-// built by name, and checks a relative glob in the words it always used.
+// a `route` event, a context's marked as such.
 
 // engines.ts names one engine per process through RETEST_TEST_ENGINE; this file drives each in one process, so it reads
 // each one's entry by name once, before any test runs, and puts the variable back as it found it.

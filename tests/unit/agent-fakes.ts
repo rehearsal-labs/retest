@@ -70,7 +70,7 @@ export function keyOf(element: FakeElement): string {
   return key
 }
 
-/** What the agent sessions' fake browser declares: what Retest's own Chromium driver does. */
+/** What the agent sessions' fake browser declares: what the fake browser does. */
 const agentFakeCapabilities: DriverDeclaration = declareDriver({ driver: 'playwright', drives: 'chromium', who: 'The fake browser' }, fakeBrowserCapabilities)
 
 export class AgentFakePage implements OwnedPage {

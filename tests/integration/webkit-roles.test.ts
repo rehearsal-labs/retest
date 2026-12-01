@@ -295,7 +295,8 @@ const contractRows: readonly { locator: LocatorRecipe; text?: string; value?: st
   { locator: { by: 'role', role: 'cell', name: 'Chosen cell' }, text: 'chosen cell' },
 ]
 
-// Lookups Retest's own WebKit driver refuses by name on the page with a native select beside it.
+// Lookups Retest's earlier WebKit driver refused by name on the page with a native select beside it, which the driver
+// answers as Playwright's Chromium does.
 const contractRefusals: readonly LocatorRecipe[] = [
   { by: 'role', role: 'generic' },
   { by: 'role', role: 'option' },
