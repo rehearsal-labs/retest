@@ -236,24 +236,29 @@ test("a look in a frame right after a click that posts the frame's form reads th
   const frame: FrameRecipe[] = [{ by: 'css', selector: 'iframe[title="Edit task"]' }]
   const framed = (locator: LocatorRecipe): LocatorRecipe => ({ ...locator, frame })
   // Lane G1, a measurement that comes out once it has answered: eight rounds on each site, and the driver's trace of
-  // any round whose look read the document the frame was leaving.
+  // any round that went wrong anywhere, the old page read, the new one read without its banner, or a step that failed.
   const misses: string[] = []
   for (let round = 0; round < 8; round += 1) {
     for (const origin of ['', app.url.replace('127.0.0.1', 'localhost')]) {
-      const site = origin === '' ? 'the same site' : 'another site'
-      const page = await openPage(t, browser(), app.url)
-      assertOk(await goto(page, `/leaving/framed?frame=${encodeURIComponent(origin)}`))
-      await awaitFirstLook(page, framed(heading))
+      const site = `${origin === '' ? 'the same site' : 'another site'}, round ${round + 1}`
       frameTrace.length = 0
-      traceFrame(`${site}, round ${round + 1}: the click`)
-      assertOk(await click(page, framed(byTestId('save'))))
-      traceFrame('the click answered')
-      const result = await page.execute({ kind: 'observe', locator: framed(heading) }, defaultTimeouts.assertion)
-      assert.ok(result.ok && result.kind === 'observe', JSON.stringify(result))
-      traceFrame(`the look answered, count ${result.observation.count}`)
-      if (result.observation.count !== 0) misses.push(`${site}, round ${round + 1}: ${JSON.stringify(result.observation)}\n${frameTrace.join('\n')}`)
-      const banner = await page.execute({ kind: 'observe', locator: framed(byTestId('error-banner')) }, defaultTimeouts.assertion)
-      assert.ok(banner.ok && banner.kind === 'observe' && banner.observation.count === 1, JSON.stringify(banner))
+      try {
+        const page = await openPage(t, browser(), app.url)
+        assertOk(await goto(page, `/leaving/framed?frame=${encodeURIComponent(origin)}`))
+        await awaitFirstLook(page, framed(heading))
+        traceFrame(`${site}: the click`)
+        assertOk(await click(page, framed(byTestId('save'))))
+        traceFrame('the click answered')
+        const result = await page.execute({ kind: 'observe', locator: framed(heading) }, defaultTimeouts.assertion)
+        assert.ok(result.ok && result.kind === 'observe', JSON.stringify(result))
+        traceFrame(`the heading's look answered, count ${result.observation.count}`)
+        const banner = await page.execute({ kind: 'observe', locator: framed(byTestId('error-banner')) }, defaultTimeouts.assertion)
+        assert.ok(banner.ok && banner.kind === 'observe', JSON.stringify(banner))
+        traceFrame(`the banner's look answered, count ${banner.observation.count}`)
+        if (result.observation.count !== 0 || banner.observation.count !== 1) misses.push(`${site}: heading ${result.observation.count}, banner ${banner.observation.count}\n${frameTrace.join('\n')}`)
+      } catch (error) {
+        misses.push(`${site}: ${error instanceof Error ? error.message : String(error)}\n${frameTrace.join('\n')}`)
+      }
     }
   }
   for (const miss of misses) t.diagnostic(miss)
