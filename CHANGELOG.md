@@ -75,7 +75,7 @@ These go with the old drivers, the last step of this release's build.
 ### Known
 
 - **On Chromium, a page whose own listener stops every `dragstart` gets no drop.** Playwright never hears such a drag begin. The drag fails by name, "the page began an HTML drag, and no drag event reached …, so nothing was dropped", where Retest 0.5.2 carried it to its drop. Chromium then keeps the drag it held, and the page takes no more mouse input: every later click there fails as `outcome_unknown`, and none passes.
-- **`dragTo()` takes no positions and does not scroll.** `sourcePosition`, `targetPosition` and `trial` stay out, and a drag still moves in 5 steps unless `steps` says otherwise. Raw Playwright access has them.
+- **`dragTo()` takes no positions.** `sourcePosition`, `targetPosition` and `trial` stay out, and a drag still moves in 5 steps unless `steps` says otherwise, where Playwright's moves in one. Raw Playwright access has them.
 - **A page whose opener has closed looks like a page of its own.** Playwright no longer links the two, though the browser may still let them reach each other by name, so R1's check of made-up documents does not see it.
 - **A real page that runs a script a made-up response served is not refused.** R1 cannot stop test code that sets out to read a secret through a page the test controls.
 - **On Chromium, a page that moves the focus into a frame of another site, in the moment after the guard's last check, can receive typed text there.** Retest reports `outcome_unknown` and names the frame, as 0.5.2 did.
