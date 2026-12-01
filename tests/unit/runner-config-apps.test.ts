@@ -257,7 +257,7 @@ export default defineConfig({ apps: { web: chromium({ baseUrl: 'http://127.0.0.1
     const missing = (path: string): string => `No browser at ${path}. Pass the path to a Chromium or Chrome executable.`
     const record = await runProject(tempProject({ 'retest.config.ts': config, 'tests/matrix.retest.ts': matrixTests }), {
       files: ['tests/matrix.retest.ts'],
-      fake: { launchFailsAt: (path) => (path.endsWith('nowhere/chromium') ? missing(path) : undefined) },
+      fake: { launchFailsAt: (path) => (/[\\/]nowhere[\\/]chromium$/.test(path) ? missing(path) : undefined) },
     })
     const reason = { class: 'setup_failed', message: missing(resolve(record.root, '/nowhere/chromium')) }
     assert.deepEqual(record.result.files[0]?.tests.map((result) => [result.status, result.failure]), [['not_run', reason], ['not_run', reason]])
