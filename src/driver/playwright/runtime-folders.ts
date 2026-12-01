@@ -196,7 +196,8 @@ function pauseAtExit(ms: number): void {
 
 /**
  * Removes the folder of a launch whose browser has ended: Playwright's two folders in it, which its close removes
- * unless it was cut short, and the owner's file, then the folder once nothing else is in it. Says what it could not.
+ * unless it was cut short, and the owner's file, then the folder once nothing else is in it. Says what it could not. A
+ * folder still there afterwards is removed whole as this process exits.
  */
 export async function removeLaunchFolder(folder: LaunchFolder): Promise<string[]> {
   leftAtExit.delete(folder.path)
@@ -213,11 +214,16 @@ export async function removeLaunchFolder(folder: LaunchFolder): Promise<string[]
       problems.push(`Could not remove ${join(folder.path, name)}: ${errorMessage(error)}`)
     })
   }
-  await rmdir(folder.path).catch((error: unknown) => {
-    // Something of this process's own may have landed in the folder while it was the temporary folder; it stays, and the
-    // next launch after this process has ended removes it.
-    if (errorCode(error) !== 'ENOENT' && errorCode(error) !== 'ENOTEMPTY' && errorCode(error) !== 'EEXIST') problems.push(`Could not remove the browser's folder ${folder.path}: ${errorMessage(error)}`)
+  const kept = await rmdir(folder.path).then(() => false, (error: unknown) => {
+    // Something of this process's own may have landed in the folder while it was the temporary folder; it stays until
+    // this process exits.
+    if (errorCode(error) === 'ENOENT') return false
+    if (errorCode(error) !== 'ENOTEMPTY' && errorCode(error) !== 'EEXIST') problems.push(`Could not remove the browser's folder ${folder.path}: ${errorMessage(error)}`)
+    return true
   })
+  // A file the close could not remove, as one Windows still holds for a moment, goes with the folder as this process
+  // exits, and a run killed outright leaves it to the next launch.
+  if (kept) removeAtExit(folder)
   return problems
 }
 

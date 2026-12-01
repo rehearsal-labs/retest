@@ -10,6 +10,7 @@ import type { ContextEvents } from './page-events.ts'
 import type { UnaskedWindows } from './page-events-windows.ts'
 import type { RawState, SharedEndpoint } from './raw.ts'
 import type { LaunchFolder } from './runtime-folders.ts'
+import type { OwnedProcessGroup } from '../../shared/process-ownership.ts'
 import type { NavigationState, PageSession } from './session.ts'
 import { appendFileSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
@@ -179,7 +180,8 @@ export async function startBrowser(options: PlaywrightLaunch, timeoutMs: number,
   }
   // The browser is held as every launch of Retest's is: on Windows in a job of its own, which the run's end reads for
   // what it left, and on macOS and Linux by its process group. A launch that cannot be held fails, as Retest's own do.
-  const problems = holdLaunch(child).capture()
+  const held = holdLaunch(child)
+  const problems = held.capture()
   if (problems.length > 0) {
     await server.kill().catch(() => undefined)
     await leaveFolder()
@@ -203,7 +205,7 @@ export async function startBrowser(options: PlaywrightLaunch, timeoutMs: number,
     const started = options.channel !== undefined || options.engine === 'chromium'
     const executablePath = options.executablePath ?? (started ? child.spawnfile : type.executablePath())
     note(`Retest started ${reading.product} ${reading.version} on the Playwright driver, Playwright ${playwrightVersion}, as process ${pid}.`)
-    return new PlaywrightBrowser({ engine: options.engine, server, browser, pid, executablePath, note, opener, folder, ...reading, ...(options.shareable === true ? { shareWith: type } : {}), channel: options.channel })
+    return new PlaywrightBrowser({ engine: options.engine, server, browser, pid, held, executablePath, note, opener, folder, ...reading, ...(options.shareable === true ? { shareWith: type } : {}), channel: options.channel })
   } catch (error) {
     await server.kill().catch(() => undefined)
     await leaveFolder()
@@ -220,6 +222,8 @@ type BrowserParts = BrowserReading & {
   readonly server: BrowserServer
   readonly browser: Browser
   readonly pid: number
+  /** The browser's processes as Retest holds them: on Windows its launch's job, with every process the browser started. */
+  readonly held: OwnedProcessGroup
   readonly executablePath: string
   readonly note: (line: string) => void
   readonly opener: PageOpener
@@ -250,6 +254,7 @@ export class PlaywrightBrowser implements WebRuntime {
   readonly #note: (line: string) => void
   readonly #opener: PageOpener
   readonly #folder: LaunchFolder
+  readonly #held: OwnedProcessGroup
   readonly #channel: string | undefined
   readonly #losses: Listeners<string>
   #lostReason: string | undefined
@@ -273,6 +278,7 @@ export class PlaywrightBrowser implements WebRuntime {
     this.#note = parts.note
     this.#opener = parts.opener
     this.#folder = parts.folder
+    this.#held = parts.held
     this.#channel = parts.channel
     this.#losses = new Listeners((error) => this.#note(`A listener of the browser's loss failed: ${errorMessage(error)}`))
     const state: RawState | undefined = parts.shareWith === undefined ? undefined : { shared: false, graceMs: rawDialogGraceMs, note: parts.note }
@@ -362,12 +368,27 @@ export class PlaywrightBrowser implements WebRuntime {
     const closed = graceful ? await settledWithin(this.#server.close(), budget.remainingMs) : 'ended'
     if (closed !== 'done') await settledWithin(this.#server.kill(), closeGraceMs)
     endGroup(this.pid)
-    const ended = await groupEnded(this.pid, closeGraceMs)
+    const ended = (await groupEnded(this.pid, closeGraceMs)) && (await this.#jobEmptied(closeGraceMs))
     // The browser's profile and artifacts folders go once nothing of it can write there (D118).
     if (ended) for (const problem of await removeLaunchFolder(this.#folder)) this.#note(problem)
     this.#lost('Retest closed the browser')
     this.#note(ended ? 'Retest closed the browser.' : `Retest closed the browser, and its process group ${this.pid} was still there ${closeGraceMs} ms later.`)
     if (!ended) throw new BrowserError({ class: 'cleanup_failed', message: `The browser's process group ${this.pid} was still there ${closeGraceMs} ms after Retest ended it.` })
+  }
+
+  // On Windows the browser's own process can end before the processes it started, its GPU, network and page processes,
+  // which hold files in its profile a moment longer, so a removal of the folder then fails. They are in the launch's job,
+  // which is ended whole and read until it holds nothing, as the process group is on macOS and Linux.
+  async #jobEmptied(waitMs: number): Promise<boolean> {
+    if (!this.#held.heldByJob) return true
+    const deadline = new Deadline(waitMs)
+    const report = await this.#held.signalReportAsync('SIGKILL', deadline)
+    for (const problem of [...report.problems, ...report.identityRefusals]) this.#note(problem)
+    while (await this.#held.remainsAsync(deadline)) {
+      if (deadline.expired) return false
+      await sleep(20)
+    }
+    return true
   }
 
   async #openContext(options: BrowserContextOptions): Promise<{ readonly context: BrowserContext; readonly page: Page }> {
