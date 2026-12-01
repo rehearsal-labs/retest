@@ -366,8 +366,9 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
   // Lane D6: the field a secret went into is noted in its document's look engine, so no read gives it to the test (R1).
   async #fillSecret(command: ResolvedFill, call: Call): Promise<CommandResult> {
     const result = await fillSecret(this.#session, command, call)
-    if (result.ok) await markSecretField(this.#session, command)
-    return result
+    if (!result.ok) return result
+    const unmarked = await markSecretField(this.#session, command)
+    return unmarked === undefined ? result : { ok: false, failure: unmarked }
   }
 
   async #dispose(timeoutMs: number): Promise<void> {
