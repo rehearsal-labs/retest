@@ -16,7 +16,7 @@ import { describeLocator } from '../../protocol/locator.ts'
 import { describeOptionChoice, describeOptionChoices, optionChoicesProblem } from '../../protocol/option-choices.ts'
 import { parse, s } from '../../protocol/schema.ts'
 import { shorten } from '../../protocol/text.ts'
-import { awaitReady, deliver, findOne, nextPause, pageFactsNow, pinnedGone, readOrNothing, readPageView, sentFailure, settleAfterInput } from './actions.ts'
+import { afterInput, awaitReady, deliver, findOne, nextPause, pageFactsNow, pinnedGone, readOrNothing, readPageView, sentFailure, settleAfterInput } from './actions.ts'
 import { notReady, stillOpening, unfit } from './actions-failures.ts'
 import { choiceReportPrefix } from './guard.ts'
 import { playwrightCapabilities } from './capabilities.ts'
@@ -252,7 +252,9 @@ export async function select(session: PageSession, command: Extract<BrowserComma
     if (left()) return keysLeft(found.page, action, { sent: plan.keys.length, of: plan.keys.length, held: reports.held(), want, told })
     // Every Space toggles one option, and a typed choice changes the select once at least, each with a change event.
     const changes = Math.max(1, plan.keys.filter((planned) => planned.key === 'Space' || planned.key === ' ').length)
-    const last = await awaitSelection(found.locator, command.choices, call, () => ({ arrived: reports.changes() >= changes, held: reports.changes() >= changes ? reports.held() : undefined }), want)
+    // The select is read through the test's own locator as it finds it now: a page that draws it again on change shows
+    // the choice in the select now in its place. Retest never types again, whatever it reads.
+    const last = await awaitSelection(() => afterInput(session, command.locator, found.locator), command.choices, call, () => ({ arrived: reports.changes() >= changes, held: reports.changes() >= changes ? reports.held() : undefined }), want)
     if (last === 'selected') return { ok: true, kind: 'select', changed: true, ...told, page: found.page }
     const after = last === 'lost' ? 'then no single select it matched still held the options asked for' : `the select holds ${last.length === 0 ? 'nothing' : last.map((label) => JSON.stringify(label)).join(', ')}`
     return { ok: false, failure: { class: 'not_actionable', message: `Could not ${action}: Retest typed the keys that choose it, and ${after}. Retest does not type again.`, details: { check: 'selection', inputSent: true } } }
@@ -435,12 +437,14 @@ function typedSome(failure: Failure, sent: number, of: number): Failure {
 // runs out, and is judged only once its own changes have arrived (`changed`), so a page whose change puts another
 // option back is read after it did. Gives 'selected', the labels the select held at the last read, or 'lost' when no
 // single select was there.
-async function awaitSelection(locator: Locator, choices: readonly OptionChoiceRecord[], call: Call, changed: () => { readonly arrived: boolean; readonly held: readonly string[] | undefined }, want: readonly string[]): Promise<'selected' | 'lost' | readonly string[]> {
+async function awaitSelection(target: () => Promise<Locator>, choices: readonly OptionChoiceRecord[], call: Call, changed: () => { readonly arrived: boolean; readonly held: readonly string[] | undefined }, want: readonly string[]): Promise<'selected' | 'lost' | readonly string[]> {
   let last: 'lost' | readonly string[] = 'lost'
   for (let attempt = 0; ; attempt += 1) {
     const finalRead = call.deadline.reached
     const heard = changed()
     const arrived = finalRead || heard.arrived
+    // Asked at each read: the select the keys went to while it is there, else the test's own locator (`afterInput`).
+    const locator = await target()
     const read = await readOrNothing(locator, { read: 'selection', choices }, selectionSchema, call)
     if (read?.status === 'selected' && arrived) return 'selected'
     // A select its own change took off the page held, as that change arrived, what it was asked to.
