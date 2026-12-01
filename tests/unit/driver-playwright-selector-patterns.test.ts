@@ -10,6 +10,11 @@ import { JoinedLocator, JoinedPage } from '../support/joined-locators.ts'
 
 const splitterCharacters = /(^|[^\\])(\\\\)*(['"`]|>>)/
 
+function matchesFromStart(pattern: RegExp, sample: string): boolean {
+  pattern.lastIndex = 0
+  return pattern.test(sample)
+}
+
 // Text a pattern is matched against: every character the rewrite touches, in every place.
 const samples = ["Ada's task", 'Say "hi"', 'Run `make`', 'a >> b', 'a>>>b', "'", '"', '`', '>>', '>', "it''s", 'x>y', '', 'Done', "Ada's task Done", 'é😀']
 
@@ -57,11 +62,8 @@ describe('a pattern written for a selector', () => {
       const after = selectorPattern(before)
       assert.equal(splitterCharacters.test(after.source), false, `/${source}/${flags}`)
       assert.equal(after.flags, before.flags)
-      for (const sample of samples) {
-        before.lastIndex = 0
-        after.lastIndex = 0
-        assert.equal(after.test(sample), before.test(sample), `/${source}/${flags} on ${JSON.stringify(sample)}`)
-      }
+      // A pattern with nothing to write comes back as the same object, so a sticky one's place is set before each match.
+      for (const sample of samples) assert.equal(matchesFromStart(after, sample), matchesFromStart(before, sample), `/${source}/${flags} on ${JSON.stringify(sample)}`)
       compared += 1
     }
     assert.ok(compared > 1000, `${compared} patterns compiled`)

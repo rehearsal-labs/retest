@@ -13,8 +13,8 @@ import { JoinedPage, parseSelector } from '../support/joined-locators.ts'
 // XPath steps between other steps, picks, filters with has, hasNot, hasText, hasNotText and visible, and(), or(), and
 // frames before them), joins each as Playwright's client joins it (tests/support/joined-locators.ts), and asks
 // Playwright's own `parseSelector`, from the release package.json pins, what it reads. It must read exactly the steps
-// Retest built, each by the engine Retest meant, and the driver's own check must have let it through. A mask's locator
-// is a recipe built the same way, so it is among these.
+// Retest built, each by the engine Retest meant, the steps of a locator a step holds read nested inside its part, and the
+// driver's own check must have let it through. A mask's locator is a recipe built the same way, so it is among these.
 
 const seed = 20261202
 const chains = 3000
@@ -122,9 +122,17 @@ function recipe(): LocatorRecipe {
   return { ...last, ...(within.length === 0 ? {} : { within }), ...(frames.length === 0 ? {} : { frame: frames }), ...(dialect === undefined ? {} : { dialect }) }
 }
 
-// The engines Retest means each step to be read by, in the order Playwright's client joins them. A pick step's one part
-// is its pick.
-function engines(step: LocatorStep, dialect: LocatorDialect | undefined): string[] {
+// The parts Retest means each step to be read as, in the order Playwright's client joins them, each named by its engine,
+// and a part that holds a locator (has, hasNot, and, or) with the parts of that locator after it in brackets, as
+// Playwright's parser reads them nested. A pick step's one part is its pick. A label matched whole or by a pattern under
+// Retest's rules also finds a control inside its own label, as an `or` of Retest's own (`byLabel` in finders.ts).
+const labelBranch = 'internal:or(internal:label, internal:and(internal:role, internal:or(internal:role), internal:or(internal:role)))'
+
+function held(steps: readonly InnerStep[], dialect: LocatorDialect | undefined): string {
+  return steps.flatMap((step) => meantParts(step, dialect)).join(', ')
+}
+
+function meantParts(step: LocatorStep, dialect: LocatorDialect | undefined): string[] {
   const joinsText = (value: unknown): boolean => value !== undefined && !(dialect === 'playwright' && value === '')
   const own = ((): string[] => {
     switch (step.by) {
@@ -133,8 +141,7 @@ function engines(step: LocatorStep, dialect: LocatorDialect | undefined): string
       case 'role':
         return ['internal:role']
       case 'label':
-        // A whole or patterned label under Retest's rules also finds a control inside its own label, as an `or`.
-        return dialect === 'playwright' || (typeof step.text === 'string' && step.exact === false) ? ['internal:label'] : ['internal:label', 'internal:or']
+        return dialect === 'playwright' || (typeof step.text === 'string' && step.exact === false) ? ['internal:label'] : ['internal:label', labelBranch]
       case 'text':
         return ['internal:text']
       case 'placeholder':
@@ -148,15 +155,15 @@ function engines(step: LocatorStep, dialect: LocatorDialect | undefined): string
       case 'pick':
         return []
       case 'and':
-        return ['internal:and']
+        return [`internal:and(${held(step.locator, dialect)})`]
       case 'or':
-        return ['internal:or']
+        return [`internal:or(${held(step.locator, dialect)})`]
       case 'filter':
         return [
           ...(joinsText(step.hasText) ? ['internal:has-text'] : []),
           ...(joinsText(step.hasNotText) ? ['internal:has-not-text'] : []),
-          ...(step.has === undefined ? [] : ['internal:has']),
-          ...(step.hasNot === undefined ? [] : ['internal:has-not']),
+          ...(step.has === undefined ? [] : [`internal:has(${held(step.has, dialect)})`]),
+          ...(step.hasNot === undefined ? [] : [`internal:has-not(${held(step.hasNot, dialect)})`]),
           ...(step.visible === undefined ? [] : [lookEngineName]),
         ]
     }
@@ -165,14 +172,42 @@ function engines(step: LocatorStep, dialect: LocatorDialect | undefined): string
 }
 
 function meant(built: LocatorRecipe): string[] {
-  const frames = (built.frame ?? []).flatMap((frame) => [...locatorSteps(frameLocator(frame, built)).flatMap((step) => engines(step, built.dialect)), 'internal:control'])
-  return [...frames, ...locatorSteps(built).flatMap((step) => engines(step, built.dialect))]
+  const frames = (built.frame ?? []).flatMap((frame) => [...locatorSteps(frameLocator(frame, built)).flatMap((step) => meantParts(step, built.dialect)), 'internal:control'])
+  return [...frames, ...locatorSteps(built).flatMap((step) => meantParts(step, built.dialect))]
 }
 
-function partNames(selector: string): string[] {
-  const parsed = parseSelector(selector)
-  const parts = typeof parsed === 'object' && parsed !== null && 'parts' in parsed && Array.isArray(parsed.parts) ? parsed.parts : []
-  return parts.map((part: unknown) => (typeof part === 'object' && part !== null && 'name' in part ? String(part.name) : ''))
+// What Playwright's parser read: each part by its engine, and a nested locator's parts in brackets after it. Playwright
+// leaves out of a nested locator the frames it shares with the selector around it.
+function readParts(parsed: unknown): string[] {
+  const parts: unknown = typeof parsed === 'object' && parsed !== null && 'parts' in parsed ? parsed.parts : undefined
+  if (!Array.isArray(parts)) return []
+  return parts.map((part: unknown) => {
+    if (typeof part !== 'object' || part === null || !('name' in part)) return ''
+    const body: unknown = 'body' in part ? part.body : undefined
+    const nested = typeof body === 'object' && body !== null && !Array.isArray(body) && 'parsed' in body ? body.parsed : undefined
+    return nested === undefined ? String(part.name) : `${String(part.name)}(${readParts(nested).join(', ')})`
+  })
+}
+
+// The steps of a recipe in every place a step can sit: its frames, its own chain, and the locators its steps hold.
+function everyStep(steps: readonly LocatorStep[]): LocatorStep[] {
+  return steps.flatMap((step) => {
+    const inner = step.by === 'filter' ? [...(step.has ?? []), ...(step.hasNot ?? [])] : step.by === 'and' || step.by === 'or' ? step.locator : []
+    return [step, ...everyStep(inner)]
+  })
+}
+
+// A CSS step with a step joined before it or after it, in the recipe's own chain or a locator a step holds.
+function cssJoined(built: LocatorRecipe): boolean {
+  const chains = [locatorSteps(built), ...everyStep(locatorSteps(built)).flatMap((step) => (step.by === 'filter' ? [step.has ?? [], step.hasNot ?? []] : step.by === 'and' || step.by === 'or' ? [step.locator] : []))]
+  return chains.some((steps) => steps.length > 1 && steps.some((step) => step.by === 'css'))
+}
+
+// Text Retest turns into a pattern under its own rules: a placeholder, alt text or title, and a filter's text.
+function spacedText(built: LocatorRecipe): boolean {
+  if (built.dialect === 'playwright') return false
+  const steps = everyStep([...(built.frame ?? []).flatMap((frame) => locatorSteps(frameLocator(frame, built))), ...locatorSteps(built)])
+  return steps.some((step) => ((step.by === 'placeholder' || step.by === 'altText' || step.by === 'title') && typeof step.text === 'string') || (step.by === 'filter' && (typeof step.hasText === 'string' || typeof step.hasNotText === 'string')))
 }
 
 test(`every chain Retest joins is read by Playwright 1.65.1 as exactly the steps Retest built (${chains} chains, seed ${seed})`, (t) => {
@@ -181,6 +216,8 @@ test(`every chain Retest joins is read by Playwright 1.65.1 as exactly the steps
   let built = 0
   let refused = 0
   let withPattern = 0
+  let withCss = 0
+  let withSpaced = 0
   for (let index = 0; index < chains; index += 1) {
     const chain = recipe()
     if (locatorProblem(chain) !== undefined) {
@@ -188,6 +225,8 @@ test(`every chain Retest joins is read by Playwright 1.65.1 as exactly the steps
       continue
     }
     if (JSON.stringify(chain).includes('"pattern"')) withPattern += 1
+    if (cssJoined(chain)) withCss += 1
+    if (spacedText(chain)) withSpaced += 1
     let selector: string
     try {
       const located = locateIn(page, chain)
@@ -201,7 +240,7 @@ test(`every chain Retest joins is read by Playwright 1.65.1 as exactly the steps
     built += 1
     let names: string[]
     try {
-      names = partNames(selector)
+      names = readParts(parseSelector(selector))
     } catch (error) {
       wrong.push(`${selector}: Playwright cannot parse it: ${error instanceof Error ? error.message : String(error)}`)
       continue
@@ -209,8 +248,10 @@ test(`every chain Retest joins is read by Playwright 1.65.1 as exactly the steps
     const expected = meant(chain)
     if (JSON.stringify(names) !== JSON.stringify(expected)) wrong.push(`${selector}: Playwright reads ${names.join(', ')}; Retest built ${expected.join(', ')}`)
   }
-  t.diagnostic(`${chains} chains: ${built} built and read, ${withPattern} of them with a pattern, ${refused} refused by the recipe's own check`)
+  t.diagnostic(`${chains} chains: ${built} built and read, ${withPattern} with a pattern, ${withSpaced} with text Retest makes a pattern of, ${withCss} with a CSS step joined to others, ${refused} refused by the recipe's own check`)
   assert.deepEqual(wrong.slice(0, 10), [])
   assert.ok(built > chains / 2, `too few chains built: ${built}`)
   assert.ok(withPattern > chains / 4, `too few chains with a pattern: ${withPattern}`)
+  assert.ok(withSpaced > chains / 4, `too few chains with text Retest makes a pattern of: ${withSpaced}`)
+  assert.ok(withCss > chains / 10, `too few chains with a CSS step joined to others: ${withCss}`)
 })
