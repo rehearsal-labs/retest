@@ -4,7 +4,7 @@ import type { ElementBox, ObservedFacts, WithheldFact, WithheldValue } from './l
 import { observedItemLimit } from './commands.ts'
 import { truncateText, truncatedTextSchema, type TruncatedText } from './failures.ts'
 import { emptyStepSchema } from './locator.ts'
-import { elementBoxSchema } from './look-facts.ts'
+import { elementBoxSchema, withheldValues } from './look-facts.ts'
 import { s, type Schema } from './schema.ts'
 
 /** How many UTF-16 code units of a match's text or value an observation event keeps. */
