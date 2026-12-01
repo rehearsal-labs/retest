@@ -129,6 +129,7 @@ address. `reader` is one of these:
 | `untold` | A document Retest saw no answer for, so it cannot tell whether a made-up response served it |
 | `service-worker` | A document a service worker answered, in a test with a route, which may have filled the worker's cache |
 | `created` | A `blob:` or `data:` document a script made, in a test with a route: Retest cannot tell which document wrote it |
+| `site-worker` | A service worker of the field's site, in a test with a route, on Chromium: it may serve a page a route put in its cache into the field's windows |
 
 A document counts when it is of the field's site, not only of its origin. Two pages of sibling hosts, such as
 `app.example` and `login.app.example`, can read each other once both set `document.domain`. So a real page with a
@@ -186,6 +187,11 @@ What R1 cannot do:
   then the page has arrived, and nothing can stop it from reading the field. On Chromium a worker's cache that a route
   filled earlier serves such a page; on Firefox and WebKit a route never reaches a worker's own requests. Give the
   target `serviceWorkers: 'block'` to keep this from happening.
+- So on Chromium the secret is refused at the fill, before any key, while a service worker of the field's site is
+  registered in a test with a route: "this test makes up responses, and the field's site has a service worker at ….
+  A route may have filled its cache, so Retest cannot tell what it will serve into the field's windows." A test with no
+  route types it, and so does a target with `serviceWorkers: 'block'`. A worker of another site does not count. Firefox
+  and WebKit name no workers, and a route never reaches theirs, so they keep the check after the secret.
 - Retest has no list of the public parts of domain names, such as `co.uk`. It counts two hosts as one site when they
   share their last two labels, so `a.example.co.uk` and `b.other.co.uk` count as one. This can refuse a secret that no
   page could have read. It never lets one through that a page could read.
