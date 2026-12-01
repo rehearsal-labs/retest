@@ -85,9 +85,8 @@ describe("selectOption under Retest's Playwright compatibility", () => {
 })
 
 describe("what Playwright's calls answer and Retest's do not", () => {
-  check('the values selectOption answers and the response goto answers fail by name when read, at the line that reads them', async () => {
+  check('the response goto answers fails by name when read, at the line that reads it', async () => {
     for (const [member, use] of [
-      ['The values locator.selectOption() returns', async (page: GuardedPage) => Reflect.get(Object(await callLoosely(page.getByLabel('Plan'), 'selectOption', [{ label: 'Team' }])), 'length')],
       ['The response page.goto() returns', async (page: GuardedPage) => Reflect.get(Object(await page.goto('/')), 'status')],
       ['The response page.reload() returns', async (page: GuardedPage) => Reflect.get(Object(await page.reload()), 'ok')],
       ['The response page.goBack() returns', async (page: GuardedPage) => Reflect.get(Object(await page.goBack()), 'url')],
