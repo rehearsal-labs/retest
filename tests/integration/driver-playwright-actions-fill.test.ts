@@ -149,7 +149,8 @@ test('a fill whose text a listener of the page cancels is not done, and a secret
     assertOk(text)
     assertOk(secret)
     assert.equal((await observe(page, 'name')).value, 'Ada')
-    assert.deepEqual(await heardOf(page), ['input@name', 'input@pass'])
+    // The name field also tells its change once the focus leaves it for the password field.
+    assert.deepEqual((await heardOf(page)).filter((entry) => entry.startsWith('input@')), ['input@name', 'input@pass'])
     return
   }
   const cancelled = failureOf(text)
