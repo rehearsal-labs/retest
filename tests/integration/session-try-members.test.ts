@@ -262,7 +262,7 @@ for (const engine of engines) {
     assert.equal(read.code, 1, `the read is refused\n${read.stdout}${read.stderr}`)
     const look = await command('retest session look', ['session', 'look'])
     assert.equal(look.code, 0, look.stderr)
-    if (drivenByPlaywright()) assert.match(look.stdout, /\n {11}textbox "Password" \[password\]: value withheld\n/, 'the tree says the value is withheld')
+    if (drivenByPlaywright()) assert.match(look.stdout, /\n {13}textbox "Password" \[password\]: value withheld\n/, 'the tree says the value is withheld')
     assert.equal((await command('retest session look --trace', ['session', 'look', '--trace'])).code, 0)
     const run = runFolderOf(folder)
     assert.equal((await command('retest inspect', ['inspect', run])).code, 0)
