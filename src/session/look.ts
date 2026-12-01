@@ -7,6 +7,7 @@ import type { ScreenWatch } from './screen-watch.ts'
 import type { CallAnswer, KeptFrom, LookAnswer, LookArgs, LookTree, TreeLine } from './wire.ts'
 import { sanitizeUrl } from '../diagnostics/sanitize.ts'
 import { ariaRoles } from '../protocol/aria-role.ts'
+import { withTestIdAttribute } from '../protocol/locator.ts'
 import { printable } from '../reporters/format.ts'
 import { refusal } from './wire.ts'
 
@@ -33,6 +34,8 @@ export type LookScreen = {
   readonly watch: ScreenWatch
   readonly kept?: KeptFrom
   readonly looked: boolean
+  /** The attribute a part named by its test id reads: the config's, when it names one other than data-testid (C-004). */
+  readonly testIdAttribute?: string
 }
 
 /** Why a page has no tree, by the driver it runs on. */
@@ -54,12 +57,14 @@ function hasTree(page: OwnedPage): page is TreePage {
 export async function lookAt(screen: LookScreen, args: LookArgs, signal: AbortSignal | undefined): Promise<CallAnswer> {
   const part = args.in === undefined ? undefined : readPart(args.in)
   if (part !== undefined && !part.ok) return part
+  // C-004: a part named by its test id reads the attribute the screen's config names, as the screen's lines do.
+  const within = part === undefined || screen.testIdAttribute === undefined ? part?.recipe : withTestIdAttribute(part.recipe, screen.testIdAttribute)
   const redact = (text: string): string => printable(screen.redactor.redact(text))
   const read = await screen.page.execute({ kind: 'observePage' }, screen.readWithinMs, signal)
   if (!read.ok) return { ok: false, failure: screen.redactor.redactFailure(read.failure) }
   if (read.kind !== 'observePage') return { ok: false, failure: refusal('test_error', 'The page answered a look at the page with another kind of answer.', 'bad-answer') }
   const { url, title } = read.observation
-  const tree = await treeOf(screen, part?.recipe, signal)
+  const tree = await treeOf(screen, within, signal)
   if (!tree.ok) return { ok: false, failure: screen.redactor.redactFailure(tree.failure) }
   const records = screen.watch.take()
   const answer: LookAnswer = {

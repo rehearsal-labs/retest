@@ -487,7 +487,7 @@ export class RunSession {
     if (keepProblem !== undefined) this.#hostProblems.push(keepProblem)
     const environment = options.testEnvironment === undefined ? {} : { environment: options.testEnvironment }
     const secretNames = apps.kind === 'config' ? [...apps.secrets.keys()] : []
-    this.#keeper = keep === undefined || keepProblem !== undefined ? undefined : new PageKeeper({ when: keep, redactor: this.#redactor, store, secrets: secretNames, hiddenVariables: this.#hiddenVariables, ...environment })
+    this.#keeper = keep === undefined || keepProblem !== undefined ? undefined : new PageKeeper({ when: keep, redactor: this.#redactor, store, secrets: secretNames, hiddenVariables: this.#hiddenVariables, ...environment, ...this.#testIdAttribute() })
     // The host's block replaces the config's; one that cannot be read refuses the run before it loads anything.
     const diagnostics = resolveDiagnostics(options.diagnostics, apps.kind === 'config' ? apps.config.diagnostics : undefined)
     this.#diagnostics = diagnostics.ok ? diagnostics.policy : defaultDiagnosticsPolicy

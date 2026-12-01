@@ -2,6 +2,7 @@ import type { RunTest } from '../../src/session/run-call.ts'
 import type { HolderSettings } from '../../src/session/settings.ts'
 import type { RunAnswer } from '../../src/session/wire.ts'
 import type { FakeBrowser, FakeOptions } from '../support/fake-browser.ts'
+import type { AgentFakeBrowser } from './agent-fakes.ts'
 import { join } from 'node:path'
 import { configFileName, loadConfig } from '../../src/config/load.ts'
 import { runFiles } from '../../src/runner/run.ts'
@@ -96,7 +97,7 @@ export type RunHolderOptions = {
   readonly nextNumber?: () => number
 }
 
-export type RunHolder = { readonly holder: SessionHolder; readonly browsers: FakeBrowser[]; readonly runs: number[] }
+export type RunHolder = { readonly holder: SessionHolder; readonly browsers: FakeBrowser[]; readonly runs: number[]; readonly agentBrowsers: AgentFakeBrowser[] }
 
 /** A holder of the project, its runs on the fake browser, its sessions' browsers from the agent fakes, numbered from 1. */
 export function runHolder(project: RunProject, options: RunHolderOptions = {}): RunHolder {
@@ -131,7 +132,7 @@ export function runHolder(project: RunProject, options: RunHolderOptions = {}): 
     },
     emptyMs: options.emptyMs ?? 60_000,
   })
-  return { holder, browsers, runs }
+  return { holder, browsers, runs, agentBrowsers: agents.browsers }
 }
 
 /** A run answer whose test failed at its check and whose screen was kept as s1, as both doors read it. */

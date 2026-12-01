@@ -21,7 +21,7 @@ import { drivenByPlaywright } from './engines.ts'
 // count of the rest, narrowed to one part by a locator. A password field's value is never in it, though the page's own
 // scripts make every input claim to be a text field, and a value that turns up as another element's name is taken out
 // too. A frame's content is not read. Then the look a door prints of that page, with a secret's value replaced by its
-// name. The tree read through the holder, on a kept screen and on an opened session, is proven by
+// name, and a part named by its test id read from the attribute the config names (C-004). The tree read through the holder, on a kept screen and on an opened session, is proven by
 // door-sample-door*.test.ts and session-look-try.test.ts.
 
 const password = 'hunter2-canary'
@@ -44,7 +44,7 @@ const form = `<!doctype html><html><head><title>Sign in · Tree test</title><scr
 <button type="submit">Sign in</button>
 </form>
 <button aria-labelledby="password">Show</button>
-<section aria-label="Cookies"><button>Only necessary cookies</button> <button>Accept all cookies</button></section>
+<section aria-label="Cookies" data-test="cookies"><button>Only necessary cookies</button> <button>Accept all cookies</button></section>
 <iframe title="Help" srcdoc="<label>Frame secret <input type=password value=${framePassword}></label><button>Help</button>"></iframe>
 </main></body></html>`
 
@@ -109,6 +109,23 @@ for (const engine of engines) {
       assert.deepEqual(none.ok ? undefined : none.failure.class, 'not_found')
       const several = await page.readTree({ within: { by: 'role', role: 'button' }, limit: 60 }, 10_000)
       assert.deepEqual(several.ok ? undefined : several.failure.class, 'ambiguous')
+    })
+
+    test("a look's part named by its test id reads the attribute the config names, and data-testid with none (C-004)", async (t) => {
+      const site = await servePages(t, { '/form': form, '/many': many })
+      const page = await opened(t, engine, site.url)
+      const watch = await ScreenWatch.start(page, (text) => text, 10_000)
+      t.after(() => watch.stop())
+      assertOk(await goto(page, '/form'))
+      const screen = { id: 's1', app: 'web', page, redactor: new Redactor(), readWithinMs: 10_000, watch, looked: false }
+      const named = await lookAt({ ...screen, testIdAttribute: 'data-test' }, { in: 'testId "cookies"' }, undefined)
+      assert.ok(named.ok, named.ok ? '' : named.failure.message)
+      const look = parse(lookAnswerSchema, named.answer)
+      assert.ok(look.ok)
+      const { tree } = look.value
+      assert.deepEqual(tree.state === 'read' ? tree.lines.map((each) => `${each.role} "${each.name}"`) : tree.reason, ['region "Cookies"', 'button "Only necessary cookies"', 'button "Accept all cookies"'])
+      const unnamed = await lookAt(screen, { in: 'testId "cookies"' }, undefined)
+      assert.equal(unnamed.ok ? undefined : unnamed.failure.class, 'not_found', 'with no attribute a test id is data-testid, which the page does not have')
     })
 
     test('the look a door prints of the page: the tree, a secret replaced by its name, and why there are no records yet', async (t) => {

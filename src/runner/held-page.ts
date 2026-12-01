@@ -89,6 +89,8 @@ export type HeldLineTools = {
   readonly hiddenVariables: readonly string[]
   readonly environment?: Readonly<Record<string, string>>
   readonly redactor: Redactor
+  /** The attribute a test id is read from, the run's config's when it names one other than data-testid (C-004). */
+  readonly testIdAttribute?: string
   /** Tells `listener` once, as the page is released, so a line running then stops. Returns a function that stops listening. */
   readonly onRelease: (listener: () => void) => () => void
 }
@@ -140,6 +142,8 @@ export class HeldPage {
   readonly routes: readonly HeldRoute[]
   /** The test's budgets, which a line runs within. */
   readonly timeouts: Timeouts
+  /** The attribute a test id is read from on this page: the run's config's when it names one, else undefined for data-testid. */
+  readonly testIdAttribute: string | undefined
   readonly #owned: OwnedBrowser
   readonly #server: DetachedServer | undefined
   readonly #sessions: SessionLease | undefined
@@ -162,6 +166,7 @@ export class HeldPage {
     this.redactor = parts.tools.redactor
     this.routes = Object.freeze(parts.routes.map((route) => Object.freeze({ ...route })))
     this.timeouts = parts.tools.timeouts
+    this.testIdAttribute = parts.tools.testIdAttribute
     this.#owned = kept.browser
     this.#server = parts.server
     this.#sessions = parts.sessions
@@ -260,6 +265,8 @@ export type PageKeeperOptions = {
   /** The variables a test's process never sees, and its whole environment when the host gave one. */
   readonly hiddenVariables: readonly string[]
   readonly environment?: Readonly<Record<string, string>>
+  /** The config's test id attribute, when it names one other than data-testid, which a line on the held page reads. */
+  readonly testIdAttribute?: string
 }
 
 /** What a line on an attempt's page needs of the run, given as the attempt's body starts. */
@@ -421,7 +428,7 @@ export class PageKeeper {
     const chosen = this.#chosen
     if (chosen === undefined) return { notHeld: this.#notHeld }
     const { page, tools, attemptId } = chosen
-    const { redactor, store, hiddenVariables, environment, secrets } = this.#options
+    const { redactor, store, hiddenVariables, environment, secrets, testIdAttribute } = this.#options
     const target = tools.targets[page.app]
     const baseUrl = tools.baseUrl(page.app)
     const held = new HeldPage({
@@ -438,6 +445,7 @@ export class PageKeeper {
         hiddenVariables,
         ...(environment === undefined ? {} : { environment }),
         redactor,
+        ...(testIdAttribute === undefined ? {} : { testIdAttribute }),
       },
       server: this.#server,
       sessions: this.#sessions,

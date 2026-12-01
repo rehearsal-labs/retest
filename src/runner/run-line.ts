@@ -62,7 +62,7 @@ import { TestFileProcess } from './test-file-process.ts'
 /**
  * A page the caller owns, for a line: the page, the name a line knows it by besides `page`, whether it emulates a touch
  * screen, the budgets a line runs within, and the config whose secrets and inboxes a line may use, as `ConfiguredApps`
- * gives them to a run. `openedAt` is when the session began: an inbox read takes only mail that came after it. The
+ * gives them to a run, and whose test id attribute its getByTestId reads. `openedAt` is when the session began: an inbox read takes only mail that came after it. The
  * line's process starts with `environment`, or this process's own, without the variables the config's secrets and
  * judges read from. `redactor` is the session's own, which every value a line reads (a secret a function gives, an
  * inbox code, a link with a token) is taught to and every word of every line is hidden by, so a value one line learned
@@ -118,6 +118,8 @@ type LineSetup = {
   readonly hiddenVariables: readonly string[]
   readonly environment?: Readonly<Record<string, string>>
   readonly onRelease?: HeldLineTools['onRelease']
+  /** The attribute the line's getByTestId reads, when the config names one other than data-testid (C-004). */
+  readonly testIdAttribute?: string
   /** Why no line may run on the page now, when something says so. */
   readonly refusal?: Failure
 }
@@ -226,6 +228,7 @@ async function runInProcess(setup: LineSetup, folder: string, startedAt: number,
       ...(setup.fillSecret === undefined ? {} : { fillSecret: setup.fillSecret }),
       ...(setup.inbox === undefined ? {} : { inbox: setup.inbox }),
       ...(setup.touch ? { touch: new Set([setup.app]) } : {}),
+      ...(setup.testIdAttribute === undefined ? {} : { testIdAttribute: setup.testIdAttribute }),
     })
     stop = (problem: Failure): void => running.revoke(problem, abortGraceMs)
     let report: BodyReport
@@ -247,8 +250,8 @@ async function runInProcess(setup: LineSetup, folder: string, startedAt: number,
   }
 }
 
-// A held page's line runs as its test's body ran: its budgets, its secrets, its inboxes, its redactor and the
-// environment its process had.
+// A held page's line runs as its test's body ran: its budgets, its secrets, its inboxes, its redactor, the environment
+// its process had and the attribute its test ids were read from.
 function heldSetup(held: HeldPage): LineSetup {
   const tools = heldLineTools(held)
   const base = { page: held.page, app: held.app, timeouts: held.timeouts, redactor: held.redactor }
@@ -265,17 +268,20 @@ function heldSetup(held: HeldPage): LineSetup {
     ...(tools.environment === undefined ? {} : { environment: tools.environment }),
     ...(tools.fillSecret === undefined ? {} : { fillSecret: tools.fillSecret }),
     ...(tools.inbox === undefined ? {} : { inbox: tools.inbox }),
+    ...(tools.testIdAttribute === undefined ? {} : { testIdAttribute: tools.testIdAttribute }),
     onRelease: tools.onRelease,
     ...(refusal === undefined ? {} : { refusal }),
   }
 }
 
 // A page the caller owns types the config's secrets on the origins of its app's base address and those each secret
-// lists, and reads the config's inboxes from when the session began; with no config, it types and reads nothing.
+// lists, reads the config's inboxes from when the session began, and reads a test id from the config's attribute; with
+// no config, it types and reads nothing, and a test id is data-testid.
 function ownedSetup(on: LinePage): LineSetup {
   const redactor = on.redactor ?? new Redactor()
   const app = on.app ?? 'page'
-  const base = { page: on.page, app, touch: on.touch === true, timeouts: on.timeouts, redactor, ...(on.environment === undefined ? {} : { environment: on.environment }) }
+  const attribute = on.apps?.config.testIdAttribute
+  const base = { page: on.page, app, touch: on.touch === true, timeouts: on.timeouts, redactor, ...(on.environment === undefined ? {} : { environment: on.environment }), ...(attribute === undefined ? {} : { testIdAttribute: attribute }) }
   const { apps } = on
   if (apps === undefined) return { ...base, hiddenVariables: [] }
   const { config } = apps
