@@ -143,11 +143,14 @@ engine part that notes each match, and, joined by `or()`, an engine part that re
 title and change count, and answers as the text of an element it keeps out of the document. Retest reads that text with
 `textContent()`. Never read a look through `evaluate`, `evaluateAll` or `$$eval`: they run in the page's own world.
 While the main frame is opening another document, nothing is read, and a look a navigation began or ended during is
-read again; once the time is up such a look is never returned, and fails as a look the opening document held. A frame
-on the path is checked one document at a time: one match, and a frame (`enterFrames`). A layout look waits for the
-page's next change as every look does (`waitAfter`), and answers with the change count, read just before its measure.
-The layout measure and its answer are plain elements, so no name of Retest's can be one the page defined. The page's
-text for host checks is read in the same world by a finder of its own; see below.
+read again; once the time is up such a look is never returned, and fails as a look the opening document held. A
+navigation the guard on input hears the page begin while an action's input arrives (the document's own `navigate`
+event, before Playwright tells of its request) counts as on its way from that moment: the main frame's is the action's,
+and a frame's holds every look into that document, until Playwright tells of its request or the frame commits, for two
+seconds at most. A frame on the path is checked one document at a time: one match, and a frame (`enterFrames`). A layout
+look waits for the page's next change as every look does (`waitAfter`), and answers with the change count, read just
+before its measure. The layout measure and its answer are plain elements, so no name of Retest's can be one the page
+defined. The page's text for host checks is read in the same world by a finder of its own; see below.
 
 ### The guard on input (R7)
 
@@ -175,8 +178,10 @@ system and engine whether `launch()`, over a pipe, would do as well
 process that started the browser do the same by either route: each ends the browser, except that Google Chrome on
 macOS outlives a killed owner by either. A browser that stops answering is ended by Playwright's own close only 30
 seconds later, and only the server's `kill()` and the process it hands over end it within the close's time. The process
-also carries the browser's own output, which the log keeps, redacted line by line (`runtime-output.ts`), and its id is
-the record's and the tests'. On Windows the runner is put in its job before the launch, so the browser is born there.
+also carries the browser's own output, which the log keeps, redacted line by line, with every address in a line kept
+as the console and network records keep it: origin and path, no credentials, query or fragment (`runtime-output.ts`).
+Firefox prints each uncaught error of a page there with the script's whole address. Its id is the record's and the
+tests'. On Windows the runner is put in its job before the launch, so the browser is born there.
 Playwright's `logger` option is never set: on `launch()` it hears only Playwright's calls, and on `launchServer()` every
 protocol message, typed text included.
 

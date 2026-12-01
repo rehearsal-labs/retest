@@ -30,7 +30,7 @@ test('refuses what a locator does not take', async ({ page }) => {
   page.locator(/\.task/) // type-error TS2345 Argument of type 'RegExp' is not assignable to parameter of type 'string'
   page.getByPlaceholder(3) // type-error TS2345 Argument of type 'number' is not assignable to parameter of type 'string | RegExp'
   page.getByRole('button', { name: 3 }) // type-error TS2322 Type 'number' is not assignable to type 'string | RegExp | undefined'
-  await page.getByTestId('menu').hover('slowly') // type-error TS2559 Type '"slowly"' has no properties in common with type 'CallOptions'.
+  await page.getByTestId('menu').hover('slowly') // type-error TS2559 Type '"slowly"' has no properties in common with type 'PointOptions'.
   const url: string = page.url()
   expect(url).toContain('/')
   await page.reload('/tasks') // type-error TS2559 Type '"/tasks"' has no properties in common with type 'HistoryOptions'.

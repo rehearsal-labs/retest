@@ -12,7 +12,9 @@ import { drivenByPlaywright } from './engines.ts'
 // drag ends outcome_unknown, and the page takes input again.
 
 const skip = drivenByPlaywright() ? false : 'this drag runs on the Playwright driver; run with RETEST_DRIVER=playwright'
-const browser = sharedBrowser()
+// With the switch off every case here skips, so no browser starts for them, and an engine with no build of Retest's own
+// fails nothing.
+const browser = skip === false ? sharedBrowser() : () => assert.fail('these cases run on the Playwright driver')
 
 const board = `<!doctype html><meta charset="utf-8"><body>
 <div style="display: flex; gap: 40px; padding: 20px">

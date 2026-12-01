@@ -11,6 +11,7 @@ import {
   exampleFile,
   installedRetest,
   installPacked,
+  linkNodeTypes,
   onlyTest,
   repositoryRoot,
   resultOf,
@@ -30,7 +31,8 @@ const consumerConfig = {
     strict: true,
     noEmit: true,
     skipLibCheck: false,
-    types: [],
+    // Playwright's own declarations, which page.raw() names, need Node's, as a project retest init writes has (D146).
+    types: ['node'],
   },
   include: ['tests'],
 }
@@ -63,6 +65,7 @@ describe('package smoke test', () => {
 
     await writeFile(join(consumer, 'package.json'), `${JSON.stringify({ name: 'retest-consumer', private: true, type: 'module' })}\n`)
     await installPacked(consumer, packed)
+    await linkNodeTypes(consumer)
     await writeFile(join(consumer, 'tsconfig.json'), `${JSON.stringify(consumerConfig, null, 2)}\n`)
     await copyFile(join(repositoryRoot, exampleFile), join(consumer, 'tests/task.retest.ts'))
   })
@@ -133,13 +136,15 @@ describe('package smoke test', () => {
 
   test('installing it adds no other package', async () => {
     assert.deepEqual(readdirSync(join(consumer, 'node_modules/@rehearsal-labs')), ['retest'])
-    const installed = readdirSync(join(consumer, 'node_modules')).filter((name) => !name.startsWith('.'))
-    assert.deepEqual(installed, ['@rehearsal-labs'])
+    // Retest's one dependency is playwright, at the release the driver is built against, and playwright's own is
+    // playwright-core (D146); neither downloads a browser as it installs.
+    // The harness links Node's types in beside them for the type check (linkNodeTypes); npm installed none of them.
+    const installed = readdirSync(join(consumer, 'node_modules')).filter((name) => !name.startsWith('.') && name !== '@types')
+    assert.deepEqual(installed, ['@rehearsal-labs', 'playwright', 'playwright-core'])
     const manifest: unknown = JSON.parse(await readFile(join(consumer, 'node_modules', packageName, 'package.json'), 'utf8'))
     assert.ok(typeof manifest === 'object' && manifest !== null)
-    for (const key of ['dependencies', 'optionalDependencies']) {
-      assert.equal(Object.hasOwn(manifest, key), false, `the package declares no ${key}`)
-    }
+    assert.deepEqual(Reflect.get(manifest, 'dependencies'), { playwright: '1.65.1' }, 'the package declares playwright alone, pinned')
+    assert.equal(Object.hasOwn(manifest, 'optionalDependencies'), false, 'the package declares no optionalDependencies')
     // The AI SDK adapter's packages, and agent-device for phones driven through it, are peers a project installs only to
     // use them: each is optional, so installing Retest installs none of them, as the listing above shows.
     const peers: unknown = Reflect.get(manifest, 'peerDependencies')

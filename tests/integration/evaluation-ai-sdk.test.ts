@@ -191,7 +191,8 @@ describe('the AI SDK adapter from the packed package', () => {
       const env = { ...process.env, npm_config_cache: sdkCache, npm_config_update_notifier: 'false' }
       const packages = Object.entries(pins).map(([name, version]) => `${name}@${version}`)
       const installed = await runNpm(['install', '--prefer-offline', '--no-audit', '--no-fund', ...packages], folder, env)
-      return installed.code === 0 ? { folder } : { problem: installed.stderr.trim().split('\n').at(-1) ?? `npm exited with ${installed.code}` }
+      if (installed.code !== 0) return { problem: installed.stderr.trim().split('\n').at(-1) ?? `npm exited with ${installed.code}` }
+      return { folder }
     })()
     // Each caller gets a promise of its own. The test runner names the test an error came from by its async context, and
     // awaiting the promise the first caller made carries that test's context on: an error later in another test would

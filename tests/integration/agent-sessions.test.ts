@@ -1,6 +1,6 @@
 import type { ElementRef } from '../../src/agent/looks.ts'
 import type { AgentSession } from '../../src/agent/session.ts'
-import type { CapturedFrame } from '../../src/media/capture.ts'
+import type { CaptureMode, CapturedFrame } from '../../src/media/capture.ts'
 import type { LocatorRecipe } from '../../src/protocol/locator.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -9,10 +9,12 @@ import { isRecord } from '../../src/browser/cdp/message.ts'
 import { IsolatedWorld } from '../../src/browser/isolated-world.ts'
 import { prepareFunction } from '../../src/browser/page-scripts.ts'
 import { keptLooks } from '../../src/agent/looks.ts'
+import { frameRoute } from '../../src/driver/playwright/capture-frames.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { openApp, servePages } from './browser-harness.ts'
 import { filesHolding } from './cli-harness.ts'
 import { agentHost, assertActed, engineName, onlyElement, openOn, pinsOn, signIn, TASK_APP_PASSWORD, waitForText } from './agent-harness.ts'
+import { drivenByPlaywright } from './engines.ts'
 
 // Agent sessions on a real browser, the engine tests/integration/engines.ts names (Chrome unless a file of an engine of
 // its own imports this one): distinct discovery and reproduction sessions, saved sign-in reused only where the host
@@ -59,6 +61,13 @@ async function posted(site: { posts(path: string): number }, path: string, count
 
 function clicks(site: { posts(path: string): number }): Record<string, number> {
   return Object.fromEntries(['save', 'cancel', 'archive', 'delete-1', 'delete-2'].map((name) => [name, site.posts(`/clicked/${name}`)]))
+}
+
+// The mode a page's frames come in: Chrome's screencast on Retest's own Chromium driver and a loop of screenshots on its
+// Firefox and WebKit drivers; on the Playwright driver the route lane B5 chose for the engine and the system.
+function captureMode(): CaptureMode {
+  if (drivenByPlaywright()) return frameRoute(engineName())
+  return engineName() === 'chromium' ? 'screencast' : 'screenshot-loop'
 }
 
 test('discovery and reproduction are distinct sessions: saved sign-in reaches only the session the host restores it into', async (t) => {
@@ -390,7 +399,7 @@ test("the browser frame source carries the session's identity and keeps its fram
   assert.ok(granted.ok, granted.ok ? '' : granted.failure.message)
   const frames: CapturedFrame[] = []
   const started = await granted.source.start({ fps: 5, clock: () => Math.round(performance.now() * 1000), deliver: (frame) => frames.push(frame), ended: () => undefined, timeoutMs: defaultTimeouts.setup })
-  assert.deepEqual(started, { ok: true, mode: engineName() === 'chromium' ? 'screencast' : 'screenshot-loop' })
+  assert.deepEqual(started, { ok: true, mode: captureMode() })
   assertActed(await session.act({ kind: 'click', locator: { by: 'testId', value: 'grow' } }), 'changed the page')
   const deadline = performance.now() + 5000
   while (frames.length === 0 && performance.now() < deadline) await sleep(50)
@@ -398,7 +407,8 @@ test("the browser frame source carries the session's identity and keeps its fram
   const [frame] = frames
   assert.ok(frame !== undefined, 'the source handed over a frame')
   assert.deepEqual(frame.identity, { testId: 'discovery', attemptId: session.identity.owner.attemptId, app: 'web', sessionId: session.sessionId })
-  if (engineName() === 'chromium') {
+  // Every frame of the Playwright driver is a JPEG, from its stream or its screenshots.
+  if (drivenByPlaywright() || engineName() === 'chromium') {
     assert.equal(frame.format, 'jpeg')
     assert.deepEqual([...frame.bytes.subarray(0, 3)], [0xff, 0xd8, 0xff], 'a JPEG as the browser encoded it')
   } else {
@@ -416,7 +426,7 @@ test('ending a session stops its granted frame source and refuses another source
   assert.ok(granted.ok, granted.ok ? '' : granted.failure.message)
   let delivered = 0
   assert.deepEqual(await granted.source.start({ fps: 5, clock: () => Math.round(performance.now() * 1000), deliver: () => { delivered += 1 }, ended: () => undefined, timeoutMs: defaultTimeouts.setup }),
-    { ok: true, mode: engineName() === 'chromium' ? 'screencast' : 'screenshot-loop' })
+    { ok: true, mode: captureMode() })
   const deadline = performance.now() + 5000
   while (delivered === 0 && performance.now() < deadline) await sleep(20)
   assert.ok(delivered > 0, 'the source actually captured this session')

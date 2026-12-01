@@ -1053,13 +1053,19 @@ const workflow: TestCase[] = [
     'f08-lists.retest.ts',
     [
       { test: 'reads the table row by row and finds a member by name', outcome: passes },
+      // D122 and D146: a row is found by its name. On the Playwright driver the row shown is found and the check passes;
+      // Retest's own drivers, whose tree gives a row no name, refuse it by name at once. Both hold until those drivers go.
       {
         test: 'a table row found by its name is refused by name at once',
-        outcome: errs('toBeVisible', 'unsupported', {
-          at: { holding: "getByRole('row', { name: secondRow })" },
-          message: /^getByRole\('row', \{ name \}\) finds no row on a web page: /,
-        }),
-        facts: [{ kind: 'at-once', withinMs: 1000 }],
+        ...(drivenByPlaywright()
+          ? { outcome: passes }
+          : {
+              outcome: errs('toBeVisible', 'unsupported', {
+                at: { holding: "getByRole('row', { name: secondRow })" },
+                message: /^getByRole\('row', \{ name \}\) finds no row on a web page: /,
+              }),
+              facts: [{ kind: 'at-once', withinMs: 1000 }],
+            }),
       },
       { test: 'sorts the table by name one way and then the other', outcome: passes },
       {

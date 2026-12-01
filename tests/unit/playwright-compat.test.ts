@@ -94,8 +94,8 @@ describe("a page under Retest's Playwright compatibility", () => {
       ['page.reload({ referer })', (page) => callLoosely(page, 'reload', [{ referer: 'https://example.com/' }])],
       ['locator.click({ force })', (page) => callLoosely(page.getByTestId('save'), 'click', [{ force: true }])],
       ['locator.fill(value, { noWaitAfter })', (page) => callLoosely(page.getByTestId('title'), 'fill', ['x', { noWaitAfter: true }])],
-      ['locator.press(key, { delay })', (page) => callLoosely(page.getByTestId('title'), 'press', ['Enter', { delay: 10 }])],
-      ['page.keyboard.press(key, { delay })', (page) => callLoosely(page.keyboard, 'press', ['Enter', { delay: 10 }])],
+      ['locator.press(key, { noWaitAfter })', (page) => callLoosely(page.getByTestId('title'), 'press', ['Enter', { noWaitAfter: true }])],
+      ['page.keyboard.type(text, { timeout })', (page) => callLoosely(page.keyboard, 'type', ['Ada', { timeout: 10 }])],
       ['page.getByText(text, { ignoreCase })', (page) => callLoosely(page, 'getByText', ['Saved', { ignoreCase: true }])],
       ['page.locator(selector, { visible })', (page) => callLoosely(page, 'locator', ['li', { visible: true }])],
       ['page.goto(url, options, …)', (page) => Reflect.apply(Reflect.get(page, 'goto'), page, ['/', {}, 'extra'])],
@@ -148,12 +148,44 @@ describe("a page under Retest's Playwright compatibility", () => {
     )
   })
 
+  check("lane D3's members and options run under Playwright's names: a double click, a click's options, typing key by key and the keyboard's members", async () => {
+    const { runPage, sent } = inProcessRun(file, saved)
+    const verdict = await runPage(async ({ page }) => {
+      const guarded = guard(page, 'page')
+      await guarded.getByTestId('save').dblclick()
+      await guarded.getByTestId('save').click({ button: 'right', position: { x: 2, y: 3 } })
+      await guarded.getByTestId('title').pressSequentially('Ada', { delay: 10 })
+      await guarded.getByTestId('title').press('F2', { delay: 10 })
+      await guarded.keyboard.down('Shift')
+      await guarded.keyboard.up('Shift')
+      await guarded.keyboard.type('Ada', { delay: 10 })
+      await guarded.keyboard.insertText('é')
+    })
+    assert.equal(verdict.status, 'passed', verdict.failure?.message)
+    const save = { by: 'testId', value: 'save' }
+    const title = { by: 'testId', value: 'title' }
+    assert.deepEqual(
+      sent.map(({ command }) => command),
+      [
+        { kind: 'click', locator: save, method: 'dblclick', clickCount: 2 },
+        { kind: 'click', locator: save, button: 'right', position: { x: 2, y: 3 } },
+        { kind: 'fill', locator: title, value: 'Ada', sequentially: true, delay: 10 },
+        { kind: 'press', locator: title, key: 'F2', delay: 10 },
+        { kind: 'press', key: 'Shift', stroke: 'down' },
+        { kind: 'press', key: 'Shift', stroke: 'up' },
+        { kind: 'press', key: 'Ada', typed: 'keys', delay: 10 },
+        { kind: 'press', key: 'é', typed: 'text' },
+      ],
+    )
+  })
+
   check('the keyboard is guarded as page.keyboard', async () => {
     const { runPage } = inProcessRun(file, saved)
     const verdict = await runPage(({ page }) => {
-      Reflect.get(guard(page, 'page').keyboard, 'type')
+      // Lane D3 gave the keyboard every member of Playwright's (C-023), so a member of another library's stands in.
+      Reflect.get(guard(page, 'page').keyboard, 'sendCharacter')
     })
-    assert.equal(verdict.failure?.message, notYet('page.keyboard.type'))
+    assert.equal(verdict.failure?.message, notYet('page.keyboard.sendCharacter'))
   })
 })
 

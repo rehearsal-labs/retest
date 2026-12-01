@@ -6,6 +6,7 @@ import type { FinderStep, InnerStep, LocatorDialect, LocatorRecipe, LocatorStep,
 import type { PageFacts } from '../../protocol/page-facts.ts'
 import type { EngineAnswer, EngineRead } from './finders-engine.ts'
 import type { LookTarget } from './finders-look.ts'
+import type { Edges } from './finders-viewport.ts'
 import type { Locator } from './library.ts'
 import type { FilterOptions, FinderScope, Located, LocatedStep, Matches, RoleFinderOptions, StepContext } from './locators.ts'
 import type { PageSession } from './session.ts'
@@ -23,6 +24,7 @@ import { visiblePart } from './finders-engine.ts'
 import { movedRefusal, pinnedKey } from './finders-identity.ts'
 import { enterFrames, firstEmptyStep, frameNavigationsOf, lookOnce, pageOfAnswer, unreadableSelector } from './finders-look.ts'
 import { withBox } from './finders-reads.ts'
+import { inViewRatio } from './finders-viewport.ts'
 import { buildStepList, buildSteps, locate } from './locators.ts'
 
 // Lane B1, looks and finders: how one step of a recipe becomes a Playwright finder, frames, shadow roots, whole-text
@@ -51,7 +53,7 @@ const retryPauseMs = 20
  *
  * @example stepFinder(page, { by: 'text', text: 'Saved' }, undefined) // page.getByText('Saved', { exact: true })
  */
-export function stepFinder<L>(scope: FinderScope<L>, step: FinderStep, dialect: LocatorDialect | undefined): L {
+export function stepFinder<L extends Matches<L>>(scope: FinderScope<L>, step: FinderStep, dialect: LocatorDialect | undefined): L {
   switch (step.by) {
     case 'testId':
       return scope.getByTestId(step.value)
@@ -63,7 +65,7 @@ export function stepFinder<L>(scope: FinderScope<L>, step: FinderStep, dialect: 
       return options === undefined ? scope.getByRole(step.role) : scope.getByRole(step.role, options)
     }
     case 'label':
-      return withText(step.text, step.exact, dialect, (text, exact) => (exact === undefined ? scope.getByLabel(text) : scope.getByLabel(text, { exact })))
+      return withText(step.text, step.exact, dialect, (text, exact) => byLabel(scope, text, exact, dialect))
     case 'text':
       return withText(step.text, step.exact, dialect, (text, exact) => (exact === undefined ? scope.getByText(text) : scope.getByText(text, { exact })))
     case 'placeholder':
@@ -76,6 +78,28 @@ export function stepFinder<L>(scope: FinderScope<L>, step: FinderStep, dialect: 
       if (dialect !== 'playwright' && typeof step.text === 'string') return scope.getByTitle(spacedPattern(step.text, step.exact !== false))
       return withText(step.text, step.exact, dialect, (text, exact) => (exact === undefined ? scope.getByTitle(text) : scope.getByTitle(text, { exact })))
   }
+}
+
+// Any label at all: Playwright tests a pattern against each label of an element, and an empty one matches every label.
+const anyLabel = /(?:)/
+
+/**
+ * A label as Retest matches it (R9): Playwright's own label finder, and, matched whole or by a pattern, a form control
+ * inside its own label, such as `<label>Size <select>…</select></label>`, whose label is read without the control's own
+ * words. Playwright compares the whole text of such a label, the select's options included, so a whole match never
+ * finds it; the control's name, which Playwright reads from its labels leaving the control's content out, holds the
+ * label's words alone, as Retest's own drivers read them from the browser's names. A select and a text area are the
+ * controls with words of their own. Under Playwright's dialect, and for a match on any part, Playwright's own finder
+ * answers alone.
+ *
+ * @example byLabel(page, 'Size', true, undefined) // page.getByLabel('Size', { exact: true }).or(page.getByLabel(/(?:)/).and(page.getByRole('combobox', { name: 'Size', exact: true }).or(…)))
+ */
+function byLabel<L extends Matches<L>>(scope: FinderScope<L>, text: string | RegExp, exact: boolean | undefined, dialect: LocatorDialect | undefined): L {
+  const own = exact === undefined ? scope.getByLabel(text) : scope.getByLabel(text, { exact })
+  if (dialect === 'playwright' || exact === false) return own
+  const name = exact === undefined ? { name: text } : { name: text, exact }
+  const named = scope.getByRole('combobox', name).or(scope.getByRole('listbox', name)).or(scope.getByRole('textbox', name))
+  return own.or(scope.getByLabel(anyLabel).and(named))
 }
 
 /**
@@ -309,10 +333,12 @@ async function readOnce(session: PageSession, reads: readonly Read[], framed: bo
   let hidden = false
   let page: PageFacts | undefined
   let documents: string[] = []
+  // For toBeInViewport, the part of the innermost frame's viewport a person could see (lane D2).
+  let frameArea: Edges | undefined
   if (framed) {
     // Follows the page's frames from this look on, so a frame that sets off from now is known to the check below.
     frameNavigationsOf(session)
-    const path = await enterFrames(session.page, first.recipe, call)
+    const path = await enterFrames(session.page, first.recipe, call, { view: first.facts?.viewport === true })
     if (!path.found) {
       const unseen = (): { observation: Observation; keys: string[] } => ({ observation: { ...emptyObservation(), emptyStep: path.empty }, keys: [] })
       return { reads: reads.map(unseen), page: path.page ?? (await pageFacts(session, call)) }
@@ -321,6 +347,7 @@ async function readOnce(session: PageSession, reads: readonly Read[], framed: bo
     hidden = path.hidden
     page = path.page
     documents = [...path.documents]
+    frameArea = path.window
   }
   const targets: LookTarget[] = reads.map(({ located }) => ({ kept: located.steps.at(-1)?.kept ?? located.locator, steps: located.steps }))
   const answer = await lookOnce(scope, targets, { keyed, frameHidden: hidden, facts: noLookFacts(first.facts) ? undefined : first.facts }, call)
@@ -329,17 +356,19 @@ async function readOnce(session: PageSession, reads: readonly Read[], framed: bo
     const target = targets[index]
     if (target === undefined) throw new Error('The look engine answered a read for no locator')
     const empty = read.count === 0 ? await firstEmptyStep(target.steps, call) : undefined
-    observed.push({ observation: observationOf(read, empty === undefined ? {} : { emptyStep: empty }), keys: read.keys ?? [] })
+    observed.push({ observation: observationOf(read, empty === undefined ? {} : { emptyStep: empty }, frameArea), keys: read.keys ?? [] })
   }
   if (framed) return { reads: observed, page: page ?? (await pageFacts(session, call)), documents: [...documents, answer.page.href] }
   return { reads: observed, page: pageOfAnswer(answer), changes: noteChanges(session, answer) }
 }
 
-function observationOf(read: EngineRead, empty: Pick<Observation, 'emptyStep'>): Observation {
+function observationOf(read: EngineRead, empty: Pick<Observation, 'emptyStep'>, frameArea: Edges | undefined): Observation {
   const { count, items, single } = read
   // Lanes D2 and D6: the facts a check or a read asked for, the one match's, each listed match's class attribute and
-  // every match's text.
-  const facts = { ...read.facts, ...single?.facts, ...(read.classes === undefined ? {} : { classes: read.classes }) }
+  // every match's text, and the part of the one match a person could see, its own document's part cut by the frames on
+  // the way.
+  const inView = single?.inView === undefined ? {} : { viewportRatio: inViewRatio(single.inView, frameArea) }
+  const facts = { ...read.facts, ...single?.facts, ...inView, ...(read.classes === undefined ? {} : { classes: read.classes }) }
   return {
     count,
     visible: single?.visible ?? null,
@@ -383,12 +412,13 @@ export async function observe(session: PageSession, command: Extract<BrowserComm
 
 /**
  * `observePage`: the page's whole address and its title, as the page has them, each read up to `titleReadLimit` code
- * units, in Playwright's own world in one task; the title is null while another document is on its way, and the
- * address is then the one the main frame last committed.
+ * units, in Playwright's own world in one task. While another document is on its way nothing is read, as for any look
+ * (C-054): the look waits for that document, and fails once its time is up, naming the address it was opening.
  */
 export async function observePage(session: PageSession, command: Extract<BrowserCommand, { kind: 'observePage' }>, call: Call): Promise<CommandResult> {
   const waitedMs = await waitAfter(session, command.after, call)
   const read = await readPageLook(session, call)
+  if ('failure' in read) return { ok: false, failure: read.failure }
   const { href, hrefLength, title, titleLength } = read
   const cut: PageLookPart[] = [...(hrefLength > titleReadLimit ? ['url' as const] : []), ...(title !== null && titleLength > titleReadLimit ? ['title' as const] : [])]
   const observation: PageObservation = { url: href, title, ...(cut.length === 0 ? {} : { cut }) }
@@ -403,13 +433,15 @@ export async function observePage(session: PageSession, command: Extract<Browser
 
 type PageLook = { readonly href: string; readonly hrefLength: number; readonly title: string | null; readonly titleLength: number }
 
-// The page's address and title from the look engine, or, while another document is on its way, the address the main
-// frame last committed and no title. A read a document took away is read again in the next.
-async function readPageLook(session: PageSession, call: Call): Promise<PageLook> {
+// The page's address and title from the look engine, read once no other document is on its way, or the failure of a
+// look whose time ran out while one still was. A read a document took away is read again in the next.
+async function readPageLook(session: PageSession, call: Call): Promise<PageLook | { readonly failure: Failure }> {
   for (;;) {
-    if (session.navigation.opening() !== undefined) {
-      const href = session.page.url()
-      return { href: href.slice(0, titleReadLimit), hrefLength: href.length, title: null, titleLength: 0 }
+    const opening = session.navigation.opening()
+    if (opening !== undefined) {
+      if (call.deadline.reached) return { failure: unreadWhileOpening('read the page', opening, call) }
+      await call.pause(retryPauseMs)
+      continue
     }
     try {
       const answer = await pageAnswer(session, call)

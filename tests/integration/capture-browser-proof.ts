@@ -16,6 +16,7 @@ import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { bounded } from '../../src/runner/bounded.ts'
 import { launch, openApp, scratchFolder } from './browser-harness.ts'
 import { decodeFrames, decodeVideo, even, imageSize, mediaPrerequisites, pausesMs, shownFrameIds, spread, tickerFrames, tickerServer, videoAgainstTicks, watched } from './capture-proof.ts'
+import { drivenByPlaywright } from './engines.ts'
 
 // Node stops later after hooks when one rejects. Capture fixtures must close every owned server and source even
 // when browser cleanup fails, then retain all of those failures in the test verdict.
@@ -70,6 +71,9 @@ async function namedPage(t: TestContext, engine: 'firefox' | 'webkit'): Promise<
 
 // Retest runs Firefox on macOS on Apple silicon and WebKit on macOS; on any other machine the engine never starts.
 function engineHostSkip(engine: 'firefox' | 'webkit'): string | false {
+  // These proofs drive Retest's own Firefox and WebKit frame sources into the Rust recorder; the Playwright driver's
+  // frames and recorder are proven by driver-playwright-capture.
+  if (drivenByPlaywright()) return `Retest's own ${engine === 'firefox' ? 'Firefox' : 'WebKit'} frame source, which the Playwright driver does not use`
   const problem = engine === 'firefox' ? firefoxPlatformProblem() : process.platform === 'darwin' ? undefined : `Retest runs WebKit on macOS only, and this host is ${process.platform}.`
   return problem === undefined ? false : `unverified: ${problem}`
 }
