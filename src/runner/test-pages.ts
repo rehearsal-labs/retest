@@ -177,11 +177,14 @@ async function screenshot(context: PagesContext, { app, page, browser, session, 
   // A page on its way to another document may have no picture to give: on a fresh macOS machine in CI, a capture asked
   // for then went unanswered for 9999 ms, though the next document had painted a second in (17 November 2026). A test
   // out of time waits for that picture only the second its stopped process gets to answer, and keeps it when it comes.
-  const opening = ending === 'timed_out' && page.openingDocument?.() === true
+  // That is Retest's own Chromium driver's capture; the Playwright driver's picture gets the cleanup budget, and no more
+  // (C-062): it is taken of the document the page still shows, or of the next once it commits.
+  const opening = ending === 'timed_out' && page.openingDocument?.() === true && page.capabilities.driver !== 'playwright'
+  const onPlaywright = page.capabilities.driver === 'playwright'
   const captureMs = opening ? abortGraceMs : cleanup
   let nativeCapture: Awaited<ReturnType<NativePageAdapter['capture']>> | undefined
   const capturing = page instanceof NativePageAdapter ? page.capture(captureMs).then((captured) => { nativeCapture = captured; if (!captured.ok) throw new NativeError(captured.failure); return captured.capture.png }) : page.screenshot(captureMs)
-  const shot = await bounded(capturing, timerMs(opening ? abortGraceMs : cleanup + abortGraceMs), context.stopped)
+  const shot = await bounded(capturing, timerMs(opening ? abortGraceMs : onPlaywright ? cleanup : cleanup + abortGraceMs), context.stopped)
   if (shot.status === 'stopped') return []
   if (opening && shot.status !== 'done' && context.connected(browser)) {
     return unavailable(`The page was still opening another document when the test ran out of time, and gave no picture within ${abortGraceMs} ms.`)

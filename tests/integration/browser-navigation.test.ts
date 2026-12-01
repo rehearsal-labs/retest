@@ -177,7 +177,7 @@ test('addresses other than http and https are refused before anything loads', as
   for (const url of ['data:text/html,<p>hi</p>', 'javascript:alert(1)', 'file:///etc/hosts']) {
     const failure = failureOf(await goto(page, url))
     assert.equal(failure.class, 'unsupported', url)
-    assert.match(failure.message, /^goto opens http and https addresses, not [a-z]+: ones\.$/)
+    assert.match(failure.message, /^goto\(\) to a [a-z]+: address is not in Retest: goto opens http and https addresses\. Raw Playwright access has goto\(\) to a [a-z]+: address: give the test \{ raw: true \} and call page\.raw\(\)\.$/)
   }
 })
 

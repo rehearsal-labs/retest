@@ -7,6 +7,7 @@ import { disarmGuard, guardFailure, guardInput, hoverFailure, keyFailure, select
 import { IsolatedWorld } from '../../src/browser/isolated-world.ts'
 import { disarmFunction, registrationFunction, strayFunction, verdictFunction } from '../../src/browser/page-scripts.ts'
 import { Deadline } from '../../src/protocol/deadline.ts'
+import { ruleMessage } from '../../src/protocol/rules.ts'
 import { protocolError, scriptedSession } from './browser-fixtures.ts'
 
 const click: ActionIntent = { action: 'click', multiline: false }
@@ -30,7 +31,10 @@ test('a click whose press reached the element, with nothing taken by another, su
   assert.equal(guardFailure(verdict, click, save), undefined)
 })
 
-test('a click that another element took names it and the part of the click it took', () => {
+// The guard stopped the input another element took, so R7 names it (D151, review 3 finding 7).
+const coveredAdvice = 'Close what covers it first, or check that it belongs there.'
+
+test('a click that another element took names it and the part of the click it took, under R7', () => {
   const cases = [
     ['pointerdown', `another element, ${cover}, was on top of it when Retest pressed. Retest stopped the click before the page received it.`],
     ['pointerup', `it took the press, but another element, ${cover}, took the release. Retest stopped the release and the click before the page received them.`],
@@ -40,8 +44,8 @@ test('a click that another element took names it and the part of the click it to
     const failure = guardFailure(seen({ reached: ['pointerdown'], intercepted: { event, by: cover } }), click, save)
     assert.deepEqual(failure, {
       class: 'not_actionable',
-      message: `Could not click getByTestId('save'): ${reason}`,
-      details: { check: 'hit-target', interceptedBy: cover, event },
+      message: ruleMessage('R7', 'refused', { happened: `Could not click getByTestId('save'): ${reason}`, todo: coveredAdvice }),
+      details: { check: 'hit-target', interceptedBy: cover, event, rule: 'R7' },
     })
   }
 })
@@ -60,7 +64,7 @@ test('a tap whose touch reached the element succeeds, even when the page cancell
   assert.equal(guardFailure(seen({ reached: ['touchstart'] }), tap, save), undefined)
 })
 
-test('a tap that another element took names it and the part of the tap it took', () => {
+test('a tap that another element took names it and the part of the tap it took, under R7', () => {
   const cases = [
     ['pointerdown', `another element, ${cover}, was on top of it when Retest touched it. Retest stopped the tap before the page received it.`],
     ['touchstart', `another element, ${cover}, was on top of it when Retest touched it. Retest stopped the tap before the page received it.`],
@@ -72,8 +76,8 @@ test('a tap that another element took names it and the part of the tap it took',
     const failure = guardFailure(seen({ reached: ['pointerdown'], intercepted: { event, by: cover } }), tap, save)
     assert.deepEqual(failure, {
       class: 'not_actionable',
-      message: `Could not tap getByTestId('save'): ${reason}`,
-      details: { check: 'hit-target', interceptedBy: cover, event },
+      message: ruleMessage('R7', 'refused', { happened: `Could not tap getByTestId('save'): ${reason}`, todo: coveredAdvice }),
+      details: { check: 'hit-target', interceptedBy: cover, event, rule: 'R7' },
     })
   }
 })
@@ -95,8 +99,8 @@ test('typing that another element took names where the focus went', () => {
   const failure = guardFailure(seen({ intercepted: { event: 'beforeinput', by: '<input id="other">' } }), fill, save)
   assert.deepEqual(failure, {
     class: 'not_actionable',
-    message: `Could not fill getByTestId('save'): the keyboard focus moved to another element, <input id="other">, before Retest typed. Retest stopped the typing before the page received it.`,
-    details: { check: 'focused', focus: '<input id="other">', event: 'beforeinput' },
+    message: `Refused: R7 real-input\nCould not fill getByTestId('save'): the keyboard focus moved to another element, <input id="other">, before Retest typed. Retest stopped the typing before the page received it.\nWait for what moved the keyboard focus, or find the field again.`,
+    details: { check: 'focused', focus: '<input id="other">', event: 'beforeinput', rule: 'R7' },
   })
 })
 
@@ -469,8 +473,8 @@ test('a keydown another element took names it, and says the key was stopped befo
   const failure = keyFailure(seen({ intercepted: { event: 'keydown', by: '<div data-testid="dialog">' } }), 'Enter', search)
   assert.deepEqual(failure, {
     class: 'not_actionable',
-    message: `Could not press Enter on getByLabel('Search'): the keyboard focus moved to another element, <div data-testid="dialog">, before the key arrived. Retest stopped the key before the page received it.`,
-    details: { check: 'focused', focus: '<div data-testid="dialog">', event: 'keydown' },
+    message: `Refused: R7 real-input\nCould not press Enter on getByLabel('Search'): the keyboard focus moved to another element, <div data-testid="dialog">, before the key arrived. Retest stopped the key before the page received it.\nWait for what moved the keyboard focus, or find the element again.`,
+    details: { check: 'focused', focus: '<div data-testid="dialog">', event: 'keydown', rule: 'R7' },
   })
   assert.deepEqual(guardFailure(seen({ intercepted: { event: 'keydown', by: '<div>' } }), press, search)?.class, 'not_actionable')
 })
@@ -509,12 +513,12 @@ test('a check or uncheck is judged as the click or tap that made it, and named b
   assert.equal(guardFailure(seen({ reached: ['touchstart'] }), uncheck, save), undefined)
   assert.deepEqual(guardFailure(seen({ reached: [], intercepted: { event: 'pointerdown', by: cover } }), check, save), {
     class: 'not_actionable',
-    message: `Could not check getByTestId('save'): another element, ${cover}, was on top of it when Retest pressed. Retest stopped the click before the page received it.`,
-    details: { check: 'hit-target', interceptedBy: cover, event: 'pointerdown' },
+    message: ruleMessage('R7', 'refused', { happened: `Could not check getByTestId('save'): another element, ${cover}, was on top of it when Retest pressed. Retest stopped the click before the page received it.`, todo: coveredAdvice }),
+    details: { check: 'hit-target', interceptedBy: cover, event: 'pointerdown', rule: 'R7' },
   })
   assert.match(
     guardFailure(seen({ reached: [], intercepted: { event: 'touchend', by: cover } }), uncheck, save)?.message ?? '',
-    /^Could not uncheck getByTestId\('save'\): it took the touch, but another element/,
+    /^Refused: R7 real-input\nCould not uncheck getByTestId\('save'\): it took the touch, but another element/,
   )
   assert.deepEqual(guardFailure({ kind: 'replaced' }, uncheck, save), {
     class: 'outcome_unknown',
@@ -530,8 +534,8 @@ test('a hover whose move reached the element succeeds; one another element took 
   assert.equal(guardFailure(seen({ reached: ['pointermove', 'mousemove'] }), hover, menu), undefined, 'a pointer already over the element only moves')
   assert.deepEqual(guardFailure(seen({ intercepted: { event: 'pointerover', by: '<div class="cover">' } }), hover, menu), {
     class: 'not_actionable',
-    message: `Could not hover getByTestId('menu'): another element, <div class="cover">, was at its centre when the mouse arrived. Retest stopped the mouse events before the page's listeners heard them.`,
-    details: { check: 'hit-target', interceptedBy: '<div class="cover">', event: 'pointerover' },
+    message: ruleMessage('R7', 'refused', { happened: `Could not hover getByTestId('menu'): another element, <div class="cover">, was at its centre when the mouse arrived. Retest stopped the mouse events before the page's listeners heard them.`, todo: coveredAdvice }),
+    details: { check: 'hit-target', interceptedBy: '<div class="cover">', event: 'pointerover', rule: 'R7' },
   })
   assert.equal(guardFailure(seen({ landed: '<iframe>' }), hover, menu)?.class, 'outcome_unknown')
   assert.equal(guardFailure({ kind: 'replaced' }, hover, menu)?.class, 'outcome_unknown')
@@ -543,8 +547,8 @@ test("a select's key that the focus did not take is stopped and names the select
   assert.equal(guardFailure(seen({ reached: ['keydown', 'keypress', 'keyup'] }), typing, country), undefined)
   assert.deepEqual(guardFailure(seen({ intercepted: { event: 'keydown', by: '<input id="next">' } }), typing, country), {
     class: 'not_actionable',
-    message: "Could not select 'Canada' in getByLabel('Country'): the keyboard focus moved to another element, <input id=\"next\">, before a key arrived. Retest stopped the key before the page received it.",
-    details: { check: 'focused', focus: '<input id="next">', event: 'keydown' },
+    message: "Refused: R7 real-input\nCould not select 'Canada' in getByLabel('Country'): the keyboard focus moved to another element, <input id=\"next\">, before a key arrived. Retest stopped the key before the page received it.\nWait for what moved the keyboard focus, or find the field again.",
+    details: { check: 'focused', focus: '<input id="next">', event: 'keydown', rule: 'R7' },
   })
   assert.match(guardFailure({ kind: 'replaced' }, typing, country)?.message ?? '', /^The page moved to a new document while Retest typed to select 'Canada' in getByLabel\('Country'\), so Retest cannot tell what the select chose\.$/)
 })

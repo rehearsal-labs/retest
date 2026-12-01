@@ -44,6 +44,31 @@ Installing Retest installs its one dependency, `playwright` 1.65.1, with `playwr
 Neither downloads a browser; `npx playwright@1.65.1 install --with-deps chromium` does, and `retest init` names the
 command for the browser a target runs.
 
+On a machine with no network, bring the two packages with Retest as tarballs. Pack them where there is a network,
+copy them beside Retest's own tarball, and point the project's `overrides` at them, so npm installs them beside Retest
+as it would from the registry:
+
+```sh
+npm pack playwright@1.65.1 playwright-core@1.65.1 --pack-destination ./vendor
+```
+
+```json
+{
+  "overrides": {
+    "playwright": "file:./vendor/playwright-1.65.1.tgz",
+    "playwright-core": "file:./vendor/playwright-core-1.65.1.tgz"
+  }
+}
+```
+
+```sh
+npm install --offline ./vendor/rehearsal-labs-retest-0.0.0.tgz
+```
+
+Browsers come the same way: where there is a network, run `npx playwright@1.65.1 install chromium` with
+`PLAYWRIGHT_BROWSERS_PATH` set to a folder, copy that folder to the machine, and set `PLAYWRIGHT_BROWSERS_PATH` to it
+there.
+
 ### Media recording prerequisites and installation
 
 Recording needs `retest-media` and a host-installed ffmpeg. Retest ships no ffmpeg. The source build path is exercised on macOS arm64, on Linux x64 with the GNU Rust host target, and on Windows x64 with the MSVC Rust host target. Hosted Linux x64 checks also build the npm package's source offline into a fresh target and cache, and verify its protocol and recorded checksum. No media build path is provided for macOS x64, Linux arm64 or Windows on Arm.
@@ -234,6 +259,7 @@ The type check helps TypeScript callers only. Retest checks the same things agai
 | `secretOrigins` | For a secret, more origins where it may be typed |
 | `inboxes` | Each test mailbox: a function that reads it, or `{ messages, origins }`; see [Inboxes](#inboxes) |
 | `testIds` | The test ids `getByTestId` accepts, as a list or an object of constants. Only the type check reads it |
+| `testIdAttribute` | The attribute `getByTestId` reads on a web page, such as `'data-test'`, `'data-cy'` or `'data-qa'`. `data-testid` by default. It takes a plain attribute name of letters, digits, `-` and `_`. Another attribute needs the Playwright driver |
 | `tags` | The tags tests may use. `--tag` refuses any other |
 | `states` | The names `test.setup` may save |
 | `locks` | The shared state tests may hold with `locks`. A run refuses any other |
@@ -586,7 +612,7 @@ An app opens a window in one of two ways, and Electron 44.5.1 tells them apart o
 - A window's document opens it, by `window.open` or a link with a target, `noopener` included. Electron names the window that opened it, so it goes to that window's wait, as a Chrome popup goes to its page. One that a window opens while nothing waits is kept, as on Chrome, and is never given to a later wait.
 - The app's main process makes a `BrowserWindow`, as it does when a window asks for one over IPC. Electron names no window that opened it, and nothing on the pipe ties it to the action, so Retest goes by when it opened. It gives the window to the wait when it opens after the wait began and after an action of the test, or an answer to a dialog, went to one of the app's windows. One that opens before then, or while nothing waits, is let run and let go, and `windows.json` marks it unreachable. So a window the main process makes on a timer, or late for an earlier action, is never given to a wait whose action had not yet gone to the app. Once the action has gone, Retest cannot tell such a window from the action's own, since it cannot see the main process: the first window that opens is the one given. A `WebContentsView` the main process adds to a window looks the same over the pipe as a new window, so Retest cannot tell the two apart either.
 
-One window of an app waits at a time: a second `page.popup()` while another window of the same app waits fails `usage`, since a window the main process makes could answer either wait.
+On Retest's own Chromium driver, one window of an app waits at a time: a second `page.popup()` while another window of the same app waits fails `usage`, since a window the main process makes could answer either wait. On the Playwright driver several waits may be armed at once, on one window or on several (C-089): each takes its own window, in the order the windows open, the oldest wait first, by the rules above.
 
 A window `window.open` opens on its opener's origin keeps the window of the empty document it began with. When the app's preload ran in that empty document, Retest's scripts ran there too, and Electron stops their listeners hearing the next document's input until they are woken. Retest wakes them, and starts its change observer, as the window's first document commits.
 
@@ -602,12 +628,13 @@ web: chromium({ baseUrl, proxy: { server: 'http://127.0.0.1:8080', bypass: ['<-l
 
 - `server` is an `http`, `https`, `socks4` or `socks5` address with a host. Retest keeps its scheme, host and port. Only an `http` proxy was run.
 - `bypass` holds Chrome's bypass rules, such as `localhost`, `*.internal` or `<-loopback>`. An entry may not be empty or hold `;`.
-- Chrome sends loopback addresses, such as `127.0.0.1` and `localhost`, around a proxy unless `bypass` holds `<-loopback>`. Retest does what Chrome does. To test an app on your own machine through a proxy, add `<-loopback>`.
+- On Retest's own Chromium driver, Chrome sends loopback addresses, such as `127.0.0.1` and `localhost`, around a proxy unless `bypass` holds `<-loopback>`. Retest does what Chrome does there. To test an app on your own machine through a proxy, add `<-loopback>`.
+- On the Playwright driver, loopback addresses go through the proxy unless `bypass` names a loopback host, as Playwright does (C-080), on Chromium, Firefox and WebKit. `<-loopback>` changes nothing there, so a config that holds it works on both drivers.
 - The proxy belongs to each test's browser context, so every request of the page goes through it: the page, its fetches, its service worker's requests and a frame from another site. An `https` address goes through a `CONNECT` tunnel.
 - The browser's own requests go through it too, such as a `CONNECT` to a search engine. The proxy sees requests your test did not make.
 - Targets that differ only by their proxy share one browser.
 
-Retest does not sign in to a proxy. It refuses a `server` with a user name or password in it, and says why. A host that needs credentials runs a proxy of its own, on loopback, that adds them.
+Retest does not sign in to a proxy (C-081). It refuses a `server` with a user name or password in it, and Playwright's `username` and `password` beside `server`, each by name, and says why: "apps.web.proxy.password is refused: Retest does not sign in to a proxy, so every request through a proxy that asks for a sign-in fails. Give a proxy that needs no sign-in. Raw Playwright access has a proxy's sign-in: give the test { raw: true } and call page.raw()." No message quotes either value. A host that needs credentials runs a proxy of its own, on loopback, that adds them.
 
 When the proxy fails, the page cannot open, and the test ends in an error with `setup_failed` that names the proxy: "Could not open http://127.0.0.1:4173/ through the proxy http://127.0.0.1:9999: net::ERR_PROXY_CONNECTION_FAILED. The proxy failed, not the app." Retest reads five of Chrome's errors this way: `ERR_PROXY_CONNECTION_FAILED`, `ERR_TUNNEL_CONNECTION_FAILED`, `ERR_PROXY_AUTH_UNSUPPORTED`, `ERR_PROXY_CERTIFICATE_INVALID` and `ERR_NO_SUPPORTED_PROXIES`. Real Chrome gave the first two in Retest's checks: a proxy that refused the connection, and a tunnel the proxy could not open.
 
@@ -852,7 +879,8 @@ A locator is a recipe, not an element. Retest finds the element again for every 
 
 | Locator | Finds |
 | --- | --- |
-| `getByTestId(id)` | Elements whose `data-testid` equals `id` exactly |
+| `getByTestId(id)` | Elements whose test id equals `id` exactly. The test id is `data-testid`, or the attribute the config's `testIdAttribute` names; another attribute is Playwright driver only |
+| `getByTestId(pattern)` | Elements whose test id holds a match of the `RegExp`, with its own flags. Playwright driver only |
 | `getByRole(role, { name?, exact? })` | Elements with this ARIA role and, when given, this accessible name |
 | `getByRole(role, { description?, checked?, disabled?, expanded?, includeHidden?, level?, pressed?, selected? })` | Elements with this role, this accessible description and these states. Playwright driver only |
 | `getByLabel(text, { exact? })` | Form controls whose accessible name matches: roles `textbox`, `searchbox`, `combobox`, `listbox`, `checkbox`, `radio`, `switch`, `slider` and `spinbutton`, and a file input a `<label>`, `aria-label` or `aria-labelledby` names |
@@ -874,6 +902,7 @@ How names and text match:
 - A `RegExp` in place of the text, or as `name`, is searched for anywhere in the trimmed text, with its own flags: `getByText(/^Saved \d+ tasks$/)` or `getByRole('button', { name: /save/i })`. A `RegExp` takes no `exact`, and giving both fails `usage`.
 - A role's `description` matches as its name does, and `exact` reads both. Beside a `RegExp` name, `exact` reads the description alone.
 - `getByAltText` and `getByTitle` read the attribute as a placeholder is read: trimmed, each run of spaces as one, whole and case-sensitive unless `exact: false`.
+- A test id matches its attribute's whole value, case and all, as Playwright's does, and a `RegExp` is searched for in it.
 - `filter({ hasText })` and `filter({ hasNotText })` match the element's whole text, case and all: `hasText: 'Milk'` keeps "Milk", never "Not milk" or "milk". Playwright's own filter matches any part in any case, and has no `exact`. To match a part, pass a `RegExp`: `hasText: /milk/i`. The same holds for `locator(selector, { hasText })`. This is rule R9: names and text match whole unless the test says otherwise.
 
 Finding inside a locator:
@@ -953,14 +982,15 @@ Frames:
 - Reports, events and failures write a frame as the test wrote it: `frame(locator('iframe#pay')).getByLabel('Card number').fill(secret('card'))`. An event's `locator` holds the frame's path in `frame`.
 - A file picker that a click in a frame opens goes to `page.fileChooser()`, as the page's own do, in a frame of another site too. With nothing waiting for it, the click fails, as on the page.
 - A failure screenshot is of the page's view. A frame in that view is in the picture, and one below it is not: a check scrolls nothing.
-- `setInputFiles` and a screenshot comparison of an element in a frame fail as `unsupported`. A layout matcher that compares two elements in different frames fails `usage`, since one look reads one document.
+- On Retest's own drivers, `setInputFiles` and a screenshot comparison of an element in a frame fail as `unsupported`. On the Playwright driver both work. A screenshot comparison of an element in a frame, or in a frame inside a frame, is taken as on the page, with the same options and masks. The element is scrolled into view inside its frames. Its box is read in the page's view once the animations of every frame have stopped, and must lie inside each frame it is in. A frame of another site works the same way.
+- A layout matcher that compares two elements in different frames fails `usage`, since one look reads one document.
 - Frames work on Chrome and Chromium. On Firefox, on WebKit and in an Electron window, a locator inside a frame fails as `unsupported`, naming where it ran.
 
 ### Actions
 
-- `page.goto(url)` opens a URL and waits for the `load` event. A relative URL resolves against the app's base URL. A page that replaces itself before `load` is followed to its own `load`.
-- `page.reload()` reloads the page and waits for its `load`.
-- `page.goBack()` and `page.goForward()` move one entry through the page's history, as the browser's buttons do, and wait for that page, or for a move within the document. A page with no entry that way fails `not_actionable`, and nothing is sent.
+- `page.goto(url)` opens a URL and waits for the `load` event. A relative URL resolves against the app's base URL. A page that replaces itself before `load` is followed to its own `load`. On the Playwright driver, `{ waitUntil }` waits for another load state instead, as Playwright's does: `'commit'`, `'domcontentloaded'`, `'load'` or `'networkidle'`; and `{ referer }` sends that `Referer`. Neither is on Retest's own drivers, which refuse them by name with the one error (`loadStates`, `referer`). `goto` gives no response: the navigation's event records the response's `status`, as `404`, and the step records the `waitUntil` and `referer` the test gave.
+- `page.reload()` reloads the page and waits for its `load`, or for the load state `{ waitUntil }` names.
+- `page.goBack()` and `page.goForward()` move one entry through the page's history, as the browser's buttons do, and wait for that page, or for a move within the document, or for the load state `{ waitUntil }` names. On the Playwright driver a page with no entry that way stays where it is and the call passes, as Playwright's does, and its step says `stayed: true`. On Retest's own drivers it fails `not_actionable`, and nothing is sent.
 - When the browser gives up the navigation of a `reload`, `goBack` or `goForward` without opening a document, as it does for a response with no content (204), which was run, or a download, which was not, the action fails `not_actionable` at once, naming the address it gave up, with `details.inputSent: true`. The page stays where it was.
 - `locator.fill(value)` focuses a text-like `input` or a `textarea`, selects its value and types the new one. `value` is text or a `secret()`. On the Playwright driver it also fills an element the page lets a person type into (`contenteditable`), puts a line break into a one-line field as the browser takes it, and sets a date, time, month, week, range or colour field by script, as [Fields set by script](#fields-set-by-script) says.
 - `locator.click()` presses the mouse at the element's centre once it is visible, stable, enabled and not covered. On a touch screen it taps. On the Playwright driver it takes Playwright's options, as [Click options](#click-options) says.
@@ -973,6 +1003,10 @@ Frames:
 - `locator.check()` and `locator.uncheck()` tick and untick a checkbox, a radio button or an element with a checkable role. Each takes `position`, a point of the control to click.
 - `locator.scroll({ x, y })` turns the mouse wheel at the element's centre. `page.scroll({ x, y })` turns it at the centre of the viewport.
 - `locator.dragTo(target)` presses the mouse on the element, moves it to the centre of the element `target` finds, and releases it there, as [Drag and drop](#drag-and-drop) says.
+- `locator.clear()` empties a field. It is `fill('')`, through the same checks and the same guard, and its step says `clear`.
+- `locator.focus()` moves the keyboard focus onto the element, on the Playwright driver. R7 real-input: the focus goes only where a person could put it. The element must be visible, enabled and not covered at its centre; a hidden one fails `not_actionable` once its time is up, with `details.rule: 'R7'`, as a key's does. Retest then checks all of that again and moves the focus in one step of the page, in Playwright's own world, and an element that does not keep the focus, as a plain `<div>`, fails `not_actionable` too, where Playwright's `focus()` passes and moves nothing. No script sets the focus anywhere else.
+- `locator.blur()` takes the keyboard focus off the element, as Playwright's does, on the Playwright driver.
+- `locator.scrollIntoViewIfNeeded()` scrolls the page until the element is in view, unless it is already, with Playwright's own wait, on the Playwright driver. Every action already brings its element into view; this is for what a page does once an element is seen.
 
 Before an action on the Playwright driver, Retest's own process looks once through the page's look, as a check does, and again until each element the action names matches exactly one. Several matches fail at once as `ambiguous`, and none fails `not_found` once the action's time is up; nothing is sent meanwhile. A key waits there until its element is visible and enabled, and fails with `details.rule: 'R7'` when its time runs out first. Only then does Playwright's own wait for the element run, inside what is left of the action's time. Retest's own drivers make the same look inside the page, with the same words.
 
@@ -982,14 +1016,14 @@ What the guard on input did for an action goes on its step too, in `action.compl
 
 A navigation that `reload`, `goBack` or `goForward` started is recorded with the cause `goto`, as a goto's is.
 
-Two reads tell a test about the page. `await page.url()` is the page's address as Retest records it: its origin and path, with no query or fragment. `await page.title()` is its title, cut to 300 code units and trimmed at its end, or empty for a page with none. While another document is on its way, `page.title()` waits for that document, and on Chrome so does `page.url()`, as checks do. To wait for an address or a title, use `toHaveURL` or `toHaveTitle`, below.
+What a test reads of the page and of its elements, and what it waits for, is in [Reading the page and waiting](#reading-the-page-and-waiting), below.
 
 Retest checks the element just before it acts, and a guard in the page watches the input itself. If the press, the release or the click lands on another element, Retest stops that event before any listener of the page hears it. The action then fails `not_actionable` and names the element that took it. For an element in a frame, the guards of the page and of each frame around it watch the press too. While the page, or a frame on the element's path, is on its way to another document, no action starts: Retest waits for that document and looks for the element there, and an action whose time runs out meanwhile fails `not_actionable`, naming the address the page was opening. On Chrome that wait starts when the page asks for the document, as a form's button does, not only once the browser begins to load it. Typing that arrives in a document that replaced the one Retest checked is stopped by that document's own guard, and the fill fails `not_actionable`, naming the document. Two cases end as `outcome_unknown` instead, because Retest cannot see where the input went:
 
 - the press never reaches the element's document, as when a same-origin frame covers the element;
 - the page moves to a new document before the guard reports, and that document received no typing.
 
-A check never reads the page an action is leaving, on every driver that tells Retest a document is on its way: Retest's own Chromium driver and the Playwright driver. From the moment the page asks for another document, as a link, a form's button or a script that sets `location` does, until that document is there or the browser gives the navigation up, the runner holds every look: a check's, the look before an action and a host check's. The check keeps looking within its time and reads the new document once it is there. So `click(save)` then `expect(heading).toBeVisible()` judges the page the server answers with, an error page included. A check whose time runs out first fails `timeout`: "The page was still opening http://127.0.0.1:4173/save when the check's 5000 ms ran out, so the check read nothing." This holds for locator, page, layout and screenshot checks, for `page.url()` and `page.title()`, for host checks, and in a frame that is opening another document. A move within the document, such as a fragment or `history.pushState`, opens no document, and a navigation the browser gives up, as for a response with no content or a download, stops counting when it is given up.
+A check never reads the page an action is leaving, on every driver that tells Retest a document is on its way: Retest's own Chromium driver and the Playwright driver. From the moment the page asks for another document, as a link, a form's button or a script that sets `location` does, until that document is there or the browser gives the navigation up, the runner holds every look: a check's, the look before an action and a host check's. The check keeps looking within its time and reads the new document once it is there. So `click(save)` then `expect(heading).toBeVisible()` judges the page the server answers with, an error page included. A check whose time runs out first fails `timeout`: "The page was still opening http://127.0.0.1:4173/save when the check's 5000 ms ran out, so the check read nothing." This holds for locator, page, layout and screenshot checks, for `page.title()` and every read and wait of an element, for host checks, and in a frame that is opening another document. On the Playwright driver `page.url()` reads the address at once, as Playwright's does, so right after such a click it is still the page being left; check the next address with `toHaveURL`, which waits. A move within the document, such as a fragment or `history.pushState`, opens no document, and a navigation the browser gives up, as for a response with no content or a download, stops counting when it is given up.
 
 Retest knows of a navigation only once the page asks for it. A click whose listener submits the form from a `setTimeout` has answered before then, so a check on the next line can still read the page the click leaves. A page that navigates later on a timer of its own is the same: check something that only the new page shows. Firefox and WebKit pages read the document they hold while another is on its way.
 
@@ -1030,17 +1064,45 @@ Each press is real input and goes through the guard on input, as a plain click d
 - On a touch screen, where a click is a tap, a double click, the right or middle button and a delay fail `unsupported` before anything is sent: a tap has none of them. `position` and `modifiers` go with the tap.
 - `check()` and `uncheck()` at a point of a hidden control, which Retest clicks through its label, fail `unsupported`: the point is the control's, and the label is clicked instead. Leave out `position`, or click the label at a point of its own.
 
-A value out of range fails `usage` at the call, naming the option and what it takes, and nothing is sent: a `clickCount` of 4, a `delay` above 10000, a point that is negative or not a number, a modifier written twice, or an option the action does not take. Three of Playwright's options are left out, each refused by name as `usage`, with a type error that says the same:
+A value out of range fails `usage` at the call, naming the option and what it takes, and nothing is sent: a `clickCount` of 4, a `delay` above 10000, a point that is negative or not a number, a modifier written twice, or an option the action does not take. Five of Playwright's options are left out, each refused by name as `usage`, with a type error that says the same:
 
 - `trial`: "click() takes no trial option: Retest runs an action only for real. Check that the element is ready with expect(), such as toBeVisible() or toBeEnabled()."
 - `noWaitAfter`: "click() takes no noWaitAfter option: a navigation the action starts is the action's own, and the next look waits for its document."
 - `signal`: "click() takes no signal option: an action ends when its time does, and the test's own time ends it."
+- `steps`: "click() takes no steps option: Retest moves the mouse to the element's point in one move."
+- `scroll`: "click() takes no scroll option: Retest scrolls the element into view when it is not, as a person would. To check that it is in view already, use expect(locator).toBeInViewport()."
 
 Each ends with "Raw Playwright access has trial: give the test { raw: true } and call page.raw()." with the option's own name.
 
 Retest's own drivers and the native drivers take none of these options. A test that gives one on them fails `unsupported`, naming the capability: `doubleClick` for two or three presses, `clickAt` for a point, `extra.mouseButton`, `extra.clickModifiers` and `extra.inputDelay`. A call without options sends what it always sent.
 
 The step's record keeps the options the test gave in `pointer`, as `{ "button": "right" }`, with `"method": "dblclick"` for a double click written so, and reports write the step as the test wrote it, as `getByText('Release checklist').dblclick()`.
+
+### Reading the page and waiting
+
+A test can read the page and its elements, and wait for what the page does, as Playwright's can. Each read and each wait runs in Retest's own process, the runner, never in the test's: the test sends what it wants as data, and the runner looks itself, through the looks it serves and records, as a check does, and answers with the value alone. A read is held while the page is on its way to another document, as every look is, and keeps inside the test's time. A read takes `{ timeout }`, which sets its own time as an action's does; without it, the page's default time or the action budget, and for `waitForURL` and `waitForLoadState` the navigation budget. A read or a wait that fails fails the test, even when the test catches it, as an action's failure does. A read nothing awaits fails as not awaited.
+
+The page:
+
+- `page.url()` is the page's whole address, at once, with no `await`, as Playwright's is: the address the page last committed, query and fragment included, a new query or fragment alone too. Every value Retest knows as a secret is hidden in it as `{{name}}`, as an inbox link's token is. A token in the address that no secret and no inbox declares is the page's text like any other, and the test can read it. An awaited `page.url()` gives the same. On Retest's own drivers, which tell no whole address, `await page.url()` still gives the origin and path, read with a look.
+- `await page.title()` is the page's whole title, with every value Retest knows as a secret hidden, or empty for a page with none. It waits for a document on its way to arrive. Records keep their cut of 300 code units. A title longer than the 65,536 code units Retest reads of a page fails by name; check its start with `toHaveTitle`. On Retest's own drivers the title is cut to 300 code units and trimmed at its end, as before.
+- `page.waitForURL(url)` waits until the page's address matches `url`, then until its document has reached `{ waitUntil }`, `load` unless given. `url` is a glob, a `RegExp` or a `URLPattern`, matched by Playwright's own rules: a glob that starts with neither `*` nor a scheme is read against the app's base URL. The address it matches is the one `page.url()` gives, with secrets hidden. It takes no function: the test's own function would decide when the page is where it should be, and the runner decides that itself (R6 runner-judges); it fails `unsupported` with `details.rule: 'R6'`, and raw Playwright access has a predicate.
+- `page.waitForLoadState(state)` waits until the page's document has reached `'domcontentloaded'`, `'load'`, the default, or `'networkidle'`, no request for half a second. While another document is on its way, it waits for that one, where Playwright's answers for the document being left.
+- `page.waitForTimeout(ms)` waits `ms` milliseconds inside the test's time. A check that looks again until it passes waits better; this is for what a page does on a timer.
+
+An element, each read on the Playwright driver; Retest's own drivers refuse each one by name with the one error, `elementReads`:
+
+- `textContent()`, `innerText()`, `inputValue()`, `getAttribute(name)`, `isEnabled()`, `isChecked()` and `boundingBox()` wait until exactly one element matches, as Playwright's do: several fail at once as `ambiguous`, and none fails `not_found` once the time is up. `innerText()` of an element that is not HTML, such as an SVG one, `inputValue()` of one that is neither a field nor the label of one, and `isChecked()` of one with nothing to tick, fail `usage`. `inputValue()` follows a label to its field. `getAttribute()` gives `null` for an attribute the element does not have. `boundingBox()` is the element's box in CSS pixels from the top left of the main frame's viewport, whatever frame it is in, or `null` for an element laid out nowhere.
+- `count()`, `isVisible()`, `allTextContents()` and `all()` read the page as it is now, and do not wait. `isVisible()` is `false` when nothing matches, and fails as `ambiguous` on several matches. `all()` gives `nth(0)`, `nth(1)` and so on, one for each match, each found again when it is used.
+- `locator.waitFor({ state })` waits until the element is `'visible'`, the default, `'attached'`, `'detached'` or `'hidden'`. Several matches fail at once, as Playwright's strict waits do. A wait whose time runs out fails `timeout`, saying how the element stood.
+
+Each read is read in Playwright's own world, out of reach of the page's scripts, in the same step of the page as the look that found the element, and the look's `observation` event records it under `observed.read`, with its texts cut as a look's are. Only the box is measured by Playwright itself, right after the look. What a read gives the test is page text, with every value Retest knows as a secret hidden.
+
+R1 secret-stays-out: a read never gives the test a password field's value, nor what a field Retest typed a secret into holds, whatever the page made of the secret since, nor the text of an editable element it typed a secret into. Such a read fails `usage` with `details.rule: 'R1'` and `details.withheld`, `'password'` or `'secret'`: "getByLabel('Card').inputValue() does not read a field Retest typed a secret into (R1 secret-stays-out). Check what the page shows instead, such as a message beside the field." `getAttribute('value')` of such a field is refused the same way.
+
+R2 must-check: a check of a value a read gave, as `expect(await status.textContent()).toBe('Saved')`, is the test's own, and is no check of the page. A test whose only checks are such checks passes with the warning "Nothing in this test checked the page." Check the element itself, as `await expect(status).toHaveText('Saved')`, which looks again until it passes.
+
+Left out on purpose, each refused by name, `unsupported`, with what to use instead and the sentence that raw Playwright access has it: `page.content()`, `page.emulateMedia()`, `page.frames()`, `page.mainFrame()`, `page.workers()`, `page.viewportSize()`, `locator.ariaSnapshot()`, `locator.highlight()` and `locator.selectText()`. The type check knows none of them.
 
 ### Pressing keys
 
@@ -1085,7 +1147,17 @@ On the Playwright driver, the page's keyboard and a locator have Playwright's ty
 
 The keyboard's members name no field, so none of them types a `secret()` or an inbox's code: each fails `usage` with `details.rule: 'R1'`: "Refused: R1 secret-stays-out", then "keyboard.type() names no field, so Retest never types a secret with it.", then "Use fill() or pressSequentially() on the field." `pressSequentially(secret())` goes through every check of a secret's `fill`: the field's origin must be one the secret may be typed on, the guard must be in place, the page is held where it is while the text goes, and the element must be a field. The secret goes in one character at a time with `insertText`, never through Playwright's own typing, whose failures write the text they type.
 
-A step's record keeps `stroke: 'down'` or `'up'` beside the key held or let go, and `typed: 'keys'` or `'text'` beside `valueLength` for text typed on the keyboard, never the text itself. A value typed key by key is recorded as a `fill`, by its length or its secret's name, with `sequentially: true`.
+Typed key by key, with `keyboard.type()` or `pressSequentially()`, the characters go one at a time, and before each one after the first Retest checks where they go:
+
+- The page set off for another document: Retest types no more.
+- The keyboard focus left the element `pressSequentially()` types into, or the element's document was replaced: Retest types no more. Keys of `keyboard.type()` follow the focus, as a person's do.
+- The time ran out: Retest types no more. The character in hand may still go.
+
+The step then ends `outcome_unknown`, since part of the text went. The failure says how many characters went, never which, and for a secret never how many it has: "Retest typed 3 characters of {{pin}} into getByLabel('PIN'), then the page set off for http://localhost:3000. Retest typed no more." `details.typed` holds the count. A secret typed key by key holds the page where it is until the field has heard its last character, so a page that tries to leave midway stays, holding only the characters that went.
+
+A step's record keeps `stroke: 'down'` or `'up'` beside the key held or let go, and `typed: 'keys'` or `'text'` beside `valueLength` for text typed on the keyboard, never the text itself. A failure that names the call names the text by its length too, as `page.keyboard.type(text of 14 characters)`. A value typed key by key is recorded as a `fill`, by its length or its secret's name, with `sequentially: true`.
+
+A key held with `keyboard.down()` and never let up stays down until the test ends. Retest lets nothing up for it, and nothing carries over: the next test has a page of its own, whose keyboard holds no key.
 
 On Retest's own drivers and the native drivers, each of these fails `unsupported`, naming `holdKeys` or `typeKeys`, and nothing is sent.
 
@@ -1134,6 +1206,7 @@ Action events record the key in `key`, as the test wrote it. Reports write a pre
 - A native control that is not visible, with exactly one visible label of its own, is clicked through that label. This is how a person ticks a styled checkbox. The event says `via: 'label'`, and reports say "clicked its label".
 - After the click, Retest reads the control until it is as asked or the action budget runs out. It never clicks again. A control that took the click and stayed as it was fails `not_actionable`, with `details: { check: 'state', inputSent: true }`.
 - `uncheck()` on a radio button fails `unsupported`. A person unchecks one by choosing another.
+- On the Playwright driver, `setChecked(checked)` is `check()` when `checked` is true and `uncheck()` when it is false, with the same options, checks and reading after the click. Anything but true or false fails `usage`. Reports write it as `getByLabel('Newsletter').setChecked(true)`, and the event's `method` is `setChecked`. Retest's own drivers refuse it as `unsupported`, naming `extra.setChecked`: use `check()` or `uncheck()` there.
 
 `scroll({ x, y })`:
 
@@ -1171,7 +1244,10 @@ await download.saveAs('./out/tasks.csv') // a copy, for the test's own checks
 
 `setInputFiles(files)` gives an `<input type="file">` the files, in place of those it held:
 
-- It takes a path, a file by content, `{ name, mimeType?, content }`, or a list of them. `content` is text, written as UTF-8, or bytes. An empty list clears the input.
+- It takes a path, a file by content, `{ name, mimeType?, content }` or Playwright's `{ name, mimeType?, buffer }`, or a list of them. `content` is text, written as UTF-8, or bytes; `buffer` is bytes. An empty list clears the input.
+- The files given by content in one call hold at most 50 MiB together, as Playwright allows. More fails `usage` before anything is sent, naming the size: "setInputFiles() takes files given by content of at most 50 MiB in one call, together, received 61.0 MiB. Write a larger file to disk and give its path." No file is cut short.
+- A file's bytes go only to the file Retest writes for the browser. The action's event, the reports and the logs name the file and its size, never its bytes.
+- A folder is refused by name, `usage`: "setInputFiles() received /work/tests/photos, which is a folder. Retest gives an input files, never a folder. Raw Playwright access has folder uploads: give the test { raw: true } and call page.raw()." 
 - A path is read against the folder of the file that makes the call, as an import is. A path with no file at it fails `usage`, naming the path.
 - Retest writes a file given by content to `uploads/<attempt>/` in the run folder, for the browser to read. It removes the folder when the test ends, and the test never learns the path.
 - The input must be there and enabled. It need not be visible, since an upload input often hides behind a button. A missing or disabled input is waited for until the action budget runs out.
@@ -1297,6 +1373,7 @@ const download = await downloading
 ```
 
 - It takes `'dialog'`, `'popup'`, `'filechooser'` or `'download'`, and gives what `page.dialog()`, `page.popup()`, `page.fileChooser()` and `page.download()` give. Any other of Playwright's page events fails `unsupported` by name. [Raw Playwright access](#raw-playwright-access) has them.
+- Several waits for a popup may be armed at once (C-089). Each takes its own page, in the order the pages open: the oldest wait takes the first page an input after it began let through, the next wait the next page. A window with no input of Retest's behind it is still closed, and the oldest wait fails for it (R8). Playwright gives every such wait the same page; Retest gives each a page of its own, since each is a page of the test by its own name.
 - Retest arms the page the moment the wait is set up. The wait holds no app, so the action after it is no second command, and `Promise.all` with the action works.
 - The wait lasts the action budget, or a shorter `{ timeout }`, from the moment it is set up. No dialog, page, picker or download in that time fails `timeout`.
 - A dialog holds the page, so the click that opened it is still running when the wait gives the dialog. Start the click without awaiting it, answer the dialog, then await the click. `dialog.accept()` and `dialog.dismiss()` resolve once the action that was running is over too. Awaiting the click first waits for the dialog the test holds, and the click fails `timeout`, naming the dialog.
@@ -1384,7 +1461,7 @@ The page has two matchers of its own, which look again in the same way:
 
 Both read the address and the title as the page has them, up to 65,536 characters each, with every secret value replaced by its placeholder. A page that holds more than that passes neither way. A negation also fails when the part it compares holds a placeholder, since Retest cannot tell what the page showed there; the failure says it could not judge.
 
-The parent judges each passed page matcher on the look it names, as it judges a locator matcher. A look at the page has no `observation` event of its own: the assertion names it in `observationId` and records the page it read in `pageUrl`, the whole redacted address, and `pageTitle`, cut to 300 code units. Navigation events and `page.url()` keep the origin and path only.
+The parent judges each passed page matcher on the look it names, as it judges a locator matcher. A look at the page has no `observation` event of its own: the assertion names it in `observationId` and records the page it read in `pageUrl`, the whole redacted address, and `pageTitle`, cut to 300 code units. Navigation events keep the origin and path only.
 
 `.not` before a locator or page matcher passes only on a look that shows the opposite, as in `await expect(page.getByRole('dialog')).not.toBeVisible()`:
 
@@ -1436,8 +1513,10 @@ Layout matchers measure Chrome and Chromium pages. They were run on Chrome on ma
 Value matchers check at once. They are the ones Playwright Test has, and `.not` turns each around, as in `expect(tags).not.toContain('archived')`. A value check is the test's own: it never looked at the page, so a test whose only checks are value checks passes with R2's warning. A value matcher given a locator, a page or a promise is refused, as `expect(promise)` is; so are `.resolves` and `.rejects` (R2).
 
 - `toBe(expected)` compares with `Object.is`.
-- `toEqual(expected)` compares deeply: primitives by `Object.is`, plain objects by their own keys, arrays item by item, `Date` by its time, `Map` by key then value, and `Set` by member. Any other object must be the same object. A key set to undefined still counts.
-- `toStrictEqual(expected)` compares deeply as Playwright Test's does: the same constructor, own keys set to undefined included, the same holes in arrays, `Date` by its time, `RegExp` by its source and flags, an `Error` by its message, `Map` and `Set` in any order, and typed arrays by their bytes. Two instances of one class with equal fields are equal.
+- `toEqual(expected)` compares deeply as Playwright Test's does: primitives by `Object.is`, so `NaN` equals `NaN` and `0` is not `-0`; objects and arrays by their own enumerable keys, symbols included, whatever their class, with a key set to undefined, or an array's hole, read as no key at all; `Date` by its time, two invalid ones unequal; `RegExp` by its source and flags; `URL` by its address; an `Error` by its message; `Map` and `Set` by their members in any order, an object key found by an equal one; `URLSearchParams`, `Headers` and other iterables item by item; boxed primitives by their value; typed arrays item by item. A cycle equals only a cycle of the same shape.
+- `toStrictEqual(expected)` compares as `toEqual` does, and also as Playwright Test's: a key set to undefined counts, both values are made by the same class, arrays keep the same length and holes, and typed arrays compare by their bytes.
+- An instance of a class is compared by its own keys, as in Playwright: private fields and state held in closures are not compared, so compare the values the class exposes when that state matters.
+- Where Playwright's own answer is broken or meaningless, both refuse the value by name, as `unsupported`, and say what to compare instead: "toEqual does not compare a Blob in Retest: toEqual in Playwright finds any two Blobs equal, since what a Blob holds is not in its keys. Compare its text, such as expect(await blob.text()).toBe('Saved')." The refused values are exactly these: an `ArrayBuffer` or a `DataView`, which Playwright's `toEqual` finds always equal and its `toStrictEqual` throws on; a `SharedArrayBuffer`, which Playwright finds always equal; a `Promise`; a `WeakMap`, `WeakSet` or `WeakRef`; a `Blob` or a `File`; an object of a built-in or library kind that shows no key on either side, such as an `Intl.DateTimeFormat`, a `URLPattern`, a `Request`, a `Response`, a `KeyObject` or a Temporal date, whose state lies where no key shows it, so Playwright finds any two of the kind equal; a `Proxy` around a built-in such as a `Map`, a `Date` or a `Blob`, which Playwright throws on or finds always equal; two errors with one message that differ in their cause or fields, such as a status, which Playwright would call equal; and two `Set`s or `Map`s equal one way only, where Playwright's answer turns on which value it is given first. `toContainEqual`, `toHaveProperty`, `expect.poll(…).toEqual()` and `toMatchObject`, for each value it compares whole, use the same comparison and the same refusals. The same object compared with itself is always equal.
 - `toContain(item)` looks in a string for the text, or in an array, a set or another iterable for the item, by SameValueZero.
 - `toContainEqual(item)` looks in an array or another iterable for an item equal to `item`, as `toEqual` compares.
 - `toMatch(pattern)` tests a string against a `RegExp`, or looks in it for a string.
@@ -1491,11 +1570,11 @@ await expect(page).toHaveScreenshot('inbox', { mask: [page.getByTestId('clock')]
 
 How the picture is taken, on the Playwright driver:
 
-- `mask` lists elements of the same page to paint over before the comparison, such as a clock or an ad. Each locator may match any number of elements, and each is painted over its box. A locator that matches nothing masks nothing. A mask inside a frame is refused by name.
+- `mask` lists elements of the same page to paint over before the comparison, such as a clock or an ad. Each locator may match any number of elements, and each is painted over its box. A locator that matches nothing masks nothing. A mask inside a frame is painted over the part of its box that its frames show.
 - `maskColor` is the mask's colour, as `'#rrggbb'` or `'#rgb'`. It is `'#ff00ff'` when left out, as in Playwright.
 - A mask can hide the very part of the page that broke. Mask only what changes on its own, and keep the mask small.
 - Retest paints the masks itself, on the picture's pixels in its own process, at the boxes Playwright's own isolated world reads. Playwright's own `mask` option puts an element into the page, which the page's styles and scripts can reach. Here the page can change neither the boxes Retest reads nor what it paints.
-- `animations` is `'disabled'` or `'allow'`. Disabled, Playwright finishes the page's finite animations and puts the endless ones back to their start for the picture.
+- `animations` is `'disabled'` or `'allow'`. Disabled, Playwright finishes the page's finite animations and puts the endless ones back to their start for the picture. Retest stops them the same way before it measures an element or a mask, in every frame and every open shadow root. An animation inside a closed shadow root is out of reach of both, so a picture that shows it never settles, as in Playwright.
 - `caret` is `'hide'` or `'initial'`.
 - `scale` is `'css'`, one picture pixel for each CSS pixel, or `'device'`, one for each pixel of the screen. A baseline keeps the scale it was taken at: 1 at `'css'`.
 - Left out, these are Playwright's choices: `animations: 'disabled'`, `caret: 'hide'`, `scale: 'css'`.
@@ -1633,6 +1712,11 @@ A test that runs out of time ends its file's process, because its code may still
 
 If a browser is lost, the page reports what happened to its command: `session_lost` when the input was never sent, and `outcome_unknown` when it was. Later tests on that browser do not run. Tests on the run's other browsers still do.
 
+Two things here differ from Retest 0.5.2 on the Playwright driver, where an action's wait for its element and its input are one call to Playwright:
+
+- A browser lost while that call is out, even while it still waits for its element, reports `outcome_unknown`, where 0.5.2 reported `session_lost`.
+- A click stopped after its press went may still be released and complete, since Playwright finishes a click it has begun, where 0.5.2 never sent the release. The failure still says the input may have taken effect, and the test does not pass.
+
 ### Passes, failures and warnings
 
 A test ends in one of three ways.
@@ -1706,11 +1790,13 @@ test('reads the total from the cart', { raw: true }, async ({ page }) => {
 
 - `page.raw()` gives Playwright's own `Page` for the page Retest drives, typed with Playwright's own types. A test with apps takes each app's page from its own handle, as `owner.raw()`. `{ raw: true }` goes on `test`, `test.only`, `test.skip` and `test.for`, not on `test.describe` or `test.setup`. Without it, `page.raw()` fails `usage` by name.
 - It runs on the Playwright driver, `RETEST_DRIVER=playwright`, on Chromium, Firefox and WebKit. On Retest's own drivers, and in an Electron app or a native app, the test does not run, and its result says why with `Not supported: raw`.
-- The test gets a browser of its own, launched for it alone and closed when it ends. No other test's page is in it. Its process joins that browser through a socket that only this user can open.
+- The test gets a browser of its own, launched for it alone and closed when it ends. No other test's page is in it. Its process joins that browser through a socket that only this user can open. On Linux and macOS the socket lies in Playwright's folder for it, in XDG_RUNTIME_DIR or the temporary folder, which Retest makes for this user alone. When another user could change that folder, or its path is too long for a socket, `page.raw()` fails and says to set XDG_RUNTIME_DIR to a short folder only you can open.
 - The test is typed no secret. Once it holds the page, it can read every field and every address. So `secret()`, an inbox message's `code` and its `link()` fail `usage` with rule R1, before any value is read. A target that gives its pages HTTP credentials from a secret does not run such a test.
 - Retest still listens to the page. A dialog nobody answers within a second is dismissed by Retest, and it fails the test as any dialog nothing waited for does. A dialog the test answers itself, as with `playwrightPage.on('dialog')`, goes through, and only the browser's log in the run folder says it opened. A window the page opens is kept, and a file picker is left to the test.
 - Checks on Retest's own page count as ever. A raw test whose only checks are values, such as `expect(total)` above on its own, passes with R2's warning.
-- The result says that raw access was used. `result.json` and the `test.finished` event carry `rawAccess`, with what the test loses: `{ "loses": ["R7", "R8", "calls", "secrets"] }`. R7's guard lets the test's own typing through Playwright, R8 is not enforced for the dialogs, windows and file pickers the test takes itself, Retest records what the page did and not each call the test made through Playwright, and no secret is typed. The human, agent and HTML reports say so under the test. `rawAccessUsed(test)` from `@rehearsal-labs/retest/protocol` reads it.
+- A test with `{ raw: true }` that never calls `page.raw()` keeps R7 and R8, has no `rawAccess` in its result and passes as any test does. It is still typed no secret.
+- The result says that raw access was used. `result.json` and the `test.finished` event carry `rawAccess`, with what the test loses: `{ "loses": ["R7", "R8", "calls", "secrets"] }`. From the moment the test calls `page.raw()`, R7's guard lets the test's own typing through Playwright, R8 is not enforced for the dialogs, windows and file pickers the test takes itself, Retest records what the page did and not each call the test made through Playwright, and no secret is typed. `rawAccessUsed(test)` from `@rehearsal-labs/retest/protocol` reads it.
+- A raw test that passed is shown as passed with raw access, with the mark `~` and never a clean pass's tick. The summary counts it apart, as in `Tests  3 passed · 1 passed with raw access`, and the end of the human report lists it under Raw access with what it lost. It is not a rule's warning, and the run exits 0. A raw test that passed with a rule's warning is counted with the warnings. The agent report, the HTML report and `retest inspect` say the same, and `passedWithRawAccess(test)` reads it.
 - A [strict run](#strict-runs) refuses a test that asks for raw access, before any browser starts for it.
 
 Every refusal of something Retest leaves out and raw access has ends with the same sentence, such as "Raw Playwright access has page.on(): give the test { raw: true } and call page.raw()."
@@ -1721,8 +1807,13 @@ Playwright's members that Retest leaves out of its own objects fail `unsupported
 - A locator: `evaluate()`, `evaluateAll()`, `evaluateHandle()`, `elementHandle()`, `elementHandles()`, `highlight()`, `screenshot()` and `type()`.
 - A frame locator: `first()`, `last()`, `nth()` and `owner()`. Name the one frame in the selector of `page.frameLocator()` instead, and find the frame's element with a locator of its own.
 - `page.context()`: `pages()`, `request`, `cookies()`, `addCookies()`, `clearCookies()`, `setExtraHTTPHeaders()`, `grantPermissions()`, `clearPermissions()`, `routeFromHAR()`, `routeWebSocket()`, `addInitScript()`, `exposeFunction()` and `exposeBinding()`.
+- A download: `url()`, `failure()`, `cancel()`, `createReadStream()`, `delete()` and `page()`. A file picker: `element()`, `page()` and `isMultiple()`, where Retest's picker has `multiple`.
 
 `test.beforeAll()`, `afterAll()`, `extend()`, `use()`, `fixme()`, `fail()`, `slow()`, `info()`, `test.describe.configure()` and `test.step.skip()` fail the same way and say what to write instead. Raw access gives Playwright's page, not its test runner, so their refusals do not mention it.
+
+These options and forms fail the same way, with any value: `page.close({ runBeforeUnload })`, since Retest's `close()` runs the page's `beforeunload` handlers first; `dragTo()`'s `sourcePosition`, `targetPosition` and `trial`, since Retest presses at the element's centre and drops at the target's centre; `page.frame(name)` and `page.frame({ name, url })`, where Retest opens a frame by its element's locator; and `goto()` to an address that is neither http nor https. Raw access has each. `test.step(name, body, { timeout })` and `{ box }` fail the same way and say to leave the option out.
+
+A browser target's config refuses `bypassCSP`, `javaScriptEnabled`, `contrast`, `slowMo`, `downloadsPath`, `args`, `ignoreDefaultArgs` and `firefoxUserPrefs` by name. The last three can turn off the sandbox or the popup blocker, or open a debugging port.
 
 ### TypeScript and imports
 
@@ -2206,7 +2297,7 @@ Every wait answers to one of these budgets. The defaults are collection 10000, s
 - `setup`: launching a browser, opening each test's pages, and starting an app server without its own `timeoutMs`.
 - `action`, `navigation` and `assertion`: one command each, and never more than the test has left. `goto` and every action take `{ timeout }` in milliseconds, as in `click({ timeout: 2000 })`, which sets that call's time, shorter or longer than its budget, as Playwright's does. `page.setDefaultTimeout(ms)` sets the time of every later call on that page that gives none of its own: each action, each wait such as `page.dialog()`, and each navigation. `page.setDefaultNavigationTimeout(ms)` sets the time of `goto`, `reload`, `goBack` and `goForward` alone, ahead of `setDefaultTimeout`. A popup starts with neither. Each takes a whole number of milliseconds from 1; Playwright's `0`, no limit at all, is refused, since every call stays inside the test's time. The parent keeps that time, whatever the test file's process claims, and cuts it to what the test has left. The call's `action.completed` or `action.failed` records what it asked for in `callTimeoutMs`, its own timeout or the page's default, and in `timeoutMs` the time it was given, which is shorter when the test's time left was. A failure card names the call as the limit only when its timeout was the one applied.
 - `test`: one test.
-- `cleanup`: commands a test left running, the failure screenshots, closing each test's pages, and closing the browsers at the end. A test that ran out of its time while its Chromium page was still opening another document waits one second for that page's failure screenshot, not the cleanup budget. A picture that comes within the second is kept; when none comes, its `evidence.failed` event says so.
+- `cleanup`: commands a test left running, the failure screenshots, closing each test's pages, and closing the browsers at the end. A test that ran out of its time while its Chromium page was still opening another document waits one second for that page's failure screenshot on Retest's own Chromium driver, not the cleanup budget. A picture that comes within the second is kept; when none comes, its `evidence.failed` event says so. On the Playwright driver that picture gets the cleanup budget, as every failure screenshot does, and a Chromium page there is pictured by Chrome's own capture of what it shows while it opens the document.
 
 Two fixed graces of one second sit on top:
 
@@ -2225,16 +2316,16 @@ retest run --playwright tests/checkout.spec.ts --browser /usr/bin/chromium --bas
 - Files end in `.spec.ts`, `.spec.js`, `.spec.mts` or `.spec.mjs`, or the same with `.test.`. With none named, Retest takes every `.spec.` file under the folder and leaves `.test.` files out, since a project's unit tests end the same way.
 - `@playwright/test` and `playwright/test` resolve to Retest's own `@rehearsal-labs/retest/playwright`, wherever the file is. Neither package has to be installed in the project.
 - Imports resolve as in Retest's own test files: `./helper` finds `./helper.ts`, then `./helper.js`, `./helper.mts` and `./helper.mjs`, then the folder's `index.ts` or `index.js`; `./helper.js` loads `./helper.ts` when that file exists; and the `paths` of the nearest `tsconfig.json` apply, as under "TypeScript and imports".
-- What runs: `test`, `test.describe`, `test.beforeEach`, `test.afterEach` and `test.step`; the `page` fixture; `page.goto`, `reload`, `goBack`, `goForward` and `title`; `getByRole`, `getByLabel`, `getByText`, `getByTestId`, `getByPlaceholder` and `locator`, on a page and on a locator; on the Playwright driver also `getByAltText`, `getByTitle`, the states and description of `getByRole`, XPath, `locator(selector, options)`, and a locator's `filter`, `and` and `or`, each matching as Playwright's does; a locator's `first`, `last` and `nth`; `page.keyboard.press`; a locator's `fill`, `click`, `hover`, `press`, `check`, `uncheck` and `selectOption`; on the Playwright driver also a locator's `dblclick` and `pressSequentially`, `page.keyboard.down`, `up`, `type` and `insertText`, Playwright's `button`, `modifiers`, `position`, `clickCount` and `delay` on the actions that take them, and `delay` on a key, as [Click options](#click-options) and [Holding keys and typing](#holding-keys-and-typing) say; `expect` with every locator, page and value matcher Retest has, each also after `.not`, with the options Retest takes; `expect.soft` and `expect.poll`.
-- `selectOption` takes one option, named by its label, `{ label: 'High' }`, or by its value, `{ value: 'high' }`, and chooses it with Retest's `select`. A bare string is refused by name, since Playwright matches it against each option's value and its label at once and Retest has to know which; so are a list, `{ index }`, `null` and an option named both ways.
-- `{ timeout }` on `goto`, `reload`, `goBack`, `goForward`, those actions and the matchers goes to Retest's own, which sets that call's time, shorter or longer than the budget, inside the test's time. So do `page.setDefaultTimeout()` and `page.setDefaultNavigationTimeout()`. A matcher's other options go to Retest's matcher as they are, and one Retest leaves out, such as `useInnerText`, fails by name there.
-- Everything else fails where it is used, as `unsupported`, naming the member: "page.dragAndDrop is not supported yet by Retest's Playwright compatibility." Nothing is skipped or dropped. Any other option is refused by name, such as `page.goto(url, { waitUntil })`, `locator.click({ force })`, `locator.fill(value, { noWaitAfter })`, `locator.press(key, { noWaitAfter })`, `locator.selectOption(values, { force })` or `expect().toHaveText(…, { useInnerText })`, and so is `test.step`'s third argument. `page.url`, which Playwright reads at once where Retest has to ask the page, `getByRole('row', { name })`, `test.skip`, `test.only`, `test.use`, test details, a titled hook and a fixture other than `page` are each refused by name too. A test that meets one ends as an error at that line, and the run exits 2, or 1 when another test failed its checks.
+- What runs: `test`, `test.describe`, `test.beforeEach`, `test.afterEach` and `test.step`; the `page` fixture; `page.goto`, `reload`, `goBack`, `goForward`, `url` and `title`; `page.waitForURL`, `waitForLoadState` and `waitForTimeout`, and a locator's reads and `waitFor`, `clear`, `focus`, `blur` and `scrollIntoViewIfNeeded`, as [Reading the page and waiting](#reading-the-page-and-waiting) and [Actions](#actions) say; `getByRole`, `getByLabel`, `getByText`, `getByTestId`, `getByPlaceholder` and `locator`, on a page and on a locator; on the Playwright driver also `getByAltText`, `getByTitle`, the states and description of `getByRole`, XPath, `locator(selector, options)`, and a locator's `filter`, `and` and `or`, each matching as Playwright's does; a locator's `first`, `last` and `nth`; `page.keyboard.press`; a locator's `fill`, `click`, `hover`, `press`, `check`, `uncheck` and `selectOption`; on the Playwright driver also a locator's `dblclick` and `pressSequentially`, `page.keyboard.down`, `up`, `type` and `insertText`, Playwright's `button`, `modifiers`, `position`, `clickCount` and `delay` on the actions that take them, and `delay` on a key, as [Click options](#click-options) and [Holding keys and typing](#holding-keys-and-typing) say; `expect` with every locator, page and value matcher Retest has, each also after `.not`, with the options Retest takes; `expect.soft` and `expect.poll`.
+- `selectOption` takes Playwright's forms. One option named by its label, `{ label: 'High' }`, or by its value, `{ value: 'high' }`, goes to Retest's `select`, which every driver takes. A bare string, which names the option whose value or label it is, a list, `{ index }` and an option named by several keys go to Retest's own `selectOption`, as [Choosing, ticking and scrolling](#choosing-ticking-and-scrolling) says: on the Playwright driver it chooses them with keys and answers the values chosen, and Retest's own drivers refuse them by name until they go in this release. A string that names two options, one by its value and one by its label, fails `ambiguous`. `null` is refused.
+- `{ timeout }` on `goto`, `reload`, `goBack`, `goForward`, those actions and the matchers goes to Retest's own, which sets that call's time, shorter or longer than the budget, inside the test's time; so do `waitUntil` on the four and `referer` on `goto`. So do `page.setDefaultTimeout()` and `page.setDefaultNavigationTimeout()`. A matcher's other options go to Retest's matcher as they are, and one Retest leaves out, such as `useInnerText`, fails by name there.
+- Everything else fails where it is used, as `unsupported`, naming the member: "page.dragAndDrop is not supported yet by Retest's Playwright compatibility." Nothing is skipped or dropped. Any other option is refused by name, such as `page.reload({ referer })`, `locator.click({ force })`, `locator.fill(value, { noWaitAfter })`, `locator.press(key, { noWaitAfter })`, `locator.selectOption(values, { force })` or `expect().toHaveText(…, { useInnerText })`, and so is `test.step`'s third argument. `getByRole('row', { name })`, `test.skip`, `test.only`, `test.use`, test details, a titled hook and a fixture other than `page` are each refused by name too. A test that meets one ends as an error at that line, and the run exits 2, or 1 when another test failed its checks.
 - Files are not supported yet. `setInputFiles` is refused by name, since Playwright reads a path against the folder it runs in and Retest against the test file's. Retest's own `fileChooser` and `download` are refused too. A file picker the page opens fails the action that opened it, and Retest closes the picker.
-- Playwright's `goto`, `reload`, `goBack` and `goForward` answer a response, and `selectOption` the values it chose. Retest's answer nothing, so under `--playwright` each answers a value that fails by name, as `unsupported`, the moment the test reads anything from it: "The response page.goto() returns is not supported yet by Retest's Playwright compatibility." Awaiting the call and leaving its answer alone is fine, and a call nothing awaited is still reported as not awaited.
+- Playwright's `goto`, `reload`, `goBack` and `goForward` answer a response, and `selectOption` the values it chose. Retest's `selectOption` answers the values too; its `goto`, `reload`, `goBack` and `goForward` answer nothing, and neither does a `selectOption` that went to `select`, so under `--playwright` each of those answers a value that fails by name, as `unsupported`, the moment the test reads anything from it: "The response page.goto() returns is not supported yet by Retest's Playwright compatibility." Awaiting the call and leaving its answer alone is fine, and a call nothing awaited is still reported as not awaited.
 - The rules are Retest's. A test that checked nothing on the page passes with a warning, a locator that matches several elements is ambiguous, an action is sent once, and `toHaveText` compares whole text.
 - Finders follow Playwright's rules where Retest can. `getByText`, `getByLabel`, `getByPlaceholder` and a role's `name` match any part of the text in any case, unless `exact: true`; both trim the text and read each run of spaces as one. `exact` beside a `RegExp`, or on a role with no name, is left out, as Playwright ignores it. `getByLabel` also finds any element that an `aria-label`, or the text an `aria-labelledby` points at, names. Reports write these locators as the file wrote them. Retest's own test files keep Retest's defaults.
 - Finders look inside open shadow roots, as Playwright's do. Under `--playwright` on Firefox or WebKit, a role or label lookup fails as `unsupported` when an open shadow root in its search could hold a match, as it does in Retest's own files.
-- A table row by name is refused. Names come from Chrome's accessibility tree, which gives a row no name from its cells, where Playwright names a row from them; `getByRole('row', { name })` would find no row that Playwright finds, so it fails at once by name, and the types of `@rehearsal-labs/retest/playwright` refuse it before the file runs. Take the row by position with `nth()`, or find a cell by name.
+- A table row by name is found on the Playwright driver by its cells' text, as Playwright finds it, and the types take it. Retest's own drivers refuse it by name when it runs, since Chrome's accessibility tree gives a row no name from its cells: take the row by position with `nth()`, or find a cell by name.
 - What still differs from Playwright:
   - Names come from Chrome's accessibility tree, not from Playwright's own reckoning, for the roles that are not refused too. The comparison's corpus finds buttons, links, tabs, cells, column headers, headings, alerts, status lines and unnamed rows by role, and Playwright and Retest agreed on every one of those lookups.
   - `getByLabel` finds a form control that Chrome names by its `placeholder` or `title`, which Playwright's does not, and leaves out a form control Chrome leaves out of its tree, such as a hidden one, which Playwright's finds.
@@ -2243,7 +2334,9 @@ retest run --playwright tests/checkout.spec.ts --browser /usr/bin/chromium --bas
   - A date, time, month, week, range or colour field is set by script, as Playwright sets it, and then read back: a field that keeps another value than the one given, as an empty date field for `'tomorrow'`, fails, where Playwright reports the fill done.
   - Budgets are Retest's: a test has 60 seconds and an action 10, where Playwright gives a test 30 seconds and an action no limit of its own. Both give a check 5 seconds.
   - A `{ timeout }`, or a page's default time, never runs past the test's own time, and a time of `0` is refused.
-  - `goBack` and `goForward` with no entry that way fail instead of answering `null`.
+  - `goBack` and `goForward` with no entry that way stay where they are and pass, as Playwright's do, on the Playwright driver; on Retest's own drivers they fail instead of answering `null`.
+  - `page.close()` runs the page's `beforeunload` handlers first, as a person closing a tab would, where Playwright's runs them only with `runBeforeUnload: true`. `runBeforeUnload` is refused by name.
+  - `download.suggestedFilename` is a property, as in Retest 0.5.2, where Playwright's is a method: read it without `()`. A file picker's `multiple` is a property too, where Playwright has `isMultiple()`, which is refused by name.
 - `playwright.config.ts` is not read. The browser, the base URL, the workers and the budgets come from the command line, or from `retest.config.ts`.
 - The human report's first line says `playwright compatibility`, and `run.started.options.playwright` is true, so no reader takes the run for Playwright's own.
 
@@ -2968,7 +3061,7 @@ The first two commands run from this repository. The app refuses every request w
 
 ## Exit codes
 
-- 0: every selected test passed and cleaned up. Tests declared with `test.skip` do not count against it, and a run narrowed by `test.only` says so beside its exit code. A test that passed with a warning counts as passed, and the reports print the warning.
+- 0: every selected test passed and cleaned up. Tests declared with `test.skip` do not count against it, and a run narrowed by `test.only` says so beside its exit code. A test that passed with a warning counts as passed, and the reports print the warning. So does a test that passed with [raw Playwright access](#raw-playwright-access), and the reports say what it lost.
 - 1: tests ran and at least one failed its checks, a host check, a required AI check or a strict diagnostics policy included, even if others hit problems.
 - 2: nothing trustworthy came out, or a test could not be checked. This covers a required AI check that was inconclusive or could not run, a required diagnostics capture that was not complete, usage errors, an invalid config, a missing secret, missing files, collection and setup failures, a lost browser, tests that did not run, cleanup failures, results that could not be written, a selection that kept nothing or only skipped tests, a check a host required of a skipped test, `test.only` when `CI` is set without `--allow-only`, a test that passed with a rule's warning in a [strict run](#strict-runs), and a test a strict run refused for asking for raw Playwright access.
 - 130: interrupted with Ctrl+C, or stopped by a program with a `Failure` as the reason.

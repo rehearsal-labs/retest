@@ -99,7 +99,17 @@ const captureSource = String.raw`function capturePrimordials() {
     destination: navigationApi ? getter(NavigateEvent.prototype, 'destination') : undefined,
     destinationUrl: navigationApi ? getter(NavigationDestination.prototype, 'url') : undefined,
     sameDocument: navigationApi ? getter(NavigationDestination.prototype, 'sameDocument') : undefined,
+    // Review 3, finding 12: a navigation the page's own code takes over stays in its document, and a download opens none.
+    currentEntry: navigationApi ? getter(Navigation.prototype, 'currentEntry') : undefined,
+    entryId: navigationApi && typeof NavigationHistoryEntry === 'function' ? getter(NavigationHistoryEntry.prototype, 'id') : undefined,
+    transition: navigationApi ? getter(Navigation.prototype, 'transition') : undefined,
+    downloadRequest: navigationApi ? getter(NavigateEvent.prototype, 'downloadRequest') : undefined,
     window,
+    // The window's document as it is now. On Firefox a frame of the page's own origin keeps the window of its first,
+    // empty document, and Playwright runs no init script for the document that replaces it, so the guard made for the
+    // empty document is the frame's guard and must read the document the window holds when it is asked (lane G5).
+    // The window's document is an own accessor of every window, which no page can redefine.
+    windowDocument: getter(window, 'document'),
     document,
     location,
   }
@@ -116,12 +126,16 @@ const captureSource = String.raw`function capturePrimordials() {
  * and an arming that stopped input holds it until Retest has read what it stopped. `document.open()` erases every
  * listener of the window; the guard notices, counts it, and listens again. `command(json, target)` runs one command.
  */
-const guardSource = String.raw`function createGuard(P, reportName, straysPass) {
+const guardSource = String.raw`function createGuard(P, reportName, shareable) {
   // Strict mode keeps every function of the guard off a stack a page can read: V8 hands a page that asks for them
   // (Error.prepareStackTrace and getFunction) only the functions of frames that are not strict.
   'use strict'
+  // Lane D9: in a browser launched for a raw test, typing nothing armed goes on once the browser is shared with the
+  // test's process, since it is the test's own typing through Playwright. Until then it is stopped as anywhere else.
+  let straysPass = false
   const apply = P.apply
   const blank = () => P.create(null)
+  const currentDocument = () => (P.windowDocument === undefined ? P.document : apply(P.windowDocument, P.window, []))
   const field = (object, name) => (object !== null && typeof object === 'object' && P.hasOwn(object, name) ? object[name] : undefined)
   // An answer is an object with no prototype, so JSON.stringify finds no toJSON the page put on Object.prototype.
   const make = (entries) => {
@@ -279,7 +293,7 @@ const guardSource = String.raw`function createGuard(P, reportName, straysPass) {
     return apply(P.eventTarget, event, [])
   }
   const deepActive = () => {
-    let active = apply(P.activeElement, P.document, [])
+    let active = apply(P.activeElement, currentDocument(), [])
     for (let steps = 0; active !== null && steps < 100; steps += 1) {
       const root = apply(P.shadowRoot, active, [])
       if (root === null) break
@@ -312,7 +326,7 @@ const guardSource = String.raw`function createGuard(P, reportName, straysPass) {
     options.passive = false
     return options
   }
-  const state = { armed: null, stray: null, strayCount: 0, erased: 0, sentinel: 'retest-guard-' + idOf() + idOf(), sentinelHeard: false }
+  const state = { armed: null, stray: null, strayCount: 0, erased: 0, sentinel: 'retest-guard-' + idOf() + idOf(), sentinelHeard: false, downs: [] }
   // The first event another element took is the one a failure names, except that a press another element took names
   // the press, even after a move it took first: a cover the pointer brought up takes the move on its way, then the press.
   const intercept = (armed, type, target) => {
@@ -330,6 +344,8 @@ const guardSource = String.raw`function createGuard(P, reportName, straysPass) {
     if (armed.whole || inside(armed.element, target)) {
       if (type === 'keydown' || type === armed.keyEvent) armed.keyReached = true
       if (has(textEvents, type)) armed.textReached = true
+      // One input per character of text typed key by key (lane R3).
+      if (type === 'input') armed.inputs += 1
       // A page that moved the caret since the field was selected would otherwise keep part of what it held.
       if (armed.select && type === 'beforeinput' && apply(P.cancelable, event, []) === true) selectAll(armed.element)
     } else {
@@ -470,10 +486,25 @@ const guardSource = String.raw`function createGuard(P, reportName, straysPass) {
     if (armed === null || armed.report === null || targetOf(event) !== armed.element) return
     reportChoice(armed, apply(P.eventType, event, []), event)
   }
+  // The keys this document heard go down and not yet up, so the release of a key pressed in the document before it is
+  // told apart from a key that went astray.
+  const heardDown = (type, event) => {
+    if (type !== 'keydown' && type !== 'keyup') return false
+    const key = apply(P.keyName, event, [])
+    const heard = has(state.downs, key)
+    if (type === 'keydown' && !heard) state.downs[state.downs.length] = key
+    if (type === 'keyup' && heard) {
+      const left = []
+      for (let index = 0; index < state.downs.length; index += 1) if (state.downs[index] !== key) left[left.length] = state.downs[index]
+      state.downs = left
+    }
+    return heard
+  }
   const onEvent = (event) => {
     if (event.isTrusted !== true) return
     const type = apply(P.eventType, event, [])
     const target = targetOf(event)
+    const pressedHere = heardDown(type, event)
     const armed = state.armed
     if (armed !== null && armed.report !== null && (type === 'input' || type === 'change') && target === armed.element) reportChoice(armed, type, event)
     // A modifier a pointer action holds goes down and up as a key of its own, where the focus is, as a person's does.
@@ -482,6 +513,9 @@ const guardSource = String.raw`function createGuard(P, reportName, straysPass) {
       if (!isTyping(event, type) || straysPass === true) return
       stop(event)
       blurIfComposing(type, target)
+      // A release whose key went down in the document before this one, as a key that submits a form opens this one before
+      // its release (conformance F9.1 on WebKit), carries no text: the key reached what it was sent to there.
+      if (type === 'keyup' && !pressedHere) return
       state.strayCount += 1
       if (state.stray === null) state.stray = make([['event', type], ['by', describe(target)], ['origin', P.location.origin]])
       return
@@ -507,12 +541,38 @@ const guardSource = String.raw`function createGuard(P, reportName, straysPass) {
     if (armed.navigated === null) {
       armed.navigated = event
       armed.navigatedTo = url
+      armed.navigatedFrom = entryId()
     }
-    const holding = armed.stopped > 0 || (armed.origins !== null && !armed.textReached)
+    // Text typed key by key is in once the field heard every character, one input each (lane R3); any other text once
+    // its first text event arrived, which carries it whole.
+    const textIn = armed.texts > 1 ? armed.inputs >= armed.texts : armed.textReached
+    const holding = armed.stopped > 0 || (armed.origins !== null && !textIn)
     if (!holding) return
     const cancelable = apply(P.cancelable, event, [])
     apply(P.preventDefault, event, [])
     if (armed.leaving === null) armed.leaving = make([['origin', originOf(url)], ['held', cancelable && apply(P.defaultPrevented, event, []) === true]])
+  }
+  // The id of the history entry the page is on, or null where it cannot be read.
+  const entryId = () => {
+    if (P.currentEntry === undefined || P.entryId === undefined) return null
+    try {
+      const entry = apply(P.currentEntry, P.navigation, [])
+      return entry === null ? null : apply(P.entryId, entry, [])
+    } catch (error) {
+      return null
+    }
+  }
+  // Whether the navigation the armed guard heard sets off for another document (review 3, finding 12): not when a later
+  // listener prevented it, not a download, and not one the page's own code took over, which moves the page to a new
+  // entry of this document or is still running as the navigation's transition.
+  const leftForAnother = (armed) => {
+    const event = armed.navigated
+    if (event === null || apply(P.defaultPrevented, event, []) === true) return false
+    try {
+      if (P.downloadRequest !== undefined && apply(P.downloadRequest, event, []) !== null) return false
+      if (P.transition !== undefined && apply(P.transition, P.navigation, []) !== null) return false
+    } catch (error) {}
+    return armed.navigatedFrom === null || entryId() === armed.navigatedFrom
   }
   const onSentinel = () => {
     state.sentinelHeard = true
@@ -527,16 +587,27 @@ const guardSource = String.raw`function createGuard(P, reportName, straysPass) {
     return state.sentinelHeard
   }
   // document.open() erases every listener of the window and the document, in every world. It keeps this one.
+  // The document the observer below watches, which follows the window's document (lane G5).
+  let watched = null
   const keepListening = () => {
+    watchDocument()
     if (listening()) return
     state.erased += 1
     listen()
   }
-  listen()
-  if (P.navigation !== null) apply(P.addEventListener, P.navigation, ['navigate', onNavigate, listenerOptions()])
   const observerOptions = blank()
   observerOptions.childList = true
-  apply(P.observe, new P.MutationObserverConstructor(keepListening), [P.document, observerOptions])
+  const observer = new P.MutationObserverConstructor(keepListening)
+  const watchDocument = () => {
+    const current = currentDocument()
+    if (current === watched) return
+    watched = current
+    apply(P.observe, observer, [current, observerOptions])
+  }
+  listen()
+  if (P.navigation !== null) apply(P.addEventListener, P.navigation, ['navigate', onNavigate, listenerOptions()])
+  watchDocument()
+  apply(P.addEventListener, P.window, ['DOMContentLoaded', watchDocument, listenerOptions()])
 
   const selectAll = (element) => {
     try {
@@ -563,13 +634,13 @@ const guardSource = String.raw`function createGuard(P, reportName, straysPass) {
     state.strayCount = 0
     return make([['stray', stray], ['strayCount', count]])
   }
-  const facts = () => make([['href', P.location.href], ['title', cut(apply(P.title, P.document, []), 65536)]])
+  const facts = () => make([['href', P.location.href], ['title', cut(apply(P.title, currentDocument(), []), 65536)]])
   const arm = (request, target) => {
     keepListening()
     const action = field(request, 'action')
     const typingAction = action === 'fill' || action === 'type' || action === 'press'
     const whole = field(request, 'whole') === true
-    const element = whole ? P.document : target
+    const element = whole ? currentDocument() : target
     if (whole ? false : !isElement(element)) return make([['status', 'absent']])
     if (field(request, 'secret') === true && state.erased > 0) return make([['status', 'erased'], ['erased', state.erased]])
     if (field(request, 'secret') === true && P.navigation === null) return make([['status', 'unheld']])
@@ -617,6 +688,9 @@ const guardSource = String.raw`function createGuard(P, reportName, straysPass) {
       erasedAtArm: state.erased,
       navigated: null,
       navigatedTo: null,
+      navigatedFrom: null,
+      texts: typeof field(request, 'texts') === 'number' ? field(request, 'texts') : 1,
+      inputs: 0,
       report: typeof field(request, 'report') === 'string' ? field(request, 'report') : null,
       cancel: field(request, 'cancel') === true,
       held: P.isArray(field(request, 'held')) ? field(request, 'held') : null,
@@ -637,7 +711,7 @@ const guardSource = String.raw`function createGuard(P, reportName, straysPass) {
       }
       const active = deepActive()
       const framed = P.window.top !== P.window
-      if (active !== element || (framed && apply(P.hasFocus, P.document, []) !== true)) {
+      if (active !== element || (framed && apply(P.hasFocus, currentDocument(), []) !== true)) {
         settle()
         return make([['status', 'unfocused'], ['focus', describe(active)]])
       }
@@ -672,7 +746,7 @@ const guardSource = String.raw`function createGuard(P, reportName, straysPass) {
       ['intercepted', armed.intercepted],
       ['partial', armed.partial],
       ['leaving', armed.leaving === null ? null : field(armed.leaving, 'origin')],
-      ['navigated', armed.navigated === null || apply(P.defaultPrevented, armed.navigated, []) === true ? null : armed.navigatedTo],
+      ['navigated', leftForAnother(armed) ? armed.navigatedTo : null],
       ['erased', state.erased - armed.erasedAtArm],
       ['dragStarted', armed.dragEvent !== null && apply(P.defaultPrevented, armed.dragEvent, []) !== true],
       // A drag whose press went and which reached its target by no drop, release or drag event: a target that left the
@@ -693,9 +767,17 @@ const guardSource = String.raw`function createGuard(P, reportName, straysPass) {
       settle()
       return make([['status', 'leaving'], ['origin', field(armed.leaving, 'origin')]])
     }
+    // Between the characters of text typed key by key (lane R3): a document the page has set off to leave takes no more.
+    const between = field(request, 'between') === true
+    if (between && leftForAnother(armed)) {
+      settle()
+      return make([['status', 'leaving'], ['origin', originOf(armed.navigatedTo)]])
+    }
+    // Keys of the page's keyboard follow the focus, as a person's do, so only an element's typing checks it.
+    if (armed.whole) return make([['status', 'ready']])
     const active = deepActive()
     const framed = P.window.top !== P.window
-    if (active !== armed.element || (framed && apply(P.hasFocus, P.document, []) !== true)) {
+    if (active !== armed.element || (framed && apply(P.hasFocus, currentDocument(), []) !== true)) {
       settle()
       return make([['status', 'unfocused'], ['focus', describe(active)]])
     }
@@ -717,6 +799,10 @@ const guardSource = String.raw`function createGuard(P, reportName, straysPass) {
     else if (op === 'aim') result = aim(target)
     else if (op === 'verdict') result = verdict(request)
     else if (op === 'stray') result = make([['status', 'stray'], ['documentId', documentId], ['strays', strayAnswer()]])
+    else if (op === 'strays-pass' && shareable === true) {
+      straysPass = true
+      result = make([['status', 'passing']])
+    }
     else if (op === 'disarm') {
       // A disarm that names an arming ends that one only, so one sent in the background for a command that ended
       // cannot end the next command's arming (review of phase B, finding 12). The finder's own disarm names none.
@@ -731,17 +817,18 @@ const guardSource = String.raw`function createGuard(P, reportName, straysPass) {
 
 /**
  * The init script: makes the guard of each document and frame before its own scripts run, and answers the bridge's
- * request event, which it stops before any other listener can hear it. It puts nothing on the window. With `straysPass`,
- * a key or text that reaches a document nothing armed goes on, as in a browser shared with a raw test, whose own typing
- * Retest never arms (lane D9); armed input is guarded as ever.
+ * request event, which it stops before any other listener can hear it. It puts nothing on the window. With `shareable`,
+ * the browser may be shared with a raw test (lane D9): the guard then takes one more command, `strays-pass`, after which
+ * a key or text that reaches the document with nothing armed goes on, since it is the test's own typing, which Retest
+ * never arms. Until that command, and in every other browser, such typing is stopped; armed input is guarded as ever.
  */
-export function guardInitSource(names: BridgeNames, straysPass = false): string {
+export function guardInitSource(names: BridgeNames, shareable = false): string {
   return String.raw`(() => {
   'use strict'
   const capture = ${captureSource}
   const createGuard = ${guardSource}
   const P = capture()
-  const guard = createGuard(P, ${JSON.stringify(names.report)}, ${straysPass ? 'true' : 'false'})
+  const guard = createGuard(P, ${JSON.stringify(names.report)}, ${shareable ? 'true' : 'false'})
   const options = P.create(null)
   options.capture = true
   const onRequest = (event) => {
@@ -762,9 +849,35 @@ export function guardInitSource(names: BridgeNames, straysPass = false): string 
   // document's own children adds it again.
   const listen = () => P.apply(P.addEventListener, P.window, [${JSON.stringify(names.request)}, onRequest, options])
   listen()
+  // The observer watches the window's document, and moves to the document that replaces it in the same window, as a
+  // frame of the page's own origin on Firefox does (lane G5).
   const observerOptions = P.create(null)
   observerOptions.childList = true
-  P.apply(P.observe, new P.MutationObserverConstructor(listen), [P.document, observerOptions])
+  const observer = new P.MutationObserverConstructor(listen)
+  let watched = null
+  const watch = () => {
+    const current = P.windowDocument === undefined ? P.document : P.apply(P.windowDocument, P.window, [])
+    if (current === watched) return
+    watched = current
+    P.apply(P.observe, observer, [current, observerOptions])
+  }
+  watch()
+  P.apply(P.addEventListener, P.window, ['DOMContentLoaded', watch, options])
+})()`
+}
+
+/**
+ * The script that tells the guard of each document opened from now on that typing nothing armed goes on, added to the
+ * context of a browser launched for a raw test once it is shared with the test's process (lane D9). It runs after the
+ * guard's own init script, as Playwright runs a context's scripts in the order they were added, and sends the guard its
+ * command as the finder does, by the bridge's request event, so it puts nothing on the window either. A guard that was
+ * not made shareable answers it as a command it does not know, and stays as it was.
+ */
+export function guardStraysPassSource(names: BridgeNames): string {
+  return String.raw`(() => {
+  const init = Object.create(null)
+  init.detail = '{"op":"strays-pass"}'
+  window.dispatchEvent(new CustomEvent(${JSON.stringify(names.request)}, init))
 })()`
 }
 

@@ -24,7 +24,7 @@ describe('connectionEnded', () => {
     assert.deepEqual(connectionEnded(click, false, 'the browser closed the pipe'), {
       class: 'session_lost',
       message: "Retest lost the page before it could click getByTestId('save-task'): the browser closed the pipe.",
-      details: { reason: 'the browser closed the pipe' },
+      details: { reason: 'the browser closed the pipe', lost: true },
     })
   })
 

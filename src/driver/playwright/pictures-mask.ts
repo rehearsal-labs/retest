@@ -5,26 +5,35 @@ import type { Call } from './call.ts'
 import type { Locator } from './library.ts'
 import type { PageSession } from './session.ts'
 import { randomBytes, randomUUID } from 'node:crypto'
-import { describeLocator } from '../../protocol/locator.ts'
-import { rawAccessHas } from '../../protocol/raw-access.ts'
 import { parse, s } from '../../protocol/schema.ts'
 import { maskRgb } from '../../protocol/screenshot.ts'
 import { readPng, writePng } from '../../shared/png.ts'
+import { DeadlineReached } from './call.ts'
+import { orIn, ownPart, ownPartIn } from './joined-selector.ts'
 import { loadPlaywright } from './library.ts'
 import { locate } from './locators.ts'
+import { clippedTo, placedElement } from './pictures-frames.ts'
 
 // Lane D7, C-061: `toHaveScreenshot`'s `mask`. Retest paints the masks itself, in its own process, on the picture's
 // pixels once Playwright has handed them over, at the boxes of the masked elements as Playwright's utility world reads
 // them. With animations stopped for the picture, they are stopped first, as Playwright's own `animations: 'disabled'`
-// stops them (finite ones finished, endless ones cancelled and played again after), so the boxes are read on the page
-// the picture shows (review finding 4). Playwright's own `mask` option draws an overlay element into the page's document, which the page's own styles
-// and scripts can reach and change; here nothing the page does after the read changes what is painted, and the page's
-// scripts cannot change the read itself, since they cannot reach that world (probe A1). Each masked locator may match
-// any number of elements, each painted over, as Playwright masks them; an element of no size paints nothing. A mask
-// inside a frame is refused by name.
+// stops them (finite ones finished, endless ones cancelled and played again after), in every frame of the page and in
+// every open shadow root of each, so the boxes are read on the page the picture shows (review finding 4; review 3's
+// finding 7). Playwright 1.65.1's pass is `inPagePrepareForScreenshots` in `playwright-core/lib/coreBundle.js`, lines
+// 23057 to 23150: it collects the open roots by `shadowRoot` (23067 to 23078) and holds `transitionrun` and
+// `animationstart` listeners on each until its cleanup (23107 to 23140). An animation inside a closed shadow root is
+// reached by neither pass, so it keeps moving and its picture never settles, as with Playwright's own. Playwright's own `mask` option draws an overlay
+// element into the page's document, which the page's own styles and scripts can reach and change; here nothing the page
+// does after the read changes what is painted, and the page's scripts cannot change the read itself, since they cannot
+// reach that world (probe A1). Each masked locator may match any number of elements, each painted over, as Playwright
+// masks them; an element of no size paints nothing. A mask inside a frame is measured by Playwright's own reads in the
+// top page's coordinates, and cut to the frames it lies in (lane G5, C-037).
 
 // The finder's name, made once per process, so no page can name it.
 const engineName = `retest-mask-${randomBytes(8).toString('hex')}`
+
+/** The name of the masks' selector engine in this process. */
+export const maskEngineName: string = engineName
 
 // The finder's source: a read is begun, each masked locator's elements are marked into it, and the read answers every
 // marked element's box, from the viewport's top left corner, as the utility world's own `getBoundingClientRect` gives it.
@@ -32,27 +41,57 @@ const engineSource = String.raw`(() => {
   const rect = Element.prototype.getBoundingClientRect
   const reads = new Map()
   const stopped = new Map()
-  // As Playwright stops them for a picture: a finite animation is finished, an endless one cancelled, to play again after.
+  const shadowRootOf = Object.getOwnPropertyDescriptor(Element.prototype, 'shadowRoot').get
+  // The document and every open shadow root in it, as Playwright's own pass collects them: a closed root is out of reach.
+  const rootsOf = (root, roots = []) => {
+    roots.push(root)
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT)
+    do {
+      const node = walker.currentNode
+      const shadow = node instanceof Element ? shadowRootOf.call(node) : null
+      if (shadow) rootsOf(shadow, roots)
+    } while (walker.nextNode())
+    return roots
+  }
+  // As Playwright stops them for a picture: a finite animation is finished, an endless one cancelled, to play again
+  // after; in the document and in each open shadow root, whose animations the document's own list leaves out, and again
+  // for each animation or transition that starts in one of them until the thaw.
   const freeze = (id) => {
-    const cancelled = []
-    for (const animation of document.getAnimations()) {
-      if (!animation.effect || animation.playbackRate === 0) continue
-      const end = animation.effect.getComputedTiming().endTime
-      try {
-        if (Number.isFinite(end)) animation.finish()
-        else {
-          animation.cancel()
-          cancelled.push(animation)
-        }
-      } catch {}
+    const cancelled = new Set()
+    const stop = (root) => {
+      for (const animation of root.getAnimations()) {
+        if (!animation.effect || animation.playbackRate === 0 || cancelled.has(animation)) continue
+        const end = animation.effect.getComputedTiming().endTime
+        try {
+          if (Number.isFinite(end)) animation.finish()
+          else {
+            animation.cancel()
+            cancelled.add(animation)
+          }
+        } catch {}
+      }
     }
-    stopped.set(id, cancelled)
+    const listening = []
+    for (const root of rootsOf(document)) {
+      const again = () => stop(root)
+      stop(root)
+      root.addEventListener('transitionrun', again)
+      root.addEventListener('animationstart', again)
+      listening.push([root, again])
+    }
+    stopped.set(id, { cancelled, listening })
   }
   const thaw = (id) => {
-    for (const animation of stopped.get(id) ?? []) {
+    const held = stopped.get(id)
+    stopped.delete(id)
+    if (held === undefined) return
+    for (const [root, again] of held.listening) {
+      root.removeEventListener('transitionrun', again)
+      root.removeEventListener('animationstart', again)
+    }
+    for (const animation of held.cancelled) {
       try { animation.play() } catch {}
     }
-    stopped.delete(id)
   }
   const decode = (body) => JSON.parse(atob(body.replace(/-/g, '+').replace(/_/g, '/')))
   const forgetOld = () => {
@@ -115,30 +154,45 @@ export type MaskBoxes = { readonly ok: true; readonly boxes: readonly LayoutBox[
 export type MaskedPicture = { readonly ok: true; readonly png: Uint8Array; readonly boxes: readonly LayoutBox[] } | { readonly ok: false; readonly failure: Failure }
 
 /**
- * Takes a picture with `take` and reads the boxes of its masks on the page it shows. With `still`, the page's animations
- * are stopped first, as Playwright's `animations: 'disabled'` stops them, the boxes read, the picture taken, and the
- * endless ones played again, whatever the picture did; Playwright's own pass then finds nothing left to stop. Without
- * masks, the picture alone.
+ * Runs `work` with the page's animations stopped, when `still`: stopped first as Playwright's `animations: 'disabled'`
+ * stops them, finite ones finished and endless ones cancelled, then `work`, then the endless ones played again, whatever
+ * `work` did. What `work` measures and the picture it takes then show one page: an element's clip and its masks' boxes
+ * read before Playwright's own pass, which finds nothing left to stop (review finding 4).
  */
-export async function maskedPicture(session: PageSession, options: { readonly masks: readonly LocatorRecipe[] | undefined; readonly still: boolean }, call: Call, take: () => Promise<Uint8Array>): Promise<MaskedPicture> {
-  if (options.masks === undefined || options.masks.length === 0) return { ok: true, png: await take(), boxes: [] }
-  if (!options.still) {
-    const boxes = await maskBoxes(session, options.masks, call)
-    return boxes.ok ? { ok: true, png: await take(), boxes: boxes.boxes } : boxes
-  }
+export async function stilled<T>(session: PageSession, still: boolean, call: Call, work: () => Promise<T>): Promise<T> {
+  if (!still) return work()
   await call.within(registerMaskFinder())
   const id = randomUUID()
-  await call.within(session.page.locator(maskSelector({ id, op: 'freeze' })).textContent({ timeout: call.deadline.commandTimeoutMs }))
+  // Every frame of the page, as Playwright's own pass stops them: an element in a frame moves with its frame's (C-037).
+  const frames = session.page.frames()
+  await call.within(ownPartIn(session.page.mainFrame(), engineName, maskPart({ id, op: 'freeze' })).textContent({ timeout: call.deadline.commandTimeoutMs }))
+  for (const frame of frames.filter((each) => each !== session.page.mainFrame())) {
+    await call.within(ownPartIn(frame, engineName, maskPart({ id, op: 'freeze' })).textContent({ timeout: call.deadline.commandTimeoutMs })).catch((error: unknown) => {
+      // A frame that went or is opening another document has nothing to stop; the time running out is the call's.
+      if (error instanceof DeadlineReached) throw error
+    })
+  }
   try {
-    const boxes = await maskBoxes(session, options.masks, call)
-    return boxes.ok ? { ok: true, png: await take(), boxes: boxes.boxes } : boxes
+    return await work()
   } finally {
-    await session.page.locator(maskSelector({ id, op: 'thaw' })).textContent({ timeout: 1000 }).catch(() => undefined)
+    for (const frame of frames) await ownPartIn(frame, engineName, maskPart({ id, op: 'thaw' })).textContent({ timeout: 1000 }).catch(() => undefined)
   }
 }
 
-function maskSelector(request: Record<string, unknown>): string {
-  return `${engineName}=${Buffer.from(JSON.stringify(request)).toString('base64url')}`
+/** Reads the boxes of a picture's masks, then takes the picture with `take`; without masks, the picture alone. */
+export async function maskedPicture(session: PageSession, masks: readonly LocatorRecipe[] | undefined, call: Call, take: () => Promise<Uint8Array>): Promise<MaskedPicture> {
+  if (masks === undefined || masks.length === 0) return { ok: true, png: await take(), boxes: [] }
+  const boxes = await maskBoxes(session, masks, call)
+  return boxes.ok ? { ok: true, png: await take(), boxes: boxes.boxes } : boxes
+}
+
+/**
+ * One part of the masks' selector: `request` as JSON in base64url, which holds no character Playwright's splitter reads.
+ *
+ * @example maskPart({ id: '5f0c…', op: 'freeze' }) // 'retest-mask-3f9c…=eyJpZCI6…'
+ */
+export function maskPart(request: Record<string, unknown>): string {
+  return ownPart(engineName, Buffer.from(JSON.stringify(request)).toString('base64url'))
 }
 
 /**
@@ -147,11 +201,34 @@ function maskSelector(request: Record<string, unknown>): string {
  */
 export async function maskBoxes(session: PageSession, masks: readonly LocatorRecipe[] | undefined, call: Call): Promise<MaskBoxes> {
   if (masks === undefined || masks.length === 0) return { ok: true, boxes: [] }
-  const framed = masks.find((mask) => mask.frame !== undefined && mask.frame.length > 0)
-  if (framed !== undefined) {
-    const message = `toHaveScreenshot() cannot mask ${describeLocator(framed)}, which is inside a frame: Retest masks elements of the page itself. ${rawAccessHas('page.screenshot() with a mask inside a frame')}`
-    return { ok: false, failure: { class: 'unsupported', message, details: { capability: 'maskedPicture', inputSent: false } } }
+  const inFrames = masks.filter((mask) => mask.frame !== undefined && mask.frame.length > 0)
+  const ofPage = masks.filter((mask) => !inFrames.includes(mask))
+  const framed = await framedMaskBoxes(session, inFrames, call)
+  if (!framed.ok) return framed
+  const own = await pageMaskBoxes(session, ofPage, call)
+  return own.ok ? { ok: true, boxes: [...own.boxes, ...framed.boxes] } : own
+}
+
+// Lane G5, C-037: the boxes of masks inside frames, each element's as Playwright's own reads give it in the top page's
+// coordinates (pictures-frames.ts), cut to the frames it lies in, so a mask paints over nothing of the page around them.
+async function framedMaskBoxes(session: PageSession, masks: readonly LocatorRecipe[], call: Call): Promise<MaskBoxes> {
+  const boxes: LayoutBox[] = []
+  for (const mask of masks) {
+    const found = locate(session.page, mask)
+    if (!found.ok) return found
+    for (const element of await call.within(found.locator.all())) {
+      const placed = await placedElement(element, call)
+      if (placed === 'gone' || placed === 'hidden') continue
+      const part = clippedTo(placed.box, placed.frames)
+      if (part !== undefined) boxes.push(part)
+    }
   }
+  return { ok: true, boxes }
+}
+
+// The boxes of masks of the page itself, every element each finds, in one query of Playwright's utility world.
+async function pageMaskBoxes(session: PageSession, masks: readonly LocatorRecipe[], call: Call): Promise<MaskBoxes> {
+  if (masks.length === 0) return { ok: true, boxes: [] }
   const located: Locator[] = []
   for (const mask of masks) {
     const found = locate(session.page, mask)
@@ -160,10 +237,10 @@ export async function maskBoxes(session: PageSession, masks: readonly LocatorRec
   }
   await call.within(registerMaskFinder())
   const id = randomUUID()
-  const selector = (request: Record<string, unknown>): string => maskSelector({ id, ...request })
-  let read = session.page.locator(selector({ op: 'begin' }))
-  for (const locator of located) read = read.or(locator.locator(selector({ op: 'mark' })))
-  const text = await call.within(read.locator(selector({ op: 'boxes' })).textContent({ timeout: call.deadline.commandTimeoutMs }))
+  const part = (request: Record<string, unknown>): string => maskPart({ id, ...request })
+  let read = ownPartIn(session.page, engineName, part({ op: 'begin' }))
+  for (const locator of located) read = orIn(read, ownPartIn(locator, engineName, part({ op: 'mark' })))
+  const text = await call.within(ownPartIn(read, engineName, part({ op: 'boxes' })).textContent({ timeout: call.deadline.commandTimeoutMs }))
   const boxes = parse(boxesSchema, text === null ? null : JSON.parse(text))
   if (!boxes.ok) throw new Error(`Retest's read of a picture's masks answered what Retest cannot read: ${boxes.issues.map((issue) => `${issue.path} ${issue.message}`).join('; ')}`)
   return { ok: true, boxes: boxes.value }

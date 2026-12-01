@@ -1,10 +1,12 @@
-import type { BrowserCommand, DispatchedCommand, FilesCapability, PageNavigation, RequestResult, SessionIdentity, WebSession } from '../../browser/contract.ts'
+import type { BrowserCommand, DispatchedCommand, FilesCapability, KeyedLook, PageNavigation, RequestResult, SessionIdentity, WebSession } from '../../browser/contract.ts'
 import type { DriverDeclaration } from '../capabilities.ts'
 import type { DialogReply, UnwaitedDialog } from '../../browser/dialogs.ts'
 import type { OpenedPopup, PopupArming, PopupWait, PopupWaitOptions } from '../../browser/popups.ts'
 import type { DiagnosticCollection, DiagnosticSink } from '../../diagnostics/observations.ts'
 import type { DiagnosticScope } from '../../protocol/diagnostics.ts'
+import type { CommandResult } from '../../protocol/commands.ts'
 import type { Failure } from '../../protocol/failures.ts'
+import type { LocatorRecipe } from '../../protocol/locator.ts'
 import type { AppWindows, MainProcessWindows } from './electron-windows.ts'
 import type { Page } from './library.ts'
 import type { ContextEvents } from './page-events.ts'
@@ -13,6 +15,7 @@ import { errorMessage } from '../../protocol/failures.ts'
 import { titleReadLimit } from '../../protocol/page-facts.ts'
 import { playwrightElectronCapabilities } from './capabilities.ts'
 import { PlaywrightPage } from './page.ts'
+import { pageTitle } from './page-title.ts'
 
 // Lane B8: a window of an Electron app as a page of the Playwright driver. It is the driver's own page, so every look,
 // action, dialog, file picker, download and record a page lane builds works in it as it does in a browser's page, and
@@ -91,10 +94,21 @@ export class ElectronWindowPage extends PlaywrightPage {
   override async dispatch(command: BrowserCommand, timeoutMs: number, signal?: AbortSignal, commandToken?: number): Promise<DispatchedCommand> {
     if (!command.kind.startsWith('observe')) await this.#app.main.beforeAction()
     const answer = await super.dispatch(command, timeoutMs, signal, commandToken)
-    if (answer.result.ok || this.#first === undefined || !this.#app.connected() || !this.#app.windows.firstClosed) return answer
-    const { failure } = answer.result
-    if (failure.class !== 'session_lost' && failure.class !== 'outcome_unknown') return answer
-    return { ...answer, result: { ok: false, failure: { ...failure, message: `${failure.message} ${firstClosedNote}` } } }
+    return { ...answer, result: this.#firstClosed(answer.result) }
+  }
+
+  /** The runner's keyed look before an action (lane C4), which says the app closed its first window as a command does. */
+  override async lookToAct(recipe: LocatorRecipe, timeoutMs: number, signal?: AbortSignal): Promise<KeyedLook> {
+    const looked = await super.lookToAct(recipe, timeoutMs, signal)
+    return { ...looked, result: this.#firstClosed(looked.result) }
+  }
+
+  // Once the app closed its first window, a command or a look the first window lost says so.
+  #firstClosed(result: CommandResult): CommandResult {
+    if (result.ok || this.#first === undefined || !this.#app.connected() || !this.#app.windows.firstClosed) return result
+    const { failure } = result
+    if (failure.class !== 'session_lost' && failure.class !== 'outcome_unknown') return result
+    return { ok: false, failure: { ...failure, message: `${failure.message} ${firstClosedNote}` } }
   }
 
   // An answer is input to the app, which its main process may answer with a window.
@@ -186,7 +200,7 @@ export class ElectronWindowPage extends PlaywrightPage {
    * when it is empty or does not come within `timeoutMs`.
    */
   async titleNow(timeoutMs: number): Promise<string | undefined> {
-    const reading = this.#page.title()
+    const reading = pageTitle(this.#page)
     reading.catch(() => undefined)
     let timer: NodeJS.Timeout | undefined
     const late = new Promise<undefined>((settle) => {

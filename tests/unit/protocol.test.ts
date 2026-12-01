@@ -840,7 +840,7 @@ describe('events', () => {
     assert.deepEqual(issues(retestEventSchema, { ...sample('action.completed'), command: 'drag' }), [
       {
         path: '$.command',
-        message: 'expected one of "goto", "reload", "goBack", "goForward", "fill", "click", "tap", "hover", "press", "select", "check", "uncheck", "scroll", "swipe", "nativeKeyboard", "nativeAlert", "close", "setInputFiles", "setChooserFiles", "dragTo", "setViewportSize", received "drag"',
+        message: 'expected one of "goto", "reload", "goBack", "goForward", "fill", "click", "tap", "hover", "press", "select", "check", "uncheck", "scroll", "swipe", "nativeKeyboard", "nativeAlert", "close", "setInputFiles", "setChooserFiles", "dragTo", "setViewportSize", "clear", "focus", "blur", "scrollIntoView", received "drag"',
       },
     ])
     assert.deepEqual(issues(retestEventSchema, { ...sample('action.completed'), input: 'keyboard', via: 'control', touch: false }), [
@@ -1064,7 +1064,7 @@ describe('commands', () => {
       {
         path: '$.kind',
         message:
-          'expected one of "goto", "reload", "goBack", "goForward", "fill", "click", "tap", "hover", "press", "select", "check", "uncheck", "scroll", "setInputFiles", "setChooserFiles", "dragTo", "swipe", "nativeKeyboard", "nativeAlert", "close", "setViewportSize", "observe", "observePage", "observeLayout", "observeScreenshot", received "drag"',
+          'expected one of "goto", "reload", "goBack", "goForward", "fill", "click", "tap", "hover", "press", "select", "check", "uncheck", "scroll", "setInputFiles", "setChooserFiles", "dragTo", "swipe", "nativeKeyboard", "nativeAlert", "close", "setViewportSize", "clear", "focus", "blur", "scrollIntoView", "observe", "observePage", "observeLayout", "observeScreenshot", "observeLoadState", received "drag"',
       },
     ])
     assert.deepEqual(issues(pageCommandSchema, { kind: 'reload', url: '/' }), [{ path: '$.url', message: 'unknown key' }])
@@ -1142,6 +1142,9 @@ describe('commands', () => {
     assert.equal(describeCommand({ kind: 'setViewportSize', width: 390, height: 844 }), 'page.setViewportSize({ width: 390, height: 844 })')
     assert.equal(describeCommand({ kind: 'press', key: "'" }), "page.keyboard.press('\\'')")
     assert.equal(describeCommand({ kind: 'press', key: 'x'.repeat(500) }), `page.keyboard.press('${'x'.repeat(200)}…')`)
+    // Review 3, finding 9: typed text is named by its length, as its record names it.
+    assert.equal(describeCommand({ kind: 'press', key: 'Sup3r-s3cret!!', typed: 'keys', delay: 200 }), 'page.keyboard.type(text of 14 characters, { delay: 200 })')
+    assert.equal(describeCommand({ kind: 'press', key: 'é', typed: 'text' }), 'page.keyboard.insertText(text of 1 character)')
     assert.equal(
       describeCommand({ kind: 'fill', locator: { by: 'label', text: 'Password' }, value: { secret: 'password' } }),
       `getByLabel('Password').fill(secret("password"))`,

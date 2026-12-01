@@ -13,7 +13,8 @@ export type Attempt = {
 
 /**
  * The failure for a command whose page went away: nothing happened if its input was never sent, and nobody
- * can tell otherwise.
+ * can tell otherwise. `details.lost` marks the page's own word that it is gone, which the run waits on its browser's
+ * word for.
  *
  * @example connectionEnded("click getByTestId('save-task')", true, 'the browser closed the pipe')
  */
@@ -22,13 +23,13 @@ export function connectionEnded(command: string, inputSent: boolean, reason: str
     return {
       class: 'outcome_unknown',
       message: `Retest lost the page after it began to ${command}, so it cannot tell whether that took effect: ${reason}.`,
-      details: { reason },
+      details: { reason, lost: true },
     }
   }
   return {
     class: 'session_lost',
     message: `Retest lost the page before it could ${command}: ${reason}.`,
-    details: { reason },
+    details: { reason, lost: true },
   }
 }
 

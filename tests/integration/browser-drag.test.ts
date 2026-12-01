@@ -12,7 +12,6 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { DRAG_PAGE } from '../../fixtures/task-app/drag-page.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { sendAction } from '../../src/runner/before-action.ts'
-import { ruleMessage } from '../../src/protocol/rules.ts'
 import { assertOk, byTestId, byText, click, failureOf, goto, launch, observe, observeUntil, openApp, openPage, scratchFolder, sharedBrowser } from './browser-harness.ts'
 import { drivenByPlaywright, engineAbsence, launchTestElectron } from './engines.ts'
 
@@ -85,8 +84,8 @@ test('a target under an overlay fails not_actionable, naming the overlay and the
   const failure = failureOf(await drag(page, byTestId('data-source'), byTestId('locked-slot'), { timeoutMs: 600 }))
   assert.deepEqual(failure, {
     class: 'not_actionable',
-    message: ruleMessage('R7', 'refused', { happened: `Could not drag getByTestId('data-source') to getByTestId('locked-slot') within 600 ms: another element, <div class="overlay" data-testid="overlay">, covers the centre of getByTestId('locked-slot').`, todo: 'Close what covers it first, or check that it belongs there.' }),
-    details: { element: 'target', check: 'hit-target', covering: '<div class="overlay" data-testid="overlay">', waitedMs: 600, rule: 'R7' },
+    message: `Could not drag getByTestId('data-source') to getByTestId('locked-slot') within 600 ms: another element, <div class="overlay" data-testid="overlay">, covers the centre of getByTestId('locked-slot').`,
+    details: { element: 'target', check: 'hit-target', covering: '<div class="overlay" data-testid="overlay">', waitedMs: 600 },
   })
   assert.equal(await textOf(page, 'presses'), '0')
   assert.equal(await textOf(page, 'locked-status'), 'Untouched')
@@ -150,7 +149,8 @@ test('a target that leaves the page during a drag by the handle: Retest releases
   assert.equal(await textOf(page, 'order'), 'vanish dropped nowhere')
 })
 
-test('Firefox and WebKit refuse dragTo by name, and send nothing', async (t) => {
+// C-027: the title says both drivers' outcomes.
+test('dragTo on Firefox and WebKit: Retest\'s own drivers refuse it by name and send nothing, the Playwright driver drags (C-027)', async (t) => {
   for (const [engine, label] of [['firefox', 'Firefox'], ['webkit', 'WebKit']] as const) {
     await t.test(label, async (t) => {
       const absent = engineAbsence(engine)
@@ -195,14 +195,15 @@ test('a cover the mouse brings up over the source takes the press: Retest stops 
     // the handle until the time runs out: nothing reached the page.
     assert.deepEqual(failure, {
       class: 'not_actionable',
-      message: ruleMessage('R7', 'refused', { happened: `Could not drag getByTestId('shy-handle') to getByTestId('slot-2') within ${defaultTimeouts.action} ms: another element, ${cover}, covers the centre of getByTestId('shy-handle').`, todo: 'Close what covers it first, or check that it belongs there.' }),
-      details: { element: 'source', check: 'hit-target', covering: cover, waitedMs: defaultTimeouts.action, rule: 'R7' },
+      message: `Could not drag getByTestId('shy-handle') to getByTestId('slot-2') within ${defaultTimeouts.action} ms: another element, ${cover}, covers the centre of getByTestId('shy-handle').`,
+      details: { element: 'source', check: 'hit-target', covering: cover, waitedMs: defaultTimeouts.action },
     })
   } else {
     assert.deepEqual(failure, {
       class: 'not_actionable',
-      message: `Could not drag getByTestId('shy-handle') to getByTestId('slot-2'): another element, ${cover}, was on top of getByTestId('shy-handle') when Retest pressed. Retest stopped the press and its release before the page received them.`,
-      details: { check: 'hit-target', interceptedBy: cover, event: 'pointerdown' },
+      // The guard stopped the press another element took, so R7 names it (D151, review 3 finding 7).
+      message: `Refused: R7 real-input\nCould not drag getByTestId('shy-handle') to getByTestId('slot-2'): another element, ${cover}, was on top of getByTestId('shy-handle') when Retest pressed. Retest stopped the press and its release before the page received them.\nClose what covers it first, or check that it belongs there.`,
+      details: { check: 'hit-target', interceptedBy: cover, event: 'pointerdown', rule: 'R7' },
     })
   }
   assert.equal(await textOf(page, 'cover-status'), 'Untouched', 'the cover heard no press, release or click')
@@ -285,7 +286,8 @@ test('a cover the page shows over the target once the drag begins gets no drop: 
   assert.equal(await textOf(page, 'after-status'), 'clicked')
 })
 
-test('a page that stops every dragstart from going further still has its HTML drag carried to the drop, and takes input after', async (t) => {
+// C-027 and D111: the title says both drivers' outcomes.
+test('a page that stops every dragstart from going further: Retest\'s own drivers carry its HTML drag to the drop and the page takes input after; the Playwright driver fails the drag by name and drops nothing (C-027, D111)', async (t) => {
   const { page } = await dragPage(t)
   assertOk(await goto(page, '/drag/stopped'))
   const result = await drag(page, byTestId('stopped-card'), byTestId('stopped-zone'))

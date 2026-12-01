@@ -27,6 +27,7 @@ import { unwaitedDialogMessage, withDialogWords } from '../protocol/dialogs.ts'
 import { errorMessage, failure, failureSchema } from '../protocol/failures.ts'
 import { parseKey } from '../protocol/keys.ts'
 import { describeLocator, locatorProblem, locatorTexts } from '../protocol/locator.ts'
+import { withValueWithheld } from '../protocol/observation-record.ts'
 import { selectCommandProblem } from '../protocol/option-choices.ts'
 import { isPlainObject, parse } from '../protocol/schema.ts'
 import { scrollProblem } from '../protocol/scroll-delta.ts'
@@ -348,7 +349,8 @@ export class AgentSession {
       if (!read.ok) return { ...read, ...this.#dialogsNamed() }
       // The look keeps a copy of the locator, so a caller that changes its own object later cannot move a reference.
       const look = this.#looks.serve(structuredClone(locator), read.observation, startedOn, read.keys)
-      const observation = this.#host.redactor.redactObservation(look.observation)
+      // R1 (D143): the door never holds a password field's value, nor a secret field's (withValueWithheld).
+      const observation = withValueWithheld(this.#host.redactor.redactObservation(look.observation))
       const elements = observation.items.map((item, element) => ({ ref: { sessionId: this.sessionId, observationId: look.observationId, element }, text: item.text, visible: item.visible }))
       const page = read.page === undefined ? {} : { page: this.#redactedPage(read.page) }
       return { ok: true, look: { sessionId: this.sessionId, observationId: look.observationId, locator: structuredClone(look.locator), observation, elements, ...page }, ...this.#dialogsNamed() }
@@ -680,6 +682,10 @@ export class AgentSession {
     if (command.kind === 'observeScreenshot') return { ok: false, failure: failure('unsupported', `An agent session does not send ${describeCommand(command)}.`) }
     // An agent session's page keeps the screen it opened with.
     if (command.kind === 'setViewportSize') return { ok: false, failure: failure('unsupported', `An agent session does not send ${describeCommand(command)}.`) }
+    // Lane D6: the commands a test's page gained in step 2 are a test's; the door's session has its own actions.
+    if (command.kind === 'clear' || command.kind === 'focus' || command.kind === 'blur' || command.kind === 'scrollIntoView' || command.kind === 'observeLoadState') {
+      return { ok: false, failure: failure('unsupported', `An agent session does not send ${describeCommand(command)}.`) }
+    }
     // An agent session holds no inbox, so it has no message whose code or link a command could name.
     if (command.kind === 'goto') return typeof command.url === 'string' ? { ok: true, command: { kind: 'goto', url: command.url } } : { ok: false, failure: failure('unsupported', 'An agent session holds no inbox, so Retest opened no link from one.') }
     if (command.kind !== 'fill') return { ok: true, command }

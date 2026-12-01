@@ -1,12 +1,14 @@
+import type { TestContext } from 'node:test'
+import type { TestResult } from '../../src/protocol/result.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { FINDING_FRAME, FINDING_PAGE } from '../../fixtures/task-app/finding-page.ts'
+import { FINDING_FRAME, FINDING_PAGE, TEST_ID_PAGE } from '../../fixtures/task-app/finding-page.ts'
 import { servePages } from './browser-harness.ts'
 import { configSource, eventsOf, resultOf, runProject, writeProject } from './cli-harness.ts'
 import { engineExpectations } from './engine-expectations.ts'
 import { drivenByPlaywright, engineUnderTest } from './engines.ts'
 
-// The finders of phase D (lane D1: SURFACE C-002, C-006, C-007, C-008 and C-036), through test files run by the command
+// The finders of phase D (lane D1: SURFACE C-002, C-004, C-005, C-006, C-007, C-008 and C-036), through test files run by the command
 // line on the engine under test, against `fixtures/task-app/finding-page.ts`. Each test proves its finder through looks
 // and checks. Text matches whole and case-sensitive unless the test says otherwise (R9), so each check sits beside a near
 // miss a looser match would count. On the Playwright driver every test passes. On Retest's own drivers each new member
@@ -22,7 +24,7 @@ const framesLooked = playwright || engineUnderTest().name === 'chromium'
  * One test of the file: its name, its body, and the member that fails it first on Retest's own drivers; or, for a test
  * every driver refuses at the call, the words its refusal says.
  */
-type Case = { readonly name: string; readonly body: string; readonly member?: string; readonly refused?: RegExp }
+type Case = { readonly name: string; readonly body: string; readonly member?: string; readonly refused?: RegExp; readonly fails?: true }
 
 const cases: readonly Case[] = [
   {
@@ -186,6 +188,74 @@ const cases: readonly Case[] = [
     body: `  await expect(page.locator('/*"*/li:has-text("Saved")/*"*/')).toHaveCount(1)`,
   },
   {
+    name: "a pattern with the u or v flag and a quote keeps the steps after it, which find what they say (third review, finding 2)",
+    member: 'filter()',
+    body: `  const items = page.getByRole('list', { name: 'Quotes' }).getByRole('listitem')
+  const found = items.filter({ hasText: /Ada's task/u })
+  await expect(found.filter({ hasText: "Ada's task Done" })).toHaveCount(1)
+  await expect(found.filter({ hasText: /Done/ })).toHaveCount(1)
+  // R9: 'Done' is not the item's whole text, so no item keeps it, whatever the pattern before it holds.
+  await expect(found.filter({ hasText: 'Done' })).toHaveCount(0)`,
+  },
+  {
+    name: "a negative check after a pattern with the u or v flag and a quote fails where the item is there (third review, finding 2)",
+    member: 'filter()',
+    fails: true,
+    body: `  const found = page.getByRole('list', { name: 'Quotes' }).getByRole('listitem').filter({ hasText: /Ada's task/u })
+  await expect(found.filter({ hasText: "Ada's task Done" })).toHaveCount(0)`,
+  },
+  {
+    name: "a pattern with the u or v flag and a double quote keeps the steps after it, which find what they say (third review, finding 2)",
+    member: 'filter()',
+    body: `  const items = page.getByRole('list', { name: 'Quotes' }).getByRole('listitem')
+  const found = items.filter({ hasText: /Say "hi"/u })
+  await expect(found.filter({ hasText: 'Say "hi" Done' })).toHaveCount(1)
+  await expect(found.filter({ hasText: /Done/ })).toHaveCount(1)
+  // R9: 'Done' is not the item's whole text, so no item keeps it, whatever the pattern before it holds.
+  await expect(found.filter({ hasText: 'Done' })).toHaveCount(0)`,
+  },
+  {
+    name: "a negative check after a pattern with the u or v flag and a double quote fails where the item is there (third review, finding 2)",
+    member: 'filter()',
+    fails: true,
+    body: `  const found = page.getByRole('list', { name: 'Quotes' }).getByRole('listitem').filter({ hasText: /Say "hi"/u })
+  await expect(found.filter({ hasText: 'Say "hi" Done' })).toHaveCount(0)`,
+  },
+  {
+    name: "a pattern with the u or v flag and a backtick keeps the steps after it, which find what they say (third review, finding 2)",
+    member: 'filter()',
+    body: `  const items = page.getByRole('list', { name: 'Quotes' }).getByRole('listitem')
+  const found = items.filter({ hasText: /Run \`make\`/v })
+  await expect(found.filter({ hasText: 'Run \`make\` Done' })).toHaveCount(1)
+  await expect(found.filter({ hasText: /Done/ })).toHaveCount(1)
+  // R9: 'Done' is not the item's whole text, so no item keeps it, whatever the pattern before it holds.
+  await expect(found.filter({ hasText: 'Done' })).toHaveCount(0)`,
+  },
+  {
+    name: "a negative check after a pattern with the u or v flag and a backtick fails where the item is there (third review, finding 2)",
+    member: 'filter()',
+    fails: true,
+    body: `  const found = page.getByRole('list', { name: 'Quotes' }).getByRole('listitem').filter({ hasText: /Run \`make\`/v })
+  await expect(found.filter({ hasText: 'Run \`make\` Done' })).toHaveCount(0)`,
+  },
+  {
+    name: "a pattern with the u or v flag and a >> keeps the steps after it, which find what they say (third review, finding 2)",
+    member: 'filter()',
+    body: `  const items = page.getByRole('list', { name: 'Quotes' }).getByRole('listitem')
+  const found = items.filter({ hasText: /a >> b/v })
+  await expect(found.filter({ hasText: 'Pipe a >> b Done' })).toHaveCount(1)
+  await expect(found.filter({ hasText: /Done/ })).toHaveCount(1)
+  // R9: 'Done' is not the item's whole text, so no item keeps it, whatever the pattern before it holds.
+  await expect(found.filter({ hasText: 'Done' })).toHaveCount(0)`,
+  },
+  {
+    name: "a negative check after a pattern with the u or v flag and a >> fails where the item is there (third review, finding 2)",
+    member: 'filter()',
+    fails: true,
+    body: `  const found = page.getByRole('list', { name: 'Quotes' }).getByRole('listitem').filter({ hasText: /a >> b/v })
+  await expect(found.filter({ hasText: 'Pipe a >> b Done' })).toHaveCount(0)`,
+  },
+  {
     name: "locator() refuses an engine of Playwright's that runs in the page's own world (finding 1, R6)",
     refused: /^locator\(\) takes a CSS or XPath selector, received "_react=Checkout"\. _react= is one of Playwright's selector engines, which Retest does not take/,
     body: `  await expect(page.locator('_react=Checkout')).toHaveCount(0)`,
@@ -211,18 +281,21 @@ const cases: readonly Case[] = [
 
 const included = cases.filter((each) => each.member !== undefined || each.refused !== undefined || framesLooked)
 
-const findingTests = `import { expect, test } from '@rehearsal-labs/retest'
+// A test file that opens `path` before each test and holds one test per case.
+function testFile(path: string, chosen: readonly Case[]): string {
+  return `import { expect, test } from '@rehearsal-labs/retest'
 
 test.beforeEach(async ({ page }) => {
-  await page.goto('/finding')
+  await page.goto(${JSON.stringify(path)})
 })
-${included.map((each) => `\ntest(${JSON.stringify(each.name)}, async ({ page }) => {\n${each.body}\n})\n`).join('')}`
+${chosen.map((each) => `\ntest(${JSON.stringify(each.name)}, async ({ page }) => {\n${each.body}\n})\n`).join('')}`
+}
 
 test("phase D's finders find on the Playwright driver, and fail by name on Retest's own drivers", async (t) => {
   const pages = await servePages(t, { '/finding': FINDING_PAGE, '/finding-frame': FINDING_FRAME })
   const root = await writeProject(t, {
     'retest.config.ts': configSource(`{ apps: { web: ${engineUnderTest().target(`baseUrl: ${JSON.stringify(pages.url)}`)} } }`),
-    'tests/finding.retest.ts': findingTests,
+    'tests/finding.retest.ts': testFile('/finding', included),
   })
   const run = await runProject(t, root)
   const results = resultOf(run).files.flatMap((file) => file.tests)
@@ -230,19 +303,7 @@ test("phase D's finders find on the Playwright driver, and fail by name on Retes
     results.map((each) => each.name),
     included.map((each) => each.name),
   )
-  for (const each of included) {
-    const result = results.find((found) => found.name === each.name)
-    assert.ok(result !== undefined, each.name)
-    await t.test(each.name, (sub) => {
-      const observed: Record<string, string> = result.failure === undefined ? { status: result.status } : { status: result.status, failure: result.failure.class }
-      const refused = !playwright && each.member !== undefined
-      const expected: Record<string, string> = each.refused !== undefined ? { status: 'failed', failure: 'usage' } : refused ? { status: 'error', failure: 'unsupported' } : { status: 'passed' }
-      engineCase.assertOutcome(sub, observed, expected)
-      if (each.refused !== undefined) assert.match(result.failure?.message ?? '', each.refused)
-      else if (refused) assert.match(result.failure?.message ?? '', new RegExp(`^Not supported: locatorForms\\nRetest's own \\S+ driver cannot find with ${escaped(each.member ?? '')}\\.\\nRun this test on the Playwright driver: set RETEST_DRIVER=playwright\\.$`))
-      else assert.equal(result.failure, undefined, result.failure?.message)
-    })
-  }
+  await checkCases(t, results, included)
   // A test refused at the call failed its checks, which decides the exit code before any error does.
   assert.equal(run.exit.code, 1, run.stderr)
   if (!playwright) return
@@ -274,6 +335,76 @@ test("phase D's finders find on the Playwright driver, and fail by name on Retes
     ],
   )
 })
+
+test("getByTestId reads the config's attribute and takes a RegExp, and getByText a submit button's value", async (t) => {
+  // Retest's own drivers find no submit button by its value (C-005), so that case runs on the Playwright driver.
+  const chosen = testIdCases.filter((each) => each.member !== undefined || playwright)
+  const pages = await servePages(t, { '/test-ids': TEST_ID_PAGE })
+  const root = await writeProject(t, {
+    'retest.config.ts': configSource(`{ testIdAttribute: 'data-test', apps: { web: ${engineUnderTest().target(`baseUrl: ${JSON.stringify(pages.url)}`)} } }`),
+    'tests/test-ids.retest.ts': testFile('/test-ids', chosen),
+  })
+  const run = await runProject(t, root)
+  const results = resultOf(run).files.flatMap((file) => file.tests)
+  assert.deepEqual(
+    results.map((each) => each.name),
+    chosen.map((each) => each.name),
+  )
+  await checkCases(t, results, chosen)
+  assert.equal(run.exit.code, playwright ? 0 : 2, run.stderr)
+  if (!playwright) return
+  // The step's record keeps the locator as the test wrote it; the config names the attribute the runner read it from.
+  const clicks = eventsOf(run.events, 'action.completed').filter((event) => event.command === 'click')
+  assert.deepEqual(clicks.map((event) => event.locator), [{ by: 'testId', value: 'save' }])
+})
+
+// Each case's result: passed on the Playwright driver, or failed where the case says it must, refused by name where the
+// case says, and on Retest's own drivers refused with the one error naming the member the case needs.
+async function checkCases(t: TestContext, results: readonly TestResult[], chosen: readonly Case[]): Promise<void> {
+  for (const each of chosen) {
+    const result = results.find((found) => found.name === each.name)
+    assert.ok(result !== undefined, each.name)
+    await t.test(each.name, (sub) => {
+      const observed: Record<string, string> = result.failure === undefined ? { status: result.status } : { status: result.status, failure: result.failure.class }
+      const refused = !playwright && each.member !== undefined
+      const expected: Record<string, string> = each.refused !== undefined ? { status: 'failed', failure: 'usage' } : refused ? { status: 'error', failure: 'unsupported' } : each.fails === true ? { status: 'failed', failure: 'check_failed' } : { status: 'passed' }
+      if (result.failure !== undefined) sub.diagnostic(`the test's failure: ${result.failure.message}`)
+      engineCase.assertOutcome(sub, observed, expected)
+      if (each.refused !== undefined) assert.match(result.failure?.message ?? '', each.refused)
+      else if (refused) assert.match(result.failure?.message ?? '', new RegExp(`^Not supported: locatorForms\\nRetest's own \\S+ driver cannot find with ${escaped(each.member ?? '')}\\.\\nRun this test on the Playwright driver: set RETEST_DRIVER=playwright\\.$`))
+      // A check that must fail fails because it found the one item it says is not there.
+      else if (each.fails === true) assert.match(result.failure?.message ?? '', /\) matched 1 element, expected 0\. Looked \d+ times? in \d+ ms\.$/)
+      else assert.equal(result.failure, undefined, result.failure?.message)
+    })
+  }
+}
+
+// C-004 and C-005, on their own page and in a project whose config reads test ids from data-test.
+const testIdCases: readonly Case[] = [
+  {
+    name: "getByTestId reads the attribute the config names, whole and case-sensitive, as Playwright's does (C-004)",
+    member: 'testIdAttribute',
+    body: `  await expect(page.getByTestId('save')).toHaveText('Save')
+  await expect(page.getByTestId('Save')).toHaveText('Save in capitals')
+  await expect(page.getByTestId('task')).toHaveCount(0)
+  await expect(page.getByTestId('say "hi"')).toHaveText('Hello')
+  await page.getByTestId('save').click()
+  await expect(page.getByRole('status')).toHaveText('Saved')`,
+  },
+  {
+    name: 'getByTestId takes a RegExp, searched for with its own flags (C-004, R9)',
+    member: 'testIdAttribute',
+    body: `  await expect(page.getByTestId(/^task-/)).toHaveCount(2)
+  await expect(page.getByTestId(/^task-/i)).toHaveCount(3)
+  await expect(page.getByTestId(/task/)).toHaveCount(3)
+  await expect(page.getByTestId(/^save$/)).toHaveText('Save')`,
+  },
+  {
+    name: "getByText finds a submit button by its value, as Playwright's does (C-005)",
+    body: `  await expect(page.getByText('Send form')).toHaveCount(1)
+  await expect(page.getByText('Send')).toHaveCount(0)`,
+  },
+]
 
 // R9's refusal of a pseudo-class of Playwright's that reads text, however the test spelled it: the name is the one
 // Playwright decodes.

@@ -6,8 +6,9 @@ import type { Call } from './call.ts'
 import type { Locator } from './library.ts'
 import type { PageSession } from './session.ts'
 import { describeLocator, stringLiteral } from '../../protocol/locator.ts'
+import { scriptedFields } from '../../protocol/real-input.ts'
 import { shorten } from '../../protocol/text.ts'
-import { awaitReady, deliverUnguarded, thrownFailure } from './actions.ts'
+import { afterInputAnswered, awaitReady, deliverUnguarded, thrownFailure } from './actions.ts'
 
 // Lane D3 (C-014): R7's named exception. A date, time, month, week, datetime-local, range or colour field has no
 // keyboard route that works alike in every browser, so Playwright's fill sets its value by script and sends the page
@@ -16,8 +17,8 @@ import { awaitReady, deliverUnguarded, thrownFailure } from './actions.ts'
 // Retest reads the field back: a field that holds another value than the one given fails, naming both. The step says
 // the field was set by script (`input: 'script'`), and every report shows it.
 
-/** The input types whose value Playwright sets by script. */
-export const scriptedTypes = ['date', 'time', 'datetime-local', 'month', 'week', 'range', 'color'] as const
+/** The input types whose value Playwright sets by script: those R7's named exception allows (real-input.ts). */
+export const scriptedTypes: typeof scriptedFields = scriptedFields
 
 export type ScriptedType = (typeof scriptedTypes)[number]
 
@@ -40,13 +41,19 @@ const examples: Readonly<Record<ScriptedType, string>> = {
 export async function setByScript(session: PageSession, command: ResolvedFill, { located, type, page }: { readonly located: Locator; readonly type: ScriptedType; readonly page: PageFacts | undefined }, call: Call): Promise<CommandResult> {
   const named = describeLocator(command.locator)
   const action = `fill ${named}`
-  const ready = await awaitReady(session, located, action, { enabled: true, editable: true, hit: true, focus: false }, call)
+  const ready = await awaitReady(session, located, action, { enabled: true, editable: true, hit: true, focus: false }, call, { recipe: command.locator })
   if (!ready.ok) return ready
   const sent = await deliverUnguarded(session, call, 'fill', (limits) => located.fill(command.value, limits))
   if (!sent.ok) return { ok: false, failure: await thrownFailure(session, call, sent.error, action, located) }
-  const held = await heldValue(located, call)
+  // Read back from the field the value went to while it is there, else through the test's own locator (`afterInput`): a
+  // page that draws the field again as it changes shows the value in the field now in its place.
+  // A page that does not answer whether the field is still there is asked again within the time; one that never answers
+  // is read as nothing, and the value is then unknown (R4).
+  const at = await afterInputAnswered(session, command.locator, located, call)
+  const held = 'locator' in at ? await heldValue(at.locator, call) : undefined
   const wanted = command.value.trim()
-  if (held !== undefined && sameValue(type, held, wanted)) return { ok: true, kind: 'fill', input: 'script', ...(page === undefined ? {} : { page }) }
+  // The answer names the field's type, which the runner judges against R7's exception (review finding 10).
+  if (held !== undefined && sameValue(type, held, wanted)) return { ok: true, kind: 'fill', input: 'script', field: type, ...(page === undefined ? {} : { page }) }
   return { ok: false, failure: kept(named, { type, wanted, held }) }
 }
 

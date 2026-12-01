@@ -16,7 +16,8 @@ import { Deadline } from '../protocol/deadline.ts'
 import { defaultDragSteps, dragProblem } from '../protocol/drag.ts'
 import { describeEmptyStep, describeLocator, describeStep, locatorSteps } from '../protocol/locator.ts'
 import { s } from '../protocol/schema.ts'
-import { unreachedFailure } from '../protocol/real-input.ts'
+import { coveredAdvice, unreachedFailure } from '../protocol/real-input.ts'
+import { ruleRefusal } from '../protocol/rules.ts'
 import { CdpAbortedError, CdpTimeoutError } from './cdp/errors.ts'
 import { readProtocol, request, sendOptions } from './cdp-results.ts'
 import { documentFactsSchema, pageFactsOf } from './document-facts.ts'
@@ -409,9 +410,10 @@ function pressFailure(verdict: GuardVerdict, command: DragCommand, ready: Ready)
     return { failure: { class: 'outcome_unknown', message, details: { reason: 'the page moved to a new document' } }, release: true }
   }
   const { reached, intercepted, landed } = verdict
+  // The guard stopped the press another element took, so R7 names it (D151, review 3 finding 7).
   if (intercepted !== null) {
-    const message = `${couldNot(command)}: another element, ${intercepted.by}, was on top of ${source} when Retest pressed. Retest stopped the press and its release before the page received them.`
-    return { failure: { class: 'not_actionable', message, details: { check: 'hit-target', interceptedBy: intercepted.by, event: intercepted.event } }, release: false }
+    const happened = `${couldNot(command)}: another element, ${intercepted.by}, was on top of ${source} when Retest pressed. Retest stopped the press and its release before the page received them.`
+    return { failure: ruleRefusal('R7', { class: 'not_actionable', happened, todo: coveredAdvice, details: { check: 'hit-target', interceptedBy: intercepted.by, event: intercepted.event } }), release: false }
   }
   if (reached.includes('pointerdown')) return undefined
   const at = `(${Math.round(ready.from.x)}, ${Math.round(ready.from.y)})`
@@ -616,7 +618,8 @@ function unreadyFailure(last: Unready, command: DragCommand, deadline: Deadline)
     case 'blocked': {
       const locator = describeLocator(last.role === 'source' ? command.locator : command.target)
       const said = last.covering === null ? `${locator} ${checkWords[last.check]}` : `another element, ${last.covering}, covers the centre of ${locator}`
-      // R7's form, in the words every web driver shares (lane C4).
+      // In the words every web driver shares (lane C4): a cover the wait found is the wait failing, with no rule (review 3,
+      // finding 7).
       const action = `drag ${describeLocator(command.locator)} to ${describeLocator(command.target)}`
       return unreachedFailure({ action, check: last.check, said, covered: last.covering !== null, waitedMs, details: { element: last.role, check: last.check, covering: last.covering, waitedMs } })
     }

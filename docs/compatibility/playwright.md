@@ -9,23 +9,23 @@ Any count here describes this corpus only.
 | | |
 | --- | --- |
 | Playwright | `@playwright/test` 1.63.0 (`sha512-oxMK4vllB9RK5NQ2l1pq1IfOf2AvnEuj/vYGDj0H2nMtmtZpKtCwt/l00GEO6xjGfpBNAvjovvYdCm50dRQkpQ==`), `playwright` 1.63.0 (`sha512-+7ziBLidS4NaNCdt57SUDT+wYmmd5fmiQejUic/kb+YsYSCPyOOE9sebzMjNmQrsnNpDJqd4WHvV/8lfKfUDUg==`), `playwright-core` 1.63.0 (`sha512-rYCsBF/M5HjUch52bbtVONEFjv6Xu8sm8h72dNlR5bzIE1fvC/bxgspzkjSfU+MweEMmPM8KJebG6nnyxo5mCg==`), packed from the registry into a folder outside the repository (Apache-2.0) |
-| Retest | `@rehearsal-labs/retest` 0.0.0 from source at commit `b59eed5`, with uncommitted changes |
-| Browser | Chrome 154.0.8037.93, the same executable for both runners, headless |
-| Node.js | v24.12.0 |
+| Retest | `@rehearsal-labs/retest` 0.0.0 from source at commit `unknown`, on the Playwright driver (`RETEST_DRIVER=playwright`) |
+| Browser | Chrome 158.0.8127.88, the same executable for both runners, headless |
+| Node.js | v24.22.3 |
 | App | `fixtures/task-app`, a fresh one for each runner |
 | Settings | one worker, no retries, a 5 second assertion budget: Playwright from the corpus's `playwright.config.ts`, Retest from `--workers 1 --timeouts assertion=5000`, since Retest reads no `playwright.config.ts` |
 | Corpus | Playwright's starter, `assets/example.spec.ts` of `create-playwright` 1.17.139 (sha256 `a3cbab846a58843b6350e2cc96801b4b6c41e86880451a68c9a01b149708a042`, Apache-2.0) with the task app's address and texts in place of playwright.dev's; and the basic workflow cases of `docs/compatibility/workflow-cases.md`, written as Playwright tests against the task app |
 
 ## Summary
 
-- The fixed list holds 48 cases: 2 from the starter, 41 workflow cases, and 5 of those written again in the form a Playwright test most often takes, which Retest refuses. The corpus holds 44; 4 are not in it, and each is a declared gap.
+- The fixed list holds 48 cases: 2 from the starter, 41 workflow cases, and 5 of those written again in the form a Playwright test most often takes. The corpus holds 44; 4 are not in it, and each is a declared gap.
 - Collected: Playwright 44, Retest 44.
 - Playwright did what the case declares: 44 of 44.
-- Retest did what the case declares: 38 of 44.
-- Same file and the same steps, actions and checks at the same lines: 38 of 44.
-- Equivalent: 38 of 44; of the passing cases 27 of 33, of the intended failures 11 of 11.
-- Declared supported: 38 of 48 cases, of which equivalent 38.
-- Declared gaps: 10 of 48 cases: 6 in the corpus, of which still gaps 6, and the 4 cases not in the corpus.
+- Retest did what the case declares: 44 of 44.
+- Same file and the same steps, actions and checks at the same lines: 44 of 44.
+- Equivalent: 44 of 44; of the passing cases 33 of 33, of the intended failures 11 of 11.
+- Declared supported: 44 of 48 cases, of which equivalent 44.
+- Declared gaps: 4 of 48 cases: 0 in the corpus, of which still gaps 0, and the 4 cases not in the corpus.
 - Retried: Playwright 0, Retest 0. Skipped: Playwright 0, Retest 0.
 - Exit codes: Playwright 1, Retest 1.
 - The runs as wholes agree: neither failed outside a test, and both exited alike.
@@ -60,7 +60,7 @@ Any count here describes this corpus only.
 | F7.2 | unticks a ticked box, chooses by value, and a second radio replaces the first | passes | passed | passed | yes |  | yes |
 | F7.3 | the Business plan shows a seats choice that the other plans hide | passes | passed | passed | yes |  | yes |
 | F7.4 | a save that ignores a checkbox fails at the saved summary | fails at line 53 in "the saved preferences match the form" | failed: assertion at line 53 in "the saved preferences match the form" | failed: assertion at line 53 in "the saved preferences match the form" | yes | both, on the same values | yes |
-| F8.1 | reads the table row by row and finds a member by name | passes | passed | error: unsupported at line 24 | no |  | no, declared gap |
+| F8.1 | reads the table row by row and finds a member by name | passes | passed | passed | yes |  | yes |
 | F8.2 | sorts the table by name one way and then the other | passes | passed | passed | yes |  | yes |
 | F8.3 | finds an invoice far down a long list and opens it | passes | passed | passed | yes |  | yes |
 | F8.4 | a sort that compares numbers as text fails at the sorted column | fails at line 47 in "the open tasks go from fewest to most" | failed: assertion at line 47 in "the open tasks go from fewest to most" | failed: assertion at line 47 in "the open tasks go from fewest to most" | yes | both, on the same values | yes |
@@ -73,11 +73,15 @@ Any count here describes this corpus only.
 | F10.3 | offers to try again after a failed load, and loads on the second try | passes | passed | passed | yes |  | yes |
 | F10.4 | a loading line that never goes away fails at the hidden check | fails at line 36 in "the loading line goes once the reports are in" | failed: assertion at line 36 in "the loading line goes once the reports are in" | failed: assertion at line 36 in "the loading line goes once the reports are in" | yes | both, on the same values | yes |
 | F10.5 | reports that never arrive fail at the list check | fails at line 43 in "the reports arrive" | failed: assertion at line 43 in "the reports arrive" | failed: assertion at line 43 in "the reports arrive" | yes | both, on the same values | yes |
-| F4.1-text | adds a task with a title, notes and a priority, naming the priority by its text | passes | passed | error: unsupported at line 11 | no |  | no, declared gap |
-| F5.1-text | edits a task and the change survives a reload, naming the priority by its text | passes | passed | error: unsupported at line 29 | no |  | no, declared gap |
-| F7.1-text | chooses a plan, ticks a box and picks a theme, naming the plan by its text | passes | passed | error: unsupported at line 41 | no |  | no, declared gap |
-| F7.3-text | the Business plan shows a seats choice that the other plans hide, naming each option by its text | passes | passed | error: unsupported at line 60 | no |  | no, declared gap |
-| F9.3-text | a genre filter narrows a search, naming the genre by its text | passes | passed | error: unsupported at line 74 | no |  | no, declared gap |
+| F4.1-text | adds a task with a title, notes and a priority, naming the priority by its text | passes | passed | passed | yes |  | yes |
+| F5.1-text | edits a task and the change survives a reload, naming the priority by its text | passes | passed | passed | yes |  | yes |
+| F7.1-text | chooses a plan, ticks a box and picks a theme, naming the plan by its text | passes | passed | passed | yes |  | yes |
+| F7.3-text | the Business plan shows a seats choice that the other plans hide, naming each option by its text | passes | passed | passed | yes |  | yes |
+| F9.3-text | a genre filter narrows a search, naming the genre by its text | passes | passed | passed | yes |  | yes |
+
+On Retest's own drivers, which go in this release, F8.1 is a declared gap. These drivers refuse getByRole('row', { name }) by name: Chrome's accessibility tree gives a table row no name from its cells, where Playwright names it from them.
+
+On Retest's own drivers, which go in this release, F4.1-text, F5.1-text, F7.1-text, F7.3-text and F9.3-text are declared gaps. These drivers refuse selectOption with a bare string by name: they choose an option by its label or its value, never by either.
 
 ## Not in the corpus
 
@@ -87,15 +91,6 @@ Any count here describes this corpus only.
 | F3.2 | starts signed out without a state, after a test that was signed in | Playwright reuses a signed-in state through a setup project, storageState and project dependencies in playwright.config.ts, and page.context().storageState(); Retest's compatibility reads no playwright.config.ts and refuses test.use and page.context by name. |
 | F3.3 | pins a project while signed in; starts from the saved state, not from what the test before it changed | Playwright reuses a signed-in state through a setup project, storageState and project dependencies in playwright.config.ts, and page.context().storageState(); Retest's compatibility reads no playwright.config.ts and refuses test.use and page.context by name. |
 | F3.4 | admin (setup); opens the admin tools | Playwright reuses a signed-in state through a setup project, storageState and project dependencies in playwright.config.ts, and page.context().storageState(); Retest's compatibility reads no playwright.config.ts and refuses test.use and page.context by name. |
-
-## Differences
-
-- F8.1, reads the table row by row and finds a member by name. Declared gap: Retest refuses getByRole('row', { name }) by name: Chrome's accessibility tree gives a table row no name from its cells, where Playwright names it from them. Retest refused it as unsupported at line 24: page.getByRole(row, { name }) is not supported yet by Retest's Playwright compatibility. Chrome's accessibility tree gives a table row no name from its cells, where Playwright names it from them. Take the row by position with nth(), or find a cell by name. Operation 10: Playwright ran a check at line 24, Retest ran nothing more.
-- F4.1-text, adds a task with a title, notes and a priority, naming the priority by its text. Declared gap: Retest refuses selectOption with a bare string by name: Playwright matches the text against each option's value and its label at once, and Retest has to know which. Retest refused it as unsupported at line 11: locator.selectOption(text) is not supported yet by Retest's Playwright compatibility. Playwright matches the text against each option's value and its label at once, and Retest has to know which. Name the option with { label } or { value }. Operation 5: Playwright ran an action at line 11, Retest ran nothing more.
-- F5.1-text, edits a task and the change survives a reload, naming the priority by its text. Declared gap: Retest refuses selectOption with a bare string by name: Playwright matches the text against each option's value and its label at once, and Retest has to know which. Retest refused it as unsupported at line 29: locator.selectOption(text) is not supported yet by Retest's Playwright compatibility. Playwright matches the text against each option's value and its label at once, and Retest has to know which. Name the option with { label } or { value }. Operation 5: Playwright ran an action at line 29, Retest ran nothing more.
-- F7.1-text, chooses a plan, ticks a box and picks a theme, naming the plan by its text. Declared gap: Retest refuses selectOption with a bare string by name: Playwright matches the text against each option's value and its label at once, and Retest has to know which. Retest refused it as unsupported at line 41: locator.selectOption(text) is not supported yet by Retest's Playwright compatibility. Playwright matches the text against each option's value and its label at once, and Retest has to know which. Name the option with { label } or { value }. Operation 3: Playwright ran an action at line 41, Retest ran nothing more.
-- F7.3-text, the Business plan shows a seats choice that the other plans hide, naming each option by its text. Declared gap: Retest refuses selectOption with a bare string by name: Playwright matches the text against each option's value and its label at once, and Retest has to know which. Retest refused it as unsupported at line 60: locator.selectOption(text) is not supported yet by Retest's Playwright compatibility. Playwright matches the text against each option's value and its label at once, and Retest has to know which. Name the option with { label } or { value }. Operation 3: Playwright ran an action at line 60, Retest ran nothing more.
-- F9.3-text, a genre filter narrows a search, naming the genre by its text. Declared gap: Retest refuses selectOption with a bare string by name: Playwright matches the text against each option's value and its label at once, and Retest has to know which. Retest refused it as unsupported at line 74: locator.selectOption(text) is not supported yet by Retest's Playwright compatibility. Playwright matches the text against each option's value and its label at once, and Retest has to know which. Name the option with { label } or { value }. Operation 5: Playwright ran an action at line 74, Retest ran nothing more.
 
 ## How a case is judged
 

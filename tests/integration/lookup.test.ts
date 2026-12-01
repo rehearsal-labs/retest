@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { openApp } from './browser-harness.ts'
 import { assertStdoutIsEvents, budgets, eventsOf, runRetest, scenario, testNamed } from './cli-harness.ts'
+import { drivenByPlaywright } from './engines.ts'
 
 // The lookup scenario against real Chrome and the task app: scoped locators, picks, CSS, placeholders and patterns,
 // the state matchers and their negations, reload, back and forward, page matchers, hover and shortcuts. Every locator
@@ -33,7 +34,7 @@ test('scoped locators, picks, CSS, placeholders, patterns, state and page matche
     'reload, back and forward move through the history, and the page reads its address and title',
     'hover moves the mouse onto an element, again at the same place, and onto a disabled one',
     'shortcuts hold their modifiers, and the editing ones edit',
-    'toHaveURL compares the whole address, query and fragment included, and page.url() reads origin and path',
+    'toHaveURL compares the whole address, query and fragment included, and page.url() reads the address',
   ]) {
     const [status, kind, message] = outcome(run, name)
     assert.equal(status, 'passed', `${name}: ${kind} ${message}`)
@@ -100,11 +101,18 @@ test('scoped locators, picks, CSS, placeholders, patterns, state and page matche
   const shortened = eventsOf(run.events, 'assertion.failed').find((event) => event.testId === testNamed(run, 'toBeDisabled fails on an enabled button within its own shorter timeout').testId)
   assert.equal(shortened?.timeoutMs, 300)
 
-  assert.deepEqual(outcome(run, 'goBack with no earlier entry fails and sends nothing'), [
-    'failed',
-    'not_actionable',
-    'Could not go back: the page has no earlier entry in its history, so Retest sent nothing.',
-  ])
+  // C-065: on the Playwright driver a move through history with no entry stays where it is and passes, as Playwright's
+  // does, with R2's warning, since the test checks nothing; Retest's own drivers fail it as before.
+  if (drivenByPlaywright()) {
+    const stayed = testNamed(run, 'goBack with no earlier entry fails and sends nothing')
+    assert.deepEqual([stayed.status, stayed.failure, stayed.warning?.rule], ['passed', undefined, 'R2'])
+  } else {
+    assert.deepEqual(outcome(run, 'goBack with no earlier entry fails and sends nothing'), [
+      'failed',
+      'not_actionable',
+      'Could not go back: the page has no earlier entry in its history, so Retest sent nothing.',
+    ])
+  }
   const [urlStatus, urlKind, urlMessage] = outcome(run, 'toHaveURL fails naming both addresses')
   assert.deepEqual([urlStatus, urlKind], ['failed', 'check_failed'])
   assert.equal(urlMessage?.replace(/Looked \d+ times/, 'Looked n times'), `The page is at "${app.url}/lookup/history/one", expected "${app.url}/lookup/history/two". Looked n times in 300 ms.`)
@@ -124,11 +132,15 @@ test('scoped locators, picks, CSS, placeholders, patterns, state and page matche
   assert.deepEqual([covered.status, covered.failure?.class, covered.failure?.details], [
     'failed',
     'not_actionable',
+    // A cover the wait found is the wait failing, with no rule (D151, review 3 finding 7).
     { check: 'hit-target', covering: '<span class="cover" data-testid="cover">', waitedMs: 1500 },
   ])
 
   const reloads = eventsOf(run.events, 'action.completed').filter((event) => ['reload', 'goBack', 'goForward', 'hover'].includes(event.command))
-  assert.deepEqual(reloads.map((event) => event.command), ['goBack', 'goForward', 'goBack', 'reload', 'hover', 'hover', 'hover'])
+  // C-065: on the Playwright driver the goBack with no earlier entry completes, staying where it is; on Retest's own
+  // drivers it fails and sends nothing.
+  const moves = drivenByPlaywright() ? ['goBack', 'goForward', 'goBack', 'reload', 'goBack'] : ['goBack', 'goForward', 'goBack', 'reload']
+  assert.deepEqual(reloads.map((event) => event.command), [...moves, 'hover', 'hover', 'hover'])
   const navigations = eventsOf(run.events, 'navigation').filter((event) => event.testId === testNamed(run, 'reload, back and forward move through the history, and the page reads its address and title').testId)
   assert.ok(navigations.filter((event) => event.cause === 'goto').length >= 5, 'goto, back, forward and reload each opened a page as the test asked')
 })

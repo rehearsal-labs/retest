@@ -312,7 +312,8 @@ export const checkStatesSource: string = String.raw`
     return { x, y, shown: shownPartOf(element, content) }
   }
   const attributeOf = (element, name) => {
-    if (element instanceof HTMLInputElement && element.type === 'password' && name.toLowerCase() === 'value') return { withheld: 'password' }
+    // R1 (D143): a password field, now or at any earlier look (passwordFieldsSource in finders-reads-source.ts).
+    if (isPasswordField(element) && name.toLowerCase() === 'value') return { withheld: 'password' }
     return { attribute: element.getAttribute(name) }
   }
   // How the one match's picture stands, read through this world's own image getters, which no script of the page reaches.

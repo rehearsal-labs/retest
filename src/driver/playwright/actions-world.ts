@@ -2,6 +2,7 @@ import type { Schema } from '../../protocol/schema.ts'
 import type { Locator, Page, Playwright } from './library.ts'
 import { randomBytes } from 'node:crypto'
 import { parse } from '../../protocol/schema.ts'
+import { ownPart, ownPartIn } from './joined-selector.ts'
 
 // What the actions read of the page before and after their input, read where the page's own scripts cannot reach.
 // Playwright runs a selector engine registered with `contentScript: true` in its own utility world on Chromium, Firefox
@@ -142,7 +143,7 @@ const engineSource = String.raw`(() => {
       if (!keepsFocus(element)) return blocked('focused')
       watchKeys(element)
     }
-    return { ok: true, point, scale: visualViewport.scale }
+    return { ok: true, point, scale: visualViewport.scale, view: { left: visualViewport.offsetLeft, top: visualViewport.offsetTop } }
   }
   const fitFill = (control) => {
     if (named(control, 'textarea')) return { status: 'ok' }
@@ -480,8 +481,7 @@ export type ReadScope = { readonly locator: Locator } | { readonly page: Page }
  * @example const fit = await readInPlaywrightWorld({ locator }, { read: 'fit-fill' }, fitFillSchema, 500)
  */
 export async function readInPlaywrightWorld<T>(scope: ReadScope, request: ActionRead, schema: Schema<T>, timeoutMs: number): Promise<T> {
-  const selector = `${actionEngineName}=${encodeURIComponent(JSON.stringify(request))}`
-  const target = 'locator' in scope ? scope.locator.locator(selector) : scope.page.locator(selector)
+  const target = ownPartIn('locator' in scope ? scope.locator : scope.page, actionEngineName, actionPart(request))
   const text = await target.textContent({ timeout: Math.max(1, Math.ceil(timeoutMs)) })
   if (text === null) throw new Error(`Retest's selector engine gave no answer to the read ${request.read}.`)
   const answer = parse(schema, JSON.parse(text))
@@ -496,5 +496,17 @@ export async function readInPlaywrightWorld<T>(scope: ReadScope, request: Action
  * @example await labelOf(page.getByTestId('newsletter')).click()
  */
 export function labelOf(control: Locator): Locator {
-  return control.locator(`${actionEngineName}=${encodeURIComponent(JSON.stringify({ find: 'label' }))}`)
+  return ownPartIn(control, actionEngineName, actionPart({ find: 'label' }))
+}
+
+/**
+ * The part that asks the action engine one read, or for a control's label: the request as JSON, percent-encoded with
+ * the characters `encodeURIComponent` leaves as they are written as codes too, so a select option's own quote reaches
+ * the engine as `%27` and never as a quote Playwright's splitter reads. The engine decodes it with `decodeURIComponent`.
+ *
+ * @example actionPart({ read: 'selection', choices: ["Ada's"] }) // 'retest-action-3f9c…=%7B%22read%22…Ada%27s…'
+ */
+export function actionPart(request: ActionRead | { readonly find: 'label' }): string {
+  const body = encodeURIComponent(JSON.stringify(request)).replace(/[!'()*~]/g, (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`)
+  return ownPart(actionEngineName, body)
 }

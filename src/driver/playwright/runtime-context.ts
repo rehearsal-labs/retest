@@ -1,7 +1,7 @@
 import type { Emulation, NewPageOptions, WebEngine } from '../../browser/contract.ts'
 import type { Failure } from '../../protocol/failures.ts'
 import type { StorageState, StoredCookie } from '../../protocol/storage-state.ts'
-import type { BrowserContextOptions } from './library.ts'
+import type { BrowserContext, BrowserContextOptions } from './library.ts'
 import type { PageSession } from './session.ts'
 import { BrowserError } from '../../browser/browser-error.ts'
 import { playwrightDatabases, storedDatabases } from './browsers-state.ts'
@@ -25,6 +25,20 @@ type PlaywrightCookie = PlaywrightState['cookies'][number]
  *
  * @example contextOptionsFor({ emulation: { viewport: { width: 412, height: 915 }, deviceScaleFactor: 2.625, touch: true, isMobile: true } })
  */
+// The browser contexts made with a phone's layout (`isMobile`), whose pages and popups Playwright's WebKit turns no mouse
+// wheel on.
+const phoneLayouts = new WeakSet<BrowserContext>()
+
+/** Notes that `context` was made with `options`, so its pages can be asked whether they are laid out as a phone. */
+export function noteContextOptions(context: BrowserContext, options: BrowserContextOptions): void {
+  if (options.isMobile === true) phoneLayouts.add(context)
+}
+
+/** Whether the pages of `context` are laid out as a phone, as the context was made. */
+export function laidOutAsPhone(context: BrowserContext): boolean {
+  return phoneLayouts.has(context)
+}
+
 export function contextOptionsFor(options: NewPageOptions): BrowserContextOptions {
   const state = options.storageState === undefined ? {} : { storageState: playwrightState(options.storageState) }
   return { ...screenOptions(options.emulation), ...state }
@@ -78,12 +92,9 @@ function screenRefusal(emulation: Emulation | undefined, engine: WebEngine): Fai
   return emulation === undefined ? undefined : undeclared(playwrightCapabilities(engine), openingCapabilities({ emulation }))
 }
 
-/**
- * Why a saved state cannot be restored as it is, or undefined when it can: it names each origin it holds localStorage
- * for as an http or https origin alone, and each cookie says its SameSite rule, which every state Retest saves does, since
- * a browser fills in a missing rule its own way. An Electron app's default session is refused the same state the same way.
- */
-export function stateRefusal(state: StorageState | undefined): Failure | undefined {
+// A saved state names each origin it holds localStorage for as an http or https origin alone, and each cookie says
+// its SameSite rule, which every state Retest saves does: a browser fills in a missing rule its own way.
+function stateRefusal(state: StorageState | undefined): Failure | undefined {
   if (state === undefined) return undefined
   for (const { origin } of state.origins) {
     const parsed = URL.parse(origin)
@@ -95,8 +106,7 @@ export function stateRefusal(state: StorageState | undefined): Failure | undefin
   return undefined
 }
 
-/** A saved state as Playwright restores it, once `stateRefusal` has passed it. */
-export function playwrightState(state: StorageState): PlaywrightState {
+function playwrightState(state: StorageState): PlaywrightState {
   return {
     cookies: state.cookies.flatMap((cookie): PlaywrightCookie[] => (cookie.sameSite === undefined ? [] : [{ ...cookie, sameSite: cookie.sameSite }])),
     origins: state.origins.map(playwrightOrigin),

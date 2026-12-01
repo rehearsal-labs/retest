@@ -13,17 +13,21 @@ import type { PageSession } from './session.ts'
 import { originAndPath } from '../../browser/page-url.ts'
 import { observedItemLimit } from '../../protocol/commands.ts'
 import { errorMessage } from '../../protocol/failures.ts'
-import { cssSelectorProblem, describeLocator, frameLocator, roleStateKeys, sameFramePath, xpathProblem } from '../../protocol/locator.ts'
+import { cssSelectorProblem, describeLocator, frameLocator, roleStateKeys, sameFramePath, testIdAttributeProblem, xpathProblem } from '../../protocol/locator.ts'
 import { noLookFacts } from '../../protocol/look-facts.ts'
 import { titleReadLimit } from '../../protocol/page-facts.ts'
 import { isWebUrl } from '../../protocol/url.ts'
 import { Call } from './call.ts'
 import { connectionEnded, failureFromPlaywright, isBetweenDocuments, Refusal } from './errors.ts'
 import { changeCountOf, noteChanges, waitAfter } from './finders-changes.ts'
-import { visiblePart } from './finders-engine.ts'
+import { lookEngineName, notePasswordsPart, visiblePart } from './finders-engine.ts'
+import { selectorPattern } from './selector-patterns.ts'
 import { movedRefusal, pinnedKey } from './finders-identity.ts'
 import { enterFrames, firstEmptyStep, frameNavigationsOf, lookOnce, pageOfAnswer, unreadableSelector } from './finders-look.ts'
+import { withBox } from './finders-reads.ts'
 import { inViewRatio } from './finders-viewport.ts'
+import { ownPartIn } from './joined-selector.ts'
+import { testIdSelector } from './test-id-selector.ts'
 import { buildStepList, buildSteps, locate } from './locators.ts'
 
 // Lane B1, looks and finders: how one step of a recipe becomes a Playwright finder, frames, shadow roots, whole-text
@@ -55,7 +59,7 @@ const retryPauseMs = 20
 export function stepFinder<L extends Matches<L>>(scope: FinderScope<L>, step: FinderStep, dialect: LocatorDialect | undefined): L {
   switch (step.by) {
     case 'testId':
-      return scope.getByTestId(step.value)
+      return testIdFinder(scope, step)
     case 'css':
     case 'xpath':
       return scope.locator(selectorOf(step))
@@ -208,7 +212,7 @@ export function selectorOf(step: Extract<FinderStep, { by: 'css' | 'xpath' }>): 
 export function spacedPattern(text: string, exact: boolean): RegExp {
   const words = text.trim().split(/\s+/).map((word) => word.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&'))
   const joined = words.join('\\s+')
-  return exact ? new RegExp(`^\\s*${joined}\\s*$`) : new RegExp(joined, 'i')
+  return selectorPattern(exact ? new RegExp(`^\\s*${joined}\\s*$`) : new RegExp(joined, 'i'))
 }
 
 /**
@@ -230,8 +234,19 @@ function withText<L>(text: TextMatch, exact: boolean | undefined, dialect: Locat
   return typeof matched === 'string' ? find(matched, exactOf(exact, dialect)) : find(matched, undefined)
 }
 
+// A test id by Playwright's own getByTestId for the default attribute, and by the selector it builds for one the config
+// names (C-004). The attribute is checked again here, as a selector is in `selectorOf`, whatever made the recipe.
+function testIdFinder<L extends Matches<L>>(scope: FinderScope<L>, step: Extract<FinderStep, { by: 'testId' }>): L {
+  if (step.attribute === undefined) return scope.getByTestId(textOf(step.value))
+  const problem = testIdAttributeProblem(step.attribute)
+  if (problem !== undefined) throw new Refusal('A test id attribute that is not a plain name', ({ command }): Failure => ({ class: 'usage', message: `Could not ${command}: ${problem}` }))
+  return scope.locator(testIdSelector(step.attribute, textOf(step.value)))
+}
+
+// Text goes to Playwright as it is, which quotes it; a pattern goes written so that none of its characters is one
+// Playwright's splitter reads (selector-patterns.ts).
 function textOf(text: TextMatch): string | RegExp {
-  return typeof text === 'string' ? text : new RegExp(text.pattern, text.flags)
+  return typeof text === 'string' ? text : selectorPattern(new RegExp(text.pattern, text.flags))
 }
 
 // Retest's default is a whole, case-sensitive match; Playwright's dialect keeps Playwright's default of any part.
@@ -275,6 +290,21 @@ export async function readLook(session: PageSession, located: { readonly locator
   if (pinned !== undefined && read.observation.count === 1 && read.keys[0] !== pinned) throw movedRefusal()
   const { page, changes } = looked.value
   return { ok: true, look: { observation: read.observation, page, ...(changes === undefined ? {} : { changes }) } }
+}
+
+/**
+ * `observe` as the runner's look before an action takes it (review finding 7): the same look, keyed as a keyed read is,
+ * so it also gives the key of each element it lists, to which the runner then pins the action (`dispatchPinned`).
+ */
+export async function observeKeyed(session: PageSession, recipe: LocatorRecipe, call: Call): Promise<{ readonly ok: true; readonly result: CommandResult; readonly keys: readonly string[] } | { readonly ok: false; readonly failure: Failure }> {
+  const located = locate(session.page, recipe)
+  if (!located.ok) return located
+  const looked = await lookAt(session, [{ located, recipe }], true, `read ${describeLocator(recipe)}`, call)
+  if (!looked.ok) return looked
+  const [read] = looked.value.reads
+  if (read === undefined) throw new Error('A look answered no read for its locator')
+  const { page, changes } = looked.value
+  return { ok: true, result: { ok: true, kind: 'observe', observation: read.observation, page, ...(changes === undefined ? {} : { changes }) }, keys: read.keys }
 }
 
 // One look at every recipe of `reads`, which share their frames, as `readLook` reads one: keyed when `keyed`.
@@ -348,6 +378,7 @@ async function readOnce(session: PageSession, reads: readonly Read[], framed: bo
     documents = [...path.documents]
     frameArea = path.window
   }
+  await notePasswordFieldsInFrames(session)
   const targets: LookTarget[] = reads.map(({ located }) => ({ kept: located.steps.at(-1)?.kept ?? located.locator, steps: located.steps }))
   const answer = await lookOnce(scope, targets, { keyed, frameHidden: hidden, facts: noLookFacts(first.facts) ? undefined : first.facts }, call)
   const observed: { observation: Observation; keys: readonly string[] }[] = []
@@ -363,10 +394,11 @@ async function readOnce(session: PageSession, reads: readonly Read[], framed: bo
 
 function observationOf(read: EngineRead, empty: Pick<Observation, 'emptyStep'>, frameArea: Edges | undefined): Observation {
   const { count, items, single } = read
-  // Lane D2: the facts a check asked for, the one match's and each listed match's class attribute, and the part of the
-  // one match a person could see, its own document's part cut by the frames on the way.
+  // Lanes D2 and D6: the facts a check or a read asked for, the one match's, each listed match's class attribute and
+  // every match's text, and the part of the one match a person could see, its own document's part cut by the frames on
+  // the way.
   const inView = single?.inView === undefined ? {} : { viewportRatio: inViewRatio(single.inView, frameArea) }
-  const facts = { ...single?.facts, ...inView, ...(read.classes === undefined ? {} : { classes: read.classes }) }
+  const facts = { ...read.facts, ...single?.facts, ...inView, ...(read.classes === undefined ? {} : { classes: read.classes }) }
   return {
     count,
     visible: single?.visible ?? null,
@@ -377,8 +409,39 @@ function observationOf(read: EngineRead, empty: Pick<Observation, 'emptyStep'>, 
     items,
     itemsTruncated: count > observedItemLimit,
     ...empty,
+    ...(single?.valueWithheld === undefined ? {} : { valueWithheld: single.valueWithheld }),
+    ...(read.shownItems === undefined && single?.shownText === undefined ? {} : { textWithheld: { text: single?.shownText ?? single?.text ?? null, items: items.map((item, index) => read.shownItems?.[index] ?? item.text) } }),
     ...(Object.keys(facts).length === 0 ? {} : { facts }),
   }
+}
+
+// How long a frame is given to note its password fields before a look: a frame that does not answer by then, such as
+// one between documents, is left as it is, and the look goes on.
+const frameNoteMs = 500
+
+/**
+ * R1 (D143): before a look, every frame of the page notes its password fields in its own engine, so a field that a
+ * button in another frame turns to text was noted while it was a password field. A page of one frame needs none, since
+ * the look notes its own document. A frame that cannot answer is passed over. Each note's selector is held to lane D1's
+ * check (joined-selector.ts) before anything is sent.
+ */
+async function notePasswordFieldsInFrames(session: PageSession): Promise<void> {
+  const frames = session.page.frames()
+  if (frames.length <= 1) return
+  const notes = frames.map((frame) => ownPartIn(frame, lookEngineName, notePasswordsPart))
+  await Promise.all(
+    notes.map(async (noting) => {
+      let timer: NodeJS.Timeout | undefined
+      const late = new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, frameNoteMs)
+      })
+      try {
+        await Promise.race([noting.count().then(() => undefined, () => undefined), late])
+      } finally {
+        clearTimeout(timer)
+      }
+    }),
+  )
 }
 
 function emptyObservation(): Observation {
@@ -401,7 +464,9 @@ export async function observe(session: PageSession, command: Extract<BrowserComm
   const waitedMs = await waitAfter(session, command.after, call)
   const read = await readLook(session, located, command.locator, call, command.facts)
   if (!read.ok) return read
-  const { observation, page, changes } = read.look
+  const { page, changes } = read.look
+  // Lane D6: an element's box is measured by Playwright itself, right after the look that found it (finders-reads.ts).
+  const observation = command.facts?.box === true ? await withBox(read.look.observation, located.locator, call) : read.look.observation
   return { ok: true, kind: 'observe', observation, page, ...(changes === undefined ? {} : { changes }), ...(waitedMs > 0 ? { waitedMs } : {}) }
 }
 

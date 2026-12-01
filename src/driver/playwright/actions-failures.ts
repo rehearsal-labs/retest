@@ -1,5 +1,6 @@
 import type { DriverIdentity } from '../capabilities.ts'
 import type { Failure } from '../../protocol/failures.ts'
+import type { LocatorRecipe } from '../../protocol/locator.ts'
 import type { ElementPoint } from '../../protocol/pointer.ts'
 import { originAndPath } from '../../browser/page-url.ts'
 import { unreachedFailure, unreachedReasons, type ReachCheck } from '../../protocol/real-input.ts'
@@ -38,7 +39,15 @@ const mobileWheelRefusal = /^Mouse wheel is not supported in mobile WebKit$/
  * @example mobileWheel('Mouse wheel is not supported in mobile WebKit', "scroll getByTestId('terms')", playwrightCapabilities('webkit'), true)?.class // 'unsupported'
  */
 export function mobileWheel(said: string, action: string, driver: DriverIdentity, inputSent: boolean): Failure | undefined {
-  if (!mobileWheelRefusal.test(said)) return undefined
+  return mobileWheelRefusal.test(said) ? noMobileWheel(action, driver, inputSent) : undefined
+}
+
+/**
+ * The one error for a wheel on a WebKit page laid out as a phone, which Playwright's WebKit turns no wheel on.
+ *
+ * @example noMobileWheel("scroll getByTestId('terms')", playwrightCapabilities('webkit'), false).details?.capability // 'scroll'
+ */
+export function noMobileWheel(action: string, driver: DriverIdentity, inputSent: boolean): Failure {
   const refused = notSupported(driver, {
     capability: 'scroll',
     cannot: `${action} with the mouse wheel on a page laid out as a phone, which Playwright does not support on WebKit`,
@@ -65,10 +74,13 @@ export function lastFailedCheck(lines: readonly string[]): Check | undefined {
 export type Subject = { readonly role: 'source' | 'target'; readonly named: string }
 
 /**
- * Which element a failure speaks of, when not the action's only one (`subject`), and the point of it the action
- * presses, when the test named one (`at`, lane D3), in place of its centre.
+ * Which element a failure speaks of, when not the action's only one (`subject`), the point of it the action presses,
+ * when the test named one (`at`, lane D3), in place of its centre, whether its input is a key or the focus (`key`), whose
+ * checks are Retest's own, so R7 names them (D151), and whether Retest's guard stopped a press at the cover the failure
+ * names (`stopped`), which R7 names too. `recipe` is the command's own locator, which a wait before input asks, inside a
+ * pinned command, whether another element took the pinned one's place.
  */
-export type Where = { readonly subject?: Subject | undefined; readonly at?: ElementPoint | undefined }
+export type Where = { readonly subject?: Subject | undefined; readonly at?: ElementPoint | undefined; readonly key?: true; readonly stopped?: true; readonly recipe?: LocatorRecipe }
 
 /**
  * The failure for an element that failed `check` until the time ran out, having been sent nothing. `covering` names the
@@ -77,18 +89,20 @@ export type Where = { readonly subject?: Subject | undefined; readonly at?: Elem
  * @example notReady("click getByTestId('save')", 'hit-target', '<div>', 500).message // "Could not click getByTestId('save') within 500 ms: another element, <div>, covers its centre."
  * @example notReady("click getByTestId('save')", 'hit-target', '<div>', 500, { at: { x: 4, y: 2 } }).message // "… another element, <div>, covers its point { x: 4, y: 2 }."
  */
-export function notReady(action: string, check: Check, covering: string | null, waitedMs: number, { subject, at }: Where = {}): Failure {
-  // Lane D3: a press at a point of the element the test named, said with the point, in R7's form.
+export function notReady(action: string, check: Check, covering: string | null, waitedMs: number, { subject, at, key, stopped }: Where = {}): Failure {
+  const ruled = { ...(key === true ? { key } : {}), ...(stopped === true ? { stopped } : {}) }
+  // Lane D3: a press at a point of the element the test named, said with the point, in R7's form for a cover the guard
+  // stopped a press at (D151).
   if (at !== undefined && check === 'hit-target') {
     const spot = `point { x: ${at.x}, y: ${at.y} }`
     const said = covering === null ? `no element is at its ${spot}` : `another element, ${covering}, covers its ${spot}`
-    return unreachedFailure({ action, check, said, covered: covering !== null, waitedMs, details: { check, covering, waitedMs, atX: at.x, atY: at.y } })
+    return unreachedFailure({ action, check, said, covered: covering !== null, ...ruled, waitedMs, details: { check, covering, waitedMs, atX: at.x, atY: at.y } })
   }
   const reason = covering === null ? unreachedReasons[check] : `another element, ${covering}, covers ${subject === undefined ? 'its centre' : `the centre of ${subject.named}`}`
   const said = subject === undefined || covering !== null ? reason : `${subject.named}: ${reason}`
   const details = subject === undefined ? { check, covering, waitedMs } : { element: subject.role, check, covering, waitedMs }
-  // R7's form, in the words every web driver shares (lane C4).
-  return unreachedFailure({ action, check, said, covered: covering !== null, waitedMs, details })
+  // In the words every web driver shares, in R7's form where Retest itself refused or stopped the input (lane C4, D151).
+  return unreachedFailure({ action, check, said, covered: covering !== null, ...ruled, waitedMs, details })
 }
 
 /**

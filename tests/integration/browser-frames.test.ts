@@ -229,8 +229,9 @@ test('a click in a frame that an element of the page covers is refused, naming t
   assertOk(await click(page, byTestId('cover-toggle')))
   const covered = failureOf(await click(page, inFrame(order, byRole('button', 'Save order')), 600))
   assert.equal(covered.class, 'not_actionable')
-  assert.deepEqual(covered.details, { check: 'hit-target', covering: '<div data-testid="cover">', waitedMs: 600, rule: 'R7' })
-  assert.match(covered.message, /^Refused: R7 real-input\n.*covers its centre\.\nClose what covers it first, or check that it belongs there\.$/)
+  // A cover the wait found is the wait failing, with no rule (D151, review 3 finding 7).
+  assert.deepEqual(covered.details, { check: 'hit-target', covering: '<div data-testid="cover">', waitedMs: 600 })
+  assert.match(covered.message, /^Could not click .*covers its centre\.$/)
   assert.equal((await observe(page, inFrame(order, byTestId('order-status')))).text, 'Order ready', 'the order frame heard no click')
 })
 
@@ -253,10 +254,11 @@ test('a press that an element of the page takes as the mouse reaches a frame is 
   const failure = failureOf(await click(page, inFrame(order, byTestId('trap'))))
   assert.equal(failure.class, 'not_actionable', JSON.stringify(failure))
   // On the Playwright driver Playwright's own wait then found the cover still over the frame until the time ran out,
-  // which the details say too, with the count of events the guard stopped.
+  // which the details say too, with the count of events the guard stopped: a cover that stays. The guard's stop is R7's
+  // on every driver (D151, review 3 finding 7).
   const stopped = drivenByPlaywright() ? { covering: '<div data-testid="cover">', waitedMs: failure.details?.['waitedMs'], stoppedEvents: failure.details?.['stoppedEvents'] } : {}
   if (drivenByPlaywright()) assert.ok(typeof stopped.stoppedEvents === 'number' && stopped.stoppedEvents > 0, JSON.stringify(failure.details))
-  assert.deepEqual(failure.details, { check: 'hit-target', interceptedBy: '<div data-testid="cover">', event: 'pointerdown', ...stopped })
+  assert.deepEqual(failure.details, { check: 'hit-target', interceptedBy: '<div data-testid="cover">', event: 'pointerdown', rule: 'R7', ...stopped })
   assert.equal((await observe(page, byTestId('top-status'))).text, 'Top ready', 'the cover heard no click')
   assert.equal((await observe(page, inFrame(order, byTestId('order-status')))).text, 'Order ready', 'the trap heard no click')
 })

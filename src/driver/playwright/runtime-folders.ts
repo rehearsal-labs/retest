@@ -16,7 +16,8 @@ import { errorCode } from '../../shared/error-code.ts'
 // started meanwhile, whose environment is unchanged, still get the system's folder. Retest's close removes the folder; a
 // run killed outright leaves it, and the next launch on the machine removes every such folder whose process is gone.
 // Nothing else is ever removed: a folder whose process lives, one another user owns, or one without the file. A browser
-// shared for raw access puts its socket in a folder of the same kind under /tmp (raw.ts), which each launch sweeps too.
+// shared for raw access is bound outside every launch's window (`outsideLaunches`), since Playwright reads `os.tmpdir()`
+// for its socket's folder too (raw.ts).
 
 const rootPrefix = 'retest-browser-'
 const ownerFile = '.retest-browser-owner.json'
@@ -120,6 +121,17 @@ export function launchingInto<T>(folder: LaunchFolder, launch: () => Promise<T>)
   return turn
 }
 
+/**
+ * Runs `work` while no launch points `tmpdir()` of Node's `os` module at its folder: after the launches before it, and
+ * before those after it. Lane D9 binds a browser shared for raw access so, since Playwright reads that call for the
+ * folder of the browser's socket as it binds.
+ */
+export function outsideLaunches<T>(work: () => Promise<T>): Promise<T> {
+  const turn = pointing.then(() => work())
+  pointing = turn.catch(() => undefined)
+  return turn
+}
+
 async function pointedWhile<T>(folder: LaunchFolder, launch: () => Promise<T>): Promise<T> {
   const system = os.tmpdir
   const pointed = (): string => folder.path
@@ -154,15 +166,32 @@ export function removeAtExit(folder: LaunchFolder): void {
   process.on('exit', removeLeftAtExit)
 }
 
+// On Windows a browser just ended, by Playwright's exit handler or by the Ctrl+C its console shares, holds its files for
+// a moment. Node 24's rmSync does not wait between its own tries (it sleeps whole seconds, so 50 ms is none) and gives
+// up at once on the error Windows gives a file still held, so the removal at exit tries again itself, every
+// `exitRetryMs`, for at most `exitRemovalMs` in all.
+const exitRemovalMs = 2000
+const exitRetryMs = 50
+
 function removeLeftAtExit(): void {
+  const until = performance.now() + exitRemovalMs
   for (const path of leftAtExit) {
-    try {
-      // On Windows a browser just ended holds its files for a moment, so the removal tries again, 50 ms longer each time.
-      rmSync(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
-    } catch {
-      // Nothing can be said as the process exits; the next launch removes the folder, since its process is gone.
+    for (;;) {
+      try {
+        rmSync(path, { recursive: true, force: true })
+        break
+      } catch {
+        // Nothing can be said as the process exits; the next launch removes the folder, since its process is gone.
+        if (performance.now() >= until) break
+        pauseAtExit(exitRetryMs)
+      }
     }
   }
+}
+
+// Blocks this thread for `ms`, the one way to wait in an exit handler.
+function pauseAtExit(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
 }
 
 /**

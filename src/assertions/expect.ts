@@ -40,6 +40,7 @@ import {
   matchObjectCheck,
   nanCheck,
   negatedCheck,
+  notComparedBy,
   nullCheck,
   orderCheck,
   propertyCheck,
@@ -509,9 +510,10 @@ export interface ValueMatchers<Actual, Result> {
    */
   toBe(expected: NoInfer<Actual>): Result
   /**
-   * Checks that the value equals `expected` deeply: primitives by `Object.is`, plain objects by their own keys,
-   * arrays item by item, `Date` by its time, `Map` by key then value and `Set` by member. Any other object must
-   * be the same object. A key set to undefined still counts.
+   * Checks that the value equals `expected` deeply, as Playwright Test's: primitives by `Object.is`, own keys with a key
+   * set to undefined left out, whatever the class, `Date`, `RegExp`, `URL` and `Error` each by what they show, `Map` and
+   * `Set` by member in any order. Private fields are not seen. A buffer, a Promise, a weak collection, a Blob or a File
+   * is refused by name (C-051).
    *
    * @example expect(task).toEqual({ title: 'Release checklist', done: false })
    */
@@ -562,7 +564,8 @@ type NumberMatcher<Actual, Name extends string> = [Actual] extends [number | big
 export interface MoreValueMatchers<Actual> {
   /**
    * Checks that the value equals `expected` deeply and strictly, as Playwright Test's: the same constructor, own keys
-   * set to undefined included, the same holes in arrays.
+   * set to undefined included, the same holes in arrays. Private fields are not seen. The values `toEqual` refuses are
+   * refused here too (C-051).
    *
    * @example expect(new Task('Release')).toStrictEqual(new Task('Release'))
    */
@@ -1460,6 +1463,8 @@ class ValueExpectation {
   #assert(check: ValueCheck, shownActual: unknown = this.#actual): void {
     const refused = check.refusal?.(this.#actual)
     if (refused !== undefined) throw misuse(refused, this.#scope.run)
+    const notCompared = notComparedBy(check, this.#actual)
+    if (notCompared !== undefined) throw notInRetest(check.matcher, notCompared, this.#scope)
     const judged = this.#negated ? negatedCheck(check) : check
     assertValue({ scope: this.#scope, check: judged, actual: this.#actual, shownActual, location: this.#scope.run.location(), soft: this.#soft })
   }

@@ -178,19 +178,16 @@ export function launchEngine(logFile: string): Promise<OwnedBrowser> {
   return engine.launch({ logFile, headless: true }, setupMs)
 }
 
-// Pages opened with a touch screen, as the run knows an app's target emulates one: the helpers below tell the runner's
-// look so, and on a touch screen the runner sends a click as a tap (R7, lane C2).
-const touchScreens = new WeakSet<OwnedPage>()
-
 export async function openPage(t: TestContext, browser: OwnedBrowser, baseUrl?: string, options: Omit<NewPageOptions, 'baseUrl'> = {}): Promise<OwnedPage> {
   const page = await browser.newPage(baseUrl === undefined ? options : { ...options, baseUrl }, setupMs)
   t.after(() => page.dispose(closeMs))
-  if (options.emulation?.touch === true) touchScreens.add(page)
   return page
 }
 
+// An action as the runner sends it: the look before it, and, on a page with a touch screen, a click as a tap, which the
+// runner asks of the page itself (R7, review finding 2).
 function act(page: OwnedPage, command: BrowserCommand, timeoutMs: number): Promise<CommandResult> {
-  return sendAction(page, command, timeoutMs, { touch: touchScreens.has(page) })
+  return sendAction(page, command, timeoutMs)
 }
 
 export async function openApp(t: TestContext, options?: TaskAppOptions): Promise<TaskApp> {

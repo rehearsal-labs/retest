@@ -3,12 +3,13 @@ import { failureSchema, type Failure } from './failures.ts'
 import { describeInputFiles, fileRecordSchema, inputFileRecordSchema, type FileRecord, type InputFileRecord } from './files.ts'
 import { describeInboxReference, inboxCodeRefSchema, inboxLinkRefSchema, type InboxCodeRef, type InboxLinkRef } from './inbox.ts'
 import { layoutLookSchema, type LayoutLook } from './layout.ts'
-import { lookFactsSchema, observedFactsSchema, type LookFacts, type ObservedFacts } from './look-facts.ts'
-import { describeLocator, emptyStepSchema, locatorRecipeSchema, stringLiteral, type EmptyStep, type LocatorRecipe } from './locator.ts'
+import { lookFactsSchema, observedFactsSchema, withheldValues, type LookFacts, type ObservedFacts, type WithheldValue } from './look-facts.ts'
+import { defaultTestIdAttribute, describeLocator, emptyStepSchema, locatorRecipeSchema, stringLiteral, testIdStepsNamed, type EmptyStep, type LocatorRecipe } from './locator.ts'
 import { describeOptionChoice, describeOptionChoices, optionChoiceRecordSchema, type OptionChoiceRecord } from './option-choices.ts'
 import { pageFactsSchema, type PageFacts } from './page-facts.ts'
 import { clickCountSchema, delaySchema, describePointerOptions, elementPointSchema, modifiersSchema, mouseButtonSchema, type PointerOptions } from './pointer.ts'
-import { s, type Schema } from './schema.ts'
+import { loadStates, type LoadState } from './reads.ts'
+import { parse, s, type Schema } from './schema.ts'
 import { screenshotLookSchema, type PictureOptions, type ScreenshotLook } from './screenshot.ts'
 import { describeScrollDelta } from './scroll-delta.ts'
 import { secretRefSchema, type SecretRef } from './secret.ts'
@@ -47,10 +48,14 @@ export type TypedAs = (typeof typedAs)[number]
  * while it polls, which reports an assertion once it ends; a plain read, such as `page.url()`, sends none.
  */
 export type PageCommand =
-  | { kind: 'goto'; url: GotoTarget }
-  | { kind: 'reload' }
-  | { kind: 'goBack' }
-  | { kind: 'goForward' }
+  /**
+   * `waitUntil` is the load state a navigation waits for, when the test named one other than `load`, and `referer` the
+   * `Referer` a `goto` sends, when the test gave one (C-065).
+   */
+  | { kind: 'goto'; url: GotoTarget; waitUntil?: LoadState; referer?: string }
+  | { kind: 'reload'; waitUntil?: LoadState }
+  | { kind: 'goBack'; waitUntil?: LoadState }
+  | { kind: 'goForward'; waitUntil?: LoadState }
   /**
    * A fill, or with `sequentially` the value typed key by key at the caret, as `pressSequentially` types it, `delay`
    * milliseconds each key is held (C-023).
@@ -71,8 +76,9 @@ export type PageCommand =
   | { kind: 'press'; locator?: LocatorRecipe; key: string; delay?: number; stroke?: KeyStroke; typed?: TypedAs }
   /** Options chosen with keys; `method: 'selectOption'` for Playwright's forms, whose answer names the values chosen (C-020). */
   | { kind: 'select'; locator: LocatorRecipe; choices: OptionChoiceRecord[]; multiple?: true; method?: 'selectOption' }
-  | ({ kind: 'check'; locator: LocatorRecipe } & Pick<PointerOptions, 'position'>)
-  | ({ kind: 'uncheck'; locator: LocatorRecipe } & Pick<PointerOptions, 'position'>)
+  /** A tick or an untick; `method: 'setChecked'` says the test wrote `setChecked(true)` or `setChecked(false)` (C-018). */
+  | ({ kind: 'check'; locator: LocatorRecipe; method?: 'setChecked' } & Pick<PointerOptions, 'position'>)
+  | ({ kind: 'uncheck'; locator: LocatorRecipe; method?: 'setChecked' } & Pick<PointerOptions, 'position'>)
   | { kind: 'scroll'; locator?: LocatorRecipe; x: number; y: number }
   /**
    * Gives a file input the files, as `inputFilesProblem` checks them, in place of those it held; none clears it.
@@ -93,7 +99,16 @@ export type PageCommand =
   | { kind: 'close' }
   /** Changes the size of the open page's viewport, in CSS pixels, as Playwright's `page.setViewportSize` does. */
   | { kind: 'setViewportSize'; width: number; height: number }
-  /** `facts` names what the look reads besides what every look reads, for a check that needs it (`LookFacts`). */
+  /**
+   * `clear` empties a field as `fill('')` does, through the same guard (C-070). `focus` moves the keyboard focus onto an
+   * element a person could reach, and `blur` takes it off the element (C-070b, R7). `scrollIntoView` scrolls the page
+   * until the element is in view, as Playwright's `scrollIntoViewIfNeeded` does.
+   */
+  | { kind: 'clear'; locator: LocatorRecipe }
+  | { kind: 'focus'; locator: LocatorRecipe }
+  | { kind: 'blur'; locator: LocatorRecipe }
+  | { kind: 'scrollIntoView'; locator: LocatorRecipe }
+  /** `facts` names what the look reads besides what every look reads, for a check or a read that needs it (`LookFacts`). */
   | { kind: 'observe'; locator: LocatorRecipe; after?: ObserveAfter; check?: true; facts?: LookFacts }
   | { kind: 'observePage'; after?: ObserveAfter; check?: true }
   /** `every` measures each match of `locator` and of each locator in `also`, as `toBeMisaligned` compares them. */
@@ -104,12 +119,18 @@ export type PageCommand =
    * before it in the same check, whose picture this one must match to have settled.
    */
   | ({ kind: 'observeScreenshot'; locator?: LocatorRecipe; name: string; threshold?: number; previous?: string; check?: true } & PictureOptions)
+  /**
+   * Waits, within its time, until the page's document has reached the load state `state`, as Playwright's
+   * `waitForLoadState` does, and sends no input. The runner sends it for `waitForLoadState`, `waitForURL` and a
+   * navigation's `waitUntil`, once no other document is on its way.
+   */
+  | { kind: 'observeLoadState'; state: LoadState }
 
 /** What an `observe` waits for first: a change after the page's `changes` count, or `waitMs`, whichever comes first. */
 export type ObserveAfter = { changes: number; waitMs: number }
 
-/** The commands that act, as against the three that only look. */
-export type ActionKind = Exclude<PageCommand['kind'], 'observe' | 'observePage' | 'observeLayout' | 'observeScreenshot'>
+/** The commands that act, as against those that only look. */
+export type ActionKind = Exclude<PageCommand['kind'], 'observe' | 'observePage' | 'observeLayout' | 'observeScreenshot' | 'observeLoadState'>
 
 /** The actions that open a document in the page, as `goto` does, and answer with the address it ended on. */
 export type NavigationKind = Extract<ActionKind, 'goto' | 'reload' | 'goBack' | 'goForward'>
@@ -138,8 +159,8 @@ export type ObservedItem = { text: string; visible: boolean }
  * button or an element with a checkable role. `enabled` is false for a disabled native control, and for an element
  * whose nearest `aria-disabled`, on it or an ancestor, is true. `items` lists the first `observedItemLimit` matches
  * in document order, and `itemsTruncated` says when more matched than it lists. When nothing matched, `emptyStep`
- * names the first step of the locator that kept nothing. `facts` holds what a look read for a check that asked for
- * more (`ObservedFacts`), on a page that reads them; no `observation` event carries it.
+ * names the first step of the locator that kept nothing. `facts` holds what a look read for a check or a read that
+ * asked for more (`ObservedFacts`), on a page that reads them; an `observation` event carries a read's alone.
  */
 export type Observation = {
   count: number
@@ -153,7 +174,22 @@ export type Observation = {
   itemsTruncated: boolean
   emptyStep?: EmptyStep
   facts?: ObservedFacts
+  /**
+   * R1 (D143): the one match's `value` is a password field's, a field's Retest typed a secret into, or a native secure
+   * text field's. Retest's own process judges it as it is, and writes it down nowhere, nor hands it to the test file's
+   * process or the door, as `valueWithheldFromRecord` says.
+   */
+  valueWithheld?: WithheldValue
+  /**
+   * R1 (D143): the one match's `text` and each listed match's text as every record writes them, when a field Retest
+   * typed a secret into, or anything inside one, made up part of them: that part reads `[withheld]`. Retest's own process
+   * judges `text` and `items` as they are, and writes, and hands the test file's process and the door, only these.
+   */
+  textWithheld?: TextWithheld
 }
+
+/** A look's text and listed texts as a record writes them (R1, D143). */
+export type TextWithheld = { text: string | null; items: string[] }
 
 /** A part of a look at the page: its address or its title. */
 export type PageLookPart = 'url' | 'title'
@@ -178,12 +214,16 @@ export type PageObservation = { url: string | null; title: string | null; cut?: 
  * leaves it out. `waitedMs` is how long the look waited first.
  */
 export type CommandResult =
-  | { ok: true; kind: NavigationKind; url: string; page?: PageFacts }
+  /** `stayed` marks a `goBack` or `goForward` the page had no entry for, which went nowhere and passed, as Playwright's do. */
+  | { ok: true; kind: NavigationKind; url: string; page?: PageFacts; stayed?: true }
   /**
-   * `input: 'script'` says the driver set a `fill`'s value by script, R7's named exception for a date, time, range or
-   * colour field, which the step's record then says; on any other action the runner refuses it as no real input.
+   * `input: 'script'` says the driver set a `fill`'s value by script, R7's named exception for a date, time, month,
+   * week, range or colour field, which the step's record then says, and `field` the input's type, as the page names it,
+   * which the runner judges against the exception (review finding 10). The runner refuses a script on any other field,
+   * on a fill that names none, and on any other action, as no real input.
    */
-  | { ok: true; kind: 'fill' | 'click' | 'tap' | 'hover' | 'press' | 'scroll' | 'swipe' | 'nativeKeyboard' | 'nativeAlert' | 'setViewportSize'; input?: 'script'; page?: PageFacts }
+  | { ok: true; kind: 'fill' | 'clear' | 'click' | 'tap' | 'hover' | 'press' | 'scroll' | 'swipe' | 'nativeKeyboard' | 'nativeAlert' | 'setViewportSize'; input?: 'script'; field?: string; page?: PageFacts }
+  | { ok: true; kind: 'focus' | 'blur' | 'scrollIntoView'; page?: PageFacts }
   | { ok: true; kind: 'select'; changed: boolean; values?: string[]; page?: PageFacts }
   | { ok: true; kind: 'check' | 'uncheck'; changed: boolean; via?: 'label'; page?: PageFacts }
   /** The page closed, so it names no page. */
@@ -228,17 +268,20 @@ export type CommandResult =
       page?: PageFacts
     }
   | { ok: true; kind: 'observeScreenshot'; observation: ScreenshotLook; observationId?: string; sessionId?: string; page?: PageFacts }
+  | { ok: true; kind: 'observeLoadState'; page?: PageFacts }
   | { ok: false; failure: Failure }
 
 const fillValueSchema: Schema<FillValue> = s.union([s.string(), secretRefSchema, inboxCodeRefSchema])
 
 const after = s.optional(s.object({ changes: s.number({ integer: true, min: 0 }), waitMs: s.number({ integer: true, min: 0 }) }))
 
+const waitUntil = s.optional(s.enum(loadStates))
+
 export const pageCommandSchema: Schema<PageCommand> = s.discriminatedUnion('kind', [
-  s.object({ kind: s.literal('goto'), url: s.union([s.string(), inboxLinkRefSchema]) }),
-  s.object({ kind: s.literal('reload') }),
-  s.object({ kind: s.literal('goBack') }),
-  s.object({ kind: s.literal('goForward') }),
+  s.object({ kind: s.literal('goto'), url: s.union([s.string(), inboxLinkRefSchema]), waitUntil, referer: s.optional(s.string()) }),
+  s.object({ kind: s.literal('reload'), waitUntil }),
+  s.object({ kind: s.literal('goBack'), waitUntil }),
+  s.object({ kind: s.literal('goForward'), waitUntil }),
   s.object({ kind: s.literal('fill'), locator: locatorRecipeSchema, value: fillValueSchema, sequentially: s.optional(s.literal(true)), delay: s.optional(delaySchema) }),
   s.object({
     kind: s.literal('click'),
@@ -267,8 +310,8 @@ export const pageCommandSchema: Schema<PageCommand> = s.discriminatedUnion('kind
     multiple: s.optional(s.literal(true)),
     method: s.optional(s.literal('selectOption')),
   }),
-  s.object({ kind: s.literal('check'), locator: locatorRecipeSchema, position: s.optional(elementPointSchema) }),
-  s.object({ kind: s.literal('uncheck'), locator: locatorRecipeSchema, position: s.optional(elementPointSchema) }),
+  s.object({ kind: s.literal('check'), locator: locatorRecipeSchema, position: s.optional(elementPointSchema), method: s.optional(s.literal('setChecked')) }),
+  s.object({ kind: s.literal('uncheck'), locator: locatorRecipeSchema, position: s.optional(elementPointSchema), method: s.optional(s.literal('setChecked')) }),
   s.object({ kind: s.literal('scroll'), locator: s.optional(locatorRecipeSchema), x: s.number(), y: s.number() }),
   s.object({ kind: s.literal('setInputFiles'), locator: locatorRecipeSchema, files: s.array(inputFileRecordSchema), list: s.optional(s.literal(true)) }),
   s.object({ kind: s.literal('setChooserFiles'), chooser: s.string(), files: s.array(inputFileRecordSchema), list: s.optional(s.literal(true)) }),
@@ -278,6 +321,10 @@ export const pageCommandSchema: Schema<PageCommand> = s.discriminatedUnion('kind
   s.object({ kind: s.literal('nativeAlert'), operation: s.enum(['accept', 'dismiss']), button: s.optional(s.string()) }),
   s.object({ kind: s.literal('close') }),
   s.object({ kind: s.literal('setViewportSize'), width: s.number({ integer: true, min: 1 }), height: s.number({ integer: true, min: 1 }) }),
+  s.object({ kind: s.literal('clear'), locator: locatorRecipeSchema }),
+  s.object({ kind: s.literal('focus'), locator: locatorRecipeSchema }),
+  s.object({ kind: s.literal('blur'), locator: locatorRecipeSchema }),
+  s.object({ kind: s.literal('scrollIntoView'), locator: locatorRecipeSchema }),
   s.object({ kind: s.literal('observe'), locator: locatorRecipeSchema, after, check: s.optional(s.literal(true)), facts: s.optional(lookFactsSchema) }),
   s.object({ kind: s.literal('observePage'), after, check: s.optional(s.literal(true)) }),
   s.object({
@@ -304,6 +351,7 @@ export const pageCommandSchema: Schema<PageCommand> = s.discriminatedUnion('kind
     caret: s.optional(s.enum(['hide', 'initial'])),
     scale: s.optional(s.enum(['css', 'device'])),
   }),
+  s.object({ kind: s.literal('observeLoadState'), state: s.enum(loadStates) }),
 ])
 
 export const actionKindSchema: Schema<ActionKind> = s.enum([
@@ -328,6 +376,10 @@ export const actionKindSchema: Schema<ActionKind> = s.enum([
   'setChooserFiles',
   'dragTo',
   'setViewportSize',
+  'clear',
+  'focus',
+  'blur',
+  'scrollIntoView',
 ])
 
 export const observationSchema: Schema<Observation> = s.object({
@@ -342,6 +394,8 @@ export const observationSchema: Schema<Observation> = s.object({
   itemsTruncated: s.boolean(),
   emptyStep: s.optional(emptyStepSchema),
   facts: s.optional(observedFactsSchema),
+  valueWithheld: s.optional(s.enum(withheldValues)),
+  textWithheld: s.optional(s.object({ text: s.nullable(s.string()), items: s.array(s.string()) })),
 })
 
 const pageLookPartSchema: Schema<PageLookPart> = s.enum(['url', 'title'])
@@ -356,8 +410,9 @@ export const pageObservationSchema: Schema<PageObservation> = s.object({
 const page = s.optional(pageFactsSchema)
 
 export const commandResultSchema: Schema<CommandResult> = s.union([
-  s.object({ ok: s.literal(true), kind: s.enum(['goto', 'reload', 'goBack', 'goForward']), url: s.string(), page }),
-  s.object({ ok: s.literal(true), kind: s.enum(['fill', 'click', 'tap', 'hover', 'press', 'scroll', 'swipe', 'nativeKeyboard', 'nativeAlert', 'setViewportSize']), input: s.optional(s.literal('script')), page }),
+  s.object({ ok: s.literal(true), kind: s.enum(['goto', 'reload', 'goBack', 'goForward']), url: s.string(), page, stayed: s.optional(s.literal(true)) }),
+  s.object({ ok: s.literal(true), kind: s.enum(['fill', 'clear', 'click', 'tap', 'hover', 'press', 'scroll', 'swipe', 'nativeKeyboard', 'nativeAlert', 'setViewportSize']), input: s.optional(s.literal('script')), field: s.optional(s.string()), page }),
+  s.object({ ok: s.literal(true), kind: s.enum(['focus', 'blur', 'scrollIntoView']), page }),
   s.object({ ok: s.literal(true), kind: s.literal('select'), changed: s.boolean(), values: s.optional(s.array(s.string())), page }),
   s.object({ ok: s.literal(true), kind: s.enum(['check', 'uncheck']), changed: s.boolean(), via: s.optional(s.literal('label')), page }),
   s.object({ ok: s.literal(true), kind: s.literal('close'), page }),
@@ -402,12 +457,14 @@ export const commandResultSchema: Schema<CommandResult> = s.union([
     sessionId: s.optional(s.string()),
     page,
   }),
+  s.object({ ok: s.literal(true), kind: s.literal('observeLoadState'), page }),
   s.object({ ok: s.literal(false), failure: failureSchema }),
 ])
 
 /**
  * Names a page command the way a test writes it. A `fill` value is never shown; a secret shows its name, and a code
- * or a link from an inbox its placeholder. A long `press` key or option is cut short, as messages cut any text.
+ * or a link from an inbox its placeholder. Text typed on the page's keyboard shows only its length, as its record does.
+ * A long `press` key or option is cut short, as messages cut any text.
  *
  * @example describeCommand({ kind: 'click', locator: { by: 'testId', value: 'save-task' } }) // "getByTestId('save-task').click()"
  */
@@ -429,15 +486,25 @@ export function describeCommand(command: PageCommand): string {
       const shown = method === 'dblclick' ? options : clickCount === undefined ? options : { ...options, clickCount }
       return `${describeLocator(command.locator)}.${method ?? 'click'}(${describePointerOptions(shown)})`
     }
+    case 'check':
+    case 'uncheck': {
+      if (command.method !== 'setChecked') return `${describeLocator(command.locator)}.${command.kind}(${describePointerOptions(command)})`
+      const options = describePointerOptions(command)
+      return `${describeLocator(command.locator)}.setChecked(${String(command.kind === 'check')}${options === '' ? '' : `, ${options}`})`
+    }
     case 'tap':
     case 'hover':
-    case 'check':
-    case 'uncheck':
       return `${describeLocator(command.locator)}.${command.kind}(${describePointerOptions(command)})`
     case 'press': {
-      const key = stringLiteral(shorten(command.key)) + (command.delay === undefined ? '' : `, { delay: ${command.delay} }`)
+      const delay = command.delay === undefined ? '' : `, { delay: ${command.delay} }`
+      const key = stringLiteral(shorten(command.key)) + delay
       if (command.stroke !== undefined) return `page.keyboard.${command.stroke}(${key})`
-      if (command.typed !== undefined) return `page.keyboard.${command.typed === 'keys' ? 'type' : 'insertText'}(${key})`
+      // Text typed on the page's keyboard is named by its length, as the step's record names it, never by its text, which
+      // every failure that names the command would otherwise carry (review 3, finding 9).
+      if (command.typed !== undefined) {
+        const characters = [...command.key].length
+        return `page.keyboard.${command.typed === 'keys' ? 'type' : 'insertText'}(text of ${characters} ${characters === 1 ? 'character' : 'characters'}${delay})`
+      }
       return command.locator === undefined ? `page.keyboard.press(${key})` : `${describeLocator(command.locator)}.press(${key})`
     }
     case 'select': {
@@ -477,6 +544,14 @@ export function describeCommand(command: PageCommand): string {
     }
     case 'observeScreenshot':
       return command.locator === undefined ? 'a picture of the page' : `a picture of ${describeLocator(command.locator)}`
+    case 'clear':
+    case 'focus':
+    case 'blur':
+      return `${describeLocator(command.locator)}.${command.kind}()`
+    case 'scrollIntoView':
+      return `${describeLocator(command.locator)}.scrollIntoViewIfNeeded()`
+    case 'observeLoadState':
+      return `a wait for the page's ${command.state === 'commit' ? 'commit' : stringLiteral(command.state)} state`
   }
 }
 
@@ -500,4 +575,17 @@ export function commandLocators(command: PageCommand): LocatorRecipe[] {
   const layout = command.kind === 'observeLayout' ? [...(command.other === undefined ? [] : [command.other]), ...(command.also ?? [])] : []
   const named = command.kind === 'observeLayout' ? [...own, ...layout] : command.kind === 'dragTo' ? [...own, command.target] : [...own, ...masked]
   return named.flatMap((locator) => [...(locator.frame ?? []), locator])
+}
+
+/**
+ * The command with each test id step of every locator it carries reading `attribute`, the config's `testIdAttribute`
+ * (C-004); the command itself for the default attribute. The runner writes it in for a web page before its own checks,
+ * so they see the attribute the driver will read.
+ *
+ * @example withTestIdAttributeIn({ kind: 'click', locator: { by: 'testId', value: 'save' } }, 'data-test').locator // { by: 'testId', value: 'save', attribute: 'data-test' }
+ */
+export function withTestIdAttributeIn(command: PageCommand, attribute: string): PageCommand {
+  if (attribute === defaultTestIdAttribute) return command
+  const read = parse(pageCommandSchema, testIdStepsNamed(command, attribute))
+  return read.ok ? read.value : command
 }

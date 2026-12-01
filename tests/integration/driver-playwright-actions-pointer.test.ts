@@ -1,6 +1,7 @@
 import type { TestContext } from 'node:test'
 import type { BrowserCommand, OwnedPage } from '../../src/browser/contract.ts'
 import type { CommandResult } from '../../src/protocol/commands.ts'
+import type { LocatorRecipe } from '../../src/protocol/locator.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { playwrightCapabilities } from '../../src/driver/playwright/capabilities.ts'
@@ -141,8 +142,9 @@ test('a click at a point another element covers is never pressed, and fails by n
   const failure = failureOf(await run(page, { kind: 'click', locator: target, position: { x: 10, y: 10 } }, 1500))
   t.diagnostic(`${engineUnderTest().label}: ${failure.class}: ${failure.message}`)
   assert.equal(failure.class, 'not_actionable', JSON.stringify(failure))
-  assert.equal(failure.message, `Refused: R7 real-input\nCould not click getByTestId('target') within 1500 ms: another element, <div data-testid="cover">, covers its point { x: 10, y: 10 }.\nClose what covers it first, or check that it belongs there.`)
-  assert.equal(failure.details?.['rule'], 'R7')
+  // A cover Playwright's own wait found is that wait failing, with no rule (D151, review 3 finding 7).
+  assert.equal(failure.message, `Could not click getByTestId('target') within 1500 ms: another element, <div data-testid="cover">, covers its point { x: 10, y: 10 }.`)
+  assert.equal(failure.details?.['rule'], undefined)
   assert.deepEqual([failure.details?.['atX'], failure.details?.['atY']], [10, 10])
   assert.deepEqual(await clicksOf(page), [])
   assertOk(await run(page, { kind: 'click', locator: target, position: { x: 150, y: 10 } }))
@@ -213,4 +215,35 @@ test('a click cut while Playwright holds its keys says it may have gone and name
   assert.equal(failure.details?.['inputSent'], true, JSON.stringify(failure))
   assert.match(failure.message, / Shift may still be held down on the page's keyboard\.$/)
   assert.equal(failure.details?.['mayBeHeld'], 'Shift')
+})
+
+// Review 3, finding 6: Playwright presses a click's modifiers where the keyboard focus is. With the focus in a frame and
+// the element in the page, the frame hears the modifier go down and up, as a person's Shift reaches what has the focus,
+// where its guard used to stop it as typing nothing armed.
+test('a Shift-click on the page reaches the frame that holds the keyboard focus with its Shift', { skip }, async (t) => {
+  const site = await servePages(t, {
+    '/': `<!doctype html><meta charset="utf-8"><button data-testid="target">Target</button><p data-testid="clicked"></p>
+<iframe data-testid="frame" src="/frame" style="width:300px;height:80px"></iframe><script>
+  // A toolbar button keeps the focus where it was: its press moves no focus.
+  document.querySelector('[data-testid="target"]').addEventListener('mousedown', (event) => event.preventDefault())
+  document.querySelector('[data-testid="target"]').addEventListener('click', (event) => {
+    document.querySelector('[data-testid="clicked"]').textContent = 'click' + (event.shiftKey ? ':shift' : '')
+  })
+</script>`,
+    '/frame': `<!doctype html><meta charset="utf-8"><input data-testid="search" aria-label="Search"><p data-testid="keys"></p><script>
+  const keysHeard = []
+  for (const type of ['keydown', 'keyup']) addEventListener(type, (event) => {
+    keysHeard.push(type + ':' + event.key)
+    document.querySelector('[data-testid="keys"]').textContent = keysHeard.join(' ')
+  }, true)
+</script>`,
+  })
+  const page = await openPage(t, browser(), site.url)
+  assertOk(await goto(page, '/'))
+  const search: LocatorRecipe = { by: 'testId', value: 'search', frame: [{ by: 'testId', value: 'frame' }] }
+  assertOk(await page.execute({ kind: 'click', locator: search }, defaultTimeouts.action))
+  assertOk(await page.execute({ kind: 'click', locator: target, modifiers: ['Shift'] }, defaultTimeouts.action))
+  assert.equal((await observe(page, 'clicked')).text, 'click:shift')
+  const keys: LocatorRecipe = { by: 'testId', value: 'keys', frame: [{ by: 'testId', value: 'frame' }] }
+  assert.equal((await observe(page, keys)).text, 'keydown:Shift keyup:Shift', 'the frame with the focus heard the Shift go down and up')
 })

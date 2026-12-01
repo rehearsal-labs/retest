@@ -1,10 +1,14 @@
+import type { BrowserCommand } from '../../src/browser/contract.ts'
+import type { LocatorRecipe } from '../../src/protocol/locator.ts'
 import type { FinishedRun } from './cli-harness.ts'
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { EDIT_HEADING } from '../../fixtures/task-app/leaving-page.ts'
-import { assertOk, byTestId, click, failureOf as commandFailure, goto, launch, observe, openApp, openPage, servePages } from './browser-harness.ts'
+import { hasElementIdentity } from '../../src/agent/identity.ts'
+import { sendAction } from '../../src/runner/before-action.ts'
+import { assertOk, byTestId, click, failureOf as commandFailure, goto, launch, observe, openApp, openPage, scratchFolder, servePages } from './browser-harness.ts'
 import { configSource, eventsOf, hostScript, runCli, runHost, runProject, testNamed, writeProject } from './cli-harness.ts'
 import { drivenByPlaywright, engineUnderTest } from './engines.ts'
 
@@ -292,3 +296,319 @@ test(`the driver answers stale at the hand-over when the element is not the one 
   assert.equal((await observe(opened, 'heard')).text, '', 'the page heard no click')
 })
 
+
+// Review finding 7: the runner's look is keyed, and the action pinned to the element it judged; a key is judged visible
+// and enabled again as it goes; and a page hears Retest focus a field once, however the hand-over ends. The page writes
+// what it heard, each focus and each key with the test id of its element.
+const identityPage = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Identity</title><link rel="icon" href="data:,"></head>
+<body>
+<div data-testid="slot"><input aria-label="Code" data-testid="code"></div>
+<button type="button" data-testid="validate">Validate</button>
+<input aria-label="Locked" data-testid="locked" aria-disabled="true">
+<input aria-label="Restless" data-testid="restless">
+<select aria-label="Country" data-testid="restless-select"><option>Armenia</option><option>Canada</option></select>
+<p data-testid="heard"></p>
+<script>
+const byTestId = (id) => document.querySelector('[data-testid="' + id + '"]')
+const heard = (what) => { byTestId('heard').textContent += what + ' ' }
+addEventListener('keydown', (event) => heard('key:' + (event.target.dataset?.testid ?? 'page')), true)
+addEventListener('focus', (event) => {
+  const target = event.target
+  if (!(target instanceof HTMLElement) || target.dataset.testid === undefined) return
+  heard('focus:' + target.dataset.testid)
+  // The app replaces this field and this select with a copy each time either takes the focus.
+  if (target.dataset.testid === 'restless' || target.dataset.testid === 'restless-select') target.replaceWith(target.cloneNode(true))
+}, true)
+// While it validates, the app replaces the field with a disabled one of the same name, as a form that renders again does.
+byTestId('validate').addEventListener('click', () => { byTestId('slot').innerHTML = '<input aria-label="Code" data-testid="code" aria-disabled="true">' })
+</script>
+</body>
+</html>`
+
+// How often the page heard `what`.
+function heardTimes(text: string | null | undefined, what: string): number {
+  return (text ?? '').split(' ').filter((word) => word === what).length
+}
+
+test(`review finding 7: an action reaches the element the runner judged, a key is judged again as it goes, and a page hears one focus, on ${engine.label}`, async (t) => {
+  if (!playwright) return t.skip("Retest's own drivers look for their element themselves")
+  const site = await servePages(t, { '/': identityPage })
+  const opened = await openPage(t, await launch(t), site.url)
+  assertOk(await goto(opened, '/'))
+  const code = byTestId('code')
+
+  await t.test('an action pinned to the element a look found, which the page then replaced, sends nothing', async () => {
+    assert.ok(hasElementIdentity(opened), 'the page offers element identity')
+    const looked = await opened.lookToAct?.(code, 2000)
+    assert.ok(looked !== undefined && looked.result.ok && looked.keys.length === 1, JSON.stringify(looked))
+    const [key] = looked.keys
+    assert.ok(key !== undefined)
+    assertOk(await click(opened, 'validate', 2000))
+    const pinned = await opened.dispatchTo({ kind: 'press', locator: code, key: 'Enter' }, key, 2000)
+    assert.deepEqual([pinned.result.ok ? undefined : pinned.result.failure.details?.['refused'], pinned.input], ['moved', 'not_sent'], JSON.stringify(pinned.result))
+    const heard = (await observe(opened, 'heard')).text
+    assert.equal(heardTimes(heard, 'key:code'), 0, 'the page heard no key')
+    assert.equal(heardTimes(heard, 'focus:code'), 0, 'nor a focus of the field')
+  })
+
+  await t.test('R7: a key on the disabled field the page put in its place is refused through the runner, and the page hears no key', async () => {
+    const refused = commandFailure(await sendAction(opened, { kind: 'press', locator: code, key: 'Enter' }, 1000))
+    assert.equal(refused.class, 'not_actionable', refused.message)
+    assert.equal(refused.details?.['rule'], 'R7', refused.message)
+    assert.equal(refused.details?.['check'], 'enabled', refused.message)
+    assert.equal(heardTimes((await observe(opened, 'heard')).text, 'key:code'), 0)
+  })
+
+  await t.test('R7: a key the driver is handed for a field that is not enabled, as one the page disabled after the look, is refused as it goes', async () => {
+    const refused = commandFailure(await opened.execute({ kind: 'press', locator: byTestId('locked'), key: 'a' }, 1000))
+    assert.equal(refused.class, 'not_actionable', refused.message)
+    assert.equal(refused.details?.['check'], 'enabled', refused.message)
+    assert.equal(refused.details?.['rule'], 'R7', refused.message)
+    assert.match(refused.message, /^Refused: R7 real-input\n/)
+    const heard = (await observe(opened, 'heard')).text
+    assert.equal(heardTimes(heard, 'key:locked'), 0, 'the page heard no key')
+    assert.equal(heardTimes(heard, 'focus:locked'), 0, 'nor a focus of the field')
+  })
+
+  await t.test('a field the page replaces as it takes the focus hears Retest focus it once, and no text', async () => {
+    const result = await sendAction(opened, { kind: 'fill', locator: byTestId('restless'), value: 'Ada' }, 1500)
+    assert.equal(result.ok, false, JSON.stringify(result))
+    const heard = (await observe(opened, 'heard')).text
+    assert.equal(heardTimes(heard, 'focus:restless'), 1, `the page heard: ${heard ?? ''}`)
+    assert.equal(heardTimes(heard, 'key:restless'), 0)
+  })
+
+  // Review 3, finding 5: the select's own plan read focuses it, and the call says so, as a field's read does.
+  await t.test('a select the page replaces as it takes the focus hears Retest focus it once, and no key', async () => {
+    const result = await sendAction(opened, { kind: 'select', locator: byTestId('restless-select'), choices: [{ label: 'Canada' }] }, 1500)
+    assert.equal(result.ok, false, JSON.stringify(result))
+    const refused = commandFailure(result)
+    assert.equal(refused.details?.['focusSent'], true, refused.message)
+    const heard = (await observe(opened, 'heard')).text
+    assert.equal(heardTimes(heard, 'focus:restless-select'), 1, `the page heard: ${heard ?? ''}`)
+    assert.equal(heardTimes(heard, 'key:restless-select'), 0)
+  })
+})
+
+// The door's pinned fill cases on the driver: an action pinned to an element that moves while it waits for that element
+// ends as moved, nothing sent. A wait of Retest's own (a key, a select, files) ends at once. Playwright's own wait (a
+// click, setChecked) cannot be stopped from outside without risking input, so it ends when its time runs out, and only
+// then says the element moved. Every element is disabled, so each action waits; two seconds after the page loads it puts
+// each list's last element first, so another element takes the pinned one's place. The page writes every input event
+// it hears.
+const movingPage = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Moving</title><link rel="icon" href="data:,"></head>
+<body>
+<div data-testid="buttons"><button type="button" disabled>One</button><button type="button" disabled>Two</button><button type="button" disabled>Three</button></div>
+<div data-testid="fields"><input aria-label="One" disabled><input aria-label="Two" disabled><input aria-label="Three" disabled></div>
+<div data-testid="selects"><select aria-label="One" disabled><option>a</option><option>b</option></select><select aria-label="Two" disabled><option>a</option><option>b</option></select><select aria-label="Three" disabled><option>a</option><option>b</option></select></div>
+<div data-testid="boxes"><input type="checkbox" aria-label="One" disabled><input type="checkbox" aria-label="Two" disabled><input type="checkbox" aria-label="Three" disabled></div>
+<div data-testid="uploads"><input type="file" aria-label="One" disabled><input type="file" aria-label="Two" disabled><input type="file" aria-label="Three" disabled></div>
+<p data-testid="heard"></p>
+<script>
+for (const type of ['pointerdown', 'click', 'keydown', 'input', 'change']) addEventListener(type, () => { document.querySelector('[data-testid="heard"]').textContent += type + ' ' }, true)
+setTimeout(() => { for (const list of document.querySelectorAll('div[data-testid]')) list.prepend(list.lastElementChild) }, 2000)
+</script>
+</body>
+</html>`
+
+// The second element of a list, by its place.
+function second(list: string): LocatorRecipe {
+  return { by: 'css', selector: `[data-testid=${list}] > *`, pick: 1 }
+}
+
+test(`an action pinned to an element that moves while it waits ends as moved, and the page hears nothing, on ${engine.label}`, async (t) => {
+  if (!playwright) return t.skip("Retest's own drivers look for their element themselves")
+  const site = await servePages(t, { '/': movingPage })
+  const opened = await openPage(t, await launch(t), site.url)
+  assert.ok(hasElementIdentity(opened), 'the page offers element identity')
+  const file = join(await scratchFolder(t), 'notes.txt')
+  await writeFile(file, 'notes')
+  // Each action, and whose wait it is: Retest's own, which ends at once, or Playwright's, which runs out its time.
+  const actions: readonly (readonly [string, BrowserCommand, 'retest' | 'playwright'])[] = [
+    ['a click', { kind: 'click', locator: second('buttons') }, 'playwright'],
+    ['a key', { kind: 'press', locator: second('fields'), key: 'a' }, 'retest'],
+    ['a select', { kind: 'select', locator: second('selects'), choices: [{ label: 'b' }] }, 'retest'],
+    ['setChecked', { kind: 'check', locator: second('boxes'), method: 'setChecked' }, 'playwright'],
+    ['a file', { kind: 'setInputFiles', locator: second('uploads'), files: [{ path: file, folder: '/' }], paths: [file], mimeTypes: [null] }, 'retest'],
+  ]
+  for (const [name, command, waits] of actions) {
+    await t.test(name, async () => {
+      assertOk(await goto(opened, '/'))
+      const locator = 'locator' in command && command.locator !== undefined ? command.locator : assert.fail('every action here names its element')
+      const looked = await opened.lookToAct?.(locator, 2000)
+      const [key] = looked?.keys ?? []
+      assert.ok(key !== undefined, JSON.stringify(looked))
+      const startedAt = performance.now()
+      const answered = await opened.dispatchTo(command, key, 4000) // a time past the move at two seconds, which a wait of Retest's own must not run out
+      const tookMs = performance.now() - startedAt
+      assert.deepEqual([answered.result.ok ? undefined : answered.result.failure.details?.['refused'], answered.input], ['moved', 'not_sent'], JSON.stringify(answered.result))
+      if (waits === 'retest') assert.ok(tookMs < 3500, `answered ${Math.round(tookMs)} ms after it was handed over, not at the move`)
+      assert.equal((await observe(opened, 'heard')).text, '', 'the page heard no input')
+    })
+  }
+})
+
+// The pin is for the input, not for the read after it (the Electron flow's check()): an app that draws its list again
+// on each change replaces the box Retest clicked with a new one, here within the change itself, so the box is gone when
+// Retest reads. The state is then read through the test's own locator as it finds the box. `/unchecked` draws the new box
+// unchecked, as when the tick did not take; `/twice` draws two boxes of the same name in its place. A select is drawn
+// again on each change the same way.
+const redrawPage = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Redraw</title><link rel="icon" href="data:,"></head>
+<body>
+<div data-testid="list"></div>
+<div data-testid="aside"></div>
+<div data-testid="sizes"></div>
+<p data-testid="changes">0</p>
+<script>
+const mode = location.pathname.slice(1)
+let changes = 0
+const heard = () => { changes += 1; document.querySelector('[data-testid="changes"]').textContent = String(changes) }
+const list = document.querySelector('[data-testid="list"]')
+// The page's main thread busy for two seconds in slices of 300 ms, so it answers Retest only now and then.
+function busy() {
+  const until = performance.now() + 2000
+  const slice = () => {
+    const end = performance.now() + 300
+    while (performance.now() < end) {}
+    if (performance.now() < until) setTimeout(slice, 0)
+  }
+  setTimeout(slice, 0)
+}
+function drawList(copies, checked) {
+  list.innerHTML = Array.from({ length: copies }, () => '<label><input type="checkbox" aria-label="Done"' + (checked ? ' checked' : '') + '> Done</label>').join('')
+  for (const box of list.querySelectorAll('input')) box.addEventListener('change', (event) => {
+    heard()
+    if (mode === 'moved-busy') {
+      // The clicked box is moved aside, untouched, under another name, and an already ticked box takes its place.
+      event.target.checked = false
+      event.target.setAttribute('aria-label', 'Moved')
+      document.querySelector('[data-testid="aside"]').append(event.target.closest('label'))
+      list.innerHTML = '<label><input type="checkbox" aria-label="Done" checked> Done</label>'
+      busy()
+      return
+    }
+    drawList(mode === 'twice' ? 2 : 1, mode === 'unchecked' ? false : event.target.checked)
+    if (mode === 'redraw-busy') busy()
+  })
+}
+const sizes = document.querySelector('[data-testid="sizes"]')
+function drawSizes(value) {
+  sizes.innerHTML = '<select aria-label="Size"><option>Small</option><option>Large</option></select>'
+  const select = sizes.querySelector('select')
+  select.value = value
+  select.addEventListener('change', (event) => {
+    heard()
+    drawSizes(event.target.value)
+  })
+}
+drawList(1, false)
+drawSizes('Small')
+</script>
+</body>
+</html>`
+
+test(`a box or a select the page draws again as it changes is read through the test's locator after the one input, on ${engine.label}`, async (t) => {
+  if (!playwright) return t.skip("Retest's own drivers read the box through the test's locator already")
+  const site = await servePages(t, { '/': redrawPage, '/unchecked': redrawPage, '/twice': redrawPage, '/moved-busy': redrawPage, '/redraw-busy': redrawPage })
+  const opened = await openPage(t, await launch(t), site.url)
+  const done: LocatorRecipe = { by: 'role', role: 'checkbox', name: 'Done' }
+  const changes = async (): Promise<string | null | undefined> => (await observe(opened, 'changes')).text
+
+  await t.test('check(), uncheck() and setChecked(true) each read the box now in its place, and click it once', async () => {
+    assertOk(await goto(opened, '/'))
+    const commands: readonly BrowserCommand[] = [{ kind: 'check', locator: done }, { kind: 'uncheck', locator: done }, { kind: 'check', locator: done, method: 'setChecked' }]
+    for (const command of commands) {
+      const ticked = await sendAction(opened, command, 5000)
+      assert.deepEqual(ticked.ok ? [ticked.kind, 'changed' in ticked ? ticked.changed : undefined] : ticked, [command.kind, true])
+    }
+    assert.equal(await changes(), '3', 'one click each')
+  })
+
+  await t.test('selectOption reads the select now in its place, and names the value it chose', async () => {
+    assertOk(await goto(opened, '/'))
+    const chosen = await sendAction(opened, { kind: 'select', locator: { by: 'label', text: 'Size' }, choices: [{ label: 'Large' }], method: 'selectOption' }, 5000)
+    assert.deepEqual(chosen.ok && chosen.kind === 'select' ? [chosen.changed, 'values' in chosen ? chosen.values : undefined] : chosen, [true, ['Large']])
+  })
+
+  await t.test('a box drawn again unchecked fails as one that stayed unchecked, clicked once', async () => {
+    assertOk(await goto(opened, '/unchecked'))
+    const failed = commandFailure(await sendAction(opened, { kind: 'check', locator: done }, 1500))
+    assert.equal(failed.class, 'not_actionable', failed.message)
+    assert.equal(failed.message, "Could not check getByRole('checkbox', { name: 'Done' }): Retest clicked it once, and it stayed unchecked. Retest does not click again.")
+    assert.equal(await changes(), '1', 'clicked once')
+  })
+
+  // Review 3, finding 1: a page too busy to answer whether the clicked box is still there is not a page that removed it.
+  await t.test('on a busy page, a box moved aside unticked fails as one that stayed unchecked, never read from the box now in its place', async () => {
+    assertOk(await goto(opened, '/moved-busy'))
+    const failed = commandFailure(await sendAction(opened, { kind: 'check', locator: done }, 5000))
+    assert.equal(failed.class, 'not_actionable', failed.message)
+    assert.equal(failed.message, "Could not check getByRole('checkbox', { name: 'Done' }): Retest clicked it once, and it stayed unchecked. Retest does not click again.")
+    assert.equal(await changes(), '1', 'clicked once')
+  })
+
+  await t.test('on a busy page, a box drawn again ticked still reads as checked', async () => {
+    assertOk(await goto(opened, '/redraw-busy'))
+    const ticked = await sendAction(opened, { kind: 'check', locator: done }, 5000)
+    assert.deepEqual(ticked.ok ? [ticked.kind, 'changed' in ticked ? ticked.changed : undefined] : ticked, ['check', true])
+    assert.equal(await changes(), '1', 'clicked once')
+  })
+
+  await t.test('two boxes drawn in its place fail by name, and Retest picks neither', async () => {
+    assertOk(await goto(opened, '/twice'))
+    const failed = commandFailure(await sendAction(opened, { kind: 'check', locator: done }, 1500))
+    assert.equal(failed.class, 'outcome_unknown', failed.message)
+    assert.equal(failed.message, "Could not check getByRole('checkbox', { name: 'Done' }): Retest clicked it once, and then getByRole('checkbox', { name: 'Done' }) matched 2 elements, not one, so it cannot tell whether it is checked. Retest does not click again.")
+    assert.deepEqual(failed.details, { check: 'state', count: 2, inputSent: true })
+    assert.equal(await changes(), '1', 'clicked once')
+  })
+})
+
+// Review finding 2: R7's tap is asked of the page an action is for, so a popup of a touch screen's page taps too.
+const touchOpener = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Opener</title><link rel="icon" href="data:,"></head>
+<body><button type="button" data-testid="open" onclick="window.open('/popup')">Open</button></body></html>`
+
+const touchPopup = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Popup</title><link rel="icon" href="data:,"></head>
+<body><button type="button" data-testid="target" style="width: 200px; height: 80px">Confirm</button><p data-testid="heard"></p>
+<script>
+  const heard = []
+  for (const type of ['touchstart', 'pointerdown']) {
+    addEventListener(type, (event) => {
+      heard.push(type + (typeof event.pointerType === 'string' && event.pointerType !== '' ? ':' + event.pointerType : ''))
+      document.querySelector('[data-testid="heard"]').textContent = heard.join(' ')
+    }, true)
+  }
+</script></body></html>`
+
+const touchPopupTests = `import { expect, test } from '@rehearsal-labs/retest'
+
+test('R7: a click in a popup of a touch screen goes as a tap', async ({ page }) => {
+  await page.goto('/')
+  const popup = await page.popup(() => page.getByTestId('open').click())
+  await popup.getByTestId('target').click()
+  await expect(popup.getByTestId('heard')).toHaveText(/touchstart|pointerdown:touch/)
+})
+`
+
+test(`R7: a click in a popup of a touch screen goes as a tap, and its step says so, on ${engine.label}`, async (t) => {
+  if (!playwright) return t.skip("Retest's own drivers decide a tap themselves")
+  const site = await servePages(t, { '/': touchOpener, '/popup': touchPopup })
+  const screen = 'emulate: { viewport: { width: 412, height: 915 }, deviceScaleFactor: 2, touch: true }'
+  const root = await writeProject(t, {
+    'retest.config.ts': configSource(`{ apps: { web: ${engine.target(`baseUrl: ${JSON.stringify(site.url)}, ${screen}`)} } }`),
+    'tests/touch.retest.ts': touchPopupTests,
+  })
+  const run = await runProject(t, root, { env: engine.environment })
+  const result = testNamed(run, 'R7: a click in a popup of a touch screen goes as a tap')
+  assert.equal(result.status, 'passed', JSON.stringify(result.failure))
+  const actions = eventsOf(run.events, 'action.completed').filter((event) => event.testId === result.testId)
+  assert.deepEqual(actions.map((event) => [event.session, event.command]), [['web', 'goto'], ['web', 'tap'], ['web/popup-1', 'tap']], 'each click went, and was recorded, as a tap')
+})

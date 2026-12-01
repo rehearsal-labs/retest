@@ -112,10 +112,15 @@ export class TestRoutes {
   // A request the route matched, whose answer the browser would not take: the page failed it instead, so the test's own
   // answer never reached the page, and the test fails for it. The failure names the engine in use (lane D7, review
   // finding 13).
-  #refused(app: string, browser: string, { pattern, url, reason, scope, secret }: RouteRefusal): void {
+  #refused(app: string, browser: string, { pattern, url, reason, scope, secret, serviceWorker }: RouteRefusal): void {
     const { testId, attemptId } = this.#host
     const parsed = URL.parse(url)
     const address = this.#host.redact(parsed === null ? url : originAndPath(parsed))
+    // No route answered a document a service worker served: the test fails, and no route event is written for it.
+    if (serviceWorker === true && secret !== undefined) {
+      if (this.#host.answerable()) this.#host.observe(workerAfterSecret({ address, secret }))
+      return
+    }
     const written = this.#written(pattern)
     const call = scope === 'context' ? 'context.route' : 'page.route'
     const problem: Failure = secret === undefined
@@ -170,6 +175,22 @@ function removedReply(request: Exclude<RouteRequest, { kind: 'add' }>, removed: 
 
 function redacted(problem: Failure, redact: (text: string) => string): Failure {
   return { ...problem, message: redact(problem.message) }
+}
+
+/**
+ * R1's failure for a document a service worker answered after a secret was typed (review 3's finding 5): in a test with
+ * a route, the worker's cache may hold a made-up page, so Retest cannot tell it from one, as at the fill.
+ *
+ * @example workerAfterSecret({ address: 'http://127.0.0.1:4173/help', secret: 'password' }).details?.['reader'] // 'service-worker'
+ */
+export function workerAfterSecret(arrived: { readonly address: string; readonly secret: string }): Failure {
+  const { address, secret } = arrived
+  return ruleRefusal('R1', {
+    class: 'not_actionable',
+    happened: `A service worker answered ${address} after ${secretPlaceholder(secret)} was typed into a page whose fields a document there could read. A route of this test may have filled the worker's cache, so Retest cannot tell whether a made-up response served it.`,
+    todo: "Type the secret in a test with no route, or give this target serviceWorkers: 'block'.",
+    details: { check: madeUpAfterSecretCheck, url: address, secret, reader: 'service-worker' },
+  })
 }
 
 /**

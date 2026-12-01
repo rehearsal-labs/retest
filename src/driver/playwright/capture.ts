@@ -9,6 +9,7 @@ import type { EmptyStep, LocatorRecipe } from '../../protocol/locator.ts'
 import type { PageFacts } from '../../protocol/page-facts.ts'
 import type { ScreenshotTarget } from '../../protocol/screenshot.ts'
 import type { MeasuredPage, MeasuredTarget } from './capture-measure.ts'
+import type { CDPSession } from './library.ts'
 import type { PageSession } from './session.ts'
 import { pageFactsOf } from '../../browser/document-facts.ts'
 import { originAndPath } from '../../browser/page-url.ts'
@@ -19,13 +20,16 @@ import { layoutLimits } from '../../protocol/layout.ts'
 import { describeLocator, sameFramePath } from '../../protocol/locator.ts'
 import { defaultMaskColor } from '../../protocol/screenshot.ts'
 import { Call } from './call.ts'
+import { chromeSessionOf } from './chrome-capture.ts'
 import { measurePage } from './capture-measure.ts'
 import { pageFrameSource } from './capture-frames.ts'
-import { maskedPicture, paintMasks } from './pictures-mask.ts'
+import { placedElement, within } from './pictures-frames.ts'
+import { maskedPicture, paintMasks, stilled } from './pictures-mask.ts'
 import { connectionEnded, failureFromPlaywright, isBetweenDocuments } from './errors.ts'
 import { noteChanges, waitAfter } from './finders-changes.ts'
-import { changesPart, readAnswer } from './finders-engine.ts'
+import { changesPart, lookEngineName, readAnswer } from './finders-engine.ts'
 import { enterFrames, frameNavigationsOf } from './finders-look.ts'
+import { ownPartIn } from './joined-selector.ts'
 import { locate } from './locators.ts'
 
 // Lane B5, pictures and layout: the screenshot, the picture a screenshot check compares, the layout measure, and frame
@@ -55,13 +59,16 @@ export function comparedAs(request: PictureRequest): { animations: 'disabled' | 
 
 /**
  * A PNG of the page's viewport within `timeoutMs`, at the page's device scale. Sends no input. A page that cannot be
- * pictured throws a `BrowserError` with the failure.
+ * pictured throws a `BrowserError` with the failure. A Chromium page opening another document is pictured by Chrome's
+ * own capture (C-062).
  */
 export async function screenshot(session: PageSession, timeoutMs: number): Promise<Uint8Array> {
   const call = new Call({ timeoutMs })
   const command = 'take a screenshot'
   const lost = session.lost()
   if (lost !== undefined) throw new BrowserError(connectionEnded(command, false, lost))
+  const chrome = chromeSessionOf(session.page)
+  if (chrome !== undefined && session.navigation.opening() !== undefined) return chromeCapture(session, chrome, call, timeoutMs)
   for (;;) {
     try {
       return await session.page.screenshot({ type: 'png', ...asShown, timeout: call.deadline.commandTimeoutMs })
@@ -73,6 +80,19 @@ export async function screenshot(session: PageSession, timeoutMs: number): Promi
       }
       throw new BrowserError(failureFromPlaywright(error, { command, timeoutMs, inputSent: false, lost: session.lost() }), { cause: error })
     }
+  }
+}
+
+// Lane G5, C-062: a Chromium page opening another document is pictured by Chrome's own capture of its view, through the
+// session the page was given as it appeared (chrome-capture.ts): the viewport as shown, at the device scale, as `asShown`
+// takes it. Firefox and WebKit answered Playwright's screenshot in 8 to 24 ms in the same state, so they keep it.
+async function chromeCapture(session: PageSession, held: Promise<CDPSession>, call: Call, timeoutMs: number): Promise<Uint8Array> {
+  try {
+    const chrome = await call.within(held)
+    const { data } = await call.within(chrome.send('Page.captureScreenshot', { format: 'png' }))
+    return Buffer.from(data, 'base64')
+  } catch (error) {
+    throw new BrowserError(failureFromPlaywright(error, { command: 'take a screenshot', timeoutMs, inputSent: false, lost: session.lost() }), { cause: error })
   }
 }
 
@@ -96,46 +116,56 @@ export async function takePicture(session: PageSession, request: PictureRequest,
   }
   const lost = session.lost()
   if (lost !== undefined) return { ok: false, failure: connectionEnded(described, false, lost) }
-  // The picture's clip is measured in the page's own coordinates, which an element in a frame does not have.
-  if (locator !== undefined && (locator.frame ?? []).length > 0) {
-    return { ok: false, failure: { class: 'unsupported', message: `Could not ${described}: Retest does this in the page's own document only, not inside a frame yet, so it sent nothing.`, details: { inputSent: false } } }
-  }
   const taken = comparedAs(request)
   const color = request.maskColor ?? defaultMaskColor
+  const still = taken.animations === 'disabled'
+  const masked = (request.mask ?? []).length > 0
   try {
     if (locator === undefined) {
       const read = await readSettled(session, [], { words: false, every: false }, call)
       if (!read.ok) return read
-      const shot = await maskedPicture(session, { masks: request.mask, still: taken.animations === 'disabled' }, call, () => session.page.screenshot({ type: 'png', ...taken, timeout: call.deadline.commandTimeoutMs }))
+      const shot = await stilled(session, still && masked, call, () => maskedPicture(session, request.mask, call, () => session.page.screenshot({ type: 'png', ...taken, timeout: call.deadline.commandTimeoutMs })))
       if (!shot.ok) return shot
       const viewport = { left: 0, top: 0, right: read.look.viewport.width, bottom: read.look.viewport.height }
       return { ok: true, png: paintMasks(shot.png, shot.boxes, viewport, color), scale: pictureScale(taken, read.measured.viewport.scale) }
     }
     const located = locate(session.page, locator)
     if (!located.ok) return located
-    const first = await elementOf(session, located, call)
-    if (!first.ok || 'target' in first) return first
-    // C-059: an element that runs past the viewport is scrolled into view, as Playwright's locator.screenshot does.
-    let element = first
-    let scrolled = false
-    if (first.outside) {
-      if (first.larger) return { ok: true, target: { count: 1, refused: 'larger' }, page: first.page }
-      await located.locator.scrollIntoViewIfNeeded({ timeout: call.deadline.commandTimeoutMs })
-      scrolled = true
-      const again = await elementOf(session, located, call)
-      if (!again.ok || 'target' in again) return again
-      if (again.outside) return { ok: true, target: { count: 1, refused: again.larger ? 'larger' : 'outside' }, page: again.page }
-      element = again
-    }
-    const { clip, page, scale } = element
-    // Playwright's clip of a page's picture is measured from the viewport's top left corner, as the box is.
-    const box = { x: clip.left, y: clip.top, width: clip.right - clip.left, height: clip.bottom - clip.top }
-    const shot = await maskedPicture(session, { masks: request.mask, still: taken.animations === 'disabled' }, call, () => session.page.screenshot({ type: 'png', ...taken, clip: box, timeout: call.deadline.commandTimeoutMs }))
-    if (!shot.ok) return shot
-    return { ok: true, png: paintMasks(shot.png, shot.boxes, clip, color), scale: pictureScale(taken, scale), clip, page, ...(scrolled ? { scrolled: true } : {}) }
+    // Review finding 4: the element is measured, scrolled to and masked with the page's animations stopped, as the
+    // picture shows it, so its clip and the picture come from one moment.
+    return await stilled(session, still, call, () => elementPicture(session, { located, request, taken, color }, call))
   } catch (error) {
     return { ok: false, failure: failureFromPlaywright(error, { command: described, timeoutMs, inputSent: false, lost: session.lost(), signal: call.signal }) }
   }
+}
+
+// The picture of the one shown element `located` finds, scrolled into view when it runs past the viewport (C-059),
+// clipped to its box, with its masks painted over.
+async function elementPicture(session: PageSession, options: { readonly located: MeasuredTarget; readonly request: PictureRequest; readonly taken: ReturnType<typeof comparedAs>; readonly color: string }, call: Call): Promise<TakenPicture> {
+  const { located, request, taken, color } = options
+  // C-037: an element inside a frame is measured by Playwright's own reads, in the top page's coordinates.
+  const framed = (request.locator?.frame ?? []).length > 0
+  const place = (): Promise<Placed | Unplaced> => (framed ? framedElementOf(session, located, call) : elementOf(session, located, call))
+  const first = await place()
+  if (!first.ok || 'target' in first) return first
+  // C-059: an element that runs past the viewport is scrolled into view, as Playwright's locator.screenshot does.
+  let element = first
+  let scrolled = false
+  if (first.outside) {
+    if (first.larger) return { ok: true, target: { count: 1, refused: 'larger' }, page: first.page }
+    await located.locator.scrollIntoViewIfNeeded({ timeout: call.deadline.commandTimeoutMs })
+    scrolled = true
+    const again = await place()
+    if (!again.ok || 'target' in again) return again
+    if (again.outside) return { ok: true, target: { count: 1, refused: again.larger ? 'larger' : 'outside' }, page: again.page }
+    element = again
+  }
+  const { clip, page, scale } = element
+  // Playwright's clip of a page's picture is measured from the viewport's top left corner, as the box is.
+  const box = { x: clip.left, y: clip.top, width: clip.right - clip.left, height: clip.bottom - clip.top }
+  const shot = await maskedPicture(session, request.mask, call, () => session.page.screenshot({ type: 'png', ...taken, clip: box, timeout: call.deadline.commandTimeoutMs }))
+  if (!shot.ok) return shot
+  return { ok: true, png: paintMasks(shot.png, shot.boxes, clip, color), scale: pictureScale(taken, scale), clip, page, ...(scrolled ? { scrolled: true } : {}) }
 }
 
 /**
@@ -188,8 +218,9 @@ function eachOf(look: LayoutLook, places: readonly number[]): MeasuredElement[] 
 // between the two then counts as one after the measure, so the next look's wait never misses it. Undefined while the main
 // frame is between two documents; the next look then waits on its own delays.
 async function countChanges(session: PageSession, call: Call): Promise<number | undefined> {
+  const changesRead = ownPartIn(session.page, lookEngineName, changesPart)
   try {
-    const text = await call.within(session.page.locator(changesPart).textContent({ timeout: call.deadline.commandTimeoutMs }))
+    const text = await call.within(changesRead.textContent({ timeout: call.deadline.commandTimeoutMs }))
     return noteChanges(session, readAnswer(text, 0))
   } catch (error) {
     if (isBetweenDocuments(error)) return undefined
@@ -262,6 +293,25 @@ function pictureScale(taken: { scale: 'css' | 'device' }, device: number): numbe
 type Placed = { readonly ok: true; readonly clip: LayoutBox; readonly outside: boolean; readonly larger: boolean; readonly page: PageFacts; readonly scale: number }
 
 type Unplaced = { readonly ok: true; readonly target: ScreenshotTarget; readonly page: PageFacts } | { readonly ok: false; readonly failure: Failure }
+
+// The one shown element inside a frame a locator finds, its clip in the top page's coordinates, and whether it runs past
+// the top viewport or any frame it is in, or is larger than one of them; or no such element: none, several, or one not
+// shown (C-037). How many match and whether the one is shown are Playwright's own reads in the element's frame.
+async function framedElementOf(session: PageSession, located: MeasuredTarget, call: Call): Promise<Placed | Unplaced> {
+  const read = await readSettled(session, [], { words: false, every: false }, call)
+  if (!read.ok) return read
+  const { look, measured, page } = read
+  const count = await call.within(located.locator.count())
+  if (count !== 1) return { ok: true, target: { count }, page }
+  const placed = await placedElement(located.locator, call)
+  if (placed === 'gone') return { ok: true, target: { count: 0 }, page }
+  if (placed === 'hidden') return { ok: true, target: { count: 1, refused: 'hidden' }, page }
+  const clip = enclosing(placed.box)
+  const regions = [{ left: 0, top: 0, right: look.edge, bottom: look.viewport.height }, ...placed.frames]
+  const outside = !regions.every((region) => within(clip, region))
+  const larger = regions.some((region) => clip.right - clip.left > region.right - region.left || clip.bottom - clip.top > region.bottom - region.top)
+  return { ok: true, clip, outside, larger, page, scale: measured.viewport.scale }
+}
 
 // The one shown element a locator finds, its clip, and whether it runs past the viewport or is larger than it; or the
 // look's answer when there is no such element: none, several, or one not shown.

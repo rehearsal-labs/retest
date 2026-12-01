@@ -1,12 +1,12 @@
 import type { WebEngine } from '../../browser/contract.ts'
 import type { Capability, CapabilityAdvice, DriverDeclaration } from '../capabilities.ts'
-import { clickModifiersCapability, declareDriver, everyKeyCapability, inputDelayCapability, mouseButtonCapability, selectOptionFormsCapability } from '../capabilities.ts'
+import { clickModifiersCapability, declareDriver, everyKeyCapability, inputDelayCapability, mouseButtonCapability, selectOptionFormsCapability, setCheckedCapability } from '../capabilities.ts'
 
 // What the Playwright driver declares, as measured in its code (SURFACE.md part 5, "The drivers after step 2"). A
 // capability is declared only where a command of Retest's reaches it today and the driver answers it on that engine:
 // the actions Retest's test API has no command for yet (a double click, a click at a point, holding keys, typing key by
-// key, moving the focus) wait for the lane that adds the command, and so do the clock, a PDF and a picture of the whole
-// page. Where an engine lacks a capability Playwright offers on the others, the engine's declaration leaves it out, so
+// key) wait for the lane that adds the command, and so do the clock, a PDF and a picture of the whole page. Lane D6 adds
+// moving the focus, a navigation's load states and Referer, and the reads of an element. Where an engine lacks a capability Playwright offers on the others, the engine's declaration leaves it out, so
 // the runner refuses it by name before the driver is asked: Playwright takes `isMobile` on Firefox and does nothing with
 // it; and Playwright's WebKit on macOS puts a page's proxy in place only after the page's first requests have gone
 // (D85). A tap is on every engine: the driver taps where Retest opened the context with a touch screen, whatever the
@@ -16,16 +16,16 @@ const engineNames: Readonly<Record<WebEngine, string>> = { chromium: 'Chromium',
 
 // What the driver does on every engine.
 const everyEngine: readonly Capability[] = [
-  'click', 'hover', 'fill', 'press', 'selectOption', 'check', 'scroll', 'dragTo', 'setInputFiles',
+  'click', 'hover', 'fill', 'press', 'selectOption', 'check', 'scroll', 'dragTo', 'setInputFiles', 'focus',
   // Phase D (lane D3): two fast clicks, a click at a point, another button, held modifiers, a delay, and every key.
-  'doubleClick', 'clickAt', mouseButtonCapability, clickModifiersCapability, inputDelayCapability, everyKeyCapability, 'holdKeys', 'typeKeys', selectOptionFormsCapability,
-  'navigate', 'address', 'title',
+  'doubleClick', 'clickAt', mouseButtonCapability, clickModifiersCapability, inputDelayCapability, everyKeyCapability, 'holdKeys', 'typeKeys', selectOptionFormsCapability, setCheckedCapability,
+  'navigate', 'address', 'title', 'loadStates', 'referer',
   'locatorForms',
   'dialogs', 'filePicker', 'downloads', 'windows', 'popupBlocker', 'frames', 'shadowRoots',
   'routes', 'consoleRecords', 'networkRecords',
   'emulation', 'touch', 'savedState',
   'secretFill', 'secretFieldMask', 'keyGuard',
-  'elementPicture', 'maskedPicture', 'stillPicture', 'cssScalePicture', 'liveFrames', 'layout', 'elementIdentity',
+  'elementPicture', 'maskedPicture', 'stillPicture', 'cssScalePicture', 'liveFrames', 'layout', 'elementIdentity', 'elementReads',
 ]
 
 // Each engine and system's declaration, made once.
@@ -63,15 +63,19 @@ export function playwrightCapabilities(engine: WebEngine, platform: NodeJS.Platf
 /**
  * What the Playwright driver declares for the windows of an Electron app: what it does on Chromium, but an emulated
  * screen, a touch screen and its taps, a proxy and a popup blocker, since the app shows its own windows, sends its
- * requests its own way and opens a window by itself as a matter of course (DECISIONS.md D104), and raw access, since
- * Playwright has no way to share an Electron app (probe A5, question 6).
+ * requests its own way and opens a window by itself as a matter of course (DECISIONS.md D104); a saved sign-in state,
+ * since the app keeps its own storage and saving one stays out of 0.6.0 (C-096); and raw access, since Playwright has no
+ * way to share an Electron app (probe A5, question 6).
  */
 export const playwrightElectronCapabilities: DriverDeclaration = declareDriver(
   {
     driver: 'playwright',
     drives: 'electron',
     who: 'The Playwright driver on an Electron app',
-    advice: { raw: { cannot: "share the app with the test's process, which Playwright has no way to do", instead: 'Take { raw: true } out of the test.' } },
+    advice: {
+      raw: { cannot: "share the app with the test's process, which Playwright has no way to do", instead: 'Take { raw: true } out of the test.' },
+      savedState: { cannot: 'save or restore a sign-in state in an app that keeps its own storage', instead: "Set userDataDir to keep the app's data from one launch to the next." },
+    },
   },
-  everyEngine.filter((capability) => !['emulation', 'touch', 'popupBlocker'].includes(capability)),
+  everyEngine.filter((capability) => !['emulation', 'touch', 'popupBlocker', 'savedState'].includes(capability)),
 )

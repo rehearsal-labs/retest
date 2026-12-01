@@ -748,6 +748,12 @@ function checkFact(fact: Fact, context: FactContext): string[] {
     }
     case 'not-completed':
       return eventsOf(attempt, 'action.completed').some((event) => event.command === fact.command) ? [`A ${fact.command} completed.`] : []
+    case 'stayed': {
+      const stayed = eventsOf(attempt, 'action.completed')
+        .filter((event) => event.command === fact.command)
+        .map((event) => event.stayed === true)
+      return isDeepStrictEqual(stayed, [true]) ? [] : [`Its completed ${fact.command} actions recorded stayed as ${JSON.stringify(stayed)}, declared [true].`]
+    }
     case 'sent-nothing': {
       const sent = context.events.filter((event) => event.type.startsWith('action.') && 'testId' in event && event.testId === context.result.testId)
       return sent.length === 0 ? [] : [`It sent ${sent.length} actions to a page.`]

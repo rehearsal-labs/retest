@@ -107,7 +107,7 @@ describe('the failure a Playwright error becomes', () => {
     assert.deepEqual(failure, {
       class: 'outcome_unknown',
       message: "Retest lost the page after it began to click getByTestId('save'), so it cannot tell whether that took effect: the page crashed.",
-      details: { reason: 'the page crashed' },
+      details: { reason: 'the page crashed', lost: true },
     })
   })
 

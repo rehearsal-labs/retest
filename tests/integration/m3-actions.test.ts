@@ -27,7 +27,7 @@ function afterwards(run: FinishedRun, name: string): [string | undefined, string
   const { testId } = testNamed(run, name)
   return eventsOf(run.events, 'assertion.passed')
     .filter((event) => event.testId === testId)
-    .map((event) => [event.locator?.by === 'testId' ? event.locator.value : undefined, event.actual?.text])
+    .map((event) => [event.locator?.by === 'testId' && typeof event.locator.value === 'string' ? event.locator.value : undefined, event.actual?.text])
 }
 
 test('select chooses by label, by value and from a list with the keyboard; check and uncheck click once, through a label when the control is hidden; failures send nothing the page hears', async (t) => {
@@ -93,17 +93,19 @@ test('select chooses by label, by value and from a list with the keyboard; check
   assert.deepEqual([covered.status, covered.failure?.class, covered.failure?.details], [
     'failed',
     'not_actionable',
+    // A cover the wait found is the wait failing, with no rule (D151, review 3 finding 7).
     { check: 'hit-target', covering: '<span class="cover" data-testid="cover">', waitedMs: 2000 },
   ])
   const taken = testNamed(run, 'stops the click on a checkbox a cover takes as the pointer arrives')
   // On the Playwright driver Playwright's own wait then found the cover still there until the time ran out, which the
-  // details say too, with the count of events the guard stopped.
+  // details say too, with the count of events the guard stopped: a cover that stays. The guard's stop is R7's on every
+  // driver (D151, review 3 finding 7).
   const stopped = drivenByPlaywright() ? { covering: '<span class="cover" data-testid="hover-cover">', waitedMs: taken.failure?.details?.['waitedMs'], stoppedEvents: taken.failure?.details?.['stoppedEvents'] } : {}
   if (drivenByPlaywright()) assert.ok(typeof stopped.stoppedEvents === 'number' && stopped.stoppedEvents > 0, JSON.stringify(taken.failure?.details))
   assert.deepEqual([taken.status, taken.failure?.class, taken.failure?.details], [
     'failed',
     'not_actionable',
-    { check: 'hit-target', interceptedBy: '<span class="cover" data-testid="hover-cover">', event: 'pointerdown', ...stopped },
+    { check: 'hit-target', interceptedBy: '<span class="cover" data-testid="hover-cover">', event: 'pointerdown', rule: 'R7', ...stopped },
   ])
   for (const failed of [ambiguous, radio, covered, taken]) {
     assert.deepEqual(afterwards(run, failed.name), [
@@ -155,6 +157,7 @@ test('the wheel scrolls the page, which loads more items, and the terms, which e
   assert.deepEqual([covered.status, covered.failure?.class, covered.failure?.details], [
     'failed',
     'not_actionable',
+    // A cover the wait found is the wait failing, with no rule (D151, review 3 finding 7).
     { check: 'hit-target', covering: '<div class="cover" data-testid="list-cover">', waitedMs: 2000 },
   ])
   assert.deepEqual(afterwards(run, covered.name), [['wheels-heard', '']], 'the page heard no wheel')

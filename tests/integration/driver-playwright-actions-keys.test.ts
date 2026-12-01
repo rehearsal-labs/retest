@@ -4,7 +4,7 @@ import type { CommandResult } from '../../src/protocol/commands.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
-import { assertOk, byTestId, failureOf, goto, observe, openPage, servePages, sharedBrowser } from './browser-harness.ts'
+import { assertOk, byTestId, failureOf, goto, observe, observeUntil, openPage, servePages, sharedBrowser } from './browser-harness.ts'
 import { drivenByPlaywright, engineUnderTest } from './engines.ts'
 
 // Keys on the Playwright driver (lane D3: C-022, C-023), on the engine RETEST_TEST_ENGINE names: every key Playwright
@@ -158,4 +158,108 @@ test('a secret typed key by key goes through the checks of a fill, one character
   assert.equal(away.details?.['origin'], origin, JSON.stringify(away))
   assert.ok(!away.message.includes('pin-7f3a'), 'the failure never holds the secret')
   assert.equal((await observe(page, 'field')).value, 'pin-7f3a')
+})
+
+// Conformance F9.1 on WebKit: Enter in a search field submits its form, and the next document can open before the key's
+// release, which then lands there, where nothing heard the key go down. The key reached its field, so the press passes;
+// that release, stopped in the next document, is no key the page moved away from. The key is held so the next document
+// opens before the release on every engine.
+test('a key whose press opens another document before its release reached its field, and the press passes', { skip }, async (t) => {
+  const site = await servePages(t, {
+    '/': '<!doctype html><meta charset="utf-8"><form action="/next"><input data-testid="field" name="q" aria-label="Query"></form>',
+    '/next?q=garden': '<!doctype html><meta charset="utf-8"><title>Next</title><p data-testid="next">Next</p>',
+  })
+  const page = await openPage(t, browser(), site.url)
+  assertOk(await goto(page, '/'))
+  assertOk(await page.execute({ kind: 'fill', locator: field, value: 'garden' }, defaultTimeouts.action))
+  assertOk(await page.execute({ kind: 'press', locator: field, key: 'Enter', delay: 500 }, defaultTimeouts.action))
+  await observeUntil(page, 'next', (seen) => seen.count === 1)
+})
+
+// Lane R3 (review 3, findings 3 and 10): text typed key by key stops at the key before which the page set off for
+// another document or moved the keyboard focus. Nothing more is sent, and the step's outcome is unknown, naming how many
+// characters went and never which. A secret holds the page until its last character is in the field, so the page that
+// tries to leave stays. On the page's keyboard, keys follow the focus, as a person's do; only a page that leaves stops them.
+const cutAfterThree = (then: 'leave' | 'focus'): string => `<input data-testid="field" aria-label="Field"><input data-testid="other" aria-label="Other"><script>
+  const typedInto = document.querySelector('[data-testid="field"]')
+  typedInto.addEventListener('input', () => {
+    if (typedInto.value.length !== 3) return
+    ${then === 'leave' ? "location.assign('/home')" : 'document.querySelector(\'[data-testid="other"]\').focus()'}
+  })
+</script>`
+
+async function typedSite(t: TestContext, then: 'leave' | 'focus'): Promise<{ readonly page: OwnedPage; readonly origin: string }> {
+  const site = await servePages(t, {
+    '/': `<!doctype html><meta charset="utf-8"><body>${cutAfterThree(then)}${heard}</body>`,
+    '/home': `<!doctype html><meta charset="utf-8"><body><p data-testid="home">Home</p>${heard}</body>`,
+  })
+  const opened = await openPage(t, browser(), site.url)
+  assertOk(await goto(opened, '/'))
+  return { page: opened, origin: new URL(site.url).origin }
+}
+
+const typedKinds: readonly (readonly [string, (origin: string) => BrowserCommand])[] = [
+  ['a secret typed key by key', (origin) => ({ kind: 'fill', locator: field, value: 'abcdefgh', secret: 'pin', allowedOrigins: [origin], sequentially: true, delay: 50 })],
+  ['a value typed key by key', () => ({ kind: 'fill', locator: field, value: 'abcdefgh', sequentially: true, delay: 50 })],
+  ["text typed on the page's keyboard", () => ({ kind: 'press', key: 'abcdefgh', typed: 'keys', delay: 50 })],
+]
+
+async function typedNow(page: OwnedPage, command: BrowserCommand): Promise<CommandResult> {
+  if (command.kind === 'press') assertOk(await run(page, { kind: 'click', locator: field }))
+  return run(page, command)
+}
+
+for (const [written, commandOf] of typedKinds) {
+  test(`${written} stops at the key before which the page set off for another document, and says how many characters went`, { skip }, async (t) => {
+    const { page, origin } = await typedSite(t, 'leave')
+    const result = await typedNow(page, commandOf(origin))
+    const secret = written.startsWith('a secret')
+    // A secret holds the page where it is; any other text lets it go, and the next document hears nothing of the rest.
+    const where = secret ? 'field' : 'home'
+    if (!secret) await observeUntil(page, 'home', (seen) => seen.count === 1)
+    const seen = { result, field: secret ? (await observe(page, 'field')).value : undefined, heard: await heardOf(page) }
+    t.diagnostic(`${engineUnderTest().label}, ${written}: ${JSON.stringify(seen)}`)
+    const failure = failureOf(result)
+    assert.equal(failure.class, 'outcome_unknown', JSON.stringify(failure))
+    assert.equal(failure.details?.['typed'], 3, JSON.stringify(failure))
+    assert.match(failure.message, /^Retest typed 3 /)
+    assert.ok(!/abc|defgh/.test(failure.message), 'the failure names how many characters went, never which')
+    if (secret) assert.equal(seen.field, 'abc', `the ${where} holds the three characters that went`)
+    if (!secret) assert.deepEqual(seen.heard.filter((note) => note.startsWith('keydown:') || note.startsWith('input@')), [], 'the next document heard none of the rest')
+  })
+
+  test(`${written} after the page moved the focus ${written.startsWith('text') ? 'follows the focus, as a person types' : 'stops at the key, and says how many characters went'}`, { skip }, async (t) => {
+    const { page, origin } = await typedSite(t, 'focus')
+    const result = await typedNow(page, commandOf(origin))
+    const values = { field: (await observe(page, 'field')).value, other: (await observe(page, 'other')).value }
+    t.diagnostic(`${engineUnderTest().label}, ${written}: ${JSON.stringify({ result, ...values })}`)
+    if (written.startsWith('text')) {
+      assertOk(result)
+      assert.deepEqual(values, { field: 'abc', other: 'defgh' })
+      return
+    }
+    const failure = failureOf(result)
+    assert.equal(failure.class, 'outcome_unknown', JSON.stringify(failure))
+    assert.equal(failure.details?.['typed'], 3, JSON.stringify(failure))
+    assert.ok(!/abc|defgh/.test(failure.message), 'the failure names how many characters went, never which')
+    assert.deepEqual(values, { field: 'abc', other: '' }, 'nothing went to the field the focus moved to')
+  })
+}
+
+// Review 3, finding 12: a navigation the page's own code takes over stays in its document, so it never reads as the page
+// leaving, and a value typed key by key goes on to its last character while the page writes each key into its address.
+// The page keeps the focus where it is (focusReset 'manual'): by default a takeover moves it to the body, and then the
+// typing stops there, as it should.
+test('a value typed key by key goes on while the page takes over the navigation each key starts', { skip }, async (t) => {
+  const page = await pageWith(t, `<input data-testid="field" aria-label="Field"><script>
+  const typedInto = document.querySelector('[data-testid="field"]')
+  navigation.addEventListener('navigate', (event) => {
+    if (event.canIntercept && !event.hashChange && event.downloadRequest === null) event.intercept({ focusReset: 'manual', handler: async () => {} })
+  })
+  typedInto.addEventListener('input', () => navigation.navigate('?q=' + encodeURIComponent(typedInto.value)))
+</script>`)
+  const result = await run(page, { kind: 'fill', locator: field, value: 'abcdef', sequentially: true })
+  t.diagnostic(`${engineUnderTest().label}: ${JSON.stringify(result)}`)
+  assertOk(result)
+  assert.equal((await observe(page, 'field')).value, 'abcdef')
 })

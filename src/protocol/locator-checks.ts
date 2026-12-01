@@ -1,11 +1,12 @@
 import type { Observation, PageLookPart, PageObservation } from './commands.ts'
 import type { LayoutCheckRecord } from './layout-checks.ts'
 import type { TextPattern } from './locator.ts'
-import type { LookFacts, ObservedFacts } from './look-facts.ts'
+import type { LookFacts, ObservedFacts, WithheldFact, WithheldValue } from './look-facts.ts'
 import type { UrlPatternParts } from './routes.ts'
 import { observedItemLimit } from './commands.ts'
 import { layoutCheckRecordSchema, layoutMatchers } from './layout-checks.ts'
 import { describeTextMatch, patternMatches, patternProblem, textPatternSchema } from './locator.ts'
+import { textAsWritten, valueWithheldFromRecord } from './observation-record.ts'
 import { titleReadLimit } from './page-facts.ts'
 import { describeRoutePattern, urlPatternPartNames, urlPatternPartsSchema } from './routes.ts'
 import { s, type Schema } from './schema.ts'
@@ -261,6 +262,25 @@ function mapPattern(pattern: TextPattern, map: (text: string) => string): TextPa
  * @example locatorCheck({ matcher: 'toHaveText', text: 'Saved' }).passes(observation)
  */
 export function locatorCheck(record: LocatorCheckRecord): LocatorCheck {
+  return inWrittenWords(builtCheck(record))
+}
+
+// R1 (D143): a check is judged on the look as it is, and its `actual` and words read the look's text as every record
+// writes it (`textAsWritten`), with a sentence that says what [withheld] stands for when it shows.
+const withheldTextNote = 'Retest writes [withheld] in place of the text of a field it typed a secret into (R1).'
+
+function inWrittenWords(check: LocatorCheck): LocatorCheck {
+  return {
+    ...check,
+    actual: (observation) => check.actual(textAsWritten(observation)),
+    mismatch: (observation, locator) => {
+      const words = check.mismatch(textAsWritten(observation), locator)
+      return observation.textWithheld === undefined || !words.includes('[withheld]') ? words : `${words} ${withheldTextNote}`
+    },
+  }
+}
+
+function builtCheck(record: LocatorCheckRecord): LocatorCheck {
   const negated = record.not === true
   switch (record.matcher) {
     case 'toBeVisible':
@@ -304,11 +324,11 @@ export function locatorCheck(record: LocatorCheckRecord): LocatorCheck {
       return single(attributePresentRule(record.name), negated)
     case 'toHaveClass':
       if ('texts' in record) return classesCheck(record.texts, negated)
-      return single(factRule({ matcher: 'toHaveClass', what: 'class attribute', expected: 'pattern' in record ? record.pattern : record.value, read: (facts) => facts.classes?.[0] }), negated)
+      return single(heldFactRule({ matcher: 'toHaveClass', what: 'class attribute', expected: 'pattern' in record ? record.pattern : record.value, read: (facts) => facts.classes?.[0] }), negated)
     case 'toHaveCSS':
-      return single(factRule({ matcher: 'toHaveCSS', what: `CSS ${record.name}`, expected: 'pattern' in record ? record.pattern : record.value, read: (facts) => facts.css }), negated)
+      return single(heldFactRule({ matcher: 'toHaveCSS', what: `CSS ${record.name}`, expected: 'pattern' in record ? record.pattern : record.value, read: (facts) => facts.css }), negated)
     case 'toHaveId':
-      return single(factRule({ matcher: 'toHaveId', what: 'id', expected: 'pattern' in record ? record.pattern : record.value, read: (facts) => facts.id }), negated)
+      return single(heldFactRule({ matcher: 'toHaveId', what: 'id', expected: 'pattern' in record ? record.pattern : record.value, read: (facts) => facts.id }), negated)
   }
 }
 
@@ -552,6 +572,21 @@ function patternRule(matcher: 'toHaveText' | 'toContainText', pattern: TextPatte
   }
 }
 
+// R1 (D143): a check judges a field's value as it is, and writes down none of a password field's or a native secure
+// text field's, nor of a field Retest typed a secret into unless it is empty or only placeholders; its `actual` and its
+// words say the value is withheld (`valueWithheldFromRecord`).
+const withheldFields: Readonly<Record<WithheldValue, string>> = { password: 'a password field', secret: 'a field Retest typed a secret into', secure: 'a secure text field' }
+
+function valueActual(observation: Observation): string | null {
+  const withheld = valueWithheldFromRecord(observation)
+  return withheld === undefined ? observation.value : `withheld: the value of ${withheldFields[withheld]} (R1)`
+}
+
+function valuePhrase(observation: Observation): string {
+  const withheld = valueWithheldFromRecord(observation)
+  return withheld === undefined ? `value ${quoteText(observation.value ?? '')}` : `a value Retest does not write down, since it is the value of ${withheldFields[withheld]} (R1)`
+}
+
 /** Passes when exactly one element matches, it is a field, and its value is exactly `expected`. */
 function valueRule(expected: string): SingleRule {
   return {
@@ -559,10 +594,9 @@ function valueRule(expected: string): SingleRule {
     expected,
     comparison: 'the whole value, exactly',
     holds: (observation) => (observation.value === null ? undefined : observation.value === expected),
-    actual: (observation) => observation.value,
-    unmet: (observation, locator) =>
-      observation.value === null ? `${locator} is not a field with a value.` : `${locator} has value ${quoteText(observation.value)}, expected ${quoteText(expected)}.`,
-    met: (observation, locator) => `${locator} has value ${quoteText(observation.value ?? '')}, expected any other value.`,
+    actual: valueActual,
+    unmet: (observation, locator) => (observation.value === null ? `${locator} is not a field with a value.` : `${locator} has ${valuePhrase(observation)}, expected ${quoteText(expected)}.`),
+    met: (observation, locator) => `${locator} has ${valuePhrase(observation)}, expected any other value.`,
   }
 }
 
@@ -574,10 +608,9 @@ function valuePatternRule(pattern: TextPattern): SingleRule {
     expected: shown,
     comparison: valuePatternComparison,
     holds: (observation) => (observation.value === null ? undefined : patternMatches(observation.value, pattern)),
-    actual: (observation) => observation.value,
-    unmet: (observation, locator) =>
-      observation.value === null ? `${locator} is not a field with a value.` : `${locator} has value ${quoteText(observation.value)}, expected it to match ${shown}.`,
-    met: (observation, locator) => `${locator} has value ${quoteText(observation.value ?? '')}, which matches ${shown}, expected it not to.`,
+    actual: valueActual,
+    unmet: (observation, locator) => (observation.value === null ? `${locator} is not a field with a value.` : `${locator} has ${valuePhrase(observation)}, expected it to match ${shown}.`),
+    met: (observation, locator) => `${locator} has ${valuePhrase(observation)}, which matches ${shown}, expected it not to.`,
   }
 }
 
@@ -767,7 +800,12 @@ function roundSize(pixels: number): string {
   return String(Math.round(pixels * 10) / 10)
 }
 
-const withheldValue = 'Retest does not read the value attribute of a password field, since a page can keep what was typed there (R1).'
+// Why a field's value attribute is not read (R1): a password field's, and, since lane D6 notes them, a field's Retest typed
+// a secret into.
+const withheldValue: Readonly<Record<WithheldFact, string>> = {
+  password: 'Retest does not read the value attribute of a password field, since a page can keep what was typed there (R1).',
+  secret: 'Retest does not read the value attribute of a field it typed a secret into, since the page may have changed the secret into a form no redactor finds (R1).',
+}
 
 // `toHaveAttribute(name)`: the element has the attribute, whatever its value.
 function attributePresentRule(name: string): SingleRule {
@@ -800,7 +838,28 @@ function attributeRule(name: string, expected: string | TextPattern, ignoreCase:
     expected,
     ignoreCase,
     read: (facts) => (facts.withheld === undefined ? facts.attribute : undefined),
-    withheld: (facts) => (facts.withheld === 'password' ? withheldValue : undefined),
+    withheld: (facts) => (facts.withheld === undefined ? undefined : name.toLowerCase() === 'value' ? withheldValue[facts.withheld] : withheldFact(`attribute ${JSON.stringify(name)}`, facts.withheld, facts.holdsFieldValue)),
+  })
+}
+
+// R1 (D143): why a look left out a fact of a password field, or of a field Retest typed a secret into: an attribute whose
+// purpose is the field's value (aria-valuetext, aria-valuenow), or, said as it is so nobody goes looking, any other
+// attribute, class attribute, style property or id that holds what the field holds (D190). The value is never written.
+function withheldFact(what: string, why: WithheldFact, holding: true | undefined): string {
+  const field = why === 'password' ? 'a password field' : 'a field it typed a secret into'
+  if (holding === true) return `Retest does not read the ${what} of ${field}: it holds what the field holds, which Retest never writes down (R1).`
+  return why === 'password'
+    ? `Retest does not read the ${what} of a password field, since it holds what was typed there (R1).`
+    : `Retest does not read the ${what} of a field it typed a secret into, since it can hold the secret in a form no redactor finds (R1).`
+}
+
+// A class attribute, a style property or an id, compared as `factRule` compares a fact, and left out as `withheldFact`
+// says when it held what was typed into the field.
+function heldFactRule(options: Omit<FactRuleOptions, 'withheld'>): SingleRule {
+  return factRule({
+    ...options,
+    read: (facts) => (facts.withheld === undefined ? options.read(facts) : undefined),
+    withheld: (facts) => (facts.withheld === undefined ? undefined : withheldFact(options.what, facts.withheld, facts.holdsFieldValue)),
   })
 }
 
@@ -858,6 +917,13 @@ function factRule({ matcher, what, expected, ignoreCase, read, withheld }: FactR
   }
 }
 
+// R1 (D190): the class attributes of a list of matches, left out because one of them is a password field or a field
+// Retest typed a secret into, and its class attribute holds what the field holds.
+function classesWithheld(locator: string, why: WithheldFact): string {
+  const field = why === 'password' ? 'a password field' : 'a field Retest typed a secret into'
+  return `Retest does not read the class attributes of ${locator}: one of the matches is ${field}, and its class attribute holds what the field holds, which Retest never writes down (R1).`
+}
+
 /**
  * `toHaveClass([...])`, as Playwright's: the matches, hidden ones included, have exactly these class attributes in order,
  * each compared whole and exactly, or searched with a `RegExp`; negated, what Retest read shows they do not. More matches
@@ -888,7 +954,8 @@ export function classesCheck(expected: readonly ExpectedText[], negated = false)
     },
     mismatch: (observation, locator) => {
       const classes = classesIn(observation)
-      if (classes === undefined) return unread('class attributes', locator)
+      const withheld = factsOf(observation)?.withheld
+      if (classes === undefined) return withheld === undefined ? unread('class attributes', locator) : classesWithheld(locator, withheld)
       if (negated) {
         if (!observation.itemsTruncated) return `${locator} has exactly these classes, expected any others. Compared ${comparison}.`
         return `${locator} matched ${observation.count} elements. Retest reads the first ${observedItemLimit}, and they all match, so it cannot tell that the classes differ.`

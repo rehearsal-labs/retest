@@ -13,9 +13,9 @@ import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { ELECTRON_FILES_MAIN, ELECTRON_FILES_PAGE } from '../../fixtures/task-app/files-page.ts'
 import { LaunchError } from '../../src/browser/contract.ts'
-import { inspectorFuseOff, launchElectron } from '../../src/driver/playwright/electron.ts'
+import { inspectorFuseOff, launchElectron, packagedAppRefusal } from '../../src/driver/playwright/electron.ts'
 import { launchPlaywright } from '../../src/driver/playwright/index.ts'
-import { fuseFile, readInspectFuse } from '../../src/driver/playwright/electron-launch.ts'
+import { electronHostRefusal, fuseFile, readInspectFuse } from '../../src/driver/playwright/electron-launch.ts'
 import { loadPlaywright } from '../../src/driver/playwright/library.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { assertOk, browserPath, byTestId, click, closeMs, observeUntil, setupMs } from './browser-harness.ts'
@@ -29,8 +29,14 @@ import { repositoryRoot, scratchFolder } from './cli-harness.ts'
 const electronVersion = '44.5.1'
 const givenBinary = process.env['RETEST_TEST_ELECTRON']
 const electronBinary = givenBinary ?? join(homedir(), 'Library/Caches/retest-proofs/electron', electronVersion, 'dist/Electron.app/Contents/MacOS/Electron')
-// Electron's tests run where Retest has an Electron build: macOS and Windows on GitHub. Elsewhere they skip by name.
-const unverified = process.platform !== 'darwin' && givenBinary === undefined ? `unverified: RETEST_TEST_ELECTRON is not set, and Retest has no route yet to an Electron build on ${process.platform}, so no Electron app was run` : false
+// Electron's tests run where Retest runs an Electron app: macOS and Windows on GitHub. On Linux, which stays out of 0.6.0
+// (C-099), the driver refuses every Electron app by name, which the first case proves; elsewhere without a build they skip.
+const unverified =
+  process.platform === 'linux'
+    ? 'unverified: Electron on Linux is not part of 0.6.0 (C-099), and Retest refuses it by name, so no Electron app was run'
+    : process.platform !== 'darwin' && givenBinary === undefined
+      ? `unverified: RETEST_TEST_ELECTRON is not set, and Retest has no route yet to an Electron build on ${process.platform}, so no Electron app was run`
+      : false
 const fixtureApp = join(repositoryRoot, 'fixtures/electron')
 const firstPage = pathToFileURL(join(fixtureApp, 'renderer/index.html')).href
 const sentinel = Buffer.from('dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX', 'latin1')
@@ -156,25 +162,34 @@ function fakeBinary(folder: string, wire: Buffer | undefined): string {
   return executable
 }
 
-test('a build with its inspector fuse off, and a binary that is not Electron, are refused by name before anything starts', async (t) => {
+test('a build with its inspector fuse off, a binary that is not Electron and a packaged app are refused by name before anything starts, and on Linux every Electron app is', async (t) => {
   const folder = await scratchFolder(t, 'retest-b8-fuses-')
   const appPath = join(folder, 'app')
   mkdirSync(appPath)
   writeFileSync(join(appPath, 'package.json'), JSON.stringify({ name: 'desk', main: 'main.js' }))
   const off = fakeBinary(join(folder, 'off'), Buffer.concat([sentinel, Buffer.from([1, 8]), Buffer.from('01001101', 'latin1')]))
-  const startedAt = performance.now()
-  await assert.rejects(launchElectron({ ...launchOptions(folder), executablePath: off, appPath }, defaultTimeouts.setup), (error: unknown) => {
-    assert.ok(error instanceof LaunchError)
-    assert.equal(error.message, inspectorFuseOff(off))
-    return true
-  })
   const plain = fakeBinary(join(folder, 'plain'), undefined)
-  await assert.rejects(launchElectron({ ...launchOptions(folder), executablePath: plain, appPath }, defaultTimeouts.setup), (error: unknown) => {
-    assert.ok(error instanceof LaunchError)
-    assert.match(error.message, /is not Electron: its files name no Electron release, and it holds no Electron fuses\. Give the Electron binary/)
-    return true
-  })
-  assert.ok(performance.now() - startedAt < 5000, 'both were refused at once, with nothing started and waited for')
+  // A packaged build: Electron with its fuse on, which carries an app of its own beside its binary.
+  const packaged = fakeBinary(join(folder, 'packaged'), Buffer.concat([sentinel, Buffer.from([1, 8]), Buffer.from('01011101', 'latin1')]))
+  const carried = process.platform === 'darwin' ? join(packaged, '..', '..', 'Resources', 'app.asar') : join(packaged, '..', 'resources', 'app.asar')
+  mkdirSync(join(carried, '..'), { recursive: true })
+  writeFileSync(carried, '')
+  const refused = (executablePath: string, said: (message: string) => void) =>
+    assert.rejects(launchElectron({ ...launchOptions(folder), executablePath, appPath }, defaultTimeouts.setup), (error: unknown) => {
+      assert.ok(error instanceof LaunchError)
+      said(error.message)
+      return true
+    })
+  const startedAt = performance.now()
+  if (process.platform === 'linux') {
+    // Electron on Linux stays out of 0.6.0 (C-099): whatever the binary, nothing starts.
+    for (const binary of [off, plain, packaged]) await refused(binary, (message) => assert.equal(message, electronHostRefusal('desk', 'linux')))
+  } else {
+    await refused(off, (message) => assert.equal(message, inspectorFuseOff(off)))
+    await refused(plain, (message) => assert.match(message, /is not Electron: its files name no Electron release, and it holds no Electron fuses\. Give the Electron binary/))
+    await refused(packaged, (message) => assert.equal(message, packagedAppRefusal(packaged, carried)))
+  }
+  assert.ok(performance.now() - startedAt < 5000, 'each was refused at once, with nothing started and waited for')
 })
 
 test("the pinned Electron's inspector fuse reads as on", { skip: unverified }, async () => {
@@ -532,11 +547,11 @@ test('goto opens an address in an Electron window, as on a browser page', { time
   await observeUntil(page, 'served', (shown) => shown.text === 'Served page')
 })
 
-test("a saved state with a cookie that gives no SameSite rule is refused by name, as a browser's context refuses it, and the first window is still there to give", { timeout: 120_000, skip: unverified }, async (t) => {
+test("a saved sign-in state is refused by name before anything is restored, and the first window is still there to give", { timeout: 120_000, skip: unverified }, async (t) => {
   const folder = await scratchFolder(t, 'retest-b8-state-')
   const app = await launched(t, launchOptions(folder))
-  const storageState = { cookies: [{ name: 'sid', value: 'saved', domain: '127.0.0.1', path: '/', expires: -1, httpOnly: true, secure: false }], origins: [] }
-  const said = 'Could not restore the saved state: the cookie "sid" gives no SameSite rule. Save the state again with Retest.'
+  const storageState = { cookies: [{ name: 'sid', value: 'saved', domain: '127.0.0.1', path: '/', expires: -1, httpOnly: true, secure: false, sameSite: 'Lax' as const }], origins: [] }
+  const said = "Not supported: savedState\nThe Playwright driver on an Electron app cannot save or restore a sign-in state in an app that keeps its own storage.\nSet userDataDir to keep the app's data from one launch to the next."
   await assert.rejects(app.newPage({ storageState }, defaultTimeouts.setup), (error: unknown) => error instanceof Error && error.message === said)
   const page = await app.newPage({}, defaultTimeouts.setup)
   assert.equal(page.url, firstPage)

@@ -52,6 +52,8 @@ export class ScriptedProcess implements TestProcess {
     this.sent.push(message)
     this.#onSend(message)
     if (message.type === 'command-result') this.#answer(message.id).resolve(message.result)
+    // As the real process does, it says back at once that it heard the end, after anything the test delivered before.
+    if (message.type === 'end-heard') queueMicrotask(() => this.deliver({ type: 'end-heard', testId: message.testId, attemptId: message.attemptId }))
   }
 
   kill(): Promise<ProcessExit> {
@@ -101,6 +103,8 @@ export type ScriptedTestOptions = {
   wrap?: (page: FakePage) => OwnedPage
   /** Lane D9: the browsers of a test with raw Playwright access. */
   raw?: RunningTestOptions['raw']
+  /** C-004: the config's test id attribute. */
+  testIdAttribute?: string
 }
 
 // A phone's screen, as far as the fake page cares: it taps where it is asked to click.
@@ -152,6 +156,7 @@ export async function scriptedTest(options: ScriptedTestOptions = {}): Promise<S
     ...(options.touch === true ? { touch: new Set([scriptedApp]) } : {}),
     ...(options.fillSecret === undefined ? {} : { fillSecret: options.fillSecret }),
     ...(options.raw === undefined ? {} : { raw: options.raw }),
+    ...(options.testIdAttribute === undefined ? {} : { testIdAttribute: options.testIdAttribute }),
   })
   const report = running.run()
   return {

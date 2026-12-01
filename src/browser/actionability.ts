@@ -312,8 +312,11 @@ function unready(last: Unready, locator: LocatorRecipe | undefined, intent: Acti
     case 'blocked': {
       const covering = last.check === 'hit-target' ? last.detail : null
       const said = covering === null ? unreachedReasons[last.check] : `another element, ${covering}, covers its centre`
-      // R7's form, in the words every web driver shares (lane C4).
-      return unreachedFailure({ action, check: last.check, said, covered: covering !== null, waitedMs, details: { check: last.check, covering, waitedMs } })
+      // In the words every web driver shares, in R7's form where Retest itself refused the input: a field that lost the
+      // focus, and any check of a key's element (lane C4, D151). A cover the wait found is the wait failing, with no rule,
+      // as Playwright's is (review 3, finding 7); the guard's stop of a press at a cover is R7's (input-guard.ts).
+      const key = intent.action === 'press' ? { key: true as const } : {}
+      return unreachedFailure({ action, check: last.check, said, covered: covering !== null, ...key, waitedMs, details: { check: last.check, covering, waitedMs } })
     }
   }
 }

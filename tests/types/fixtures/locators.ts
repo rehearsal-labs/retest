@@ -23,6 +23,7 @@ export async function keepShown(page: Page): Promise<void> {
   await page.getByTestId('save').filter({ visible: true }).click()
   await page.getByRole('listitem').filter({ hasText: /milk/i, visible: false }).first().hover()
   await page.locator('li', { hasText: 'Milk' }).click()
+  await page.getByTestId(/^task-/).first().click()
 }
 
 test('refuses what a locator does not take', async ({ page }) => {
@@ -31,8 +32,9 @@ test('refuses what a locator does not take', async ({ page }) => {
   page.getByPlaceholder(3) // type-error TS2345 Argument of type 'number' is not assignable to parameter of type 'string | RegExp'
   page.getByRole('button', { name: 3 }) // type-error TS2322 Type 'number' is not assignable to type 'string | RegExp | undefined'
   await page.getByTestId('menu').hover('slowly') // type-error TS2559 Type '"slowly"' has no properties in common with type 'PointOptions'.
-  const url: string = page.url() // type-error TS2322 Type 'Promise<string>' is not assignable to type 'string'
-  await page.reload('/tasks') // type-error TS2559 Type '"/tasks"' has no properties in common with type 'CallOptions'.
+  const url: string = page.url()
+  expect(url).toContain('/')
+  await page.reload('/tasks') // type-error TS2559 Type '"/tasks"' has no properties in common with type 'HistoryOptions'.
   page.getByTestId('save').filter({ visible: 'yes' }) // type-error TS2322 Type 'string' is not assignable to type 'boolean | undefined'
   page.locator('li', { visible: true }) // type-error TS2353 Object literal may only specify known properties, and 'visible' does not exist in type
   await expect(page.getByRole('listitem').first()).toBeVisible()

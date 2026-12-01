@@ -26,3 +26,9 @@ path is under src/ in the repository and its built path under dist/ in the publi
    A port of getAriaRole, getAriaDisabled, getReadonly, retarget and the expect of each matcher from Playwright's
    injected script: packages/injected/src/roleUtils.ts, domUtils.ts and injectedScript.ts.
    Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.
+
+5. driver/playwright/test-id-selector.ts (dist/driver/playwright/test-id-selector.js)
+   A port of getByTestIdSelector and encodeTestIdAttributeName from packages/isomorphic/locatorUtils.ts, and of
+   escapeForAttributeSelector from packages/isomorphic/stringUtils.ts, for text. A pattern is written by Retest's own
+   rule (driver/playwright/selector-patterns.ts), not by Playwright's escapeRegexForSelector.
+   Copyright (c) Microsoft Corporation. Licensed under the Apache License, Version 2.0.

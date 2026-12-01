@@ -1,9 +1,12 @@
 import type { Failure, FailureDetail } from './failures.ts'
 import { ruleRefusal } from './rules.ts'
 
-// Lane C4: R7's refusal of input to an element a person could not reach, in one place for every web driver and the
+// Lane C4: the failure for input to an element a person could not reach, in one place for every web driver and the
 // runner's look, so a test reads the same words whichever driver ran it. The driver or the look says which check the
-// element failed, and why in its own words; the rule's form and what to do come from here.
+// element failed, and why in its own words; whether R7 names it, and what to do, come from here. R7 names only input
+// Retest itself refuses or stops (decision D151): a cover at the element, a field that did not keep the keyboard focus,
+// and a key, which Playwright's own press sends without checking its element. Any other check is Playwright's own wait,
+// which holds a person's browser back the same way, and names no rule.
 
 /** A check an element can fail before it takes input, as every web driver names it. */
 export type ReachCheck = 'attached' | 'visible' | 'enabled' | 'editable' | 'stable' | 'in-view' | 'hit-target' | 'focused'
@@ -31,6 +34,36 @@ const reachAdvice: Readonly<Record<Exclude<ReachCheck, 'attached'>, string>> = {
   focused: 'Check what moves the keyboard focus away from the element.',
 }
 
+/**
+ * The input types whose value R7's named exception lets a driver set by script, as Playwright sets them: a date, time,
+ * month, week, date and time, range or colour field, which no keyboard route sets alike in every browser (C-014).
+ */
+export const scriptedFields = ['date', 'time', 'datetime-local', 'month', 'week', 'range', 'color'] as const
+
+/** One input type R7's exception lets a driver set by script. */
+export type ScriptedField = (typeof scriptedFields)[number]
+
+/**
+ * Whether a driver that set a field by script set one R7's exception allows.
+ *
+ * @example isScriptedField('date') // true
+ * @example isScriptedField('text') // false
+ */
+export function isScriptedField(field: string | undefined): field is ScriptedField {
+  return scriptedFields.some((allowed) => allowed === field)
+}
+
+/**
+ * R7's refusal of text or a key the guard on input stopped because the keyboard focus moved to another element, or into
+ * a frame, before it arrived: Retest itself stopped the input (D151). `what` names the element the test should find
+ * again: a field for text, an element for a key.
+ *
+ * @example focusMovedRefusal("Could not fill getByTestId('name'): the keyboard focus moved to another element, <input id=\"b\">, before Retest typed. Retest stopped the typing before the page received it.", { check: 'focused' }, 'field').details // { check: 'focused', rule: 'R7' }
+ */
+export function focusMovedRefusal(happened: string, details: Record<string, FailureDetail>, what: 'field' | 'element'): Failure {
+  return ruleRefusal('R7', { class: 'not_actionable', happened, todo: `Wait for what moved the keyboard focus, or find the ${what} again.`, details })
+}
+
 /** What to do about an element another element covers. */
 export const coveredAdvice = 'Close what covers it first, or check that it belongs there.'
 
@@ -50,20 +83,29 @@ export type Unreached = {
   readonly check: ReachCheck
   /** Why, as the sentence says it: one of `unreachedReasons`, or what covers the element. */
   readonly said: string
-  /** Another element covers the one the action names. */
+  /** Another element covers the one the action names, which the advice then speaks to. */
   readonly covered: boolean
+  /** Retest's own guard stopped a press at the element that covers it, and the cover stayed (D151). */
+  readonly stopped?: true
+  /** The input is a key or the focus, which Playwright sends without checking the element, so every check is Retest's own. */
+  readonly key?: true
   readonly waitedMs: number
   readonly details: Record<string, FailureDetail>
 }
 
 /**
- * The failure for an element a person could not reach: R7's refusal for every check but `attached`, which says the page
- * changed under the action, not that the element is out of reach. The class is `not_actionable` either way.
+ * The failure for an element a person could not reach. It is R7's refusal only where Retest itself refused or stopped
+ * the input (D151): a cover at which its guard stopped a press, and which stayed; a field that did not keep the keyboard
+ * focus; and a key or the focus whatever the check, all but `attached`, which says the page changed under the action. Any
+ * other is a wait failing, Playwright's or Retest's own, a cover it found included, in the same words with no rule
+ * (review 3, finding 7). The class is `not_actionable` either way.
  *
- * @example unreachedFailure({ action: "click getByTestId('pay')", check: 'hit-target', said: 'another element, <div>, covers its centre', covered: true, waitedMs: 500, details: {} }).message.split('\n')[0] // 'Refused: R7 real-input'
+ * @example unreachedFailure({ action: "click getByTestId('pay')", check: 'hit-target', said: 'another element, <div>, covers its centre', covered: true, stopped: true, waitedMs: 500, details: {} }).message.split('\n')[0] // 'Refused: R7 real-input'
+ * @example unreachedFailure({ action: "click getByTestId('pay')", check: 'hit-target', said: 'another element, <div>, covers its centre', covered: true, waitedMs: 500, details: {} }).message // "Could not click getByTestId('pay') within 500 ms: another element, <div>, covers its centre."
+ * @example unreachedFailure({ action: "click getByTestId('pay')", check: 'enabled', said: 'it is disabled', covered: false, waitedMs: 500, details: {} }).message // "Could not click getByTestId('pay') within 500 ms: it is disabled."
  */
-export function unreachedFailure({ action, check, said, covered, waitedMs, details }: Unreached): Failure {
+export function unreachedFailure({ action, check, said, covered, stopped, key, waitedMs, details }: Unreached): Failure {
   const happened = `Could not ${action} within ${waitedMs} ms: ${said}.`
-  if (check === 'attached') return { class: 'not_actionable', message: happened, details }
+  if (check === 'attached' || !(stopped === true || check === 'focused' || key === true)) return { class: 'not_actionable', message: happened, details }
   return ruleRefusal('R7', { class: 'not_actionable', happened, todo: covered ? coveredAdvice : reachAdvice[check], details })
 }

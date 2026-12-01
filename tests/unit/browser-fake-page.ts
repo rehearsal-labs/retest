@@ -150,6 +150,12 @@ export class FakeDocument extends FakeNode {
   elementFromPoint(): FakeElement | null {
     return this.atPoint
   }
+
+  // A look notes the document's password fields before it reads anything (R1); this document lists none, and a look
+  // notes the elements it found as well.
+  querySelectorAll(): FakeElement[] {
+    return []
+  }
 }
 
 type EventOptions = { bubbles?: boolean; composed?: boolean }

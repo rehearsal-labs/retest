@@ -23,7 +23,7 @@ class Written implements Matches<Written> {
     return this.#then(`getByRole(${shown(role)}${optionsOf(options)})`)
   }
 
-  getByTestId(testId: string): Written {
+  getByTestId(testId: string | RegExp): Written {
     return this.#then(`getByTestId(${shown(testId)})`)
   }
 
@@ -217,6 +217,14 @@ describe('the finders of phase D (lane D1)', () => {
     assert.equal(written({ by: 'filter', hasNotText: 'Milk', within: [items] }), "page.getByRole('listitem').filter({ hasNotText: /^\\s*Milk\\s*$/ })")
     assert.equal(written({ by: 'filter', hasText: { pattern: 'milk', flags: 'i' }, within: [items] }), "page.getByRole('listitem').filter({ hasText: /milk/i })")
     assert.equal(written({ by: 'filter', hasText: 'milk', within: [items], dialect: 'playwright' }), "page.getByRole('listitem').filter({ hasText: 'milk' })")
+  })
+
+  test("a test id takes a pattern through Playwright's own getByTestId, and another attribute through the selector it builds (C-004)", () => {
+    assert.equal(written({ by: 'testId', value: { pattern: '^task-', flags: 'i' } }), 'page.getByTestId(/^task-/i)')
+    assert.equal(written({ by: 'testId', value: 'save', attribute: 'data-test' }), `page.locator('internal:testid=[data-test="save"s]')`)
+    assert.equal(written({ by: 'testId', value: { pattern: 'x', flags: '' }, attribute: 'data-cy', within: [{ by: 'role', role: 'list' }] }), "page.getByRole('list').locator('internal:testid=[data-cy=/x/]')")
+    // The driver reads the attribute again, whatever made the recipe, as it reads a selector again.
+    assert.throws(() => buildSteps(page, { by: 'testId', value: 'save', attribute: 'data-test"]' }), (error: unknown) => error instanceof Refusal)
   })
 
   test("a filter's visible is the look engine's own part, chained after what the rest of the filter keeps", () => {

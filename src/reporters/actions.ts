@@ -30,11 +30,11 @@ function writtenCommand(event: ActionEvent): PageCommand | undefined {
     case 'select': {
       const { choices, multiple } = event
       if (locator === undefined || choices === undefined) return undefined
-      return { kind: 'select', locator, choices, ...(multiple === undefined ? {} : { multiple }), ...(event.method === undefined ? {} : { method: event.method }) }
+      return { kind: 'select', locator, choices, ...(multiple === undefined ? {} : { multiple }), ...(event.method === 'selectOption' ? { method: event.method } : {}) }
     }
     case 'check':
     case 'uncheck':
-      return locator === undefined ? undefined : { kind: event.command, locator, ...(event.pointer?.position === undefined ? {} : { position: event.pointer.position }) }
+      return locator === undefined ? undefined : { kind: event.command, locator, ...(event.pointer?.position === undefined ? {} : { position: event.pointer.position }), ...(event.method === 'setChecked' ? { method: event.method } : {}) }
     case 'click': {
       const { pointer } = event
       if (locator === undefined || pointer === undefined) return undefined

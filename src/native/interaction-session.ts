@@ -28,6 +28,7 @@ import { identifierOf, locate, parseNativeTree, valueReading } from './locators.
 import { nativeCapabilities } from './capabilities.ts'
 import { automationOverlayPids, coveringWindows, readWindowsOnScreen, windowsOnScreen } from './macos-app.ts'
 import { listProcesses, ProcessListUnread } from './processes.ts'
+import { SecureFieldMemory } from './secure-fields.ts'
 import { redactNativeFailure } from './output.ts'
 import { NativeError, SerialLane } from './session.ts'
 import { ExecutorElements, inputDispatch } from './webdriver-client.ts'
@@ -169,6 +170,8 @@ export class NativeInteractionSession implements NativeSession<NativeCommand>, N
   #nextSecretClearance: ((change: CaptureClearance) => void) | undefined
   #nextSecretEntry: SecretEntryObserver | undefined
   readonly #withheldFields = new Set<WithheldField>()
+  // R1 (D143): the secure text fields this session's trees showed, so a password toggle does not let a value out.
+  readonly #secureFields = new SecureFieldMemory()
 
   constructor(options: NativeInteractionOptions) {
     const platform = options.session.execution.platform
@@ -529,7 +532,7 @@ export class NativeInteractionSession implements NativeSession<NativeCommand>, N
   async #look(locator: LocatorRecipe, timeoutMs: number, signal: AbortSignal, deadline: Deadline): Promise<{ readonly ok: true; readonly look: NativeLook } | { readonly ok: false; readonly failure: Failure }> {
     const read = await this.#readTree(timeoutMs, signal, deadline)
     if (!read.ok) return read
-    const observed = observeTree(read.tree, locator)
+    const observed = observeTree(read.tree, locator, this.#secureFields)
     if (!observed.ok) return observed
     return { ok: true, look: { observation: observed.observation, matches: observed.matches, reference: read.reference, tree: read.tree } }
   }
@@ -626,6 +629,7 @@ export class NativeInteractionSession implements NativeSession<NativeCommand>, N
     if (!read.ok) return read.failure.class === 'not_actionable' ? { ok: false, failure: { ...read.failure, details: { ...read.failure.details, check: 'tree' } } } : read
     const parsed = parseNativeTree(read.tree.source.xml, this.platform)
     if (!parsed.ok) return { ok: false, failure: { class: 'not_actionable', message: `Retest could not read the app's tree: ${parsed.problem}` } }
+    this.#secureFields.note(parsed.tree)
     return { ok: true, tree: parsed.tree, reference: read.tree.reference }
   }
 

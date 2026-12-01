@@ -195,6 +195,7 @@ describe('locators', () => {
       'Refused: R9 whole-text\nlocator() takes a CSS or XPath selector, received "iframe:has-text(\\"Pay\\")". :has-text is Playwright\'s own, not CSS, which matches part of a text and ignores case, and Retest does not take it.\nUse getByText() or filter({ hasText }) instead, which match whole text. Raw Playwright access has :has-text: give the test { raw: true } and call page.raw().',
     ],
     ['an empty selector', 'page', 'locator', [''], 'locator() takes a CSS or XPath selector, received an empty one.'],
+    ['a test id that is neither text nor a RegExp', 'page', 'getByTestId', [3], 'getByTestId() takes a string or a RegExp, received 3.'],
     [
       "an engine of Playwright's that runs in the page's own world",
       'page',

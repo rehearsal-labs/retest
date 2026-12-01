@@ -21,12 +21,14 @@ Eight lanes fill the driver at once. Each lane changes its own file and nothing 
 | `page-events.ts` | B3 what the page opens | `armDialog`, `answerDialog`, `onUnwaitedDialog`, `armPopup`, `files` (file pickers and downloads), `setChooserFiles`, `close`, and the context's download setting (`eventContextOptions`). |
 | `network.ts` | B4 network and records, D4 routes of a context | `addRoute`, `removeRoute`, `addRouteIn`, `removeRoutesIn`, `onRouteRefused`, `collectDiagnostics`, the proxy (`networkContextOptions`, `throughProxy`), and the page session's `madeUpReader`, which lane B6 reads. Beside it: `network-routes.ts` (the routes of a page or a context), `network-documents.ts` (which documents of a context a route served, and which can read a field), `network-patterns.ts` (Playwright's own pattern rules) and `network-records.ts` (the console and network records). |
 | `capture.ts` | B5 pictures and layout | `screenshot`, `takePicture`, `observeLayout`. Live frames (`frameSource`) are added to the page class once they are built. |
+| `pictures-frames.ts`, `chrome-capture.ts` | G5 pictures | Where an element inside frames is, in the top page's coordinates, from Playwright's own reads (`placedElement`, C-037); and the session to Chrome every Chromium page holds from the start, through which a page opening another document is pictured (`holdChromeSession`, C-062). |
 | `pictures-fields.ts`, `pictures-mask.ts` | D7 pictures | The read of the field a secret goes into, just before the first key and again every 40 ms from the last (`foundField`, `readFields`), for the pixel policy (C-063, C-064); and the masks of a compared picture, read in Playwright's utility world and painted in Retest's own process (`maskBoxes`, `paintMasks`, C-061). How a compared picture is taken (`comparedAs`, C-060) and the scroll of an element into view (C-059) are in `capture.ts`. |
 | `secrets.ts` | B6 secrets | A `fill` that carries a secret or is bound to origins (`isSecretFill`, `fillSecret`). |
 | `guard.ts`, `guard-source.ts` | B6 secrets | The guard on input (R7) every lane that sends input calls: `guardedInput`, and the page source it runs. |
 | `runtime.ts` and `runtime-*.ts` | B7 browsers and state | The launch and the close (`startBrowser`, `PlaywrightBrowser`), contexts and their refusals (`runtimeRefusal`), navigation and its reports (`NavigationTracker`, `goto`, `history`), the page's loss (`PageLoss`), disposal (`disposePage`). `runtime-context.ts`: emulation, saved state and its capture (`contextOptionsFor`, `contextRefusal`, `captureState`). `runtime-page-text.ts`: the page's text for host checks (`readPage`). `runtime-output.ts`: the browser's own output in its log. `runtime-folders.ts`: the folder each launch's profile and artifacts go in, and the sweep of a killed run's. |
 | `browsers-context.ts`, `browsers-state.ts` | D5 browsers and targets | A page's browser context settings by Playwright's names (`browsersContextOptions`) and a context the browser would not open for one of them (`browsersOpenFailure`), Playwright's devices by name (`playwrightDevice`, `nearDevices`), a new viewport size on an open page (`setViewportSize`), and IndexedDB in a saved state (`storedDatabases`, `playwrightDatabases`). The channel of a Chrome or Edge target is passed to the launch in `runtime.ts`. |
 | `finders-states.ts` | D2 checks | What a check reads of the one match, written into the look engine as Playwright 1.65.1's own rules: the value through a label (C-046), enabled and disabled by Playwright's role table (C-047), and the facts a check asks for (`LookFacts`): editable, empty, focused, the part in the viewport, an attribute, a CSS property and the id (C-049). |
+| `actions-focus.ts`, `finders-reads.ts`, `finders-reads-source.ts`, `runtime-load-states.ts` | D6 navigation and page reads | `focus`, `blur` and `scrollIntoView` (`focusCommand`), which the page runs through `executeAdded`; the facts a read of the test's asks of a look (`readFactsSource`, run by the look engine), the note of a field a secret was typed into (`markSecretField`) and an element's box (`withBox`); and the wait for a load state (`waitForLoadState`). |
 | `electron.ts`, `electron-*.ts` | B8 Electron | An Electron app on Playwright's Electron support (`launchElectron`), which the browser pool starts an Electron target with: the launch and what Retest adds to it (`electron-launch.ts`), each window as a page of this driver (`electron-page.ts`), and the windows record and the main process's windows (`electron-windows.ts`). |
 
 The foundation, and only the foundation, changes these files. A lane that needs one of them changed says so to the
@@ -75,13 +77,18 @@ the same error, naming the capability. Its answers to an action are read as the 
 
 Before the driver is asked, the runner looks once and again through this driver's `observe` until each element the
 action names matches exactly one, holds a key to an element a person could reach, and words every refusal
-(`src/runner/before-action.ts`, lane C2). The page says so with `runnerLooks`. What follows is the driver's own part.
+(`src/runner/before-action.ts`, lane C2). The page says so with `runnerLooks`. The look at the action's own element is
+`lookToAct`, the same look keyed (`observeKeyed`), and the runner sends the action through `dispatchTo`, pinned to the
+element that look judged (`finders-identity.ts`, review finding 7). What follows is the driver's own part.
 
-1. The lane builds the locator through `locate` (`locators.ts`).
+1. The lane builds the locator through `locate` (`locators.ts`). Inside a pinned command it keeps only the pinned
+   element, so Playwright's own wait, its hit test and its input reach that element or none.
 2. `stillOneMatch` (`actions.ts`; `bothStill` for a drag) looks once, waiting for nothing, whether the locator still
-   matches exactly one element. If not, the page changed after the runner's look, and the driver answers `stale`
-   (`not_actionable`, `details.stale`, the count it saw, nothing sent). The runner then looks again within the action's
-   time and words what it finds. The driver never words `not_found` or `ambiguous` for the element; only a select's
+   matches exactly one element, and that it is the pinned one. If not, the page changed after the runner's look, and the
+   driver answers `stale` (`not_actionable`, `details.stale`, the count it saw, nothing sent), or `refused: 'moved'` for
+   another element in its place. The runner then looks again within the action's time and words what it finds. Such an
+   answer given after Retest focused the element for a key or a fill carries `focusSent` and is final, so the page never
+   hears a second focus for one action. A key is judged visible and enabled again in the task that focuses its element. The driver never words `not_found` or `ambiguous` for the element; only a select's
    option keeps them (`details.choice`). On a touch screen the runner sends a click as a `tap`, and a check or an uncheck
    with `tap: true`; the driver taps or clicks as told.
 3. `call.handOver` (`call.ts`) hands the action to Playwright with `call.limits`: the time left as `timeout` and the
@@ -189,8 +196,7 @@ folder, read through `os.tmpdir()` as it launches, and only its own close remove
 of its own, `retest-browser-<pid>-…` with a file that names this process, and points the `os` module's `tmpdir` there
 while Playwright makes them (`runtime-folders.ts`, decisions D118 and D136). Playwright refuses a profile folder among a
 launch's arguments, so this is the one route it leaves, and it rests on how Playwright 1.65.1 launches: a launch whose
-folder stays empty writes a line saying so in the browser's log. A browser shared for raw access puts its socket in a
-folder of the same kind under /tmp, `rr-<pid>-…`, where the socket's path stays short (`raw.ts`). The close removes them
+folder stays empty writes a line saying so in the browser's log. The close removes them
 once the browser has ended. A run killed outright leaves them, and the next launch on the machine, whatever it is for,
 removes every such folder whose process is gone; never one whose process lives, one another user owns, a link, or one
 without the file.
@@ -201,6 +207,10 @@ What a run killed outright can still leave in the temporary folder, which no lau
 - The profile and artifacts folders of a launch Playwright tried again on Linux after glibc's "Inconsistency detected
   by ld.so": the second try makes them after Retest has pointed `tmpdir` back, in the system's temporary folder. Covering
   it would hold every other launch of the process until each browser has started.
+- The socket of a browser shared for raw access (lane D9): an empty socket file, named after its browser, in
+  Playwright's folder for sockets, `pw-<hash of the user>/browser` in the temporary folder, or under XDG_RUNTIME_DIR
+  when that is set. Only this user can open that folder, nothing listens on the socket once its browser is gone, and
+  Playwright names each socket after its own browser, so a later share never meets it.
 
 ### Firefox's own records (R1)
 
@@ -322,6 +332,34 @@ Never asked for: `extraHTTPHeaders`, which Playwright sends to every site a page
 Playwright serves through a proxy of its own that makes the browser accept every site's certificate; `recordHar`,
 `recordVideo` and a trace. The config refuses each by name.
 
+## Navigation and page reads (lane D6)
+
+`goto`, `reload`, `goBack` and `goForward` take Playwright's `waitUntil`, and `goto` its `referer` (C-065). A move through
+history with no entry that way stays where it is and passes, as Playwright's does, and its answer says `stayed`. Each new
+document's navigation carries the HTTP status of the response it came from. The page tells its whole address, as
+Playwright's `page.url()` gives it, as `address`, and each time it changes through `onAddress`, a new query or fragment
+alone included, which is no navigation; the runner hands it, redacted, to the test's `page.url()` (C-066).
+
+A read of the test's (C-069) is a look like any other, through the look engine, with the facts it needs asked for in the
+same selector and read in the same task, in Playwright's own world: an attribute, `textContent`, `innerText`, a field's
+value, every match's text. Only an element's box is Playwright's own measure, `boundingBox()`, taken right after the
+look, since it is relative to the main frame's viewport whatever frame the element is in. R1: a password field's value,
+and the value or the text of a field a secret was typed into, are never read; after every secret fill the driver notes
+the field in its document's look engine (`markSecretField`), and a read of it answers `withheld` in place of the fact,
+and keeps the field's value out of its own look too. The engine also leaves out every fact of such a field or a password
+field that can hold what was typed (`withholdTyped`), and gives a look's text with `[withheld]` in place of a secret
+field's (`textWithheld`). Before each look of a page with frames, every frame notes its password fields
+(`notePasswordFieldsInFrames`), and a field that takes a password field's place, by a name it shares or by its place,
+counts as one (docs/rules.md, R1). The waits are the runner's; the driver keeps one of them, a load
+state of the page's document, with Playwright's `waitForLoadState`, which the runner sends once no other document is on
+its way.
+
+`focus()` goes only where a person could put the focus (R7, C-070b): the readiness read of the actions lane, in
+Playwright's own world, waits until the element is visible, enabled and not covered at its centre; then one more such
+read checks it again, moves the focus in the same task and reads that the element kept it. `blur()` and
+`scrollIntoViewIfNeeded()` are Playwright's own. None of these goes through the guard on input, since none clicks or
+types. `clear()` reaches the driver as the `fill('')` it is.
+
 ## Electron (lane B8)
 
 An Electron app runs on Playwright's Electron support, `_electron.launch` with the app's own binary (`launchElectron` in
@@ -343,7 +381,10 @@ Given a binary, Playwright adds none of these, so Retest does (`electron-launch.
   keyring either. Electron on Linux is not part of 0.6.0 (C-099), so no run proves the Linux line yet.
 - **Refusals before anything starts.** A binary whose files name no Electron release and which holds no Electron fuses
   is not Electron. A build whose `EnableNodeCliInspectArguments` fuse is off cannot be launched this way, since
-  Playwright drives the app through its Node inspector, which that fuse closes. Each is refused by name, at once.
+  Playwright drives the app through its Node inspector, which that fuse closes. A packaged app, one that carries its
+  own app (`app.asar` or an `app` folder among the resources beside its binary), runs that app in place of `appPath`,
+  and testing one stays out of 0.6.0 (C-099). On Linux, which stays out too (C-099), every Electron app is refused, and
+  the target runs on macOS and Windows. Each is refused by name, at once, as a launch error.
 - **A hold on the app's start.** Retest writes a small file of its own, in a folder only this user can open, and loads
   it into the app's main process before the app's code (`-r`). It keeps the app from its `ready` until Retest listens to
   its windows and has put lane B6's guard into the app's context, then Retest lets it go. So every window's first
@@ -405,9 +446,10 @@ session; and it lets the app go from its hold. Nothing it runs there acts on the
 
 ### Sign-in state, downloads, closing, records
 
-- A saved state is read from the app's default session by lane B7's `captureState`, as from a browser's context, and
-  restored with `context.setStorageState()` where Playwright can; where it cannot, the page refuses it by name. The
-  runner still refuses a setup on an Electron app before it runs, which phase D changes (C-096).
+- A saved sign-in state stays out of 0.6.0 (C-096): the Electron declaration lists no `savedState`, so the runner refuses
+  a page that would start from one with the one error, in the app's words ("an app that keeps its own storage", with
+  `userDataDir` as what to do instead), and the driver refuses it the same way before anything is restored. The runner
+  refuses a setup on an Electron app before it runs.
 - Downloads are Playwright's (`acceptDownloads`): lane B3 saves each into the session's folder. A first window in a
   session of its own, as a partition makes, refuses a wait for one by name, as today. Before a page names a folder, or
   with none, a download lands in Playwright's own temporary folder of the launch, which Playwright removes as the app
@@ -428,8 +470,10 @@ where each is held.
 - The runner launches one browser for each app of a raw test, through the browser pool's `ensureOwn`, with
   `shareable: true` on the launch, and closes it with the test. Only such a browser has `shareRaw`; the shared browsers
   of every other test have none, so a raw test's process never joins one.
-- `shareRaw` binds the browser (`browser.bind()` on Retest's own connection to its browser server). On Linux and macOS,
-  XDG_RUNTIME_DIR names a folder of Retest's own under /tmp, 700 and short, for the bind alone, one bind at a time.
+- `shareRaw` binds the browser (`browser.bind()` on Retest's own connection to its browser server). Playwright picks the
+  socket's folder from this process's environment and `os.tmpdir()`; Retest changes neither. On Linux and macOS it makes
+  that folder first, 700, checks that no other user can change a folder above it, and binds outside every launch's
+  window of `os.tmpdir()` (`outsideLaunches`). An unsafe folder is refused by name, and nothing is bound.
   Retest then removes the file bind writes into Playwright's folder of bound browsers, which names the endpoint and holds
   the launch options, and connects a second client of its own to the endpoint before the test's process can. Retest's
   own connection to its server is isolated, and hears no context another client opens; the second one does, and answers
@@ -439,8 +483,11 @@ where each is held.
   answers goes through, one nobody answers is dismissed and fails the test as an unwaited dialog (R8). A window with no
   input of Retest's behind it is kept, and a file picker nothing of Retest's armed is left to the test. A dialog that
   opens during a command of Retest's still fails that command.
-- The guard on input is installed with strays passing in such a browser's context (`installGuard(context, true)`): a key
-  or text no arming of Retest's is behind goes on, since it is the test's own typing. Armed input is guarded as ever.
+- The guard on input is installed shareable in such a browser's context (`installGuard(context, true)`), and is as
+  strict as anywhere until the share. `shareRaw` then calls `letStraysPass` on each of Retest's contexts before the
+  endpoint leaves the process: a script added to the context and a command through the bridge to every open document
+  tell the guard that a key or text no arming of Retest's is behind goes on, since it is the test's own typing. A raw
+  test that never calls `page.raw()` keeps R7 whole. Armed input is guarded as ever.
 - The driver declares `raw` on Chromium, Firefox and WebKit on every system; its Electron declaration does not.
 
 ## Running it

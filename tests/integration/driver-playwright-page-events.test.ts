@@ -161,6 +161,50 @@ for (const { engine, label } of engines) {
     await stateOf(page, 'open closed')
   })
 
+  // Lane G5, C-089: several waits for a window at once, each taking its own, the oldest first, with R8 intact.
+  test(`${label}: two waits armed together take their own windows, the oldest the first window to open`, { skip }, async (t) => {
+    const site = await serve(t)
+    const { browser } = await launched(t, engine)
+    const page = await pageOn(t, browser, site, '/opener')
+    assert.ok(page.armPopup !== undefined)
+    const first = await page.armPopup({ timeoutMs: defaultTimeouts.action, setupMs })
+    const second = await page.armPopup({ timeoutMs: defaultTimeouts.action, setupMs })
+    assert.ok(first.ok && second.ok, JSON.stringify([first, second]))
+    let secondSettled = false
+    void second.opened.then(() => {
+      secondSettled = true
+    })
+    assertOk(await click(page, 'now'))
+    const one = await within(first.opened, defaultTimeouts.action, 'the oldest wait got no window')
+    assert.ok(one.ok, JSON.stringify(one))
+    assert.equal(secondSettled, false, 'the second wait still waits once the first window went to the oldest')
+    assertOk(await click(page, 'now'))
+    const two = await within(second.opened, defaultTimeouts.action, 'the second wait got no window')
+    assert.ok(two.ok, JSON.stringify(two))
+    assert.notEqual(one.popup.page, two.popup.page, 'each wait has a window of its own')
+    for (const popup of [one.popup, two.popup]) assert.equal((await observe(popup.page, 'here')).text, 'Opened')
+    await stateOf(page, 'open open')
+  })
+
+  test(`${label}: with two waits armed, a window with no input behind it is closed and fails the oldest, and the other takes the next window`, { skip }, async (t) => {
+    const site = await serve(t)
+    const { browser } = await launched(t, engine)
+    const page = await browser.newPage({ baseUrl: site.url }, setupMs)
+    t.after(() => page.dispose(closeMs))
+    assert.ok(page.armPopup !== undefined)
+    const first = await page.armPopup({ timeoutMs: defaultTimeouts.action, setupMs })
+    const second = await page.armPopup({ timeoutMs: defaultTimeouts.action, setupMs })
+    assert.ok(first.ok && second.ok, JSON.stringify([first, second]))
+    assertOk(await goto(page, '/opener?unasked'))
+    assert.deepEqual(await within(first.opened, defaultTimeouts.action, 'the oldest wait did not end'), { ok: false, failure: blockedWindow() })
+    await stateOf(page, 'closed')
+    assertOk(await click(page, 'now'))
+    const taken = await within(second.opened, defaultTimeouts.action, 'the second wait got no window')
+    assert.ok(taken.ok, JSON.stringify(taken))
+    assert.equal((await observe(taken.popup.page, 'here')).text, 'Opened')
+    await stateOf(page, 'closed open')
+  })
+
   test(`${label}: a window seven seconds after its click is closed`, { skip }, async (t) => {
     const site = await serve(t)
     const { browser } = await launched(t, engine)

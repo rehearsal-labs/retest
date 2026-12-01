@@ -29,6 +29,7 @@ test('covered target: an overlay stops the click, names what covers it, and noth
   assert.deepEqual([failed.status, failed.failure?.class], ['failed', 'not_actionable'])
   const click = onlyEvent(run.events, 'action.failed')
   assert.equal(click.command, 'click')
+  // A cover the wait found is the wait failing, with no rule (D151, review 3 finding 7).
   assert.deepEqual(click.failure.details, { check: 'hit-target', covering: '<div>', waitedMs: defaultTimeouts.action })
   assert.equal(app.submissions(), 0)
 })

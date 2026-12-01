@@ -65,13 +65,13 @@ test('failures name the action and the locator as the test wrote them', async ()
   assert.deepEqual(missing, { class: 'not_found', message: "Could not click getByText('Welcome'): no element matched within 50 ms.", details: { waitedMs: 50 } })
 })
 
-test('a point with no element at all is named as such, for any action', async () => {
+test('a point with no element at all is named as such, for any action, and names no rule, as no cover stopped the tap (D151)', async () => {
   const readiness: Readiness = { status: 'blocked', check: 'hit-target', detail: null }
   const failure = await failureFor(readiness, password, { action: 'tap', multiline: false }, 50)
   assert.deepEqual(failure, {
     class: 'not_actionable',
-    message: "Refused: R7 real-input\nCould not tap getByLabel('Password') within 50 ms: no element is at its centre.\nCheck that the page lays the element out where a person could click it.",
-    details: { check: 'hit-target', covering: null, waitedMs: 50, rule: 'R7' },
+    message: "Could not tap getByLabel('Password') within 50 ms: no element is at its centre.",
+    details: { check: 'hit-target', covering: null, waitedMs: 50 },
   })
 })
 
@@ -99,8 +99,9 @@ test('an observed cover remains the refusal when the final read times out at the
     ok: false,
     failure: {
       class: 'not_actionable',
-      message: `Refused: R7 real-input\nCould not check getByTestId('covered') within 300 ms: another element, <span class="cover" data-testid="cover">, covers its centre.\nClose what covers it first, or check that it belongs there.`,
-      details: { check: 'hit-target', covering: '<span class="cover" data-testid="cover">', waitedMs: 300, rule: 'R7' },
+      // A cover the wait found is the wait failing, with no rule (D151, review 3 finding 7).
+      message: `Could not check getByTestId('covered') within 300 ms: another element, <span class="cover" data-testid="cover">, covers its centre.`,
+      details: { check: 'hit-target', covering: '<span class="cover" data-testid="cover">', waitedMs: 300 },
     },
   })
   assert.equal(reads, 2)

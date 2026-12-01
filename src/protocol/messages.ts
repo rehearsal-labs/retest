@@ -9,6 +9,7 @@ import { checkRecordSchema, type CheckRecord } from './locator-checks.ts'
 import { locatorRecipeSchema, type LocatorRecipe } from './locator.ts'
 import { popupAnswerSchema, popupRequestSchema, type PopupAnswer, type PopupRequest } from './popups.ts'
 import { rawAnswerSchema, type RawAnswer } from './raw-access.ts'
+import { readAnswerSchema, readRequestSchema, type ReadAnswer, type ReadRequest } from './reads.ts'
 import { routeReplySchema, routeRequestSchema, type RouteReply, type RouteRequest } from './routes.ts'
 import { s, type Schema } from './schema.ts'
 import { timeoutsSchema, type Timeouts } from './timeouts.ts'
@@ -55,11 +56,17 @@ export type CheckAnswer = { ok: true } | { ok: false; failure: Failure; soft?: t
 /**
  * A message from the parent to the child. `run.apps` names the apps the test's handles send commands to, in the
  * order the test declared them; a test that declared none has its default app, or `singleAppName`. `variant`
- * is the target of each app, when the run has a config.
+ * is the target of each app, when the run has a config. `run.addresses` gives, for each app whose page's driver tells
+ * its whole address (the Playwright driver), that address as the test starts, redacted; `page-address` gives it again
+ * each time the page commits another, and `page.url()` reads it at once (lane D6, C-066). A page missing from
+ * `addresses` reads its address with a look, as before. `end-heard` tells the child the parent heard a test's end, and
+ * asks it to say so back (review 3, finding 2).
  */
 export type ParentMessage =
   | { type: 'collect'; file: string; rootDir: string }
-  | { type: 'run'; testId: string; attemptId: string; timeouts: Timeouts; apps: string[]; variant?: Variant }
+  | { type: 'run'; testId: string; attemptId: string; timeouts: Timeouts; apps: string[]; variant?: Variant; addresses?: Record<string, string> }
+  | { type: 'page-address'; app: string; url: string }
+  | { type: 'read-result'; id: number; answer: ReadAnswer }
   | { type: 'command-result'; id: number; result: CommandResult }
   | { type: 'evaluation-result'; id: number; answer: EvaluationAnswer }
   | { type: 'check-result'; id: number; answer: CheckAnswer }
@@ -71,6 +78,7 @@ export type ParentMessage =
   | { type: 'raw-result'; id: number; answer: RawAnswer }
   | { type: 'abort'; reason: string }
   | { type: 'close' }
+  | { type: 'end-heard'; testId: string; attemptId: string }
 
 /**
  * A message from the child to the parent. A command names the app whose page takes it, and carries the step
@@ -79,7 +87,8 @@ export type ParentMessage =
  * left (C-169). `process-error` is an error thrown while no test was running,
  * sent just before the process ends. `finished` answers the parent's `close`: everything the process had queued has
  * run, and it is about to exit with code 0. `modules` on `collected` and `test-finished` names every project module the
- * process has loaded so far, by its path from the root; the parent reads and hashes each file itself.
+ * process has loaded so far, by its path from the root; the parent reads and hashes each file itself. `end-heard` answers
+ * the parent's: messages arrive in the order they were sent, so everything the process sent before it is in by then.
  */
 export type ChildMessage =
   | { type: 'collected'; tests: RegisteredTest[]; modules?: string[] }
@@ -103,6 +112,11 @@ export type ChildMessage =
    * writes the assertion itself, and answers how it ended. `soft` is `expect.soft`'s.
    */
   | { type: 'check'; testId: string; attemptId: string; id: number; app: string; check: CheckRecord; locator?: LocatorRecipe; timeoutMs: number; soft?: true; location?: SourceLocation; stepId?: string }
+  /**
+   * A read of an app's page or of an element, or a wait (lane D6): the parent looks itself, through looks it serves and
+   * records, until it can answer or `timeoutMs` runs out, and answers with the value alone.
+   */
+  | { type: 'read'; testId: string; attemptId: string; id: number; app: string; request: ReadRequest; timeoutMs: number; location?: SourceLocation; stepId?: string }
   /** `test.evaluate`: the check the parent runs and judges itself, never the evidence or a verdict. */
   | { type: 'evaluate'; testId: string; attemptId: string; id: number; call: EvaluationCall; location?: SourceLocation; stepId?: string }
   /** A read of an inbox: the parent reads the mailbox itself, and answers with the message, its codes and links hidden. */
@@ -142,6 +156,7 @@ export type ChildMessage =
       durationMs: number
       modules?: string[]
     }
+  | { type: 'end-heard'; testId: string; attemptId: string }
   | { type: 'process-error'; failure: Failure }
   | { type: 'finished' }
 
@@ -173,7 +188,10 @@ export const parentMessageSchema: Schema<ParentMessage> = s.discriminatedUnion('
     timeouts: timeoutsSchema,
     apps: s.array(s.string()),
     variant: s.optional(variantSchema),
+    addresses: s.optional(s.record(s.string())),
   }),
+  s.object({ type: s.literal('page-address'), app: s.string(), url: s.string() }),
+  s.object({ type: s.literal('read-result'), id: count, answer: readAnswerSchema }),
   s.object({ type: s.literal('command-result'), id: count, result: commandResultSchema }),
   s.object({ type: s.literal('evaluation-result'), id: count, answer: evaluationAnswerSchema }),
   s.object({ type: s.literal('check-result'), id: count, answer: s.union([s.object({ ok: s.literal(true) }), s.object({ ok: s.literal(false), failure: failureSchema, soft: s.optional(s.literal(true)) })]) }),
@@ -185,6 +203,7 @@ export const parentMessageSchema: Schema<ParentMessage> = s.discriminatedUnion('
   s.object({ type: s.literal('raw-result'), id: count, answer: rawAnswerSchema }),
   s.object({ type: s.literal('abort'), reason: s.string() }),
   s.object({ type: s.literal('close') }),
+  s.object({ type: s.literal('end-heard'), testId: s.string(), attemptId: s.string() }),
 ])
 
 export const childMessageSchema: Schema<ChildMessage> = s.discriminatedUnion('type', [
@@ -213,6 +232,17 @@ export const childMessageSchema: Schema<ChildMessage> = s.discriminatedUnion('ty
     locator: s.optional(locatorRecipeSchema),
     timeoutMs: count,
     soft: s.optional(s.literal(true)),
+    location: s.optional(sourceLocationSchema),
+    stepId: s.optional(s.string()),
+  }),
+  s.object({
+    type: s.literal('read'),
+    testId: s.string(),
+    attemptId: s.string(),
+    id: count,
+    app: s.string(),
+    request: readRequestSchema,
+    timeoutMs: count,
     location: s.optional(sourceLocationSchema),
     stepId: s.optional(s.string()),
   }),
@@ -290,6 +320,7 @@ export const childMessageSchema: Schema<ChildMessage> = s.discriminatedUnion('ty
     durationMs: s.number({ min: 0 }),
     modules: s.optional(s.array(s.string())),
   }),
+  s.object({ type: s.literal('end-heard'), testId: s.string(), attemptId: s.string() }),
   s.object({ type: s.literal('process-error'), failure: failureSchema }),
   s.object({ type: s.literal('finished') }),
 ])

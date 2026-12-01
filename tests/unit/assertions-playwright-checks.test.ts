@@ -172,6 +172,54 @@ describe('C-049: matchers that read one more fact of the element', () => {
     assert.equal(locatorCheck({ matcher: 'toHaveAttribute', name: 'value', value: 'x' }).mismatch(password, locator), 'Retest does not read the value attribute of a password field, since a page can keep what was typed there (R1).')
   })
 
+  test('R1 (D143, D190): a fact that holds what was typed into a password field or a secret field is withheld, and the words say which', () => {
+    // The value attribute and aria-valuetext, whose purpose is the field's value, are withheld whatever they hold.
+    const secret = one('', { withheld: 'secret' })
+    assert.equal(passes({ matcher: 'toHaveAttribute', name: 'value', value: 'x' }, secret), false)
+    assert.equal(passes({ matcher: 'toHaveAttribute', name: 'value', value: 'x', not: true }, secret), false)
+    assert.equal(locatorCheck({ matcher: 'toHaveAttribute', name: 'value', value: 'x' }).mismatch(secret, locator), 'Retest does not read the value attribute of a field it typed a secret into, since the page may have changed the secret into a form no redactor finds (R1).')
+    const password = one('', { withheld: 'password' })
+    assert.equal(locatorCheck({ matcher: 'toHaveAttribute', name: 'aria-valuetext', value: 'x' }).mismatch(password, locator), 'Retest does not read the attribute "aria-valuetext" of a password field, since it holds what was typed there (R1).')
+    // Any other fact is withheld only when it holds what the field holds, and says so, never the value: a PIN 1234 typed
+    // into a field with maxlength="1234" reads as what it is.
+    const holding = one('', { withheld: 'secret', holdsFieldValue: true })
+    assert.equal(passes({ matcher: 'toHaveAttribute', name: 'maxlength', value: '1234' }, holding), false)
+    assert.equal(passes({ matcher: 'toHaveAttribute', name: 'maxlength', value: '1234', not: true }, holding), false)
+    assert.equal(passes({ matcher: 'toHaveAttribute', name: 'maxlength' }, holding), true, 'its presence is known')
+    assert.equal(locatorCheck({ matcher: 'toHaveAttribute', name: 'maxlength', value: '1234' }).mismatch(holding, locator), 'Retest does not read the attribute "maxlength" of a field it typed a secret into: it holds what the field holds, which Retest never writes down (R1).')
+    assert.equal(locatorCheck({ matcher: 'toHaveAttribute', name: 'data-value', value: 'x' }).mismatch(holding, locator), 'Retest does not read the attribute "data-value" of a field it typed a secret into: it holds what the field holds, which Retest never writes down (R1).')
+    const passwordHolding = one('', { withheld: 'password', holdsFieldValue: true })
+    assert.equal(locatorCheck({ matcher: 'toHaveAttribute', name: 'data-shown', value: 'x' }).mismatch(passwordHolding, locator), 'Retest does not read the attribute "data-shown" of a password field: it holds what the field holds, which Retest never writes down (R1).')
+    assert.equal(passes({ matcher: 'toHaveCSS', name: 'content', value: 'x', not: true }, holding), false)
+    assert.equal(locatorCheck({ matcher: 'toHaveCSS', name: 'content', value: 'x' }).mismatch(holding, locator), 'Retest does not read the CSS content of a field it typed a secret into: it holds what the field holds, which Retest never writes down (R1).')
+    assert.equal(passes({ matcher: 'toHaveId', value: 'x', not: true }, passwordHolding), false)
+    assert.equal(locatorCheck({ matcher: 'toHaveId', value: 'x' }).mismatch(passwordHolding, locator), 'Retest does not read the id of a password field: it holds what the field holds, which Retest never writes down (R1).')
+    assert.equal(locatorCheck({ matcher: 'toHaveId', value: 'x' }).actual(passwordHolding), null)
+    assert.equal(locatorCheck({ matcher: 'toHaveClass', value: 'x' }).mismatch(holding, locator), 'Retest does not read the class attribute of a field it typed a secret into: it holds what the field holds, which Retest never writes down (R1).')
+    const listed: Observation = { ...two, facts: { withheld: 'secret', holdsFieldValue: true } }
+    assert.equal(passes({ matcher: 'toHaveClass', texts: ['a', 'b'], not: true }, listed), false)
+    assert.equal(locatorCheck({ matcher: 'toHaveClass', texts: ['a', 'b'] }).mismatch(listed, locator), `Retest does not read the class attributes of ${locator}: one of the matches is a field Retest typed a secret into, and its class attribute holds what the field holds, which Retest never writes down (R1).`)
+    // A data- attribute that does not hold the value is read as any attribute is (D190).
+    const state = one('', { attribute: 'invalid' })
+    assert.equal(passes({ matcher: 'toHaveAttribute', name: 'data-state', value: 'invalid' }, state), true)
+  })
+
+  test("R1 (D143): a text check is judged on the text as it is, and its actual and words write a secret field's text as [withheld]", () => {
+    const typed = 'NOTE-CANARY-QWER'
+    const look: Observation = { ...observationOf(shown(`Note ${typed}`)), textWithheld: { text: 'Note [withheld]', items: ['Note [withheld]'] } }
+    assert.equal(passes({ matcher: 'toHaveText', text: `Note ${typed}` }, look), true, 'judged on the text as it is')
+    const check = locatorCheck({ matcher: 'toHaveText', text: 'nothing like it' })
+    assert.equal(check.passes(look), false)
+    assert.equal(check.actual(look), 'Note [withheld]')
+    const words = check.mismatch(look, locator)
+    assert.ok(words.startsWith(`${locator} has text "Note [withheld]", expected "nothing like it". Compared `), words)
+    assert.ok(words.endsWith(' Retest writes [withheld] in place of the text of a field it typed a secret into (R1).'), words)
+    const contains = locatorCheck({ matcher: 'toContainText', text: 'nothing like it' }).mismatch(look, locator)
+    assert.equal(contains.includes(typed) || !contains.includes('[withheld]'), false, contains)
+    const plain = observationOf(shown('Note'))
+    assert.equal(check.mismatch(plain, locator).includes('[withheld]'), false)
+  })
+
   test('toHaveClass, toHaveCSS and toHaveId compare whole and exact, or with a RegExp', () => {
     assert.equal(passes({ matcher: 'toHaveClass', value: 'title big' }, one('x', { classes: ['title big'] })), true)
     assert.equal(passes({ matcher: 'toHaveClass', value: 'big' }, one('x', { classes: ['title big'] })), false)

@@ -2,7 +2,9 @@ import type { RetestTypeError, TestIdValue } from '../config/register.ts'
 import type { NativePlatform } from '../config/types.ts'
 import type { AriaRole } from '../protocol/aria-role.ts'
 import type { DialogType } from '../protocol/dialogs.ts'
+import type { ElementBox } from '../protocol/look-facts.ts'
 import type { RawAccessHas } from '../protocol/raw-access.ts'
+import type { PageLoadState } from '../protocol/reads.ts'
 import type { AbortReason, UrlPatternObject } from '../protocol/routes.ts'
 import type { ModifierName } from '../protocol/keys.ts'
 import type { MouseButton } from '../protocol/pointer.ts'
@@ -11,6 +13,7 @@ import type { DragOptions } from './drag.ts'
 import type { InboxLink } from './inbox.ts'
 import type { KeyArgument } from './key-argument.ts'
 import type { PlaywrightPage } from './raw-page.ts'
+import type { GotoOptions, HistoryOptions, ReadOptions, WaitForOptions, WaitForURLOptions } from './reads.ts'
 import type { Secret } from './secret.ts'
 
 /**
@@ -71,11 +74,14 @@ export type FilterOptions<Touch extends boolean = boolean> = LocatorOptions<Touc
  */
 export interface Finders<Touch extends boolean = boolean> {
   /**
-   * Finds the element whose `data-testid` equals `id` exactly.
+   * Finds the element whose test id equals `id` exactly, case and all, or, for a `RegExp`, holds a match of it. The test
+   * id is read from `data-testid`, or from the attribute the config's `testIdAttribute` names. A `RegExp` and another
+   * attribute need the Playwright driver.
    *
    * @example await page.getByTestId('save-task').click()
+   * @example await expect(page.getByTestId(/^task-/)).toHaveCount(3)
    */
-  getByTestId(id: TestIdValue): Locator<Touch>
+  getByTestId(id: TestIdValue | RegExp): Locator<Touch>
   /**
    * Finds the element with this ARIA role and, when given, this accessible name.
    *
@@ -140,31 +146,35 @@ export interface Finders<Touch extends boolean = boolean> {
  */
 export interface Page<Touch extends boolean = boolean> extends Finders<Touch> {
   /**
-   * Opens a URL and waits for the page to load. A relative URL resolves against the app's base URL. A link from an
-   * inbox's message is opened by the process that runs Retest, which never hands its address to the test.
+   * Opens a URL and waits for the page to load, or for the load state `waitUntil` names. A relative URL resolves against
+   * the app's base URL. `referer` sends that `Referer`. A link from an inbox's message is opened by the process that runs
+   * Retest, which never hands its address to the test. It gives no response: the navigation's event records its status.
+   * `waitUntil` other than `load`, and `referer`, need the Playwright driver.
    *
-   * @example await page.goto('/')
+   * @example await page.goto('/', { waitUntil: 'domcontentloaded' })
    */
-  goto(url: string | InboxLink, options?: CallOptions): Promise<void>
+  goto(url: string | InboxLink, options?: GotoOptions): Promise<void>
   /**
-   * Reloads the page and waits for it to load.
+   * Reloads the page and waits for it to load, or for the load state `waitUntil` names.
    *
    * @example await page.reload()
    */
-  reload(options?: CallOptions): Promise<void>
+  reload(options?: HistoryOptions): Promise<void>
   /**
-   * Goes back one entry in the page's history and waits for that page, as the browser's back button does. A page
-   * with no earlier entry fails, and nothing is sent.
+   * Goes back one entry in the page's history and waits for that page, as the browser's back button does. On the
+   * Playwright driver a page with no earlier entry stays where it is and the call passes, as Playwright's does, and the
+   * step records that it stayed; on Retest's own drivers it fails, and nothing is sent.
    *
    * @example await page.goBack()
    */
-  goBack(options?: CallOptions): Promise<void>
+  goBack(options?: HistoryOptions): Promise<void>
   /**
-   * Goes forward one entry in the page's history and waits for that page. A page with no later entry fails.
+   * Goes forward one entry in the page's history and waits for that page. A page with no later entry stays where it is
+   * on the Playwright driver, and fails on Retest's own drivers.
    *
    * @example await page.goForward()
    */
-  goForward(options?: CallOptions): Promise<void>
+  goForward(options?: HistoryOptions): Promise<void>
   /**
    * Sets the time, in milliseconds, of every later call on this page that gives no `{ timeout }` of its own: each
    * action, each wait such as `page.dialog()` or `page.fileChooser()`, and `goto`, `reload`, `goBack` and `goForward`
@@ -183,19 +193,44 @@ export interface Page<Touch extends boolean = boolean> extends Finders<Touch> {
    */
   setDefaultNavigationTimeout(timeout: number): void
   /**
-   * Reads the page's address as Retest records it: its origin and path, with no query or fragment. To wait for an
-   * address, use `expect(page).toHaveURL()`.
+   * The page's whole address, at once, as Playwright's `page.url()` gives it: the address the page last committed, query
+   * and fragment included, with every value Retest knows as a secret hidden as `{{name}}`. A token in the address that
+   * no secret or inbox declares is readable by the test. It is a value of the test's own: to check the address, use
+   * `expect(page).toHaveURL()`. On Retest's own drivers it is the origin and path, read with a look, and must be awaited.
    *
-   * @example const address = await page.url()
+   * @example expect(page.url()).toContain('/tasks')
    */
-  url(): Promise<string>
+  url(): string
   /**
-   * Reads the page's title, trimmed and cut to 300 code units, waiting for a document on its way to arrive. It is
-   * empty for a page with no title.
+   * Reads the page's whole title, with every value Retest knows as a secret hidden, waiting for a document on its way to
+   * arrive. It is empty for a page with no title. Records keep their cut of 300 code units. On Retest's own drivers the
+   * title is trimmed and cut to 300 code units.
    *
    * @example const title = await page.title()
    */
   title(): Promise<string>
+  /**
+   * Waits until the page's address matches `url`, a glob, a `RegExp` or a `URLPattern`, as Playwright matches it, and its
+   * document has reached `waitUntil`, `load` unless given. The address it matches has every value Retest knows as a
+   * secret hidden. It takes no function. The navigation budget, or its own `{ timeout }`. The Playwright driver's.
+   *
+   * @example await page.waitForURL('**\/tasks/*')
+   */
+  waitForURL(url: string | RegExp | URLPattern, options?: WaitForURLOptions): Promise<void>
+  /**
+   * Waits until the page's document has reached `state`, `load` unless given, once no other document is on its way. The
+   * navigation budget, or its own `{ timeout }`. The Playwright driver's.
+   *
+   * @example await page.waitForLoadState('networkidle')
+   */
+  waitForLoadState(state?: PageLoadState, options?: ReadOptions): Promise<void>
+  /**
+   * Waits `timeout` milliseconds, inside the test's time. A check that looks again until it passes waits better; this is
+   * for what a page does on a timer.
+   *
+   * @example await page.waitForTimeout(500)
+   */
+  waitForTimeout(timeout: number): Promise<void>
   /**
    * The frame shown by the `<iframe>` or `<frame>` element `locator` finds on this page, a frame of another site
    * included. The element is found again for every use, so a frame that is removed and added again is found again. Its
@@ -486,10 +521,13 @@ export interface Download {
 
 /**
  * A file given by its content rather than a path: the name the page reads, its bytes or its text, which is written as
- * UTF-8, and, when given, the type the page must read for it. The browser types a file by the end of its name, so a
- * `mimeType` it does not give the file fails the call.
+ * UTF-8, and, when given, the type the page must read for it. `buffer` is Playwright's name for the bytes (C-029). The
+ * browser types a file by the end of its name, so a `mimeType` it does not give the file fails the call. The files given
+ * by content in one call hold at most 50 MiB together.
  */
-export type FilePayload = { readonly name: string; readonly mimeType?: string | undefined; readonly content: string | Uint8Array }
+export type FilePayload =
+  | { readonly name: string; readonly mimeType?: string | undefined; readonly content: string | Uint8Array }
+  | { readonly name: string; readonly mimeType?: string | undefined; readonly buffer: Uint8Array }
 
 /**
  * The files an input takes: a path, read against the folder of the file that makes the call, as an import is; a file by
@@ -543,7 +581,8 @@ export type ElectronPage = Omit<Page<false>, 'goto' | 'popup' | 'route' | 'unrou
    * opens, by `window.open` or a link with a target, or a `BrowserWindow` the app's main process makes once the action's
    * command reached the app. Its commands, checks and failure screenshot are its own, and it closes when the
    * test ends, or with `close()`. The wait starts before the action, and lasts the action budget or its own
-   * `{ timeout }`. One window of an app waits at a time.
+   * `{ timeout }`. On the Playwright driver several waits may be armed at once, each taking its own window in the order
+   * the windows open; on Retest's own driver one window of an app waits at a time.
    *
    * @example const settings = await page.popup(() => page.getByRole('button', { name: 'Settings' }).click())
    */
@@ -571,6 +610,8 @@ export type LeftOutActionOptions = {
   readonly trial?: RetestTypeError<`trial is left out: Retest runs an action only for real. Check that the element is ready with expect(). ${RawAccessHas<'trial'>}`>
   readonly noWaitAfter?: RetestTypeError<`noWaitAfter is left out: a navigation the action starts is the action's own. ${RawAccessHas<'noWaitAfter'>}`>
   readonly signal?: RetestTypeError<`signal is left out: an action ends when its time does. ${RawAccessHas<'signal'>}`>
+  readonly steps?: RetestTypeError<`steps is left out: Retest moves the mouse to the element's point in one move. ${RawAccessHas<'steps'>}`>
+  readonly scroll?: RetestTypeError<`scroll is left out: Retest scrolls the element into view when it is not. Check that it is in view with expect().toBeInViewport(). ${RawAccessHas<'scroll'>}`>
 }
 
 /** The options of `check` and `uncheck`: the point of the control to click, and the call's time. */
@@ -762,6 +803,13 @@ export interface Locator<Touch extends boolean = boolean> extends Finders<Touch>
    */
   uncheck(options?: PositionOptions): Promise<void>
   /**
+   * Ticks the control when `checked` is true and unticks it when false, as `check()` and `uncheck()` do, with their
+   * options. Only the Playwright driver takes it.
+   *
+   * @example await page.getByLabel('Newsletter').setChecked(false)
+   */
+  setChecked(checked: boolean, options?: PositionOptions): Promise<void>
+  /**
    * Turns the mouse wheel once over the element's centre, by `x` and `y` CSS pixels, once it is visible, stable,
    * enabled and not covered. Every action already brings its element into view: scroll for what the page does on
    * scroll, such as loading more items.
@@ -793,6 +841,100 @@ export interface Locator<Touch extends boolean = boolean> extends Finders<Touch>
    * @example await phone.getByRole('button', { name: 'Save' }).tap()
    */
   readonly tap: Touch extends true ? (options?: PointOptions) => Promise<void> : RetestTypeError<"One of this app's targets has no touch screen. Use click().">
+  /**
+   * Empties the field, as `fill('')` does, through the same checks.
+   *
+   * @example await page.getByLabel('Search').clear()
+   */
+  clear(options?: CallOptions): Promise<void>
+  /**
+   * Moves the keyboard focus onto the element, once it is visible, enabled and not covered, as a person could. An element
+   * that cannot take the focus fails. The Playwright driver's.
+   *
+   * @example await page.getByLabel('Title').focus()
+   */
+  focus(options?: CallOptions): Promise<void>
+  /**
+   * Takes the keyboard focus off the element. The Playwright driver's.
+   *
+   * @example await page.getByLabel('Title').blur()
+   */
+  blur(options?: CallOptions): Promise<void>
+  /**
+   * Scrolls the page until the element is in view, unless it is already, as Playwright's does. The Playwright driver's.
+   *
+   * @example await page.getByTestId('footer').scrollIntoViewIfNeeded()
+   */
+  scrollIntoViewIfNeeded(options?: CallOptions): Promise<void>
+  /**
+   * The element's `textContent`, the text of every node inside it, hidden ones included, once exactly one element
+   * matches. Each read below is a look the runner serves and records, with every value Retest knows as a secret hidden;
+   * a check of the value it gives is the test's own, and does not count as a check of the page. The Playwright driver's.
+   *
+   * @example expect(await page.getByTestId('status').textContent()).toBe('Saved')
+   */
+  textContent(options?: ReadOptions): Promise<string>
+  /**
+   * The element's `innerText`, its text as the page lays it out, once exactly one element matches.
+   *
+   * @example const total = await page.getByTestId('total').innerText()
+   */
+  innerText(options?: ReadOptions): Promise<string>
+  /**
+   * The value of the `<input>`, `<textarea>` or `<select>` the element is, or that its label names, once exactly one
+   * element matches. A password field's value is never read, nor a field Retest typed a secret into (R1).
+   *
+   * @example expect(await page.getByLabel('Email').inputValue()).toBe('ada@tasks.example')
+   */
+  inputValue(options?: ReadOptions): Promise<string>
+  /**
+   * The value of the element's attribute `name`, or null when it has none, once exactly one element matches.
+   *
+   * @example const link = await page.getByRole('link', { name: 'Docs' }).getAttribute('href')
+   */
+  getAttribute(name: string, options?: ReadOptions): Promise<string | null>
+  /**
+   * How many elements match now. It does not wait.
+   *
+   * @example expect(await page.getByRole('listitem').count()).toBe(3)
+   */
+  count(): Promise<number>
+  /**
+   * Whether the one element that matches now is visible: false when none matches. It does not wait, and several matches fail.
+   *
+   * @example if (await page.getByText('Cookie settings').isVisible()) await page.getByRole('button', { name: 'Accept' }).click()
+   */
+  isVisible(options?: ReadOptions): Promise<boolean>
+  /** Whether the element is enabled, once exactly one element matches. */
+  isEnabled(options?: ReadOptions): Promise<boolean>
+  /** Whether the checkbox, radio button or element with a checkable role is ticked, once exactly one element matches. */
+  isChecked(options?: ReadOptions): Promise<boolean>
+  /**
+   * The element's box in CSS pixels from the top left of the main frame's viewport, or null for an element laid out
+   * nowhere, once exactly one element matches.
+   *
+   * @example const box = await page.getByTestId('banner').boundingBox()
+   */
+  boundingBox(options?: ReadOptions): Promise<ElementBox | null>
+  /**
+   * Every match's `textContent`, in document order. It does not wait.
+   *
+   * @example expect(await page.getByRole('listitem').allTextContents()).toEqual(['Milk', 'Bread'])
+   */
+  allTextContents(): Promise<string[]>
+  /**
+   * A locator for each element that matches now, by its place: `nth(0)`, `nth(1)` and so on. It does not wait.
+   *
+   * @example for (const row of await page.getByRole('row').all()) await expect(row).toBeVisible()
+   */
+  all(): Promise<Locator<Touch>[]>
+  /**
+   * Waits until the element is in `state`: `visible` unless given, `attached`, `detached` or `hidden`. Several matches
+   * fail at once. The action budget, or its own `{ timeout }`. The Playwright driver's.
+   *
+   * @example await page.getByTestId('spinner').waitFor({ state: 'hidden' })
+   */
+  waitFor(options?: WaitForOptions): Promise<void>
 }
 
 /**

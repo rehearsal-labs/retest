@@ -189,7 +189,7 @@ export function assertLooksStayWithTheirSession(run: Pick<FinishedRun, 'events'>
   for (const look of looks) {
     const app = look.session ?? ''
     assert.equal(look.sessionId, `${attemptId}:${app}`, `a look at ${app} names that app's session`)
-    if (look.locator.by !== 'testId' || !identityTestIds.has(look.locator.value)) continue
+    if (look.locator.by !== 'testId' || typeof look.locator.value !== 'string' || !identityTestIds.has(look.locator.value)) continue
     const seen = JSON.stringify(look.observed)
     const own = accounts[app]
     if (own !== undefined && seen.includes(own)) sawItself.add(app)

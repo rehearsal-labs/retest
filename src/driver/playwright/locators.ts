@@ -1,10 +1,12 @@
 import type { AriaRole } from '../../protocol/aria-role.ts'
 import type { Failure } from '../../protocol/failures.ts'
-import type { LocatorDialect, LocatorPick, LocatorRecipe, LocatorStep } from '../../protocol/locator.ts'
+import type { LocatorDialect, LocatorPick, LocatorRecipe, LocatorStep, TextMatch } from '../../protocol/locator.ts'
 import type { Locator, Page } from './library.ts'
 import { locatorProblem, locatorSteps } from '../../protocol/locator.ts'
+import { lookEngineName } from './finders-engine.ts'
 import { pinnedTo } from './finders-identity.ts'
 import { frameScope, stepIn } from './finders.ts'
+import { checkJoined } from './joined-selector.ts'
 
 // The one entry point every lane uses to turn a locator recipe into Playwright locators. It checks the recipe as the
 // parent does, finds the frame the recipe names, and builds one step after another, each inside the elements the step
@@ -32,7 +34,7 @@ export type FilterOptions<L> = { has?: L; hasNot?: L; hasText?: string | RegExp;
 /** Where a step looks, written as the finders Playwright's page, frames and locators share. */
 export interface FinderScope<L> {
   getByRole(role: AriaRole, options?: RoleFinderOptions): L
-  getByTestId(testId: string): L
+  getByTestId(testId: string | RegExp): L
   getByText(text: string | RegExp, options?: { exact?: boolean }): L
   getByLabel(text: string | RegExp, options?: { exact?: boolean }): L
   getByPlaceholder(text: string | RegExp, options?: { exact?: boolean }): L
@@ -121,12 +123,69 @@ export function buildStepList<L extends Matches<L>>(scope: FinderScope<L>, list:
   for (const step of list) {
     const matched = stepIn(within, last, step, context)
     const kept = withPick(matched, step.pick)
+    // What Playwright will read of the selector is what Retest joined (third review, finding 2): a finder after the scope
+    // it looks in, any other step after the matches it works on, each with its pick.
+    checkJoined(isFinder(step) ? within : last, kept, [...stepEngines(step, context.dialect), ...(step.pick === undefined ? [] : ['nth'])])
     steps.push({ kept, matched, pick: step.pick })
     within = kept
     last = kept
   }
   if (last === undefined) throw new Error('A locator recipe has at least one step')
   return { locator: last, steps }
+}
+
+function isFinder(step: LocatorStep): boolean {
+  return step.by !== 'pick' && step.by !== 'filter' && step.by !== 'and' && step.by !== 'or'
+}
+
+/**
+ * The engines of the parts a step joins to the selector before it, before its pick, in the order Playwright's client
+ * joins them: one for a finder, two for a label Retest also finds a control inside of, none for a pick step, whose one
+ * part is its pick, and for a filter one for each of `hasText`, `hasNotText`, `has` and `hasNot` it holds, in that
+ * order, then Retest's own look engine for `visible`. Playwright joins no part for an empty text, which only
+ * Playwright's dialect hands it as it is; Retest's own makes a pattern of it.
+ *
+ * @example stepEngines({ by: 'filter', hasText: 'Milk', visible: true }, undefined) // ['internal:has-text', 'retest-look-…']
+ */
+export function stepEngines(step: LocatorStep, dialect: LocatorDialect | undefined): string[] {
+  switch (step.by) {
+    case 'testId':
+      return ['internal:testid']
+    case 'role':
+      return ['internal:role']
+    case 'label':
+      // Under Retest's rules a label matched whole or by a pattern also finds a control inside its own label, joined as
+      // an `or` after Playwright's own finder (`byLabel` in finders.ts).
+      return dialect === 'playwright' || (typeof step.text === 'string' && step.exact === false) ? ['internal:label'] : ['internal:label', 'internal:or']
+    case 'text':
+      return ['internal:text']
+    case 'placeholder':
+    case 'altText':
+    case 'title':
+      return ['internal:attr']
+    case 'css':
+      return ['css']
+    case 'xpath':
+      return ['xpath']
+    case 'pick':
+      return []
+    case 'and':
+      return ['internal:and']
+    case 'or':
+      return ['internal:or']
+    case 'filter':
+      return [
+        ...(joinsText(step.hasText, dialect) ? ['internal:has-text'] : []),
+        ...(joinsText(step.hasNotText, dialect) ? ['internal:has-not-text'] : []),
+        ...(step.has === undefined ? [] : ['internal:has']),
+        ...(step.hasNot === undefined ? [] : ['internal:has-not']),
+        ...(step.visible === undefined ? [] : [lookEngineName]),
+      ]
+  }
+}
+
+function joinsText(text: TextMatch | undefined, dialect: LocatorDialect | undefined): boolean {
+  return text !== undefined && !(dialect === 'playwright' && text === '')
 }
 
 /**

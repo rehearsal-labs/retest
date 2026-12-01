@@ -6,7 +6,7 @@ import { ariaRoles } from '../../src/protocol/aria-role.ts'
 import { retestChromiumCapabilities } from '../../src/browser/capabilities.ts'
 import { commandCapabilities, locatorFormUndeclared } from '../../src/driver/capabilities.ts'
 import { playwrightCapabilities, playwrightElectronCapabilities } from '../../src/driver/playwright/capabilities.ts'
-import { describeEmptyStep, describeLocator, innerStepsOf, locatorProblem, locatorRecipeSchema, locatorTexts, newerFinder, playwrightParts, readSelector, xpathProblem } from '../../src/protocol/locator.ts'
+import { describeEmptyStep, describeLocator, innerStepsOf, locatorProblem, locatorRecipeSchema, locatorTexts, newerFinder, playwrightParts, readSelector, testIdAttributeProblem, withTestIdAttribute, xpathProblem } from '../../src/protocol/locator.ts'
 import { parse } from '../../src/protocol/schema.ts'
 
 type Step = Record<string, unknown>
@@ -151,6 +151,8 @@ describe('describeLocator', () => {
   test('writes each kind as the call that makes it', () => {
     const cases: [LocatorRecipe, string][] = [
       [{ by: 'testId', value: 'save-task' }, "getByTestId('save-task')"],
+      [{ by: 'testId', value: { pattern: '^task-', flags: '' } }, 'getByTestId(/^task-/)'],
+      [{ by: 'testId', value: 'save', attribute: 'data-test' }, "getByTestId('save')"],
       [{ by: 'role', role: 'button' }, "getByRole('button')"],
       [{ by: 'role', role: 'button', name: 'Save' }, "getByRole('button', { name: 'Save' })"],
       [{ by: 'role', role: 'button', name: 'Save', exact: false }, "getByRole('button', { name: 'Save', exact: false })"],
@@ -562,6 +564,49 @@ describe('readSelector', () => {
     assert.deepEqual(readSelector('xpath=/html/body'), { by: 'xpath', selector: '/html/body' })
     assert.deepEqual(readSelector('ul > li'), { by: 'css', selector: 'ul > li' })
     assert.deepEqual(readSelector(''), { problem: 'locator() takes a CSS or XPath selector, received an empty one.' })
+  })
+})
+
+// C-004: a test id read from the attribute the config names, and a pattern.
+describe('a test id', () => {
+  test('takes its attribute only as a plain name, so nothing reaches the selector it goes into', () => {
+    for (const name of ['data-testid', 'data-test', 'data-cy', 'data-qa', 'data-test-id', 'testid', 'data_qa']) assert.equal(testIdAttributeProblem(name), undefined, name)
+    const refused = ['data-test"]', "data-test']", 'data-test]', 'data-test=x', 'data test', 'data>>x', 'data/**/x', 'data,test', '1data', '-data', '', 'data-tést', 'xpath=//a', 'data\\test']
+    for (const name of refused) {
+      assert.equal(testIdAttributeProblem(name), `testIdAttribute takes a plain attribute name of letters, digits, - and _, such as 'data-test', received ${JSON.stringify(name)}.`, name)
+      assert.deepEqual(locatorProblem({ by: 'testId', value: 'save', attribute: name }), { class: 'usage', message: testIdAttributeProblem(name) }, name)
+    }
+  })
+
+  test('takes a pattern its page can read, and refuses one it cannot', () => {
+    assert.equal(locatorProblem({ by: 'testId', value: { pattern: '^task-\\d+$', flags: 'i' } }), undefined)
+    assert.deepEqual(locatorProblem({ by: 'testId', value: { pattern: '(', flags: '' } }), { class: 'usage', message: 'getByTestId() received a RegExp the page cannot read: Invalid regular expression: /(/: Unterminated group.' })
+    assert.equal(parse(locatorRecipeSchema, { by: 'testId', value: { pattern: 'x', flags: '' }, attribute: 'data-test' }).ok, true)
+    assert.equal(parse(locatorRecipeSchema, { by: 'testId', value: 'x', attribute: 3 }).ok, false)
+  })
+
+  test('names the attribute in every test id step, frames, steps and held locators included, and keeps one a step names', () => {
+    const recipe: LocatorRecipe = {
+      by: 'filter',
+      has: [{ by: 'testId', value: 'remove' }],
+      within: [{ by: 'testId', value: 'tasks' }, { by: 'and', locator: [{ by: 'testId', value: { pattern: 'x', flags: '' } }] }],
+      frame: [{ by: 'testId', value: 'payment', attribute: 'data-qa' }],
+    }
+    assert.deepEqual(withTestIdAttribute(recipe, 'data-test'), {
+      by: 'filter',
+      has: [{ by: 'testId', value: 'remove', attribute: 'data-test' }],
+      within: [{ by: 'testId', value: 'tasks', attribute: 'data-test' }, { by: 'and', locator: [{ by: 'testId', value: { pattern: 'x', flags: '' }, attribute: 'data-test' }] }],
+      frame: [{ by: 'testId', value: 'payment', attribute: 'data-qa' }],
+    })
+    assert.equal(withTestIdAttribute(recipe, 'data-testid'), recipe)
+    assert.deepEqual(withTestIdAttribute({ by: 'role', role: 'button' }, 'data-test'), { by: 'role', role: 'button' })
+  })
+
+  test("is a newer form on Retest's own drivers with a pattern or another attribute, and an old one as plain text", () => {
+    assert.equal(newerFinder({ by: 'testId', value: 'save' }), undefined)
+    assert.equal(newerFinder({ by: 'testId', value: { pattern: 'save', flags: '' } }), 'a RegExp in getByTestId()')
+    assert.equal(newerFinder({ by: 'testId', value: 'save', attribute: 'data-test' }), 'testIdAttribute')
+    assert.equal(newerFinder({ by: 'role', role: 'button', within: [{ by: 'testId', value: 'list', attribute: 'data-cy' }] }), 'testIdAttribute')
   })
 })
 

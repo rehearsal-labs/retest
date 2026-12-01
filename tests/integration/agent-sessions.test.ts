@@ -125,12 +125,13 @@ test('discovery and reproduction are distinct sessions: saved sign-in reaches on
   assert.ok(stillThere.ok)
   assert.match(stillThere.page.url ?? '', /\/account$/, 'the refused click opened no page')
 
-  // A look at a field holding the typed secret shows its placeholder, never its value.
+  // A look at a password field holding the typed secret gives none of its value, not even the secret's placeholder, and
+  // says the value is a password field's (R1, D143).
   assertActed(await fresh.act({ kind: 'goto', url: '/login' }), 'opened the sign-in page')
   assertActed(await fresh.act({ kind: 'fill', ref: await onlyElement(fresh, { by: 'testId', value: 'password' }), value: { secret: 'password' } }), 'typed the password')
   const field = await fresh.observe({ by: 'testId', value: 'password' })
   assert.ok(field.ok)
-  assert.equal(field.look.observation.value, '{{password}}')
+  assert.deepEqual([field.look.observation.value, field.look.observation.valueWithheld], [null, 'password'])
   answers.push(saved.ok ? { savedFrom: saved.state.savedFrom } : saved, field)
   assert.equal(JSON.stringify(answers).includes(TASK_APP_PASSWORD), false, 'no answer holds the password')
   for (const session of [discovery, reproduction, fresh]) assert.ok((await session.end()).ok)
@@ -253,24 +254,34 @@ test('on a driver that pins, fields put in another order while an action waits f
   let typed: Awaited<ReturnType<AgentSession['act']>>
   const typing = session.act({ kind: 'fill', ref: second.ref, value: 'meant for f-2' }, { timeoutMs: defaultTimeouts.action })
   try {
-    await Promise.race([waited.promise, typing.then((result) => {
-      assert.ok(observedWaiting, `the fill ended before it waited for its read-only field: ${JSON.stringify(result)}`)
-    })])
+    if (drivenByPlaywright()) {
+      // Playwright's own wait for the read-only field is heard by no page script: a fill still unanswered a second
+      // after it began, its field read-only all that while, is one that waits for that field.
+      const settled = await Promise.race([typing.then(() => true), sleep(1000).then(() => false)]) // long enough for the hand-over's one look
+      assert.equal(settled, false, 'the fill ended before it waited for its read-only field')
+    } else {
+      await Promise.race([waited.promise, typing.then((result) => {
+        assert.ok(observedWaiting, `the fill ended before it waited for its read-only field: ${JSON.stringify(result)}`)
+      })])
+    }
     pages['/sort-permitted'] = 'sort'
     typed = await typing
   } finally {
     observing.mock.restore()
   }
+  t.diagnostic(`the pinned fill answered: ${JSON.stringify(typed)}`)
+  // What the pin holds first: nothing reached any field, the pinned one or the one now in its place.
   assert.ok(!typed.result.ok)
   assert.equal(typed.input, 'not_sent')
-  assert.equal(typed.result.failure.class, 'not_actionable', typed.result.failure.message)
-  assert.deepEqual(typed.result.failure.details, { refused: 'moved', inputSent: false })
   await waitForOrder(session, ['f-3', 'f-1', 'f-2'])
   for (const field of ['f-1', 'f-2', 'f-3']) {
     const value = await session.observe({ by: 'testId', value: field })
     assert.ok(value.ok)
     assert.equal(value.look.observation.value, '', `${field} holds nothing`)
   }
+  // Then why: the pinned field was moved from the fill's place.
+  assert.equal(typed.result.failure.class, 'not_actionable', typed.result.failure.message)
+  assert.deepEqual(typed.result.failure.details, { refused: 'moved', inputSent: false }, typed.result.failure.message)
 })
 
 test('a stale reference is refused and sends nothing: another document, a changed list, an expired look', async (t) => {
