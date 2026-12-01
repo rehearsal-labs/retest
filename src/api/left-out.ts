@@ -132,12 +132,43 @@ export function leftOutMessage(owner: LeftOutOwner, member: LeftOutMember): stri
 
 // A refusal inside a test is the test's failure at the line that made it; while a file loads, at its caller.
 function refusal(owner: LeftOutOwner, member: LeftOutMember): RetestError {
-  const message = leftOutMessage(owner, member)
-  const details = { member: `${owner}.${member.name}` }
+  return refusalOf(leftOutMessage(owner, member), `${owner}.${member.name}`)
+}
+
+function refusalOf(message: string, named: string): RetestError {
+  const details = { member: named }
   const run = currentScope()?.run
   if (run !== undefined) return run.fail({ ...failure('unsupported', message, run.location()), details })
   const root = collectionRoot()
   return new RetestError({ ...failure('unsupported', message, root === undefined ? undefined : callerLocation(root)), details })
+}
+
+/** An option of one of Retest's members that Playwright has and Retest leaves out, and what to do instead. */
+export type LeftOutOption = { readonly member: string; readonly option: string; readonly instead: string }
+
+/** Every option Retest leaves out of a member it has (C-034: `runBeforeUnload` stays out of 0.6.0). */
+export const leftOutOptions: readonly LeftOutOption[] = [{ member: 'page.close', option: 'runBeforeUnload', instead: 'Leave the option out.' }]
+
+/**
+ * What a left-out option's refusal says, in the words of a left-out member's, ending with the raw access sentence.
+ *
+ * @example leftOutOptionMessage(leftOutOptions[0]) // "page.close({ runBeforeUnload }) is not in Retest. Leave the option out. Raw Playwright access has …"
+ */
+export function leftOutOptionMessage(entry: LeftOutOption): string {
+  const call = `${entry.member}({ ${entry.option} })`
+  return `${call} is not in Retest. ${entry.instead} ${rawAccessHas(call)}`
+}
+
+/**
+ * The refusal for the first option of `member`'s options Retest leaves out, or undefined when it holds none. Any value
+ * is refused, so a test says what it means without it.
+ *
+ * @example leftOutOptionIn('page.close', { runBeforeUnload: true })?.failure.class // 'unsupported'
+ */
+export function leftOutOptionIn(member: string, options: unknown): RetestError | undefined {
+  if (typeof options !== 'object' || options === null) return undefined
+  const entry = leftOutOptions.find((each) => each.member === member && each.option in options)
+  return entry === undefined ? undefined : refusalOf(leftOutOptionMessage(entry), `${entry.member}({ ${entry.option} })`)
 }
 
 const installed = new WeakMap<object, Set<string>>()

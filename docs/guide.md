@@ -1725,6 +1725,8 @@ Playwright's members that Retest leaves out of its own objects fail `unsupported
 
 `test.beforeAll()`, `afterAll()`, `extend()`, `use()`, `fixme()`, `fail()`, `slow()`, `info()`, `test.describe.configure()` and `test.step.skip()` fail the same way and say what to write instead. Raw access gives Playwright's page, not its test runner, so their refusals do not mention it.
 
+`page.close({ runBeforeUnload })` fails the same way, with any value: leave the option out. Raw access has it.
+
 ### TypeScript and imports
 
 Retest loads test files and the config with the TypeScript transformer Node ships, through Node's `module.stripTypeScriptTypes`. It removes types and turns TypeScript-only syntax into JavaScript. It does not check types: run `tsc` for that, as `npm run typecheck:e2e` does after `init`. Node calls the function experimental and says it might change at any time; its documentation lists it as a release candidate. Retest has run it on Node 24.12.0 only, and `engines` asks for 24.12 or later on that one version's evidence.

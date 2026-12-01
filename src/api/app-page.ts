@@ -29,7 +29,7 @@ import { readDragOptions } from './drag.ts'
 import { download, fileChooser, setInputFiles } from './files.ts'
 import { formatValue } from './format-value.ts'
 import { inboxCodeReference, inboxLinkReference } from './inbox.ts'
-import { refuseLeftOut } from './left-out.ts'
+import { leftOutOptionIn, refuseLeftOut } from './left-out.ts'
 import { filterStep, pickedRecipe, roleRecipe, scopedRecipe, selectorRecipe, testIdRecipe, textRecipe, withStep } from './locator-recipes.ts'
 import { misuse } from './misuse.ts'
 import { route, unroute, unrouteAll } from './route.ts'
@@ -200,6 +200,8 @@ export class AppPage implements Page<true> {
   }
 
   close(options?: unknown): Promise<void> {
+    const leftOut = leftOutOptionIn('page.close', options)
+    if (leftOut !== undefined) throw leftOut
     return this.#run.action(this.#app, { kind: 'close' }, this.#run.location(), options)
   }
 
