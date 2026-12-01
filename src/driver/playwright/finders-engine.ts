@@ -333,11 +333,15 @@ export function pinnedAnywherePart(key: string): string {
   return ownPart(lookEngineName, `q:${key}`)
 }
 
+// The two parts with a fixed body are written as they are, not through `ownPart`: this module is loaded among
+// joined-selector.ts's own imports (through errors.ts), so a call into it here would run before it is ready. A body of
+// one letter holds nothing Playwright's splitter reads, and every place they are joined checks them (`ownPartIn`).
+
 /** Lane D6: the selector part that notes each element the selector before it kept as a field Retest typed a secret into. */
-export const markPart: string = ownPart(lookEngineName, 'm')
+export const markPart: string = `${lookEngineName}=m`
 
 /** The selector that answers with the document's address, title and change count alone. */
-export const changesPart: string = ownPart(lookEngineName, 'n')
+export const changesPart: string = `${lookEngineName}=n`
 
 /**
  * The engine's answer as its element's text gives it, or an error that says the text is not Retest's engine answering,
