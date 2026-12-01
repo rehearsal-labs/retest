@@ -865,4 +865,5 @@ function isPixels(value: unknown): value is number {
 // Playwright's members Retest leaves out fail by name where they are used, and stay out of the types (left-out.ts).
 refuseLeftOut(AppPage.prototype, 'page')
 refuseLeftOut(AppLocator.prototype, 'locator')
+refuseLeftOut(AppFrame.prototype, 'frameLocator')
 refuseLeftOut(AppContext.prototype, 'context')

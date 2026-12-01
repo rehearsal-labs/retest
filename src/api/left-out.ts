@@ -8,8 +8,8 @@ import { callerLocation } from './source-location.ts'
 // The members of Playwright's API that Retest leaves out on purpose, by the object a test would call them on, so a call
 // to one fails by name with what to use instead, never as "x is not a function" (second review, finding 6). The rows
 // come from three places: the gaps that stay in phase-d-scope.md (V13), the members behind raw Playwright access in
-// SURFACE part 8, and the members `src/playwright/not-yet.ts` names as left out on purpose. A member phase D still
-// builds is not here.
+// SURFACE part 8, and the members `src/playwright/not-yet.ts` names as left out on purpose, and the frame locator's
+// choices, left out of 0.6.0 by the orchestrator's decision. A member phase D still builds is not here.
 //
 // Each is a member of the class's prototype that refuses when it is called, or when it is read for a property such as
 // `page.mouse`, installed once from this table when the class is defined. The objects are Retest's own classes with
@@ -18,7 +18,7 @@ import { callerLocation } from './source-location.ts'
 // types; the `--playwright` compatibility's types and its guard keep their own wording for them (`isLeftOut`).
 
 /** The objects whose left-out members Retest refuses by name. */
-export type LeftOutOwner = 'page' | 'locator' | 'context' | 'test' | 'test.describe' | 'test.step'
+export type LeftOutOwner = 'page' | 'locator' | 'frameLocator' | 'context' | 'test' | 'test.describe' | 'test.step'
 
 /** One member Retest leaves out: why, when the reason helps, and what to use instead, when Retest has something. */
 export type LeftOutMember = {
@@ -75,6 +75,13 @@ export const leftOutMembers: Readonly<Record<LeftOutOwner, readonly LeftOutMembe
     { name: 'screenshot' },
     { name: 'type', instead: 'Use fill().' },
   ],
+  // A frame locator names one frame: its selector chooses it, and its element has a locator of its own.
+  frameLocator: [
+    { name: 'first', instead: "Name the one frame in the selector, as in page.frameLocator('iframe[title=\"Payment\"]')." },
+    { name: 'last', instead: "Name the one frame in the selector, as in page.frameLocator('iframe[title=\"Payment\"]')." },
+    { name: 'nth', instead: "Name the one frame in the selector, as in page.frameLocator('iframe[title=\"Payment\"]')." },
+    { name: 'owner', instead: "Find the frame's element with a locator of its own, as in page.locator('iframe[title=\"Payment\"]')." },
+  ],
   context: [
     { name: 'pages' },
     { name: 'request', read: true, why: credentials },
@@ -106,11 +113,11 @@ export const leftOutMembers: Readonly<Record<LeftOutOwner, readonly LeftOutMembe
   'test.step': [{ name: 'skip', instead: 'Leave the step out, or skip the test with test.skip().' }],
 }
 
-const rawOwners: ReadonlySet<LeftOutOwner> = new Set(['page', 'locator', 'context'])
+const rawOwners: ReadonlySet<LeftOutOwner> = new Set(['page', 'locator', 'frameLocator', 'context'])
 
 /**
  * What a left-out member's refusal says: that it is not in Retest, why when the reason helps, what to use instead, and
- * for a member of the page, a locator or the context, the sentence that turns raw access on.
+ * for a member of the page, a locator, a frame locator or the context, the sentence that turns raw access on.
  *
  * @example leftOutMessage('page', { name: 'dragAndDrop', instead: "Drag with a locator's dragTo()." })
  * // "page.dragAndDrop() is not in Retest. Drag with a locator's dragTo(). Raw Playwright access has page.dragAndDrop(): …"
