@@ -14,6 +14,7 @@ import { ruleRefusal } from '../../protocol/rules.ts'
 import { codePlaceholderName } from '../../protocol/inbox.ts'
 import { madeUpReaderCheck, secretPlaceholder, type MadeUpReaderKind } from '../../protocol/secret.ts'
 import { StoppedBetweenKeys, stoppedTyping, typeKeyByKey } from './actions-key-by-key.ts'
+import { untakenText } from './actions-text-held.ts'
 import { stillOneMatch } from './actions.ts'
 import { DeadlineReached } from './call.ts'
 import { armingFailure, runGuarded } from './guard.ts'
@@ -38,6 +39,8 @@ import { foundField, readFields } from './pictures-fields.ts'
 //    no log line. Never `locator.fill` or `pressSequentially`: both put the value in every failed action's message.
 // 5. One more query reads what the guard saw: the text reached the field, another element would have taken it, the
 //    page set off for another document, or a frame the focus moved into stopped it.
+// 6. A fill whose field heard no input from the text is read back in Retest's own process, and is done only when the
+//    field holds it. The failure says whether the field is empty, never what it holds.
 //
 // A secret is refused where the guard is not in place: a document the page rewrote with `document.open()`, which erases
 // the guard's listeners, and a document the guard cannot be reached in. It is refused where a document a made-up
@@ -101,7 +104,12 @@ export async function fillSecret(session: PageSession, command: ResolvedFill, ca
       if (error instanceof StoppedBetweenKeys) return { ok: false as const, failure: stoppedTyping(error, { into: describeLocator(recipe), text: { secret: shownOf(command.secret) } }) }
       throw error
     })
-    if (typed.ok) return { ok: true, kind: 'fill', page: typed.page ?? found.page }
+    if (typed.ok) {
+      // A fill whose field heard no input from the text is read back, compared here and never shown (actions-text-held.ts).
+      // An empty text sends nothing at all: the runner refuses an empty secret, and an empty text bound to origins types none.
+      const untaken = command.value === '' ? undefined : await untakenText(session, call, { recipe, located: located.locator, value: command.value, shown: shownOf(command.secret), guard: typed.guard })
+      return untaken === undefined ? { ok: true, kind: 'fill', page: typed.page ?? found.page } : { ok: false, failure: untaken }
+    }
     // A field the page removed between the look and the arming is looked for again while time is left.
     if (typed.failure.details?.['guard'] !== 'unreached' || call.deadline.reached) return typed
     await call.pause(Math.min(firstPauseMs * 2 ** attempt, longestPauseMs))

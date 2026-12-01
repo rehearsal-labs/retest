@@ -784,6 +784,7 @@ const guardSource = String.raw`function createGuard(P, reportName, shareable) {
       ['documentId', documentId],
       ['keyReached', armed.keyReached],
       ['textReached', armed.textReached],
+      ['inputs', armed.inputs],
       ['pressesReached', armed.pressesReached],
       ['pressesStopped', armed.pressesStopped],
       ['moveReached', armed.moveReached],

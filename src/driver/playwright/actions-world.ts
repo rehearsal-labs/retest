@@ -369,6 +369,9 @@ const engineSource = String.raw`(() => {
     }
     return { selected: true }
   }
+  // What a field holds now, for a fill's read after input (actions-text-held.ts): an input's or a textarea's value, or
+  // the text of an element the page lets a person type into.
+  const textHeld = (element) => (named(element, 'input') || named(element, 'textarea') ? { field: true, text: element.value } : { field: false, text: element.textContent ?? '' })
   const watched = (token) => {
     const kept = watches().get(token)
     if (kept === undefined) return { known: false, dragStarted: false, changes: [], selections: [], changed: 0 }
@@ -411,6 +414,8 @@ const engineSource = String.raw`(() => {
         return heard(request.token)
       case 'select-text':
         return selectText(withLabel(element(root)))
+      case 'text-held':
+        return textHeld(withLabel(element(root)))
       case 'page':
         return pageView()
     }
@@ -461,6 +466,7 @@ export type ActionRead =
   | { readonly read: 'watched'; readonly token: string }
   | { readonly read: 'heard'; readonly token: string }
   | { readonly read: 'select-text' }
+  | { readonly read: 'text-held' }
   | { readonly read: 'page' }
 
 /**

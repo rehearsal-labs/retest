@@ -119,6 +119,61 @@ async function typesOf(page: OwnedPage): Promise<readonly string[]> {
   return ((await observe(page, 'types')).text ?? '').split(' ')
 }
 
+// The read after a fill (lane E). The guard counts text as arrived once the first listener of the field's document hears
+// it, and a later listener can still cancel it. Before this read such a fill answered done with the field as it was, on
+// every engine: an empty fill's Delete key on all three, and text on Chromium and WebKit.
+const refused = "To check that the field refuses this text, type it with pressSequentially() and check its value."
+
+test("an empty fill whose Delete key the page cancels keeps the field's text, and is not done", async (t) => {
+  const { page } = await pageWith(t, `<input data-testid="name" aria-label="Name" value="Grace"><script>
+    document.querySelector('[data-testid="name"]').addEventListener('keydown', (event) => { if (event.key === 'Delete') event.preventDefault() })
+  </script>`)
+  const kept = failureOf(await fill(page, 'name', ''))
+  assert.deepEqual([kept.class, kept.message, kept.details], [
+    'not_actionable',
+    "Could not fill getByTestId('name') with '': Retest pressed Delete to empty it, and the field kept its text. Retest pressed it once and does not press it again.",
+    { check: 'value', inputSent: true },
+  ])
+  assert.equal((await observe(page, 'name')).value, 'Grace')
+  assert.deepEqual(await heardOf(page), [])
+})
+
+test('a fill whose text a listener of the page cancels is not done, and a secret is named by its placeholder alone', async (t) => {
+  const { page } = await pageWith(t, `<input data-testid="name" aria-label="Name"><input type="password" data-testid="pass" aria-label="Password"><script>
+    for (const field of document.querySelectorAll('input')) field.addEventListener('beforeinput', (event) => event.preventDefault())
+  </script>`)
+  const text = await fill(page, 'name', 'Ada')
+  const secret = await page.execute({ kind: 'fill', locator: byTestId('pass'), value: 'pin-7f3a', secret: 'password' }, defaultTimeouts.action)
+  if (engineUnderTest().name === 'firefox') {
+    // Firefox gives a fill's text as one finished composition, whose beforeinput no listener can cancel: the field takes it.
+    assertOk(text)
+    assertOk(secret)
+    assert.equal((await observe(page, 'name')).value, 'Ada')
+    assert.deepEqual(await heardOf(page), ['input@name', 'input@pass'])
+    return
+  }
+  const cancelled = failureOf(text)
+  assert.deepEqual([cancelled.class, cancelled.message, cancelled.details], [
+    'not_actionable',
+    `Could not fill getByTestId('name') with 'Ada': the page received the text, but the field did not take it, and it is empty. Retest typed it once and does not type again. ${refused}`,
+    { check: 'value', inputSent: true },
+  ])
+  assert.equal((await observe(page, 'name')).value, '')
+  const hidden = failureOf(secret)
+  assert.equal(hidden.message, `Could not fill getByTestId('pass') with {{password}}: the page received the text, but the field did not take it, and it is empty. Retest typed it once and does not type again. ${refused}`)
+  assert.ok(!JSON.stringify(hidden).includes('pin-7f3a'), 'the failure never holds the secret')
+  assert.deepEqual(await heardOf(page), [])
+})
+
+test('a field that changes the text it took, as a field that formats what it is given does, is filled', async (t) => {
+  const { page } = await pageWith(t, `<input data-testid="code" aria-label="Code"><script>
+    const code = document.querySelector('[data-testid="code"]')
+    code.addEventListener('input', () => { code.value = code.value.toUpperCase() })
+  </script>`)
+  assertOk(await fill(page, 'code', 'ab-12'))
+  assert.equal((await observe(page, 'code')).value, 'AB-12')
+})
+
 test('a value the field does not keep fails, naming what it holds, and never passes as done', async (t) => {
   const { page } = await pageWith(t, scripted)
   const range = failureOf(await fill(page, 'range', '150'))
