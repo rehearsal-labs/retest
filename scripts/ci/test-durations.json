@@ -7,8 +7,8 @@
   },
   "tests/integration/agent-firefox.test.ts": {
     "macos-arm64": 161,
-    "linux-x64": 1,
-    "linux-arm64": 1,
+    "linux-x64": 161,
+    "linux-arm64": 161,
     "windows-x64": 162
   },
   "tests/integration/agent-identity.test.ts": {
@@ -31,9 +31,9 @@
   },
   "tests/integration/agent-webkit.test.ts": {
     "macos-arm64": 88,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 1
+    "linux-x64": 88,
+    "linux-arm64": 88,
+    "windows-x64": 88
   },
   "tests/integration/browser-actions.test.ts": {
     "macos-arm64": 77,
@@ -74,12 +74,6 @@
     "macos-arm64": 38,
     "windows-x64": 24
   },
-  "tests/integration/browser-launch.test.ts": {
-    "macos-arm64": 9,
-    "linux-x64": 3,
-    "linux-arm64": 2,
-    "windows-x64": 6
-  },
   "tests/integration/browser-lifecycle.test.ts": {
     "macos-arm64": 44,
     "linux-x64": 21,
@@ -96,12 +90,6 @@
     "linux-x64": 10,
     "linux-arm64": 12,
     "windows-x64": 15
-  },
-  "tests/integration/browser-ownership.test.ts": {
-    "macos-arm64": 45,
-    "linux-x64": 13,
-    "linux-arm64": 11,
-    "windows-x64": 20
   },
   "tests/integration/browser-playwright-rules.test.ts": {
     "macos-arm64": 4,
@@ -147,18 +135,6 @@
     "linux-arm64": 7,
     "windows-x64": 19
   },
-  "tests/integration/capture-chromium.test.ts": {
-    "macos-arm64": 45,
-    "linux-x64": 45,
-    "linux-arm64": 5,
-    "windows-x64": 6
-  },
-  "tests/integration/capture-firefox.test.ts": {
-    "macos-arm64": 42,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 24
-  },
   "tests/integration/capture-ios.test.ts": {
     "macos-arm64": 2,
     "linux-x64": 1,
@@ -170,18 +146,6 @@
     "linux-x64": 1,
     "linux-arm64": 1,
     "windows-x64": 1
-  },
-  "tests/integration/capture-webkit.test.ts": {
-    "macos-arm64": 21,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 1
-  },
-  "tests/integration/cdp.test.ts": {
-    "macos-arm64": 3,
-    "linux-x64": 2,
-    "linux-arm64": 2,
-    "windows-x64": 5
   },
   "tests/integration/checks-on-leaving-page.test.ts": {
     "macos-arm64": 54,
@@ -223,7 +187,7 @@
     "macos-arm64": 257,
     "linux-x64": 45,
     "linux-arm64": 51,
-    "windows-x64": 2
+    "windows-x64": 257
   },
   "tests/integration/consumer-loading.test.ts": {
     "macos-arm64": 122,
@@ -245,8 +209,8 @@
   },
   "tests/integration/diagnostics-engines.test.ts": {
     "macos-arm64": 500,
-    "linux-x64": 61,
-    "linux-arm64": 56,
+    "linux-x64": 246,
+    "linux-arm64": 246,
     "windows-x64": 521
   },
   "tests/integration/diagnostics.test.ts": {
@@ -494,12 +458,6 @@
     "linux-arm64": 1,
     "windows-x64": 12
   },
-  "tests/integration/evidence-failures.test.ts": {
-    "macos-arm64": 92,
-    "linux-x64": 38,
-    "linux-arm64": 1,
-    "windows-x64": 87
-  },
   "tests/integration/evidence-flows.test.ts": {
     "macos-arm64": 2,
     "linux-x64": 1,
@@ -524,12 +482,6 @@
     "linux-arm64": 1,
     "windows-x64": 16
   },
-  "tests/integration/evidence-queue.test.ts": {
-    "macos-arm64": 22,
-    "linux-x64": 16,
-    "linux-arm64": 1,
-    "windows-x64": 28
-  },
   "tests/integration/evidence-support.test.ts": {
     "macos-arm64": 1,
     "linux-x64": 1,
@@ -547,8 +499,8 @@
   },
   "tests/integration/firefox-browser-actions.test.ts": {
     "macos-arm64": 107,
-    "linux-x64": 1,
-    "linux-arm64": 1,
+    "linux-x64": 107,
+    "linux-arm64": 107,
     "windows-x64": 89
   },
   "tests/integration/firefox-browser-dialogs.test.ts": {
@@ -565,20 +517,20 @@
   },
   "tests/integration/firefox-browser-locators.test.ts": {
     "macos-arm64": 75,
-    "linux-x64": 1,
-    "linux-arm64": 1,
+    "linux-x64": 75,
+    "linux-arm64": 75,
     "windows-x64": 45
   },
   "tests/integration/firefox-browser-navigation.test.ts": {
     "macos-arm64": 16,
-    "linux-x64": 1,
-    "linux-arm64": 1,
+    "linux-x64": 16,
+    "linux-arm64": 16,
     "windows-x64": 38
   },
   "tests/integration/firefox-browser-secrets.test.ts": {
     "macos-arm64": 23,
-    "linux-x64": 1,
-    "linux-arm64": 1,
+    "linux-x64": 23,
+    "linux-arm64": 23,
     "windows-x64": 23
   },
   "tests/integration/firefox-browser-shadow-dom.test.ts": {
@@ -586,8 +538,8 @@
   },
   "tests/integration/firefox-diagnostics.test.ts": {
     "macos-arm64": 56,
-    "linux-x64": 1,
-    "linux-arm64": 1,
+    "linux-x64": 56,
+    "linux-arm64": 56,
     "windows-x64": 40
   },
   "tests/integration/firefox-driver-declarations.test.ts": {
@@ -596,52 +548,22 @@
     "linux-arm64": 27,
     "windows-x64": 29
   },
-  "tests/integration/firefox-driver.test.ts": {
-    "macos-arm64": 41,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 41
-  },
-  "tests/integration/firefox-hold.test.ts": {
-    "macos-arm64": 15,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 13
-  },
-  "tests/integration/firefox-input-behavior.test.ts": {
-    "macos-arm64": 13,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 20
-  },
   "tests/integration/firefox-lookup.test.ts": {
     "macos-arm64": 36,
-    "linux-x64": 1,
-    "linux-arm64": 1,
+    "linux-x64": 36,
+    "linux-arm64": 36,
     "windows-x64": 34
   },
   "tests/integration/firefox-m2-state.test.ts": {
     "macos-arm64": 45,
-    "linux-x64": 1,
-    "linux-arm64": 1,
+    "linux-x64": 45,
+    "linux-arm64": 45,
     "windows-x64": 50
-  },
-  "tests/integration/firefox-native-tables.test.ts": {
-    "macos-arm64": 9,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 9
-  },
-  "tests/integration/firefox-refusals.test.ts": {
-    "macos-arm64": 15,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 21
   },
   "tests/integration/firefox-roles.test.ts": {
     "macos-arm64": 177,
-    "linux-x64": 1,
-    "linux-arm64": 1,
+    "linux-x64": 177,
+    "linux-arm64": 177,
     "windows-x64": 162
   },
   "tests/integration/firefox-runner-before-action.test.ts": {
@@ -990,12 +912,6 @@
     "linux-arm64": 7,
     "windows-x64": 21
   },
-  "tests/integration/recording-pixels.test.ts": {
-    "macos-arm64": 5,
-    "linux-x64": 3,
-    "linux-arm64": 1,
-    "windows-x64": 4
-  },
   "tests/integration/recording-run.test.ts": {
     "macos-arm64": 18,
     "linux-x64": 11,
@@ -1070,9 +986,9 @@
   },
   "tests/integration/webkit-browser-actions.test.ts": {
     "macos-arm64": 64,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 1
+    "linux-x64": 64,
+    "linux-arm64": 64,
+    "windows-x64": 64
   },
   "tests/integration/webkit-browser-dialogs.test.ts": {
     "macos-arm64": 32,
@@ -1082,49 +998,43 @@
   },
   "tests/integration/webkit-browser-locators.test.ts": {
     "macos-arm64": 21,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 1
+    "linux-x64": 21,
+    "linux-arm64": 21,
+    "windows-x64": 21
   },
   "tests/integration/webkit-browser-navigation.test.ts": {
     "macos-arm64": 24,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 1
+    "linux-x64": 24,
+    "linux-arm64": 24,
+    "windows-x64": 24
   },
   "tests/integration/webkit-browser-secrets.test.ts": {
     "macos-arm64": 11,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 1
+    "linux-x64": 11,
+    "linux-arm64": 11,
+    "windows-x64": 11
   },
   "tests/integration/webkit-browser-shadow-dom.test.ts": {
     "macos-arm64": 8,
-    "windows-x64": 1
-  },
-  "tests/integration/webkit-driver.test.ts": {
-    "macos-arm64": 35,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 1
+    "windows-x64": 8
   },
   "tests/integration/webkit-lookup.test.ts": {
     "macos-arm64": 39,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 1
+    "linux-x64": 39,
+    "linux-arm64": 39,
+    "windows-x64": 39
   },
   "tests/integration/webkit-m2-state.test.ts": {
     "macos-arm64": 31,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 1
+    "linux-x64": 31,
+    "linux-arm64": 31,
+    "windows-x64": 31
   },
   "tests/integration/webkit-roles.test.ts": {
     "macos-arm64": 93,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 1
+    "linux-x64": 93,
+    "linux-arm64": 93,
+    "windows-x64": 93
   },
   "tests/integration/webkit-runner-before-action.test.ts": {
     "macos-arm64": 63,
@@ -1134,7 +1044,7 @@
   },
   "tests/integration/webkit-screenshots.test.ts": {
     "macos-arm64": 71,
-    "windows-x64": 1
+    "windows-x64": 71
   },
   "tests/integration/windows-processes.test.ts": {
     "windows-x64": 25
@@ -1301,12 +1211,6 @@
     "linux-arm64": 1,
     "windows-x64": 2
   },
-  "tests/unit/assertions-deep-equal.test.ts": {
-    "macos-arm64": 1,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 1
-  },
   "tests/unit/assertions-expect.test.ts": {
     "macos-arm64": 2,
     "linux-x64": 2,
@@ -1382,55 +1286,7 @@
     "linux-arm64": 1,
     "windows-x64": 1
   },
-  "tests/unit/browser-accessibility.test.ts": {
-    "macos-arm64": 1,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 1
-  },
-  "tests/unit/browser-actionability.test.ts": {
-    "macos-arm64": 2,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 2
-  },
-  "tests/unit/browser-capture.test.ts": {
-    "macos-arm64": 1,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 1
-  },
-  "tests/unit/browser-cdp-results.test.ts": {
-    "macos-arm64": 1,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 1
-  },
-  "tests/unit/browser-check.test.ts": {
-    "macos-arm64": 1,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 2
-  },
-  "tests/unit/browser-chromium-process.test.ts": {
-    "macos-arm64": 28,
-    "linux-x64": 28,
-    "linux-arm64": 28,
-    "windows-x64": 32
-  },
-  "tests/unit/browser-command-failures.test.ts": {
-    "macos-arm64": 1,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 1
-  },
   "tests/unit/browser-contract.test.ts": {
-    "macos-arm64": 1,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 1
-  },
-  "tests/unit/browser-dispatch.test.ts": {
     "macos-arm64": 1,
     "linux-x64": 1,
     "linux-arm64": 1,
@@ -1442,109 +1298,10 @@
     "linux-arm64": 1,
     "windows-x64": 1
   },
-  "tests/unit/browser-downloads.test.ts": {
-    "windows-x64": 1
-  },
-  "tests/unit/browser-element-identity.test.ts": {
-    "macos-arm64": 1,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 1
-  },
-  "tests/unit/browser-emulation.test.ts": {
-    "macos-arm64": 1,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 1
-  },
-  "tests/unit/browser-executables.test.ts": {
-    "macos-arm64": 1,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 1
-  },
-  "tests/unit/browser-firefox-subscriptions.test.ts": {
-    "windows-x64": 1
-  },
-  "tests/unit/browser-input-dispatch.test.ts": {
-    "macos-arm64": 2,
-    "linux-x64": 2,
-    "linux-arm64": 2,
-    "windows-x64": 2
-  },
-  "tests/unit/browser-input-guard.test.ts": {
-    "macos-arm64": 2,
-    "linux-x64": 2,
-    "linux-arm64": 2,
-    "windows-x64": 3
-  },
-  "tests/unit/browser-isolated-world.test.ts": {
-    "macos-arm64": 6,
-    "linux-x64": 6,
-    "linux-arm64": 6,
-    "windows-x64": 6
-  },
-  "tests/unit/browser-keys.test.ts": {
-    "macos-arm64": 1,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 1
-  },
-  "tests/unit/browser-launch-arguments.test.ts": {
-    "windows-x64": 1
-  },
   "tests/unit/browser-layout-script.test.ts": {
     "windows-x64": 1
   },
   "tests/unit/browser-listeners.test.ts": {
-    "macos-arm64": 1,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 1
-  },
-  "tests/unit/browser-locate.test.ts": {
-    "macos-arm64": 1,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 1
-  },
-  "tests/unit/browser-navigation-cause.test.ts": {
-    "macos-arm64": 1,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 1
-  },
-  "tests/unit/browser-navigation.test.ts": {
-    "macos-arm64": 1,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 2
-  },
-  "tests/unit/browser-output-finish.test.ts": {
-    "macos-arm64": 34,
-    "linux-x64": 34,
-    "linux-arm64": 34,
-    "windows-x64": 34
-  },
-  "tests/unit/browser-output-inherited-writer.test.ts": {
-    "macos-arm64": 2,
-    "linux-x64": 2,
-    "linux-arm64": 2,
-    "windows-x64": 1
-  },
-  "tests/unit/browser-page-changes.test.ts": {
-    "macos-arm64": 1,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 2
-  },
-  "tests/unit/browser-page-open.test.ts": {
-    "macos-arm64": 1,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 1
-  },
-  "tests/unit/browser-page-scripts.test.ts": {
     "macos-arm64": 1,
     "linux-x64": 1,
     "linux-arm64": 1,
@@ -1556,49 +1313,13 @@
     "linux-arm64": 1,
     "windows-x64": 1
   },
-  "tests/unit/browser-page.test.ts": {
-    "macos-arm64": 2,
-    "linux-x64": 2,
-    "linux-arm64": 2,
-    "windows-x64": 2
-  },
   "tests/unit/browser-profiles.test.ts": {
     "macos-arm64": 1,
     "linux-x64": 1,
     "linux-arm64": 1,
     "windows-x64": 2
   },
-  "tests/unit/browser-proxy.test.ts": {
-    "macos-arm64": 1,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 1
-  },
   "tests/unit/browser-redacted-log.test.ts": {
-    "macos-arm64": 1,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 1
-  },
-  "tests/unit/browser-scroll.test.ts": {
-    "macos-arm64": 1,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 1
-  },
-  "tests/unit/browser-select.test.ts": {
-    "macos-arm64": 9,
-    "linux-x64": 9,
-    "linux-arm64": 9,
-    "windows-x64": 10
-  },
-  "tests/unit/browser-start-failure.test.ts": {
-    "macos-arm64": 1,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 1
-  },
-  "tests/unit/browser-storage-state.test.ts": {
     "macos-arm64": 1,
     "linux-x64": 1,
     "linux-arm64": 1,
@@ -1609,12 +1330,6 @@
     "linux-x64": 1,
     "linux-arm64": 1,
     "windows-x64": 1
-  },
-  "tests/unit/browser-titles.test.ts": {
-    "macos-arm64": 2,
-    "linux-x64": 2,
-    "linux-arm64": 2,
-    "windows-x64": 2
   },
   "tests/unit/builds-doctor-native.test.ts": {
     "macos-arm64": 2,
@@ -1642,12 +1357,6 @@
     "linux-x64": 2,
     "linux-arm64": 1,
     "windows-x64": 2
-  },
-  "tests/unit/builds-installed.test.ts": {
-    "macos-arm64": 1,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 1
   },
   "tests/unit/builds-lock.test.ts": {
     "macos-arm64": 14,
@@ -1679,12 +1388,6 @@
     "linux-arm64": 6,
     "windows-x64": 3
   },
-  "tests/unit/builds-webkit-notices.test.ts": {
-    "macos-arm64": 1,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 1
-  },
   "tests/unit/builds-windows-ci-pins.test.ts": {
     "windows-x64": 1
   },
@@ -1703,41 +1406,11 @@
     "linux-arm64": 1,
     "windows-x64": 1
   },
-  "tests/unit/capture-withhold.test.ts": {
-    "macos-arm64": 2,
-    "linux-x64": 2,
-    "linux-arm64": 2,
-    "windows-x64": 2
-  },
-  "tests/unit/cdp-connection.test.ts": {
-    "macos-arm64": 1,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 1
-  },
-  "tests/unit/cdp-message.test.ts": {
-    "macos-arm64": 1,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 1
-  },
   "tests/unit/cdp-task-app.test.ts": {
     "macos-arm64": 3,
     "linux-x64": 3,
     "linux-arm64": 3,
     "windows-x64": 4
-  },
-  "tests/unit/cdp-transport.test.ts": {
-    "macos-arm64": 1,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 1
-  },
-  "tests/unit/ci-browser-action-phases.test.ts": {
-    "macos-arm64": 1,
-    "linux-x64": 2,
-    "linux-arm64": 2,
-    "windows-x64": 3
   },
   "tests/unit/ci-chrome-pipe-holders.test.ts": {
     "macos-arm64": 1,
@@ -1770,12 +1443,6 @@
     "windows-x64": 1
   },
   "tests/unit/cli-arguments.test.ts": {
-    "macos-arm64": 1,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 1
-  },
-  "tests/unit/cli-doctor-licence-wording.test.ts": {
     "macos-arm64": 1,
     "linux-x64": 1,
     "linux-arm64": 1,
@@ -1931,24 +1598,6 @@
     "linux-arm64": 1,
     "windows-x64": 1
   },
-  "tests/unit/desktop-legacy-record.test.ts": {
-    "macos-arm64": 5,
-    "linux-x64": 3,
-    "linux-arm64": 2,
-    "windows-x64": 4
-  },
-  "tests/unit/diagnostics-capture.test.ts": {
-    "macos-arm64": 1,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 2
-  },
-  "tests/unit/diagnostics-engines.test.ts": {
-    "macos-arm64": 7,
-    "linux-x64": 7,
-    "linux-arm64": 7,
-    "windows-x64": 8
-  },
   "tests/unit/diagnostics-policy.test.ts": {
     "macos-arm64": 1,
     "linux-x64": 1,
@@ -1967,26 +1616,11 @@
     "linux-arm64": 1,
     "windows-x64": 1
   },
-  "tests/unit/dialogs-popups.test.ts": {
-    "windows-x64": 2
-  },
-  "tests/unit/early-browser-waits.test.ts": {
-    "macos-arm64": 5,
-    "linux-x64": 2,
-    "linux-arm64": 1,
-    "windows-x64": 2
-  },
   "tests/unit/early-native-waits.test.ts": {
     "macos-arm64": 8,
     "linux-x64": 2,
     "linux-arm64": 2,
     "windows-x64": 2
-  },
-  "tests/unit/early-process-waits.test.ts": {
-    "macos-arm64": 4,
-    "linux-x64": 3,
-    "linux-arm64": 3,
-    "windows-x64": 1
   },
   "tests/unit/engine-expectations.test.ts": {
     "macos-arm64": 4,
@@ -2099,142 +1733,10 @@
   "tests/unit/files.test.ts": {
     "windows-x64": 1
   },
-  "tests/unit/firefox-bidi-client.test.ts": {
-    "macos-arm64": 1,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 2
-  },
-  "tests/unit/firefox-bridge.test.ts": {
-    "macos-arm64": 2,
-    "linux-x64": 2,
-    "linux-arm64": 2,
-    "windows-x64": 3
-  },
-  "tests/unit/firefox-browser.test.ts": {
-    "macos-arm64": 1,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 2
-  },
-  "tests/unit/firefox-capture.test.ts": {
-    "macos-arm64": 1,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 1
-  },
-  "tests/unit/firefox-collector-attempt.test.ts": {
-    "macos-arm64": 1,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 1
-  },
-  "tests/unit/firefox-collector.test.ts": {
-    "macos-arm64": 1,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 1
-  },
-  "tests/unit/firefox-executable.test.ts": {
-    "macos-arm64": 1,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 1
-  },
-  "tests/unit/firefox-gate.test.ts": {
-    "macos-arm64": 1,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 1
-  },
-  "tests/unit/firefox-input.test.ts": {
-    "macos-arm64": 1,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 1
-  },
-  "tests/unit/firefox-navigation-hold.test.ts": {
-    "macos-arm64": 1,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 2
-  },
-  "tests/unit/firefox-navigation.test.ts": {
-    "macos-arm64": 1,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 1
-  },
-  "tests/unit/firefox-orphans.test.ts": {
-    "macos-arm64": 1,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 1
-  },
-  "tests/unit/firefox-page.test.ts": {
-    "macos-arm64": 2,
-    "linux-x64": 2,
-    "linux-arm64": 1,
-    "windows-x64": 2
-  },
-  "tests/unit/firefox-pool.test.ts": {
-    "macos-arm64": 1,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 1
-  },
-  "tests/unit/firefox-process-table.test.ts": {
-    "macos-arm64": 1,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 2
-  },
-  "tests/unit/firefox-process.test.ts": {
-    "macos-arm64": 2,
-    "linux-x64": 2,
-    "linux-arm64": 2,
-    "windows-x64": 8
-  },
-  "tests/unit/firefox-route.test.ts": {
-    "macos-arm64": 1,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 1
-  },
-  "tests/unit/firefox-sandbox.test.ts": {
-    "macos-arm64": 1,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 1
-  },
-  "tests/unit/firefox-spawn.test.ts": {
-    "macos-arm64": 15,
-    "linux-x64": 14,
-    "linux-arm64": 13,
-    "windows-x64": 1
-  },
-  "tests/unit/firefox-storage.test.ts": {
-    "macos-arm64": 1,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 1
-  },
-  "tests/unit/firefox-window-order.test.ts": {
-    "macos-arm64": 1,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 2
-  },
   "tests/unit/fixture-search-app.test.ts": {
     "macos-arm64": 1,
     "linux-x64": 1,
     "linux-arm64": 1,
-    "windows-x64": 1
-  },
-  "tests/unit/frame-recipes.test.ts": {
-    "windows-x64": 1
-  },
-  "tests/unit/frame-world.test.ts": {
     "windows-x64": 1
   },
   "tests/unit/image-diff.test.ts": {
@@ -2567,12 +2069,6 @@
     "linux-arm64": 2,
     "windows-x64": 1
   },
-  "tests/unit/process-zone-records.test.ts": {
-    "macos-arm64": 2,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 1
-  },
   "tests/unit/process-zone-worker.test.ts": {
     "macos-arm64": 1,
     "linux-x64": 1,
@@ -2772,9 +2268,6 @@
     "macos-arm64": 1,
     "linux-x64": 1,
     "linux-arm64": 1,
-    "windows-x64": 1
-  },
-  "tests/unit/routes.test.ts": {
     "windows-x64": 1
   },
   "tests/unit/run-folder.test.ts": {
@@ -3272,94 +2765,10 @@
     "linux-arm64": 1,
     "windows-x64": 2
   },
-  "tests/unit/unreaped-group.test.ts": {
-    "macos-arm64": 1,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 1
-  },
   "tests/unit/wait-before-read.test.ts": {
     "macos-arm64": 1,
     "linux-x64": 1,
     "linux-arm64": 1,
     "windows-x64": 1
-  },
-  "tests/unit/webkit-browser.test.ts": {
-    "macos-arm64": 1,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 1
-  },
-  "tests/unit/webkit-capture.test.ts": {
-    "macos-arm64": 1,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 1
-  },
-  "tests/unit/webkit-collector.test.ts": {
-    "macos-arm64": 1,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 1
-  },
-  "tests/unit/webkit-connection.test.ts": {
-    "macos-arm64": 1,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 1
-  },
-  "tests/unit/webkit-input-events.test.ts": {
-    "macos-arm64": 1,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 1
-  },
-  "tests/unit/webkit-navigation.test.ts": {
-    "macos-arm64": 1,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 3
-  },
-  "tests/unit/webkit-page.test.ts": {
-    "macos-arm64": 2,
-    "linux-x64": 2,
-    "linux-arm64": 2,
-    "windows-x64": 3
-  },
-  "tests/unit/webkit-process-table.test.ts": {
-    "macos-arm64": 1,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 1
-  },
-  "tests/unit/webkit-process.test.ts": {
-    "macos-arm64": 6,
-    "linux-x64": 6,
-    "linux-arm64": 5,
-    "windows-x64": 1
-  },
-  "tests/unit/webkit-relay.test.ts": {
-    "macos-arm64": 1,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 1
-  },
-  "tests/unit/webkit-runner.test.ts": {
-    "macos-arm64": 1,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 2
-  },
-  "tests/unit/webkit-sweep.test.ts": {
-    "macos-arm64": 1,
-    "linux-x64": 1,
-    "linux-arm64": 1,
-    "windows-x64": 1
-  },
-  "tests/unit/webkit-target-session.test.ts": {
-    "macos-arm64": 1,
-    "linux-x64": 2,
-    "linux-arm64": 2,
-    "windows-x64": 2
   }
 }
