@@ -578,6 +578,8 @@ export type LeftOutActionOptions = {
   readonly trial?: RetestTypeError<`trial is left out: Retest runs an action only for real. Check that the element is ready with expect(). ${RawAccessHas<'trial'>}`>
   readonly noWaitAfter?: RetestTypeError<`noWaitAfter is left out: a navigation the action starts is the action's own. ${RawAccessHas<'noWaitAfter'>}`>
   readonly signal?: RetestTypeError<`signal is left out: an action ends when its time does. ${RawAccessHas<'signal'>}`>
+  readonly steps?: RetestTypeError<`steps is left out: Retest moves the mouse to the element's point in one move. ${RawAccessHas<'steps'>}`>
+  readonly scroll?: RetestTypeError<`scroll is left out: Retest scrolls the element into view when it is not. Check that it is in view with expect().toBeInViewport(). ${RawAccessHas<'scroll'>}`>
 }
 
 /** The options of `check` and `uncheck`: the point of the control to click, and the call's time. */
