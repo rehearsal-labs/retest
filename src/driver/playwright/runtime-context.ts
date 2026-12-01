@@ -1,7 +1,7 @@
 import type { Emulation, NewPageOptions, WebEngine } from '../../browser/contract.ts'
 import type { Failure } from '../../protocol/failures.ts'
 import type { StorageState, StoredCookie } from '../../protocol/storage-state.ts'
-import type { BrowserContextOptions } from './library.ts'
+import type { BrowserContext, BrowserContextOptions } from './library.ts'
 import type { PageSession } from './session.ts'
 import { BrowserError } from '../../browser/browser-error.ts'
 import { playwrightDatabases, storedDatabases } from './browsers-state.ts'
@@ -25,6 +25,20 @@ type PlaywrightCookie = PlaywrightState['cookies'][number]
  *
  * @example contextOptionsFor({ emulation: { viewport: { width: 412, height: 915 }, deviceScaleFactor: 2.625, touch: true, isMobile: true } })
  */
+// The browser contexts made with a phone's layout (`isMobile`), whose pages and popups Playwright's WebKit turns no mouse
+// wheel on.
+const phoneLayouts = new WeakSet<BrowserContext>()
+
+/** Notes that `context` was made with `options`, so its pages can be asked whether they are laid out as a phone. */
+export function noteContextOptions(context: BrowserContext, options: BrowserContextOptions): void {
+  if (options.isMobile === true) phoneLayouts.add(context)
+}
+
+/** Whether the pages of `context` are laid out as a phone, as the context was made. */
+export function laidOutAsPhone(context: BrowserContext): boolean {
+  return phoneLayouts.has(context)
+}
+
 export function contextOptionsFor(options: NewPageOptions): BrowserContextOptions {
   const state = options.storageState === undefined ? {} : { storageState: playwrightState(options.storageState) }
   return { ...screenOptions(options.emulation), ...state }
