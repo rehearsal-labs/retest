@@ -424,7 +424,7 @@ test("a click by a look's reference on a page with a touch screen is heard as a 
   const heard = { by: 'testId', value: 'heard' } as const
   for (const deadline = performance.now() + 10_000; ; await sleep(100)) { // polls the page as waitForText does, up to ten seconds
     const observed = await session.observe(heard)
-    const text = observed.ok ? observed.look.observation.text : ''
+    const text = observed.ok ? (observed.look.observation.text ?? '') : ''
     if (text.startsWith('touch')) break
     assert.ok(performance.now() < deadline, `the page heard a touch first, not ${JSON.stringify(text)}`)
   }
