@@ -31,6 +31,20 @@ export function sendPointer(locator: Locator, { action, options, method }: Point
 }
 
 /**
+ * Playwright's own wait before a pointer call, and no input: the same call with `trial`, which checks the element as the
+ * call would, at the point it would press, and skips the action. It holds no keys, so nothing at all reaches the page.
+ *
+ * @example await trialPointer(locator, { action: 'click', options: {} }, call.limits)
+ */
+export function trialPointer(locator: Locator, { action, options }: PointerCall, limits: CallLimits): Promise<void> {
+  const { position } = options
+  const trial = { ...limits, trial: true, ...(position === undefined ? {} : { position }) }
+  if (action === 'hover') return locator.hover(trial)
+  if (action === 'tap') return locator.tap(trial)
+  return locator.click(trial)
+}
+
+/**
  * The Playwright action whose call log tells how far the input of a pointer call got (R4): a double click logs its own,
  * and one that holds keys presses them before it logs that it performs the action.
  *
