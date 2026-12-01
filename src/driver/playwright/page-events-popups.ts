@@ -8,6 +8,7 @@ import type { Dialog, Page } from './library.ts'
 import type { PageDialogs } from './page-events-dialogs.ts'
 import type { UnaskedWindows, WindowAllowance } from './page-events-windows.ts'
 import type { RawState } from './raw.ts'
+import { setTimeout as delay } from 'node:timers/promises'
 import { BrowserError } from '../browser-error.ts'
 import { keptByBeforeunload } from '../dialogs.ts'
 import { Listeners } from './listeners.ts'
@@ -18,6 +19,7 @@ import { failureSchema } from '../../protocol/failures.ts'
 import { titleReadLimit } from '../../protocol/page-facts.ts'
 import { parse } from '../../protocol/schema.ts'
 import { isWebUrl } from '../../protocol/url.ts'
+import { readUnloads } from './guard.ts'
 import { blockedWindow, blockedWindowNote, windowAddress } from './page-events-windows.ts'
 import { pageTitle } from './page-title.ts'
 
@@ -207,18 +209,31 @@ async function titleOf(popup: Page, shown: string): Promise<string | undefined> 
 export type Closing = { readonly page: Page; readonly engine: WebEngine; readonly dialogs: PageDialogs; readonly call: Call }
 
 // Playwright's WebKit runs a page's beforeunload handlers when asked to close with them, and then leaves open a page whose
-// handlers asked nothing, popup or not (playwright-core 1.65.1, measured on Linux). A script call sent after the close
-// request is answered only once the page has run those handlers, and a dialog one of them asks for comes before that
-// answer. So a page that answers with no beforeunload dialog asked nothing, and is closed without its handlers, which
-// have run. A page that never answers keeps the close waiting until the command's time is up, and one that answers after
-// the command ended is left as it is.
-function afterHandlers(page: Page, unasked: () => boolean): void {
-  page.evaluate('true').then(
-    () => {
-      if (unasked() && !page.isClosed()) page.close().catch(() => undefined)
-    },
-    () => undefined,
-  )
+// handlers asked nothing, popup or not (playwright-core 1.65.1, measured on Linux), so Retest closes such a page without
+// them, once they have run. The page's guard counts the window's beforeunload events and answers on the page's main
+// thread, so an answer counting one more than before the close request comes after the handlers and after the dialog one
+// of them asked for. A page answering with none dispatched is closed too once the close was asked two seconds before the
+// read was sent, for a WebKit that dispatches none. A read the page does not answer, as while a handler runs, decides
+// nothing, and a page that never answers keeps the close waiting until the command's time is up. Measured on Windows: a
+// script call sent after the close request can be answered before the handlers run, so it proves nothing.
+const unaskedCloseMs = 2000
+const unloadReadMs = 1000
+const unloadPollMs = 50
+
+type AfterHandlers = { readonly page: Page; readonly before: number | undefined; readonly askedAt: number; readonly unasked: () => boolean }
+
+async function closeOnceHandlersRan({ page, before, askedAt, unasked }: AfterHandlers): Promise<void> {
+  while (unasked() && !page.isClosed()) {
+    const sentAt = performance.now()
+    const count = await readUnloads(page, unloadReadMs)
+    if (!unasked() || page.isClosed()) return
+    const dispatched = count !== undefined && before !== undefined && count > before
+    if (dispatched || (count !== undefined && sentAt - askedAt >= unaskedCloseMs)) {
+      await page.close().catch(() => undefined)
+      return
+    }
+    await delay(unloadPollMs)
+  }
 }
 
 /**
@@ -238,18 +253,21 @@ export async function closePage({ page, engine, dialogs, call }: Closing): Promi
   }
   page.on('dialog', heard)
   let ended = false
+  // The guard starts counting before the request, so the read after it compares with this one.
+  const before = engine === 'webkit' ? await readUnloads(page, unloadReadMs) : undefined
   const stopDialog = dialogs.onClosed(({ type, accepted }) => {
     if (type === 'beforeunload' && !accepted) resolve({ ok: false, failure: keptByBeforeunload('close the page', true) })
   })
   const timer = setTimeout(() => resolve({ ok: false, failure: { class: 'timeout', message: `Retest asked the page to close, and it was still open after ${call.deadline.budgetMs} ms.`, details: { inputSent: true } } }), call.deadline.waitToEndMs)
   try {
+    const askedAt = performance.now()
     try {
       await call.handOver(() => page.close({ runBeforeUnload: true }))
     } catch (error) {
       // A page that went as it was asked to close may take the answer with it.
       if (!page.isClosed()) throw error
     }
-    if (engine === 'webkit') afterHandlers(page, () => !asked && !ended)
+    if (engine === 'webkit') void closeOnceHandlersRan({ page, before, askedAt, unasked: () => !asked && !ended })
     return await promise
   } finally {
     ended = true

@@ -316,8 +316,9 @@ for (const { engine, label } of engines) {
     assert.deepEqual(await within(popup.gone, defaultTimeouts.cleanup, 'the closed popup is not gone'), { kind: 'closed' })
   })
 
-  // On WebKit a close takes the page as asking nothing only once the page has answered after its handlers ran, never
-  // after a fixed wait, so a dialog that comes late is still the test's to answer (the re-check of lane E, finding 4).
+  // On WebKit a close takes the page as asking nothing only once its guard counted the beforeunload event and answered
+  // after it, never after a fixed wait, so a dialog that comes late is still the test's to answer (the re-check of lane
+  // E, finding 4).
   test(`${label}: a popup whose beforeunload handler runs 2.5 s and asks stays when its dialog is dismissed, and one that asks nothing closes`, async (t) => {
     const site = await serve(t)
     const { browser } = await launched(t, engine)
@@ -329,11 +330,18 @@ for (const { engine, label } of engines) {
     assert.ok(arming.ok)
     const closing = asking.page.execute({ kind: 'close' }, defaultTimeouts.action)
     const wait = await arming.opened
-    assert.ok(wait.ok, JSON.stringify(wait))
-    assert.equal(wait.dialog.type, 'beforeunload')
-    assert.deepEqual(await asking.page.answerDialog(wait.dialog.id, { accept: false }, defaultTimeouts.action), { ok: true })
-    assert.deepEqual(failureOf(await closing), { class: 'not_actionable', message: 'Retest could not close the page: its beforeunload dialog was dismissed, so the page stayed where it was.', details: { dialog: 'beforeunload', inputSent: true } })
-    assert.equal((await observe(asking.page, 'touched')).text, 'Touched', 'the page stayed')
+    if (engine === 'firefox') {
+      // Firefox lets a page's beforeunload handlers run for about a second and then closes the page without asking, as
+      // measured on Windows and Linux: Retest asks nothing of its own there, and the close is done.
+      assert.ok(!wait.ok, JSON.stringify(wait))
+      assert.deepEqual(await closing, { ok: true, kind: 'close' })
+    } else {
+      assert.ok(wait.ok, JSON.stringify(wait))
+      assert.equal(wait.dialog.type, 'beforeunload')
+      assert.deepEqual(await asking.page.answerDialog(wait.dialog.id, { accept: false }, defaultTimeouts.action), { ok: true })
+      assert.deepEqual(failureOf(await closing), { class: 'not_actionable', message: 'Retest could not close the page: its beforeunload dialog was dismissed, so the page stayed where it was.', details: { dialog: 'beforeunload', inputSent: true } })
+      assert.equal((await observe(asking.page, 'touched')).text, 'Touched', 'the page stayed')
+    }
     const silent = await popupFrom(page, () => click(page, 'slow-silent'))
     assertOk(await click(silent.page, 'touch'))
     const { value: closed, ms } = await timed(silent.page.execute({ kind: 'close' }, defaultTimeouts.action))

@@ -6,7 +6,7 @@ import type { PageFacts } from '../../protocol/page-facts.ts'
 import type { Schema } from '../../protocol/schema.ts'
 import type { Call } from './call.ts'
 import type { BridgeNames } from './guard-source.ts'
-import type { BrowserContext, Frame, Locator } from './library.ts'
+import type { BrowserContext, Frame, Locator, Page } from './library.ts'
 import type { PageSession } from './session.ts'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { pageFactsOf } from './document-facts.ts'
@@ -717,6 +717,26 @@ type ArmedAround = { readonly documentId: string; readonly arming: string }
 // arming.
 function letFramesGo(frames: readonly ArmedFrame[]): void {
   for (const { frame, arming } of frames) ask(frame, { op: 'disarm', arming }, verdictGraceMs).catch(() => undefined)
+}
+
+const unloadsSchema = s.object({ status: s.literal('unloads'), count: count() })
+
+/**
+ * How many `beforeunload` events the window of the page's main document has dispatched since Retest first asked, or
+ * undefined when its guard gave no answer within `timeoutMs`. The guard answers on the page's main thread, in a task of
+ * its own, so an answer that counts a dispatch comes after the whole of it: the page's handlers, and the dialog one of
+ * them asked for. The first read starts the count. A close on WebKit reads it (page-events-popups.ts).
+ *
+ * @example await readUnloads(page, 1000) // 0
+ */
+export async function readUnloads(page: Page, timeoutMs: number): Promise<number | undefined> {
+  const asked = guardRead(page, { op: 'unloads' })
+  try {
+    const read = parse(unloadsSchema, answerOf(await asked.textContent({ timeout: Math.max(1, Math.ceil(timeoutMs)) })))
+    return read.ok ? read.value.count : undefined
+  } catch {
+    return undefined
+  }
 }
 
 async function strayIn(frame: Frame, timeoutMs: number): Promise<Stray | undefined> {

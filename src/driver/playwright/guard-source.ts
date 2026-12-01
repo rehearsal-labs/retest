@@ -338,7 +338,14 @@ const guardSource = String.raw`function createGuard(P, reportName, shareable) {
     options.passive = false
     return options
   }
-  const state = { armed: null, stray: null, strayCount: 0, erased: 0, sentinel: 'retest-guard-' + idOf() + idOf(), sentinelHeard: false, downs: [] }
+  const state = { armed: null, stray: null, strayCount: 0, erased: 0, sentinel: 'retest-guard-' + idOf() + idOf(), sentinelHeard: false, downs: [], unloads: 0 }
+  // A close on WebKit asks how many beforeunload events the window has dispatched (page-events-popups.ts). The guard
+  // listens for them only from that first ask, since a beforeunload listener keeps a page out of Firefox's back-forward
+  // cache.
+  let unloadsCounted = false
+  const onBeforeUnload = (event) => {
+    if (event.isTrusted === true) state.unloads += 1
+  }
   // The first event another element took is the one a failure names, except that a press another element took names
   // the press, even after a move it took first: a cover the pointer brought up takes the move on its way, then the press.
   const intercept = (armed, type, target) => {
@@ -626,6 +633,7 @@ const guardSource = String.raw`function createGuard(P, reportName, shareable) {
     for (let index = 0; index < listened.length; index += 1) apply(P.addEventListener, P.window, [listened[index], onEvent, listenerOptions()])
     apply(P.addEventListener, P.window, ['submit', onSubmit, listenerOptions()])
     apply(P.addEventListener, P.window, [state.sentinel, onSentinel, listenerOptions()])
+    if (unloadsCounted) apply(P.addEventListener, P.window, ['beforeunload', onBeforeUnload, listenerOptions()])
   }
   const listening = () => {
     state.sentinelHeard = false
@@ -848,6 +856,13 @@ const guardSource = String.raw`function createGuard(P, reportName, shareable) {
     else if (op === 'aim') result = aim(target)
     else if (op === 'verdict') result = verdict(request)
     else if (op === 'stray') result = make([['status', 'stray'], ['documentId', documentId], ['strays', strayAnswer()]])
+    else if (op === 'unloads') {
+      if (!unloadsCounted) {
+        unloadsCounted = true
+        apply(P.addEventListener, P.window, ['beforeunload', onBeforeUnload, listenerOptions()])
+      }
+      result = make([['status', 'unloads'], ['count', state.unloads]])
+    }
     else if (op === 'strays-pass' && shareable === true) {
       straysPass = true
       result = make([['status', 'passing']])
