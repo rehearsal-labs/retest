@@ -486,10 +486,13 @@ export interface Download {
 
 /**
  * A file given by its content rather than a path: the name the page reads, its bytes or its text, which is written as
- * UTF-8, and, when given, the type the page must read for it. The browser types a file by the end of its name, so a
- * `mimeType` it does not give the file fails the call.
+ * UTF-8, and, when given, the type the page must read for it. `buffer` is Playwright's name for the bytes (C-029). The
+ * browser types a file by the end of its name, so a `mimeType` it does not give the file fails the call. The files given
+ * by content in one call hold at most 50 MiB together.
  */
-export type FilePayload = { readonly name: string; readonly mimeType?: string | undefined; readonly content: string | Uint8Array }
+export type FilePayload =
+  | { readonly name: string; readonly mimeType?: string | undefined; readonly content: string | Uint8Array }
+  | { readonly name: string; readonly mimeType?: string | undefined; readonly buffer: Uint8Array }
 
 /**
  * The files an input takes: a path, read against the folder of the file that makes the call, as an import is; a file by
@@ -762,6 +765,13 @@ export interface Locator<Touch extends boolean = boolean> extends Finders<Touch>
    * @example await page.getByLabel('Newsletter').uncheck()
    */
   uncheck(options?: PositionOptions): Promise<void>
+  /**
+   * Ticks the control when `checked` is true and unticks it when false, as `check()` and `uncheck()` do, with their
+   * options. Only the Playwright driver takes it.
+   *
+   * @example await page.getByLabel('Newsletter').setChecked(false)
+   */
+  setChecked(checked: boolean, options?: PositionOptions): Promise<void>
   /**
    * Turns the mouse wheel once over the element's centre, by `x` and `y` CSS pixels, once it is visible, stable,
    * enabled and not covered. Every action already brings its element into view: scroll for what the page does on

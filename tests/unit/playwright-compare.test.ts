@@ -6,7 +6,7 @@ import type { TestResult } from '../../src/protocol/result.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
-import { compatibilityCases, unavailableCases } from '../../fixtures/playwright-compat/cases.ts'
+import { compatibilityCases, supportOn, unavailableCases } from '../../fixtures/playwright-compat/cases.ts'
 import {
   comparisonHolds,
   integrityOf,
@@ -318,7 +318,9 @@ describe('the corpus', () => {
     assert.deepEqual(variants.map((testCase) => testCase.variantOf), ['F4.1', 'F5.1', 'F7.1', 'F7.3', 'F9.3'], 'each select a workflow case names by label, written again with the bare text')
     for (const variant of variants) {
       assert.ok(compatibilityCases.some((testCase) => testCase.id === variant.variantOf), `${variant.id} writes again a case of the corpus`)
-      assert.equal(variant.support.supported, false, `${variant.id} is a declared gap`)
+      // Lane D3: supported on the Playwright driver, a declared gap on Retest's own drivers until they go in this release.
+      assert.equal(supportOn(variant, 'playwright').supported, true, `${variant.id} is supported on the Playwright driver`)
+      assert.equal(supportOn(variant, undefined).supported, false, `${variant.id} is a declared gap on Retest's own drivers`)
       const text = readFileSync(new URL(`../../fixtures/playwright-compat/${variant.file}`, import.meta.url), 'utf8')
       const body = text.slice(text.indexOf(`test('${variant.name}'`))
       assert.match(body.slice(0, body.indexOf('\n})')), /selectOption\('[^']+'\)/, `${variant.id} names an option by its text alone`)
