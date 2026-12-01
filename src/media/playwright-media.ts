@@ -1,4 +1,4 @@
-import type { LoadedTarget } from '../config/loaded.ts'
+import type { RuntimeIdentity } from '../driver/contract.ts'
 import type { MediaExit } from './client.ts'
 import type { EncoderProbe, Ended, FrameSequence, FrameSequenceRequest, Hello, LeftoverFile, Leftovers, Released, StartRecording } from './protocol.ts'
 import type { ProcessExit } from '../shared/process-exit.ts'
@@ -21,19 +21,18 @@ export type PlaywrightMediaLocation = { readonly executable: string; readonly ff
 // How long one look at Playwright's ffmpeg may take while the recorder starts.
 const probeTimeoutMs = 10_000
 
-/** The recorder a run records with: the one in Retest's own process over Playwright's ffmpeg, or `retest-media`. */
-export type RunRecorder = 'playwright' | 'retest-media'
+/** The recorder a session records with: the one in Retest's own process over Playwright's ffmpeg, or `retest-media`. */
+export type SessionRecorder = 'playwright' | 'retest-media'
 
 /**
- * Which recorder a run records with, from the targets of every app it records: Retest's own process, unless an app it
- * records has a native target. A phone's or a Mac app's frames are PNG, which Playwright's ffmpeg cannot decode, so
- * such a run keeps `retest-media`, which records the browsers' frames too.
+ * Which recorder a session records with, from what it runs on: Retest's own process for a web page or an Electron
+ * window, `retest-media` for a phone's or a Mac app's screen, whose PNG frames Playwright's ffmpeg cannot decode
+ * (decision D67 of the round). A run that records both kinds has both recorders.
  *
- * @example runRecorder([{ name: 'iphone', platform: 'ios-simulator', appPath, device, runtime }]) // 'retest-media'
+ * @example sessionRecorder({ kind: 'macos', bundleId, appPath, processIds }) // 'retest-media'
  */
-export function runRecorder(targets: Iterable<LoadedTarget>): RunRecorder {
-  for (const target of targets) if ('platform' in target) return 'retest-media'
-  return 'playwright'
+export function sessionRecorder(runtime: RuntimeIdentity): SessionRecorder {
+  return runtime.kind === 'web' ? 'playwright' : 'retest-media'
 }
 
 /**

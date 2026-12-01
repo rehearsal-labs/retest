@@ -1,4 +1,4 @@
-import type { LoadedTarget } from '../../src/config/loaded.ts'
+import type { RuntimeIdentity } from '../../src/driver/contract.ts'
 import type { FrameCounts } from '../../src/media/protocol.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -6,7 +6,7 @@ import { frameRoute } from '../../src/driver/playwright/capture-frames.ts'
 import { mediaGreetingProblem, playwrightRecorderProfile } from '../../src/media/build-identity.ts'
 import { imageSize, looksLike, recordingArguments } from '../../src/media/playwright-ffmpeg.ts'
 import { matroskaCluster, matroskaHeader } from '../../src/media/playwright-matroska.ts'
-import { runRecorder } from '../../src/media/playwright-media.ts'
+import { sessionRecorder } from '../../src/media/playwright-media.ts'
 import { evidenceOf } from '../../src/media/playwright-recording.ts'
 import { Timeline } from '../../src/media/playwright-timeline.ts'
 
@@ -169,19 +169,21 @@ describe('the run\'s check of its media process\'s greeting', () => {
   })
 })
 
-describe('which recorder a run records with', () => {
-  const chrome: LoadedTarget = { name: 'chrome', headless: true, browser: 'chromium' }
-  const firefox: LoadedTarget = { name: 'firefox', headless: true, browser: 'firefox' }
-  const iphone: LoadedTarget = { name: 'iphone', platform: 'ios-simulator', appPath: '/apps/Tasks.app', device: 'iPhone 16', runtime: 'iOS-18-0' }
-  const mac: LoadedTarget = { name: 'mac', platform: 'macos', appPath: '/Applications/Tasks.app' }
+describe('which recorder a session records with', () => {
+  const chrome: RuntimeIdentity = { kind: 'web', engine: 'chromium', product: 'Chrome', version: '143.0.0.0', executablePath: '/chrome', processIds: [1] }
+  const electron: RuntimeIdentity = { kind: 'web', engine: 'chromium', product: 'Electron', version: '39.2.0', executablePath: '/electron', processIds: [2] }
+  const iphone: RuntimeIdentity = { kind: 'ios-simulator', bundleId: 'dev.retest.tasks', appPath: '/apps/Tasks.app', device: 'iPhone 16', runtime: 'iOS 18.0', processIds: [3] }
+  const mac: RuntimeIdentity = { kind: 'macos', bundleId: 'dev.retest.tasks', appPath: '/Applications/Tasks.app', processIds: [4] }
+  const android: RuntimeIdentity = { kind: 'android', bundleId: 'dev.retest.tasks', appPath: '/apps/tasks.apk', device: 'Pixel_9', processIds: [5] }
 
-  test("the recorder in Retest's own process for web targets only", () => {
-    assert.equal(runRecorder([chrome, firefox]), 'playwright')
-    assert.equal(runRecorder([]), 'playwright')
+  test("a web page and an Electron window record in Retest's own process, whatever else the run records", () => {
+    assert.equal(sessionRecorder(chrome), 'playwright')
+    assert.equal(sessionRecorder(electron), 'playwright')
   })
 
-  test('retest-media as soon as a recorded app has a native target, whose frames are PNG', () => {
-    assert.equal(runRecorder([chrome, iphone]), 'retest-media')
-    assert.equal(runRecorder([mac]), 'retest-media')
+  test("a phone's or a Mac app's screen records in retest-media, whose frames come as PNG", () => {
+    assert.equal(sessionRecorder(iphone), 'retest-media')
+    assert.equal(sessionRecorder(mac), 'retest-media')
+    assert.equal(sessionRecorder(android), 'retest-media')
   })
 })

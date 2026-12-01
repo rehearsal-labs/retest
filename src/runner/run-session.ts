@@ -35,7 +35,7 @@ import type { Attempt, Visit } from './schedule.ts'
 import type { RunJudges } from './fingerprint.ts'
 import type { HostPreparations, TestPreparation } from './preparation.ts'
 import type { AcquiredStage, HeldApp, ResourceLease, ResourceNeed } from './resources.ts'
-import type { StartMedia } from './run-media.ts'
+import type { DiscoverMedia, StartMedia } from './run-media.ts'
 import type { SecretEntryEnd } from './running-test.ts'
 import type { SessionLease } from './sessions.ts'
 import type { AppPage, PagesContext } from './test-pages.ts'
@@ -55,7 +55,7 @@ import { unenforcedRuleParts } from '../driver/capabilities.ts'
 import { notRunRecords, RunEvaluations, withEvaluationFailures } from '../evaluation/run-evaluations.ts'
 import { microsecondsSince } from '../media/capture.ts'
 import { defaultAppPixelRules, PixelCapturePolicy } from '../media/policy.ts'
-import { discoverPlaywrightMedia, runRecorder, startPlaywrightMedia } from '../media/playwright-media.ts'
+import { discoverPlaywrightMedia, sessionRecorder, startPlaywrightMedia } from '../media/playwright-media.ts'
 import { elapsedMs, monotonicClock } from '../protocol/deadline.ts'
 import { retestEventSchema } from '../protocol/events.ts'
 import { formatSessionId } from '../protocol/evidence.ts'
@@ -100,7 +100,7 @@ import { contextSettingsFor } from './context-settings.ts'
 import { Redactor } from './redactor.ts'
 import { runConfig } from './run-config.ts'
 import { runHostChecks } from './run-host-checks.ts'
-import { AttemptRecorder, discoverMediaLocation, RunMedia, startMediaProcess } from './run-media.ts'
+import { AttemptRecorder, discoverMediaLocation, LeftoverSweep, RunMedia, startMediaProcess } from './run-media.ts'
 import { abortGraceMs, RunningTest } from './running-test.ts'
 import { attemptKey, phasesOf, scheduleRun } from './schedule.ts'
 import { AttemptScreenshots, pictureApp, ScreenshotBaselines } from './screenshot-baselines.ts'
@@ -129,7 +129,7 @@ export type RunSessionOptions = {
   native?: { readonly start?: StartNative; readonly launchWithLogs?: LaunchWithLogs }
   /** Starts the media process of a run that records: Retest's own `retest-media` when absent; tests pass a stand-in. */
   startMedia?: StartMedia
-  discoverMedia?: import('./run-media.ts').DiscoverMedia
+  discoverMedia?: DiscoverMedia
   /** Keeps the page the run's one test failed on open past the run's end, for `handOver` (`held-page.ts`). */
   keep?: KeepPages
 }
@@ -384,7 +384,8 @@ export class RunSession {
   /** The pixel capture policy, once the run records anything or an app states its pixel rules. */
   readonly #policy: PixelCapturePolicy | undefined
   /** The run's one media process, in a run that records. */
-  readonly #media: RunMedia | undefined
+  // The run's two recorders, each started only when a session of its kind is recorded.
+  readonly #media: { readonly web: RunMedia; readonly native: RunMedia } | undefined
   /** The run's clock in whole microseconds, the clock frames are stamped with and every event's `elapsedMs` counts. */
   readonly #clockUs: () => number
   /** Each running attempt's recordings, by attempt id, and each attempt by its id for the policy's records. */
@@ -515,20 +516,22 @@ export class RunSession {
     this.#clockUs = microsecondsSince(this.#start)
     const inboxes = apps.kind === 'config' ? (apps.config.inboxes?.size ?? 0) : 0
     this.#policy = this.#recordsApps || pixels.size > 0 || declared.size > 0 || inboxes > 0 ? new PixelCapturePolicy({ rules: (app) => pixels.get(this.#popupRoots.get(app) ?? app) ?? defaultAppPixelRules, clock: this.#clockUs, record: (record) => this.#policyRecord(record) }) : undefined
-    // A run records in its own process over Playwright's ffmpeg, unless it records a native app, which keeps retest-media.
-    const recordedTargets = apps.kind === 'config' ? [...apps.config.apps].filter(([app]) => recordsApp(this.#recording, app, pixels)).flatMap(([, loaded]) => [...loaded.targets.values()]) : []
-    const playwrightMedia = runRecorder(recordedTargets) === 'playwright'
-    this.#media = this.#recordsApps
-      ? new RunMedia({
-          location: startMedia !== undefined && discoverMedia === undefined && options.media !== undefined ? options.media : signal => (discoverMedia ?? (playwrightMedia ? discoverPlaywrightMedia : discoverMediaLocation))(options.media, process.env, timeouts.setup, signal),
-          start: startMedia ?? (playwrightMedia ? startPlaywrightMedia : startMediaProcess),
-          env: withoutVariables(process.env, this.#hiddenVariables),
-          signal: options.signal,
-          emit: (body) => void this.#events.emit(body),
-          timeouts: { start: timeouts.setup, close: timeouts.cleanup, leftovers: timeouts.cleanup },
-          runFolder: store.directory,
-        })
-      : undefined
+    // A web page records in Retest's own process over Playwright's ffmpeg; a phone's or a Mac app's screen records in
+    // retest-media. Either starts only when a session of its kind is recorded, and the first to start sweeps.
+    if (this.#recordsApps) {
+      const sweep = new LeftoverSweep()
+      const recorder = (discover: DiscoverMedia, start: StartMedia): RunMedia => new RunMedia({
+        location: startMedia !== undefined && discoverMedia === undefined && options.media !== undefined ? options.media : signal => (discoverMedia ?? discover)(options.media, process.env, timeouts.setup, signal),
+        start: startMedia ?? start,
+        env: withoutVariables(process.env, this.#hiddenVariables),
+        signal: options.signal,
+        emit: (body) => void this.#events.emit(body),
+        timeouts: { start: timeouts.setup, close: timeouts.cleanup, leftovers: timeouts.cleanup },
+        runFolder: store.directory,
+        sweep,
+      })
+      this.#media = { web: recorder(discoverPlaywrightMedia, startPlaywrightMedia), native: recorder(discoverMediaLocation, startMediaProcess) }
+    }
   }
 
   /**
@@ -1850,7 +1853,7 @@ export class RunSession {
     if (media === undefined) return undefined
     const { cleanup, setup } = this.#options.timeouts
     const recorder = new AttemptRecorder({
-      media,
+      media: (runtime) => (sessionRecorder(runtime) === 'playwright' ? media.web : media.native),
       runId: this.#runId,
       runFolder: this.#store.directory,
       testId: described.testId,
@@ -2202,16 +2205,17 @@ export class RunSession {
     }
   }
 
-  // Every recording is finished, and the media process closed and confirmed gone, before any browser, app or executor is
-  // asked to close, so evidence is saved first; then the partial files lost recordings left and no record names go. A
-  // run that records nothing has nothing here, and closes as it always has.
+  // Every recording is finished, and both recorders closed and their processes confirmed gone, before any browser, app
+  // or executor is asked to close, so evidence is saved first; then the partial files lost recordings left and no record
+  // names go. A run that records nothing has nothing here, and closes as it always has.
   async #releaseMedia(): Promise<void> {
     if (this.#media === undefined || this.#mediaReleased) return
     this.#mediaReleased = true
     await Promise.all([...this.#recorders.values()].map((recorder) => recorder.finish()))
-    const problem = await this.#media.close()
-    if (problem !== undefined) this.#events.reportFailure(problem)
-    if (this.#media.started) this.#applyRetention({ kind: 'run_finished' }, [...this.#recordingReferences, ...this.#partialReferences])
+    const recorders = [this.#media.web, this.#media.native]
+    const problems = await Promise.all(recorders.map((recorder) => recorder.close()))
+    for (const problem of problems) if (problem !== undefined) this.#events.reportFailure(problem)
+    if (recorders.some((recorder) => recorder.started)) this.#applyRetention({ kind: 'run_finished' }, [...this.#recordingReferences, ...this.#partialReferences])
   }
 
   // Browsers and servers write their own logs, and every log was redacted with what was known as it was written,
