@@ -10,7 +10,7 @@ import { playwrightArgument } from '../loader/resolve.ts'
 import { failure } from '../protocol/failures.ts'
 import { childMessageSchema } from '../protocol/messages.ts'
 import { parse } from '../protocol/schema.ts'
-import { withoutVariables } from '../shared/environment.ts'
+import { foldCase, withoutVariables } from '../shared/environment.ts'
 import { holdOwnChild, prepareOwnedLaunch } from '../shared/process-system.ts'
 
 /**
@@ -50,12 +50,30 @@ export type SpawnOptions = {
  * Windows NODE_COMPILE_CACHE is left out too: Node turns the compile cache on as it starts when that variable is set, and
  * the test file's process keeps the cache off there (`child.ts`).
  *
- * @example testFileEnvironment({ environment: { NODE_COMPILE_CACHE: 'C:\\cache' } }, 'win32') // {}
+ * On Windows a process started with an environment that leaves out one of a few variables gets this process's value of
+ * it from libuv (`copiedOnWindows`). So there each such variable that is hidden, or that `environment` leaves out, is
+ * given empty: a hidden name stays hidden, and a given environment is the whole environment, as on every other system.
+ * Windows' own folder (`SYSTEMROOT`, `WINDIR`, `SYSTEMDRIVE`) is the exception for a given environment, since a process
+ * needs it to start; a hidden one is still given empty.
+ *
+ * @example testFileEnvironment({ environment: { NODE_COMPILE_CACHE: 'C:\\cache' } }, 'win32') // { PATH: '', TEMP: '', … }
  */
 export function testFileEnvironment(options: Pick<SpawnOptions, 'environment' | 'hiddenVariables'>, platform: NodeJS.Platform = process.platform): Record<string, string | undefined> {
   const hidden = platform === 'win32' ? [...(options.hiddenVariables ?? []), 'NODE_COMPILE_CACHE'] : options.hiddenVariables
-  return withoutVariables(options.environment ?? process.env, hidden, platform)
+  const kept = withoutVariables(options.environment ?? process.env, hidden, platform)
+  if (platform !== 'win32') return kept
+  const named = new Set(Object.keys(kept).map(foldCase))
+  const hiddenNames = new Set((options.hiddenVariables ?? []).map(foldCase))
+  const emptied = copiedOnWindows.filter((name) => !named.has(name) && (hiddenNames.has(name) || (options.environment !== undefined && !windowsOwnFolder.has(name))))
+  return { ...kept, ...Object.fromEntries(emptied.map((name) => [name, ''])) }
 }
+
+// The variables libuv copies from the parent into a Windows process whose environment leaves them out
+// (`make_program_env` in libuv's src/win/process.c), in Windows' own case.
+const copiedOnWindows = ['HOMEDRIVE', 'HOMEPATH', 'LOGONSERVER', 'PATH', 'SYSTEMDRIVE', 'SYSTEMROOT', 'TEMP', 'USERDOMAIN', 'USERNAME', 'USERPROFILE', 'WINDIR']
+
+// Where Windows itself is: a process needs it to start.
+const windowsOwnFolder: ReadonlySet<string> = new Set(['SYSTEMDRIVE', 'SYSTEMROOT', 'WINDIR'])
 
 // The entry beside this module: child.ts when running from source, child.js once built.
 const childEntry = fileURLToPath(new URL(`./child${extname(fileURLToPath(import.meta.url))}`, import.meta.url))
