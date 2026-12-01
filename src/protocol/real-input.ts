@@ -53,6 +53,17 @@ export function isScriptedField(field: string | undefined): field is ScriptedFie
   return scriptedFields.some((allowed) => allowed === field)
 }
 
+/**
+ * R7's refusal of text or a key the guard on input stopped because the keyboard focus moved to another element, or into
+ * a frame, before it arrived: Retest itself stopped the input (D151). `what` names the element the test should find
+ * again: a field for text, an element for a key.
+ *
+ * @example focusMovedRefusal("Could not fill getByTestId('name'): the keyboard focus moved to another element, <input id=\"b\">, before Retest typed. Retest stopped the typing before the page received it.", { check: 'focused' }, 'field').details // { check: 'focused', rule: 'R7' }
+ */
+export function focusMovedRefusal(happened: string, details: Record<string, FailureDetail>, what: 'field' | 'element'): Failure {
+  return ruleRefusal('R7', { class: 'not_actionable', happened, todo: `Wait for what moved the keyboard focus, or find the ${what} again.`, details })
+}
+
 /** What to do about an element another element covers. */
 export const coveredAdvice = 'Close what covers it first, or check that it belongs there.'
 

@@ -8,6 +8,7 @@ import { describeLocator } from '../protocol/locator.ts'
 import { s } from '../protocol/schema.ts'
 import { secretPlaceholder } from '../protocol/secret.ts'
 import { shorten } from '../protocol/text.ts'
+import { focusMovedRefusal } from '../protocol/real-input.ts'
 import { ruleRefusal } from '../protocol/rules.ts'
 import { CdpAbortedError, CdpTimeoutError } from './cdp/errors.ts'
 import { describeAction, pageSelectionSchema, selectionOf } from './element-queries.ts'
@@ -336,12 +337,10 @@ export function keyFailure(verdict: GuardVerdict, key: string, locator: LocatorR
     }
   }
   const { reached, intercepted, landed } = verdict
+  // R7: a key the guard stopped because the focus moved to another element first (D151).
   if (intercepted !== null) {
-    return {
-      class: 'not_actionable',
-      message: `Could not press ${pressed}: the keyboard focus moved to another element, ${intercepted.by}, before the key arrived. Retest stopped the key before the page received it.`,
-      details: { check: 'focused', focus: intercepted.by, event: intercepted.event },
-    }
+    const happened = `Could not press ${pressed}: the keyboard focus moved to another element, ${intercepted.by}, before the key arrived. Retest stopped the key before the page received it.`
+    return focusMovedRefusal(happened, { check: 'focused', focus: intercepted.by, event: intercepted.event }, 'element')
   }
   if (reached.some((event) => firstEvents.press.includes(event))) return undefined
   const destination = locator === undefined ? "the page's document" : "the element's document"
@@ -399,11 +398,8 @@ export function selectKeyFailure(verdict: GuardVerdict, intent: Extract<ActionIn
   }
   const { reached, intercepted, landed } = verdict
   if (intercepted !== null) {
-    return {
-      class: 'not_actionable',
-      message: `Could not ${action}: the keyboard focus moved to another element, ${intercepted.by}, before a key arrived. Retest stopped the key before the page received it.`,
-      details: { check: 'focused', focus: intercepted.by, event: intercepted.event },
-    }
+    const happened = `Could not ${action}: the keyboard focus moved to another element, ${intercepted.by}, before a key arrived. Retest stopped the key before the page received it.`
+    return focusMovedRefusal(happened, { check: 'focused', focus: intercepted.by, event: intercepted.event }, 'field')
   }
   if (reached.some((event) => firstEvents.press.includes(event))) return undefined
   return {
@@ -452,11 +448,8 @@ function elementOf(locator: LocatorRecipe | undefined): LocatorRecipe {
 }
 
 function typingTaken(target: string, { event, by }: Interception): Failure {
-  return {
-    class: 'not_actionable',
-    message: `Could not fill ${target}: the keyboard focus moved to another element, ${by}, before Retest typed. Retest stopped the typing before the page received it.`,
-    details: { check: 'focused', focus: by, event },
-  }
+  const happened = `Could not fill ${target}: the keyboard focus moved to another element, ${by}, before Retest typed. Retest stopped the typing before the page received it.`
+  return focusMovedRefusal(happened, { check: 'focused', focus: by, event }, 'field')
 }
 
 // An opaque origin, such as `about:blank`'s, arrives as `'null'`.

@@ -222,6 +222,8 @@ R7 names what Retest itself refuses or stops:
 - `force`.
 - A key to an element that is hidden or disabled. Playwright's own press would send it.
 - Input to a field that does not keep the keyboard focus.
+- Text or a key that would have landed in another element, or in a frame, because the keyboard focus moved before it
+  arrived. Retest's guard stops it before the page hears it.
 - Input at an element another element covers. Retest's guard stops a press that lands on the cover.
 - A value set by script outside the two exceptions below.
 

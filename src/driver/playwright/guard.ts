@@ -14,7 +14,7 @@ import { originRefusal } from '../../browser/origin-refusal.ts'
 import { describeLocator, frameLocator } from '../../protocol/locator.ts'
 import { parse, s } from '../../protocol/schema.ts'
 import { secretPlaceholder } from '../../protocol/secret.ts'
-import { coveredAdvice, reachAdviceFor } from '../../protocol/real-input.ts'
+import { coveredAdvice, focusMovedRefusal, reachAdviceFor } from '../../protocol/real-input.ts'
 import { ruleRefusal } from '../../protocol/rules.ts'
 import { lastFailedCheck, notReady } from './actions-failures.ts'
 import { isTimeout } from './errors.ts'
@@ -758,28 +758,18 @@ export function takenAroundFrame(judged: Judged, seen: Verdict, outside: Verdict
   return { kind: 'again', landedOn: outside.intercepted.by, event: outside.intercepted.event }
 }
 
+// Text and keys the guard stopped because the keyboard focus moved to another element, or into a frame, before they
+// arrived are R7's: Retest itself stopped the input (D151).
 function judgeText(seen: Extract<Verdict, { status: 'seen' }>, arming: Judging, target: string, strayElsewhere: Stray | undefined): Judged {
   if (seen.intercepted !== null) {
-    return {
-      kind: 'failed',
-      failure: {
-        class: 'not_actionable',
-        message: `Could not fill ${target}: the keyboard focus moved to another element, ${seen.intercepted.by}, before Retest typed. Retest stopped the typing before the page received it.`,
-        details: { check: 'focused', focus: seen.intercepted.by, event: seen.intercepted.event },
-      },
-    }
+    const happened = `Could not fill ${target}: the keyboard focus moved to another element, ${seen.intercepted.by}, before Retest typed. Retest stopped the typing before the page received it.`
+    return { kind: 'failed', failure: focusMovedRefusal(happened, { check: 'focused', focus: seen.intercepted.by, event: seen.intercepted.event }, 'field') }
   }
   if (seen.leaving !== null) return { kind: 'failed', failure: originRefusal({ origin: seen.leaving, leaving: true }, intentOf(arming), recipeOf(arming)) }
   if (seen.textReached || seen.keyReached) return { kind: 'reached' }
   if (strayElsewhere !== undefined) {
-    return {
-      kind: 'failed',
-      failure: {
-        class: 'not_actionable',
-        message: `Could not fill ${target} with ${textOf(arming)}: the keyboard focus moved into a frame of ${originName(strayElsewhere.origin)} before the text arrived. Retest stopped the typing before that frame received it, and typed nothing.`,
-        details: { check: 'focused', frame: originDetail(strayElsewhere.origin), event: strayElsewhere.event },
-      },
-    }
+    const happened = `Could not fill ${target} with ${textOf(arming)}: the keyboard focus moved into a frame of ${originName(strayElsewhere.origin)} before the text arrived. Retest stopped the typing before that frame received it, and typed nothing.`
+    return { kind: 'failed', failure: focusMovedRefusal(happened, { check: 'focused', frame: originDetail(strayElsewhere.origin), event: strayElsewhere.event }, 'field') }
   }
   // Text no listener of the element's document heard, and no other document stopped, reached nothing the guard can
   // name: no element had the focus, or a document with no guard took it. Neither is done (R4).
@@ -796,25 +786,13 @@ function judgeText(seen: Extract<Verdict, { status: 'seen' }>, arming: Judging, 
 function judgeKey(seen: Extract<Verdict, { status: 'seen' }>, arming: Judging, strayElsewhere: Stray | undefined): Judged {
   const pressed = arming.recipe === undefined ? 'the key' : `the key on ${describeLocator(arming.recipe)}`
   if (seen.intercepted !== null) {
-    return {
-      kind: 'failed',
-      failure: {
-        class: 'not_actionable',
-        message: `Could not press ${pressed}: the keyboard focus moved to another element, ${seen.intercepted.by}, before the key arrived. Retest stopped the key before the page received it.`,
-        details: { check: 'focused', focus: seen.intercepted.by, event: seen.intercepted.event },
-      },
-    }
+    const happened = `Could not press ${pressed}: the keyboard focus moved to another element, ${seen.intercepted.by}, before the key arrived. Retest stopped the key before the page received it.`
+    return { kind: 'failed', failure: focusMovedRefusal(happened, { check: 'focused', focus: seen.intercepted.by, event: seen.intercepted.event }, 'element') }
   }
   if (seen.keyReached) return { kind: 'reached' }
   if (strayElsewhere !== undefined) {
-    return {
-      kind: 'failed',
-      failure: {
-        class: 'not_actionable',
-        message: `Could not press ${pressed}: the keyboard focus was in a frame of ${originName(strayElsewhere.origin)} when the key arrived. Retest stopped the key before that frame received it.`,
-        details: { check: 'focused', frame: originDetail(strayElsewhere.origin), event: strayElsewhere.event },
-      },
-    }
+    const happened = `Could not press ${pressed}: the keyboard focus was in a frame of ${originName(strayElsewhere.origin)} when the key arrived. Retest stopped the key before that frame received it.`
+    return { kind: 'failed', failure: focusMovedRefusal(happened, { check: 'focused', frame: originDetail(strayElsewhere.origin), event: strayElsewhere.event }, 'element') }
   }
   const destination = arming.recipe === undefined ? "the page's document" : "the element's document"
   return {
