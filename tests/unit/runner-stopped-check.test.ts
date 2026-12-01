@@ -11,7 +11,7 @@ import { describe, test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { withEvaluationFailures } from '../../src/evaluation/run-evaluations.ts'
 import { failure, truncateText } from '../../src/protocol/failures.ts'
-import { runFiles } from '../../src/runner/run.ts'
+import { runFilesWith } from '../../src/runner/run.ts'
 import { abortGraceMs } from '../../src/runner/running-test.ts'
 import { TestFileProcess } from '../../src/runner/test-file-process.ts'
 import { fakeLauncher } from '../support/fake-browser.ts'
@@ -236,7 +236,7 @@ test('waits for text that never comes', ${options}async ({ page }) => {
       holdAnswer: (command) => (command === heldCommand ? answered.promise : Promise.resolve()),
     })
     const folder = newRunFolder()
-    const result = await runFiles(
+    const result = await runFilesWith(
       {
         files: [file],
         rootDir: tempProject({ [file]: source(timeoutMs === undefined ? '' : `{ timeout: ${timeoutMs} }, `) }),

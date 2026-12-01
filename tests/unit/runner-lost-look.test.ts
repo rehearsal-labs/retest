@@ -9,7 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { isDeepStrictEqual } from 'node:util'
 import { formatSessionId } from '../../src/protocol/evidence.ts'
 import { truncateText } from '../../src/protocol/failures.ts'
-import { runFiles } from '../../src/runner/run.ts'
+import { runFilesWith } from '../../src/runner/run.ts'
 import { abortGraceMs } from '../../src/runner/running-test.ts'
 import { fakeLauncher } from '../support/fake-browser.ts'
 import { tempProject } from '../support/project.ts'
@@ -207,7 +207,7 @@ test('a test after the browser is lost does not run', async ({ page }) => {
     },
   })
   const folder = newRunFolder()
-  const result = await runFiles(
+  const result = await runFilesWith(
     {
       files: [file],
       rootDir: tempProject({ [file]: tests }),

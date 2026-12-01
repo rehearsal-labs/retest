@@ -15,7 +15,7 @@ import { parseArtifact } from '../../src/diagnostics/artifact.ts'
 import { eventsFile, resultFile } from '../../src/protocol/run-folder.ts'
 import { createAgentReporter } from '../../src/reporters/agent.ts'
 import { createHumanReporter } from '../../src/reporters/human.ts'
-import { runFiles } from '../../src/runner/run.ts'
+import { runFilesWith } from '../../src/runner/run.ts'
 import { readRunFolder } from '../../src/store/read-run-folder.ts'
 import { fakeLauncher } from '../support/fake-browser.ts'
 import { pageScope } from '../support/page-scope.ts'
@@ -182,7 +182,7 @@ async function run(names: readonly string[], options: RunCase = {}): Promise<Ran
     createHumanReporter({ stdout: { write: (text: string) => ((human += text), true) }, stderr: { write: () => true }, color: false, runFolder: 'run' }),
     createAgentReporter({ stdout: { write: (text: string) => ((agent += text), true) }, runFolder: 'run' }),
   ]
-  const result = await runFiles(runOptions, reporters, options.diagnose === true ? diagnosing : launch)
+  const result = await runFilesWith(runOptions, reporters, options.diagnose === true ? diagnosing : launch)
   return { result, events: readEvents(folder).events, folder, human, agent, browsers }
 }
 

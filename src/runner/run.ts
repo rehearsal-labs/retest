@@ -27,14 +27,12 @@ import { searchSetups } from './setup-search.ts'
 import { TestFileProcess } from './test-file-process.ts'
 import { collectionWorkers, mapInWorkers } from './workers.ts'
 
-export type { LaunchBrowser } from './browser-pool.ts'
 export { RunFolderError } from '../store/run-store.ts'
 
 /**
  * Runs the tests in each file, up to `workers` files at once, and writes the run folder and `.retest/last-run.json`.
  * Throws `RunFolderError` when the output folder cannot be used; every other problem is part of the result. Every web
- * target runs on the Playwright driver; Retest's own tests pass `launch`, a stand-in that starts each browser in the
- * driver's place.
+ * target runs on the Playwright driver.
  *
  * With `keep`, the run is of one test, and the page it failed on stays open past the run's end: the answer is the
  * result, final and written, beside the page held (`held-page.ts`).
@@ -42,9 +40,25 @@ export { RunFolderError } from '../store/run-store.ts'
  * @example const result = await runFiles(options, [reporter])
  * @example const { result, held } = await runFiles({ ...options, keep: 'on-failure' }, [reporter])
  */
-export function runFiles(options: KeepingRunOptions, reporters: readonly Reporter[], launch?: LaunchBrowser): Promise<KeptRun>
-export function runFiles(options: RunOptions, reporters: readonly Reporter[], launch?: LaunchBrowser): Promise<RunResult>
-export async function runFiles(options: RunOptions | KeepingRunOptions, reporters: readonly Reporter[], launch?: LaunchBrowser): Promise<RunResult | KeptRun> {
+export function runFiles(options: KeepingRunOptions, reporters: readonly Reporter[]): Promise<KeptRun>
+export function runFiles(options: RunOptions, reporters: readonly Reporter[]): Promise<RunResult>
+export function runFiles(options: RunOptions | KeepingRunOptions, reporters: readonly Reporter[]): Promise<RunResult | KeptRun> {
+  return runWith(options, reporters, undefined)
+}
+
+/**
+ * Runs as `runFiles` does, with each browser started by `launch` in the Playwright driver's place: Retest's own tests
+ * pass a stand-in browser here. `/runner` does not export it.
+ *
+ * @example const result = await runFilesWith(options, [reporter], fakeLauncher().launch)
+ */
+export function runFilesWith(options: KeepingRunOptions, reporters: readonly Reporter[], launch: LaunchBrowser): Promise<KeptRun>
+export function runFilesWith(options: RunOptions, reporters: readonly Reporter[], launch: LaunchBrowser): Promise<RunResult>
+export function runFilesWith(options: RunOptions | KeepingRunOptions, reporters: readonly Reporter[], launch: LaunchBrowser): Promise<RunResult | KeptRun> {
+  return runWith(options, reporters, launch)
+}
+
+async function runWith(options: RunOptions | KeepingRunOptions, reporters: readonly Reporter[], launch: LaunchBrowser | undefined): Promise<RunResult | KeptRun> {
   const store = RunStore.create(options.outputDir)
   try {
     const session = new RunSession({ options, reporters, ...(launch === undefined ? {} : { launch }), store, ...(keeps(options) ? { keep: options.keep } : {}) })

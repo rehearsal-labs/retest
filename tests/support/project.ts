@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { configFileName, loadConfig } from '../../src/config/load.ts'
-import { runFiles } from '../../src/runner/run.ts'
+import { runFilesWith } from '../../src/runner/run.ts'
 import { resolveSecrets } from '../../src/runner/secrets.ts'
 import { fakeLauncher } from './fake-browser.ts'
 import { newRunFolder, quickTimeouts, readEvents, readResult, rootDir, runOptions } from './run-harness.ts'
@@ -58,7 +58,7 @@ export async function runProject(root: string, options: ProjectRunOptions): Prom
   const { launch, browsers } = fakeLauncher(options.fake)
   const output: ChildOutput[] = []
   const baseUrls = options.baseUrls === undefined ? {} : { baseUrls: options.baseUrls }
-  const result = await runFiles(
+  const result = await runFilesWith(
     {
       files: [...options.files],
       rootDir: root,

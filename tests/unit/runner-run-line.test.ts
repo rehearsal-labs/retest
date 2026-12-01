@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { configFileName, loadConfig } from '../../src/config/load.ts'
-import { runFiles } from '../../src/runner/run.ts'
+import { runFilesWith } from '../../src/runner/run.ts'
 import { runLine } from '../../src/runner/run-line.ts'
 import { resolveSecrets } from '../../src/runner/secrets.ts'
 import { fakeLauncher } from '../support/fake-browser.ts'
@@ -44,7 +44,7 @@ async function heldPage(extra: Partial<RunOptions> & { fake?: FakeOptions } = {}
   const secrets = resolveSecrets(loaded.config, { RETEST_UNIT_LINE_PASSWORD: password })
   assert.ok(secrets.ok)
   const { launch, browsers } = fakeLauncher(fake)
-  const run: KeptRun = await runFiles(
+  const run: KeptRun = await runFilesWith(
     {
       files: ['tests/line.retest.ts'],
       rootDir: root,

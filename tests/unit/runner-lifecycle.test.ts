@@ -16,7 +16,7 @@ import { childLogFile, eventsFile, resultFile } from '../../src/protocol/run-fol
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { createAgentReporter } from '../../src/reporters/agent.ts'
 import { createHumanReporter } from '../../src/reporters/human.ts'
-import { RunFolderError, runFiles } from '../../src/runner/run.ts'
+import { runFilesWith, RunFolderError } from '../../src/runner/run.ts'
 import { readRunFolder } from '../../src/store/read-run-folder.ts'
 import { fakeLauncher } from '../support/fake-browser.ts'
 import { eventsOfType, isGoneWithin, isRunning, printedPids, rootDir, runSupportFiles, supportFile, testNamed } from '../support/run-harness.ts'
@@ -733,7 +733,7 @@ describe('the run folder', () => {
       headless: true,
       signal: new AbortController().signal,
     }
-    await assert.rejects(runFiles(options, [], launch), RunFolderError)
+    await assert.rejects(runFilesWith(options, [], launch), RunFolderError)
     assert.equal(browsers.length, 0)
   })
 })

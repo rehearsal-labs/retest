@@ -1,7 +1,7 @@
 import type { RetestEvent } from '../../src/protocol/events.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { runFiles } from '../../src/runner/run.ts'
+import { runFilesWith } from '../../src/runner/run.ts'
 import { fakeLauncher } from '../support/fake-browser.ts'
 import { newRunFolder, quickTimeouts, readEvents, rootDir } from '../support/run-harness.ts'
 
@@ -23,7 +23,7 @@ function timeline(events: readonly RetestEvent[], testId: string): string[] {
 test('blocks, hooks, rows, soft checks and polls run in the process of a test file', async () => {
   const folder = newRunFolder()
   const { launch } = fakeLauncher()
-  const result = await runFiles(
+  const result = await runFilesWith(
     {
       files: [file],
       rootDir,

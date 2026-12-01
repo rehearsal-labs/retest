@@ -16,7 +16,7 @@ import { parseArtifact } from '../../src/diagnostics/artifact.ts'
 import { AttemptDiagnostics } from '../../src/diagnostics/attempt.ts'
 import { defaultDiagnosticsPolicy } from '../../src/diagnostics/policy.ts'
 import { Redactor } from '../../src/runner/redactor.ts'
-import { runFiles } from '../../src/runner/run.ts'
+import { runFilesWith } from '../../src/runner/run.ts'
 import { readRunFolder } from '../../src/store/read-run-folder.ts'
 import { fakeLauncher } from '../support/fake-browser.ts'
 import { quickTimeouts } from '../support/run-harness.ts'
@@ -107,7 +107,7 @@ test('never reaches its body', () => expect(1).toBe(1))
     return release.promise
   } })
   const output = join(root, 'run')
-  const result = await runFiles({ files: ['tests/stop.retest.ts'], rootDir: root, outputDir: output,
+  const result = await runFilesWith({ files: ['tests/stop.retest.ts'], rootDir: root, outputDir: output,
     apps: { kind: 'browser', browserPath: '/fake/chromium' }, timeouts: quickTimeouts,
     diagnostics: { requireComplete: true }, signal: controller.signal, headless: true, workers: 1,
   }, [], launch)
@@ -142,7 +142,7 @@ await new Promise<void>(() => {})
   const { launch, browsers } = fakeLauncher()
   const output = join(root, 'run')
   let settled = false
-  const running = runFiles({ files: ['stop.retest.ts'], rootDir: root, outputDir: output,
+  const running = runFilesWith({ files: ['stop.retest.ts'], rootDir: root, outputDir: output,
     apps: { kind: 'browser', browserPath: '/fake/chromium' }, timeouts: quickTimeouts,
     signal: controller.signal, headless: true, workers: 1,
   }, [], launch).finally(() => { settled = true })

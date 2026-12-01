@@ -13,7 +13,7 @@ import { BrowserError } from '../../src/driver/browser-error.ts'
 import { configFileName, loadConfig } from '../../src/config/load.ts'
 import { declareDriver } from '../../src/driver/capabilities.ts'
 import { defaultEvaluationLimits } from '../../src/evaluation/budget.ts'
-import { runFiles } from '../../src/runner/run.ts'
+import { runFilesWith } from '../../src/runner/run.ts'
 import { resolveSecrets } from '../../src/runner/secrets.ts'
 import { SessionBudget } from '../../src/runner/sessions.ts'
 import { rebuildResult } from '../../src/store/rebuild-result.ts'
@@ -68,7 +68,7 @@ async function run(root: string, files: string[], options: Partial<RunOptions> &
   const folder = newRunFolder()
   const { launcher, ...rest } = options
   const { launch, browsers } = launcher ?? fakeLauncher()
-  const result = await runFiles(
+  const result = await runFilesWith(
     {
       files,
       rootDir: root,
@@ -301,7 +301,7 @@ describe('the execution record and credentials', () => {
     }
     const tests = `import { expect, test } from '@rehearsal-labs/retest'\ntest('runs', { locks: [${JSON.stringify(lock)}] }, () => expect(1).toBe(1))\n`
     const root = tempProject({ 'tests/a.retest.ts': tests })
-    const result = await runFiles(
+    const result = await runFilesWith(
       {
         files: ['tests/a.retest.ts'],
         rootDir: root,
@@ -415,9 +415,9 @@ describe('sessions and the contexts that hold them', () => {
       lastRunFile: false,
       sessions: sessions(owner),
     })
-    const stopped = runFiles(options('tests/a.retest.ts', 'owner-a', stop.signal), [watcher], first.launch)
+    const stopped = runFilesWith(options('tests/a.retest.ts', 'owner-a', stop.signal), [watcher], first.launch)
     await reserved.promise
-    const next = runFiles(options('tests/b.retest.ts', 'owner-b', new AbortController().signal), [], second.launch)
+    const next = runFilesWith(options('tests/b.retest.ts', 'owner-b', new AbortController().signal), [], second.launch)
     await sleep(300)
     stop.abort('SIGINT')
     const [a, b] = await Promise.all([stopped, next])

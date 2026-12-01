@@ -4,7 +4,7 @@ import { mkdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
 import { transformTypeScript } from '../../src/loader/transform.ts'
-import { runFiles } from '../../src/runner/run.ts'
+import { runFilesWith } from '../../src/runner/run.ts'
 import { fakeLauncher } from '../support/fake-browser.ts'
 import { newRunFolder, quickTimeouts } from '../support/run-harness.ts'
 import { tempFolder } from '../support/temp-folder.ts'
@@ -70,7 +70,7 @@ function project(files: Readonly<Record<string, string>>): string {
 async function run(root: string, files: string[]) {
   const { launch } = fakeLauncher()
   const output: ChildOutput[] = []
-  const result = await runFiles(
+  const result = await runFilesWith(
     {
       files,
       rootDir: root,

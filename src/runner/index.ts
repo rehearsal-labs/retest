@@ -1,16 +1,13 @@
-export { LaunchError } from '../driver/contract.ts'
 export type {
   BrowserCommand,
   ContextCapability,
   DispatchedCommand,
   DriverName,
   InputDispatch,
-  LaunchOptions,
   NativeKind,
   NavigationCapability,
   NewPageOptions,
   ObservationScope,
-  OwnedBrowser,
   OwnedPage,
   PageNavigation,
   PageReading,
@@ -72,7 +69,6 @@ export type { HeldBrowser, HeldPage, HeldRoute, KeepingRunOptions, KeepPages, Ke
 export { runLine } from './run-line.ts'
 export type { LineAnswer, LineLook, LineOptions, LinePage, LineStep } from './run-line.ts'
 export type { Redactor } from './redactor.ts'
-export type { LaunchBrowser } from './run.ts'
 export { resolveSecrets } from './secrets.ts'
 export { SessionBudget } from './sessions.ts'
 export type { ResolvedSecrets } from './secrets.ts'

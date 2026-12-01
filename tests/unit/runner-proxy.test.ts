@@ -1,7 +1,7 @@
 import type { LoadedConfig } from '../../src/config/loaded.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { runFiles } from '../../src/runner/run.ts'
+import { runFilesWith } from '../../src/runner/run.ts'
 import { fakeLauncher } from '../support/fake-browser.ts'
 import { runProject, tempProject } from '../support/project.ts'
 import { eventsOfType, newRunFolder, quickTimeouts, readEvents } from '../support/run-harness.ts'
@@ -76,7 +76,7 @@ describe('a proxy address that holds credentials', () => {
       timeouts: {},
     }
     const root = tempProject({ 'tests/a.retest.ts': "import { expect, test } from '@rehearsal-labs/retest'\ntest('runs', () => expect(1).toBe(1))\n" })
-    const result = await runFiles(
+    const result = await runFilesWith(
       { files: ['tests/a.retest.ts'], rootDir: root, apps: { kind: 'config', config: loaded, secrets: new Map() }, timeouts: quickTimeouts, outputDir: folder, headless: true, signal: new AbortController().signal },
       [],
       launch,
