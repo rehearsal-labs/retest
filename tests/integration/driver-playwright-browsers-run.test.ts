@@ -2,7 +2,7 @@ import type { WebEngine } from '../../src/browser/contract.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { serveBrowsersSite } from './browsers-site.ts'
-import { eventsOf, filesHolding, resultOf, runProject, runRetest, statesLeftIn, testNamed, writeProject } from './cli-harness.ts'
+import { eventsOf, filesHolding, runProject, runRetest, statesLeftIn, testNamed, writeProject } from './cli-harness.ts'
 
 // Lane D5 through a real `retest run`: a config's context settings and HTTP credentials from a secret, Playwright's
 // devices by name, `page.setViewportSize`, IndexedDB kept by a setup, and `--browser` by an engine's name.
