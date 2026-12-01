@@ -143,7 +143,8 @@ describe('a joined selector', () => {
 
   test('refuses a selector sent alone that Playwright would read as other parts', () => {
     checkSelector('retest-files-0=read:1', ['retest-files-0'])
-    assert.throws(() => checkSelector("retest-files-0=read:'1 >> css=li", ['retest-files-0']), Refusal)
+    // A quote in the first part takes the second inside it: Playwright reads one part where two were joined.
+    assert.throws(() => checkSelector("retest-files-0=read:'1 >> css=li", ['retest-files-0', 'css']), Refusal)
     assert.throws(() => checkSelector('retest-files-0=read:1 >> li', ['retest-files-0']), Refusal)
   })
 })
