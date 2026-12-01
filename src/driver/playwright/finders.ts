@@ -21,6 +21,7 @@ import { Call } from './call.ts'
 import { connectionEnded, failureFromPlaywright, isBetweenDocuments, Refusal } from './errors.ts'
 import { changeCountOf, noteChanges, waitAfter } from './finders-changes.ts'
 import { visiblePart } from './finders-engine.ts'
+import { selectorPattern } from './selector-patterns.ts'
 import { movedRefusal, pinnedKey } from './finders-identity.ts'
 import { enterFrames, firstEmptyStep, frameNavigationsOf, lookOnce, pageOfAnswer, unreadableSelector } from './finders-look.ts'
 import { withBox } from './finders-reads.ts'
@@ -210,7 +211,7 @@ export function selectorOf(step: Extract<FinderStep, { by: 'css' | 'xpath' }>): 
 export function spacedPattern(text: string, exact: boolean): RegExp {
   const words = text.trim().split(/\s+/).map((word) => word.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&'))
   const joined = words.join('\\s+')
-  return exact ? new RegExp(`^\\s*${joined}\\s*$`) : new RegExp(joined, 'i')
+  return selectorPattern(exact ? new RegExp(`^\\s*${joined}\\s*$`) : new RegExp(joined, 'i'))
 }
 
 /**
@@ -241,8 +242,10 @@ function testIdFinder<L extends Matches<L>>(scope: FinderScope<L>, step: Extract
   return scope.locator(testIdSelector(step.attribute, textOf(step.value)))
 }
 
+// Text goes to Playwright as it is, which quotes it; a pattern goes written so that none of its characters is one
+// Playwright's splitter reads (selector-patterns.ts).
 function textOf(text: TextMatch): string | RegExp {
-  return typeof text === 'string' ? text : new RegExp(text.pattern, text.flags)
+  return typeof text === 'string' ? text : selectorPattern(new RegExp(text.pattern, text.flags))
 }
 
 // Retest's default is a whole, case-sensitive match; Playwright's dialect keeps Playwright's default of any part.
