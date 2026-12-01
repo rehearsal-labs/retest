@@ -7,15 +7,10 @@ import { callerLocation } from '../api/source-location.ts'
 import { failure } from '../protocol/failures.ts'
 import { isPlainObject } from '../protocol/schema.ts'
 
-const rowNameHint =
-  "Chrome's accessibility tree gives a table row no name from its cells, where Playwright names it from them. Take the row by position with nth(), or find a cell by name."
-
 // What to use where Playwright has a member Retest leaves out on purpose, or has under another name.
 const hints: Readonly<Record<string, string>> = {
   'locator.type': 'Use fill(), or pressSequentially() to type key by key.',
-  'page.getByRole(row, { name })': rowNameHint,
   'locator.setInputFiles': "Retest reads a path against the test file's folder, and Playwright against the folder it runs in, so a Playwright test file gives no file input files yet.",
-  'locator.getByRole(row, { name })': rowNameHint,
   'page.on': 'A listener could answer a dialog or a file picker with no failure. Wait for one event with page.waitForEvent().',
   'page.once': 'A listener could answer a dialog or a file picker with no failure. Wait for one event with page.waitForEvent().',
   'page.off': 'A listener could answer a dialog or a file picker with no failure. Wait for one event with page.waitForEvent().',
@@ -243,7 +238,6 @@ function playwrightArguments(label: string, property: string, arity: number, arg
   const given: Readonly<Record<string, unknown>> = isPlainObject(options) ? options : {}
   const unknown = Object.entries(given).find(([key, value]) => value !== undefined && !at.keys.includes(key))
   if (unknown !== undefined) throw notYet(`${label}.${at.call.replace('options', `{ ${unknown[0]} }`)}`)
-  if (property === 'getByRole' && args[0] === 'row' && given['name'] !== undefined) throw notYet(`${label}.getByRole(row, { name })`)
   if (!textFinders.has(property)) return [...args]
   const text = property === 'getByRole' ? roleText(given) : args[0]
   return [...args.slice(0, at.index), finderOptions(text, given)]
