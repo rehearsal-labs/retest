@@ -1,18 +1,24 @@
 <!--
 Gate C (lane C4): each rule's named test, which passes on Chromium, Firefox and WebKit on the Playwright driver.
 The suite is tests/integration/rules.test.ts; firefox-rules.test.ts and webkit-rules.test.ts run it on those engines.
+Each case reaches the part of Retest that holds its rule, so it fails if that part breaks.
 
 | Rule | Test file | Test name |
 | --- | --- | --- |
 | R1 | rules.test.ts | R1: a secret is never typed on an origin it may not go to, and the refusal names the rule |
+| R1 | rules.test.ts | R1: a secret typed on its own origin and shown on the page is in no file the run wrote, a failed check included |
 | R1 | rules.test.ts | R1: the browser lives only in Retest's process, never in the test's |
 | R2 | rules.test.ts | R2: a pass the test file reports from its own check, which the runner never judged, carries R2's warning |
 | R3 | rules.test.ts | R3: a test whose only passed check is a model's passes with R2's warning, never as proof |
-| R4 | rules.test.ts | R4: a test cut short by its time is no pass, and the test after it in its file does not run |
+| R4 | rules.test.ts | R4: a click whose browser is killed while the click is with the page is no pass: its outcome is unknown |
+| R4 | runner-lifecycle.test.ts (unit) | lost during an action that does not answer in time: its outcome is unknown, reported once |
+| R4 | runner-end-of-body.test.ts (unit) | an action still with the page when the process says the test passed fails it as outcome_unknown |
 | R5 | rules.test.ts | R5: a failed check the test caught still fails the test |
+| R6 | rules.test.ts | R6: a pass the test's process sends itself, on a look where the element was hidden, is refused by the runner |
 | R6 | rules.test.ts | R6: toHaveURL() with a function is refused, since only the runner judges the page |
 | R7 | rules.test.ts | R7: force is refused by name, and the page hears no click |
 | R7 | runner-before-action.test.ts | R7: a key on a hidden element is refused, and the page hears no key |
+| R7 | runner-before-action.test.ts | R7: a key the driver is handed for a field that is not enabled, as one the page disabled after the look, is refused as it goes |
 | R8 | rules.test.ts | R8: an alert nobody waited for fails the click that opened it |
 | R8 | runner-before-action.test.ts | R8: a file picker the page opens on a timer after the last click fails the test |
 | R9 | rules.test.ts | R9: a name that is only part of an element's, in another case, finds nothing and clicks nothing |
@@ -88,12 +94,31 @@ address. `reader` is one of these:
 | `reader` | The document that can read the field |
 | --- | --- |
 | `field` | The field's own document |
-| `frame` | A frame of the page, of the field's origin |
+| `frame` | A frame of the page, of the field's site |
 | `opener` | A page along the chain of pages that opened this one |
 | `popup` | A page this one opened |
 | `by-name` | Another page opened from the same pages, which can reach this one by name |
 | `served-before` | A page at an address a route served earlier in this test, which the browser can show again from its cache |
 | `untold` | A document Retest saw no answer for, so it cannot tell whether a made-up response served it |
+| `service-worker` | A document a service worker answered, in a test with a route, which may have filled the worker's cache |
+| `created` | A `blob:` or `data:` document a script made, in a test with a route: Retest cannot tell which document wrote it |
+
+A document counts when it is of the field's site, not only of its origin. Two pages of sibling hosts, such as
+`app.example` and `login.app.example`, can read each other once both set `document.domain`. So a real page with a
+made-up frame of a sibling host is refused. An address by IP is a site of its own.
+
+The check is asked twice: before the first key, and again at the moment of typing. From that moment, until the test
+ends, no route serves a made-up document of the field's site to that page. This also holds for the pages it opened
+and the pages that opened it. The request fails, and the test fails under R1:
+
+```
+Refused: R1 secret-stays-out
+context.route('**/help') made up http://127.0.0.1:3000/help, after {{password}} was typed into a page whose fields a document there could read. Retest did not serve it, so the page saw a network error.
+Make up http://127.0.0.1:3000/help in a test that types no secret on its site.
+```
+
+`details.check` is then `made-up-after-secret`. A route that answers with a script, data or a picture is served as
+before: only a document counts.
 
 What R1 cannot do:
 
@@ -102,6 +127,22 @@ What R1 cannot do:
 - A real page that runs a script a made-up response served is not refused.
 - A page whose opener has closed looks like a page of its own, though the browser may still let the two reach each
   other by name. Retest refuses on the side it can see.
+- Once a secret is typed into a page, no route serves a made-up page of that site to it, or to a page linked to it,
+  until the test ends. This holds even after the page has opened another document. So a test that signs in with a
+  secret and then makes up a page of the same site fails under R1. Make up that page in a test that types no secret on
+  its site.
+- In a test with any route, Retest cannot tell where two kinds of page came from: a page a service worker answered,
+  since a route may have filled the worker's cache, and a `blob:` or `data:` page a script made, since the browser does
+  not say which page made it. It counts both as made up. So an app that builds its frames from `blob:` addresses gets
+  its secret refused in a test with a route. Give the target `serviceWorkers: 'block'`, or type the secret in a test
+  with no route.
+- Retest has no list of the public parts of domain names, such as `co.uk`. It counts two hosts as one site when they
+  share their last two labels, so `a.example.co.uk` and `b.other.co.uk` count as one. This can refuse a secret that no
+  page could have read. It never lets one through that a page could read.
+- Edge draws its own button in a password field that shows what was typed, on a click or on Alt+F8. The field's type
+  stays `password`, so Retest cannot see the change. On Edge's channels Retest counts a password field as one that
+  shows its text. It keeps no picture of the field while the secret is in it, so recordings and screenshots there have
+  gaps. In Chromium, Firefox and WebKit a password field's pictures are kept.
 - A run killed outright can leave a browser's profile behind for a moment. The next launch removes Retest's own
   folders. Chrome also leaves a file of its own in the temporary folder, which nothing removes.
 
@@ -114,6 +155,9 @@ A test that checked nothing on the page is never a clean pass.
 
 A test with no checks, or whose checks never looked at the page, such as `expect(1).toBe(1)`, passes with a warning.
 A forgotten `await`, a second command sent while one runs, and a promise handed to `expect` fail.
+
+A check that passed because nothing matched, as `toBeHidden()` on an element that is not there or `toHaveCount(0)`,
+did look at the page, so it carries no R2 warning. Rehearsal does not take such a check alone as proof of a flow.
 
 ```
 Refused: R2 must-check
@@ -162,7 +206,8 @@ To do: let a failure stand, and fix what failed.
 Only Retest's own process decides that a test passed, on a look it took itself.
 
 A check that takes the test's own function as its judge is refused, as `toHaveURL(predicate)` or a predicate for
-`page.waitForEvent()` or `page.waitForURL()`.
+`page.waitForEvent()` or `page.waitForURL()`. A pass the test's process sends for a check of the page that Retest did
+not judge, or on a look where the check fails, is refused too, and the test ends with `test_error`.
 
 ```
 Refused: R6 runner-judges
@@ -177,8 +222,17 @@ To do: pass the value to check, not a function that decides.
 Clicks and keys come from the browser's own input, on an element a person could reach. On a touch screen a click is a
 tap.
 
-An element that is hidden, disabled, read-only, moving, covered or out of reach is refused, and so is `force`.
-`focus()` is held to the same: the focus goes only to an element a person could reach.
+R7 names what Retest itself refuses or stops:
+
+- `force`.
+- A key to an element that is hidden or disabled. Playwright's own press would send it.
+- `focus()` to an element that is hidden, disabled or covered, or that cannot take the focus.
+- Input to a field that does not keep the keyboard focus.
+- Input at an element another element covers. Retest's guard stops a press that lands on the cover.
+- A value set by script outside the two exceptions below.
+
+A click, a fill or another action whose element stays hidden, disabled, read-only or moving fails as `not_actionable`
+with its reason and no rule. Playwright's own wait holds it back the same way, as a person's browser would.
 
 ```
 Refused: R7 real-input
@@ -188,8 +242,9 @@ Wait for the element with expect(), or close what covers it first.
 
 R7 has two named exceptions, where a value is set by script and the step says so (`input: 'script'`):
 
-- A date, time, range or colour field, as Playwright sets it, since no keyboard route works the same in every browser
-  and language.
+- A date, time, date and time, month, week, range or colour field, as Playwright sets it, since no keyboard route works
+  the same in every browser and language. The driver names the field's type, and Retest refuses a script on any other
+  field under R7.
 - Clearing a file input.
 
 To do: wait for the element a person would use, or close what covers it.
@@ -230,7 +285,7 @@ To do: name the whole text, or pass a `RegExp` to match a part.
 A test that asks for Playwright's own page with `{ raw: true }` gives up part of the rules. Its result carries
 `rawAccess`, with what it loses: `{ "loses": ["R7", "R8", "calls", "secrets"] }`.
 
-- R7: the guard on input lets the test's own typing through Playwright.
+- R7: from the moment the test calls `page.raw()`, the guard on input lets the test's own typing through Playwright.
 - R8: the dialogs, windows and file pickers the test takes itself are not held to R8.
 - `calls`: Retest records what the page did, not each call the test made through Playwright.
 - `secrets`: no secret is typed. `secret()`, an inbox message's code and its link fail with R1.

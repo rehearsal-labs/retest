@@ -6,6 +6,7 @@ import type { Call } from './call.ts'
 import type { Locator } from './library.ts'
 import type { PageSession } from './session.ts'
 import { describeLocator, stringLiteral } from '../../protocol/locator.ts'
+import { scriptedFields } from '../../protocol/real-input.ts'
 import { shorten } from '../../protocol/text.ts'
 import { awaitReady, deliverUnguarded, thrownFailure } from './actions.ts'
 
@@ -16,8 +17,8 @@ import { awaitReady, deliverUnguarded, thrownFailure } from './actions.ts'
 // Retest reads the field back: a field that holds another value than the one given fails, naming both. The step says
 // the field was set by script (`input: 'script'`), and every report shows it.
 
-/** The input types whose value Playwright sets by script. */
-export const scriptedTypes = ['date', 'time', 'datetime-local', 'month', 'week', 'range', 'color'] as const
+/** The input types whose value Playwright sets by script: those R7's named exception allows (real-input.ts). */
+export const scriptedTypes: typeof scriptedFields = scriptedFields
 
 export type ScriptedType = (typeof scriptedTypes)[number]
 
@@ -46,7 +47,8 @@ export async function setByScript(session: PageSession, command: ResolvedFill, {
   if (!sent.ok) return { ok: false, failure: await thrownFailure(session, call, sent.error, action, located) }
   const held = await heldValue(located, call)
   const wanted = command.value.trim()
-  if (held !== undefined && sameValue(type, held, wanted)) return { ok: true, kind: 'fill', input: 'script', ...(page === undefined ? {} : { page }) }
+  // The answer names the field's type, which the runner judges against R7's exception (review finding 10).
+  if (held !== undefined && sameValue(type, held, wanted)) return { ok: true, kind: 'fill', input: 'script', field: type, ...(page === undefined ? {} : { page }) }
   return { ok: false, failure: kept(named, { type, wanted, held }) }
 }
 

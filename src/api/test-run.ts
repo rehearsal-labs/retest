@@ -1108,6 +1108,9 @@ function calledMethod(command: ActionCommand): string {
       return command.locator === undefined ? 'keyboard.press' : 'press'
     case 'fill':
       return command.sequentially === true ? 'pressSequentially' : 'fill'
+    case 'check':
+    case 'uncheck':
+      return command.method ?? command.kind
     case 'nativeKeyboard':
       return `keyboard.${command.operation}`
     case 'nativeAlert':

@@ -220,27 +220,3 @@ describe('the actions of C-070 and C-070b', () => {
     assert.deepEqual(commandsOf(messages), [])
   })
 })
-
-describe('what Retest leaves out of Playwright page and locator (V13)', () => {
-  check('each member is refused by name, saying what to do instead and that raw Playwright access has it', async () => {
-    const members: [string, (page: AppPage) => unknown][] = [
-      ['page.content()', (page) => page.content()],
-      ['page.emulateMedia()', (page) => page.emulateMedia()],
-      ['page.frames()', (page) => page.frames()],
-      ['page.mainFrame()', (page) => page.mainFrame()],
-      ['page.workers()', (page) => page.workers()],
-      ['page.viewportSize()', (page) => page.viewportSize()],
-      ['locator.ariaSnapshot()', (page) => page.getByTestId('x').ariaSnapshot()],
-      ['locator.highlight()', (page) => page.getByTestId('x').highlight()],
-      ['locator.selectText()', (page) => page.getByTestId('x').selectText()],
-    ]
-    for (const [member, use] of members) {
-      const { runPage, messages } = inProcessRun('a.retest.ts', pageWithText('Saved'))
-      const verdict = await runPage(({ page }) => use(page))
-      assert.equal(verdict.failure?.class, 'unsupported', member)
-      assert.ok(verdict.failure?.message.startsWith(`${member} is not in Retest. `), `${member}: ${verdict.failure?.message}`)
-      assert.ok(verdict.failure?.message.endsWith(` Raw Playwright access has ${member}: give the test { raw: true } and call page.raw().`), `${member}: ${verdict.failure?.message}`)
-      assert.deepEqual(messages.filter((message) => message.type === 'command' || message.type === 'read'), [], member)
-    }
-  })
-})

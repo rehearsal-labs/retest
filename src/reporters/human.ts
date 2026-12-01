@@ -6,7 +6,7 @@ import type { Reporter } from './reporter.ts'
 import { diagnosticsLocation, diagnosticsTotals } from '../diagnostics/report.ts'
 import { countEvaluations } from '../evaluation/report.ts'
 import { formatLine } from '../protocol/location.ts'
-import { describeRawAccess, rawAccessTitle } from '../protocol/raw-access.ts'
+import { countRawPassed, describeRawAccess, passedWithRawAccess, rawAccessTitle, rawPassedSentence, rawPassMark, rawPassWords, type RawAccessRecord } from '../protocol/raw-access.ts'
 import { variantKey } from '../protocol/variant.ts'
 import { countRuleWarned, countWarned, isWarned, proofNote, testWarning, type TestWarning } from '../protocol/warnings.ts'
 import { describeActionCall, unguardedNote, type ActionEvent } from './actions.ts'
@@ -200,6 +200,7 @@ export function createHumanReporter(options: HumanReporterOptions): HumanReporte
       if (result.narrowed !== undefined) write(`\n  ${style.yellow('!')} ${describeNarrowed(result.narrowed)}\n`)
       write(notEnforcedBlock(result, style))
       write(warningBlock(result, targets, style))
+      write(rawPassBlock(result, targets, style))
       write(summaryLines(result, { checks, targets, runFolder, style }))
     },
   }
@@ -239,8 +240,10 @@ function testLines(event: EventOfType<'test.finished'>, test: TestRecord | undef
   // A test that passed with a warning of either kind never reads as a clean pass: its mark is a warning's, and the
   // warnings follow, in one place.
   const warned = event.status === 'passed' && (ruleWarning !== undefined || advisory.length > 0)
-  const mark = warned ? style.yellow('!') : marks[event.status]
-  const warnedWord = warned ? `  ${style.yellow('passed with a warning')}` : ''
+  // Lane D9 (D151): a test that passed with raw access and no warning has a mark of its own, never a clean pass's tick.
+  const rawPassed = event.status === 'passed' && event.rawAccess !== undefined && !warned
+  const mark = warned ? style.yellow('!') : rawPassed ? style.yellow(rawPassMark) : marks[event.status]
+  const warnedWord = warned ? `  ${style.yellow('passed with a warning')}` : rawPassed ? `  ${style.yellow(rawPassWords)}` : ''
   const after = event.status === 'not_run' ? 'not run' : event.status === 'skipped' ? 'skipped' : formatDuration(event.durationMs)
   const borrowed = test?.setupFor === undefined || event.status === 'not_run' ? [] : [describeBorrowedSetup(test.name, test.file, test.setupFor)]
   const states = (test?.events ?? []).flatMap((noted) => {
@@ -252,8 +255,13 @@ function testLines(event: EventOfType<'test.finished'>, test: TestRecord | undef
   })
   const notes = [...borrowed, ...states].map((note) => `      ${style.dim(note)}\n`)
   // Lane D9: a test that used raw Playwright access says so under its line, whatever its status, with what it lost.
-  const raw = event.rawAccess === undefined ? '' : `      ${style.yellow('!')} ${style.yellow(rawAccessTitle)}  ${style.dim(describeRawAccess(event.rawAccess))}\n`
+  const raw = rawLine(event.rawAccess, style)
   return `    ${mark} ${name}${setup}${variant}  ${style.dim(after)}${warnedWord}\n${notes.join('')}${warningsUnder(ruleWarning, advisory, style)}${raw}${unguardedLines(test, event.attemptId, style)}${evidenceLines(event.evidenceStatus, style)}`
+}
+
+// What a test that used raw access lost, in one line under it, marked as its pass is: no rule's warning.
+function rawLine(record: RawAccessRecord | undefined, style: Style): string {
+  return record === undefined ? '' : `      ${style.yellow(rawPassMark)} ${style.yellow(rawAccessTitle)}  ${style.dim(describeRawAccess(record))}\n`
 }
 
 // Each action of the attempt that went unguarded, under its test whatever the test's status (D28): R7's guard on input
@@ -286,11 +294,25 @@ function warningBlock(result: RunResult, targets: RunTargets, style: Style): str
     const label = variantLabel(test.variant, targets)
     const variant = label === undefined ? '' : `  ${style.cyan(label)}`
     const advisory = (test.evaluations ?? []).flatMap((record) => (record.warning === undefined ? [] : [record.warning]))
-    return `    ${style.yellow('!')} ${testTitle(test.file, test.name, test.describePath)}${variant}  ${style.dim(formatLine(test.location))}\n${warningsUnder(test.warning, advisory, style)}`
+    return `    ${style.yellow('!')} ${testTitle(test.file, test.name, test.describePath)}${variant}  ${style.dim(formatLine(test.location))}\n${warningsUnder(test.warning, advisory, style)}${rawLine(test.rawAccess, style)}`
   })
   const count = tests.length === 1 ? '1 test passed with a warning.' : `${tests.length} tests passed with a warning.`
   const note = proofNote({ ruleWarned: countRuleWarned(tests), warned: tests.length })
   return `\n  ${style.bold(style.yellow('Warnings'))}  ${style.yellow(note === undefined ? count : `${count} ${note}`)}\n${listed.join('')}`
+}
+
+// Lane D9 (D151): every test that passed with raw access and no warning, again at the end beside the warned ones, under a
+// heading of its own, each with what it lost. It is no rule's warning, and says nothing of proof.
+function rawPassBlock(result: RunResult, targets: RunTargets, style: Style): string {
+  const tests = result.files.flatMap((file) => file.tests).filter(passedWithRawAccess)
+  if (tests.length === 0) return ''
+  const listed = tests.map((test) => {
+    const label = variantLabel(test.variant, targets)
+    const variant = label === undefined ? '' : `  ${style.cyan(label)}`
+    const lost = test.rawAccess === undefined ? '' : `      ${style.dim(describeRawAccess(test.rawAccess))}\n`
+    return `    ${style.yellow(rawPassMark)} ${testTitle(test.file, test.name, test.describePath)}${variant}  ${style.dim(formatLine(test.location))}\n${lost}`
+  })
+  return `\n  ${style.bold(style.yellow('Raw access'))}  ${style.yellow(rawPassedSentence(tests.length))}\n${listed.join('')}`
 }
 
 // Evidence that is not complete is said under its test, apart from the test's mark, with each thing it lacks; complete
@@ -338,8 +360,8 @@ type SummaryContext = { checks: CheckCounts; targets: RunTargets; runFolder: str
 function summaryLines(result: RunResult, context: SummaryContext): string {
   const { style } = context
   const summaries = targetSummaries(result, context.targets)
-  const warned = countWarned(result.files.flatMap((file) => file.tests))
-  const rows: [string, string][] = [['Tests', `${countParts(result.counts, warned).join(' · ') || 'none'}${acrossTargets(summaries.length)}`]]
+  const tests = result.files.flatMap((file) => file.tests)
+  const rows: [string, string][] = [['Tests', `${countParts(result.counts, { warned: countWarned(tests), raw: countRawPassed(tests) }).join(' · ') || 'none'}${acrossTargets(summaries.length)}`]]
   const checks = countChecks(context.checks)
   if (checks.length > 0) rows.push(['Checks', checks.join(' · ')])
   if (result.neverMatchedChecks !== undefined) rows.push(['No match', describeNeverMatched(result.neverMatchedChecks)])
@@ -376,7 +398,7 @@ function targetLines(summaries: readonly TargetSummary[], style: Style): string[
   const rows = summaries.map((summary) => ({
     label: summary.label,
     browser: summary.browser,
-    outcome: `${targetMark(summary, style)} ${countParts(summary.counts, summary.warned).join(' · ')}`,
+    outcome: `${targetMark(summary, style)} ${countParts(summary.counts, { warned: summary.warned, raw: summary.raw }).join(' · ')}`,
     time: formatDuration(summary.durationMs),
   }))
   const width = (pick: (row: (typeof rows)[number]) => string): number => Math.max(...rows.map((row) => visibleLength(pick(row))))
@@ -399,6 +421,7 @@ function targetMark(summary: TargetSummary, style: Style): string {
   if (counts.error > 0 || counts.notRun > 0) return style.yellow('!')
   if (counts.inconclusive > 0) return style.yellow('?')
   if (summary.warned > 0) return style.yellow('!')
+  if (summary.raw > 0) return style.yellow(rawPassMark)
   return style.green(style.marks.passed)
 }
 

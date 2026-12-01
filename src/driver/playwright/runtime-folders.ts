@@ -1,7 +1,7 @@
 import type { Dirent } from 'node:fs'
-import { rmSync } from 'node:fs'
+import { readFileSync, readlinkSync, rmSync } from 'node:fs'
 import { lstat, mkdtemp, readdir, readFile, realpath, rm, rmdir, writeFile } from 'node:fs/promises'
-import os, { tmpdir } from 'node:os'
+import os, { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { errorMessage } from '../../protocol/failures.ts'
@@ -16,7 +16,8 @@ import { errorCode } from '../../shared/error-code.ts'
 // started meanwhile, whose environment is unchanged, still get the system's folder. Retest's close removes the folder; a
 // run killed outright leaves it, and the next launch on the machine removes every such folder whose process is gone.
 // Nothing else is ever removed: a folder whose process lives, one another user owns, or one without the file. A browser
-// shared for raw access puts its socket in a folder of the same kind under /tmp (raw.ts), which each launch sweeps too.
+// shared for raw access is bound outside every launch's window (`outsideLaunches`), since Playwright reads `os.tmpdir()`
+// for its socket's folder too (raw.ts).
 
 const rootPrefix = 'retest-browser-'
 const ownerFile = '.retest-browser-owner.json'
@@ -37,7 +38,7 @@ export type LaunchFolder = { readonly path: string }
 export async function makeLaunchFolder(): Promise<LaunchFolder> {
   const parent = await realpath(tmpdir())
   const path = await mkdtemp(join(parent, `${rootPrefix}${process.pid}-`))
-  await writeFile(join(path, ownerFile), JSON.stringify(owner()), { flag: 'wx', mode: 0o600 })
+  await writeFile(join(path, ownerFile), JSON.stringify(folderOwner()), { flag: 'wx', mode: 0o600 })
   return { path }
 }
 
@@ -50,8 +51,61 @@ export async function holdsProfile(folder: LaunchFolder): Promise<boolean> {
   }
 }
 
-function owner(): { readonly version: 1; readonly pid: number } {
-  return { version: 1, pid: process.pid }
+/**
+ * Who owns a folder Retest makes for a run: this process, on this host, and on Linux in this process-id namespace since
+ * this boot. A process id says nothing of a process in another container that shares the temporary folder, or of one
+ * before the machine started again (review finding 9), so the sweep asks for all of them (`ownedHere`).
+ */
+export type FolderOwner = { readonly version: 1; readonly pid: number; readonly host: string; readonly pidNamespace?: string; readonly boot?: string }
+
+/** The owner's record of a folder this process makes now. */
+export function folderOwner(): FolderOwner {
+  const { pidNamespace, boot } = machineFacts()
+  return { version: 1, pid: process.pid, host: hostname(), ...(pidNamespace === undefined ? {} : { pidNamespace }), ...(boot === undefined ? {} : { boot }) }
+}
+
+/**
+ * Whether an owner's record names process `pid` on this same host, in this process-id namespace since this boot, the one
+ * case in which that process being gone can be told from here. A record that lacks any of them is a doubt, and a folder
+ * is never removed on a doubt.
+ *
+ * @example ownedHere({ version: 1, pid: 42, host: 'build' }, 42) // true only on the host named build, and not on Linux
+ */
+export function ownedHere(record: unknown, pid: number): boolean {
+  if (typeof record !== 'object' || record === null) return false
+  const here = machineFacts()
+  if (Reflect.get(record, 'pid') !== pid || Reflect.get(record, 'host') !== hostname()) return false
+  if (here.pidNamespace !== undefined && Reflect.get(record, 'pidNamespace') !== here.pidNamespace) return false
+  return here.boot === undefined || Reflect.get(record, 'boot') === here.boot
+}
+
+/** Whether process `pid` of this namespace is gone. Signal 0 only asks; any answer but "no such process" keeps it alive. */
+export function processGone(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return false
+  } catch (error) {
+    return errorCode(error) === 'ESRCH'
+  }
+}
+
+// The process-id namespace and the boot this process runs in, on Linux, where containers sharing a temporary folder
+// each have their own namespace; elsewhere, neither.
+let facts: { pidNamespace?: string; boot?: string } | undefined
+function machineFacts(): { pidNamespace?: string; boot?: string } {
+  if (facts !== undefined) return facts
+  if (process.platform !== 'linux') return (facts = {})
+  const read = (reading: () => string): string | undefined => {
+    try {
+      return reading().trim() || undefined
+    } catch {
+      return undefined
+    }
+  }
+  const pidNamespace = read(() => readlinkSync('/proc/self/ns/pid'))
+  const boot = read(() => readFileSync('/proc/sys/kernel/random/boot_id', 'utf8'))
+  facts = { ...(pidNamespace === undefined ? {} : { pidNamespace }), ...(boot === undefined ? {} : { boot }) }
+  return facts
 }
 
 // One launch at a time points the temporary folder, so two never take each other's folder or restore the wrong one.
@@ -63,6 +117,17 @@ let pointing: Promise<unknown> = Promise.resolve()
  */
 export function launchingInto<T>(folder: LaunchFolder, launch: () => Promise<T>): Promise<T> {
   const turn = pointing.then(() => pointedWhile(folder, launch))
+  pointing = turn.catch(() => undefined)
+  return turn
+}
+
+/**
+ * Runs `work` while no launch points `tmpdir()` of Node's `os` module at its folder: after the launches before it, and
+ * before those after it. Lane D9 binds a browser shared for raw access so, since Playwright reads that call for the
+ * folder of the browser's socket as it binds.
+ */
+export function outsideLaunches<T>(work: () => Promise<T>): Promise<T> {
+  const turn = pointing.then(() => work())
   pointing = turn.catch(() => undefined)
   return turn
 }
@@ -149,8 +214,8 @@ export function sweepLaunchFolders(): Promise<string[]> {
 
 /**
  * Removes from `parent` the folder of every launch whose process is gone. A folder is removed only when its name and its
- * owner's file name the same process, that process is gone, it is a folder and not a link, and on macOS and Linux this
- * user owns it. Says what it could not remove.
+ * owner's file name the same process, the file names this host, and on Linux this process-id namespace and boot, that
+ * process is gone, it is a folder and not a link, and on macOS and Linux this user owns it. Says what it could not remove.
  */
 export async function sweepFoldersIn(parent: string): Promise<string[]> {
   let entries: Dirent[]
@@ -162,7 +227,7 @@ export async function sweepFoldersIn(parent: string): Promise<string[]> {
   const problems: string[] = []
   for (const entry of entries) {
     const pid = Number(ownedRoot.exec(entry.name)?.[1])
-    if (!entry.isDirectory() || !Number.isSafeInteger(pid) || pid < 1 || pid === process.pid || processAlive(pid)) continue
+    if (!entry.isDirectory() || !Number.isSafeInteger(pid) || pid < 1 || pid === process.pid || !processGone(pid)) continue
     const path = join(parent, entry.name)
     if (!(await ownedBy(path, pid))) continue
     await rm(path, { recursive: true, force: true, maxRetries: 3 }).catch((error: unknown) => {
@@ -172,25 +237,14 @@ export async function sweepFoldersIn(parent: string): Promise<string[]> {
   return problems
 }
 
-// Whether a launch's folder is one Retest made for process `pid`: a folder, not a link, this user's, with the owner's
-// file naming the same process.
+// Whether a launch's folder is one Retest made for process `pid` here: a folder, not a link, this user's, with the
+// owner's file naming the same process on this host, namespace and boot.
 async function ownedBy(path: string, pid: number): Promise<boolean> {
   try {
     const stat = await lstat(path)
     if (!stat.isDirectory() || (process.getuid !== undefined && stat.uid !== process.getuid())) return false
-    const owner: unknown = JSON.parse(await readFile(join(path, ownerFile), 'utf8'))
-    return typeof owner === 'object' && owner !== null && 'pid' in owner && owner.pid === pid
+    return ownedHere(JSON.parse(await readFile(join(path, ownerFile), 'utf8')), pid)
   } catch {
     return false
-  }
-}
-
-// Signal 0 only asks whether a process exists. EPERM means it does, and belongs to someone else.
-function processAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (error) {
-    return errorCode(error) !== 'ESRCH'
   }
 }

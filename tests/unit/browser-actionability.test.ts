@@ -65,13 +65,13 @@ test('failures name the action and the locator as the test wrote them', async ()
   assert.deepEqual(missing, { class: 'not_found', message: "Could not click getByText('Welcome'): no element matched within 50 ms.", details: { waitedMs: 50 } })
 })
 
-test('a point with no element at all is named as such, for any action', async () => {
+test('a point with no element at all is named as such, for any action, and names no rule, as no cover stopped the tap (D151)', async () => {
   const readiness: Readiness = { status: 'blocked', check: 'hit-target', detail: null }
   const failure = await failureFor(readiness, password, { action: 'tap', multiline: false }, 50)
   assert.deepEqual(failure, {
     class: 'not_actionable',
-    message: "Refused: R7 real-input\nCould not tap getByLabel('Password') within 50 ms: no element is at its centre.\nCheck that the page lays the element out where a person could click it.",
-    details: { check: 'hit-target', covering: null, waitedMs: 50, rule: 'R7' },
+    message: "Could not tap getByLabel('Password') within 50 ms: no element is at its centre.",
+    details: { check: 'hit-target', covering: null, waitedMs: 50 },
   })
 })
 

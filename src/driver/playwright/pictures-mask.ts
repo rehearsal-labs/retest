@@ -15,7 +15,9 @@ import { locate } from './locators.ts'
 
 // Lane D7, C-061: `toHaveScreenshot`'s `mask`. Retest paints the masks itself, in its own process, on the picture's
 // pixels once Playwright has handed them over, at the boxes of the masked elements as Playwright's utility world reads
-// them. Playwright's own `mask` option draws an overlay element into the page's document, which the page's own styles
+// them. With animations stopped for the picture, they are stopped first, as Playwright's own `animations: 'disabled'`
+// stops them (finite ones finished, endless ones cancelled and played again after), so the boxes are read on the page
+// the picture shows (review finding 4). Playwright's own `mask` option draws an overlay element into the page's document, which the page's own styles
 // and scripts can reach and change; here nothing the page does after the read changes what is painted, and the page's
 // scripts cannot change the read itself, since they cannot reach that world (probe A1). Each masked locator may match
 // any number of elements, each painted over, as Playwright masks them; an element of no size paints nothing. A mask
@@ -29,6 +31,29 @@ const engineName = `retest-mask-${randomBytes(8).toString('hex')}`
 const engineSource = String.raw`(() => {
   const rect = Element.prototype.getBoundingClientRect
   const reads = new Map()
+  const stopped = new Map()
+  // As Playwright stops them for a picture: a finite animation is finished, an endless one cancelled, to play again after.
+  const freeze = (id) => {
+    const cancelled = []
+    for (const animation of document.getAnimations()) {
+      if (!animation.effect || animation.playbackRate === 0) continue
+      const end = animation.effect.getComputedTiming().endTime
+      try {
+        if (Number.isFinite(end)) animation.finish()
+        else {
+          animation.cancel()
+          cancelled.push(animation)
+        }
+      } catch {}
+    }
+    stopped.set(id, cancelled)
+  }
+  const thaw = (id) => {
+    for (const animation of stopped.get(id) ?? []) {
+      try { animation.play() } catch {}
+    }
+    stopped.delete(id)
+  }
   const decode = (body) => JSON.parse(atob(body.replace(/-/g, '+').replace(/_/g, '/')))
   const forgetOld = () => {
     while (reads.size > 16) reads.delete(reads.keys().next().value)
@@ -45,6 +70,14 @@ const engineSource = String.raw`(() => {
       read = { marked: new Set(), start: document.createElement('div'), answer: null }
       reads.set(request.id, read)
       forgetOld()
+    }
+    if (request.op === 'freeze') {
+      freeze(request.id)
+      return [read.start]
+    }
+    if (request.op === 'thaw') {
+      thaw(request.id)
+      return [read.start]
     }
     if (request.op === 'begin') return [read.start]
     if (request.op === 'mark') {
@@ -78,6 +111,38 @@ const boxesSchema = s.array(s.object({ left: s.number(), top: s.number(), right:
 /** The boxes a picture's masks cover, in CSS pixels from the viewport's top left corner, or why there are none. */
 export type MaskBoxes = { readonly ok: true; readonly boxes: readonly LayoutBox[] } | { readonly ok: false; readonly failure: Failure }
 
+/** A picture with the boxes of its masks, read on the page the picture shows, or why there is none. */
+export type MaskedPicture = { readonly ok: true; readonly png: Uint8Array; readonly boxes: readonly LayoutBox[] } | { readonly ok: false; readonly failure: Failure }
+
+/**
+ * Runs `work` with the page's animations stopped, when `still`: stopped first as Playwright's `animations: 'disabled'`
+ * stops them, finite ones finished and endless ones cancelled, then `work`, then the endless ones played again, whatever
+ * `work` did. What `work` measures and the picture it takes then show one page: an element's clip and its masks' boxes
+ * read before Playwright's own pass, which finds nothing left to stop (review finding 4).
+ */
+export async function stilled<T>(session: PageSession, still: boolean, call: Call, work: () => Promise<T>): Promise<T> {
+  if (!still) return work()
+  await call.within(registerMaskFinder())
+  const id = randomUUID()
+  await call.within(session.page.locator(maskSelector({ id, op: 'freeze' })).textContent({ timeout: call.deadline.commandTimeoutMs }))
+  try {
+    return await work()
+  } finally {
+    await session.page.locator(maskSelector({ id, op: 'thaw' })).textContent({ timeout: 1000 }).catch(() => undefined)
+  }
+}
+
+/** Reads the boxes of a picture's masks, then takes the picture with `take`; without masks, the picture alone. */
+export async function maskedPicture(session: PageSession, masks: readonly LocatorRecipe[] | undefined, call: Call, take: () => Promise<Uint8Array>): Promise<MaskedPicture> {
+  if (masks === undefined || masks.length === 0) return { ok: true, png: await take(), boxes: [] }
+  const boxes = await maskBoxes(session, masks, call)
+  return boxes.ok ? { ok: true, png: await take(), boxes: boxes.boxes } : boxes
+}
+
+function maskSelector(request: Record<string, unknown>): string {
+  return `${engineName}=${Buffer.from(JSON.stringify(request)).toString('base64url')}`
+}
+
 /**
  * Reads the box of every element each of `masks` finds, in one query of Playwright's utility world. Sends no input and
  * waits for no element: a locator that finds nothing masks nothing, as in Playwright. A mask inside a frame is refused.
@@ -97,7 +162,7 @@ export async function maskBoxes(session: PageSession, masks: readonly LocatorRec
   }
   await call.within(registerMaskFinder())
   const id = randomUUID()
-  const selector = (request: Record<string, unknown>): string => `${engineName}=${Buffer.from(JSON.stringify({ id, ...request })).toString('base64url')}`
+  const selector = (request: Record<string, unknown>): string => maskSelector({ id, ...request })
   let read = session.page.locator(selector({ op: 'begin' }))
   for (const locator of located) read = read.or(locator.locator(selector({ op: 'mark' })))
   const text = await call.within(read.locator(selector({ op: 'boxes' })).textContent({ timeout: call.deadline.commandTimeoutMs }))

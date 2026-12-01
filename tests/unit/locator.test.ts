@@ -6,7 +6,7 @@ import { ariaRoles } from '../../src/protocol/aria-role.ts'
 import { retestChromiumCapabilities } from '../../src/browser/capabilities.ts'
 import { commandCapabilities, locatorFormUndeclared } from '../../src/driver/capabilities.ts'
 import { playwrightCapabilities, playwrightElectronCapabilities } from '../../src/driver/playwright/capabilities.ts'
-import { describeEmptyStep, describeLocator, innerStepsOf, locatorProblem, locatorRecipeSchema, locatorTexts, newerFinder, playwrightParts, readSelector, xpathProblem } from '../../src/protocol/locator.ts'
+import { describeEmptyStep, describeLocator, innerStepsOf, locatorProblem, locatorRecipeSchema, locatorTexts, newerFinder, playwrightParts, readSelector, testIdAttributeProblem, withTestIdAttribute, xpathProblem } from '../../src/protocol/locator.ts'
 import { parse } from '../../src/protocol/schema.ts'
 
 type Step = Record<string, unknown>
@@ -151,6 +151,8 @@ describe('describeLocator', () => {
   test('writes each kind as the call that makes it', () => {
     const cases: [LocatorRecipe, string][] = [
       [{ by: 'testId', value: 'save-task' }, "getByTestId('save-task')"],
+      [{ by: 'testId', value: { pattern: '^task-', flags: '' } }, 'getByTestId(/^task-/)'],
+      [{ by: 'testId', value: 'save', attribute: 'data-test' }, "getByTestId('save')"],
       [{ by: 'role', role: 'button' }, "getByRole('button')"],
       [{ by: 'role', role: 'button', name: 'Save' }, "getByRole('button', { name: 'Save' })"],
       [{ by: 'role', role: 'button', name: 'Save', exact: false }, "getByRole('button', { name: 'Save', exact: false })"],
@@ -460,6 +462,82 @@ describe('a CSS step that Playwright would read as more than CSS', () => {
     }
   })
 
+  // Second review, finding 1: Playwright's tokenizer decodes escapes inside a name and drops comments before a token, so
+  // each of these reaches its text engine unless Retest reads the CSS as tokens too.
+  test("Playwright's own pseudo-classes are found as its tokenizer reads them: escaped, after a comment, in any case", () => {
+    const refused: [string, string][] = [
+      ['li:has\\-text("Saved")', 'has-text'],
+      ['li:\\74 ext("Saved")', 'text'],
+      ['li:has-tex\\74 ("Saved")', 'has-text'],
+      ['li:/**/has-text("Saved")', 'has-text'],
+      ['/*"*/li:has-text("Saved")/*"*/', 'has-text'],
+      ["/*'*/li:text('Saved')/*'*/", 'text'],
+      ['li:HAS\\-TEXT("Saved")', 'has-text'],
+      ['li:\\68 \\61 s-text("Saved")', 'has-text'],
+      ['li:has\\2d text("Saved")', 'has-text'],
+      ['li:text\\-is("Saved")', 'text-is'],
+      ['li:text-matches/**/("sav")', 'text-matches'],
+      ['button:vis\\69 ble', 'visible'],
+      ['button:\\VISIBLE', 'visible'],
+      ['input:ne\\61 r(#name)', 'near'],
+      ['div:\\6c ight(span)', 'light'],
+      ['li:not(:has\\-text("x"))', 'has-text'],
+      ['li:nth-child(2 of :has-text("x"))', 'has-text'],
+      ['[data-x=a:has-text(b)]', 'has-text'],
+    ]
+    for (const [selector, name] of refused) {
+      const read = readSelector(selector)
+      assert.ok('problem' in read, selector)
+      assert.match(read.problem, new RegExp(`\\. :${name} is Playwright's own, not CSS`), selector)
+      assert.equal(locatorProblem({ by: 'css', selector })?.class, 'usage', selector)
+    }
+  })
+
+  test('a CSS comment and an escape inside a pseudo-class name are refused by name, since a port could drift', () => {
+    const comment = /It holds a CSS comment, which Retest does not take in a selector: remove the comment\. Raw Playwright access has selectors with CSS comments: give the test \{ raw: true \} and call page\.raw\(\)\.$/
+    for (const selector of ['li/**/.done', 'li /* the list */', '/**/li', 'ul >/**/> li', '/**/_react=X', '/**/"Saved"', '/**///li', 'li/*']) {
+      const read = readSelector(selector)
+      assert.ok('problem' in read, selector)
+      assert.match(read.problem, comment, selector)
+    }
+    assert.deepEqual(readSelector('a:hov\\65 r'), {
+      problem: 'locator() takes a CSS or XPath selector, received "a:hov\\\\65 r". The name of its pseudo-class :hover is written with an escape, which Retest does not take: write :hover as it is. Raw Playwright access has escapes in a pseudo-class name: give the test { raw: true } and call page.raw().',
+    })
+    assert.ok('problem' in readSelector('li:first\\-child'))
+  })
+
+  test('escapes outside a pseudo-class name and comment marks inside a string stay plain CSS, as utility classes need', () => {
+    const plain = [
+      '.md\\:flex',
+      '.w-1\\/2',
+      '#\\31 23',
+      '.\\32 xl\\:text-lg',
+      '.hover\\:bg-blue-500:hover',
+      '.\\[mask\\]',
+      '.sm\\:hidden > li:first-child',
+      '[title="/* not a comment */"]',
+      '[data-x="a:has-text(b)"]',
+      "[data-x='li:/**/text(b)']",
+      '.status\\:visible',
+      'li\\:has-text',
+    ]
+    for (const selector of plain) assert.deepEqual(readSelector(selector), { by: 'css', selector }, selector)
+  })
+
+  test('the engine prefix, >>, a quoted string and the XPath start keep Playwright\'s own reading when escaped or commented', () => {
+    // An escape keeps a part from naming an engine, as Playwright's name rule reads the raw part: it is CSS to both.
+    assert.deepEqual(readSelector('_rea\\ct=X'), { by: 'css', selector: '_rea\\ct=X' })
+    assert.ok('problem' in readSelector('_react=X'))
+    // An escaped > is no >> to Playwright's split, and no combinator pair to the tokenizer.
+    assert.deepEqual(readSelector('li \\>> b'), { by: 'css', selector: 'li \\>> b' })
+    assert.ok('problem' in readSelector('li >> b'))
+    // An escaped quote starts no quoted string: Playwright reads CSS, a type selector the page never matches.
+    assert.deepEqual(readSelector('\\"Saved\\"'), { by: 'css', selector: '\\"Saved\\"' })
+    // An escaped slash starts no XPath.
+    assert.deepEqual(readSelector('\\/\\/li'), { by: 'css', selector: '\\/\\/li' })
+    assert.deepEqual(readSelector('//li'), { by: 'xpath', selector: '//li' })
+  })
+
   test("Playwright's split is read as its parser reads it: quotes, backticks and escapes hide >>, and a text= body ignores quotes", () => {
     assert.deepEqual(playwrightParts('a >> b'), ['a', 'b'])
     assert.deepEqual(playwrightParts('[x="a >> b"] >> c'), ['[x="a >> b"]', 'c'])
@@ -486,6 +564,49 @@ describe('readSelector', () => {
     assert.deepEqual(readSelector('xpath=/html/body'), { by: 'xpath', selector: '/html/body' })
     assert.deepEqual(readSelector('ul > li'), { by: 'css', selector: 'ul > li' })
     assert.deepEqual(readSelector(''), { problem: 'locator() takes a CSS or XPath selector, received an empty one.' })
+  })
+})
+
+// C-004: a test id read from the attribute the config names, and a pattern.
+describe('a test id', () => {
+  test('takes its attribute only as a plain name, so nothing reaches the selector it goes into', () => {
+    for (const name of ['data-testid', 'data-test', 'data-cy', 'data-qa', 'data-test-id', 'testid', 'data_qa']) assert.equal(testIdAttributeProblem(name), undefined, name)
+    const refused = ['data-test"]', "data-test']", 'data-test]', 'data-test=x', 'data test', 'data>>x', 'data/**/x', 'data,test', '1data', '-data', '', 'data-tést', 'xpath=//a', 'data\\test']
+    for (const name of refused) {
+      assert.equal(testIdAttributeProblem(name), `testIdAttribute takes a plain attribute name of letters, digits, - and _, such as 'data-test', received ${JSON.stringify(name)}.`, name)
+      assert.deepEqual(locatorProblem({ by: 'testId', value: 'save', attribute: name }), { class: 'usage', message: testIdAttributeProblem(name) }, name)
+    }
+  })
+
+  test('takes a pattern its page can read, and refuses one it cannot', () => {
+    assert.equal(locatorProblem({ by: 'testId', value: { pattern: '^task-\\d+$', flags: 'i' } }), undefined)
+    assert.deepEqual(locatorProblem({ by: 'testId', value: { pattern: '(', flags: '' } }), { class: 'usage', message: 'getByTestId() received a RegExp the page cannot read: Invalid regular expression: /(/: Unterminated group.' })
+    assert.equal(parse(locatorRecipeSchema, { by: 'testId', value: { pattern: 'x', flags: '' }, attribute: 'data-test' }).ok, true)
+    assert.equal(parse(locatorRecipeSchema, { by: 'testId', value: 'x', attribute: 3 }).ok, false)
+  })
+
+  test('names the attribute in every test id step, frames, steps and held locators included, and keeps one a step names', () => {
+    const recipe: LocatorRecipe = {
+      by: 'filter',
+      has: [{ by: 'testId', value: 'remove' }],
+      within: [{ by: 'testId', value: 'tasks' }, { by: 'and', locator: [{ by: 'testId', value: { pattern: 'x', flags: '' } }] }],
+      frame: [{ by: 'testId', value: 'payment', attribute: 'data-qa' }],
+    }
+    assert.deepEqual(withTestIdAttribute(recipe, 'data-test'), {
+      by: 'filter',
+      has: [{ by: 'testId', value: 'remove', attribute: 'data-test' }],
+      within: [{ by: 'testId', value: 'tasks', attribute: 'data-test' }, { by: 'and', locator: [{ by: 'testId', value: { pattern: 'x', flags: '' }, attribute: 'data-test' }] }],
+      frame: [{ by: 'testId', value: 'payment', attribute: 'data-qa' }],
+    })
+    assert.equal(withTestIdAttribute(recipe, 'data-testid'), recipe)
+    assert.deepEqual(withTestIdAttribute({ by: 'role', role: 'button' }, 'data-test'), { by: 'role', role: 'button' })
+  })
+
+  test("is a newer form on Retest's own drivers with a pattern or another attribute, and an old one as plain text", () => {
+    assert.equal(newerFinder({ by: 'testId', value: 'save' }), undefined)
+    assert.equal(newerFinder({ by: 'testId', value: { pattern: 'save', flags: '' } }), 'a RegExp in getByTestId()')
+    assert.equal(newerFinder({ by: 'testId', value: 'save', attribute: 'data-test' }), 'testIdAttribute')
+    assert.equal(newerFinder({ by: 'role', role: 'button', within: [{ by: 'testId', value: 'list', attribute: 'data-cy' }] }), 'testIdAttribute')
   })
 })
 

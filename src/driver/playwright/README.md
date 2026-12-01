@@ -76,13 +76,18 @@ the same error, naming the capability. Its answers to an action are read as the 
 
 Before the driver is asked, the runner looks once and again through this driver's `observe` until each element the
 action names matches exactly one, holds a key to an element a person could reach, and words every refusal
-(`src/runner/before-action.ts`, lane C2). The page says so with `runnerLooks`. What follows is the driver's own part.
+(`src/runner/before-action.ts`, lane C2). The page says so with `runnerLooks`. The look at the action's own element is
+`lookToAct`, the same look keyed (`observeKeyed`), and the runner sends the action through `dispatchTo`, pinned to the
+element that look judged (`finders-identity.ts`, review finding 7). What follows is the driver's own part.
 
-1. The lane builds the locator through `locate` (`locators.ts`).
+1. The lane builds the locator through `locate` (`locators.ts`). Inside a pinned command it keeps only the pinned
+   element, so Playwright's own wait, its hit test and its input reach that element or none.
 2. `stillOneMatch` (`actions.ts`; `bothStill` for a drag) looks once, waiting for nothing, whether the locator still
-   matches exactly one element. If not, the page changed after the runner's look, and the driver answers `stale`
-   (`not_actionable`, `details.stale`, the count it saw, nothing sent). The runner then looks again within the action's
-   time and words what it finds. The driver never words `not_found` or `ambiguous` for the element; only a select's
+   matches exactly one element, and that it is the pinned one. If not, the page changed after the runner's look, and the
+   driver answers `stale` (`not_actionable`, `details.stale`, the count it saw, nothing sent), or `refused: 'moved'` for
+   another element in its place. The runner then looks again within the action's time and words what it finds. Such an
+   answer given after Retest focused the element for a key or a fill carries `focusSent` and is final, so the page never
+   hears a second focus for one action. A key is judged visible and enabled again in the task that focuses its element. The driver never words `not_found` or `ambiguous` for the element; only a select's
    option keeps them (`details.choice`). On a touch screen the runner sends a click as a `tap`, and a check or an uncheck
    with `tap: true`; the driver taps or clicks as told.
 3. `call.handOver` (`call.ts`) hands the action to Playwright with `call.limits`: the time left as `timeout` and the
@@ -190,8 +195,7 @@ folder, read through `os.tmpdir()` as it launches, and only its own close remove
 of its own, `retest-browser-<pid>-…` with a file that names this process, and points the `os` module's `tmpdir` there
 while Playwright makes them (`runtime-folders.ts`, decisions D118 and D136). Playwright refuses a profile folder among a
 launch's arguments, so this is the one route it leaves, and it rests on how Playwright 1.65.1 launches: a launch whose
-folder stays empty writes a line saying so in the browser's log. A browser shared for raw access puts its socket in a
-folder of the same kind under /tmp, `rr-<pid>-…`, where the socket's path stays short (`raw.ts`). The close removes them
+folder stays empty writes a line saying so in the browser's log. The close removes them
 once the browser has ended. A run killed outright leaves them, and the next launch on the machine, whatever it is for,
 removes every such folder whose process is gone; never one whose process lives, one another user owns, a link, or one
 without the file.
@@ -202,6 +206,10 @@ What a run killed outright can still leave in the temporary folder, which no lau
 - The profile and artifacts folders of a launch Playwright tried again on Linux after glibc's "Inconsistency detected
   by ld.so": the second try makes them after Retest has pointed `tmpdir` back, in the system's temporary folder. Covering
   it would hold every other launch of the process until each browser has started.
+- The socket of a browser shared for raw access (lane D9): an empty socket file, named after its browser, in
+  Playwright's folder for sockets, `pw-<hash of the user>/browser` in the temporary folder, or under XDG_RUNTIME_DIR
+  when that is set. Only this user can open that folder, nothing listens on the socket once its browser is gone, and
+  Playwright names each socket after its own browser, so a later share never meets it.
 
 ### Firefox's own records (R1)
 
@@ -453,8 +461,10 @@ where each is held.
 - The runner launches one browser for each app of a raw test, through the browser pool's `ensureOwn`, with
   `shareable: true` on the launch, and closes it with the test. Only such a browser has `shareRaw`; the shared browsers
   of every other test have none, so a raw test's process never joins one.
-- `shareRaw` binds the browser (`browser.bind()` on Retest's own connection to its browser server). On Linux and macOS,
-  XDG_RUNTIME_DIR names a folder of Retest's own under /tmp, 700 and short, for the bind alone, one bind at a time.
+- `shareRaw` binds the browser (`browser.bind()` on Retest's own connection to its browser server). Playwright picks the
+  socket's folder from this process's environment and `os.tmpdir()`; Retest changes neither. On Linux and macOS it makes
+  that folder first, 700, checks that no other user can change a folder above it, and binds outside every launch's
+  window of `os.tmpdir()` (`outsideLaunches`). An unsafe folder is refused by name, and nothing is bound.
   Retest then removes the file bind writes into Playwright's folder of bound browsers, which names the endpoint and holds
   the launch options, and connects a second client of its own to the endpoint before the test's process can. Retest's
   own connection to its server is isolated, and hears no context another client opens; the second one does, and answers
@@ -464,8 +474,11 @@ where each is held.
   answers goes through, one nobody answers is dismissed and fails the test as an unwaited dialog (R8). A window with no
   input of Retest's behind it is kept, and a file picker nothing of Retest's armed is left to the test. A dialog that
   opens during a command of Retest's still fails that command.
-- The guard on input is installed with strays passing in such a browser's context (`installGuard(context, true)`): a key
-  or text no arming of Retest's is behind goes on, since it is the test's own typing. Armed input is guarded as ever.
+- The guard on input is installed shareable in such a browser's context (`installGuard(context, true)`), and is as
+  strict as anywhere until the share. `shareRaw` then calls `letStraysPass` on each of Retest's contexts before the
+  endpoint leaves the process: a script added to the context and a command through the bridge to every open document
+  tell the guard that a key or text no arming of Retest's is behind goes on, since it is the test's own typing. A raw
+  test that never calls `page.raw()` keeps R7 whole. Armed input is guarded as ever.
 - The driver declares `raw` on Chromium, Firefox and WebKit on every system; its Electron declaration does not.
 
 ## Running it

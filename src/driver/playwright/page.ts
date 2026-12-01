@@ -1,5 +1,5 @@
 import type { DriverDeclaration } from '../capabilities.ts'
-import type { AddedCommand, BrowserCommand, DispatchedCommand, ElementIdentity, ResolvedFill, FilesCapability, InputGuardFacts, KeyedReading, PageNavigation, PageReading, RequestResult, SessionIdentity, SessionOwner, TextQuery, WebSession } from '../../browser/contract.ts'
+import type { AddedCommand, BrowserCommand, DispatchedCommand, ElementIdentity, ResolvedFill, FilesCapability, InputGuardFacts, KeyedLook, KeyedReading, PageNavigation, PageReading, RequestResult, SessionIdentity, SessionOwner, TextQuery, WebSession } from '../../browser/contract.ts'
 import type { DialogArming, DialogReply, UnwaitedDialog } from '../../browser/dialogs.ts'
 import type { PopupArming, PopupWaitOptions } from '../../browser/popups.ts'
 import type { RouteRefusal, RouteRemoval } from '../../browser/routes.ts'
@@ -26,7 +26,7 @@ import { describeLocator } from '../../protocol/locator.ts'
 import { describeOptionChoice, describeOptionChoices } from '../../protocol/option-choices.ts'
 import { secretPlaceholder } from '../../protocol/secret.ts'
 import { shorten } from '../../protocol/text.ts'
-import { check, click, fill, hover, tap } from './actions.ts'
+import { check, click, fill, heardFocus, hover, tap, touchScreen } from './actions.ts'
 import { dragTo } from './actions-drag.ts'
 import { focusCommand } from './actions-focus.ts'
 import { setInputFiles } from './actions-files.ts'
@@ -38,7 +38,7 @@ import { playwrightCapabilities } from './capabilities.ts'
 import { frameSource, observeLayout, screenshot, takePicture } from './capture.ts'
 import { connectionEnded, failureFromPlaywright } from './errors.ts'
 import { dispatchPinned } from './finders-identity.ts'
-import { observe, observePage, readElements } from './finders.ts'
+import { observe, observeKeyed, observePage, readElements } from './finders.ts'
 import { markSecretField } from './finders-reads.ts'
 import { inputGuardFactsOf, installGuard } from './guard.ts'
 import { addRoute, addRouteIn, collectDiagnostics, followProxy, madeUpReaderOf, networkContextOptions, networkRefusal, onRouteRefused, removeRoute, removeRoutesIn, throughProxy } from './network.ts'
@@ -84,6 +84,11 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
   // Lane C2: the runner looks before every action and holds it to one match (src/runner/before-action.ts).
   readonly runnerLooks = true as const
 
+  /** Lane C4, review finding 2: whether the page's context emulates a touch screen, a popup's as its opener's. */
+  emulatesTouch(timeoutMs: number): Promise<boolean> {
+    return touchScreen(this.#session, new Call({ timeoutMs }))
+  }
+
   /** Lane C2 and B2: what the guard on input did for the command whose answer `result` is, for the step's record. */
   inputGuardOf(result: CommandResult): InputGuardFacts | undefined {
     return inputGuardFactsOf(result)
@@ -103,6 +108,7 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
       context: opened.context,
       baseUrl: opened.baseUrl,
       proxy: opened.proxy,
+      channel: opened.channel,
       navigation,
       lost: () => loss.reason,
       onListenerError: opened.onListenerError,
@@ -125,7 +131,8 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
       // Lane D9: once the browser is shared with a raw test, its dialogs, windows and pickers are the test's to take too.
       raw: opened.raw,
     })
-    // Lane D9: in a browser launched for a raw test, the test's own typing through Playwright reaches its page.
+    // Lane D9: in a browser launched for a raw test, the guard lets the test's own typing through Playwright reach its page
+    // once the browser is shared with the test's process, and not before.
     this.#guarded = installGuard(opened.context, opened.raw !== undefined)
     this.#guarded.catch(() => undefined)
   }
@@ -177,18 +184,44 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
       return { result: { ok: false, failure: { class: 'usage', message: `Could not ${described}: ${errorMessage(error)}` } }, input: 'not_sent' }
     }
     try {
-      const result = await this.#events.around({ command, described, call }, () => this.#execute(() => this.#run(command, call), call, described))
-      return { result, input: call.input }
+      const result = await this.#events.around({ command, described, call }, () => this.#execute(command, call, described))
+      return { result: heardFocus(result, call), input: call.input }
     } finally {
       stopHearing?.()
     }
   }
 
   /**
-   * Lane D6: a command added in step 2, run as every command is, within `timeoutMs`: `focus`, `blur` and
-   * `scrollIntoView` (actions-focus.ts), and the wait for a load state (runtime-load-states.ts).
+   * The runner's look before an action (review finding 7): `observe` of the element the action is for, held as every
+   * look is, which also gives the key of each element it lists, so the action goes to the element the runner judged.
    */
-  async executeAdded(command: AddedCommand, timeoutMs: number, signal?: AbortSignal, commandToken?: number): Promise<CommandResult> {
+  async lookToAct(recipe: LocatorRecipe, timeoutMs: number, signal?: AbortSignal): Promise<KeyedLook> {
+    const command: BrowserCommand = { kind: 'observe', locator: recipe }
+    const described = describeCommand(command, this.#session.baseUrl)
+    let call: Call
+    try {
+      call = new Call({ timeoutMs, signal })
+    } catch (error) {
+      return { result: { ok: false, failure: { class: 'usage', message: `Could not ${described}: ${errorMessage(error)}` } }, keys: [] }
+    }
+    let keys: readonly string[] = []
+    const keyed = async (): Promise<CommandResult> => {
+      const looked = await observeKeyed(this.#session, recipe, call)
+      if (!looked.ok) return looked
+      keys = looked.keys
+      return looked.result
+    }
+    const result = await this.#events.around({ command, described, call }, () => this.#execute(command, call, described, keyed))
+    return { result, keys: result.ok ? keys : [] }
+  }
+
+  /**
+   * Lane D6: a command added in step 2, run as every command is, within `timeoutMs`: `focus`, `blur` and
+   * `scrollIntoView` (actions-focus.ts), and the wait for a load state (runtime-load-states.ts). With `key`, the
+   * element the runner judged before the action (review finding 7), the command acts on that node or on none, as
+   * `dispatchTo` holds an action to it.
+   */
+  async executeAdded(command: AddedCommand, timeoutMs: number, signal?: AbortSignal, commandToken?: number, key?: string): Promise<CommandResult> {
     const described = describeAdded(command)
     let call: Call
     try {
@@ -197,8 +230,11 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
       return { ok: false, failure: { class: 'usage', message: `Could not ${described}: ${errorMessage(error)}` } }
     }
     const session = this.#session
+    const stand = wrappedAs(command)
     const run = (): Promise<CommandResult> => (command.kind === 'observeLoadState' ? waitForLoadState(session, command, call) : focusCommand(session, command, call))
-    return this.#events.around({ command: wrappedAs(command), described, call }, () => this.#execute(run, call, described))
+    const work = (): Promise<CommandResult> => this.#events.around({ command: stand, described, call }, () => this.#execute(stand, call, described, run))
+    if (key === undefined) return work()
+    return (await dispatchPinned(stand, key, async () => ({ result: await work(), input: call.input }))).result
   }
 
   /** Element identity's keyed read (lane B1, finders.ts). */
@@ -347,7 +383,8 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
     }
   }
 
-  async #execute(run: () => Promise<CommandResult> | CommandResult, call: Call, described: string): Promise<CommandResult> {
+  // A command run as every command is, through `run`, which runs the command itself unless a caller gives its own way.
+  async #execute(command: BrowserCommand, call: Call, described: string, run: () => Promise<CommandResult> | CommandResult = () => this.#run(command, call)): Promise<CommandResult> {
     const timeoutMs = call.deadline.budgetMs
     try {
       await call.within(this.#guarded)

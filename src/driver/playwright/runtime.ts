@@ -34,10 +34,11 @@ import { contextRefusal } from './runtime-context.ts'
 import { firefoxPreferences, firstSaveWaitMs, firstSessionSave } from './runtime-firefox.ts'
 import { holdsProfile, launchingInto, makeLaunchFolder, removeAtExit, removeLaunchFolder, sweepLaunchFolders } from './runtime-folders.ts'
 import { giveFixedFont, needsFixedFont } from './runtime-fonts.ts'
-import { rawDialogGraceMs, RawShare, sweepSocketFolders } from './raw.ts'
+import { rawDialogGraceMs, RawShare } from './raw.ts'
 import { keepBrowserOutput } from './runtime-output.ts'
 import { watchGroup } from './runtime-watch.ts'
 import { readPageText, registerPageReading } from './runtime-page-text.ts'
+import { gotoSchemeRefusal } from '../../protocol/left-out.ts'
 
 // Lane B7, browsers and state: launch, contexts, emulation, saved sign-in state, navigation and its reports, and lost
 // browsers: the launch and the close, a page in a context of its own with a base address, the screen it emulates and the
@@ -87,6 +88,8 @@ export type OpenedPage = {
   readonly unaskedWindows?: UnaskedWindows | undefined
   /** Lane B4: the proxy the page's browser context goes through, when the page was opened with one. */
   readonly proxy?: ProxyOptions | undefined
+  /** Lane D7: the channel the browser was started from, such as `msedge`, when one was named. */
+  readonly channel?: string | undefined
   /** Lane D9: how the page's browser stands with raw access, when it was launched for one raw test alone. */
   readonly raw?: RawState | undefined
 }
@@ -116,8 +119,6 @@ export async function startBrowser(options: PlaywrightLaunch, timeoutMs: number,
   // Lane B10 (D118): the folders of browsers a run killed outright left go before this one starts, and Playwright makes
   // this browser's profile and artifacts folders in a folder of this launch's own, which the close removes.
   for (const problem of await sweepLaunchFolders()) note(problem)
-  // So do the folders a browser shared for raw access put its socket in (raw.ts), whatever the next launch is for.
-  for (const problem of sweepSocketFolders()) note(problem)
   const folder = await makeLaunchFolder().catch((error: unknown) => {
     const message = `${named} did not start on the Playwright driver: Retest could not make the folder for its profile: ${errorMessage(error)}`
     note(message)
@@ -192,7 +193,7 @@ export async function startBrowser(options: PlaywrightLaunch, timeoutMs: number,
     // A channel's program is the one Playwright found and started.
     const executablePath = options.executablePath ?? (options.channel === undefined ? type.executablePath() : child.spawnfile)
     note(`Retest started ${reading.product} ${reading.version} on the Playwright driver, Playwright ${playwrightVersion}, as process ${pid}.`)
-    return new PlaywrightBrowser({ engine: options.engine, server, browser, pid, executablePath, note, opener, folder, ...reading, ...(options.shareable === true ? { shareWith: type } : {}) })
+    return new PlaywrightBrowser({ engine: options.engine, server, browser, pid, executablePath, note, opener, folder, ...reading, ...(options.shareable === true ? { shareWith: type } : {}), channel: options.channel })
   } catch (error) {
     await server.kill().catch(() => undefined)
     await leaveFolder()
@@ -216,6 +217,8 @@ type BrowserParts = BrowserReading & {
   readonly folder: LaunchFolder
   /** Lane D9: the browser was launched for one raw test alone, and shares itself through this type's `connect`. */
   readonly shareWith?: BrowserType
+  /** Lane D7: the channel the browser was started from, when one was named. */
+  readonly channel?: string | undefined
 }
 
 /**
@@ -237,6 +240,7 @@ export class PlaywrightBrowser implements WebRuntime {
   readonly #note: (line: string) => void
   readonly #opener: PageOpener
   readonly #folder: LaunchFolder
+  readonly #channel: string | undefined
   readonly #losses: Listeners<string>
   #lostReason: string | undefined
   #closeRequested = false
@@ -259,6 +263,7 @@ export class PlaywrightBrowser implements WebRuntime {
     this.#note = parts.note
     this.#opener = parts.opener
     this.#folder = parts.folder
+    this.#channel = parts.channel
     this.#losses = new Listeners((error) => this.#note(`A listener of the browser's loss failed: ${errorMessage(error)}`))
     const state: RawState | undefined = parts.shareWith === undefined ? undefined : { shared: false, graceMs: rawDialogGraceMs, note: parts.note }
     this.#raw = state === undefined || parts.shareWith === undefined ? undefined : { state, share: new RawShare({ browser: parts.browser, type: parts.shareWith, engine: parts.engine, state }) }
@@ -322,7 +327,7 @@ export class PlaywrightBrowser implements WebRuntime {
     }
     const { context, page } = opened
     const onListenerError = (error: unknown): void => this.#note(`A listener of a page failed: ${errorMessage(error)}`)
-    return this.#opener.open({ engine: this.#engine, page, context, baseUrl: options.baseUrl, onBrowserLost: (listener) => this.onDisconnect(listener), onListenerError, downloads: options.downloads, note: (line) => this.#note(line), proxy: options.proxy, raw: this.#raw?.state })
+    return this.#opener.open({ engine: this.#engine, page, context, baseUrl: options.baseUrl, onBrowserLost: (listener) => this.onDisconnect(listener), onListenerError, downloads: options.downloads, note: (line) => this.#note(line), proxy: options.proxy, raw: this.#raw?.state, channel: this.#channel })
   }
 
   /**
@@ -942,7 +947,7 @@ type Resolved = { readonly ok: true; readonly url: URL } | { readonly ok: false;
 function resolveTarget(url: string, baseUrl: string | undefined): Resolved {
   const target = URL.parse(url) ?? (baseUrl === undefined ? null : URL.parse(url, baseUrl))
   if (target === null) return { ok: false, failure: { class: 'usage', message: unresolvable(url, baseUrl) } }
-  if (!isWebUrl(target)) return { ok: false, failure: { class: 'unsupported', message: `goto opens http and https addresses, not ${target.protocol} ones.` } }
+  if (!isWebUrl(target)) return { ok: false, failure: { class: 'unsupported', message: gotoSchemeRefusal(target.protocol) } }
   return { ok: true, url: target }
 }
 

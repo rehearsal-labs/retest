@@ -25,11 +25,12 @@ export type RoleOptionsFor<Role extends AriaRole> = Role extends 'row' ? Omit<Ro
  */
 export interface Finders {
   /**
-   * Finds the elements whose `data-testid` equals `testId` exactly.
+   * Finds the elements whose test id equals `testId` exactly, or holds a match of a `RegExp`. It is read from
+   * `data-testid`, or from the attribute the config's `testIdAttribute` names.
    *
    * @example await page.getByTestId('save-task').click()
    */
-  getByTestId(testId: string): Locator
+  getByTestId(testId: string | RegExp): Locator
   /**
    * Finds elements by ARIA role and accessible name. A row by name is refused, since Chrome gives a table row no
    * name from its cells where Playwright does.
@@ -78,8 +79,8 @@ export interface Finders {
 
 /**
  * What `locator(selector, options)` keeps of its matches: those holding an element `has` finds, those holding none
- * `hasNot` finds, and those whose whole text is `hasText` and is not `hasNotText`, case and all, as Retest's finders
- * read text. A `RegExp` is searched for in the text instead.
+ * `hasNot` finds, and those whose text holds `hasText` and does not hold `hasNotText`, in any case, as Playwright's do:
+ * a Playwright file keeps Playwright's rules for text. A `RegExp` is searched for in the text instead.
  */
 export type LocatorOptions = {
   readonly has?: Locator | undefined
@@ -124,6 +125,8 @@ export interface Locator extends Finders {
   check(options?: PositionOptions): Promise<void>
   /** Unticks a checkbox by clicking it once, unless it is unticked already. */
   uncheck(options?: PositionOptions): Promise<void>
+  /** Ticks the control when `checked` is true and unticks it when false, as `check()` and `uncheck()` do. */
+  setChecked(checked: boolean, options?: PositionOptions): Promise<void>
   /**
    * Chooses one option of a `<select>`, named by its label or by its value. A bare string, a list and `{ index }` are
    * refused by name, since Playwright reads a string as a value or a label and Retest has to know which.

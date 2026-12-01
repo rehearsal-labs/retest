@@ -47,7 +47,7 @@ describe("a page under Retest's Playwright compatibility", () => {
 
   check('says what to use instead where Retest has an answer', async () => {
     // page.url(), page.waitForURL() and page.waitForTimeout() are Retest's own since lane D6, as Playwright has them.
-    assert.equal(await failureOf((page) => Reflect.get(guard(page, 'page').getByTestId('saved-task'), 'type')), `${notYet('locator.type')} Use fill().`)
+    assert.equal(await failureOf((page) => Reflect.get(guard(page, 'page').getByTestId('saved-task'), 'type')), `${notYet('locator.type')} Use fill(), or pressSequentially() to type key by key.`)
   })
 
   check("phase D's finders take Playwright's options and its rules, a locator inside an option included", async () => {
@@ -61,6 +61,7 @@ describe("a page under Retest's Playwright compatibility", () => {
       await playwrightExpect(guarded.getByRole('button').and(guarded.getByTitle('Join', { exact: true })).first().nth(0)).toHaveCount(1)
       await playwrightExpect(guarded.locator('//li', { hasNotText: /done/ })).toHaveCount(1)
       await playwrightExpect(guarded.getByTestId('save').filter({ visible: true })).toHaveCount(1)
+      await playwrightExpect(guarded.getByTestId(/^task-/)).toHaveCount(1)
     })
     assert.equal(verdict.failure, undefined)
     assert.deepEqual(
@@ -72,6 +73,7 @@ describe("a page under Retest's Playwright compatibility", () => {
         { by: 'pick', pick: 0, within: [{ by: 'role', role: 'button' }, { by: 'and', locator: [{ by: 'title', text: 'Join', exact: true }], pick: 'first' }] },
         { by: 'filter', hasNotText: { pattern: 'done', flags: '' }, within: [{ by: 'xpath', selector: '//li' }] },
         { by: 'filter', visible: true, within: [{ by: 'testId', value: 'save' }] },
+        { by: 'testId', value: { pattern: '^task-', flags: '' } },
       ],
     )
   })

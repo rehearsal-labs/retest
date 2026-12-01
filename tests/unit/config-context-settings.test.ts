@@ -171,7 +171,7 @@ describe('browser context settings', () => {
         'apps.web.ignoreHTTPSErrors: is refused: Retest never ignores certificate errors (R1), since an app with a broken certificate would pass and a secret could reach a server nobody checked. Fix the certificate, or trust its authority on this machine',
         'apps.web.extraHTTPHeaders: is refused for now: Playwright sends extra headers to every site a page asks, and a secret may go only to the sites the config lets it go to (R1). Leave out extraHTTPHeaders',
         "apps.web.clientCertificates: is refused for now: Playwright answers with a client certificate through a proxy of its own that makes the browser accept every site's certificate, and Retest never ignores certificate errors (R1). Leave out clientCertificates",
-        'apps.web.bypassCSP: unknown key',
+        'apps.web.bypassCSP: bypassCSP is not in Retest.',
       ],
     )
   })

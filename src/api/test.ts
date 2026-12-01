@@ -6,6 +6,7 @@ import { failure } from '../protocol/failures.ts'
 import { requireScope } from './context.ts'
 import { declareDescribe, declareHook, declareRows, declareSetup, declareTest } from './declare.ts'
 import { evaluate } from './evaluate.ts'
+import { leftOutOptionIn, refuseLeftOut } from './left-out.ts'
 
 type Body<Context> = (context: Context) => void | Promise<void>
 type RowBody<Context, Row> = (context: Context, row: Row) => void | Promise<void>
@@ -202,13 +203,21 @@ function setup(state: unknown, ...rest: unknown[]): void {
   declareSetup(state, rest)
 }
 
-function step<T>(name: string, body: () => T | Promise<T>): Promise<T> {
+function step<T>(name: string, body: () => T | Promise<T>, ...rest: unknown[]): Promise<T> {
   const { run, stepId } = requireScope('test.step()')
   const location = run.location()
-  if (typeof name !== 'string' || typeof body !== 'function') {
+  // C-136: Playwright Test's step options stay out of 0.6.0, refused by name; any other third argument is nobody's.
+  const leftOut = leftOutOptionIn('test.step', rest[0])
+  if (leftOut !== undefined) throw leftOut
+  if (typeof name !== 'string' || typeof body !== 'function' || rest.length > 0) {
     throw run.fail(failure('usage', 'test.step() takes a name and a function: test.step(name, fn).', location))
   }
   return run.step(name, body, location, stepId)
 }
 
 export const test: Test = Object.assign(declare, { skip, only, describe, beforeEach, afterEach, for: forRows, setup, step, evaluate })
+
+// Playwright Test's members Retest leaves out fail by name where they are used, and stay out of the types (left-out.ts).
+refuseLeftOut(test, 'test')
+refuseLeftOut(describe, 'test.describe')
+refuseLeftOut(step, 'test.step')

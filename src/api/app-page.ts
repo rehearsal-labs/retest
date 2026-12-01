@@ -26,11 +26,12 @@ import { listWords } from '../shared/list-words.ts'
 import { readScrollArgument, readSelectArgument, readSelectOptionArgument } from './action-arguments.ts'
 import { readActionOptions } from './action-options.ts'
 import { readOpening, waitForDialog } from './dialog.ts'
-import { asBox, asCount, asText, asTextOrNone, asTexts, asYesNo, leftOut, navigationOptions, readElement, waitForElement, waitForLoadState, waitForTimeout, waitForURL } from './reads.ts'
+import { asBox, asCount, asText, asTextOrNone, asTexts, asYesNo, navigationOptions, readElement, waitForElement, waitForLoadState, waitForTimeout, waitForURL } from './reads.ts'
 import { readDragOptions } from './drag.ts'
 import { download, fileChooser, setInputFiles } from './files.ts'
 import { formatValue } from './format-value.ts'
 import { inboxCodeReference, inboxLinkReference } from './inbox.ts'
+import { leftOutForm, leftOutOptionIn, refuseLeftOut } from './left-out.ts'
 import { filterStep, pickedRecipe, roleRecipe, scopedRecipe, selectorRecipe, testIdRecipe, textRecipe, withStep } from './locator-recipes.ts'
 import { misuse } from './misuse.ts'
 import { route, unroute, unrouteAll } from './route.ts'
@@ -95,7 +96,7 @@ export class AppPage implements Page<true> {
     return this.#run.action(this.#app, { kind: 'goto', url, ...command }, location, call)
   }
 
-  getByTestId(id: string): AppLocator {
+  getByTestId(id: string | RegExp): AppLocator {
     return this.#locator(testIdRecipe(id))
   }
 
@@ -161,29 +162,11 @@ export class AppPage implements Page<true> {
     return waitForTimeout({ run: this.#run, app: this.#app }, timeout)
   }
 
-  content(): never {
-    throw leftOut(this.#run, 'page.content()', "It hands the test the page's whole HTML, where what was typed into a field can hide. Check what the page shows with expect() instead.")
-  }
 
-  emulateMedia(): never {
-    throw leftOut(this.#run, 'page.emulateMedia()', 'Set colorScheme, reducedMotion or forcedColors on the target instead.')
-  }
 
-  frames(): never {
-    throw leftOut(this.#run, 'page.frames()', 'Reach a frame through its element with page.frame(locator) instead.')
-  }
 
-  mainFrame(): never {
-    throw leftOut(this.#run, 'page.mainFrame()', "The page itself is the main frame's: find on it with its own finders instead.")
-  }
 
-  workers(): never {
-    throw leftOut(this.#run, 'page.workers()', "Retest hands a test none of the page's workers. Check what the page shows with expect() instead.")
-  }
 
-  viewportSize(): never {
-    throw leftOut(this.#run, 'page.viewportSize()', "Set the viewport on the target, and change it with page.setViewportSize(); check the page's layout with expect() instead.")
-  }
 
   setDefaultTimeout(timeout: number): void {
     this.#run.setDefaultTime(this.#app, 'all', this.#defaultTime('setDefaultTimeout', timeout))
@@ -253,6 +236,8 @@ export class AppPage implements Page<true> {
   }
 
   close(options?: unknown): Promise<void> {
+    const leftOut = leftOutOptionIn('page.close', options)
+    if (leftOut !== undefined) throw leftOut
     return this.#run.action(this.#app, { kind: 'close' }, this.#run.location(), options)
   }
 
@@ -397,7 +382,7 @@ export class AppFrame implements Frame<true> {
     this.#owner = owner
   }
 
-  getByTestId(id: string): AppLocator {
+  getByTestId(id: string | RegExp): AppLocator {
     return this.#locator(testIdRecipe(id))
   }
 
@@ -486,7 +471,7 @@ export class AppLocator implements Locator<true> {
     return this.#pointer('hover', pointOptions, options, (pointer) => ({ kind: 'hover', locator: recipe, ...pointer }))
   }
 
-  getByTestId(id: string): AppLocator {
+  getByTestId(id: string | RegExp): AppLocator {
     return this.#inside(testIdRecipe(id))
   }
 
@@ -593,6 +578,13 @@ export class AppLocator implements Locator<true> {
     return this.#pointer('check', positionOnly, options, (pointer) => ({ kind: 'check', locator: recipe, ...pointer }))
   }
 
+  // Ticks or unticks the control by `checked`, as check() or uncheck() does, with their options (C-018).
+  setChecked(checked: unknown, options?: unknown): Promise<void> {
+    const { run, recipe } = this.#target
+    if (typeof checked !== 'boolean') throw misuse(`setChecked() takes true or false, received ${formatValue(checked)}.`, run)
+    return this.#pointer('setChecked', positionOnly, options, (pointer) => (checked ? { kind: 'check', locator: recipe, ...pointer, method: 'setChecked' } : { kind: 'uncheck', locator: recipe, ...pointer, method: 'setChecked' }))
+  }
+
   uncheck(options?: unknown): Promise<void> {
     const { recipe } = this.#target
     return this.#pointer('uncheck', positionOnly, options, (pointer) => ({ kind: 'uncheck', locator: recipe, ...pointer }))
@@ -609,6 +601,8 @@ export class AppLocator implements Locator<true> {
     const into = locatorTarget(target)
     if (into === undefined) throw misuse(`dragTo() takes the locator of the element to drop on, such as page.getByTestId('done'), received ${formatValue(target)}.`, run)
     if (into.run !== run || into.app !== app) throw misuse(`dragTo() drops on an element of the same page. The target is a locator of ${into.app === app ? 'another test' : `the app ${into.app}`}.`, run)
+    const leftOut = leftOutOptionIn('locator.dragTo', options)
+    if (leftOut !== undefined) throw leftOut
     const read = readDragOptions(options)
     if (!read.ok && read.rule !== undefined) throw run.fail({ ...failure('usage', read.problem, location), details: { rule: read.rule } })
     if (!read.ok) throw misuse(read.problem, run)
@@ -692,17 +686,8 @@ export class AppLocator implements Locator<true> {
     return run.action(app, { kind: 'scrollIntoView', locator: recipe }, run.location(), options)
   }
 
-  ariaSnapshot(): never {
-    throw leftOut(this.#target.run, 'locator.ariaSnapshot()', 'Check what a person sees with expect(), such as toHaveText() or toBeVisible(), instead.')
-  }
 
-  highlight(): never {
-    throw leftOut(this.#target.run, 'locator.highlight()', 'Retest draws nothing on the page it tests.')
-  }
 
-  selectText(): never {
-    throw leftOut(this.#target.run, 'locator.selectText()', 'It selects the text by script. Press the keys that select all on the field instead.')
-  }
 
   tap(options?: unknown): Promise<void> {
     const { recipe } = this.#target
@@ -877,6 +862,9 @@ function heldLocator(owner: LocatorTarget, value: unknown, member: string): Held
 
 // A frame is opened by the locator of its element, made on the page or frame `frame()` is called on, of the same app.
 function openFrame(owner: FrameOwner, value: unknown): AppFrame {
+  // C-167: Playwright's page.frame(name) and page.frame({ name, url }) stay out of 0.6.0, refused by name.
+  const leftOut = typeof value === 'string' ? leftOutForm('page.frame(name)') : leftOutOptionIn('page.frame', value)
+  if (leftOut !== undefined) throw leftOut
   const target = locatorTarget(value)
   const { run, app } = owner
   if (target === undefined) throw misuse(`frame() takes the locator of an <iframe> or a <frame>, such as page.locator('iframe#payment'), received ${formatValue(value)}.`, run)
@@ -1011,3 +999,9 @@ function isPixels(value: unknown): value is number {
 function awaitedOnOwnDrivers(reading: Promise<string>): string {
   return reading as unknown as string
 }
+
+// Playwright's members Retest leaves out fail by name where they are used, and stay out of the types (left-out.ts).
+refuseLeftOut(AppPage.prototype, 'page')
+refuseLeftOut(AppLocator.prototype, 'locator')
+refuseLeftOut(AppFrame.prototype, 'frameLocator')
+refuseLeftOut(AppContext.prototype, 'context')

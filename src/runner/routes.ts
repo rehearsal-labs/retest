@@ -10,7 +10,12 @@ import { smallestBudget } from '../protocol/deadline.ts'
 import { formatSessionId } from '../protocol/evidence.ts'
 import { errorMessage, failure, withLocation } from '../protocol/failures.ts'
 import { describeRoutePattern, describeRouteRequest, ownDriverRoute, routeRequestProblem, summarizeRouteAnswer } from '../protocol/routes.ts'
+import { ruleRefusal } from '../protocol/rules.ts'
+import { madeUpAfterSecretCheck, secretPlaceholder } from '../protocol/secret.ts'
 import { shorten } from '../protocol/text.ts'
+
+// The engine a page runs on, as a failure names it; a driver of no browser engine is "The browser".
+const engineNames: Readonly<Record<string, string>> = { chromium: 'Chromium', firefox: 'Firefox', webkit: 'WebKit' }
 
 type RouteMessage = Extract<ChildMessage, { type: 'route' }>
 
@@ -33,9 +38,10 @@ export class TestRoutes {
     this.#host = host
   }
 
-  /** Hears each request of an app's page whose route's answer Chrome refused. Returns a function that stops listening. */
+  /** Hears each request of an app's page whose route's answer the browser refused. Returns a function that stops listening. */
   watch(app: string, page: OwnedPage): () => void {
-    return page.onRouteRefused?.((refusal) => this.#refused(app, refusal)) ?? (() => undefined)
+    const browser = engineNames[page.capabilities.drives] ?? 'The browser'
+    return page.onRouteRefused?.((refusal) => this.#refused(app, browser, refusal)) ?? (() => undefined)
   }
 
   receive(message: RouteMessage): void {
@@ -103,18 +109,18 @@ export class TestRoutes {
     })
   }
 
-  // A request the route matched, whose answer Chrome would not take: the page failed it instead, so the test's own answer
-  // never reached the page, and the test fails for it.
-  #refused(app: string, { pattern, url, reason, scope }: RouteRefusal): void {
+  // A request the route matched, whose answer the browser would not take: the page failed it instead, so the test's own
+  // answer never reached the page, and the test fails for it. The failure names the engine in use (lane D7, review
+  // finding 13).
+  #refused(app: string, browser: string, { pattern, url, reason, scope, secret }: RouteRefusal): void {
     const { testId, attemptId } = this.#host
     const parsed = URL.parse(url)
     const address = this.#host.redact(parsed === null ? url : originAndPath(parsed))
     const written = this.#written(pattern)
     const call = scope === 'context' ? 'context.route' : 'page.route'
-    const problem: Failure = {
-      ...failure('setup_failed', this.#host.redact(`Chrome refused the answer ${call}(${pattern}) gave a request for ${address}: ${reason}. Retest failed the request in its place, so the page saw a network error.`)),
-      details: { url: address },
-    }
+    const problem: Failure = secret === undefined
+      ? { ...failure('setup_failed', this.#host.redact(`${browser} refused the answer ${call}(${pattern}) gave a request for ${address}: ${reason}. Retest failed the request in its place, so the page saw a network error.`)), details: { url: address } }
+      : madeUpAfterSecret({ call: this.#host.redact(`${call}(${pattern})`), address, secret })
     const scoped = scope === 'context' ? { scope: 'context' as const } : {}
     this.#host.emit({ type: 'route', testId, attemptId, ...stepOf(this.#host.stepId()), session: app, sessionId: formatSessionId(attemptId, app), operation: 'answer', pattern: written, ...scoped, url: address, failure: problem })
     if (this.#host.answerable()) this.#host.observe(problem)
@@ -166,4 +172,18 @@ function redacted(problem: Failure, redact: (text: string) => string): Failure {
   return { ...problem, message: redact(problem.message) }
 }
 
-
+/**
+ * R1's refusal of a route's made-up answer after a secret was typed (lane D7, D150): the answer would have brought a
+ * document that can read the fields of the page the secret went into, so Retest did not serve it.
+ *
+ * @example madeUpAfterSecret({ call: "page.route('http://127.0.0.1:4173/reader')", address: 'http://127.0.0.1:4173/reader', secret: 'password' }).details?.['rule'] // 'R1'
+ */
+export function madeUpAfterSecret(refused: { readonly call: string; readonly address: string; readonly secret: string }): Failure {
+  const { call, address, secret } = refused
+  return ruleRefusal('R1', {
+    class: 'not_actionable',
+    happened: `${call} made up ${address}, after ${secretPlaceholder(secret)} was typed into a page whose fields a document there could read. Retest did not serve it, so the page saw a network error.`,
+    todo: `Make up ${address} in a test that types no secret on its site.`,
+    details: { check: madeUpAfterSecretCheck, url: address, secret },
+  })
+}

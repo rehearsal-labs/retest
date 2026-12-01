@@ -1,24 +1,37 @@
 import type { AppPage } from '../../src/api/app-page.ts'
 import type { LoadedApp, LoadedTarget } from '../../src/config/loaded.ts'
 import type { Failure } from '../../src/protocol/failures.ts'
+import type { RetestEvent } from '../../src/protocol/events.ts'
+import type { TestContext } from 'node:test'
 import type { ChildMessage, ParentMessage } from '../../src/protocol/messages.ts'
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { mkdirSync, readdirSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { createHash } from 'node:crypto'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import os from 'node:os'
+import { dirname, join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { describe, test as check } from 'node:test'
 import { ReceivedMessage } from '../../src/api/inbox.ts'
 import { secret } from '../../src/api/secret.ts'
-import { descriptorFolder, forgetDescriptor, sweepSocketFolders } from '../../src/driver/playwright/raw.ts'
+import { bindPrivately, descriptorFolder, forgetDescriptor, prepareSocketFolder, socketFolders } from '../../src/driver/playwright/raw.ts'
+import { launchingInto } from '../../src/driver/playwright/runtime-folders.ts'
 import { playwrightCapabilities } from '../../src/driver/playwright/capabilities.ts'
 import { childMessageSchema, parentMessageSchema } from '../../src/protocol/messages.ts'
-import { describeRawAccess, rawAccessHas, rawAccessHowTo, rawAccessRecordSchema, rawAccessStamp, rawAccessUsed } from '../../src/protocol/raw-access.ts'
+import { countRawPassed, describeRawAccess, passedWithRawAccess, rawAccessHas, rawAccessHowTo, rawAccessRecordSchema, rawAccessStamp, rawAccessUsed } from '../../src/protocol/raw-access.ts'
+import { mustCheckWarning } from '../../src/protocol/warnings.ts'
+import { createAgentReporter } from '../../src/reporters/agent.ts'
+import { countParts } from '../../src/reporters/format.ts'
+import { buildReport } from '../../src/reporters/html/build-report.ts'
+import { createHumanReporter } from '../../src/reporters/human.ts'
+import { createStyle } from '../../src/reporters/style.ts'
+import { renderTimeline } from '../../src/cli/inspect/test-timeline.ts'
 import { parse } from '../../src/protocol/schema.ts'
 import { AttemptRaw, isShareable, rawRefusal } from '../../src/runner/raw-access.ts'
 import { collectedTest, collectionFailure, collectSource } from '../support/api/collect-source.ts'
 import { inProcessRun, pageWithText } from '../support/api/in-process-run.ts'
 import { FakeBrowser } from '../support/fake-browser.ts'
 import { scriptedTest } from '../support/scripted-process.ts'
+import { capture, passingRun, projectFolder, resultOf } from './reporters-fixtures.ts'
 import { tempFolder } from '../support/temp-folder.ts'
 
 // Lane D9, raw Playwright access, as far as it can be seen without a browser: how a test asks for it, what its process
@@ -256,6 +269,63 @@ describe('the stamp a result carries', () => {
   })
 })
 
+describe('a test that passed with raw access, in every report (review of phases C and D, finding 3)', () => {
+  const root = projectFolder()
+  const events = passingRun(root).map((event): RetestEvent => (event.type === 'test.finished' && event.status === 'passed' && event.attemptId === 'attempt-1' ? { ...event, rawAccess: rawAccessStamp() } : event))
+  const result = resultOf(events)
+  const raw = result.files.flatMap((each) => each.tests).find((test) => test.rawAccess !== undefined)
+  const lost = describeRawAccess(rawAccessStamp())
+  const escaped = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+  check('is counted apart from the clean passes and the warned ones, and the run exits 0', () => {
+    assert.ok(raw !== undefined)
+    assert.equal(passedWithRawAccess(raw), true)
+    assert.equal(passedWithRawAccess({ ...raw, warning: mustCheckWarning('page_not_checked') }), false, 'a raw test with a warning is counted with the warned ones')
+    assert.equal(passedWithRawAccess({ ...raw, status: 'failed' }), false)
+    assert.deepEqual(countParts(result.counts, { warned: 0, raw: countRawPassed(result.files.flatMap((each) => each.tests)) }), ['1 passed', '1 passed with raw access'])
+    assert.deepEqual([result.exitCode, result.status], [0, 'passed'])
+  })
+
+  check('the human report marks it ~ and never ticks it, and lists it at the end under its own heading', () => {
+    const stdout = capture()
+    const reporter = createHumanReporter({ stdout, stderr: capture(), color: false, runFolder: 'run' })
+    for (const event of events) reporter.onEvent(event)
+    reporter.onRunEnd(result)
+    const text = stdout.text
+    assert.match(text, new RegExp(`\\n {4}~ saves a task {2}[^\\n]+ {2}passed with raw access\\n {6}~ raw Playwright access used {2}${escaped(lost)}\\n`))
+    assert.doesNotMatch(text, /✓ saves a task/)
+    assert.match(text, new RegExp(`\\n {2}Raw access {2}1 test passed with raw access\\.\\n {4}~ examples/task\\.retest\\.ts › saves a task {2}examples/task\\.retest\\.ts:\\d+\\n {6}${escaped(lost)}\\n`))
+    assert.match(text, /\n {2}Tests +1 passed · 1 passed with raw access\n/)
+    assert.match(text, /\n {2}Exit +0\n/)
+  })
+
+  check('the agent report counts it apart and says it passed with raw access, with what it lost', () => {
+    const stdout = capture()
+    const reporter = createAgentReporter({ stdout, runFolder: 'run' })
+    for (const event of events) reporter.onEvent(event)
+    reporter.onRunEnd(result)
+    assert.match(stdout.text, /^retest: 1 passed, 1 passed with raw access \(2\) in [^\n]+, exit 0\nraw: 1 test passed with raw access\.\n/)
+    assert.match(stdout.text, new RegExp(`\\nraw examples/task\\.retest\\.ts:\\d+ saves a task\\n {2}passed with raw access: ${escaped(lost)}\\n`))
+  })
+
+  check('the HTML report shows it open under its own heading, with its own mark and never the tick', async () => {
+    const page = await buildReport({ directory: tempFolder('raw-report-'), shown: 'run', source: 'result.json', result, events, warnings: [] })
+    assert.match(page, /<h2 id="raw-access">Passed with raw access<\/h2><p>1 test passed with raw access\.<\/p><article class="test raw-passed"/)
+    assert.equal(page.match(/<span class="status status-raw">~ Passed with raw access<\/span>/g)?.length, 2, "in the test's heading and in the table")
+    assert.match(page, /<a href="#raw-access">1 test passed with raw access\.<\/a>/)
+    assert.match(page, /Tests<\/span> 1 passed · 1 passed with raw access/)
+    assert.match(page, /<article class="test raw-passed"[^>]*data-raw-access="true"[^>]*><div class="test-head"><h3><span class="status status-raw">~ Passed with raw access<\/span> <span class="test-title">examples\/task\.retest\.ts › saves a task<\/span>/, 'its heading has its own mark, not the tick')
+    assert.match(page, /<tr><td><span class="status status-raw">~ Passed with raw access<\/span><\/td><td><a class="words" href="#[^"]+">examples\/task\.retest\.ts › saves a task<\/a>/, 'so does its row in the table')
+  })
+
+  check('retest inspect says it passed with raw access, and what it lost', () => {
+    assert.ok(raw !== undefined)
+    const shown = renderTimeline(raw, [], { style: createStyle(false), runFolder: 'run', targets: { browsers: new Map(), apps: new Map() } })
+    assert.match(shown, /\n {2}Passed with raw access · [^\n]+\n/)
+    assert.ok(shown.includes(`\n  ~ raw Playwright access used  ${lost}\n`))
+  })
+})
+
 describe('the file a bound browser leaves', () => {
   check("is removed by its endpoint from Playwright's folder of bound browsers, and nothing else there is", () => {
     const folder = join(tempFolder('raw-registry-'), 'b')
@@ -277,25 +347,108 @@ describe('the file a bound browser leaves', () => {
   })
 })
 
-describe('the folder a shared socket lay in', () => {
-  check("is removed once its run is gone, and only then, and only when it is Retest's", { skip: process.platform === 'win32' ? 'Windows shares through a pipe, with no folder' : false }, () => {
-    const parent = tempFolder('raw-sockets-')
-    const gone = spawnSync(process.execPath, ['-e', '']).pid
-    assert.ok(gone !== undefined)
-    const owned = (pid: number, name: string): string => {
-      const folder = join(parent, `rr-${pid}-${name}`)
-      mkdirSync(folder)
-      writeFileSync(join(folder, '.retest-raw-owner.json'), JSON.stringify({ version: 1, pid }))
-      return folder
+const posixOnly = process.platform === 'win32' ? 'Windows shares through a pipe, with no folder' : false
+
+// A folder short enough for a socket's path on every system: the temporary folder of a macOS runner is too long for
+// one with these cases' names under it, which would take them down the too-long route.
+function shortFolder(t: TestContext): string {
+  const folder = mkdtempSync('/tmp/rs-')
+  t.after(() => rmSync(folder, { recursive: true, force: true }))
+  return folder
+}
+
+describe("the folder of a shared browser's socket (review of phases C and D, finding 14)", () => {
+  check('is the one Playwright 1.65.1 reads from the environment and the temporary folder, in its order', () => {
+    const hash = (user: string): string => createHash('sha1').update(user).digest('hex').slice(0, 8)
+    assert.deepEqual(socketFolders({ USER: 'ada' }, 'linux', '/tmp'), [join('/tmp', `pw-${hash('ada')}`, 'browser')])
+    assert.deepEqual(socketFolders({ USERNAME: 'grace', USER: 'ada' }, 'darwin', '/var/t'), [join('/var/t', `pw-${hash('grace')}`, 'browser')])
+    assert.deepEqual(socketFolders({}, 'linux', '/tmp'), [join('/tmp', `pw-${hash('default')}`, 'browser')])
+    assert.deepEqual(socketFolders({ USER: 'ada', XDG_RUNTIME_DIR: '/run/user/1000' }, 'linux', '/tmp'), [join('/run/user/1000', 'playwright', 'browser'), join('/tmp', `pw-${hash('ada')}`, 'browser')])
+    assert.deepEqual(socketFolders({ USER: 'ada', XDG_RUNTIME_DIR: 'run' }, 'linux', '/tmp'), [join('/tmp', `pw-${hash('ada')}`, 'browser')], 'a relative XDG_RUNTIME_DIR is ignored, as Playwright ignores it')
+    assert.deepEqual(socketFolders({ PWTEST_SOCKETS_DIR: '/s', XDG_RUNTIME_DIR: '/run/user/1000' }, 'linux', '/tmp'), [join('/s', 'browser')])
+    assert.deepEqual(socketFolders({ USER: 'ada' }, 'win32', 'C:\\Temp'), [])
+  })
+
+  check('is made 700 where it is missing, and an own folder others can open is closed to them', { skip: posixOnly }, (t) => {
+    const parent = shortFolder(t)
+    const folder = join(parent, 'pw-abc', 'browser')
+    assert.deepEqual(prepareSocketFolder([folder]), { ok: true, folder })
+    assert.equal(statSync(folder).mode & 0o777, 0o700)
+    assert.equal(statSync(dirname(folder)).mode & 0o777, 0o700)
+    chmodSync(folder, 0o755)
+    assert.deepEqual(prepareSocketFolder([folder]), { ok: true, folder })
+    assert.equal(statSync(folder).mode & 0o777, 0o700)
+  })
+
+  check('is refused by name when it is a link, or another user could change a folder above it', { skip: posixOnly }, (t) => {
+    const parent = shortFolder(t)
+    mkdirSync(join(parent, 'real'))
+    mkdirSync(join(parent, 'pw-link'))
+    symlinkSync(join(parent, 'real'), join(parent, 'pw-link', 'browser'))
+    assert.deepEqual(prepareSocketFolder([join(parent, 'pw-link', 'browser')]), { ok: false, problem: `${join(parent, 'pw-link', 'browser')}, where the browser's socket would lie, is not a folder but a link or a file` })
+    const open = join(parent, 'open')
+    mkdirSync(open)
+    chmodSync(open, 0o777)
+    const below = join(open, 'pw-abc', 'browser')
+    assert.deepEqual(prepareSocketFolder([below]), { ok: false, problem: `another user can change ${realpathSync(open)}, which holds the folder of the browser's socket` })
+    chmodSync(open, 0o1777)
+    assert.deepEqual(prepareSocketFolder([below]), { ok: true, folder: below }, "a sticky folder keeps others from moving what this user owns, as /tmp's does")
+  })
+
+  check('falls back to the next folder when Playwright would, and not when the first is only unsafe', { skip: posixOnly }, (t) => {
+    const parent = shortFolder(t)
+    const fallback = join(parent, 'pw-abc', 'browser')
+    writeFileSync(join(parent, 'file'), '')
+    assert.deepEqual(prepareSocketFolder([join(parent, 'file', 'playwright', 'browser'), fallback]), { ok: true, folder: fallback }, 'a folder that cannot be made')
+    const long = join(parent, 'x'.repeat(90), 'browser')
+    assert.deepEqual(prepareSocketFolder([long, fallback]), { ok: true, folder: fallback }, 'a folder too long for a socket')
+    assert.deepEqual(prepareSocketFolder([long]), { ok: false, problem: `the folder ${long} is too long for a socket's path` }, 'the last one too long is refused in words of its own')
+    assert.equal(existsSync(long), false)
+    const open = join(parent, 'open')
+    mkdirSync(open)
+    chmodSync(open, 0o777)
+    assert.equal(prepareSocketFolder([join(open, 'playwright', 'browser'), fallback]).ok, false)
+  })
+
+  check("is bound with the environment as it was and the system's temporary folder, after a launch that pointed it elsewhere", { skip: posixOnly }, async (t) => {
+    const parent = shortFolder(t)
+    const launchFolder = { path: join(parent, 'launch') }
+    mkdirSync(launchFolder.path)
+    const system = os.tmpdir()
+    const before = process.env['XDG_RUNTIME_DIR']
+    const order: string[] = []
+    const launching = launchingInto(launchFolder, async () => {
+      order.push(`launch ${os.tmpdir() === launchFolder.path ? 'pointed' : 'not pointed'}`)
+      await delay(200) // the launch holds the temporary folder for a while, as Playwright's does until its profile is made
+      order.push('launch ended')
+    })
+    const fake = {
+      bind: async (): Promise<{ endpoint: string }> => {
+        order.push(`bind with ${os.tmpdir() === system ? "the system's" : 'another'} temporary folder and XDG_RUNTIME_DIR ${process.env['XDG_RUNTIME_DIR'] === before ? 'as it was' : 'changed'}`)
+        return { endpoint: '/socket' }
+      },
     }
-    owned(gone, 'abcdef')
-    owned(process.pid, 'ghijkl')
-    mkdirSync(join(parent, `rr-${gone}-noownr`))
-    const other = owned(gone, 'mnopqr')
-    writeFileSync(join(other, '.retest-raw-owner.json'), JSON.stringify({ version: 1, pid: gone + 1 }))
-    mkdirSync(join(parent, 'rr-elsewhere'))
-    assert.deepEqual(sweepSocketFolders(parent), [])
-    assert.deepEqual(readdirSync(parent).sort(), [`rr-${gone}-mnopqr`, `rr-${gone}-noownr`, `rr-${process.pid}-ghijkl`, 'rr-elsewhere'].sort())
+    const endpoint = await bindPrivately(fake, () => [join(parent, 'pw-abc', 'browser')])
+    await launching
+    assert.equal(endpoint, '/socket')
+    assert.deepEqual(order, ['launch pointed', 'launch ended', "bind with the system's temporary folder and XDG_RUNTIME_DIR as it was"])
+    assert.equal(process.env['XDG_RUNTIME_DIR'], before)
+  })
+
+  check('binds nothing when the folder is unsafe, and says so', { skip: posixOnly }, async (t) => {
+    const parent = shortFolder(t)
+    const open = join(parent, 'open')
+    mkdirSync(open)
+    chmodSync(open, 0o777)
+    let bound = false
+    const fake = {
+      bind: async (): Promise<{ endpoint: string }> => {
+        bound = true
+        return { endpoint: '/socket' }
+      },
+    }
+    await assert.rejects(bindPrivately(fake, () => [join(open, 'pw-abc', 'browser')]), { message: `Retest shared nothing: another user can change ${realpathSync(open)}, which holds the folder of the browser's socket. Set XDG_RUNTIME_DIR to a short folder only you can open.` })
+    assert.equal(bound, false)
   })
 })
 

@@ -74,11 +74,14 @@ export type FilterOptions<Touch extends boolean = boolean> = LocatorOptions<Touc
  */
 export interface Finders<Touch extends boolean = boolean> {
   /**
-   * Finds the element whose `data-testid` equals `id` exactly.
+   * Finds the element whose test id equals `id` exactly, case and all, or, for a `RegExp`, holds a match of it. The test
+   * id is read from `data-testid`, or from the attribute the config's `testIdAttribute` names. A `RegExp` and another
+   * attribute need the Playwright driver.
    *
    * @example await page.getByTestId('save-task').click()
+   * @example await expect(page.getByTestId(/^task-/)).toHaveCount(3)
    */
-  getByTestId(id: TestIdValue): Locator<Touch>
+  getByTestId(id: TestIdValue | RegExp): Locator<Touch>
   /**
    * Finds the element with this ARIA role and, when given, this accessible name.
    *
@@ -518,10 +521,13 @@ export interface Download {
 
 /**
  * A file given by its content rather than a path: the name the page reads, its bytes or its text, which is written as
- * UTF-8, and, when given, the type the page must read for it. The browser types a file by the end of its name, so a
- * `mimeType` it does not give the file fails the call.
+ * UTF-8, and, when given, the type the page must read for it. `buffer` is Playwright's name for the bytes (C-029). The
+ * browser types a file by the end of its name, so a `mimeType` it does not give the file fails the call. The files given
+ * by content in one call hold at most 50 MiB together.
  */
-export type FilePayload = { readonly name: string; readonly mimeType?: string | undefined; readonly content: string | Uint8Array }
+export type FilePayload =
+  | { readonly name: string; readonly mimeType?: string | undefined; readonly content: string | Uint8Array }
+  | { readonly name: string; readonly mimeType?: string | undefined; readonly buffer: Uint8Array }
 
 /**
  * The files an input takes: a path, read against the folder of the file that makes the call, as an import is; a file by
@@ -575,7 +581,8 @@ export type ElectronPage = Omit<Page<false>, 'goto' | 'popup' | 'route' | 'unrou
    * opens, by `window.open` or a link with a target, or a `BrowserWindow` the app's main process makes once the action's
    * command reached the app. Its commands, checks and failure screenshot are its own, and it closes when the
    * test ends, or with `close()`. The wait starts before the action, and lasts the action budget or its own
-   * `{ timeout }`. One window of an app waits at a time.
+   * `{ timeout }`. On the Playwright driver several waits may be armed at once, each taking its own window in the order
+   * the windows open; on Retest's own driver one window of an app waits at a time.
    *
    * @example const settings = await page.popup(() => page.getByRole('button', { name: 'Settings' }).click())
    */
@@ -793,6 +800,13 @@ export interface Locator<Touch extends boolean = boolean> extends Finders<Touch>
    * @example await page.getByLabel('Newsletter').uncheck()
    */
   uncheck(options?: PositionOptions): Promise<void>
+  /**
+   * Ticks the control when `checked` is true and unticks it when false, as `check()` and `uncheck()` do, with their
+   * options. Only the Playwright driver takes it.
+   *
+   * @example await page.getByLabel('Newsletter').setChecked(false)
+   */
+  setChecked(checked: boolean, options?: PositionOptions): Promise<void>
   /**
    * Turns the mouse wheel once over the element's centre, by `x` and `y` CSS pixels, once it is visible, stable,
    * enabled and not covered. Every action already brings its element into view: scroll for what the page does on

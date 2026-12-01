@@ -4,7 +4,6 @@ import type { ElementRead, ElementState, LoadState, PageLoadState, ReadRequest, 
 import type { RoutePattern } from '../protocol/routes.ts'
 import type { Operation } from './operation.ts'
 import type { TestRun } from './test-run.ts'
-import { failure } from '../protocol/failures.ts'
 import { textPatternOf } from '../protocol/locator.ts'
 import { rawAccessHas } from '../protocol/raw-access.ts'
 import { describeRead, elementStates, loadStates, readRequestProblem } from '../protocol/reads.ts'
@@ -127,16 +126,6 @@ export function navigationOptions(run: TestRun, method: 'goto' | 'reload' | 'goB
   const state = loadStateOf(run, method, waitUntil, loadStates)
   const command = { ...(state === undefined || state === 'load' ? {} : { waitUntil: state }), ...(typeof referer === 'string' ? { referer } : {}) }
   return { command, call: Object.keys(call).length === 0 ? undefined : call }
-}
-
-/**
- * The refusal of a member of Playwright's page or locator that Retest leaves out on purpose (V13), by name, with why
- * and what to use instead, and the sentence that says raw Playwright access has it.
- *
- * @example throw leftOut(run, 'page.content()', 'It hands the test the page's whole HTML. Check what the page shows with expect() instead.')
- */
-export function leftOut(run: TestRun, member: string, why: string): Error {
-  return run.fail({ ...failure('unsupported', `${member} is not in Retest. ${why} ${rawAccessHas(member)}`, run.location()), details: { member } })
 }
 
 /** The value of a read that gives text. */
