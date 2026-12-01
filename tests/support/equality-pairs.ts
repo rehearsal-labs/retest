@@ -1,3 +1,5 @@
+import { createSecretKey } from 'node:crypto'
+
 // Lane D2, C-051 and D167: pairs of values compared by `toEqual` and `toStrictEqual`, each with the outcome Playwright
 // Test gives and the one Retest gives. Playwright's column was measured on 1 December 2026 with `playwright` 1.65.1, the
 // release Retest pins (whose `playwright/test` is what `@playwright/test` 1.65.1 exports), on linux-x64 in Retest's
@@ -71,6 +73,39 @@ class WithGetter {
 }
 
 class Marker {}
+
+// A stand-in for @js-temporal/polyfill's objects, since Node 24 has no Temporal: its slots in a WeakMap, a tag on its
+// prototype, no own keys.
+const dateSlots = new WeakMap<object, string>()
+class PlainDate {
+  constructor(iso: string) {
+    dateSlots.set(this, iso)
+  }
+  toString(): string {
+    return dateSlots.get(this) ?? ''
+  }
+  get [Symbol.toStringTag](): string {
+    return 'Temporal.PlainDate'
+  }
+}
+
+function iterableLiteral(): Iterable<number> {
+  return {
+    *[Symbol.iterator](): Iterator<number> {
+      yield 1
+    },
+  }
+}
+
+function withHiddenSymbol(value: number): Iterable<number> {
+  return Object.defineProperty(iterableLiteral(), Symbol.for('hidden'), { value, enumerable: false })
+}
+
+function formData(value: string): FormData {
+  const data = new FormData()
+  data.append('k', value)
+  return data
+}
 
 class Bag {
   readonly items: readonly number[]
@@ -240,4 +275,36 @@ export const equalityPairs: readonly EqualityPair[] = [
   { name: 'two functions', values: () => [() => 1, () => 1], playwright: [u, u], retest: [u, u] },
   { name: 'BigInts alike', values: () => [1n, 1n], playwright: [e, e], retest: [e, e] },
   { name: 'null and undefined', values: () => [null, undefined], playwright: [u, u], retest: [u, u] },
+  // Review 3, finding 4: objects whose state is internal, proxies, cloned values and the own symbols of an iterable.
+  { name: 'Temporal-style dates that differ', values: () => [new PlainDate('2026-12-01'), new PlainDate('2027-01-01')], playwright: [e, e], retest: [r, r] },
+  { name: 'Intl.DateTimeFormat of two locales', values: () => [new Intl.DateTimeFormat('en-US'), new Intl.DateTimeFormat('de-DE')], playwright: [e, e], retest: [r, r] },
+  { name: 'Intl.NumberFormat of two styles', values: () => [new Intl.NumberFormat('en', { style: 'percent' }), new Intl.NumberFormat('en')], playwright: [e, e], retest: [r, r] },
+  { name: 'Intl.Collator of two locales', values: () => [new Intl.Collator('en'), new Intl.Collator('sv')], playwright: [e, e], retest: [r, r] },
+  { name: 'Intl.Locale of two tags', values: () => [new Intl.Locale('en'), new Intl.Locale('fr')], playwright: [e, e], retest: [r, r] },
+  { name: 'Intl.PluralRules of two locales', values: () => [new Intl.PluralRules('en'), new Intl.PluralRules('ar')], playwright: [e, e], retest: [r, r] },
+  { name: 'Intl.RelativeTimeFormat of two locales', values: () => [new Intl.RelativeTimeFormat('en'), new Intl.RelativeTimeFormat('fr')], playwright: [e, e], retest: [r, r] },
+  { name: 'Intl.ListFormat of two types', values: () => [new Intl.ListFormat('en', { type: 'conjunction' }), new Intl.ListFormat('en', { type: 'disjunction' })], playwright: [e, e], retest: [r, r] },
+  { name: 'Intl.Segmenter of two granularities', values: () => [new Intl.Segmenter('en', { granularity: 'word' }), new Intl.Segmenter('en', { granularity: 'grapheme' })], playwright: [e, e], retest: [r, r] },
+  { name: 'Intl.DisplayNames of two types', values: () => [new Intl.DisplayNames('en', { type: 'region' }), new Intl.DisplayNames('en', { type: 'language' })], playwright: [e, e], retest: [r, r] },
+  { name: 'URLPatterns that differ', values: () => [new URLPattern({ pathname: '/a' }), new URLPattern({ pathname: '/b' })], playwright: [e, e], retest: [r, r] },
+  { name: 'KeyObjects that differ', values: () => [createSecretKey(Buffer.from('a')), createSecretKey(Buffer.from('b'))], playwright: [e, e], retest: [r, r] },
+  { name: 'Requests to two addresses', values: () => [new Request('https://example.com/a'), new Request('https://example.com/b')], playwright: [e, e], retest: [r, r] },
+  { name: 'Responses with two bodies', values: () => [new Response('a'), new Response('b', { status: 404 })], playwright: [e, e], retest: [r, r] },
+  { name: 'FinalizationRegistries', values: () => [new FinalizationRegistry(() => undefined), new FinalizationRegistry(() => undefined)], playwright: [e, e], retest: [r, r] },
+  { name: 'AbortSignals, one aborted', values: () => [AbortSignal.abort('stop'), new AbortController().signal], playwright: [u, u], retest: [u, u] },
+  { name: 'EventTargets', values: () => [new EventTarget(), new EventTarget()], playwright: [e, e], retest: [e, e] },
+  { name: 'Events of two types', values: () => [new Event('a'), new Event('b')], playwright: [u, u], retest: [u, u] },
+  { name: 'FormData that differ', values: () => [formData('1'), formData('2')], playwright: [u, u], retest: [u, u] },
+  { name: 'FormData that agree', values: () => [formData('1'), formData('1')], playwright: [e, e], retest: [e, e] },
+  { name: 'a Proxy around a Map each', values: () => [new Proxy(new Map([[1, 'a']]), {}), new Proxy(new Map([[1, 'b']]), {})], playwright: [t, t], retest: [r, r] },
+  { name: 'a Proxy around a Date each', values: () => [new Proxy(new Date(0), {}), new Proxy(new Date(1), {})], playwright: [e, e], retest: [r, r] },
+  { name: 'a Proxy around a Blob each', values: () => [new Proxy(new Blob(['a']), {}), new Proxy(new Blob(['b']), {})], playwright: [e, e], retest: [r, r] },
+  { name: 'a Proxy around an array and an array', values: () => [new Proxy([1], {}), [1]], playwright: [e, e], retest: [e, e] },
+  { name: 'a Proxy around an instance and another instance', values: () => [new Proxy(new Point(1, 2), {}), new Point(1, 3)], playwright: [u, u], retest: [u, u] },
+  { name: 'a cloned instance and the instance', values: () => [structuredClone(new Point(1, 2)), new Point(1, 2)], playwright: [e, u], retest: [e, u] },
+  { name: 'a cloned Map and the Map', values: () => [structuredClone(new Map([[1, { a: 1 }]])), new Map([[1, { a: 1 }]])], playwright: [e, e], retest: [e, e] },
+  { name: 'a cloned Error and the Error', values: () => [structuredClone(new Error('x')), new Error('x')], playwright: [e, e], retest: [e, e] },
+  { name: 'a cloned Date and the Date', values: () => [structuredClone(new Date(0)), new Date(0)], playwright: [e, e], retest: [e, e] },
+  { name: 'iterable objects written alike', values: () => [iterableLiteral(), iterableLiteral()], playwright: [e, e], retest: [e, e] },
+  { name: 'iterables with another hidden symbol', values: () => [withHiddenSymbol(1), withHiddenSymbol(2)], playwright: [u, u], retest: [u, u] },
 ]
