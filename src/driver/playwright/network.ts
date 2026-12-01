@@ -289,9 +289,9 @@ function servedTo(session: PageSession): (request: Request, mark: RouteMark) => 
 }
 
 // Lane D7, D150: the secret whose typing refuses a route's made-up answer to a request, as the context's documents tell it.
-function refusedBySecretOf(session: PageSession): (request: Request) => Promise<string | undefined> {
+function refusedBySecretOf(session: PageSession): (request: Request, asDocument: boolean) => Promise<string | undefined> {
   const documents = documentsOf(session.context, session.onListenerError)
-  return (request) => documents.refusesDocument(request)
+  return (request, asDocument) => documents.refusesDocument(request, asDocument)
 }
 
 // A context's routes, made the first time a page of it asks. A refused answer is told to the page that made the request.
@@ -300,11 +300,13 @@ function contextOf(session: PageSession): ContextRoutes {
   if (known !== undefined) return known
   const listeners: ContextRoutes['listeners'] = []
   const table = new RouteTable({ interceptor: session.context, scope: 'context', baseUrl: session.baseUrl, onListenerError: session.onListenerError, onAnswered: servedTo(session), refusedBySecret: refusedBySecretOf(session) })
-  table.onRefused(({ refusal, request }) => {
-    const page = frameOf(request)?.page()
+  const tell = (page: Page | undefined, refusal: RouteRefusal): void => {
     const told = listeners.filter((each) => each.page === page)
     for (const { listener } of told.length === 0 ? listeners.slice(0, 1) : told) listener(refusal)
-  })
+  }
+  table.onRefused(({ refusal, request }) => tell(frameOf(request)?.page(), refusal))
+  // Review 3's finding 5: a document a service worker answered after a secret was typed is told as a refused answer.
+  documentsOf(session.context, session.onListenerError).onWorkerDocument(({ page, url, secret }) => tell(page, { pattern: '', url, reason: 'R1', secret, serviceWorker: true }))
   const made = { table, listeners }
   contextRoutes.set(session.context, made)
   return made
