@@ -26,8 +26,9 @@ import { Call, DeadlineReached } from './call.ts'
 import { connectionEnded, failureFromPlaywright, isTimeout, Refusal } from './errors.ts'
 import { heldKeys, inputActionOf, sendPointer, type PointerCall } from './actions-pointer.ts'
 import { scriptedTypes, setByScript } from './actions-script.ts'
-import { readLook } from './finders.ts'
-import { pinnedKey } from './finders-identity.ts'
+import { frameScope, readLook } from './finders.ts'
+import { pinnedAnywherePart } from './finders-engine.ts'
+import { isPinGone, pinnedKey } from './finders-identity.ts'
 import { guardedInput } from './guard.ts'
 import { callLog, InputMayHaveGone } from './input-state.ts'
 import { buildSteps, locate, locateIn } from './locators.ts'
@@ -175,9 +176,10 @@ export async function check(session: PageSession, command: Extract<BrowserComman
   const pointed = { action: touch ? 'tap' : 'click', options: pointerOptionsOf(command) } as const
   const failure = await pointerInput(session, call, { action: touch ? 'tap' : 'click', locator: clicked, recipe: command.locator, described: action, pointer: pointed })
   if (failure !== undefined) return { ok: false, failure }
-  // The state is read through the test's own locator as it finds the control now: a page that draws the box again as
-  // it changes shows the tick in the box now in its place. Retest never clicks again, whatever it reads.
-  const after = await awaitChecked(afterInput(session, command.locator, found.locator), wanted, call)
+  // The state is read from the box the click went to while it is there, else through the test's own locator as it finds
+  // the box then (`afterInput`): a page that draws the box again as it changes shows the tick in the box now in its place.
+  // Retest never clicks again, whatever it reads.
+  const after = await awaitChecked(() => afterInput(session, command.locator, found.locator), wanted, call)
   const verb = touch ? 'tap' : 'click'
   const done = touch ? 'tapped' : 'clicked'
   if (after.kind === 'stayed') {
@@ -191,13 +193,15 @@ export async function check(session: PageSession, command: Extract<BrowserComman
 /** What reading a control after its one click found: as asked, still not as asked, or no one control to read. */
 type CheckedAfter = { readonly kind: 'as-asked' } | { readonly kind: 'stayed' } | { readonly kind: 'unread'; readonly count: number | undefined }
 
-// Reads the control until it is as asked, or the time runs out. A read the page answers with no single control, as
-// while it draws the box again, waits for the next. Once the time is up, a control read as not asked stayed so; a
-// locator that then finds none or several, or one Retest could not read, leaves the state unknown, with the count.
-async function awaitChecked(locator: Locator, wanted: boolean, call: Call): Promise<CheckedAfter> {
+// Reads the control until it is as asked, or the time runs out, through `target`, asked again at each read (`afterInput`).
+// A read the page answers with no single control, as while it draws the box again, waits for the next. Once the time is
+// up, a control read as not asked stayed so; a locator that then finds none or several, or one Retest could not read,
+// leaves the state unknown, with the count.
+async function awaitChecked(target: () => Promise<Locator>, wanted: boolean, call: Call): Promise<CheckedAfter> {
   let last: { readonly checked: boolean | null } | undefined
   for (let attempt = 0; ; attempt += 1) {
     const finalRead = call.deadline.reached
+    const locator = await target()
     const read = await readOrNothing(locator, { read: 'checked' }, checkedSchema, call)
     if (read?.checked === wanted) return { kind: 'as-asked' }
     if (finalRead) {
@@ -217,14 +221,22 @@ function stateUnread({ action, done, verb, recipe, count, wanted }: { readonly a
 }
 
 /**
- * The locator a read after input goes through: the test's own, as it resolves now, never the pin. The pin holds the
- * input to the element the runner judged; after it, the question is what the element the test named shows, and a page
- * that draws that element again as it changes shows it in the element now in its place. `pinned` stands in only for a
- * recipe that builds no locator, which the input's own found.
+ * The locator a read after input goes through, asked at each read. The pin holds the input to the element the runner
+ * judged, not the read after it. While that element is still in the document, wherever the page moved it, the read goes
+ * to it: it is the one the input changed, and an element now at its place says nothing of the input. Once the page has
+ * removed it, as one that draws a list again on each change does, the read goes through the test's own locator as it
+ * resolves then, which finds the element now in its place. `pinned` stands in only for a recipe that builds no locator,
+ * which the input's own found. Outside a pinned command it is the test's own locator.
  *
- * @example const now = afterInput(session, command.locator, found.locator)
+ * @example const now = await afterInput(session, command.locator, found.locator)
  */
-export function afterInput(session: PageSession, recipe: LocatorRecipe, pinned: Locator): Locator {
+export async function afterInput(session: PageSession, recipe: LocatorRecipe, pinned: Locator): Promise<Locator> {
+  const key = pinnedKey(recipe)
+  const framed = key === undefined ? undefined : frameScope<Locator>(session.page, recipe)
+  if (key !== undefined && framed?.ok === true) {
+    const there = framed.scope.locator(pinnedAnywherePart(key))
+    if ((await countAfter(there)) === 1) return there
+  }
   const located = locateIn(session.page, recipe)
   return located.ok ? located.locator : pinned
 }
@@ -647,8 +659,10 @@ export async function readAnswered<T>(locator: Locator, request: ActionRead, sch
   }
 }
 
-// A read that found several elements where it had found one, or whose element or document went as it read.
+// A read that found several elements where it had found one, or whose element or document went as it read, the pinned
+// element among them.
 function isGoneOrMany(error: unknown): boolean {
+  if (isPinGone(error)) return true
   const first = (error instanceof Error ? error.message : String(error)).split('\n')[0] ?? ''
   return /strict mode violation|Element is not attached|Execution context was destroyed|Frame was detached|because of a navigation/.test(first)
 }
