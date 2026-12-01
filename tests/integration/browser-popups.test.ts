@@ -167,9 +167,11 @@ test("a popup window.open sends to its opener's origin takes typing, keys and cl
   assert.equal(pathOf(first?.url), '/form')
   assert.equal(await first?.title, 'Form')
   assertOk(await fill(popup.page, 'name', 'Ada Lovelace'))
+  assert.equal((await observe(popup.page, 'name')).value, 'Ada Lovelace', 'the field took the text')
   assertOk(await popup.page.execute({ kind: 'press', locator: { by: 'testId', value: 'name' }, key: 'Backspace' }, defaultTimeouts.action))
+  assert.equal((await observe(popup.page, 'name')).value, 'Ada Lovelac', 'the key reached the field')
   assertOk(await click(popup.page, 'show'))
-  assert.equal((await observe(popup.page, 'shown')).text, 'Ada Lovelac')
+  assert.equal((await observe(popup.page, 'shown')).text, 'Ada Lovelac', 'the click reached the button')
   await popup.page.dispose(defaultTimeouts.cleanup)
 })
 

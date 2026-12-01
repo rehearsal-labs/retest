@@ -60,7 +60,7 @@ process.stdin.on('data', async (text) => {
 setInterval(() => {}, 1000)
 `
 
-type Started = { readonly engine: Engine; readonly child: ChildProcess; readonly exited: Promise<unknown[]>; readonly ownership: OwnedProcessGroup; readonly lines: AsyncIterator<string>; readonly helpersBefore: ReadonlySet<number> }
+type Started = { readonly engine: Engine; readonly child: ChildProcess; readonly exited: Promise<unknown[]>; readonly ownership: OwnedProcessGroup; readonly lines: AsyncIterator<string>; readonly helpersBefore: ReadonlySet<number>; readonly ours: Set<number> }
 
 const engines: readonly Engine[] = ['chromium', 'firefox', 'webkit']
 const routes: readonly Route[] = ['launch', 'server']
@@ -199,7 +199,7 @@ async function startProgram(t: TestContext, engine: Engine, route: Route, launch
   const lines = linesOf(stdout)
   const ready = await nextLine(lines, 60_000, 'the program never said the browser was ready')
   assert.match(ready, /^ready \d+$/)
-  return { engine, child, exited, ownership, lines, helpersBefore }
+  return { engine, child, exited, ownership, lines, helpersBefore, ours: new Set(child.pid === undefined ? [] : [child.pid]) }
 }
 
 // Records the browser's processes beneath the program, a few times over while its page is open, so the helpers it
@@ -210,6 +210,7 @@ async function recordTree(t: TestContext, started: Started): Promise<readonly Ow
     await delay(200) // the page's helpers start a moment after it loads, and each reading records those running then
   }
   const tree = started.ownership.stillThere.filter((entry) => entry.pid !== started.child.pid)
+  for (const entry of tree) started.ours.add(entry.pid)
   t.diagnostic(`recorded beneath the program: ${tree.map((entry) => `${entry.pid} ${shortCommand(entry.command)}`).join('; ')}`)
   assert.ok(tree.length > 0, 'the browser is recorded beneath the program')
   return tree
@@ -222,8 +223,9 @@ async function leftAfter(t: TestContext, started: Started, waitMs: number): Prom
   const end = asked + waitMs
   for (;;) {
     const recorded = (await started.ownership.remainsAsync()) ? (started.ownership.lastLook !== undefined && 'running' in started.ownership.lastLook ? started.ownership.lastLook.running : []) : []
-    const helpers = (await webKitHelpers(started.engine)).filter((entry) => !started.helpersBefore.has(entry.pid))
-    const left = [...recorded.filter((entry) => entry.pid !== started.child.pid), ...helpers].map((entry) => `${entry.pid} ${shortCommand(entry.command)}`)
+    const own = recorded.filter((entry) => entry.pid !== started.child.pid)
+    const helpers = (await webKitHelpers(started.engine, started.ours)).filter((entry) => !started.helpersBefore.has(entry.pid) && !own.some((recordedEntry) => recordedEntry.pid === entry.pid))
+    const left = [...own, ...helpers].map((entry) => `${entry.pid} ${shortCommand(entry.command)}`)
     if (left.length === 0) {
       t.diagnostic(`nothing left ${Math.round(performance.now() - asked)} ms after the ending`)
       return []
@@ -233,16 +235,29 @@ async function leftAfter(t: TestContext, started: Started, waitMs: number): Prom
   }
 }
 
-// The helper programs macOS starts for Playwright's WebKit, by their command lines, which name the build's folder.
-async function webKitHelpers(engine: Engine): Promise<readonly OwnedProcessIdentity[]> {
+// The helper programs macOS starts for Playwright's WebKit, by their command lines, which name the build's folder. Given
+// the pids of a program and of what is recorded beneath it, only the processes that may be that program's: the first
+// process above one that is not of the build's folder is the program, a process recorded beneath it, or launchd, which
+// starts macOS's helpers and takes in what a killed program left. A browser another live program started, as another copy
+// of this file running at the same time does, is that program's, and is left out (repeat runs on macOS, 2 December).
+async function webKitHelpers(engine: Engine, ours?: ReadonlySet<number>): Promise<readonly OwnedProcessIdentity[]> {
   if (engine !== 'webkit' || process.platform !== 'darwin') return []
   const folder = dirname(await playwrightExecutable('webkit'))
   const { stdout } = await promisify(execFile)('ps', ['-axww', '-o', 'pid=,ppid=,pgid=,command='], { maxBuffer: 256 * 1024 * 1024 })
-  return stdout.split('\n').flatMap((line) => {
+  const table = new Map(stdout.split('\n').flatMap((line) => {
     const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/.exec(line)
-    if (match === null || !(match[4] ?? '').includes(folder)) return []
-    return [{ pid: Number(match[1]), parentPid: Number(match[2]), groupId: Number(match[3]), startedAt: '', command: match[4] ?? '' }]
-  })
+    if (match === null) return []
+    const entry: OwnedProcessIdentity = { pid: Number(match[1]), parentPid: Number(match[2]), groupId: Number(match[3]), startedAt: '', command: match[4] ?? '' }
+    return [[entry.pid, entry] as const]
+  }))
+  const ofBuild = (entry: OwnedProcessIdentity): boolean => entry.command.includes(folder)
+  const mayBeOurs = (entry: OwnedProcessIdentity): boolean => {
+    if (ours === undefined || ours.has(entry.pid)) return true
+    let parent = table.get(entry.parentPid)
+    for (let seen = 0; parent !== undefined && ofBuild(parent) && !ours.has(parent.pid) && seen < 32; seen++) parent = table.get(parent.parentPid)
+    return parent === undefined || parent.pid === 1 || ours.has(parent.pid)
+  }
+  return [...table.values()].filter((entry) => ofBuild(entry) && mayBeOurs(entry))
 }
 
 // Makes the browser's main process stop answering without ending it: stopped on macOS and Linux, suspended on Windows.
