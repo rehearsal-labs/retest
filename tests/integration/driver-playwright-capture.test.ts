@@ -303,8 +303,11 @@ for (const name of ['retest-answer', 'retest-read']) customElements.define(name,
       '/late': `<body style="margin:0;background:rgb(0,0,255)"><input data-testid="entry" style="position:absolute;left:10px;top:10px" oninput="if (this.value === '') setTimeout(() => { document.body.style.background = 'rgb(0,255,0)' }, 150); else document.body.style.background = 'rgb(255,0,0)'">`,
     })
     const restarts: Promise<unknown>[] = []
+    // What the policy said and when, on the recording's clock, for a pair whose recording does not go on.
+    const told: string[] = []
     let held: AttemptRecorder | undefined
     const policy = (clock: () => number): PixelCapturePolicy => new PixelCapturePolicy({ clock, rules: () => defaultAppPixelRules, record: (record) => {
+      told.push(`${record.type} at ${clock()}`)
       if (record.type === 'capture.withheld') held?.withhold(record.sessionId, record.fromUs)
       if (record.type === 'capture.resumed') restarts.push(held?.resume(record.sessionId) ?? Promise.resolve())
     } })
@@ -332,7 +335,11 @@ for (const name of ['retest-answer', 'retest-read']) customElements.define(name,
       // be inside, and its fills there can take longer than the hold, so the pair's timing is held on the stream alone.
       if (frameRoute(engine) === 'screencast') assert.ok(secondEndedUs - firstEndedUs < restartHoldMs * 1000, `pair ${index + 1}: the second stretch ended ${Math.round((secondEndedUs - firstEndedUs) / 1000)} ms after the first, inside its hold`)
       await Promise.all(restarts.splice(0))
-      assert.ok(await keptColour(recorder.recording('web'), secondEndedUs, clock, isGreen), `pair ${index + 1}: the recording kept a frame once the field was empty again`)
+      const goesOn = await keptColour(recorder.recording('web'), secondEndedUs, clock, isGreen)
+      // Lane G1: every frame kept from the first stretch's end on, with its time, colour and fate, and what the policy
+      // said, when a pair's recording does not go on, so a frame of either stretch can be told from one after it.
+      if (!goesOn) t.diagnostic(`pair ${index + 1}: first ended ${firstEndedUs}, second ended ${secondEndedUs}, now ${clock()}; policy ${told.join(', ')}; kept ${JSON.stringify(await keptTimeline(recorder.recording('web'), firstEndedUs, clock()))}`)
+      assert.ok(goesOn, `pair ${index + 1}: the recording kept a frame once the field was empty again`)
     }
     assert.equal(judge.stretches().length, pairs * 2)
     const kept = await allKept(recorder.recording('web'), clock)
@@ -670,6 +677,14 @@ async function keptColours(recording: AttemptRecording | undefined, fromUs: numb
     assert.equal(frame.format, 'png', 'a fitted frame is a PNG, since Playwright\'s ffmpeg writes no JPEG')
     return meanColour(frame.bytes)
   })
+}
+
+// Each kept frame from `fromUs` to `toUs`: when it was captured, its mean colour and its fate.
+async function keptTimeline(recording: AttemptRecording | undefined, fromUs: number, toUs: number): Promise<{ readonly captureUs: number; readonly colour: Colour; readonly fate: string }[]> {
+  assert.ok(recording?.state === 'recording', 'the recording keeps its frames')
+  const sequence = await recording.store.frames({ fromUs, toUs, maxFrames: 64, maxWidth: 8, maxHeight: 6 }, closeMs)
+  assert.equal(sequence.status, 'ok', sequence.message)
+  return sequence.frames.map((frame) => ({ captureUs: frame.captureUs, colour: meanColour(frame.bytes), fate: frame.fate }))
 }
 
 // Whether the kept frames come to hold one from `fromUs` on that `shows` a colour, within a navigation's budget.
