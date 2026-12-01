@@ -1,23 +1,28 @@
+import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import type { TestContext } from 'node:test'
+import type { WebEngine } from '../../src/browser/contract.ts'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { existsSync, realpathSync } from 'node:fs'
+import { existsSync, readdirSync, realpathSync, statSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { isPlainObject } from '../../src/protocol/schema.ts'
 import { holderPlace, thisSystem } from '../../src/session/place.ts'
 import { browserPath } from '../support/test-browser.ts'
 import { servePages } from './browser-harness.ts'
 import { configSource, linkPackage, repositoryRoot, scratchFolder, sourceCommand, waitFor, writeFiles } from './cli-harness.ts'
 import { drivenByPlaywright } from './engines.ts'
-import { textHolds } from './secret-search.ts'
+import { filesHolding, textHolds } from './secret-search.ts'
 
 // A try line on a screen a run kept may use the members phase D added, as a test may: dblclick(), selectOption(),
-// setChecked(), the checks of what they did and a read, each through `retest session try`. A read of the field a
-// secret was typed into, or of a password field, is refused. On Retest's own drivers, which
-// declare no double click, dblclick() is refused by name. A value check that fails on the field the test typed a secret
-// into prints the secret's name, never its value, on either driver (R1); on a password field it prints the field's
-// value today, the second test's finding. Each command is a process of its own, as a coding agent runs them.
+// setChecked(), the checks of what they did and a read, each through `retest session try`. On Retest's own drivers,
+// which declare no double click, dblclick() is refused by name. A value check that fails on the field the test typed a
+// secret into prints the secret's name, never its value, on either driver (R1). A password field's value, which Retest
+// does not know as a secret, is withheld wherever it would show (R1, D143, D175): in a failing and a passing check, a
+// read, a look, the run's trace and `retest inspect`, through both doors, on every engine of the driver, and the canary
+// search finds it in nothing printed or returned and in no file of the project. Each command is a process of its own, as
+// a coding agent runs them.
 
 type Command = { code: number | null; stdout: string; stderr: string }
 
@@ -37,7 +42,17 @@ const page = `<!doctype html><title>Sign up · Try test</title>
 <p data-testid="said">Not yet</p>
 </form>`
 
-// Types the secret, then fails at its check, so the run keeps the screen.
+// A password field whose value no secret holds. The page's script joins it from pieces shorter than the canary search's
+// ten characters, so the page the browser may cache holds no part of it: what the search finds, Retest wrote.
+const passwordPage = `<!doctype html><title>Sign in · Try test</title>
+<h1>Sign in</h1>
+<form aria-label="Sign in">
+<label>Password <input type="password" data-testid="password"></label>
+</form>
+<script>document.querySelector('[data-testid=password]').value = ${JSON.stringify([password.slice(0, 5), password.slice(5, 10), password.slice(10)])}.join('')</script>`
+
+// The first test types the secret, then fails at its check, so the run keeps the screen. The second passes one value
+// check on the password field and fails another, so its trace and its run folder hold both checks.
 const signUp = `import { expect, secret, test } from '@rehearsal-labs/retest'
 
 test('signs up', async ({ page }) => {
@@ -45,7 +60,21 @@ test('signs up', async ({ page }) => {
   await page.getByTestId('code').fill(secret('code'))
   await expect(page.getByTestId('said')).toHaveText('Signed up', { timeout: 1000 }) // fails on purpose, well within the test's time
 })
+
+test('checks the password', async ({ page }) => {
+  await page.goto('/password')
+  await expect(page.getByTestId('password')).not.toHaveValue('')
+  await expect(page.getByTestId('password')).toHaveValue('nothing like it', { timeout: 1000 }) // fails on purpose, well within the test's time
+})
 `
+
+const engines: readonly WebEngine[] = drivenByPlaywright() ? ['chromium', 'firefox', 'webkit'] : ['chromium']
+
+// The app's one target: Chromium at the test browser's path; Firefox and WebKit as the driver finds them.
+function targetOf(engine: WebEngine, baseUrl: string): string {
+  if (engine === 'chromium') return `chromium({ executablePath: ${JSON.stringify(browserPath())}, baseUrl: ${JSON.stringify(baseUrl)} })`
+  return `{ browser: '${engine}', baseUrl: ${JSON.stringify(baseUrl)} }`
+}
 
 function retest(folder: string, env: NodeJS.ProcessEnv, args: readonly string[]): Promise<Command> {
   const [executable = process.execPath, ...leading] = sourceCommand
@@ -72,14 +101,20 @@ function shown(t: TestContext, what: string, command: Command): void {
   for (const line of `${command.stdout}${command.stderr}`.trimEnd().split('\n')) t.diagnostic(line)
 }
 
-type Kept = { readonly command: (what: string, args: readonly string[]) => Promise<Command>; readonly printed: readonly string[]; readonly close: () => Promise<void> }
+type Kept = {
+  readonly folder: string
+  readonly env: NodeJS.ProcessEnv
+  readonly command: (what: string, args: readonly string[]) => Promise<Command>
+  readonly printed: string[]
+  readonly close: () => Promise<void>
+}
 
-// A project whose red test typed the secret and failed at its check, run with --keep, so the screen is kept as s1.
-async function keptScreen(t: TestContext): Promise<Kept> {
-  const site = await servePages(t, { '/': page })
+// A project whose red test at `line` failed at its check, run with --keep, so the screen is kept as s1.
+async function keptScreen(t: TestContext, engine: WebEngine, line: number): Promise<Kept> {
+  const site = await servePages(t, { '/': page, '/password': passwordPage })
   const folder = await scratchFolder(t, 'retest-session-members-')
   await writeFiles(folder, {
-    'retest.config.ts': configSource(`{ apps: { web: chromium({ executablePath: ${JSON.stringify(browserPath())}, baseUrl: ${JSON.stringify(site.url)} }) }, secrets: { code: env('TRY_CODE') } }`),
+    'retest.config.ts': configSource(`{ apps: { web: ${targetOf(engine, site.url)} }, secrets: { code: env('TRY_CODE') } }`),
     'tests/sign-up.retest.ts': signUp,
   })
   await linkPackage(folder, '@rehearsal-labs/retest', repositoryRoot)
@@ -93,9 +128,9 @@ async function keptScreen(t: TestContext): Promise<Kept> {
     printed.push(done.stdout, done.stderr)
     return done
   }
-  const ran = await command('retest run --keep', ['run', 'tests/sign-up.retest.ts:3', '--keep'])
+  const ran = await command('retest run --keep', ['run', `tests/sign-up.retest.ts:${line}`, '--keep'])
   assert.equal(ran.code, 1, `the test is red. stderr:\n${ran.stderr}`)
-  assert.match(ran.stdout, /^FAIL signs up /)
+  assert.match(ran.stdout, /^FAIL /)
   assert.match(ran.stdout, / {2}screen {3}kept open as session s1 +next: look s1\n$/)
   const close = async (): Promise<void> => {
     assert.equal((await command('retest session close', ['session', 'close'])).code, 0)
@@ -103,14 +138,71 @@ async function keptScreen(t: TestContext): Promise<Kept> {
     const record = holderPlace(realpathSync.native(folder), { ...thisSystem(), tmpdir: tmp }).record
     await waitFor('the holder to end with its last session', () => !existsSync(record), 30_000)
   }
-  return { command, printed, close }
+  return { folder, env, command, printed, close }
+}
+
+// A client of `retest mcp` in the project, the other door: one request at a time, each answer read as its text.
+class McpClient {
+  readonly child: ChildProcessWithoutNullStreams
+  readonly exited: Promise<number | null>
+  readonly answers: string[] = []
+  readonly #waiting = new Map<number, (message: Readonly<Record<string, unknown>>) => void>()
+  #next = 0
+  #pending = ''
+
+  constructor(kept: Kept) {
+    const [executable = process.execPath, ...leading] = sourceCommand
+    this.child = spawn(executable, [...leading, 'mcp'], { cwd: kept.folder, env: kept.env, windowsHide: true })
+    this.child.stdout.setEncoding('utf8').on('data', (text: string) => this.#read(text))
+    this.child.stderr.setEncoding('utf8').on('data', (text: string) => this.answers.push(text))
+    this.exited = new Promise((resolve) => this.child.once('close', (code) => resolve(code)))
+  }
+
+  async result(method: string, params: Readonly<Record<string, unknown>>): Promise<Readonly<Record<string, unknown>>> {
+    this.#next += 1
+    const id = this.#next
+    const answered = new Promise<Readonly<Record<string, unknown>>>((resolve) => this.#waiting.set(id, resolve))
+    this.child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`)
+    const message = await answered
+    const result = message['result']
+    assert.ok(isPlainObject(result), JSON.stringify(message))
+    return result
+  }
+
+  async tool(name: string, args: Readonly<Record<string, unknown>>): Promise<string> {
+    const result = await this.result('tools/call', { name, arguments: args })
+    const content = result['content']
+    assert.ok(Array.isArray(content), JSON.stringify(result))
+    const item: unknown = content[0]
+    assert.ok(isPlainObject(item) && typeof item['text'] === 'string', JSON.stringify(result))
+    return item['text']
+  }
+
+  #read(text: string): void {
+    this.answers.push(text)
+    this.#pending += text
+    const parts = this.#pending.split('\n')
+    this.#pending = parts.pop() ?? ''
+    for (const part of parts) {
+      const message: unknown = JSON.parse(part)
+      if (isPlainObject(message) && typeof message['id'] === 'number') this.#waiting.get(message['id'])?.(message)
+    }
+  }
+}
+
+// The run folder the kept run wrote, under the project's .retest/runs.
+function runFolderOf(folder: string): string {
+  const runs = join(folder, '.retest', 'runs')
+  const [newest] = readdirSync(runs).filter((name) => name !== 'latest' && statSync(join(runs, name)).isDirectory()).sort().reverse()
+  assert.ok(newest !== undefined, `a run folder under ${runs}`)
+  return join(runs, newest)
 }
 
 // A failed value check on the field a secret was typed into, worded with the secret's name.
 const secretCheck = "await expect(page.getByTestId('code')).toHaveValue('nothing like it', { timeout: 1000 })" // fails on purpose, well within the line's time
 
 test("a try line on a kept screen uses dblclick, selectOption, setChecked, their checks and a read, and prints no secret's or password field's value", { timeout: 600_000 }, async (t) => {
-  const { command, printed, close } = await keptScreen(t)
+  const { command, printed, close } = await keptScreen(t, 'chromium', 3)
   if (drivenByPlaywright()) {
     for (const line of [
       "await page.getByTestId('twice').dblclick()",
@@ -152,15 +244,43 @@ test("a try line on a kept screen uses dblclick, selectOption, setChecked, their
   }
 })
 
-// Found on 1 December 2026 on both drivers, and reported: a failed value check prints a password field's value, as a
-// test's own failure does in the run's trace. The wording is the runner's check's, not the door's.
-const passwordFinding = "a failed value check prints a password field's value, on both drivers (reported 1 December 2026)"
+// D175: a password field's value is withheld wherever it would show, whatever it holds (lane D6's fix, D143's rule).
+const passwordCheck = "await expect(page.getByTestId('password')).toHaveValue('nothing like it', { timeout: 1000 })" // fails on purpose, well within the line's time
 
-test("a failed value check on a password field prints nothing of the field's value", { timeout: 600_000, todo: passwordFinding }, async (t) => {
-  const { command, printed, close } = await keptScreen(t)
-  const line = "await expect(page.getByTestId('password')).toHaveValue('nothing like it', { timeout: 1000 })" // fails on purpose, well within the line's time
-  const checked = await command('retest session try toHaveValue on the password field', ['session', 'try', line])
-  assert.equal(checked.code, 1, `${checked.stdout}${checked.stderr}`)
-  await close()
-  assert.equal(printed.some((text) => textHolds(text, password)), false, "nothing any command printed holds the password field's value in any form")
-})
+for (const engine of engines) {
+  test(`a password field's value is in nothing either door prints or returns, and in no file of the project, on ${engine}`, { timeout: 900_000 }, async (t) => {
+    const kept = await keptScreen(t, engine, 9)
+    const { command, printed, close, folder } = kept
+    const ran = printed.join('')
+    assert.match(ran, /the value of a password field/, "the run's trace says the value is withheld")
+    const failing = await command('retest session try a failing value check', ['session', 'try', passwordCheck])
+    assert.equal(failing.code, 1, `${failing.stdout}${failing.stderr}`)
+    assert.match(failing.stdout, /the value of a password field/)
+    const passing = await command('retest session try a passing value check', ['session', 'try', "await expect(page.getByTestId('password')).not.toHaveValue('')"])
+    assert.equal(passing.code, 0, `${passing.stdout}${passing.stderr}`)
+    const read = await command('retest session try a read', ['session', 'try', "console.log('read:', await page.getByTestId('password').inputValue())"])
+    assert.equal(read.code, 1, `the read is refused\n${read.stdout}${read.stderr}`)
+    const look = await command('retest session look', ['session', 'look'])
+    assert.equal(look.code, 0, look.stderr)
+    if (drivenByPlaywright()) assert.match(look.stdout, /\n {11}textbox "Password" \[password\]: value withheld\n/, 'the tree says the value is withheld')
+    assert.equal((await command('retest session look --trace', ['session', 'look', '--trace'])).code, 0)
+    const run = runFolderOf(folder)
+    assert.equal((await command('retest inspect', ['inspect', run])).code, 0)
+    assert.equal((await command('retest inspect --json', ['inspect', run, '--json'])).code, 0)
+
+    // The other door, on the same screen: a failing check and a look through `retest mcp`.
+    const client = new McpClient(kept)
+    t.after(() => client.child.kill('SIGKILL'))
+    await client.result('initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'the integration test', version: '1.0.0' } })
+    client.child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`)
+    assert.match(await client.tool('try', { session: 's1', line: passwordCheck }), /the value of a password field/)
+    await client.tool('look', { session: 's1' })
+    client.child.stdin.end()
+    assert.equal(await client.exited, 0, 'the server ends with 0 when its input ends')
+
+    await close()
+    const locked = (paths: readonly string[]): void => t.diagnostic(`not read, held by the running browser for itself alone: ${paths.join(', ')}`)
+    assert.equal([...printed, ...client.answers].some((text) => textHolds(text, password)), false, "nothing either door printed or returned holds the password field's value in any form")
+    assert.deepEqual(filesHolding(folder, password, locked), [], "no file of the project holds the password field's value, the run folder and the holder's files included")
+  })
+}
