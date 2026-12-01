@@ -224,10 +224,13 @@ for (const name of ['retest-answer', 'retest-read']) customElements.define(name,
     const { recorder, media, page, clock, probe } = await recordingOn(t, engine, site.url, undefined)
     const visits = [['/blue', isBlue], ['/green', isGreen], [`${other}/blue`, isBlue], [`${other}/green`, isGreen], ['/blue', isBlue], ['/green', isGreen]] as const
     const missing: string[] = []
+    // On the stream a page is kept within the floor's time and its picture's; on the loop within a screenshot's round
+    // trip, which a loaded Mac stretched to seconds on WebKit, so the loop's case waits up to three screenshots' limits.
+    const dwellMs = frameRoute(engine) === 'screencast' ? paintFloorMs + 2000 : 15_000
     for (const [url, shows] of visits) {
       const fromUs = clock()
       await goto(page, url)
-      if (!(await keptColour(recorder.recording('web'), fromUs, clock, shows, paintFloorMs + 1000))) missing.push(url)
+      if (!(await keptColour(recorder.recording('web'), fromUs, clock, shows, dwellMs))) missing.push(url)
     }
     const [recording] = await recorder.finish()
     t.diagnostic(`${engine}: ${visits.length - missing.length} of ${visits.length} still pages kept; ${describeProbe(engine, probe, 0, recording)}`)
@@ -236,11 +239,18 @@ for (const name of ['retest-answer', 'retest-read']) customElements.define(name,
   })
 
   test(`${engine}: a recording in Retest's own process is VP9 in WebM, and keeps its frames for AI checks`, { timeout: 120_000 }, async (t) => {
-    const site = await servePages(t, { '/': `<body style="margin:0;background:rgb(0,0,255)"><script>setTimeout(() => { document.body.style.background = 'rgb(0,255,0)' }, 700)</script>` })
+    // The page turns green when the case asks, once a blue frame is kept: a loop of screenshots sees a state only if it
+    // lasts one screenshot's round trip, which a loaded Mac stretched past the 700 ms this page once stayed blue.
+    const site = await servePages(t, { '/': `<body style="margin:0;background:rgb(0,0,255)"><button data-testid="go" style="position:absolute;left:0;top:0;width:8px;height:8px;border:0;background:rgb(0,0,255)" onclick="document.body.style.background = 'rgb(0,255,0)'"></button>` })
     const { recorder, media, page, clock, runFolder, probe } = await recordingOn(t, engine, site.url, undefined)
     const openedUs = clock()
     await goto(page, '/')
-    const keptGreen = await keptColour(recorder.recording('web'), openedUs, clock, isGreen)
+    const keptBlue = await keptColour(recorder.recording('web'), openedUs, clock, isBlue)
+    if (!keptBlue) t.diagnostic(`${engine}: no blue frame kept; the page was opened at ${openedUs} us; kept: ${JSON.stringify(await keptTimeline(recorder.recording('web'), 0, clock()))}; ${describeProbe(engine, probe, openedUs)}`)
+    assert.ok(keptBlue, 'the recording kept a frame of the page as it opened')
+    const changedUs = clock()
+    okResult(await page.execute({ kind: 'click', locator: { by: 'testId', value: 'go' } }, defaultTimeouts.action))
+    const keptGreen = await keptColour(recorder.recording('web'), changedUs, clock, isGreen)
     // What the store held and the probe saw, for a failure on a loaded machine where the first frames came late (macOS).
     if (!keptGreen) t.diagnostic(`${engine}: no green frame kept; the page was opened at ${openedUs} us; kept: ${JSON.stringify(await keptTimeline(recorder.recording('web'), 0, clock()))}; ${describeProbe(engine, probe, openedUs)}`)
     assert.ok(keptGreen, 'the recording kept a frame of the page after it changed')
@@ -261,6 +271,7 @@ for (const name of ['retest-answer', 'retest-read']) customElements.define(name,
       if (!(pixels.some(isBlue) && pixels.some(isGreen))) t.diagnostic(`${engine}: the video's frames ${JSON.stringify(pixels)}; ${describeProbe(engine, probe, openedUs, recording)}`)
       assert.ok(pixels.some(isBlue) && pixels.some(isGreen))
     }
+    t.diagnostic(`${engine}: the floor took ${probe.pictures} pictures`)
     assert.equal(await media.close(), undefined)
   })
 
@@ -316,7 +327,7 @@ for (const name of ['retest-answer', 'retest-read']) customElements.define(name,
       if (!(pixels.some(isBlue) && pixels.some(isGreen))) t.diagnostic(`${engine}: the video's frames ${JSON.stringify(pixels)}; ${describeProbe(engine, probe, openedUs, recording)}`)
       assert.ok(pixels.some(isBlue) && pixels.some(isGreen))
     }
-    t.diagnostic(`${engine} ${recording.mode}: ${trials + late} stretches, ${kept.length} kept frames, none red; the stream waits ${restartHoldMs} ms after a stretch`)
+    t.diagnostic(`${engine} ${recording.mode}: ${trials + late} stretches, ${kept.length} kept frames, none red; the stream waits ${restartHoldMs} ms after a stretch; the floor took ${probe.pictures} pictures`)
     assert.equal(await media.close(), undefined)
   })
 
@@ -428,7 +439,7 @@ for (const name of ['retest-answer', 'retest-read']) customElements.define(name,
     const pixels = decodedVideo(join(runFolder, recording.path))
     if (pixels === undefined) t.diagnostic('no ffmpeg of the machine to decode the video with; every encoded frame is a kept frame, and none of those was red')
     else assert.equal(pixels.some(isRed), false, 'no decoded video frame shows the red page')
-    t.diagnostic(`${engine} ${recording.mode}: ${typed} pairs of stretches 100 ms apart, ${inside} ending inside the hold, ${kept.length} kept frames, none red`)
+    t.diagnostic(`${engine} ${recording.mode}: ${typed} pairs of stretches 100 ms apart, ${inside} ending inside the hold, ${kept.length} kept frames, none red; the floor took ${probe.pictures} pictures`)
     assert.equal(await media.close(), undefined)
   })
 

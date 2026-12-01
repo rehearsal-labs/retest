@@ -14,8 +14,10 @@ export type CaptureProbe = {
   readonly handed: number[]
   /** When the source was started, on the same clock. */
   startedUs?: number
-  /** The source's own counts, once it was stopped. */
+  /** The source's own counts, once it was stopped: the latest source's, since a stretch's end opens a new one. */
   stats?: CaptureStats
+  /** The pictures the stream's floor took, over every source of the page. */
+  pictures: number
   readonly loop: ReturnType<typeof monitorEventLoopDelay>
 }
 
@@ -28,7 +30,7 @@ export type CaptureProbe = {
 export function probeFrames(page: object, clock: () => number): CaptureProbe {
   const loop = monitorEventLoopDelay({ resolution: 10 })
   loop.enable()
-  const probe: CaptureProbe = { handed: [], loop }
+  const probe: CaptureProbe = { handed: [], loop, pictures: 0 }
   const own: unknown = Reflect.get(page, 'frameSource')
   if (typeof own !== 'function') return probe
   const traced = (source: FrameSource): FrameSource => ({
@@ -45,6 +47,7 @@ export function probeFrames(page: object, clock: () => number): CaptureProbe {
     stop: async (timeoutMs) => {
       const stats = await source.stop(timeoutMs)
       probe.stats = stats
+      probe.pictures += stats.pictures ?? 0
       return stats
     },
   })
@@ -65,6 +68,7 @@ export function describeProbe(engine: string, probe: CaptureProbe, openedUs: num
     startedMs: probe.startedUs === undefined ? undefined : ms(probe.startedUs),
     openedMs: ms(openedUs),
     handed: probe.handed.length,
+    floorPictures: probe.pictures,
     handedMs: probe.handed.slice(0, 20).map(ms),
     stats: probe.stats === undefined ? 'not stopped yet' : { mode: probe.stats.mode, delivered: probe.stats.delivered, superseded: probe.stats.superseded, dropped: probe.stats.dropped, pictures: probe.stats.pictures ?? 0, problems: probe.stats.problems },
     loop: loopMs,

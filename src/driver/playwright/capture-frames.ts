@@ -20,6 +20,14 @@ export const restartHoldMs = 300
 
 /** How long one screenshot of the loop may take. */
 const grabTimeoutMs = 5000
+
+/**
+ * How much sooner than the loop's own limit Playwright gives up a screenshot of it. A screenshot Playwright gave up has
+ * settled, as one failed capture, and the loop asks again; one that has not settled when the loop's limit comes ends
+ * capture for good. A loaded Mac took over 5 s for one WebKit screenshot, and the recording of the rest of the test was
+ * lost (lane E, 2 December 2026).
+ */
+const screenshotSettleMs = 1000
 const keptProblems = 8
 
 /**
@@ -97,6 +105,9 @@ function onPageLost(page: Page, listener: (reason: string) => void): () => void 
 /**
  * A loop of screenshots of the page, JPEG at the page's own CSS size, for Firefox and for WebKit on macOS. Each picture
  * is asked for on the cadence and none while frames are withheld; its read window is from its request to its arrival.
+ * Playwright gives a screenshot up `screenshotSettleMs` before the loop would, so a slow one is one failed capture. A
+ * state of the page shorter than one screenshot's round trip can be missed: the screen between two captures is never
+ * seen, and under load a round trip took 0.9 s on Firefox and over 5 s on WebKit on a Mac running 16 test files.
  */
 function screenshotLoop(session: PageSession, identity: RecordIdentity, refused: string | undefined): FrameSource {
   const { page } = session
@@ -108,7 +119,7 @@ function screenshotLoop(session: PageSession, identity: RecordIdentity, refused:
     onLost: (listener) => onPageLost(page, listener),
     grab: async (timeoutMs, signal, withheld): Promise<GrabbedImage> => {
       if (withheld()) return { ok: false, problem: 'Pixels are withheld before the screenshot request.', withheld: true }
-      const taking = page.screenshot({ type: 'jpeg', scale: 'css', caret: 'initial', animations: 'allow', timeout: Math.max(1, timeoutMs) })
+      const taking = page.screenshot({ type: 'jpeg', scale: 'css', caret: 'initial', animations: 'allow', timeout: Math.max(1, timeoutMs - screenshotSettleMs) })
       taking.catch(() => undefined)
       try {
         const bytes = await untilAborted(taking, signal)

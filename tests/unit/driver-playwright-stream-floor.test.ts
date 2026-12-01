@@ -3,7 +3,7 @@ import type { PageSession } from '../../src/driver/playwright/session.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import { paintFloorMs, PlaywrightStreamSource, restartHoldMs } from '../../src/driver/playwright/capture-frames.ts'
+import { pageFrameSource, paintFloorMs, PlaywrightStreamSource, restartHoldMs } from '../../src/driver/playwright/capture-frames.ts'
 import { microsecondsSince } from '../../src/media/capture.ts'
 
 // The floor under Playwright's frame stream (lane E, 2 December 2026): Chrome sends a frame only when the page paints,
@@ -228,5 +228,40 @@ describe('the floor under the frame stream', () => {
     await source.stop(1000)
     await delay(paintFloorMs + 200)
     assert.equal(page.pictures(), 0)
+  })
+})
+
+describe('the loop of screenshots Firefox and WebKit on macOS record with', () => {
+  test('a screenshot slower than its limit is one failed capture, and the loop asks again rather than ending', async () => {
+    const listeners = new Map<string, Set<Listener>>()
+    const timeouts: number[] = []
+    const page = {
+      on: (event: string, listener: Listener): void => {
+        const set = listeners.get(event) ?? new Set<Listener>()
+        set.add(listener)
+        listeners.set(event, set)
+      },
+      off: (event: string, listener: Listener): void => void listeners.get(event)?.delete(listener),
+      // A screenshot that honours its timeout as Playwright's does: the second is slow and gives up at its limit.
+      screenshot: async (options: { timeout: number }): Promise<Buffer> => {
+        timeouts.push(options.timeout)
+        if (timeouts.length !== 2) return pictureBytes
+        await delay(options.timeout)
+        throw new Error(`Timeout ${options.timeout}ms exceeded.`)
+      },
+    }
+    const session = { engine: 'firefox', page, lost: () => undefined } as unknown as PageSession
+    const identity = { testId: 'loop', attemptId: 'loop1', app: 'web', sessionId: 'loop1:web' }
+    const source = pageFrameSource(session, identity, identity)
+    const frames: CapturedFrame[] = []
+    let ended: string | undefined
+    const answer = await source.start({ fps: 10, clock: microsecondsSince(performance.now()), deliver: (frame) => void frames.push(frame), ended: (reason) => void (ended = reason), timeoutMs: 15_000 })
+    assert.ok(answer.ok, JSON.stringify(answer))
+    await delay(5300) // past the loop's own limit of 5 s for the slow screenshot
+    const stats = await source.stop(1000)
+    assert.equal(ended, undefined, 'the loop did not end')
+    assert.ok(timeouts.length >= 3 && frames.length >= 2, `a capture after the slow one was handed on: ${timeouts.length} asked, ${frames.length} handed on`)
+    assert.ok(timeouts.every((timeout) => timeout < 5000), `Playwright gives each screenshot up before the loop's own limit: ${timeouts.join(', ')}`)
+    assert.ok(stats.problems.some((problem) => /could not be pictured/.test(problem)), JSON.stringify(stats.problems))
   })
 })
