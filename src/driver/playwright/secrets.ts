@@ -234,7 +234,8 @@ function secretRefusal(refused: RefusedArming, arming: Arming): Failure {
         details: { field: refused.field },
       }
     case 'read-only':
-      return ruleRefusal('R7', { class: 'not_actionable', happened: `Could not fill ${field} with ${shown}: it is read-only.`, todo: reachAdviceFor('editable'), details: { check: 'editable', inputSent: false } })
+      // A read-only field holds Playwright's own fill back the same way, so no rule names it (D151).
+      return { class: 'not_actionable', message: `Could not fill ${field} with ${shown}: it is read-only.`, details: { check: 'editable', inputSent: false } }
     case 'unfocused':
       return ruleRefusal('R7', {
         class: 'not_actionable',

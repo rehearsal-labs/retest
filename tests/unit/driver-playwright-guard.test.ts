@@ -69,11 +69,11 @@ describe('a press', () => {
     assert.equal(judged.kind === 'failed' && judged.failure.class, 'outcome_unknown')
   })
 
-  test('stopped until the time ran out names the element on top and how many events were stopped', () => {
+  test("stopped until the time ran out names the element on top and how many events were stopped, as R7's refusal of a cover that stays", () => {
     assert.deepEqual(pressTaken({ recipe: save, action: 'click' }, { kind: 'again', landedOn: '<div id="cover">', event: 'pointerdown' }, 6), {
       class: 'not_actionable',
-      message: `Could not click getByTestId('save'): another element, <div id="cover">, was on top of it each time Retest pressed. Retest stopped each press before the page received it.`,
-      details: { check: 'hit-target', interceptedBy: '<div id="cover">', event: 'pointerdown', stoppedEvents: 6 },
+      message: `Refused: R7 real-input\nCould not click getByTestId('save'): another element, <div id="cover">, was on top of it each time Retest pressed. Retest stopped each press before the page received it.\nClose what covers it first, or check that it belongs there.`,
+      details: { check: 'hit-target', interceptedBy: '<div id="cover">', event: 'pointerdown', stoppedEvents: 6, rule: 'R7' },
     })
   })
 })
