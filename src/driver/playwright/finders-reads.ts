@@ -6,7 +6,8 @@ import type { Locator } from './library.ts'
 import type { PageSession } from './session.ts'
 import { DeadlineReached } from './call.ts'
 import { isTimeout } from './errors.ts'
-import { markPart } from './finders-engine.ts'
+import { lookEngineName, markPart } from './finders-engine.ts'
+import { ownPartIn } from './joined-selector.ts'
 import { locate } from './locators.ts'
 
 // Lane D6 (C-069): what a read of the test's asks of a look beyond what every look reads, read in the same task as the
@@ -41,7 +42,7 @@ export async function markSecretField(session: PageSession, command: ResolvedFil
   const located = locate(session.page, command.locator)
   if (!located.ok) return
   // A note that fails found no field: the field or its document went as the fill ended.
-  const noting = located.locator.locator(markPart).count().then(
+  const noting = ownPartIn(located.locator, lookEngineName, markPart).count().then(
     () => undefined,
     () => undefined,
   )

@@ -59,14 +59,76 @@ export function joinedParts(value: unknown): readonly string[] | undefined {
 export function checkJoined(base: unknown, built: unknown, engines: readonly string[]): void {
   const after = joinedParts(built)
   if (after === undefined) return
-  const before = joinedParts(base) ?? []
+  checkParts(joinedParts(base) ?? [], after, engines)
+}
+
+/**
+ * Checks that Playwright reads `selector`, sent on its own as an element handle's query is, as exactly the parts
+ * `engines` names; throws a refusal, Retest's own fault, otherwise.
+ *
+ * @example checkSelector('retest-files-3f9c…=read:1', ['retest-files-3f9c…'])
+ */
+export function checkSelector(selector: string, engines: readonly string[]): void {
+  checkParts([], playwrightParts(selector), engines)
+}
+
+function checkParts(before: readonly string[], after: readonly string[], engines: readonly string[]): void {
   const tail = after.slice(before.length)
   const kept = before.every((part, index) => after[index] === part)
   if (kept && tail.length === engines.length && tail.every((part, index) => partEngine(part) === engines[index])) return
   const read = tail.map(partEngine)
-  throw new Refusal('A selector Playwright would read otherwise than Retest built it', ({ command }): Failure => ({
+  throw retestFault(`Retest built a selector that Playwright would read as ${read.length} ${read.length === 1 ? 'part' : 'parts'} (${read.join(', ') || 'none'}) where it joined ${engines.length} (${engines.join(', ') || 'none'}), so it sent nothing.`)
+}
+
+function retestFault(problem: string): Refusal {
+  return new Refusal('A selector Playwright would read otherwise than Retest built it', ({ command }): Failure => ({
     class: 'test_error',
-    message: `Could not ${command}: Retest built a selector that Playwright would read as ${read.length} ${read.length === 1 ? 'part' : 'parts'} (${read.join(', ') || 'none'}) where it joined ${engines.length} (${engines.join(', ') || 'none'}), so it sent nothing. This is a fault of Retest, not of the test or the app.`,
+    message: `Could not ${command}: ${problem} This is a fault of Retest, not of the test or the app.`,
     details: { inputSent: false, retestFault: true },
   }))
+}
+
+// What Playwright's splitter reads inside a part's body: a quote, a double quote or a backtick opens a run that takes in
+// the parts after it, `>>` ends the part, and a backslash hides the character after it. It trims each part, so white
+// space at either end of a body is lost.
+const splitterCharacter = /['"`\\]|>>/
+
+/**
+ * One part of Retest's own selector engine `engine`, its body as it is written. Every part Retest writes that is not a
+ * test's locator is made here, so whatever comes before or after it Playwright reads it as one part of that engine.
+ * Each engine's body is written with no character Playwright's splitter reads (base64url, or JSON percent-encoded with
+ * its quotes too); one that holds a quote, a double quote, a backtick, a backslash or `>>`, or white space at either end,
+ * is refused as Retest's own fault and never sent.
+ *
+ * @example ownPart('retest-look-3f9c…', 'p:0f3a-2') // 'retest-look-3f9c…=p:0f3a-2'
+ */
+export function ownPart(engine: string, body: string): string {
+  if (!engineName.test(engine) || engine.startsWith('*')) throw retestFault(`Retest named one of its own selector engines ${JSON.stringify(engine)}, which is no name Playwright reads, so it sent nothing.`)
+  if (splitterCharacter.test(body) || body.trim() !== body) throw retestFault(`Retest wrote a part of its own selector holding a character Playwright's splitter reads, so it sent nothing.`)
+  return `${engine}=${body}`
+}
+
+/** What a Retest part can join: a page, a frame, a frame locator or a locator. */
+export type PartScope<L> = { locator(selector: string): L }
+
+/**
+ * `scope.locator(part)`, held to what Retest joined: the scope's own parts, then `part` alone, read by `engine`.
+ *
+ * @example ownPartIn(page, lookEngineName, changesPart).textContent()
+ */
+export function ownPartIn<L>(scope: PartScope<L>, engine: string, part: string): L {
+  const joined = scope.locator(part)
+  checkJoined(scope, joined, [engine])
+  return joined
+}
+
+/**
+ * `left.or(right)`, held to what Retest joined: the left's own parts, then one `or` part that holds the right's.
+ *
+ * @example orIn(answer, collector).textContent()
+ */
+export function orIn<L extends { or(other: L): L }>(left: L, right: L): L {
+  const joined = left.or(right)
+  checkJoined(left, joined, ['internal:or'])
+  return joined
 }

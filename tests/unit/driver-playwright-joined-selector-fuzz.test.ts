@@ -1,9 +1,19 @@
 import type { FinderStep, InnerStep, LocatorDialect, LocatorRecipe, LocatorStep } from '../../src/protocol/locator.ts'
+import type { LookFacts } from '../../src/protocol/look-facts.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { actionEngineName, actionPart } from '../../src/driver/playwright/actions-world.ts'
+import { measureEngineName, measurePart } from '../../src/driver/playwright/capture-measure.ts'
 import { Refusal } from '../../src/driver/playwright/errors.ts'
-import { lookEngineName } from '../../src/driver/playwright/finders-engine.ts'
+import { frameScope } from '../../src/driver/playwright/finders.ts'
+import { answerPart, changesPart, collectPart, lookEngineName, markPart, pinnedAnywherePart, pinPart, visiblePart } from '../../src/driver/playwright/finders-engine.ts'
+import { guardEngineName, guardPart } from '../../src/driver/playwright/guard.ts'
+import { checkSelector, orIn, ownPartIn } from '../../src/driver/playwright/joined-selector.ts'
 import { locateIn } from '../../src/driver/playwright/locators.ts'
+import { filesEngineName, filesPart } from '../../src/driver/playwright/page-events-files.ts'
+import { fieldEngineName, fieldPart } from '../../src/driver/playwright/pictures-fields.ts'
+import { maskEngineName, maskPart } from '../../src/driver/playwright/pictures-mask.ts'
+import { pageReadingEngineName, pageReadingSelector } from '../../src/driver/playwright/runtime-page-text.ts'
 import { frameLocator, locatorProblem, locatorSteps } from '../../src/protocol/locator.ts'
 import { JoinedPage, parseSelector } from '../support/joined-locators.ts'
 
@@ -181,9 +191,12 @@ function meantParts(step: LocatorStep, dialect: LocatorDialect | undefined, befo
   return [...own, ...(step.pick === undefined ? [] : ['nth'])]
 }
 
+function meantFrames(built: LocatorRecipe): string[] {
+  return (built.frame ?? []).flatMap((frame) => [...meantChain(locatorSteps(frameLocator(frame, built)), built.dialect), 'internal:control'])
+}
+
 function meant(built: LocatorRecipe): string[] {
-  const frames = (built.frame ?? []).flatMap((frame) => [...meantChain(locatorSteps(frameLocator(frame, built)), built.dialect), 'internal:control'])
-  return [...frames, ...meantChain(locatorSteps(built), built.dialect)]
+  return [...meantFrames(built), ...meantChain(locatorSteps(built), built.dialect)]
 }
 
 // What Playwright's parser read: each part by its engine, and a nested locator's parts in brackets after it. Playwright
@@ -264,4 +277,114 @@ test(`every chain Retest joins is read by Playwright 1.65.1 as exactly the steps
   assert.ok(withPattern > chains / 4, `too few chains with a pattern: ${withPattern}`)
   assert.ok(withSpaced > chains / 4, `too few chains with text Retest makes a pattern of: ${withSpaced}`)
   assert.ok(withCss > chains / 10, `too few chains with a CSS step joined to others: ${withCss}`)
+})
+
+// The parts Retest writes that are no test's locator, each joined after a recipe's locator, or after the frame a recipe
+// opens, as the driver joins them: the look's (finders-engine.ts), the action reads (actions-world.ts), the layout
+// measure (capture-measure.ts), the guard's (guard.ts), the fields' (pictures-fields.ts), the masks'
+// (pictures-mask.ts), the page reading (runtime-page-text.ts) and the files finder (page-events-files.ts), and each
+// joined by `or` after a part of its own as the measure, the masks and the look join them. Where a part carries words of
+// the test or the page (a select option's text, a reading's text, an id or a token), the generator writes them with every
+// character Playwright's splitter reads. Playwright's own parser must read the recipe's steps, then that one part by its
+// engine, its body whole, and the body must give back what was written into it.
+
+const partsSeed = 20261203
+const partChains = 1000
+
+type OwnPart = { readonly name: string; readonly engine: string; readonly part: string; readonly sent: unknown; readonly read: (body: string) => unknown }
+
+const fromBase64 = (body: string): unknown => JSON.parse(Buffer.from(body, 'base64url').toString('utf8'))
+const fromPercent = (body: string): unknown => JSON.parse(decodeURIComponent(body))
+const asWritten = (body: string): unknown => body
+
+function commandOf(body: string): unknown {
+  const value = fromBase64(body)
+  return typeof value === 'object' && value !== null && 'command' in value ? value.command : undefined
+}
+
+function factsOf(body: string): unknown {
+  const [kind, request, groups, letters, facts] = body.split(':')
+  return { head: [kind, request, groups, letters].join(':'), facts: facts === undefined ? undefined : fromBase64(facts) }
+}
+
+function ownParts(): OwnPart[] {
+  const request = `r${Math.floor(next() * 1000)}`
+  const key = `${Math.floor(next() * 4096).toString(16)}-${Math.floor(next() * 50)}`
+  const facts: LookFacts = { attribute: text(), css: text() }
+  const choices = [text(), text()]
+  const queries = [{ text: text(), ignoreCase: chance(0.5) }, { text: text(), ignoreCase: false }]
+  const command = { op: 'arm', action: 'fill', origins: [text()], texts: 2 }
+  const measureId = text()
+  const measured = { op: 'measure', targets: [text()], words: true, limit: 5 }
+  const field = { op: 'watch', token: text() }
+  const mask = { id: text(), op: 'mark' }
+  const asked = 1 + Math.floor(next() * 99)
+  const shown = chance(0.5)
+  const multiple = chance(0.5)
+  return [
+    { name: 'collectPart', engine: lookEngineName, part: collectPart(request, 1), sent: `c:${request}:1`, read: asWritten },
+    { name: 'answerPart', engine: lookEngineName, part: answerPart(request, 2, { keyed: true, frameView: true, facts }), sent: { head: `a:${request}:2:kv`, facts }, read: factsOf },
+    { name: 'visiblePart', engine: lookEngineName, part: visiblePart(shown), sent: `v:${shown ? 1 : 0}`, read: asWritten },
+    { name: 'pinPart', engine: lookEngineName, part: pinPart(key), sent: `p:${key}`, read: asWritten },
+    { name: 'pinnedAnywherePart', engine: lookEngineName, part: pinnedAnywherePart(key), sent: `q:${key}`, read: asWritten },
+    { name: 'markPart', engine: lookEngineName, part: markPart, sent: 'm', read: asWritten },
+    { name: 'changesPart', engine: lookEngineName, part: changesPart, sent: 'n', read: asWritten },
+    { name: 'actionPart select', engine: actionEngineName, part: actionPart({ read: 'select', choices, multiple, runs: true }), sent: { read: 'select', choices, multiple, runs: true }, read: fromPercent },
+    { name: 'actionPart selection', engine: actionEngineName, part: actionPart({ read: 'selection', choices }), sent: { read: 'selection', choices }, read: fromPercent },
+    { name: 'actionPart label', engine: actionEngineName, part: actionPart({ find: 'label' }), sent: { find: 'label' }, read: fromPercent },
+    { name: 'measurePart', engine: measureEngineName, part: measurePart(measureId, measured), sent: { id: measureId, ...measured }, read: fromBase64 },
+    { name: 'guardPart', engine: guardEngineName, part: guardPart(command), sent: command, read: commandOf },
+    { name: 'fieldPart', engine: fieldEngineName, part: fieldPart(field), sent: field, read: fromBase64 },
+    { name: 'maskPart', engine: maskEngineName, part: maskPart(mask), sent: mask, read: fromBase64 },
+    { name: 'pageReadingSelector', engine: pageReadingEngineName, part: pageReadingSelector(queries), sent: { queries }, read: fromPercent },
+    { name: 'filesPart', engine: filesEngineName, part: filesPart('read', asked), sent: `read:${asked}`, read: asWritten },
+  ]
+}
+
+// The body Playwright's parser read in the last part of `selector`.
+function lastBody(selector: string): unknown {
+  const parsed = parseSelector(selector)
+  const parts: unknown = typeof parsed === 'object' && parsed !== null && 'parts' in parsed ? parsed.parts : undefined
+  const last: unknown = Array.isArray(parts) ? parts.at(-1) : undefined
+  return typeof last === 'object' && last !== null && 'body' in last ? last.body : undefined
+}
+
+test(`every part Retest writes of its own is read by Playwright 1.65.1 after every chain as that one part, its body whole (${partChains} chains, seed ${partsSeed})`, () => {
+  state = partsSeed
+  const page = new JoinedPage()
+  const wrong: string[] = []
+  let joins = 0
+  for (let index = 0; index < partChains; index += 1) {
+    const chain = recipe()
+    if (locatorProblem(chain) !== undefined) continue
+    const located = locateIn(page, chain)
+    const framed = frameScope(page, chain)
+    if (!located.ok || !framed.ok) {
+      wrong.push(`${JSON.stringify(chain)}: the driver did not build it`)
+      continue
+    }
+    for (const own of ownParts()) {
+      const body = own.part.slice(own.engine.length + 1)
+      const holds = (selector: string, names: readonly string[], where: string): void => {
+        const read = readParts(parseSelector(selector))
+        if (JSON.stringify(read) !== JSON.stringify(names)) wrong.push(`${own.name} ${where}: Playwright reads ${read.join(', ')}; Retest built ${names.join(', ')}`)
+        else if (lastBody(selector) !== body && names.at(-1) === own.engine) wrong.push(`${own.name} ${where}: Playwright reads the body ${String(lastBody(selector))}; Retest wrote ${body}`)
+      }
+      try {
+        if (JSON.stringify(own.read(body)) !== JSON.stringify(own.sent)) wrong.push(`${own.name}: its body gives back ${JSON.stringify(own.read(body))}, not ${JSON.stringify(own.sent)}`)
+        checkSelector(own.part, [own.engine])
+        holds(own.part, [own.engine], 'alone')
+        holds(ownPartIn(located.locator, own.engine, own.part)._selector, [...meant(chain), own.engine], `after ${JSON.stringify(chain)}`)
+        holds(ownPartIn(framed.scope, own.engine, own.part)._selector, [...meantFrames(chain), own.engine], `in the document of ${JSON.stringify(chain)}`)
+        const joined = orIn(ownPartIn(page, own.engine, own.part), ownPartIn(located.locator, own.engine, own.part))._selector
+        holds(joined, [own.engine, `internal:or(${[...meant(chain), own.engine].join(', ')})`], `or after ${JSON.stringify(chain)}`)
+        joins += 4
+      } catch (error) {
+        const said = error instanceof Refusal ? error.failureFor({ command: 'observe', timeoutMs: 0, inputSent: false }).message : error instanceof Error ? error.message : String(error)
+        wrong.push(`${own.name} after ${JSON.stringify(chain)}: the driver refused it: ${said}`)
+      }
+    }
+  }
+  assert.deepEqual(wrong.slice(0, 10), [])
+  assert.ok(joins > partChains * 16 * 2, `too few joins: ${joins}`)
 })

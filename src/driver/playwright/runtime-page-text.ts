@@ -7,6 +7,7 @@ import { titleReadLimit } from '../../protocol/page-facts.ts'
 import { parse, s } from '../../protocol/schema.ts'
 import { Call } from './call.ts'
 import { connectionEnded, failureFromPlaywright, isBetweenDocuments } from './errors.ts'
+import { ownPart, ownPartIn } from './joined-selector.ts'
 
 // Lane B7, the page's text for host checks, read where the page cannot change the answer. A finder registered with
 // `contentScript` runs in Playwright's own world on all three engines (probe A1): the page's scripts share the document
@@ -18,6 +19,9 @@ import { connectionEnded, failureFromPlaywright, isBetweenDocuments } from './er
 
 // Made once per process, so no test's string can name the finder.
 const finderName = `retest_page_reading_${randomBytes(8).toString('hex')}`
+
+/** The name of the page reading's selector engine in this process. */
+export const pageReadingEngineName: string = finderName
 
 /**
  * The finder, as Playwright evaluates it in its own world of every document a query reaches. Its selector is the
@@ -65,7 +69,7 @@ const answerSchema = s.object({ body: s.boolean(), found: s.array(s.boolean()), 
 export function pageReadingSelector(queries: readonly TextQuery[]): string {
   const asked = { queries: queries.map((query) => ({ text: query.text, ignoreCase: query.ignoreCase })) }
   const body = encodeURIComponent(JSON.stringify(asked)).replace(/[!'()*~]/g, (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`)
-  return `${finderName}=${body}`
+  return ownPart(finderName, body)
 }
 
 /** Reads a reading's answer, as the finder wrote it, for `asked` questions; anything else is refused, never read in part. */
@@ -127,6 +131,6 @@ export async function readPageText(session: PageSession, queries: readonly TextQ
 
 // Every question of a reading, answered by one query in Playwright's own world of the main frame's document.
 async function readAll(session: PageSession, call: Call, queries: readonly TextQuery[]): Promise<ReadingAnswer> {
-  const text = await call.within(session.page.locator(pageReadingSelector(queries)).textContent({ timeout: call.deadline.commandTimeoutMs }))
+  const text = await call.within(ownPartIn(session.page, finderName, pageReadingSelector(queries)).textContent({ timeout: call.deadline.commandTimeoutMs }))
   return readingAnswer(text, queries.length)
 }

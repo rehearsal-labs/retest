@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { Refusal } from '../../src/driver/playwright/errors.ts'
-import { checkJoined, partEngine } from '../../src/driver/playwright/joined-selector.ts'
+import { actionEngineName, actionPart } from '../../src/driver/playwright/actions-world.ts'
+import { pinPart } from '../../src/driver/playwright/finders-engine.ts'
+import { checkJoined, checkSelector, ownPart, partEngine } from '../../src/driver/playwright/joined-selector.ts'
 import { selectorPattern, selectorSafeSource } from '../../src/driver/playwright/selector-patterns.ts'
 import { JoinedLocator, JoinedPage } from '../support/joined-locators.ts'
 
@@ -109,5 +111,39 @@ describe('a joined selector', () => {
       },
     )
     assert.throws(() => checkJoined(page, items, ['internal:text']), Refusal)
+  })
+
+  test("refuses a part of Retest's own that holds a character Playwright's splitter reads, as Retest's own fault", () => {
+    const refusedAsRetestFault = (error: unknown): boolean => {
+      assert.ok(error instanceof Refusal)
+      const failure = error.failureFor({ command: 'observe', timeoutMs: 1000, inputSent: false })
+      assert.equal(failure.class, 'test_error')
+      assert.match(failure.message, /^Could not observe: Retest wrote a part of its own selector holding a character Playwright's splitter reads, so it sent nothing\. This is a fault of Retest, not of the test or the app\.$/)
+      assert.deepEqual(failure.details, { inputSent: false, retestFault: true })
+      return true
+    }
+    for (const body of ["it's", 'say "hi"', 'run `make`', 'a >> b', 'back\\slash', ' padded', 'padded ']) assert.throws(() => ownPart('retest-look-0', body), refusedAsRetestFault, body)
+    assert.throws(() => pinPart("0f3a'2"), refusedAsRetestFault)
+    assert.throws(() => ownPart('*retest-look-0', 'm'), Refusal)
+    assert.throws(() => ownPart('retest look', 'm'), Refusal)
+    assert.equal(ownPart('retest-look-0', 'p:0f3a-2'), 'retest-look-0=p:0f3a-2')
+    assert.equal(ownPart('retest-look-0', 'a>b'), 'retest-look-0=a>b')
+  })
+
+  test("writes an action read's quote as %27, so a select option's own quote opens nothing, and its engine reads it back", () => {
+    const request = { read: 'selection', choices: ["Ada's", 'say "hi"', 'a >> b', '(x)!*~'] } as const
+    const part = actionPart(request)
+    assert.ok(part.startsWith(`${actionEngineName}=`))
+    const body = part.slice(actionEngineName.length + 1)
+    assert.equal(/['"`\\()!*~ ]|>>/.test(body), false, body)
+    assert.ok(body.includes('%27'), body)
+    assert.deepEqual(JSON.parse(decodeURIComponent(body)), request)
+    checkSelector(part, [actionEngineName])
+  })
+
+  test('refuses a selector sent alone that Playwright would read as other parts', () => {
+    checkSelector('retest-files-0=read:1', ['retest-files-0'])
+    assert.throws(() => checkSelector("retest-files-0=read:'1 >> css=li", ['retest-files-0']), Refusal)
+    assert.throws(() => checkSelector('retest-files-0=read:1 >> li', ['retest-files-0']), Refusal)
   })
 })

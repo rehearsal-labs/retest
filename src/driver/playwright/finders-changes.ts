@@ -2,7 +2,8 @@ import type { ObserveAfter } from '../../protocol/commands.ts'
 import type { Call } from './call.ts'
 import type { EngineAnswer } from './finders-engine.ts'
 import type { PageSession } from './session.ts'
-import { changesPart, readAnswer } from './finders-engine.ts'
+import { changesPart, lookEngineName, readAnswer } from './finders-engine.ts'
+import { ownPartIn } from './joined-selector.ts'
 
 // How many times the page's main document has changed, as a look that waits for a change reads it. The look engine
 // counts each document's changes in Playwright's own world, where the page cannot reach the count; here the counts of
@@ -88,8 +89,9 @@ export async function waitAfter(session: PageSession, after: ObserveAfter | unde
 // took away; anything else is read from the count.
 async function changedSince(session: PageSession, count: ChangeCount, changes: number, call: Call): Promise<boolean> {
   if (session.navigation.opening() !== undefined) return true
+  const changesRead = ownPartIn(session.page, lookEngineName, changesPart)
   try {
-    const text = await call.within(session.page.locator(changesPart).textContent({ timeout: call.deadline.commandTimeoutMs }))
+    const text = await call.within(changesRead.textContent({ timeout: call.deadline.commandTimeoutMs }))
     return count.note(readAnswer(text, 0).page) > changes
   } catch {
     // The look that follows reads the page as it now stands, and says why when it cannot.

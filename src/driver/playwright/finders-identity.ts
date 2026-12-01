@@ -6,7 +6,8 @@ import type { Located } from './locators.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { isDeepStrictEqual } from 'node:util'
 import { Refusal } from './errors.ts'
-import { pinGoneText, pinPart } from './finders-engine.ts'
+import { lookEngineName, pinGoneText, pinPart } from './finders-engine.ts'
+import { ownPartIn } from './joined-selector.ts'
 
 // Element identity, lane B1: a key from a keyed look names one node of one document, and an action pinned to that key
 // acts on that node or on nothing. The keys live in the look engine's own world in the page (finders-engine.ts), so no
@@ -52,7 +53,7 @@ export function pinnedKey(recipe: LocatorRecipe): string | undefined {
 export function pinnedTo(located: Located, recipe: LocatorRecipe): Located {
   if (!located.ok) return located
   const key = pinnedKey(recipe)
-  return key === undefined ? located : { ...located, locator: located.locator.locator(pinPart(key)) }
+  return key === undefined ? located : { ...located, locator: ownPartIn(located.locator, lookEngineName, pinPart(key)) }
 }
 
 /**

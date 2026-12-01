@@ -10,8 +10,9 @@ import type { PageSession } from './session.ts'
 import { pageFactsOf } from '../../browser/document-facts.ts'
 import { describeFrames, describeStep, everyStep, frameLocator, stringLiteral, writtenXPath } from '../../protocol/locator.ts'
 import { Refusal } from './errors.ts'
-import { answerPart, collectPart, newRequest, readAnswer } from './finders-engine.ts'
+import { answerPart, collectPart, lookEngineName, newRequest, readAnswer } from './finders-engine.ts'
 import { frameWindow } from './finders-viewport.ts'
+import { checkJoined, orIn, ownPartIn } from './joined-selector.ts'
 import { buildSteps } from './locators.ts'
 
 // How a look reaches the page: the look engine's one call for a set of located recipes, the frames on a recipe's path
@@ -28,12 +29,12 @@ export type LookTarget = { readonly kept: Locator; readonly steps: readonly Loca
  */
 export async function lookOnce(scope: FinderScope<Locator>, targets: readonly LookTarget[], flags: AnswerFlags, call: Call): Promise<EngineAnswer> {
   const request = newRequest()
-  const answer = scope.locator(answerPart(request, targets.length, flags))
-  const collectors = targets.map((target, group) => target.kept.locator(collectPart(request, group)))
+  const answer = ownPartIn(scope, lookEngineName, answerPart(request, targets.length, flags))
+  const collectors = targets.map((target, group) => ownPartIn(target.kept, lookEngineName, collectPart(request, group)))
   // Playwright evaluates `a.or(b)` as a's parts, then b from the document, in one call: so each group is noted before
   // the answer reads it.
   const [first, ...rest] = collectors
-  const joined = first === undefined ? answer : [...rest, answer].reduce((left, right) => left.or(right), first)
+  const joined = first === undefined ? answer : [...rest, answer].reduce((left, right) => orIn(left, right), first)
   const text = await call.within(joined.textContent({ timeout: call.deadline.commandTimeoutMs }))
   return readAnswer(text, targets.length)
 }
@@ -249,8 +250,10 @@ export async function unreadableSelector(page: Page, recipes: readonly LocatorRe
   const [first] = steps
   if (first === undefined) return undefined
   for (const candidate of steps) {
+    const alone = page.locator(selectorOf(candidate.step))
+    checkJoined(page, alone, [candidate.step.by])
     try {
-      await call.within(page.locator(selectorOf(candidate.step)).count())
+      await call.within(alone.count())
     } catch (tried) {
       if (unreadableWords.test(firstLine(tried))) return unreadable(candidate.step, candidate.recipe)
     }

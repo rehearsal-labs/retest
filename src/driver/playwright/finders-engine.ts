@@ -9,6 +9,7 @@ import { parse, s } from '../../protocol/schema.ts'
 import { passwordFieldsSource, readFactsSource } from './finders-reads-source.ts'
 import { checkStatesSource } from './finders-states.ts'
 import { frameViewSchema, inViewSchema } from './finders-viewport.ts'
+import { ownPart } from './joined-selector.ts'
 
 // The look engine: one Playwright selector engine, registered with `contentScript`, so Playwright runs it in its own
 // world in each document, the world no script of the page can reach on Chromium, Firefox or WebKit (probe A1). Every
@@ -288,7 +289,7 @@ export function newRequest(): string {
  * @example collectPart('r1', 0) // 'retest-look-3f9c…=c:r1:0'
  */
 export function collectPart(request: string, group: number): string {
-  return `${lookEngineName}=c:${request}:${group}`
+  return ownPart(lookEngineName, `c:${request}:${group}`)
 }
 
 /**
@@ -300,7 +301,7 @@ export function answerPart(request: string, groups: number, flags: AnswerFlags =
   const letters = `${flags.keyed === true ? 'k' : ''}${flags.frameHidden === true ? 'h' : ''}${flags.frameCheck === true ? 'f' : ''}${flags.frameView === true ? 'v' : ''}`
   // The facts a check or a read asked for cross as base64url, which holds no character a selector reads.
   const facts = flags.facts === undefined ? '' : `:${Buffer.from(JSON.stringify(flags.facts)).toString('base64url')}`
-  return `${lookEngineName}=a:${request}:${groups}:${letters}${facts}`
+  return ownPart(lookEngineName, `a:${request}:${groups}:${letters}${facts}`)
 }
 
 /**
@@ -310,7 +311,7 @@ export function answerPart(request: string, groups: number, flags: AnswerFlags =
  * @example visiblePart(true) // 'retest-look-3f9c…=v:1'
  */
 export function visiblePart(shown: boolean): string {
-  return `${lookEngineName}=v:${shown ? 1 : 0}`
+  return ownPart(lookEngineName, `v:${shown ? 1 : 0}`)
 }
 
 /**
@@ -320,7 +321,7 @@ export function visiblePart(shown: boolean): string {
  * @example pinPart('0f3a-2') // 'retest-look-3f9c…=p:0f3a-2'
  */
 export function pinPart(key: string): string {
-  return `${lookEngineName}=p:${key}`
+  return ownPart(lookEngineName, `p:${key}`)
 }
 
 /**
@@ -329,14 +330,14 @@ export function pinPart(key: string): string {
  * @example pinnedAnywherePart('0f3a-2') // 'retest-look-3f9c…=q:0f3a-2'
  */
 export function pinnedAnywherePart(key: string): string {
-  return `${lookEngineName}=q:${key}`
+  return ownPart(lookEngineName, `q:${key}`)
 }
 
 /** Lane D6: the selector part that notes each element the selector before it kept as a field Retest typed a secret into. */
-export const markPart: string = `${lookEngineName}=m`
+export const markPart: string = ownPart(lookEngineName, 'm')
 
 /** The selector that answers with the document's address, title and change count alone. */
-export const changesPart: string = `${lookEngineName}=n`
+export const changesPart: string = ownPart(lookEngineName, 'n')
 
 /**
  * The engine's answer as its element's text gives it, or an error that says the text is not Retest's engine answering,
