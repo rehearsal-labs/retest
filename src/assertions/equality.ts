@@ -158,15 +158,18 @@ function withinStacks(actual: object, expected: object, path: string, stacks: St
 // A value Playwright compares by its own keys though what it holds lies elsewhere, so any two of them compare equal
 // there: an instance of a class, which can keep fields private or work them out in getters, and the built-ins that
 // keep what they hold outside their keys. Plain objects, arrays, arguments and typed arrays hold it all in their keys.
+// A built-in is told by the tag it shows, such as Blob, since Node writes several of them in JavaScript; an instance of
+// a class shows Object.
 function refuseUnseen(value: object, path: string): void {
   if (Array.isArray(value) || isTypedArray(value) || Object.prototype.toString.call(value) === '[object Arguments]') return
   const prototype: unknown = Object.getPrototypeOf(value)
   if (prototype === Object.prototype || prototype === null) return
+  const tag = Object.prototype.toString.call(value).slice('[object '.length, -1)
+  const unseen = builtInUnseen[tag]
+  if (unseen !== undefined) throw new NotCompared(unseen.what, path, unseen.why, unseen.todo)
+  if (tag !== 'Object') throw new NotCompared(`a ${tag}`, path, `MATCHER in Playwright compares only its own keys, and a ${tag} keeps what it holds elsewhere, so any two compare equal there.`, 'Compare what it holds.')
   const maker: unknown = Reflect.get(value, 'constructor')
   const name = typeof maker === 'function' && maker.name !== '' ? maker.name : 'a value with a prototype of its own'
-  const unseen = builtInUnseen[name]
-  if (unseen !== undefined && isNative(maker)) throw new NotCompared(unseen.what, path, unseen.why, unseen.todo)
-  if (isNative(maker)) throw new NotCompared(`a ${name}`, path, `MATCHER in Playwright compares only its own keys, and a ${name} keeps what it holds elsewhere, so any two compare equal there.`, 'Compare what it holds.')
   throw new NotCompared(
     `an instance of ${name}`,
     path,
@@ -202,7 +205,8 @@ function differIterables(actual: object, expected: object, path: string, mode: M
   if (Array.isArray(actual) || Array.isArray(expected) || ArrayBuffer.isView(actual) || ArrayBuffer.isView(expected)) return 'not iterable'
   if (!isIterable(actual) || !isIterable(expected)) return 'not iterable'
   if (!sameType(actual, expected)) return path
-  if (!isNative(Reflect.get(actual, 'constructor')) && !(actual instanceof Map) && !(actual instanceof Set)) refuseUnseen(actual, path)
+  // An iterable built-in, such as URLSearchParams or Headers, is read item by item; one made by a class is refused.
+  if (Object.prototype.toString.call(actual) === '[object Object]') refuseUnseen(actual, path)
   return withinStacks(actual, expected, path, stacks, () => {
     if (actual instanceof Set && expected instanceof Set) return differSets(actual, expected, path, mode, stacks)
     if (actual instanceof Map && expected instanceof Map) return differMaps(actual, expected, path, mode, stacks)
@@ -346,6 +350,7 @@ function differKeys(actual: object, expected: object, path: string, mode: Mode, 
 
 function keyPath(path: string, key: PropertyKey): string {
   if (typeof key === 'symbol') return `${path}[${String(key)}]`
-  if (/^\d+$/.test(key)) return `${path}[${key}]`
-  return /^[A-Za-z_$][\w$]*$/.test(key) ? `${path}.${key}` : `${path}[${JSON.stringify(key)}]`
+  const name = String(key)
+  if (/^\d+$/.test(name)) return `${path}[${name}]`
+  return /^[A-Za-z_$][\w$]*$/.test(name) ? `${path}.${name}` : `${path}[${JSON.stringify(name)}]`
 }

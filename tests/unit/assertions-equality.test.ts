@@ -1,4 +1,4 @@
-import type { RetestOutcome } from '../support/equality-pairs.ts'
+import type { PlaywrightOutcome, RetestOutcome } from '../support/equality-pairs.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { expect } from '../../src/index.ts'
@@ -24,11 +24,11 @@ function outcome(difference: (actual: unknown, expected: unknown) => string | un
 describe('C-051: toEqual and toStrictEqual against Playwright Test 1.65.1', () => {
   for (const pair of equalityPairs) {
     test(pair.name, () => {
-      const retest = [outcome(looseDifference, pair.values()), outcome(strictDifference, pair.values())]
+      const retest: readonly RetestOutcome[] = [outcome(looseDifference, pair.values()), outcome(strictDifference, pair.values())]
       assert.deepEqual(retest, pair.retest, 'Retest gives what the table pins')
       for (const [index, matcher] of ['toEqual', 'toStrictEqual'].entries()) {
-        const ours = retest[index]
-        const theirs = pair.playwright[index]
+        const ours: RetestOutcome | undefined = retest[index]
+        const theirs: PlaywrightOutcome | undefined = pair.playwright[index]
         // No difference in silence: where Retest does not give Playwright's outcome, it refuses the value by name.
         if (ours !== 'refused') assert.equal(ours, theirs, `${matcher} gives Playwright's outcome`)
       }
@@ -125,9 +125,10 @@ describe('a value not compared, through expect', () => {
 
   test('a plain value with a key set to undefined passes toEqual, as in Playwright, and fails toStrictEqual', async () => {
     const { runPage } = inProcessRun(file, () => undefined)
+    const saved: { title: string; due?: string | undefined } = { title: 'a', due: undefined }
     const verdict = await runPage(() => {
-      expect({ title: 'a', due: undefined }).toEqual({ title: 'a' })
-      expect({ title: 'a', due: undefined }).not.toStrictEqual({ title: 'a' })
+      expect(saved).toEqual({ title: 'a' })
+      expect(saved).not.toStrictEqual({ title: 'a' })
     })
     assert.equal(verdict.failure, undefined)
   })
