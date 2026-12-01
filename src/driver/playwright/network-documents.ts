@@ -54,8 +54,11 @@ export type MadeUpReader = {
 /** A document a service worker answered after a secret was typed into a page of its group of windows and its site. */
 export type WorkerDocument = { readonly page: Page | undefined; readonly url: string; readonly secret: string }
 
-/** Why Retest cannot tell where a document came from: no answer it saw, a service worker's, or a script's `blob:` or `data:`. */
-export type Untold = 'unanswered' | 'service-worker' | 'created'
+/**
+ * Why Retest cannot tell where a document came from: no answer it saw, a service worker's, or a script's `blob:` or
+ * `data:`; or, for `site-worker`, what a service worker of the field's site will serve into its windows (D186).
+ */
+export type Untold = 'unanswered' | 'service-worker' | 'created' | 'site-worker'
 
 /** What Retest knows of the document a frame shows, as of the latest commit it heard. */
 type Standing = {
@@ -217,6 +220,11 @@ export class ContextDocuments {
         if (madeUp !== undefined) return madeUp
       }
     }
+    // D186: a service worker of the field's site, which may serve what a route put in its cache into the field's
+    // windows after the secret. Playwright names a context's workers on Chromium alone, the one engine where a route
+    // reaches a worker's own requests; a worker stays named once it stops. With no frame for the field, any counts.
+    const worker = this.#context.serviceWorkers().find((each) => origin === undefined || sameSite(each.url(), origin))
+    if (worker !== undefined) return { frame: field ?? page.mainFrame(), url: worker.url(), whose: 'field', untold: 'site-worker' }
     return undefined
   }
 

@@ -10,13 +10,14 @@ import { test } from 'node:test'
 import { configSource, runProject, testNamed, writeProject } from './cli-harness.ts'
 import { drivenByPlaywright } from './engines.ts'
 
-// Lane R3, review 3's finding 5 (D150), R1 on the Playwright driver: a service worker that answers a frame's document
-// after a secret was typed. The field's page is the network's; the worker answers /help alone, so the fill is taken.
-// - A worker that fetches /help from the network: on Chromium its fetch is no navigation and a context route answers it,
-//   so a route's page answered as a document is refused there while the secret's page is open.
-// - A worker that answers /help from its cache, which a route filled before the secret: nothing asks a route after the
-//   secret, so the document arrives, and the test fails under R1, naming the service worker.
-// - The same worker in a test with no route: the document is the network's, and the test passes.
+// Lane R3, review 3's finding 5 (D150) and D186, R1 on the Playwright driver: a service worker of the field's site in a
+// test with a route. The field's page is the network's; the worker answers /help alone.
+// - On Chromium, the one engine where a route reaches a worker's own requests and fills its cache, the secret is refused
+//   at the fill, before any key, while such a worker is registered (D186), so no made-up page ever sees it typed. A
+//   worker of another site does not count, a test with no route types it, and so does one whose target turns workers
+//   off with serviceWorkers: 'block'.
+// - On Firefox and WebKit the fill is taken. A worker's page arriving after the secret fails the test under R1, naming
+//   the worker (Firefox); on WebKit the route answers the frame's navigation itself, and the made-up refusal names it.
 // A real `retest run` per engine.
 
 const engines: readonly WebEngine[] = ['chromium', 'firefox', 'webkit']
@@ -57,12 +58,15 @@ self.addEventListener('fetch', (event) => {
 })`,
   },
   '/help': { type: 'text/html', body: html('Real help', '<p>Real help</p>') },
+  // A field, and a frame of another site whose own page registers a worker there.
+  '/other-site': { type: 'text/html', body: html('Sign in', `<label>Password <input type="password"></label><script>document.write('<iframe id="w" src="' + location.href.replace('127.0.0.1', 'localhost').replace('/other-site', '/worker-frame') + '"></iframe>')</script>`) },
+  '/worker-frame': { type: 'text/html', body: html('Widget', `<p data-testid="worker">Waiting</p><script>navigator.serviceWorker.register('/network-sw.js').then(() => navigator.serviceWorker.ready).then(() => { document.querySelector('[data-testid=worker]').textContent = 'Ready' })</script>`) },
 }
 
 // The made-up page tells the server it arrived, and whether the field it can read was filled, never what it holds.
 const madeUp = (name: string): string =>
   `{ contentType: 'text/html', body: '<!doctype html><title>Made-up help</title><p>Made-up help</p><script>new Image().src = "/arrived?case=${name}&filled=" + (parent.document.querySelector("input").value.length > 0)</script>' }`
-const source = `import { expect, secret, test } from '@rehearsal-labs/retest'
+const source = (engine: WebEngine): string => `import { expect, secret, test } from '@rehearsal-labs/retest'
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms)) // the frame arrives meanwhile
 
@@ -94,6 +98,25 @@ test('a cache-first worker answers the help frame after the secret, in a test wi
   await page.getByRole('button', { name: 'Help', exact: true }).click()
   await expect(page.frame(page.locator('#help')).getByText('Real help')).toBeVisible()
 })
+${engine !== 'chromium' ? '' : `
+test('a worker of another site, in a test with a route', async ({ page }) => {
+  await page.context().route('**/never-asked', { body: 'never' })
+  await page.goto('/other-site')
+  await expect(page.frame(page.locator('#w')).getByTestId('worker')).toHaveText('Ready')
+  await page.getByLabel('Password').fill(secret('password'))
+  await expect(page.getByLabel('Password')).toHaveValue('{{password}}')
+})
+`}`
+
+// A target whose workers are off: the page's registration answers with nothing, so the field's site has no worker.
+const blockedSource = `import { expect, secret, test } from '@rehearsal-labs/retest'
+
+test("the site's worker off, in a test with a route", async ({ page }) => {
+  await page.context().route('**/help', ${madeUp('blocked')})
+  await page.goto('/cache-app')
+  await page.getByLabel('Password').fill(secret('password'))
+  await expect(page.getByLabel('Password')).toHaveValue('{{password}}')
+})
 `
 
 // Every form a value could be written in, and every part of ten characters, as the secret gate searches.
@@ -124,7 +147,8 @@ async function serve(t: TestContext): Promise<Served> {
     response.writeHead(page === undefined ? 404 : 200, { 'content-type': `${page?.type ?? 'text/plain'}; charset=utf-8`, 'cache-control': 'no-store' })
     response.end(page?.body ?? 'Not found')
   })
-  server.listen(0, '127.0.0.1')
+  // Every interface, so the browser reaches it as 127.0.0.1 and as localhost, another site.
+  server.listen(0)
   await once(server, 'listening')
   t.after(() => {
     server.closeAllConnections()
@@ -135,8 +159,20 @@ async function serve(t: TestContext): Promise<Served> {
   return { baseUrl: `http://127.0.0.1:${address.port}`, arrived }
 }
 
-function targetOf(engine: WebEngine, baseUrl: string): string {
-  return engine === 'chromium' ? `chrome({ baseUrl: ${JSON.stringify(baseUrl)} })` : `{ browser: '${engine}', baseUrl: ${JSON.stringify(baseUrl)} }`
+function targetOf(engine: WebEngine, baseUrl: string, more = ''): string {
+  return engine === 'chromium' ? `chrome({ baseUrl: ${JSON.stringify(baseUrl)}${more} })` : `{ browser: '${engine}', baseUrl: ${JSON.stringify(baseUrl)}${more} }`
+}
+
+// The test's secret, refused at the fill by D186 on Chromium: a worker of the field's site in a test with a route.
+function refusedAtFill(run: FinishedRun, name: string, baseUrl: string, worker: string): void {
+  const result = testNamed(run, name)
+  const failure = result.failure
+  assert.ok(failure !== undefined && failure.details?.['rule'] === 'R1', `${name}: ${result.status} ${JSON.stringify(failure)}`)
+  assert.deepEqual([failure.details?.['check'], failure.details?.['reader'], failure.details?.['inputSent']], ['made-up-reader', 'site-worker', false])
+  assert.deepEqual(failure.message.split('\n').slice(1), [
+    `Could not fill getByLabel('Password') with {{password}}: this test makes up responses, and the field's site has a service worker at ${baseUrl}${worker}. A route may have filled its cache, so Retest cannot tell what it will serve into the field's windows. Retest did not type it.`,
+    "Type the secret in a test with no route, or turn the site's worker off with serviceWorkers: 'block', and Retest types it.",
+  ])
 }
 
 // The test's failure, refused by R1 after the secret was typed.
@@ -154,7 +190,7 @@ for (const engine of engines) {
     const { baseUrl, arrived } = await serve(t)
     const root = await writeProject(t, {
       'retest.config.ts': configSource(`{ apps: { web: ${targetOf(engine, baseUrl)} }, secrets: { password: env('RETEST_WORKER_PASSWORD') } }`),
-      'tests/worker.retest.ts': source,
+      'tests/worker.retest.ts': source(engine),
     })
     const run = await runProject(t, root, { env: { RETEST_WORKER_PASSWORD: value }, reporter: 'human', args: ['--no-agent'] })
 
@@ -167,12 +203,18 @@ for (const engine of engines) {
     }
 
     await t.test('a route that makes up the page a network-first worker fetches after the secret fails the test, and the page never reads the field', () => {
-      refusedAfterSecret(run, network)
+      if (engine === 'chromium') refusedAtFill(run, network, baseUrl, '/network-sw.js')
+      else refusedAfterSecret(run, network)
       assert.deepEqual(arrived.filter((each) => each === 'case=network&filled=true'), [], 'no made-up page read a filled field')
     })
 
+    // On Chromium the secret is refused at the fill, so the page the worker's cache holds never sees the field filled.
     // On WebKit the route answers the frame's own navigation, before the worker, so the refusal names the route.
     await t.test('a page a worker answers from a cache a route filled before the secret fails the test, naming the worker', () => {
+      if (engine === 'chromium') {
+        refusedAtFill(run, cache, baseUrl, '/cache-sw.js')
+        return assert.deepEqual(arrived.filter((each) => each.startsWith('case=cache&')), ['case=cache&filled=false'], 'the made-up page came once, before the fill')
+      }
       const failure = refusedAfterSecret(run, cache)
       if (engine === 'webkit') return assert.match(failure.message.split('\n')[1] ?? '', /^context\.route\('\*\*\/help'\) made up /)
       assert.equal(failure.details?.['reader'], 'service-worker')
@@ -187,9 +229,29 @@ for (const engine of engines) {
       assert.equal(result.status, 'passed', JSON.stringify(result.failure))
     })
 
+    if (engine === 'chromium') {
+      await t.test('a worker of another site does not keep the secret out (D186)', () => {
+        const result = testNamed(run, 'a worker of another site, in a test with a route')
+        assert.equal(result.status, 'passed', JSON.stringify(result.failure))
+      })
+    }
+
     await t.test('the run folder and the terminal never hold the value', () => {
       assert.deepEqual(holding(run.output), [])
       for (const form of wanted) assert.ok(!Buffer.from(run.stdout).includes(form) && !Buffer.from(run.stderr).includes(form))
     })
   })
 }
+
+test("chromium: with the site's worker off, serviceWorkers: 'block', the secret is typed in a test with a route (D186)", { skip, timeout: 120_000 }, async (t) => {
+  const { baseUrl, arrived } = await serve(t)
+  const root = await writeProject(t, {
+    'retest.config.ts': configSource(`{ apps: { web: ${targetOf('chromium', baseUrl, ", serviceWorkers: 'block'")} }, secrets: { password: env('RETEST_WORKER_PASSWORD') } }`),
+    'tests/blocked.retest.ts': blockedSource,
+  })
+  const run = await runProject(t, root, { env: { RETEST_WORKER_PASSWORD: value }, reporter: 'human', args: ['--no-agent'] })
+  const result = testNamed(run, "the site's worker off, in a test with a route")
+  assert.equal(result.status, 'passed', JSON.stringify(result.failure))
+  assert.deepEqual(arrived, [], 'no made-up page came')
+  assert.deepEqual(holding(run.output), [])
+})
