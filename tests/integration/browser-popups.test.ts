@@ -177,6 +177,38 @@ test("a popup window.open sends to its opener's origin takes typing, keys and cl
   await popup.page.dispose(defaultTimeouts.cleanup)
 })
 
+// The opener reaches its popup's first, empty document, which the next one replaces in the same window. A guard there is
+// found by the bridge's own event, whose name no page can read (lane E), so marks on the window and events of the names
+// a page can guess neither keep Retest's guard out of the next document nor make one seem there.
+const markingOpener = `<!doctype html><title>Opener</title><script>
+function openMarked() {
+  const opened = window.open('/form')
+  for (const name of ['retest', 'retest-guard', 'retest-request', 'retest-reply', 'request', 'reply', 'guard']) {
+    opened.addEventListener(name, (event) => event.stopImmediatePropagation(), true)
+    opened.dispatchEvent(new opened.CustomEvent(name))
+  }
+  opened.__retestGuard = true
+  opened[Symbol.for('retest')] = true
+}
+</script><button data-testid="open" onclick="openMarked()">Open</button>`
+
+test("an opener cannot keep Retest's guard out of its popup's next document, or make one seem there", async (t) => {
+  const site = await servePages(t, { '/': markingOpener, '/form': '<!doctype html><title>Form</title><input data-testid="name" autocomplete="off">' })
+  const page = await openPage(t, browser(), site.url)
+  assertOk(await goto(page, '/'))
+  const { popup, first } = await popupFrom(page, 'open')
+  assert.equal(pathOf(first?.url), '/form')
+  const typed = await fill(popup.page, 'name', 'Ada Lovelace')
+  assertOk(typed)
+  assert.equal(popup.page.inputGuardOf?.(typed)?.inPlace, true, 'a guard judged the fill')
+  assert.equal((await observe(popup.page, 'name')).value, 'Ada Lovelace', 'the field took the text')
+  const pressed = await popup.page.execute({ kind: 'press', locator: { by: 'testId', value: 'name' }, key: 'Backspace' }, defaultTimeouts.action)
+  assertOk(pressed)
+  assert.equal(popup.page.inputGuardOf?.(pressed)?.inPlace, true, 'a guard judged the key')
+  assert.equal((await observe(popup.page, 'name')).value, 'Ada Lovelac', 'the key reached the field')
+  await popup.page.dispose(defaultTimeouts.cleanup)
+})
+
 test('a popup has the viewport of the page that opened it from its first document, and its opener stays shown', async (t) => {
   const app = await openApp(t)
   const page = await openPage(t, browser(), app.url, { emulation: { viewport: { width: 640, height: 480 }, deviceScaleFactor: 1, touch: false, isMobile: false } })

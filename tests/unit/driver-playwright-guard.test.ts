@@ -214,8 +214,9 @@ describe('the page sources', () => {
 
   test('make no second guard in a window that has one: the init script asks the bridge before it makes one (lane E)', () => {
     const source = guardInitSource(names)
-    const asked = source.indexOf('{"op":"present"}')
+    const asked = source.indexOf('!heard("retest-request-name")')
     assert.ok(asked > 0 && asked < source.lastIndexOf('createGuard(P, "retest-report-name"'), 'it asks before it makes a guard')
+    assert.ok(source.includes('heard("retest-request-name-unheard")'), 'it first sends an event no listener has, to know whether sending reaches any')
   })
 
   test('carry the event names, which is all a page would need to reach the guard', () => {

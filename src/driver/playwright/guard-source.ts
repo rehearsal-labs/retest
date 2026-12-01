@@ -848,7 +848,6 @@ const guardSource = String.raw`function createGuard(P, reportName, shareable) {
     else if (op === 'aim') result = aim(target)
     else if (op === 'verdict') result = verdict(request)
     else if (op === 'stray') result = make([['status', 'stray'], ['documentId', documentId], ['strays', strayAnswer()]])
-    else if (op === 'present') result = make([['status', 'present']])
     else if (op === 'strays-pass' && shareable === true) {
       straysPass = true
       result = make([['status', 'passing']])
@@ -884,18 +883,23 @@ export function guardInitSource(names: BridgeNames, shareable = false): string {
   // One guard to a window. A window keeps the guard of its first, empty document when a document of the same origin
   // replaces that one, and on WebKit, in a window window.open opened, Playwright runs this script again for the new
   // document: a second guard there, never armed, would stop as stray the text the first was armed for, after the first
-  // had heard it arrive. The first guard answers the bridge and stops each request before any later listener hears it,
-  // so a request this script's own listener hears finds no guard, and one it does not hear finds one, which stays.
-  let unanswered = false
-  const onUnanswered = () => {
-    unanswered = true
+  // had heard it arrive (lane E). A guard stops every request of the bridge before any later listener hears it, and
+  // answers nothing to one that holds no command, so a request this script's own listener does not hear finds a guard
+  // there, which stays. Only the bridge's own event can tell: its name is made fresh in each process and written
+  // nowhere a page can read, so no page can send it or stop it. Where an event sent to the window reaches no listener
+  // yet, as in a popup's first, empty document on Chromium when this script runs, the request tells nothing, so an
+  // event of a name no listener has is sent first, and the guard is made unless that one is heard and the request not.
+  const heard = (name) => {
+    let reached = false
+    const onHeard = () => {
+      reached = true
+    }
+    P.apply(P.addEventListener, P.window, [name, onHeard, options])
+    P.apply(P.dispatchEvent, P.window, [new P.CustomEventConstructor(name)])
+    P.apply(P.removeEventListener, P.window, [name, onHeard, options])
+    return reached
   }
-  P.apply(P.addEventListener, P.window, [${JSON.stringify(names.request)}, onUnanswered, options])
-  const present = P.create(null)
-  present.detail = '{"op":"present"}'
-  P.apply(P.dispatchEvent, P.window, [new P.CustomEventConstructor(${JSON.stringify(names.request)}, present)])
-  P.apply(P.removeEventListener, P.window, [${JSON.stringify(names.request)}, onUnanswered, options])
-  if (!unanswered) return
+  if (heard(${JSON.stringify(`${names.request}-unheard`)}) && !heard(${JSON.stringify(names.request)})) return
   const guard = createGuard(P, ${JSON.stringify(names.report)}, ${shareable ? 'true' : 'false'})
   const onRequest = (event) => {
     P.apply(P.stopImmediatePropagation, event, [])
