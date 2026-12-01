@@ -66,7 +66,7 @@ export function describeProbe(engine: string, probe: CaptureProbe, openedUs: num
     openedMs: ms(openedUs),
     handed: probe.handed.length,
     handedMs: probe.handed.slice(0, 20).map(ms),
-    stats: probe.stats === undefined ? 'not stopped yet' : { mode: probe.stats.mode, delivered: probe.stats.delivered, superseded: probe.stats.superseded, dropped: probe.stats.dropped, problems: probe.stats.problems },
+    stats: probe.stats === undefined ? 'not stopped yet' : { mode: probe.stats.mode, delivered: probe.stats.delivered, superseded: probe.stats.superseded, dropped: probe.stats.dropped, pictures: probe.stats.pictures ?? 0, problems: probe.stats.problems },
     loop: loopMs,
     record: record === undefined ? undefined : { status: record.status, frames: record.frames, media: record.media, video: record.video, gaps: record.gaps.map((gap) => `${gap.code}: ${gap.message}`).slice(0, 6), captureGaps: record.captureGaps },
   }
