@@ -110,6 +110,11 @@ test("close runs the popup's beforeunload: dismissed, the popup stays open; acce
   assert.deepEqual(failureOf(await closing), { class: 'not_actionable', message: 'Retest could not close the page: its beforeunload dialog was dismissed, so the page stayed where it was.', details: { dialog: 'beforeunload', inputSent: true } })
   assert.equal((await observe(dialogs, 'status')).text, 'Ready')
 
+  // Firefox asks a tab's beforeunload handlers only when no earlier close of the tab is still settling its own ask
+  // (#beginRemoveTab in Tabbrowser.sys.mjs skips the check for a tab in #tabsPendingPermitUnload), and it settles the
+  // dismissed one a moment after it tells of the dismissal, which is when Retest's close answers. Nothing tells Retest
+  // when Firefox is done, so a second close sent at once closed the tab without asking, 1 in 4 on macOS.
+  await delay(500) // a margin past the moment Firefox takes to settle a dismissed close, which it does not tell of
   const leaving = dialogs.armDialog(defaultTimeouts.action)
   assert.ok(leaving.ok)
   const closed = dialogs.execute({ kind: 'close' }, defaultTimeouts.cleanup)
