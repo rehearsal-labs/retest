@@ -12,6 +12,8 @@ import type { RawState, SharedEndpoint } from './raw.ts'
 import type { LaunchFolder } from './runtime-folders.ts'
 import type { NavigationState, PageSession } from './session.ts'
 import { appendFileSync } from 'node:fs'
+import { mkdir } from 'node:fs/promises'
+import { dirname } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { BrowserError } from '../browser-error.ts'
 import { closeGraceMs, LaunchError, webRuntimeIdentity } from '../contract.ts'
@@ -105,8 +107,12 @@ const engineNames: Readonly<Record<WebEngine, string>> = { chromium: 'Chromium',
  */
 export async function startBrowser(options: PlaywrightLaunch, timeoutMs: number, opener: PageOpener): Promise<WebRuntime> {
   const budget = new Deadline(timeoutMs)
-  const note = logNote(options.logFile, options.redact)
   const named = engineNames[options.engine]
+  // The log's folder is made here, so the browser's log, and Retest's own lines in it, are kept wherever it is asked for.
+  await mkdir(dirname(options.logFile), { recursive: true }).catch((error: unknown) => {
+    throw new LaunchError(`${named} did not start on the Playwright driver: Retest could not make the folder of its log ${options.logFile}: ${errorMessage(error)}`, { cause: error })
+  })
+  const note = logNote(options.logFile, options.redact)
   // A Chromium program the test names is checked before Playwright starts it, as Retest's own launcher checks it, so a
   // path with no browser says so in Retest's words.
   if (options.engine === 'chromium' && options.executablePath !== undefined) {

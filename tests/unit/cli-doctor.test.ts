@@ -122,7 +122,7 @@ describe('doctor', () => {
     assert.equal(existsSync(logFile), true, 'the logs a fix points to are kept')
   })
 
-  test('a browser that never started, as at a path that names nothing, names no log', async () => {
+  test('a launch that wrote no log names none', async () => {
     const launchBrowser: FakeOptions['launchBrowser'] = async () => {
       throw new LaunchError('No browser at /opt/missing/chrome. Pass the path to a Chromium or Chrome executable.')
     }

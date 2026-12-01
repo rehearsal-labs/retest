@@ -121,7 +121,7 @@ async function checkTarget(app: LoadedApp, loaded: LoadedTarget, context: Target
   const launching = context.launches.get(key) ?? launchOnce(launch, context)
   context.launches.set(key, launching)
   const launched = await launching
-  // A browser that never started, such as one whose path names nothing, wrote no log, so none is named.
+  // A launch that left no log, as one whose log's folder could not be made, names none.
   if (!launched.ok) return { group: app.name, subject, ok: false, text: launched.message, ...(existsSync(launched.logFile) ? { fix: `The browser's log is at ${launched.logFile}.` } : {}) }
   // The proxy is a setting of each page's context, so the launch cannot check it; the line names it.
   const proxy = target.proxy === undefined ? '' : ` · ${describeProxy(target.proxy)}`
